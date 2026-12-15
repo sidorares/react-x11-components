@@ -9266,8 +9266,11 @@ shorthands as their longhands, which it reads back as the shorthand where
 their lists are as long as each other.
 Its source is `view()`, the element's view progress timeline in the nearest
 scroll container, or in the pane for the root, with an axis and insets;
-`auto`, which is `view()`; or `scroll()`, a scroller's progress, `nearest`,
-`root` or `self`.
+`auto`, which is `view()`; `scroll()`, a scroller's progress, `nearest`,
+`root` or `self`; or a name, the timeline a `scroll-timeline` or a
+`view-timeline` of it defines, found from the trigger's element as an
+`animation-timeline` of the name is found (`namedTimeline`), with the
+declaring element's axis and insets.
 A range is `normal`, a length or a percentage, or one of `cover`, `contain`,
 `entry`, `exit`, `entry-crossing` and `exit-crossing` with a length or a
 percentage into it.
@@ -9295,9 +9298,7 @@ animation's own methods do, an animation hears one trigger, and `cancel()`
 takes it off.
 A triggered animation is not lifted onto a layer, since a trigger can turn it
 back at any time.
-Not done: a timeline named by `scroll-timeline-name` or `view-timeline-name`
-(neither is read, so such a trigger never activates), `animation-timeline`
-itself, event triggers, and a scroll that jumps over an activation range
+Not done: `animation-timeline` itself, event triggers, and a scroll that jumps over an activation range
 between two frames, which does not activate it.
 
 **Transitions:** `transition` and its five longhands, `-webkit-transition` and

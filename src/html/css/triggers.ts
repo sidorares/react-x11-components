@@ -81,8 +81,9 @@ export type TimelineAxis = 'block' | 'inline' | 'x' | 'y';
 
 /** Where a timeline trigger's timeline comes from: a view progress
  *  timeline of the element (`view()`, and `auto`), a scroll progress
- *  timeline of a scroller (`scroll()`), or none this reads — `none`, or a
- *  named timeline, which nothing here defines. */
+ *  timeline of a scroller (`scroll()`), a timeline a `scroll-timeline` or
+ *  a `view-timeline` names, which the tree finds as an `animation-timeline`
+ *  of the name is found, or none, `none`. */
 export type TriggerSource =
   | {
       kind: 'view';
@@ -95,6 +96,7 @@ export type TriggerSource =
       axis: TimelineAxis;
       scroller: 'nearest' | 'root' | 'self';
     }
+  | { kind: 'named'; name: string }
   | { kind: 'none' };
 
 /** The parts of a view progress timeline a range is named by. */
@@ -216,7 +218,9 @@ function parseSource(
   const lower = v.toLowerCase();
   if (lower === 'auto') return VIEW;
   if (lower === 'none') return { kind: 'none' };
-  if (v.startsWith('--') && !/\s/.test(v)) return { kind: 'none' };
+  if (v.startsWith('--') && v.length > 2 && !/\s/.test(v)) {
+    return { kind: 'named', name: v };
+  }
   const m = /^(view|scroll)\(([\s\S]*)\)$/i.exec(v);
   if (!m) return undefined;
   const parts = splitValue(m[2].trim());

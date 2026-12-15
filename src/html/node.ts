@@ -16041,7 +16041,13 @@ export class HtmlViewNode extends Node {
       for (const trigger of triggers) {
         of.set(
           trigger.name,
-          this._triggerActive(box, trigger, of.get(trigger.name) ?? false),
+          this._triggerActive(
+            tree,
+            el,
+            box,
+            trigger,
+            of.get(trigger.name) ?? false,
+          ),
         );
       }
     }
@@ -16061,12 +16067,45 @@ export class HtmlViewNode extends Node {
    * activates.
    */
   private _triggerActive(
+    tree: BoxTree,
+    el: Element,
     box: Box,
     trigger: TimelineTrigger,
     was: boolean,
   ): boolean {
-    const source = trigger.source;
+    let source = trigger.source;
     if (source.kind === 'none') return false;
+    // a named timeline (CSS Animation Triggers 1, `timeline-trigger-source`):
+    // the scroll or view progress timeline the name finds from the element,
+    // as an `animation-timeline` of it would, its axis and inset the
+    // declaring element's, and its box the scroller or the subject
+    if (source.kind === 'named') {
+      const named = namedTimeline(
+        tree,
+        el,
+        source.name,
+        this._source.document,
+        this._pseudoStyleOf,
+        this._timelineMemo(tree),
+      );
+      if (!named) return false;
+      const at = named.pseudo
+        ? this._pseudoBoxOf(tree, named.el, named.pseudo)
+        : this._firstBoxesOf(tree).get(named.el);
+      if (!at) return false;
+      box = at;
+      const axis = named.axis as 'block' | 'inline' | 'x' | 'y';
+      source = named.view
+        ? {
+            kind: 'view',
+            axis,
+            inset: [
+              named.inset[0] === 'auto' ? 0 : named.inset[0],
+              named.inset[1] === 'auto' ? 0 : named.inset[1],
+            ],
+          }
+        : { kind: 'scroll', axis, scroller: 'self' };
+    }
     const found = this._timelineSource(
       box,
       source.kind === 'scroll' ? source.scroller : 'nearest',

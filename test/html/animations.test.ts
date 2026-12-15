@@ -5971,6 +5971,32 @@ test('a triggered animation waits at its start, plays forwards as its subject co
   assert.strictEqual(doc.opacity('card'), 0.5);
 });
 
+test('a trigger whose source is a named timeline reads the view-timeline or scroll-timeline the name finds, as an animation-timeline of it would', async (t) => {
+  const doc = await triggering(
+    t,
+    // the card names a view timeline; another element's trigger reads it
+    '#card{view-timeline:--seen block}' +
+      '#watch{timeline-trigger:--t --seen contain;' +
+      'animation:fade 160ms linear both;' +
+      'animation-trigger:--t play-forwards play-backwards}' +
+      // the list names a scroll timeline, which a trigger reads from 40%
+      '#list{scroll-timeline:--list}' +
+      '#bar{timeline-trigger:--b --list 40% 100%;' +
+      'animation:fade 160ms linear both;animation-trigger:--b play-forwards}',
+    '<div style="height:300px"></div><div id="card" style="height:40px"></div>' +
+      // beside the card, so in view with it
+      '<div id="watch" style="height:10px"></div><div id="bar" style="height:10px"></div>' +
+      '<div style="height:300px"></div>',
+  );
+  assert.strictEqual(doc.opacity('watch'), 0, 'its card out of view');
+  assert.strictEqual(doc.opacity('bar'), 0);
+  // the card from 50 to 90 of the list's 100
+  await doc.scroll(250);
+  await doc.frames(25);
+  assert.strictEqual(doc.opacity('watch'), 1, 'the card it names contained');
+  assert.strictEqual(doc.opacity('bar'), 1, 'the list past 40%, 250 of 560');
+});
+
 test('an animation hears the trigger its own element, or the nearest around it, defines before the last one of the name, as Chrome does', async (t) => {
   // each card defines `--t` and animates on it, CSS Wrapped 2026's pattern:
   // the one in view at load plays, and the one below waits for its own
