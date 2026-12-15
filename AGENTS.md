@@ -4155,7 +4155,15 @@ outside it joins `Laid`** — a flex item's `Natural`, a grid item's
 `unoffsetHeld`**, or a block kept is moved by it twice. A block whose
 layout reaches outside it — what holds a box placed against something
 outside it, or a relative or sticky inline broken around blocks — is laid
-out every time (`reuseBlockers`). A sticky box is kept with its block:
+out every time (`reuseBlockers`). So is a box an anchor places
+(`placedByAnchor`), with every box up to the root and all it holds: it is
+placed against wherever its anchor is, and what it holds may inherit what
+its anchor functions or a position option came to. A tree with anchors had
+kept no block at all, and chrome.dev/css-wrapped-2026, whose demos anchor
+a few boxes, laid out its 9,900 boxes five times over at every change a
+scroll made. **Anything new that places a box by something outside its
+containing block joins `placedByAnchor`'s test, or blocks around it are
+kept where it moved.** A sticky box is kept with its block:
 where it sticks turns on where the block is, so it is taken off by how far
 it was moved (`STUCK`) and worked out again after the flow, where it had
 made every box around it a blocker — joshwcomeau.com's code blocks each

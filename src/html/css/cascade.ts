@@ -971,6 +971,9 @@ class RuleIndex {
   hoverSensitive = false;
   /** …and focus-sensitive, for a widget taking the focus or giving it up. */
   focusSensitive = false;
+  /** …and whether one is under `@container`, whose answer a scroll can
+   *  turn with no layout (`Cascade.containerPseudo`). */
+  containerSensitive = false;
   /** …and whether one tests `:target`, for the document's URL taking
    *  another fragment (`Cascade.setTarget`). */
   targetSensitive = false;
@@ -1121,6 +1124,7 @@ class RuleIndex {
     if (focus) this.focusSensitive = true;
     if (TARGET_PSEUDO.test(probe)) this.targetSensitive = true;
     if (MARKER_PSEUDO.test(probe)) this.markerSensitive = true;
+    if (rule.containers) this.containerSensitive = true;
     // and one under `@container`, whose answer is the container's an
     // element finds above it, which no sharing key says; and one in an
     // `@scope`, whose root is an element above it
@@ -7121,7 +7125,15 @@ export class Cascade {
     return this._pseudoRules('focusSensitive');
   }
 
-  private _pseudoRules(state: 'hoverSensitive' | 'focusSensitive'): 0 | 1 | 2 {
+  /** …and which are under `@container`, for a scroll that turns a
+   *  scroll-state query's answer (`HtmlViewNode._askScrollStates`). */
+  get containerPseudo(): 0 | 1 | 2 {
+    return this._pseudoRules('containerSensitive');
+  }
+
+  private _pseudoRules(
+    state: 'hoverSensitive' | 'focusSensitive' | 'containerSensitive',
+  ): 0 | 1 | 2 {
     if (
       this._pseudo['first-letter'][state] ||
       this._pseudo['first-line'][state] ||
@@ -9572,12 +9584,22 @@ export class Cascade {
    * built again for, keeping every other element's style — or null for
    * none, which is a layout most of the time: a width a query does not
    * turn on changes no answer.
+   *
+   * An element no build styles — under a `display: none`, styled only for
+   * a page's read of it (`HtmlViewNode._styleOf`) — has nothing a build
+   * could make again, and no build would note its answer anew: reported,
+   * it was reported at every scroll after, each a build. What it read is
+   * forgotten instead, and `forgot` told, for the read that styles it next
+   * to ask again.
    */
   containersMoved(
     sizeOf: (el: Element) => ContainerSize | null | undefined,
     /** A scroll-state container's scroll states, as `sizeOf` its size:
      *  undefined where they stand as they were told last. */
     scrollOf: ((el: Element) => ScrollStates | undefined) | null = null,
+    /** Whether a build styles an element; absent, every one. */
+    built: ((el: Element) => boolean) | null = null,
+    forgot: ((el: Element) => void) | null = null,
   ): Set<Element> | null {
     if (!this._containerReads.size) return null;
     const sizes = new Map<Element, ContainerSize | null | undefined>();
@@ -9621,7 +9643,10 @@ export class Cascade {
               read.container,
             );
         if (now !== read.answer) {
-          moved.add(el);
+          if (built && !built(el)) {
+            this._containerReads.delete(el);
+            forgot?.(el);
+          } else moved.add(el);
           break;
         }
       }

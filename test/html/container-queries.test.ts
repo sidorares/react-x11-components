@@ -32,6 +32,7 @@ import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { HtmlViewNode as ViewNode } from '../../src/html/node.js';
+import { boxLayoutsMade } from '../../src/html/layout/block.js';
 
 afterEach(cleanup);
 
@@ -161,6 +162,78 @@ metric(
     assert.strictEqual(colorOf(el, 'title'), BLUE, 'stuck');
     assert.strictEqual(colorOf(el, 'back'), BLUE, 'something above');
     assert.strictEqual(colorOf(el, 'down'), BLUE, 'scrolled down');
+  },
+);
+
+metric(
+  'a header a scroll-state query hides is restyled in place as the wheel turns, and what reads a scroll state under display: none builds nothing',
+  async () => {
+    // chrome.dev/css-wrapped-2026: `scroll-state(scrolled: bottom)` gives its
+    // header a `translate`, which each turn of the wheel's direction built
+    // and laid out the document for; and a table of contents under a closed
+    // `<aside>` read the same query, which no build styles, so its answer
+    // was never noted again and every step of a scroll built the boxes
+    const pane = React.createRef<DrawnNode & { scrollTo(y: number): void }>();
+    await renderX11(
+      h(
+        'box',
+        { ref: pane, style: { width: 300, height: 200, overflow: 'scroll' } },
+        h(Html, {
+          source:
+            '<html><head><style>html{container-type:scroll-state}body{margin:0}' +
+            'header{position:sticky;top:0;height:20px;background:#ccc}' +
+            '@container scroll-state(scrolled: bottom) {' +
+            ' header { translate: 0 -100% } .toc { color: #0000ff } }' +
+            'aside{display:none}.tall{height:2000px}' +
+            '</style></head><body><header id="head">h</header>' +
+            '<aside><div class="toc" id="toc">toc</div></aside>' +
+            '<div class="tall"></div></body></html>',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 300, height: 200, ...(FONTS && { fonts: FONTS }) },
+    );
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const head = () => boxOf(el, 'head').y;
+    // a page's read styles the element nothing draws, and notes its answer
+    const toc = findById(el.document, 'toc')!;
+    assert.notStrictEqual(el.computedStyle(toc)!.color, 'rgb(0, 0, 255)');
+    const at = head();
+    const scroll = async (y: number) => {
+      await act(async () => pane.current!.scrollTo(y));
+      await act();
+      await act();
+    };
+    await scroll(100);
+    assert.ok(head() < at + 100, 'hidden, scrolling down');
+    // the boxes built, counted where a build is asked for
+    const proto = ViewNode.prototype as unknown as {
+      _invalidate(stale: number, ...rest: unknown[]): void;
+    };
+    const invalidate = proto._invalidate;
+    let builds = 0;
+    proto._invalidate = function (stale, ...rest) {
+      if (stale >= 2) builds += 1;
+      return invalidate.call(this, stale, ...rest);
+    };
+    try {
+      const laid = boxLayoutsMade();
+      for (let y = 120; y <= 400; y += 20) await scroll(y);
+      assert.strictEqual(builds, 0, 'down: nothing built');
+      const down = head() - 400;
+      await scroll(380);
+      assert.ok(head() - 380 > down, 'shown, scrolling up');
+      await scroll(400);
+      assert.strictEqual(head() - 400, down, 'hidden again');
+      assert.strictEqual(builds, 0, 'the header turned in place both ways');
+      assert.strictEqual(boxLayoutsMade() - laid, 0, 'and nothing laid out');
+      // and what nothing draws reads the scroll as it is, asked again
+      assert.strictEqual(el.computedStyle(toc)!.color, 'rgb(0, 0, 255)');
+    } finally {
+      proto._invalidate = invalidate;
+    }
   },
 );
 

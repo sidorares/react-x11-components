@@ -16099,8 +16099,11 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
     const boxes = this._containerBoxesOf(tree);
-    return cascade.containersMoved(containerSizer(tree, boxes), (el) =>
-      this._scrollStatesOf(boxes.get(el)),
+    return cascade.containersMoved(
+      containerSizer(tree, boxes),
+      (el) => this._scrollStatesOf(boxes.get(el)),
+      (el) => tree.styles.has(el),
+      () => (this._unboxed = null),
     );
   }
 
@@ -16389,7 +16392,12 @@ export class HtmlViewNode extends Node {
    * After a scroll, which moves no layout: where a container's scroll
    * states answer a query otherwise now — a header stuck, a list scrolled
    * to its end — the elements under it are styled again, as a layout's
-   * new sizes style a size container's.
+   * new sizes style a size container's: in place where that is all that
+   * changed, as a change a script tells is (`_restyleChanged`), and in a
+   * build where not. chrome.dev/css-wrapped-2026 hides its header with
+   * `@container scroll-state(scrolled: bottom)` and a `translate`, and each
+   * turn of the wheel's direction built and laid out 7,000 of its boxes,
+   * most of a second, where it is a transform taken in place.
    */
   private _askScrollStates(): void {
     const tree = this._tree;
@@ -16399,8 +16407,29 @@ export class HtmlViewNode extends Node {
     const moved = cascade.containersMoved(
       () => undefined,
       (el) => this._scrollStatesOf(boxes.get(el)),
+      (el) => tree.styles.has(el),
+      () => (this._unboxed = null),
     );
-    if (moved) this._invalidate(Stale.Boxes, moved, true);
+    if (!moved) return;
+    if (this._stale === Stale.Nothing) {
+      const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+      const reach = withDescendants(moved, limit);
+      if (
+        this._restyleInPlace(
+          reach ?? EMPTY_SET,
+          (el) => moved.has(el),
+          cascade.containerPseudo,
+          limit,
+          reach ? null : moved,
+          BOX_LENGTHS,
+        )
+      ) {
+        if (this._resizedInPlace.length) this._layoutOwed(this._resizedInPlace);
+        this._scheduleFrame();
+        return;
+      }
+    }
+    this._invalidate(Stale.Boxes, moved, true);
   }
 
   /** The way the pane scrolled the root since it was last asked, noted as
