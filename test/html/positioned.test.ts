@@ -7,6 +7,7 @@ import { Html, useHtmlHandle } from '../../src/index.js';
 import {
   appendChild,
   createHtmlElement as createElement,
+  createText,
 } from '../../src/html/index.js';
 import { setModal } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
@@ -15,7 +16,11 @@ import { scrollBarsOf, thumbRect } from '../../src/html/layout/scroll.js';
 import { onPage } from '../../src/html/layout/writing.js';
 import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
 import { layered, layersWalked, stackingOf } from '../../src/html/paint.js';
-import { containsOutOfFlow } from '../../src/html/layout/block.js';
+import {
+  blocksKept,
+  boxLayoutsMade,
+  containsOutOfFlow,
+} from '../../src/html/layout/block.js';
 import {
   areaTracks,
   parsePositionArea,
@@ -5020,3 +5025,71 @@ test('a sticky box in an absolute box that escapes a scroll container keeps to t
   // held at the top of the viewport, which is 1000px down the document
   assert.strictEqual(rect('s').y, 1000);
 });
+
+metric(
+  'a document with an anchor keeps the blocks no anchor places, and an anchored box follows its anchor where a change moved it',
+  async () => {
+    // a tree with anchors kept no block at all: chrome.dev/css-wrapped-2026,
+    // whose demos anchor a few boxes, laid out all of its 9,900 boxes five
+    // times over at every change a scroll made
+    const sections = Array.from(
+      { length: 8 },
+      (_, i) =>
+        `<section><p>section ${i} with a line of words in it</p></section>`,
+    ).join('');
+    const source = (more: string) =>
+      '<style>body{margin:0;width:300px}p{margin:0 0 4px}' +
+      '#a{anchor-name:--a;width:40px;height:10px}' +
+      '#p{position:absolute;position-anchor:--a;top:anchor(bottom);' +
+      'left:anchor(right);width:20px;height:20px}' +
+      '#h{width:30px;position:absolute;position-area:bottom;' +
+      'position-anchor:--a;position-try-fallbacks:flip-block}' +
+      '#d{height:inherit}</style>' +
+      `<section><p id="t">top${more}</p></section>` +
+      sections +
+      '<div id="a"></div><div id="p"></div><div id="h"><div id="d">x</div></div>' +
+      sections;
+    const { node } = await render(source(''), 300);
+    const el = view(node);
+    await act();
+    const was = boxOf(el, 'a').y;
+    const top = findById(el.document, 't')!;
+    const text = createText(
+      ' and enough more words to take another line or two',
+    );
+    appendChild(top, text);
+    const before = boxLayoutsMade();
+    const kept = blocksKept();
+    el.touchDocument([
+      {
+        type: 'childList',
+        target: top,
+        addedNodes: [text],
+        removedNodes: [],
+        previousSibling: null,
+        nextSibling: null,
+      },
+    ]);
+    await act();
+    const made = boxLayoutsMade() - before;
+    // the paragraph, what holds it and what an anchor places, and the other
+    // sections kept: where every box of the document was laid out again
+    assert.ok(made <= 10, `${made} boxes laid out`);
+    assert.ok(blocksKept() - kept >= 15, 'the other sections kept');
+    const { node: fresh } = await render(
+      source(' and enough more words to take another line or two'),
+      300,
+    );
+    const whole = view(fresh);
+    for (const id of ['a', 'p', 'h', 'd']) {
+      const kept = boxOf(el, id);
+      const laid = boxOf(whole, id);
+      assert.deepStrictEqual(
+        [kept.x, kept.y, kept.width, kept.height],
+        [laid.x, laid.y, laid.width, laid.height],
+        id,
+      );
+    }
+    assert.ok(boxOf(el, 'a').y > was, 'the anchor moved down');
+  },
+);

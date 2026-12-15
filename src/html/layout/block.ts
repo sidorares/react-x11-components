@@ -1456,6 +1456,23 @@ function noteBlockers(
   while (stack.length) {
     const box = stack.pop()!;
     const position = box.style.position;
+    // what an anchor places is placed after the flow, and what it holds may
+    // inherit insets or sizes its anchor functions or a position option came
+    // to (`inheritAnchored`), which no style says until its layout and which
+    // each option it tries makes again: all of it is laid out every time,
+    // and walked by those passes
+    if (box.outOfFlow && placedByAnchor(box.style)) {
+      for (let up: Box | null = box; up && !moved.has(up); up = up.parent) {
+        moved.add(up);
+      }
+      const held = [...box.children];
+      while (held.length) {
+        const at = held.pop()!;
+        moved.add(at);
+        blockers.add(at);
+        for (const child of at.children) held.push(child);
+      }
+    }
     if (movesAfterFlow(box)) {
       for (let up: Box | null = box; up && !moved.has(up); up = up.parent) {
         moved.add(up);
@@ -1493,9 +1510,14 @@ function noteBlockers(
         box.cut !== 0)
     ) {
       const placed = box.outOfFlow || box.topLayer;
-      // the box it is placed against, which holds it whole
+      // the box it is placed against, which holds it whole — but for one an
+      // anchor places, which is placed against wherever that anchor is, and
+      // is laid out with every box up to the root (`placedByAnchor`)
       const containing =
-        placed && !box.topLayer && box.style.position !== 'fixed'
+        placed &&
+        !box.topLayer &&
+        box.style.position !== 'fixed' &&
+        !placedByAnchor(box.style)
           ? containingBlockFor(box)
           : null;
       if (!placed || !movesWithFlow(box, containing)) {
@@ -1510,6 +1532,28 @@ function noteBlockers(
     }
     for (const child of box.children) stack.push(child);
   }
+}
+
+/**
+ * Whether a box out of the flow is placed by an anchor (CSS Anchor
+ * Positioning 1): one it names, or its implicit one, through an inset, a
+ * size, a `position-area`, its position options or `anchor-center`. Where
+ * it is turns on where the anchor is, anywhere in the document, so no block
+ * around it is kept (`noteBlockers`): a tree with anchors had kept none at
+ * all, and chrome.dev/css-wrapped-2026, whose demos anchor a few boxes,
+ * laid out all of its 9,900 boxes five times over at every step of a
+ * scroll that showed or hid its header, some 2.5 s each.
+ */
+function placedByAnchor(s: ComputedStyle): boolean {
+  return (
+    s.positionAnchor !== null ||
+    s.anchorInsets !== null ||
+    s.anchorSizes !== null ||
+    s.positionArea !== null ||
+    s.positionTryFallbacks !== null ||
+    s.justifyAnchorCenter ||
+    s.alignAnchorCenter
+  );
 }
 
 /**
@@ -1528,6 +1572,7 @@ function noteBlockers(
 function movesWithFlow(box: Box, containing: Box | null): boolean {
   const s = box.style;
   if (s.position !== 'absolute' || box.topLayer) return false;
+  if (placedByAnchor(s)) return false;
   if (s.top !== AUTO || s.right !== AUTO || s.bottom !== AUTO) return false;
   if (s.left !== AUTO) return false;
   if (typeof s.width !== 'number' || typeof s.height !== 'number') {
@@ -2035,7 +2080,7 @@ function layoutDocumentPass(
     (until !== undefined || above !== undefined) && !LAID_WHOLE.has(tree);
   if (cuts && !OUT_OF_FLOW.has(tree)) escapes(tree);
   const keep = cuts && above !== undefined ? keepAbove(tree, above) : null;
-  const reusing = !cuts && !tree.anchors && !tree.firstLine && !tree.foreign;
+  const reusing = !cuts && !tree.firstLine && !tree.foreign;
   const ctx: LayoutContext = {
     fonts,
     shapeImages: shapeImagesOf(tree),
