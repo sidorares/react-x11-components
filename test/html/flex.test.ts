@@ -5382,6 +5382,49 @@ test('a row of flex-wrap: balance lays its items out on the lines it breaks, as 
   );
 });
 
+test('a column of flex-wrap: balance breaks its lines at its height, or its greatest one, and is as tall as its tallest line', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-direction:column;' +
+      'flex-wrap:balance;width:300px;column-gap:7px;row-gap:5px;' +
+      'align-content:flex-start}' +
+      '.f>div{width:40px;height:80px}#h{height:300px}#m{max-height:300px}' +
+      '#w{flex-wrap:wrap;height:300px}</style>' +
+      '<div class="f" id="h"><div id="h1"></div><div id="h2"></div>' +
+      '<div id="h3"></div><div id="h4"></div></div>' +
+      '<div class="f" id="m"><div id="m1"></div><div id="m2"></div>' +
+      '<div id="m3"></div><div id="m4"></div></div>' +
+      '<div class="f" id="w"><div></div><div></div><div></div>' +
+      '<div id="w4"></div></div>',
+  );
+  const el = view(node);
+  const at = (id: string, parent: string) => {
+    const b = boxOf(el, id);
+    const p = boxOf(el, parent);
+    return [b.x - p.x, b.y - p.y];
+  };
+  // two and two, where `wrap` puts three and one
+  assert.deepStrictEqual(
+    ['h1', 'h2', 'h3', 'h4'].map((id) => at(id, 'h')),
+    [
+      [0, 0],
+      [0, 85],
+      [47, 0],
+      [47, 85],
+    ],
+  );
+  assert.deepStrictEqual(at('w4', 'w'), [47, 0], 'wrap: three and one');
+  assert.strictEqual(boxOf(el, 'h').height, 300);
+  // at its greatest height, and as tall as two items and the gap
+  assert.deepStrictEqual(
+    ['m2', 'm3'].map((id) => at(id, 'm')),
+    [
+      [0, 85],
+      [47, 0],
+    ],
+  );
+  assert.strictEqual(boxOf(el, 'm').height, 165);
+});
+
 test('a row of flex-wrap: balance with room across for align-content to share out breaks greedily, and one with none balances', async () => {
   // a node between two lines would take a share of the room, so such a
   // row is broken as `wrap` breaks it; lines taller than the row leave it
