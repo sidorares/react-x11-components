@@ -182,3 +182,36 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'a <template for> streamed in patches the markers already in the document, and one with no markers is put in inert',
+  async () => {
+    const page = await policed(
+      '',
+      `<section id="s"><?start name="r">Loading…<?end></section><div id="m"><?marker name="k"></div><script>
+      (async function () {
+        var out = [], s = document.getElementById('s'), m = document.getElementById('m');
+        out.push(s.firstChild.nodeType + ',' + s.firstChild.target + ',' + s.firstChild.data);
+        var w = document.body.streamAppendHTMLUnsafe().getWriter();
+        await w.write('<template for="r"><p>H');
+        await w.write('i</p></template><template for="k"><b>k</b></template><template for="none">x</template>');
+        await w.close();
+        out.push(s.innerHTML);
+        out.push(m.innerHTML);
+        out.push(document.querySelectorAll('template[for]').length);
+        m.appendHTMLUnsafe('<?marker name="z">');
+        m.afterHTMLUnsafe('<template for="z"><i>z</i></template>');
+        out.push(m.innerHTML);
+        console.log('out ' + out.join('|'));
+      })();
+    </script>`,
+    );
+    const out = (await page.until('out')).split('|');
+    assert.equal(out[0], '7,start,name="r"');
+    assert.equal(out[1], '<p>Hi</p>');
+    assert.equal(out[2], '<b>k</b>');
+    assert.equal(out[3], '1', 'the unmatched template stays');
+    assert.equal(out[4], '<b>k</b><i>z</i>');
+    page.unmount();
+  },
+);

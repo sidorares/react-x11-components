@@ -3441,6 +3441,25 @@ has moved, and `streamHTML` empties its node as it is called.
 `runScripts` takes no `TrustedHTMLParserOptions` yet, and a stream's
 `Unsafe` form asks no policy for its parser options.
 
+**A `<template for>` patches the markers it names** (WICG's declarative
+partial updates, out-of-order streaming).
+`<?start name="x">`, `<?end>` and `<?marker name="x">` are processing
+instructions in HTML, their targets and attributes case-sensitive; any other
+`<?…>` is still a bogus comment, as HTML's parser has it (`_markerAt`).
+As the parser closes a `<template for="x">`, the first marker named `x` in
+its tree is found, past no template's contents (`findPatchMarkers`): what
+stands between a start and its end goes, or to the parent's end where it has
+none, what the template holds goes where it stood, and the markers and the
+template go after it (`applyPatch`).
+A template whose markers are nowhere stays, inert.
+What a template brings that patches in turn is applied after it.
+The insertion and streaming methods patch the markers already in the tree
+they insert into, through the host's changes (`_patchWith`), so the page's
+observers hear of it; the document's own parse patches its tree directly.
+Content goes in when the template closes, not as it is parsed, and
+`MutationObserver`'s `activeTemplateAttributeFilter` and the `<template for
+src>` fetch are not here.
+
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
 — is what `getSelection()` answers the next time the page reads it, as a

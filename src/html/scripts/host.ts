@@ -106,6 +106,7 @@ import type { MediaEventKind } from '../media.js';
 import {
   attachShadow,
   parseFragment,
+  applyPatchesIn,
   shadowRootOf,
   streamingFragment,
 } from '../dom.js';
@@ -10184,6 +10185,7 @@ export class DomHost {
         if (where === 'replace' && node.parent === place.parent) {
           this._take(node as ChildNode);
         }
+        this._patchWith(kids);
         if (!this._inDocument(place.parent)) this._imagesMade(kids);
         return null;
       },
@@ -21403,7 +21405,18 @@ export class DomHost {
     if (!kids.length) return;
     const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
     this._put(stream.parent, made, stream.before);
+    this._patchWith(made);
     if (!this._inDocument(stream.parent)) this._imagesMade(made);
+  }
+
+  /** Each `<template for>` an insertion method put in applied where its
+   *  markers are in the tree it went into (declarative partial updates),
+   *  through the changes the page's observers hear of. */
+  private _patchWith(kids: readonly ChildNode[]): void {
+    applyPatchesIn(kids, {
+      take: (node) => this._take(node),
+      put: (parent, nodes, before) => this._put(parent, nodes, before),
+    });
   }
 
   /** What a parse made, sanitized by a configuration the page's realm made

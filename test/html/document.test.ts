@@ -2827,3 +2827,70 @@ test('an HTML 4.01 doctype with an empty system identifier is quirks mode, as on
     );
   }
 });
+
+test('a <template for> patches the markers it names: a start to its end replaced, a marker put before, each case-sensitive, and an unmatched template left inert', () => {
+  const source = new HtmlSource();
+  source.setSource(
+    '<div id="placeholder"><?Start name="a"?><?ENd><?MARKER name="b"?><?marker Name="d"><?marker name="E"><?marker name="f"></div>' +
+      '<template for="a">a</template><template for="b">b</template><template for="d">d</template>' +
+      '<template for="e">e</template><template for="E">E</template><template for="f">f</template>' +
+      '<p id="p">A: <?start name="w1">Loading…<?end> end</p>' +
+      '<p id="q"><?start name="u">to the end<i>i</i></p>' +
+      '<template for="w1"><b>one</b></template>' +
+      '<template for="u"><b>u</b><div id="box"><?start name="n">old<?end></div><template for="n">new</template></template>',
+    true,
+  );
+  const doc = source.document as unknown as ChildNode;
+  const all = (n: ChildNode): ChildNode[] => [
+    n,
+    ...((n as Element).children ?? []).flatMap(all),
+  ];
+  const nodes = all(doc);
+  const byId = (id: string) =>
+    nodes.find((n) => (n as Element).attribs?.id === id) as Element;
+  const textOf = (n: ChildNode): string =>
+    n.type === 'text'
+      ? (n as unknown as { data: string }).data
+      : ((n as Element).children ?? []).map(textOf).join('');
+  assert.strictEqual(textOf(byId('placeholder')), 'Ef');
+  assert.strictEqual(
+    nodes.filter(
+      (n) => (n as Element).name === 'template' && (n as Element).attribs.for,
+    ).length,
+    4,
+    'the four unmatched templates stay',
+  );
+  assert.strictEqual(textOf(byId('p')), 'A: one end');
+  assert.deepStrictEqual(
+    byId('p').children.map((n) => n.type),
+    ['text', 'tag', 'text'],
+    'the markers go with what they held',
+  );
+  assert.strictEqual(
+    textOf(byId('q')),
+    'unew',
+    'a start with no end runs to its parent end, and a template it brings patches in turn',
+  );
+  const unmatched = byId('placeholder').children[3] as unknown as {
+    type: string;
+    name: string;
+  };
+  assert.strictEqual(unmatched.type, 'directive');
+  assert.strictEqual(
+    unmatched.name,
+    '?marker',
+    'an unmatched marker is still a processing instruction',
+  );
+});
+
+test('a document whose <template for> patches draws what it brought, and draws nothing of the markers left', async () => {
+  const { node } = await render(
+    '<p>A: <?start name="w1">Loading…<?end></p><p>B: <?marker name="w2"><?marker name="none"></p>' +
+      '<template for="w1"><b>patched one</b></template>' +
+      '<template for="w2"><b>patched two</b></template>',
+  );
+  assert.strictEqual(
+    drawnText(view(node)).replace(/\s+/g, ' ').trim(),
+    'A: patched oneB: patched two',
+  );
+});
