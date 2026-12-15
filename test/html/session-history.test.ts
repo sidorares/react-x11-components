@@ -1057,7 +1057,9 @@ test(':navigation-source matches the link or the form that started the navigatio
        return ['l', 'o', 'f'].map(function (id) {
          return getComputedStyle(document.getElementById(id))
            .getPropertyValue('--m') === 'matched' ? 1 : 0;
-       }).join('');
+       }).join('') + ' ' +
+         // and a page's own query finds what the cascade matches
+         (document.querySelector(':navigation-source') || { id: '-' }).id;
      };
      navigation.onnavigate = function (e) {
        seen.push('navigate ' + m());
@@ -1080,7 +1082,7 @@ test(':navigation-source matches the link or the form that started the navigatio
      </script>`,
   );
   const at = JSON.parse(await page.until('at'));
-  assert.equal(at[2], '000', 'nothing before a navigation');
+  assert.equal(at[2], '000 -', 'nothing before a navigation');
   const find = (n: unknown): DrawnNode | null => {
     const node = n as { kind?: string; children?: unknown[] };
     if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
@@ -1098,15 +1100,15 @@ test(':navigation-source matches the link or the form that started the navigatio
     fireEvent.mouseUp(node, { dx, dy });
   });
   assert.deepEqual(JSON.parse(await page.until('step1')), [
-    'navigate 100',
-    'handler 100',
-    'after 000',
+    'navigate 100 l',
+    'handler 100 l',
+    'after 000 -',
   ]);
   // a form a script submits, with no submitter, is its own source
   assert.deepEqual(JSON.parse(await page.until('step2')), [
-    'navigate 001',
-    'handler 001',
-    'after 000',
+    'navigate 001 f',
+    'handler 001 f',
+    'after 000 -',
   ]);
   page.result.unmount();
 });
