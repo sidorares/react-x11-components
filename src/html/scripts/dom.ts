@@ -309,6 +309,14 @@ export function installDom(
   let mediaTreeOp:
     ((op: string, a: Primitive, b: Primitive) => (() => void) | null) | null =
     null;
+  /** A `requestResize()` of a window whose document is shown in no
+   *  `<iframe>`, or did not opt in (CSS Sizing 4, 5.3.2). */
+  function resizeRefused(): never {
+    throw new DOMException(
+      "Failed to execute 'requestResize' on 'Window': The document is not in an iframe, or has not opted in to responsive embedded sizing.",
+      'NotAllowedError',
+    );
+  }
   const call = (
     op: string,
     a?: Primitive,
@@ -20500,6 +20508,11 @@ export function installDom(
       // nothing of a frame's is the page's to close (HTML 7.2.2.3), and what
       // it opens the page opens
       close() {},
+      // its frame given its document's size (CSS Sizing 4, 5.3.2), which the
+      // view drawing that document works out
+      requestResize() {
+        if (!call('requestResize', frame._id)) resizeRefused();
+      },
       // its document takes the focus (HTML 7.2.7)
       focus() {
         call('focusDocument', frame._id);
@@ -65390,6 +65403,11 @@ export function installDom(
     }
     consumeActivation();
   };
+  // CSS Sizing 4, 5.3.2: the `<iframe>` the document is shown in given its
+  // size, where it is shown in one and opted in to
+  define('requestResize', () => {
+    if (!call('requestResize', '')) resizeRefused();
+  });
   define('resizeTo', (width: Any, height: Any) => {
     pipResizeAllowed();
     resizeWindow(Number(width) || 0, Number(height) || 0);

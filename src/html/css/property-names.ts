@@ -423,6 +423,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'font-weight',
   'font-width',
   'forced-color-adjust',
+  'frame-sizing',
   'gap',
   'glyph-orientation-vertical',
   'grid',

@@ -1050,6 +1050,10 @@ export interface HandleInternals {
    *  in CSS pixels (`HtmlViewNode.documentSize`): the root's
    *  `scrollWidth` and `scrollHeight`, laid out first. */
   documentSize(): { width: number; height: number };
+  /** The window's `requestResize()` (`HtmlViewNode.requestResize`): the
+   *  `<iframe>` the document is shown in given its size, false where the
+   *  document is shown in none or did not opt in. */
+  requestResize?(): boolean;
   /** What is under the pointer now, where it is over the document. */
   pointerElement(): Element | null;
   /** The element of the document's that has the focus as the cascade has
@@ -12821,6 +12825,24 @@ export class DomHost {
         this.flush();
         const size = this._handle.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
+      },
+    ],
+    // a window's `requestResize()` (CSS Sizing 4, 5.3.2): its document's,
+    // or with a frame element, the document that frame shows, given its
+    // frame's size by the view drawing it; '1' where it was, '' where the
+    // document is in no `<iframe>` or did not opt in
+    [
+      'requestResize',
+      function (op, a, b, c, d) {
+        this.flush();
+        if (!a) return this._handle.requestResize?.() ? '1' : '';
+        const frame = this._element(a);
+        const doc = this._s.frames.get(frame);
+        const view = doc
+          ? (this._s.drawn.get(doc) as
+              { requestResize?(): boolean } | undefined)
+          : undefined;
+        return view?.requestResize?.() ? '1' : '';
       },
     ],
     // a scroll container in the document: where it is scrolled to, how

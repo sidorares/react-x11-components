@@ -48,3 +48,63 @@ test("a frame's document no view draws runs its animations as a page reads its s
   // half way to the frame's 100vw, 300px, where it read neither
   assert.equal(await page.until('style'), '150px 5px');
 });
+
+test("frame-sizing takes a frame's size from its document, where the document opts in", async () => {
+  const doc = (meta: boolean, h: number) =>
+    (meta ? "<meta name='responsive-embedded-sizing'>" : '') +
+    `<style>body{margin:0}</style><div style='height:${h}px;width:40px'></div>`;
+  const page = await scriptedPage(
+    '<style>iframe{border:0;width:100px;frame-sizing:content-height}' +
+      '#w{frame-sizing:content-width;height:20px;width:auto}' +
+      '#a{frame-sizing:auto}</style>' +
+      `<iframe id="h" srcdoc="${doc(true, 500)}"></iframe>` +
+      `<iframe id="n" srcdoc="${doc(false, 500)}"></iframe>` +
+      `<iframe id="a" srcdoc="${doc(true, 500)}"></iframe>` +
+      `<iframe id="w" srcdoc="${doc(true, 10)}"></iframe>` +
+      '<script>onload = function () {' +
+      '  var t = setInterval(function () {' +
+      '    var r = function (id) {' +
+      '      var b = document.getElementById(id).getBoundingClientRect();' +
+      '      return b.width + "x" + b.height;' +
+      '    };' +
+      '    if (r("h") === "100x150") return;' +
+      '    clearInterval(t);' +
+      '    console.log("sizes " + ["h", "n", "a", "w"].map(r).join(" "));' +
+      '  }, 20);' +
+      '};</script>',
+  );
+  // the document's height where it opted in; HTML's 150 where it did not,
+  // or where frame-sizing is auto; and across, the width it is laid out at
+  assert.equal(await page.until('sizes'), '100x500 100x150 100x150 300x20');
+});
+
+test("requestResize gives a frame its document's size again, and a window in no frame refuses it", async () => {
+  const page = await scriptedPage(
+    '<style>iframe{border:0;width:100px;frame-sizing:content-height}</style>' +
+      '<iframe id="f" srcdoc="<meta name=responsive-embedded-sizing>' +
+      "<style>body{margin:0}</style><div style='height:200px'></div>\"></iframe>" +
+      '<iframe id="n" srcdoc="<p>n</p>"></iframe>' +
+      '<script>onload = function () {' +
+      '  var f = document.getElementById("f");' +
+      '  var tall = function () { return f.getBoundingClientRect().height; };' +
+      '  var t = setInterval(function () {' +
+      '    if (tall() !== 200) return;' +
+      '    clearInterval(t);' +
+      '    var d = f.contentDocument;' +
+      '    d.querySelector("div").style.height = "320px";' +
+      '    var before = tall();' +
+      '    f.contentWindow.requestResize();' +
+      '    var refused = [];' +
+      '    try { requestResize(); } catch (e) { refused.push(e.name); }' +
+      '    try { document.getElementById("n").contentWindow.requestResize(); }' +
+      '    catch (e) { refused.push(e.name); }' +
+      '    console.log("resized " + before + " " + tall() + " " + refused.join(" "));' +
+      '  }, 20);' +
+      '};</script>',
+  );
+  // a change after its load moves nothing until it asks
+  assert.equal(
+    await page.until('resized'),
+    '200 320 NotAllowedError NotAllowedError',
+  );
+});

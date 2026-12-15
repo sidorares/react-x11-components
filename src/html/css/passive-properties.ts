@@ -565,6 +565,19 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // it holds changes (`HtmlViewNode.fieldChanged`); a change of it builds
     // the box again, as a change of any passive property does
     'field-sizing': own('fixed', keyword('fixed', 'content')),
+    // which of an `<iframe>`'s sizes is its document's own (CSS Sizing 4,
+    // 5.3), read as its box is built (`frameSizingIntrinsic`) and again as
+    // that document says what it is (`HtmlViewNode.frameSized`)
+    'frame-sizing': own(
+      'auto',
+      keyword(
+        'auto',
+        'content-width',
+        'content-height',
+        'content-block-size',
+        'content-inline-size',
+      ),
+    ),
     // where a scroll container's `::scroll-marker-group` goes and the mode
     // it is in (CSS Overflow 5, 3.1.3), as written; computed with the mode
     // said, `links` where none is, as WPT's scroll-markers-computed has it

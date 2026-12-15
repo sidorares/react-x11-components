@@ -7178,19 +7178,12 @@ definite, where Chrome measures it at that height.
 breaker does: as many lines as `wrap` makes, each scored as the square of the
 room it leaves, and the breaks that score least taken, so four items of 80 in
 a row of 300 are two and two where `wrap` puts three and one.
-A column's lines are broken the same way at its height, or at its greatest one
-where it has none, and a column with only a greatest height is as tall as its
-tallest balanced line.
 `flex-line-count` asks for at least that many lines.
-Yoga breaks lines greedily, and is handed a node between two lines that it
-puts on a line of its own: across a row as wide as the row and as tall as the
-gap, and down a column as tall as the column and of no width, the lines then
-placed across it by this engine as a column's always are.
-Not done: a column with neither a height nor a greatest one, which is one
-line whatever `flex-line-count` asks; a column measured for its widest, whose
-lines are broken as `wrap` breaks them; and a row with room across that
-`align-content` shares out among its lines, which would give such a node a
-share, and breaks greedily too.
+Yoga breaks lines greedily, and is handed a node as wide as the row between
+two lines and as tall as the gap, which it puts on a line of its own.
+Not done: a column, which breaks as `wrap` does, since Yoga breaks a column of
+no height nowhere; and a row with room across that `align-content` shares out
+among its lines, which would give such a node a share, and breaks greedily too.
 In a column that wraps, each line is as wide as its widest item, every item
 `fit-content` (9.4, steps 7 and 8), and is placed across the box by this
 engine, Yoga laying out only what goes down it: `align-content` centres, ends
@@ -8890,6 +8883,25 @@ with a function in it going over half way.
   A placeholder is set in its `::placeholder`'s font, and a field showing
   one is as tall as a line of whichever of the two fonts is the larger.
   A list box shows every one of its rows, whatever its `size`.
+- `frame-sizing` (CSS Sizing 4, 5.3) on an `<iframe>`: `content-width`,
+  `content-height`, `content-block-size` and `content-inline-size`, the last
+  two by the frame's own writing mode, take that dimension of the frame's
+  natural size from its document's scrolling area, where the document opted
+  in with `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
+  dimension is HTML's 300 by 150, and a `width` or a `height` of the frame's
+  own wins, as it does over any natural size.
+  The size is taken at the document's first layout after its parse ends, at
+  its `load`, and at its window's `requestResize()`, and at no other change,
+  so a frame grows to its document and stays there; `requestResize()` is a
+  `NotAllowedError` in a window in no `<iframe>`, or whose document did not
+  opt in.
+  The viewport the document first gave its size in is locked, as the
+  specification has it, so the size is never less than that.
+  The frame learns the size from the view drawing its document, which only
+  `<Html scripts>`'s frames tell it: a host that mounts its own view over a
+  frame gives it none.
+  A document that goes on to another that did not opt in takes its frame
+  back to 300 by 150.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
