@@ -18,7 +18,14 @@ export const QUESTIONS: Readonly<Record<string, string>> = {
   camera: 'use your camera',
   microphone: 'use your microphone',
   'display-capture': 'see your screen',
+  geolocation: 'know your location',
 };
+
+/** What a page has where the user has said nothing, as Chrome has it: the
+ *  motion sensors, which `DeviceOrientationEvent` and the Generic Sensor API
+ *  read and which Chrome asks nobody about. Refused, the Emulation panel's
+ *  device orientation reached no page. */
+const GRANTED_UNASKED = new Set(['accelerometer', 'gyroscope', 'magnetometer']);
 
 /** A page's question, waiting for its user. */
 export interface PermissionAsk {
@@ -33,6 +40,7 @@ export function unanswered(name: string, origin: string): HtmlPermissionState {
   // an opaque origin has nothing to keep an answer under
   if (origin === 'null') return 'denied';
   if (name in QUESTIONS) return 'prompt';
+  if (GRANTED_UNASKED.has(name)) return 'granted';
   // a press is all a write of the clipboard needs (`clipboard.ts`)
   return name === 'clipboard-write' ? 'prompt' : 'denied';
 }
