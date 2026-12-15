@@ -1094,6 +1094,13 @@ export interface DocumentInteraction {
   /** Where a press at a logical window point would put a text field's
    *  caret (`Forms.indexAt`). */
   controlIndexAt(el: Element, x: number, y: number): number | null;
+  /** Where `[start, end)` of what a text field holds is drawn, in logical
+   *  window pixels, a rectangle a line (`Forms.rangeRects`). */
+  controlRangeRects(
+    el: Element,
+    start: number,
+    end: number,
+  ): { x: number; y: number; width: number; height: number }[] | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
   pickFiles(el: Element): void;

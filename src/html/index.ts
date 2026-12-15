@@ -2145,6 +2145,9 @@ export function makeHtmlHandle(
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+    controlRangeRects: (element: Element, start: number, end: number) =>
+      nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
+      null,
     textRects: (
       start: AnyNode,
       startOffset: number,
@@ -2517,6 +2520,8 @@ function documentInteraction(
     showSelection: () => live.current?.forms.showSelection(),
     controlSelection: (el) => live.current?.forms.selection(el) ?? null,
     controlIndexAt: (el, x, y) => live.current?.forms.indexAt(el, x, y) ?? null,
+    controlRangeRects: (el, start, end) =>
+      live.current?.forms.rangeRects(el, start, end) ?? null,
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,

@@ -10786,6 +10786,23 @@ rules on or off paints the text again.
 A highlight a page sets after a box was painted on a surface of its own — a
 vertical line's frame, a faded or turned box — is painted on a new one, as a
 selection is.
+`createValueRange(start, end)` on a `<textarea>` and on an `<input>` of type
+`text`, `search`, `tel`, `url` or `password` makes an `OpaqueRange` (the
+OpaqueRange proposal, whatwg/html#11478): an `AbstractRange` over UTF-16
+offsets of what the field holds, its containers null, made by nothing else.
+An offset past the value's end is an `IndexSizeError`, another type a
+`NotSupportedError`, and an end before the start is brought to it.
+It is live: typing and `setRangeText()` move its offsets as an edit moves a
+range's, worked out from the value before and after; a value a script sets
+whole, or a change of `type`, takes them back to 0; and `disconnect()`, the
+field leaving its document or a type it is not made in end it, its offsets 0
+and its rectangles none.
+`getClientRects()` and `getBoundingClientRect()` are where the field's widget
+draws that text, a rectangle a line, and none while no widget is mounted.
+A `Highlight` takes one, and `highlightsFromPoint` finds it.
+Not done: drawing it.
+The text is the widget's, which core's `<textinput>` and `<textarea>` draw
+with one band of their own, their selection, and no way to be handed others.
 
 **Target text:** `::target-text` is the text `baseUrl`'s text directives
 found, drawn as a custom highlight is, over the custom highlights and under
