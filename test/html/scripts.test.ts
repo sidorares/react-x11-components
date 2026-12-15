@@ -17279,11 +17279,16 @@ test("setRangeText edits a field's text and selects as its mode says, and a valu
 
 test("createValueRange makes an OpaqueRange over a field's value that follows its edits, starts again where the value is set whole, and is drawn where its widget draws the text", async () => {
   const doc = await hosted(
-    '<p id="out"></p><p id="rects"></p>' +
+    '<input id="j" style="font:16px Arial;width:280px" value="author:me category:css year:2026">' +
       '<input id="i" style="font:16px Arial;width:280px" value="author:me category:css year:2026">' +
+      '<p id="out"></p><p id="rects"></p><p id="early"></p>' +
       '<textarea id="t">abc</textarea><input id="n" type="number"><script>' +
       'var i = document.getElementById("i"), t = document.getElementById("t"); var r = [];' +
       'var q = i.createValueRange(10, 22);' +
+      // before the field's widget is mounted, where the view will put it,
+      // in a field nothing edits
+      'var jq = document.getElementById("j").createValueRange(10, 22);' +
+      'var early = jq.getBoundingClientRect();' +
       'function at(x) { r.push(x.startOffset + "-" + x.endOffset); }' +
       'r.push(q.constructor.name, q instanceof AbstractRange, q.startContainer === null, q.endContainer === null, q.collapsed); at(q);' +
       'CSS.highlights.set("cat", new Highlight(q));' +
@@ -17302,6 +17307,9 @@ test("createValueRange makes an OpaqueRange over a field's value that follows it
       "document.getElementById('out').textContent = r.join('|');" +
       'setTimeout(function () {' +
       '  var b = i.getBoundingClientRect(), w = q.getBoundingClientRect();' +
+      '  var late = jq.getBoundingClientRect();' +
+      // where the widget, mounted since, draws it, within a pixel
+      "  document.getElementById('early').textContent = [early.width > 20, Math.abs(early.left - late.left) < 1, Math.abs(early.top - late.top) < 1, Math.abs(early.width - late.width) < 1, Math.abs(early.height - late.height) < 1].join(',');" +
       '  var none = i.createValueRange(0, 0).getClientRects().length;' +
       "  document.getElementById('rects').textContent = [w.width > 20, w.left > b.left, w.right < b.right," +
       '    w.top >= b.top, w.bottom <= b.bottom, q.getClientRects().length, none].join(",");' +
@@ -17332,6 +17340,12 @@ test("createValueRange makes an OpaqueRange over a field's value that follows it
   assert.strictEqual(
     await settled(doc, 'rects', (t) => t !== ''),
     'true,true,true,true,true,1,0',
+  );
+  // a range read in the script that made it, before the field's widget was
+  // mounted, is where the widget draws it once it is
+  assert.strictEqual(
+    await settled(doc, 'early', (t) => t !== ''),
+    'true,true,true,true,true',
   );
 });
 

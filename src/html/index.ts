@@ -2148,6 +2148,17 @@ export function makeHtmlHandle(
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
+    fieldRangeOffsets: (element: Element, start: number, end: number) => {
+      const node = nodeRef.current;
+      return (
+        node?.fieldRangeRects(
+          element,
+          String(node.interactive?.controlValue(element) ?? ''),
+          start,
+          end,
+        ) ?? null
+      );
+    },
     textRects: (
       start: AnyNode,
       startOffset: number,

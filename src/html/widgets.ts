@@ -148,6 +148,13 @@ export interface FormsOptions {
   topLayer?: TopLayer | null;
 }
 
+/** Where a text field's widget draws a range of what it holds, and where
+ *  the widget is, in logical window pixels (`Forms.rangeRects`). */
+export interface FieldRangeRects {
+  rects: { x: number; y: number; width: number; height: number }[];
+  box: { x: number; y: number; width: number; height: number };
+}
+
 export interface Forms {
   /** The document's own presses: its `<button>`s, `<label>`s, image
    *  buttons and summaries. */
@@ -258,11 +265,7 @@ export interface Forms {
    *  window pixels, a rectangle a line, as its mounted widget lays it out:
    *  an `OpaqueRange`'s rectangles. Null for what is no text field or has
    *  no widget. */
-  rangeRects(
-    el: Element,
-    start: number,
-    end: number,
-  ): { x: number; y: number; width: number; height: number }[] | null;
+  rangeRects(el: Element, start: number, end: number): FieldRangeRects | null;
   /** Select in a text field as a script's `setSelectionRange` does, its
    *  offsets clamped to its text: no event, and its widget shows it where
    *  one is mounted that takes it — as it does the next one mounted. False
@@ -1232,12 +1235,23 @@ export function useForms(options: FormsOptions): Forms {
         while (i + 1 < offsets.length && offsets[i + 1] <= unit) i++;
         return i;
       };
-      return field.textRangeRects(point(start), point(end)).map((r) => ({
+      const logical = (r: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      }) => ({
         x: r.x / scale,
         y: r.y / scale,
         width: r.width / scale,
         height: r.height / scale,
-      }));
+      });
+      return {
+        rects: field.textRangeRects(point(start), point(end)).map(logical),
+        // and where the widget is, which a widget mounted in this render
+        // and not laid out yet is not
+        box: logical(field.abs),
+      };
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;
