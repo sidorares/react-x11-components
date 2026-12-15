@@ -102,6 +102,56 @@ test('a page is drawn to with no vertex array bound, which a core profile has no
   assert.deepEqual([...pixels.subarray(0, 4)], [0, 255, 0, 255]);
 });
 
+test('an integer attribute is set by vertexAttribIPointer, which a page draws instances by', (t) => {
+  const context = contextOf(t);
+  if (!context) return;
+  // unkernel.dev draws its terminal's cells so, and with x11-dri before
+  // 0.10.0 the call went nowhere: every draw was INVALID_OPERATION, and the
+  // terminal black. 0xDEADBEEF is a value no float attribute carries.
+  const cells = Buffer.from(new Uint32Array([0xdeadbeef]).buffer).toString(
+    'base64',
+  );
+  context.run([
+    ['createShader', 1, VERTEX],
+    [
+      'shaderSource',
+      ['o', 1],
+      '#version 300 es\nlayout(location = 0) in vec2 p; layout(location = 1) in uint cell; flat out uint v; void main() { v = cell; gl_Position = vec4(p, 0.0, 1.0); }',
+    ],
+    ['compileShader', ['o', 1]],
+    ['createShader', 2, FRAGMENT],
+    [
+      'shaderSource',
+      ['o', 2],
+      '#version 300 es\nprecision highp float; flat in uint v; out vec4 color; void main() { color = v == 0xDEADBEEFu ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }',
+    ],
+    ['compileShader', ['o', 2]],
+    ['createProgram', 3],
+    ['attachShader', ['o', 3], ['o', 1]],
+    ['attachShader', ['o', 3], ['o', 2]],
+    ['linkProgram', ['o', 3]],
+    ['useProgram', ['o', 3]],
+    ['createVertexArray', 4],
+    ['bindVertexArray', ['o', 4]],
+    ['createBuffer', 5],
+    ['bindBuffer', ARRAY_BUFFER, ['o', 5]],
+    ['bufferData', ARRAY_BUFFER, ['b', 'Float32Array', QUAD], STATIC_DRAW],
+    ['enableVertexAttribArray', 0],
+    ['vertexAttribPointer', 0, 2, FLOAT, false, 0, 0],
+    ['createBuffer', 6],
+    ['bindBuffer', ARRAY_BUFFER, ['o', 6]],
+    ['bufferData', ARRAY_BUFFER, ['b', 'Uint32Array', cells], STATIC_DRAW],
+    ['enableVertexAttribArray', 1],
+    ['vertexAttribIPointer', 1, 1, 0x1405, 4, 0],
+    ['vertexAttribDivisor', 1, 1],
+    ['drawArraysInstanced', TRIANGLE_STRIP, 0, 4, 1],
+  ]);
+  assert.equal(context.run([['getError']]), 0);
+  const pixels = new Uint8ClampedArray(4 * 4 * 4);
+  context.present(pixels);
+  assert.deepEqual([...pixels.subarray(0, 4)], [0, 255, 0, 255]);
+});
+
 test("a program's status is the page's boolean, and a shader that does not compile says so", (t) => {
   const context = contextOf(t);
   if (!context) return;
