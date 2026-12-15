@@ -36,6 +36,7 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
   respondsToEmbedding,
@@ -1111,7 +1112,7 @@ export interface DocumentInteraction {
     el: Element,
     start: number,
     end: number,
-  ): { x: number; y: number; width: number; height: number }[] | null;
+  ): FieldRangeRects | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
   pickFiles(el: Element): void;
@@ -9122,6 +9123,77 @@ export class HtmlViewNode extends Node {
       }
     }
     return out.size ? out : null;
+  }
+
+  /**
+   * Where `[start, end)` of a text field's `text` is drawn, in CSS pixels
+   * from the corner of the field's border box, while no widget is mounted
+   * to say: an `OpaqueRange`'s
+   * rectangles asked for by a page's first script, before the render that
+   * mounts the field's widget (`Forms.rangeRects`). Placed as the widget
+   * will place it, from what the field was last reported as
+   * (`_reportControls`): at its content box where the page styled it, and
+   * inside the palette's frame and padding where the palette draws it
+   * (`fieldChrome`), a line of its font centred down it. One line, from the
+   * start of the field: a field scrolled or aligned otherwise is its
+   * widget's to say. Null for what was not reported as a text field.
+   */
+  fieldRangeRects(
+    el: Element,
+    text: string,
+    start: number,
+    end: number,
+  ): { x: number; y: number; width: number; height: number }[] | null {
+    this._settle();
+    const rect = this._controls.find((r) => r.element === el);
+    if (!rect || (rect.kind !== 'input' && rect.kind !== 'textarea')) {
+      return null;
+    }
+    const fonts = this._fonts();
+    const s = this._scale;
+    const box = this._tree && this._firstBoxesOf(this._tree).get(el);
+    if (!fonts || !box) return null;
+    const run = {
+      family: rect.bare?.fontFamily ?? rect.fontFamily,
+      size: (rect.bare?.fontSize ?? rect.fontSize) * s,
+      weight: box.style.fontWeight,
+      style: box.style.fontStyle === 'normal' ? 'normal' : 'italic',
+    } as const;
+    const measure = (part: string) => {
+      try {
+        return fonts.layout(
+          [{ text: part.replace(/ /g, '\u00a0'), ...run }],
+          run,
+          {},
+        );
+      } catch {
+        return null;
+      }
+    };
+    const before = measure(text.slice(0, start));
+    const range = measure(text.slice(start, end) || '\u200b');
+    if (!before || !range) return null;
+    const line = range.height / s;
+    const border = this._props().look.controlBorder;
+    // from the field's border box: its content box where the page styled
+    // it, and inside the palette's frame and padding where it did not
+    const inner = rect.bare
+      ? {
+          x: rect.bare.x - rect.x,
+          y: rect.bare.y - rect.y,
+          height: rect.bare.height,
+        }
+      : { x: border + 6, y: border, height: rect.height - 2 * border };
+    const x0 = inner.x;
+    const y0 = inner.y;
+    return [
+      {
+        x: x0 + (start ? before.width / s : 0),
+        y: y0 + (inner.height - line) / 2,
+        width: end > start ? range.width / s : 0,
+        height: line,
+      },
+    ];
   }
 
   /** `near`: only the controls within it are asked what is over them,

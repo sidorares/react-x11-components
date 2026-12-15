@@ -1502,6 +1502,14 @@ export interface HandleInternals {
     element: Element,
     start: number,
     end: number,
+  ): { rects: Rect[]; box: Rect } | null;
+  /** Where its widget will draw `[start, end)` of what a text field
+   *  holds, in CSS pixels from the field's border box, before the widget is
+   *  mounted to say (`HtmlViewNode.fieldRangeRects`). */
+  fieldRangeOffsets?(
+    element: Element,
+    start: number,
+    end: number,
   ): Rect[] | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
@@ -8955,19 +8963,44 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
-        const rects = this._handle.controlRangeRects?.(
-          el,
-          Number(b) >>> 0,
-          Number(c) >>> 0,
-        );
-        if (!rects?.length) return '';
+        const start = Number(b) >>> 0;
+        const end = Number(c) >>> 0;
+        const answer = this._handle.controlRangeRects?.(el, start, end);
         const v = this._seams.viewport();
         const zoom = v.zoom || 1;
+        const doc = (q: Rect): Rect => ({
+          x: (q.x - v.left) / zoom + v.scrollX,
+          y: (q.y - v.top) / zoom + v.scrollY,
+          width: q.width / zoom,
+          height: q.height / zoom,
+        });
+        const field = this._handle.elementRect(el);
+        // a widget is laid out inside its field's box, its border box or
+        // its content box: one mounted in this render and not laid out yet,
+        // as in the script that made the range, is not
+        const at = answer && doc(answer.box);
+        const placed =
+          !!at &&
+          !!field &&
+          at.x >= field.x - 1 &&
+          at.y >= field.y - 1 &&
+          at.x + at.width <= field.x + field.width + 1 &&
+          at.y + at.height <= field.y + field.height + 1;
+        const rects = placed ? answer.rects.map(doc) : null;
+        if (!rects) {
+          // where it will draw the text, from the field's own rect
+          const box = field;
+          const offsets =
+            box && this._handle.fieldRangeOffsets?.(el, start, end);
+          if (!box || !offsets?.length) return '';
+          // a range with nothing in it is drawn nowhere, as its widget says
+          if (end <= start) return '';
+          return offsets
+            .map((q) => `${box.x + q.x},${box.y + q.y},${q.width},${q.height}`)
+            .join(',');
+        }
         return rects
-          .map(
-            (q) =>
-              `${(q.x - v.left) / zoom + v.scrollX},${(q.y - v.top) / zoom + v.scrollY},${q.width / zoom},${q.height / zoom}`,
-          )
+          .map((q) => `${q.x},${q.y},${q.width},${q.height}`)
           .join(',');
       },
     ],

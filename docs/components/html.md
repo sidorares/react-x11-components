@@ -10817,7 +10817,14 @@ whole, or a change of `type`, takes them back to 0; and `disconnect()`, the
 field leaving its document or a type it is not made in end it, its offsets 0
 and its rectangles none.
 `getClientRects()` and `getBoundingClientRect()` are where the field's widget
-draws that text, a rectangle a line, and none while no widget is mounted.
+draws that text, a rectangle a line.
+Before the widget is laid out — in the script that made the range, which
+runs before the render that mounts it — they are where it will draw the
+text, from the field's own rect (`fieldRangeRects`): at its content box where
+the page styled it and inside the palette's frame and padding where it did
+not, a line of its font centred down it, from the field's start.
+A field scrolled or aligned otherwise is placed as its widget will place it
+only once the widget answers.
 A `Highlight` takes one, and `highlightsFromPoint` finds it.
 A highlight of one is drawn by the field's widget, since the field's text is
 the widget's: core's `highlights` on `<textinput>` and `<textarea>`, each
