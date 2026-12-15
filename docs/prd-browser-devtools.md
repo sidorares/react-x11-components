@@ -163,6 +163,13 @@ shaped it, what using it found, and what comes next.
   is left at "No override" is the machine's own answer, which for each
   device is that it has none.
 
+  An override is a device, not a permission, as Chrome's Sensors panel is:
+  a page that asks for its location still asks its user, in the bar above
+  the page, and one refused hears `PERMISSION_DENIED` whatever the panel
+  says. "Location unavailable" is the other failure, a source that has no
+  fix (`POSITION_UNAVAILABLE`). The motion sensors are granted unasked, as
+  Chrome grants them, so an emulated orientation reaches a page at once.
+
   What is not there, and why: the window's size is the browser's (a remote
   client's `Emulation.setDeviceMetricsOverride` sizes the pane); a time
   zone and a locale are the process's, which every page's `Intl` reads and
