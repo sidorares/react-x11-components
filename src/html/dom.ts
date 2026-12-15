@@ -25,7 +25,13 @@
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
 import { Parser } from 'htmlparser2';
-import { DomHandler, Document as DomDocument, Element, Text } from 'domhandler';
+import {
+  DomHandler,
+  Document as DomDocument,
+  Element,
+  ProcessingInstruction,
+  Text,
+} from 'domhandler';
 import type { AnyNode, ChildNode, Document, ParentNode } from 'domhandler';
 import { asciiLower, sheetConditions } from './css/parse.js';
 import type { MediaCondition } from './css/parse.js';
@@ -3982,6 +3988,16 @@ class Handler extends TreeHandler {
       setScriptText(closing, childTextOf(closing));
     }
     this._optionParsed(closing);
+    // a `<template for>` closed patches the markers it names, where its tree
+    // holds them; one whose markers are elsewhere is left for whoever puts
+    // the parse in the document (`applyPatch`)
+    if (isPatchTemplate(closing) && closing.parent) {
+      const recording = this.recording;
+      if (applyPatch(closing as Element, DIRECT_PATCH)) {
+        this.lastNode = null;
+        if (recording) recording.unknown = true;
+      }
+    }
   }
 
   override oncomment(data: string): void {
@@ -5576,7 +5592,39 @@ class DocumentParser extends Parser {
       super.oncdata(start + CDATA_OPEN.length, endIndex, 0);
       return;
     }
+    if (offset === 0 && this._markerAt(start, endIndex)) return;
     this._comment(() => super.oncomment(start, endIndex, offset));
+  }
+
+  /** A bogus comment `<?` opened that is a declarative partial update's
+   *  marker, made the processing instruction it is (WICG's declarative
+   *  partial updates: `<?start name>`, `<?end>`, `<?marker name>`, their
+   *  targets in this case alone). Any other stays a comment, as HTML has
+   *  it. */
+  private _markerAt(start: number, endIndex: number): boolean {
+    const self = this as unknown as ParserInternals & {
+      getSlice(start: number, end: number): string;
+    };
+    let value: string;
+    try {
+      if (self.getSlice(start - 1, start + 1) !== '<?') return false;
+      value = self.getSlice(start + 1, endIndex);
+    } catch {
+      return false;
+    }
+    const target = MARKER_PI.exec(value)?.[1];
+    if (!target) return false;
+    const data = value
+      .slice(target.length)
+      .replace(/\?$/, '')
+      .replace(/^[\t\n\f\r ]+/, '');
+    this._comment(() => {
+      const cbs = self.cbs as unknown as {
+        onprocessinginstruction(name: string, data: string): void;
+      };
+      cbs.onprocessinginstruction(`?${target}`, data);
+    });
+    return true;
   }
 
   private _cdataAtEnd(start: number, endIndex: number): boolean {
@@ -7685,6 +7733,167 @@ export function parseFragment(
     kid.next = null;
   }
   return kids;
+}
+
+/** The target of a processing instruction a declarative partial update
+ *  is marked with, at the start of its value. */
+const MARKER_PI = /^(start|end|marker)(?=[\t\n\f\r ?]|$)/;
+
+/** A processing instruction's target, or '' for any other node. */
+function piTarget(node: AnyNode): string {
+  return node instanceof ProcessingInstruction && node.name.startsWith('?')
+    ? node.name.slice(1)
+    : '';
+}
+
+/** The `name` a marker's data gives it, as an attribute in a tag would:
+ *  case-sensitive, quoted or not. */
+function markerName(node: AnyNode): string | null {
+  const data = (node as ProcessingInstruction).data ?? '';
+  const match =
+    /(?:^|[\t\n\f\r ])name[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'>]+))/.exec(
+      data,
+    );
+  return match ? (match[1] ?? match[2] ?? match[3]) : null;
+}
+
+/** Whether an element is a `<template for>` that patches: HTML's, with a
+ *  name to patch, and no customized built-in. */
+export function isPatchTemplate(node: AnyNode | undefined | null): boolean {
+  return (
+    node instanceof Element &&
+    node.name === 'template' &&
+    !!node.attribs.for &&
+    !('is' in node.attribs) &&
+    (node.namespace === undefined || node.namespace === HTML_NAMESPACE)
+  );
+}
+
+/** The markers a `<template for>` patches: the first `<?start>` or
+ *  `<?marker>` named for it in its tree, in tree order, past no template's
+ *  contents, and for a start, the next unmatched `<?end>` among its
+ *  siblings, or none for a range to its parent's end. */
+export function findPatchMarkers(
+  template: Element,
+): { start: ChildNode; end: ChildNode | null } | null {
+  const name = template.attribs.for;
+  let root: ParentNode = template;
+  // in the tree the parse built: a fragment hangs off its context for the
+  // namespace alone, and what is beyond it is the host's to patch
+  while (root.parent && !(root instanceof DomDocument)) root = root.parent;
+  let found: ChildNode | null = null;
+  const walk = (parent: ParentNode): void => {
+    for (const child of parent.children) {
+      if (found) return;
+      if (child === template) continue;
+      const target = piTarget(child);
+      if (
+        (target === 'start' || target === 'marker') &&
+        markerName(child) === name
+      ) {
+        found = child;
+        return;
+      }
+      if (child instanceof Element && child.name !== 'template') walk(child);
+    }
+  };
+  walk(root);
+  const start = found as ChildNode | null;
+  if (!start) return null;
+  if (piTarget(start) === 'marker') return { start, end: null };
+  let depth = 0;
+  for (let at = start.next; at; at = at.next) {
+    const target = piTarget(at);
+    if (target === 'start') depth += 1;
+    else if (target === 'end') {
+      if (depth === 0) return { start, end: at };
+      depth -= 1;
+    }
+  }
+  return { start, end: null };
+}
+
+/** How a patch changes the tree: directly, as the parser does, or through
+ *  the script host, whose changes are recorded. */
+export interface PatchOps {
+  take(node: ChildNode): void;
+  put(parent: ParentNode, nodes: ChildNode[], before: ChildNode | null): void;
+}
+
+const DIRECT_PATCH: PatchOps = {
+  take: (node) => removeNode(node),
+  put: (parent, nodes, before) => {
+    for (const node of nodes) {
+      if (!before) {
+        appendChild(parent, node);
+        continue;
+      }
+      removeNode(node);
+      treesChanged();
+      const kids = parent.children;
+      const at = kids.indexOf(before);
+      kids.splice(at, 0, node);
+      node.parent = parent;
+      node.prev = before.prev;
+      node.next = before;
+      if (before.prev) before.prev.next = node;
+      before.prev = node;
+    }
+  },
+};
+
+/** A `<template for>` applied (declarative partial updates): what stood
+ *  between its start and end markers taken out, what the template holds put
+ *  where it stood, the markers taken out after it, and the template with
+ *  them, as a matched one is never left in the tree. A template whose
+ *  markers are nowhere stays, inert, and false is answered. What the
+ *  template brought that patches in turn is applied after it. */
+export function applyPatch(template: Element, ops: PatchOps): boolean {
+  const markers = findPatchMarkers(template);
+  if (!markers) return false;
+  const { start, end } = markers;
+  const parent = start.parent!;
+  if (piTarget(start) === 'start') {
+    const between: ChildNode[] = [];
+    for (let at = start.next; at && at !== end; at = at.next) between.push(at);
+    for (const node of between) ops.take(node);
+  }
+  // a template's contents are its children's array, whichever holds them
+  const brought = template.children.slice();
+  if (template.parent) ops.take(template);
+  const before = piTarget(start) === 'marker' ? start : end;
+  if (brought.length) {
+    ops.put(
+      parent,
+      brought,
+      before && before.parent === parent ? before : null,
+    );
+  }
+  if (start.parent) ops.take(start);
+  if (end?.parent) ops.take(end);
+  applyPatchesIn(brought, ops);
+  return true;
+}
+
+/** Each `<template for>` among nodes put in, in tree order, applied where
+ *  its markers are. */
+export function applyPatchesIn(
+  nodes: readonly ChildNode[],
+  ops: PatchOps,
+): void {
+  const templates: Element[] = [];
+  const walk = (list: readonly ChildNode[]): void => {
+    for (const node of list) {
+      if (isPatchTemplate(node)) templates.push(node as Element);
+      else if (node instanceof Element && node.name !== 'template') {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  for (const template of templates) {
+    if (template.parent) applyPatch(template, ops);
+  }
 }
 
 /** A fragment parser fed a piece at a time, for the HTML streaming methods
