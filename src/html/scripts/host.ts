@@ -140,6 +140,7 @@ import {
   setActiveTransition,
   isDropDown,
   isPickerOpen,
+  isNavigationSource,
   isPopoverOpen,
   setNavigationSource,
   isMuted,
@@ -16935,6 +16936,8 @@ export class DomHost {
       // counts them
       modal: (el) => isModal(el),
       'popover-open': (el) => isPopoverOpen(el),
+      // what started the navigation going on, as the cascade answers it
+      'navigation-source': (el) => isNavigationSource(el),
       // a scroll marker's state, as the element view worked it out
       // (`noteScrollMarkers`)
       'target-current': (el) => scrollMarkerState(el) === 'current',
