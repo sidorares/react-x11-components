@@ -522,12 +522,15 @@ export function layoutFlex(
       const tall = tallestLine(box.style, items, rowGap, layout);
       if (tall < ceiling - NEAR) root.setHeight(Math.max(floor, tall));
     }
-    // the lines of `flex-wrap: balance` broken where it breaks them
+    // the lines of `flex-wrap: balance` broken where it breaks them: a
+    // row's at its width, and a column's at its height, or the greatest
+    // one it may have (`crossed`: its lines are placed across it here)
     if (row && bounded && box.style.flexBalance) {
       breakNodes = breakBalanced(
         box,
         yogaRoot,
         yogaItems,
+        true,
         contentWidth,
         columnGap,
         rowGap,
@@ -535,6 +538,22 @@ export function layoutFlex(
           SHARES_ROOM.has(crossContent(box.style)),
         ask,
       );
+    } else if (crossed && box.style.flexBalance) {
+      const breaksAt = height ?? ceiling;
+      if (breaksAt < Infinity) {
+        breakNodes = breakBalanced(
+          box,
+          yogaRoot,
+          yogaItems,
+          false,
+          breaksAt,
+          rowGap,
+          0,
+          false,
+          ask,
+          height === null ? floor : null,
+        );
+      }
     }
     calculate();
     // an item Yoga shrank under what its content comes to is kept to it,
@@ -4166,12 +4185,24 @@ function breakBalanced(
   box: Box,
   root: YogaNode,
   items: readonly YogaItem[],
+  /** Whether the box is a row; a column's lines are placed across it by
+   *  `crossLines`, which tells them apart by where they start. */
+  row: boolean,
+  /** The size the lines are broken at: a row's width, a column's height
+   *  or its greatest one. */
   room: number,
+  /** The gap between two items on a line. */
   gap: number,
-  rowGap: number,
+  /** The gap between two lines, which a node between them stands for:
+   *  none down a column, whose lines `crossLines` spaces. */
+  lineGap: number,
   /** Whether `align-content` may share room across out among the lines. */
   shares: boolean,
   ask: () => void,
+  /** Down a column with no height of its own, its least height: it is as
+   *  tall as its tallest balanced line, at least that, and the nodes as
+   *  tall as it, so that Yoga breaks there. */
+  floorHeight: number | null = null,
 ): YogaNode[] {
   if (items.length < 2) return [];
   const factors = items.map(({ node }) => [
@@ -4183,8 +4214,10 @@ function breakBalanced(
     node.setFlexShrink(0);
   }
   ask();
+  const along = (node: FlexNode): number =>
+    row ? node.getComputedWidth() : node.getComputedHeight();
   const sizes = items.map(
-    ({ box: child, node }) => node.getComputedWidth() + marginsOf(child, true),
+    ({ box: child, node }) => along(node) + marginsOf(child, row),
   );
   items.forEach(({ node }, i) => {
     node.setFlexGrow(factors[i][0]);
@@ -4199,8 +4232,8 @@ function breakBalanced(
   );
   const greedy = linesOf(
     items,
-    items.map(({ node }) => node.getComputedWidth()),
-    true,
+    items.map(({ node }) => along(node)),
+    row,
     room,
     gap,
   ).map((line) => line.length);
@@ -4210,21 +4243,37 @@ function breakBalanced(
   ) {
     return [];
   }
-  // from the last line back, so that each break's index is the items'
+  // a column with no height of its own is as tall as its tallest line,
+  // which balancing may have made another: Yoga breaks at that height
+  let breaksAt = room;
+  if (!row && floorHeight !== null) {
+    let tallest = 0;
+    let i = 0;
+    for (const n of counts) {
+      let tall = gap * (n - 1);
+      for (const end = i + n; i < end; i += 1) tall += sizes[i];
+      tallest = Math.max(tallest, tall);
+    }
+    breaksAt = Math.min(room, Math.max(floorHeight, tallest));
+    root.setHeight(breaksAt);
+  }
+  // from the last line back, so that each break's index is the items':
+  // across a row as wide as it and as tall as the gap between lines, and
+  // down a column as tall as it and of no width, a line of its own
   const made: YogaNode[] = [];
   let at = items.length;
   for (let k = counts.length - 1; k > 0; k -= 1) {
     at -= counts[k];
     const node = flexNode(false) as YogaNode;
-    node.setWidth(room);
-    node.setHeight(rowGap);
+    node.setWidth(row ? room : 0);
+    node.setHeight(row ? lineGap : breaksAt);
     node.setFlexGrow(0);
     node.setFlexShrink(0);
     node.setAlignSelf(Y.ALIGN_FLEX_START);
     root.insertChild(node, at);
     made.push(node);
   }
-  root.setGap(Y.GUTTER_ROW, 0);
+  if (row) root.setGap(Y.GUTTER_ROW, 0);
   if (shares) {
     // the lines at the row's start: where they leave it room, the nodes
     // would take shares of it, and come out
@@ -4244,7 +4293,7 @@ function breakBalanced(
         root.removeChild(node);
         node.free();
       }
-      root.setGap(Y.GUTTER_ROW, rowGap);
+      root.setGap(Y.GUTTER_ROW, lineGap);
       return [];
     }
   }
