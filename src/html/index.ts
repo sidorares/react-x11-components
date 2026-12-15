@@ -2168,6 +2168,7 @@ export function makeHtmlHandle(
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],

@@ -36,6 +36,12 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import {
+  frameSizingIntrinsic,
+  respondsToEmbedding,
+  setFrameContentSize,
+  watchFrameSizes,
+} from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
@@ -6467,6 +6473,76 @@ export class HtmlViewNode extends Node {
     if (compared) this._prepare(compared.width);
   }
 
+  /** Whether the document, shown in an `<iframe>`, opted in to give it
+   *  its size (`respondsToEmbedding`), and whether its first layout since
+   *  its parse ended has yet to say what that is. */
+  private _sizesFrame = false;
+  private _frameSizeOwed = false;
+  /** The viewport the document first gave its frame its size in, which
+   *  the layouts after stand on (its locked embedded ICB size). */
+  private _lockedViewport: { width: number; height: number } | null = null;
+
+  /**
+   * Give the `<iframe>` the document is shown in its internal layout
+   * intrinsic size: the width and height of the document's scrolling area,
+   * in CSS pixels, the viewport it is laid out in first locked, so that a
+   * frame grown to its document's height does not keep it so when the
+   * document grows shorter (CSS Sizing 4, 5.3.1).
+   */
+  private _tellFrameSize(): void {
+    const frame = this._props().frameElement;
+    if (!frame || !this._sizesFrame) return;
+    const s = this._scale;
+    const locked = (this._lockedViewport ??= {
+      width: this.contentBox().width / s,
+      height: this._viewportHeight() / s,
+    });
+    setFrameContentSize(frame, {
+      width: Math.max(locked.width, this._documentWidth / s),
+      height: Math.max(locked.height, this._documentHeight / s),
+    });
+  }
+
+  /**
+   * The window's `requestResize()` (CSS Sizing 4, 5.3.2): the document's
+   * pending style and layout brought up to date, and its frame given the
+   * size it comes to. False where the document did not opt in.
+   */
+  requestResize(): boolean {
+    const frame = this._props().frameElement;
+    if (frame?.name !== 'iframe' || !this._sizesFrame) return false;
+    this._settle();
+    this._tellFrameSize();
+    return true;
+  }
+
+  /**
+   * An `<iframe>` in the document has another internal layout intrinsic
+   * size (`setFrameContentSize`): its box takes the size `frame-sizing`
+   * says in place, as a field sized by its content does (`fieldChanged`),
+   * and the document is laid out again where that moved it.
+   */
+  private readonly _frameSized = (frame: Element): void => {
+    const tree = this._tree;
+    const style = tree?.styles.get(frame)?.style;
+    const sizing = style?.passive['frame-sizing'];
+    if (!tree || !sizing || sizing === 'auto') return;
+    const box = this._firstBoxesOf(tree).get(frame);
+    if (!box || box.kind !== 'replaced' || !box.intrinsic) return;
+    const size = frameSizingIntrinsic(
+      frame,
+      box.style,
+      this._scale * box.style.effectiveZoom,
+    );
+    const was = box.intrinsic;
+    const next = { ...was, width: size.width, height: size.height };
+    if (sameIntrinsic(was, next)) return;
+    box.intrinsic = next;
+    if (sizedAnyway(box)) return;
+    forgetSizes(box);
+    this._invalidate(Stale.Layout);
+  };
+
   /** The document `onParsed` and `onLoaded` were last told of. */
   private _parsedOf: Document | null = null;
   private _loadedOf: Document | null = null;
@@ -6490,8 +6566,18 @@ export class HtmlViewNode extends Node {
     if (!complete && !this._source.held) return;
     const doc = this._source.document;
     const props = this._props();
+    // the `<iframe>`s in it have their documents' sizes taken (`frameSized`)
+    watchFrameSizes(doc, this._frameSized);
     if (complete && this._parsedOf !== doc) {
       this._parsedOf = doc;
+      // shown in an `<iframe>`, whether it gives the frame its size, which
+      // its first layout from here on says (CSS Sizing 4, 5.3.1)
+      const frame = props.frameElement;
+      if (frame) {
+        this._sizesFrame = respondsToEmbedding(doc);
+        this._frameSizeOwed = this._sizesFrame;
+        if (!this._sizesFrame) setFrameContentSize(frame, null);
+      }
       // what is there now the parser made: a sheet a script puts in from
       // here on holds no script back, and nor does one a script put in
       // while the parse waited for it
@@ -6513,6 +6599,16 @@ export class HtmlViewNode extends Node {
     // after: a sheet's `load` is the page's before the script it held runs
     this._wakeScripts();
     if (
+      this._frameSizeOwed &&
+      complete &&
+      this._tree &&
+      this._stale === Stale.Nothing &&
+      !this._partial
+    ) {
+      this._frameSizeOwed = false;
+      this._tellFrameSize();
+    }
+    if (
       !complete ||
       this._loadedOf === doc ||
       !this._tree ||
@@ -6525,6 +6621,8 @@ export class HtmlViewNode extends Node {
       return;
     }
     this._loadedOf = doc;
+    // and again at its `load`
+    if (this._sizesFrame) this._tellFrameSize();
     if (!props.onLoaded) return;
     void Promise.resolve().then(() => {
       if (this._source.document === doc && !this.destroyed) {

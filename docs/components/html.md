@@ -8890,6 +8890,25 @@ with a function in it going over half way.
   A placeholder is set in its `::placeholder`'s font, and a field showing
   one is as tall as a line of whichever of the two fonts is the larger.
   A list box shows every one of its rows, whatever its `size`.
+- `frame-sizing` (CSS Sizing 4, 5.3) on an `<iframe>`: `content-width`,
+  `content-height`, `content-block-size` and `content-inline-size`, the last
+  two by the frame's own writing mode, take that dimension of the frame's
+  natural size from its document's scrolling area, where the document opted
+  in with `<meta name=responsive-embedded-sizing>` in its `<head>`; the other
+  dimension is HTML's 300 by 150, and a `width` or a `height` of the frame's
+  own wins, as it does over any natural size.
+  The size is taken at the document's first layout after its parse ends, at
+  its `load`, and at its window's `requestResize()`, and at no other change,
+  so a frame grows to its document and stays there; `requestResize()` is a
+  `NotAllowedError` in a window in no `<iframe>`, or whose document did not
+  opt in.
+  The viewport the document first gave its size in is locked, as the
+  specification has it, so the size is never less than that.
+  The frame learns the size from the view drawing its document, which only
+  `<Html scripts>`'s frames tell it: a host that mounts its own view over a
+  frame gives it none.
+  A document that goes on to another that did not opt in takes its frame
+  back to 300 by 150.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.

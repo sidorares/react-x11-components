@@ -16,6 +16,7 @@
 // reason richtext's node gives for answering from what it draws: an index
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
+import { frameSizingIntrinsic } from '../frame-sizing.js';
 import type { ChildNode, Element, ParentNode, Text } from 'domhandler';
 
 import type { TextRun } from '../../richtext/index.js';
@@ -5913,14 +5914,15 @@ class Builder {
         setIntrinsics(box, drawing, scale);
         return;
       }
-      // HTML's default object size, in CSS pixels; `width` and `height`
-      // attributes reach the style as presentational hints and win
-      box.intrinsic = {
-        width: 300 * scale,
-        height: 150 * scale,
-        missing: 0,
-        ratio: 0,
-      };
+      // HTML's default object size, in CSS pixels, or for an `<iframe>`
+      // the dimension `frame-sizing` takes from its document's own
+      // (`frameSizingIntrinsic`); `width` and `height` attributes reach the
+      // style as presentational hints and win
+      const natural =
+        tag === 'iframe'
+          ? frameSizingIntrinsic(el, style, scale)
+          : { width: 300 * scale, height: 150 * scale };
+      box.intrinsic = { ...natural, missing: 0, ratio: 0 };
       return;
     }
 
