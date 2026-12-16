@@ -38,17 +38,18 @@ completion and focus props.
 
 ### Text
 
-| Prop                | Type                            | Notes                                                                       |
-| ------------------- | ------------------------------- | --------------------------------------------------------------------------- |
-| `value`             | `string`                        | Controlled text (with `onChange`).                                          |
-| `defaultValue`      | `string`                        | Uncontrolled initial text.                                                  |
-| `onChange`          | `(ev: CodeEditorEvent) => void` |                                                                             |
-| `onSubmit`          | `(ev: CodeEditorEvent) => void` | Ctrl+Enter.                                                                 |
-| `onSelectionChange` | `(ev: CodeEditorEvent) => void` | Caret or selection moved — what completion UIs track.                       |
-| `name`              | `string`                        | Field name, echoed on every event.                                          |
-| `placeholder`       | `string`                        |                                                                             |
-| `readOnly`          | `boolean`                       | Still navigates and copies.                                                 |
-| `disabled`          | `boolean`                       | Inert: no default action runs, and the component stops making it focusable. |
+| Prop                | Type                                  | Notes                                                                       |
+| ------------------- | ------------------------------------- | --------------------------------------------------------------------------- |
+| `value`             | `string`                              | Controlled text (with `onChange`).                                          |
+| `defaultValue`      | `string`                              | Uncontrolled initial text.                                                  |
+| `onChange`          | `(ev: CodeEditorEvent) => void`       |                                                                             |
+| `onSubmit`          | `(ev: CodeEditorEvent) => void`       | Ctrl+Enter.                                                                 |
+| `onSelectionChange` | `(ev: CodeEditorEvent) => void`       | Caret or selection moved — what completion UIs track.                       |
+| `onScroll`          | `(ev: CodeEditorScrollEvent) => void` | The scroll offsets moved. See below.                                        |
+| `name`              | `string`                              | Field name, echoed on every event.                                          |
+| `placeholder`       | `string`                              |                                                                             |
+| `readOnly`          | `boolean`                             | Still navigates and copies.                                                 |
+| `disabled`          | `boolean`                             | Inert: no default action runs, and the component stops making it focusable. |
 
 ### Language and diagnostics
 
@@ -213,11 +214,27 @@ on: setting it does **not** fire `onChange`. Setting it, or passing a
 controlled `value` that differs from the text, changes only the lines that
 differ and repaints only those rows. Read-only members: `name`, `selection`,
 `lines`, `language`, `canUndo`, `canRedo`, `diagnostics` (the prop as it
-stands in the current text — see above). Methods:
+stands in the current text — see above), `scrollTop`, `scrollLeft` and
+`firstVisibleLine`. Methods:
 `selectedText()`, `replaceRange()`, `insertText()`, `moveCaret()`,
 `select()`, `selectAll()`, `undo()`, `redo()`, `indentSelection(dir)`,
 `toggleLineComment()`, `copySelection(sel?)`, `pasteFrom(sel?)`,
-`scrollBy(dx, dy)`, `caretRect()`, `focus()`, `blur()`.
+`scrollBy(dx, dy)`, `scrollToLine(line, align?)`, `caretRect()`,
+`focus()`, `blur()`.
+
+**On a controlled editor, an edit through the handle stands until a
+different `value` arrives.** `replaceRange()`, `insertText()`, the `value`
+setter and the other commands change the text at once, fire `onChange`
+(all but the setter), and `ref.current.value` reads the new text straight
+back, before the parent has rendered. A second edit made before it renders
+builds on the first. The edit stays when the parent renders the same old
+`value` again — another piece of its state changed — and goes only when a
+`value` other than the one it was made over arrives, which is the text from
+then on. That is the DOM's `input.value = x`. The user's own edits are the
+other half of being controlled: typing, deleting, a paste or an undo from
+the keyboard fires `onChange`, and a parent that does not take it into its
+`value` has the text put back at the next read. A completion the popup
+inserts is an edit through the handle.
 
 Every length the handle takes or answers is in **logical pixels**, the unit
 a style is written in: `caretRect()` is the caret in the editor's own
@@ -229,7 +246,50 @@ are the node's `metrics()` and `measureText()`, for an app laying out its
 own overlay against the text. On a 2x panel the editor shapes, hits and
 paints its text on the device grid itself; nothing an app touches changes.
 
-## `CodeEditorEvent`
+### Scrolling
+
+```tsx
+<CodeEditor
+  value={source}
+  onChange={(ev) => setSource(ev.value)}
+  onScroll={(ev) => setPreviewLine(ev.firstVisibleLine)}
+/>;
+
+ref.current.scrollToLine(120, 'center');
+```
+
+`scrollTop` and `scrollLeft` are how far the text is scrolled, and
+`firstVisibleLine` is the line at the top of the view — what a preview kept
+beside the editor follows. It is the line the view's top row of device
+pixels shows, so the sliver of a line above it, less than a pixel, does not
+count. `scrollToLine(line, align?)` brings a line to the `'top'` of the view
+(the default; it is then `firstVisibleLine`), its `'center'`, or —
+`'nearest'` — only as far as shows all of it, the way the caret is revealed;
+it answers whether the view moved.
+
+`onScroll` fires for every move of the offsets, whatever made it: the wheel,
+a key, the caret revealed by an edit or a click, `scrollBy()` or
+`scrollToLine()`. It fires once a move, as the move is made, and not for a
+move that leaves the offsets where they were. Its event is core's
+`<box onScroll>` payload, `scrollX`, `scrollY`, `contentWidth`,
+`contentHeight`, `viewportWidth` and `viewportHeight` in logical pixels,
+plus `firstVisibleLine` and `target`. The viewport is the text area beside
+the gutter and the content is that plus the scroll range, so
+`scrollY / (contentHeight - viewportHeight)` is how far down the document
+the view is.
+
+The offsets are always whole device pixels, since a scroll that is not one
+cannot be a copy of the view. On a fractional scale the logical numbers can
+be fractions. A `scrollBy()` or a wheel delta smaller than a device pixel is
+carried into the next one rather than lost, so a touchpad's slowest deltas
+still add up, and the editor keeps the wheel while it has room to move that
+way.
+
+## Events
+
+`CodeEditorEvent` is what `onChange`, `onSubmit` and `onSelectionChange`
+receive; `CodeEditorScrollEvent` is `onScroll`'s (see
+[Scrolling](#scrolling)).
 
 ```ts
 interface CodeEditorEvent {

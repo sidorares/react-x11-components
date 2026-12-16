@@ -41,7 +41,9 @@ import {
 import { blinkClock } from '../src/code-editor/node.js';
 import type {
   CodeEditorEvent,
+  CodeEditorHandle,
   CodeEditorNode,
+  CodeEditorScrollEvent,
   CompletionSource,
   Language,
   Position,
@@ -236,6 +238,91 @@ test('controlled: parent accepts edits; parent silence reverts them', async () =
   await userEvent.type(locked as unknown as DrawnNode, 'x');
   assert.equal(locked.value, 'fixed', 'a silent parent wins');
   assert.ok(rejected.length > 0, 'the edit was still reported');
+});
+
+test('controlled: an edit through the handle stands until a different value arrives', async () => {
+  // The DOM's `input.value = x`: an app that edits through the handle reads
+  // its edit straight back, and makes a second one on top of it, before the
+  // parent has rendered — and a parent that renders the same old value
+  // again (another piece of its state changed) takes nothing back. Before,
+  // the stale prop was put back at the next read, so the first of two
+  // edits made in one go was lost, and `value` read the prop.
+  const changes: string[] = [];
+  const onChange = (ev: CodeEditorEvent): void => {
+    changes.push(ev.value);
+  };
+  const ref = React.createRef<CodeEditorHandle>();
+  const editor = (value: string): ReactElement =>
+    h(CodeEditor, { value, onChange, ref });
+  const { rerender } = await renderX11(editor('hello world'));
+  const handle = ref.current;
+  assert.ok(handle, 'the ref is the handle');
+  const node = editorNode();
+  assert.strictEqual(handle, node as unknown as CodeEditorHandle);
+
+  handle.replaceRange({ line: 0, ch: 6 }, { line: 0, ch: 11 }, 'there');
+  assert.equal(handle.value, 'hello there', 'read back before any render');
+  assert.deepEqual(changes, ['hello there'], 'and reported');
+  handle.insertText('!');
+  assert.equal(handle.value, 'hello there!', 'a second edit builds on it');
+  assert.deepEqual(handle.lines, ['hello there!'], 'the model holds it');
+
+  // a frame paints the model, and takes nothing back either
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2 * FRAME_MS));
+  });
+  assert.equal(handle.value, 'hello there!', 'a paint keeps it');
+
+  await rerender(editor('hello world'));
+  assert.equal(handle.value, 'hello there!', 'the same old value again');
+  assert.deepEqual(handle.lines, ['hello there!']);
+
+  // the user's own edit, over a parent that ignores it, goes back to the
+  // text the handle left — that is still a controlled editor
+  await userEvent.type(node as unknown as DrawnNode, 'x');
+  assert.ok(changes.length > 2, 'the typing was reported');
+  assert.equal(handle.value, 'hello there!', 'a silent parent wins');
+  assert.deepEqual(handle.lines, ['hello there!']);
+
+  await rerender(editor('goodbye'));
+  assert.equal(handle.value, 'goodbye', 'a different value applies');
+  assert.deepEqual(handle.lines, ['goodbye']);
+
+  // the setter, which reports nothing, stands the same way
+  const reported = changes.length;
+  handle.value = 'set by the app';
+  assert.equal(handle.value, 'set by the app');
+  await rerender(editor('goodbye'));
+  assert.deepEqual(handle.lines, ['set by the app'], 'over the same value');
+  assert.equal(changes.length, reported, 'the setter fires no onChange');
+  await rerender(editor('and again'));
+  assert.equal(handle.value, 'and again', 'until another arrives');
+});
+
+test('controlled: edits through the handle reach an accepting parent once each', async () => {
+  // What an assistant applying a series of edits does: each `replaceRange`
+  // reports the text with every edit so far in it, so the parent's state
+  // ends on all of them, whenever React renders.
+  function Accepting(props: {
+    handle: React.RefObject<CodeEditorHandle | null>;
+  }): ReactElement {
+    const [value, setValue] = React.useState('one two three');
+    return h(CodeEditor, {
+      value,
+      onChange: (ev: CodeEditorEvent) => setValue(ev.value),
+      ref: props.handle,
+    });
+  }
+  const ref = React.createRef<CodeEditorHandle>();
+  await renderX11(h(Accepting, { handle: ref }));
+  const handle = ref.current;
+  assert.ok(handle);
+  await act(async () => {
+    handle.replaceRange({ line: 0, ch: 0 }, { line: 0, ch: 3 }, 'ONE');
+    handle.replaceRange({ line: 0, ch: 8 }, { line: 0, ch: 13 }, 'THREE');
+  });
+  assert.equal(handle.value, 'ONE two THREE');
+  assert.deepEqual(handle.lines, ['ONE two THREE']);
 });
 
 test('readOnly: navigation works, editing does not', async () => {
@@ -1262,6 +1349,144 @@ test('a wheel notch scrolls the text as far as it scrolls a pane', async () => {
     near(node.caretRect().y, top - 60, `a quarter of a notch at ${scale}x`);
     await userEvent.wheel(drawn, { deltaY: -2 });
     near(node.caretRect().y, top, `back up, and no further, at ${scale}x`);
+    await cleanup();
+  }
+});
+
+test('the scroll position, scrollToLine and onScroll speak logical pixels at 1x and 2x', async () => {
+  // What a preview kept beside the editor follows. Held to `abs` — the
+  // device-pixel box the four rows are in — rather than to another answer
+  // of the editor's, so a scroll position in device pixels is caught at 2x.
+  const long = 'x'.repeat(300);
+  const value = [
+    long,
+    ...Array.from({ length: 59 }, (_, i) => `l${i + 1}`),
+  ].join('\n');
+  for (const options of [{ width: 400, height: 300 }, AT_2X]) {
+    const s = options === AT_2X ? 2 : 1;
+    const at = `at ${s}x`;
+    const events: CodeEditorScrollEvent[] = [];
+    const ref = React.createRef<CodeEditorHandle>();
+    await renderX11(
+      h(CodeEditor, {
+        defaultValue: value,
+        rows: 4,
+        ref,
+        style: { padding: 10, borderWidth: 2 },
+        onScroll: (ev: CodeEditorScrollEvent) => events.push(ev),
+      }),
+      options,
+    );
+    const handle = ref.current;
+    assert.ok(handle);
+    const drawn = editorNode() as unknown as DrawnNode;
+    // The four rows are what is left inside the 12-logical inset, rounded
+    // up to a device pixel; a line is a measured height, which the box
+    // holds to within that pixel, and sixty of it is the document.
+    const viewport = drawn.abs.height / s - 24;
+    const lineHeight = editorNode().metrics().lineHeight;
+    near(
+      lineHeight,
+      viewport / 4,
+      `a line is a quarter of the box ${at}`,
+      0.25 / s,
+    );
+    const topLine = (scrollTop: number): number =>
+      Math.floor((scrollTop * s + 0.5) / (lineHeight * s));
+    const whole = (logical: number, what: string): void =>
+      assert.ok(
+        Number.isInteger(logical * s),
+        `${what} is whole device pixels ${at}: ${logical}`,
+      );
+
+    assert.strictEqual(handle.scrollTop, 0);
+    assert.strictEqual(handle.scrollLeft, 0);
+    assert.strictEqual(handle.firstVisibleLine, 0);
+    assert.strictEqual(events.length, 0, `nothing reported unscrolled ${at}`);
+
+    // scrollBy, in logical pixels
+    assert.ok(handle.scrollBy(0, 30));
+    assert.strictEqual(handle.scrollTop, 30, `scrollTop ${at}`);
+    assert.strictEqual(events.length, 1, `scrollBy reported once ${at}`);
+    let ev = events[0];
+    assert.strictEqual(ev.type, 'scroll');
+    assert.strictEqual(ev.scrollY, 30, `the event's scrollY ${at}`);
+    assert.strictEqual(ev.scrollX, 0);
+    assert.strictEqual(ev.target, handle);
+    assert.strictEqual(ev.firstVisibleLine, topLine(30));
+    assert.strictEqual(handle.firstVisibleLine, ev.firstVisibleLine);
+    near(ev.viewportHeight, viewport, `the event's viewportHeight ${at}`);
+    near(
+      ev.contentHeight,
+      60 * lineHeight,
+      `the event's contentHeight, sixty lines ${at}`,
+    );
+
+    // the wheel: a notch is 48 logical pixels
+    await userEvent.wheel(drawn, { deltaY: 1 });
+    assert.strictEqual(handle.scrollTop, 78, `a notch ${at}`);
+    assert.strictEqual(events.length, 2, `the wheel reported ${at}`);
+    assert.strictEqual(events[1].scrollY, 78);
+
+    // a line to the top, to the middle, and only as far as shows it
+    assert.ok(handle.scrollToLine(10));
+    assert.strictEqual(handle.firstVisibleLine, 10, `line 10 at the top ${at}`);
+    near(handle.scrollTop, 10 * lineHeight, `scrollToLine(10) ${at}`, 1 / s);
+    whole(handle.scrollTop, 'scrollToLine(10)');
+    assert.strictEqual(events.length, 3);
+    assert.strictEqual(events[2].firstVisibleLine, 10);
+    assert.strictEqual(
+      handle.scrollToLine(11, 'nearest'),
+      false,
+      `a line in view is not scrolled to ${at}`,
+    );
+    assert.strictEqual(events.length, 3, `nor reported ${at}`);
+    assert.ok(handle.scrollToLine(30, 'nearest'));
+    near(
+      handle.scrollTop + viewport,
+      31 * lineHeight,
+      `line 30 just in view at the bottom ${at}`,
+      1 / s,
+    );
+    assert.ok(handle.scrollToLine(30, 'center'));
+    near(
+      30 * lineHeight + lineHeight / 2 - handle.scrollTop,
+      viewport / 2,
+      `line 30 in the middle ${at}`,
+      1 / s,
+    );
+    whole(handle.scrollTop, "scrollToLine(30, 'center')");
+    assert.strictEqual(events.length, 5);
+
+    // the caret revealed by a key is a move like any other
+    handle.focus();
+    await userEvent.key(XK_END, { modifiers: ['Control'] });
+    assert.strictEqual(events.length, 6, `Ctrl+End reported ${at}`);
+    near(
+      handle.scrollTop + viewport,
+      60 * lineHeight,
+      `the last line at the bottom ${at}`,
+      1 / s,
+    );
+    assert.strictEqual(handle.firstVisibleLine, topLine(handle.scrollTop));
+    assert.ok(handle.firstVisibleLine >= 55, `the last lines in view ${at}`);
+    assert.strictEqual(handle.scrollBy(0, 100), false, `no further ${at}`);
+    assert.strictEqual(events.length, 6, `and nothing reported ${at}`);
+    await userEvent.key(XK_HOME, { modifiers: ['Control'] });
+    assert.strictEqual(handle.scrollTop, 0, `back to the top ${at}`);
+    assert.strictEqual(events.length, 7);
+
+    // across, on the long first line
+    assert.ok(handle.scrollBy(40, 0));
+    assert.strictEqual(handle.scrollLeft, 40, `scrollLeft ${at}`);
+    assert.strictEqual(events[7].scrollX, 40);
+
+    // less than a device pixel at a time adds up, on the device grid
+    let calls = 0;
+    while (!handle.scrollBy(0, 0.2)) calls++;
+    assert.strictEqual(calls, s === 1 ? 2 : 1, `0.2 at a time ${at}`);
+    assert.strictEqual(handle.scrollTop, 1 / s, `one device pixel ${at}`);
+    assert.strictEqual(events.length, 9, `one report for the move ${at}`);
     await cleanup();
   }
 });

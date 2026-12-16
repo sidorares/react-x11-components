@@ -4,7 +4,7 @@
 // real font metrics — layout, drag selection, clipboard.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import React from 'react';
 
 import { renderX11, cleanup, screen, fireEvent, act } from 'react-x11/test';
@@ -15,11 +15,79 @@ import type { DrawnNode } from 'react-x11';
 
 import { Markdown, RichTextNode, parseMarkdown } from '../src/index.js';
 import { parseInline } from '../src/markdown/index.js';
+import * as markdownEntry from '../src/markdown/index.js';
 import type { BlockNode, InlineNode, TextRun } from '../src/index.js';
 import { cocoaShapedLayout } from './cocoa-shaped.js';
 import type { ShapedLayout } from './cocoa-shaped.js';
 
 const h = React.createElement;
+
+/** The names an `export { … }` or `export type { … }` of a module's source
+ *  gives out, `a as b` as `b`. */
+function exportedNames(source: string): Set<string> {
+  const names = new Set<string>();
+  for (const [, list] of source.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) {
+    for (const spec of list.split(',')) {
+      const name = spec
+        .replace(/\/\/.*$/gm, '')
+        .trim()
+        .replace(/^type\s+/, '')
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim();
+      if (name) names.add(name);
+    }
+  }
+  for (const [, name] of source.matchAll(
+    /export\s+(?:declare\s+)?(?:async\s+)?(?:function|const|let|class|interface|type)\s+(\w+)/g,
+  )) {
+    names.add(name);
+  }
+  return names;
+}
+
+test('every name the docs page imports from the subpath is one it exports', () => {
+  // The page told readers to import `parseMarkdown` from
+  // `@react-x11/components/markdown`, which exported it only as `parse`:
+  // the barrel's name, on the subpath's import line, failed at load.
+  const page = readFileSync(
+    new URL('../docs/components/markdown.md', import.meta.url),
+    'utf8',
+  );
+  const source = readFileSync(
+    new URL('../src/markdown/index.ts', import.meta.url),
+    'utf8',
+  );
+  const types = exportedNames(source);
+  const imports = [
+    ...page.matchAll(
+      /import\s+(type\s+)?\{([^}]*)\}\s+from\s+'@react-x11\/components\/markdown'/g,
+    ),
+  ];
+  assert.ok(imports.length >= 3, 'the page imports from the subpath');
+  let values = 0;
+  for (const [, typeOnly, list] of imports) {
+    for (const spec of list.split(',')) {
+      const raw = spec.trim();
+      if (!raw) continue;
+      const isType = Boolean(typeOnly) || raw.startsWith('type ');
+      const name = raw.replace(/^type\s+/, '').split(/\s+as\s+/)[0];
+      if (isType) {
+        assert.ok(types.has(name), `the subpath exports the type ${name}`);
+      } else {
+        values++;
+        assert.ok(
+          name in markdownEntry,
+          `the subpath exports ${name}, which the page imports`,
+        );
+      }
+    }
+  }
+  assert.ok(values >= 3, 'value imports were checked');
+  // one parser, under the barrel's name and the subpath's own
+  assert.strictEqual(markdownEntry.parseMarkdown, markdownEntry.parse);
+  assert.strictEqual(parseMarkdown, markdownEntry.parse);
+});
 
 /** `fireEvent` speaks the ref-facing `DrawnNode`; the queries hand back the
  *  retained node. Same widening as `calendar.test.ts`. */

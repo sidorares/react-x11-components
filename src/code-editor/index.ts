@@ -51,6 +51,7 @@ import type {
   CodeEditorEvent,
   CodeEditorHandle,
   CodeEditorProps,
+  CodeEditorScrollEvent,
 } from './node.js';
 import { rankCompletions } from './completion.js';
 import type {
@@ -70,7 +71,12 @@ import {
 
 export { ELEMENT as CODE_EDITOR_ELEMENT };
 export { CodeEditorNode };
-export type { CodeEditorEvent, CodeEditorHandle, CodeEditorProps };
+export type {
+  CodeEditorEvent,
+  CodeEditorHandle,
+  CodeEditorProps,
+  CodeEditorScrollEvent,
+};
 
 if (!registeredElements().includes(ELEMENT)) {
   registerElement(ELEMENT, {

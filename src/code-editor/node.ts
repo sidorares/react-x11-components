@@ -38,6 +38,7 @@ import type {
   MeasureConstraints,
   MeasuredSize,
 } from 'react-x11/node';
+import type { ScrollEvent } from 'react-x11';
 import type { Style } from 'react-x11/style';
 import {
   ctrlChordLetter,
@@ -136,7 +137,10 @@ export const blinkClock = {
  */
 export interface CodeEditorHandle {
   /** Read the text; assign to set it *without* an `onChange`, the
-   * DOM-input contract form libraries rely on. */
+   * DOM-input contract form libraries rely on. On a controlled editor an
+   * edit through the handle — this setter, `replaceRange`, `insertText`,
+   * `undo` and the other commands — stands, and reads back at once, until
+   * a `value` prop *different* from the one it was made over arrives. */
   value: string;
   readonly name: string | undefined;
   readonly selection: Selection;
@@ -160,8 +164,22 @@ export interface CodeEditorHandle {
   toggleLineComment(): void;
   copySelection(selection?: string): void;
   pasteFrom(selection?: string): void;
-  /** Logical pixels, like a style length; true when the offset moved. */
+  /** How far the text is scrolled, down and across, in logical pixels.
+   * Always a whole number of device pixels, so at a fractional scale the
+   * logical value can be a fraction. */
+  readonly scrollTop: number;
+  readonly scrollLeft: number;
+  /** The line at the top of the view — what a preview kept beside the
+   * editor follows. */
+  readonly firstVisibleLine: number;
+  /** Logical pixels, like a style length; true when the offset moved. A
+   * delta smaller than a device pixel is carried to the next call rather
+   * than dropped, since the offsets stay on the device grid. */
   scrollBy(dx: number, dy: number): boolean;
+  /** Scroll `line` (zero-based, clamped) to the top of the view, its
+   * middle, or (`'nearest'`) only as far as shows all of it. True when the
+   * offset moved. */
+  scrollToLine(line: number, align?: 'top' | 'center' | 'nearest'): boolean;
   /** The caret in the editor's own coordinates, logical pixels — what a
    * `<popup anchor={{ at }}>` takes. */
   caretRect(): { x: number; y: number; height: number };
@@ -184,6 +202,17 @@ export interface CodeEditorEvent {
   stopPropagation(): void;
 }
 
+/** What `onScroll` receives: core's `<box onScroll>` payload, in logical
+ * pixels — the content is the text's full extent and the viewport the
+ * text area beside the gutter, so `scrollY / (contentHeight -
+ * viewportHeight)` is how far down the document the view is — plus the
+ * first line in view. */
+export interface CodeEditorScrollEvent extends ScrollEvent {
+  type: 'scroll';
+  firstVisibleLine: number;
+  target: CodeEditorHandle;
+}
+
 /** The props `<codeeditor>` takes. The component re-exports this. */
 export interface CodeEditorProps {
   /** Controlled text (with `onChange`). */
@@ -195,6 +224,9 @@ export interface CodeEditorProps {
   onSubmit?: (ev: CodeEditorEvent) => void;
   /** Caret or selection moved — what completion UIs track. */
   onSelectionChange?: (ev: CodeEditorEvent) => void;
+  /** The scroll offsets moved, by the wheel, a key, the caret being
+   * revealed, `scrollBy` or `scrollToLine` — once per move, at the move. */
+  onScroll?: (ev: CodeEditorScrollEvent) => void;
   /** Field name, echoed on events. */
   name?: string;
   /** The language seam. `null`/absent paints plain text. */
@@ -729,10 +761,29 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
    * Null where no `value` prop reads it: the text is joined only for a
    * reader. */
   private _synced: string | null;
+  /** The last `value` prop the model was reconciled against, and the text
+   * a controlled editor holds over it: the prop itself, or what an edit
+   * through the handle made of it since (see `_controlled`). Both null on
+   * an uncontrolled editor. */
+  private _propSeen: string | null = null;
+  private _standing: string | null = null;
+  /** Inside a default action — the user's own keys, pointer and paste.
+   * What an edit there leaves is the user's, which a controlled `value`
+   * takes back unless the parent accepts it; any other edit is the app's,
+   * through the handle, and stands. */
+  private _userInput = 0;
   private _caret: Position = { line: 0, ch: 0 };
   private _anchor: Position = { line: 0, ch: 0 };
+  /** Whole device pixels, always — a shift that is not one is no copy
+   * (`_blitScroll`). */
   private _scrollX = 0;
   private _scrollY = 0;
+  /** What a relative scroll left below a whole device pixel, per axis:
+   * carried into the next one, so a touchpad's slow deltas add up instead
+   * of each rounding to nothing. Any other move of the offsets drops it. */
+  private _scrollRest = { x: 0, y: 0 };
+  /** The offsets `onScroll` last reported — a move is reported once. */
+  private _scrollReported = { x: 0, y: 0 };
   private _focused = false;
   private _caretOn = false;
   private _blinkTimer: TimerId = null;
@@ -821,15 +872,19 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
 
   get value(): string {
     if (this._pendingValue !== null) return this._pendingValue;
-    if (this.props.value != null) return String(this.props.value);
-    return this._lines.join('\n');
+    return this._controlled() ?? this._lines.join('\n');
   }
 
   /** Programmatic set, no `onChange` — the DOM-input contract form libraries
-   * rely on. On a controlled editor `props.value` wins the next render. */
+   * rely on. On a controlled editor it stands until a different `value`
+   * prop arrives, like every edit through the handle (`_controlled`). */
   set value(next: string) {
     const text = next == null ? '' : String(next);
-    if (text === this._lines.join('\n')) return;
+    if (this._controlled() !== null) this._standing = text;
+    if (text === this._lines.join('\n')) {
+      if (this._standing !== null) this._synced = text;
+      return;
+    }
     const view = this._viewBefore();
     this._setText(text);
     this._repaintSince(view, this._lastEdit);
@@ -854,17 +909,52 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   }
 
   /**
+   * The text a controlled editor holds, or null on an uncontrolled one.
+   *
+   * A `value` prop different from the last one seen is the text. An edit
+   * through the handle then stands over it (`_afterEdit`, the `value`
+   * setter) until a prop different from *that* one arrives — the DOM-input
+   * contract: `input.value = x` stands until the page renders another
+   * value. Without it an app that edits through the handle and reads the
+   * text straight back, or makes a second edit before its parent has
+   * rendered the first, found the first taken back by the prop it had not
+   * replaced yet. A parent rendering the same prop again — another child's
+   * state changed — takes nothing back either.
+   *
+   * The user's own edits (`_userInput`) leave the text standing as it was,
+   * so a parent that ignores their `onChange` has them taken back at the
+   * next read: that is what a controlled editor is for.
+   */
+  private _controlled(): string | null {
+    const v = this.props.value;
+    if (v == null) {
+      this._propSeen = this._standing = null;
+      return null;
+    }
+    const prop = String(v);
+    if (prop !== this._propSeen) this._propSeen = this._standing = prop;
+    return this._standing;
+  }
+
+  /**
    * Pull a controlled `value` into the model. Called at the top of every
    * command and paint: a parent that ignored an `onChange` never re-renders,
    * so there is no `applyProps` moment to catch the divergence — the next
    * read is that moment.
    */
   private _syncProps(): void {
-    const v = this.props.value;
-    if (v == null) return;
-    const text = String(v);
-    if (text === this._synced) return;
-    this._setText(text);
+    const text = this._controlled();
+    if (text !== null && text !== this._synced) this._setText(text);
+  }
+
+  /** `fn` as the user's input: see `_userInput`. */
+  private _asUser<T>(fn: () => T): T {
+    this._userInput++;
+    try {
+      return fn();
+    } finally {
+      this._userInput--;
+    }
   }
 
   /**
@@ -1472,7 +1562,18 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
    * touchpad reports what it measured — so a notch moves the text as far
    * as it moves a `<box>` pane beside the editor. */
   handleWheel(ev: { deltaX: number; deltaY: number }): boolean {
-    return this.scrollBy(ev.deltaX, ev.deltaY);
+    const dx = Number(ev.deltaX) || 0;
+    const dy = Number(ev.deltaY) || 0;
+    if (this.scrollBy(dx, dy)) return true;
+    // A delta under a device pixel moves nothing yet (`_scrollRest`) and is
+    // still the editor's while it has room that way: let through, it would
+    // scroll whatever is behind the editor by the deltas it is adding up.
+    return (
+      (dx < 0 && this._scrollX > 0) ||
+      (dx > 0 && this._scrollX < this._maxScrollX()) ||
+      (dy < 0 && this._scrollY > 0) ||
+      (dy > 0 && this._scrollY < this._maxScrollY())
+    );
   }
 
   /** Logical pixels, like core's own `scrollBy`: application code writes
@@ -1484,18 +1585,133 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     return this._scrollByDevice(dx * s, dy * s);
   }
 
+  /** How far the text is scrolled down, in logical pixels. */
+  get scrollTop(): number {
+    return this._scrollY / this._scale;
+  }
+
+  /** How far the text is scrolled across, in logical pixels. */
+  get scrollLeft(): number {
+    return this._scrollX / this._scale;
+  }
+
+  /** The line at the top of the view: the one its top row of device
+   *  pixels shows the middle of. A line is a measured height, so a line
+   *  scrolled to the top can sit a fraction of a pixel off the grid, and
+   *  the sliver of its neighbour that leaves is no line in view. */
+  get firstVisibleLine(): number {
+    this._metrics();
+    if (!(this._lineH > 0)) return 0;
+    return Math.max(
+      0,
+      Math.min(
+        this._lines.length - 1,
+        Math.floor((this._scrollY + 0.5) / this._lineH),
+      ),
+    );
+  }
+
+  /**
+   * Bring `line` to the top of the view, its middle, or — `'nearest'` —
+   * only as far as shows the whole of it, the way the caret is revealed.
+   * Lands on the device pixel nearest, clamped to the scroll range: a line
+   * brought to the top is `firstVisibleLine` after.
+   */
+  scrollToLine(
+    line: number,
+    align: 'top' | 'center' | 'nearest' = 'top',
+  ): boolean {
+    this._syncProps();
+    this._metrics();
+    const lineH = this._lineH;
+    if (!(lineH > 0)) return false;
+    const n = Math.max(
+      0,
+      Math.min(this._lines.length - 1, Math.trunc(Number(line) || 0)),
+    );
+    const view = this._contentRect().height;
+    const top = n * lineH;
+    let y: number;
+    if (align === 'center') y = Math.round(top - (view - lineH) / 2);
+    else if (align === 'nearest') {
+      if (top < this._scrollY) y = Math.floor(top);
+      else if (top + lineH > this._scrollY + view) {
+        y = Math.ceil(top + lineH - view);
+      } else return false;
+    } else y = Math.round(top);
+    this._scrollRest.y = 0;
+    return this._scrollToDevice(
+      this._scrollX,
+      Math.max(0, Math.min(y, this._maxScrollY())),
+    );
+  }
+
   private _scrollByDevice(dx: number, dy: number): boolean {
-    const nx = Math.max(0, Math.min(this._scrollX + dx, this._maxScrollX()));
-    const ny = Math.max(0, Math.min(this._scrollY + dy, this._maxScrollY()));
-    if (nx === this._scrollX && ny === this._scrollY) return false;
-    const shiftX = this._scrollX - nx;
-    const shiftY = this._scrollY - ny;
-    this._scrollX = nx;
-    this._scrollY = ny;
+    // Whole device pixels: the fraction a delta leaves is carried, where no
+    // edge stopped the offset, into the next relative scroll.
+    const rest = this._scrollRest;
+    const maxX = this._maxScrollX();
+    const maxY = this._maxScrollY();
+    const wantX = Math.max(0, Math.min(this._scrollX + rest.x + dx, maxX));
+    const wantY = Math.max(0, Math.min(this._scrollY + rest.y + dy, maxY));
+    const nx = Math.round(wantX);
+    const ny = Math.round(wantY);
+    if (dx !== 0) rest.x = wantX - nx;
+    if (dy !== 0) rest.y = wantY - ny;
+    return this._scrollToDevice(nx, ny);
+  }
+
+  /** Move the offsets to `x`, `y` — whole device pixels, in range — with
+   *  the copy or repaint that takes, and report it. */
+  private _scrollToDevice(x: number, y: number): boolean {
+    if (x === this._scrollX && y === this._scrollY) return false;
+    const shiftX = this._scrollX - x;
+    const shiftY = this._scrollY - y;
+    this._scrollX = x;
+    this._scrollY = y;
     if (!this._blitScroll(shiftX, shiftY)) {
       this.root?.invalidate(false, this.abs, 'scroll');
     }
+    this._noteScroll();
     return true;
+  }
+
+  /** `onScroll`, where the offsets moved since it last reported them. */
+  private _noteScroll(): void {
+    const at = this._scrollReported;
+    if (at.x === this._scrollX && at.y === this._scrollY) return;
+    at.x = this._scrollX;
+    at.y = this._scrollY;
+    const handler = this.props.onScroll as
+      ((ev: CodeEditorScrollEvent) => void) | undefined;
+    if (typeof handler !== 'function') return;
+    const userInput = this._userInput;
+    this._userInput = 0;
+    try {
+      handler(this._scrollEvent());
+    } finally {
+      this._userInput = userInput;
+    }
+  }
+
+  /** `onScroll`'s payload, logical like core's: the content is the text
+   *  area plus its scroll range, so `scrollY` runs from 0 to
+   *  `contentHeight - viewportHeight`. */
+  private _scrollEvent(): CodeEditorScrollEvent {
+    const s = this._scale;
+    const content = this._contentRect();
+    const textW = Math.max(0, content.width - this._gutterWidth());
+    return {
+      type: 'scroll',
+      scrollX: this._scrollX / s,
+      scrollY: this._scrollY / s,
+      contentWidth: (textW + this._maxScrollX()) / s,
+      contentHeight: (content.height + this._maxScrollY()) / s,
+      viewportWidth: textW / s,
+      viewportHeight: content.height / s,
+      firstVisibleLine: this.firstVisibleLine,
+      target: this,
+    };
   }
 
   /**
@@ -1575,6 +1791,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   private _ensureCaretVisible(): void {
     this._metrics();
     const content = this._contentRect();
+    const fromX = this._scrollX;
+    const fromY = this._scrollY;
     const lineTop = this._caret.line * this._lineH;
     if (lineTop < this._scrollY) this._scrollY = Math.floor(lineTop);
     const lineBottom = lineTop + this._lineH;
@@ -1592,6 +1810,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     }
     this._scrollY = Math.max(0, Math.min(this._scrollY, this._maxScrollY()));
     this._scrollX = Math.max(0, this._scrollX);
+    if (this._scrollX !== fromX) this._scrollRest.x = 0;
+    if (this._scrollY !== fromY) this._scrollRest.y = 0;
   }
 
   // --- events out ----------------------------------------------------------
@@ -1625,7 +1845,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       ((ev: CodeEditorEvent) => void) | undefined;
     if (!handler) return;
     const previous = this._pendingValue;
+    const userInput = this._userInput;
     this._pendingValue = typeof value === 'function' ? value() : value;
+    // what the handler does through the handle is the app's, not the user's
+    this._userInput = 0;
     try {
       handler(
         this._makeEvent(
@@ -1638,6 +1861,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       );
     } finally {
       this._pendingValue = previous;
+      this._userInput = userInput;
     }
   }
 
@@ -2320,9 +2544,14 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     let joined: string | null = null;
     const value = (): string => (joined ??= this._lines.join('\n'));
     this._synced = this.props.value != null ? value() : null;
+    // an edit through the handle stands over the prop (`_controlled`)
+    if (this._standing !== null && this._userInput === 0) {
+      this._standing = this._synced;
+    }
     this._ensureCaretVisible();
     this._repaintSince(before, this._lastEdit);
     this._lastEdit = null;
+    this._noteScroll();
     this._fire('onChange', value);
     this._fire('onSelectionChange', value);
   }
@@ -2340,6 +2569,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (!extend) this._anchor = { ...this._caret };
     this._ensureCaretVisible();
     this._repaintSince(view, null);
+    this._noteScroll();
     this._fire('onSelectionChange', () => this.value);
   }
 
@@ -2351,6 +2581,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     this._caret = clampPos(this._lines, head);
     this._ensureCaretVisible();
     this._repaintSince(view, null);
+    this._noteScroll();
     this._fire('onSelectionChange', () => this.value);
   }
 
@@ -2386,11 +2617,15 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   }
 
   pasteFrom(selection = 'CLIPBOARD'): void {
+    // the clipboard answers later, outside the key or the press that asked:
+    // whose edit it is is decided now
+    const user = this._userInput > 0;
     this._clipboard()
       ?.read({ selection })
       .then((text) => {
         if (!this.destroyed && typeof text === 'string' && text) {
-          this.insertText(text);
+          if (user) this._asUser(() => this.insertText(text));
+          else this.insertText(text);
         }
       })
       .catch(() => {});
@@ -2523,7 +2758,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const previousNative = this._keyNative;
     this._keyNative = ev.nativeEvent ?? null;
     try {
-      return this._editKey(ev);
+      return this._asUser(() => this._editKey(ev));
     } finally {
       this._keyNative = previousNative;
     }
@@ -2768,6 +3003,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   }
 
   handleMouseDown(ev: EditorMouseEvent): boolean {
+    return this._asUser(() => this._press(ev));
+  }
+
+  private _press(ev: EditorMouseEvent): boolean {
     this._syncProps();
     this.breakUndoRun();
     const at = this._devicePoint(ev);
@@ -2943,10 +3182,11 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     // the squiggles on screen, before the prop they came from is replaced
     const shown = this._diagnostics;
     super.applyProps(nextProps, prevProps);
-    if (nextProps.value != null && String(nextProps.value) !== this._synced) {
+    const held = this._controlled();
+    if (held !== null && held !== this._synced) {
       // the rows the new value changed, as an edit claims them
       const view = this._viewBefore();
-      this._syncProps();
+      this._setText(held);
       this._repaintSince(view, this._lastEdit);
       this._lastEdit = null;
     }

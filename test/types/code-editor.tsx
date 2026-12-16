@@ -17,6 +17,7 @@ import {
 import type {
   CodeEditorEvent,
   CodeEditorHandle,
+  CodeEditorScrollEvent,
   CompletionSource,
   Diagnostic,
   Language,
@@ -59,10 +60,24 @@ export function AsComponent(): React.JSX.Element {
         rows={8}
         tabSize={2}
         onKeyDown={(ev) => void ev.keysym}
+        onScroll={(ev: CodeEditorScrollEvent) =>
+          void (ev.firstVisibleLine + ev.scrollY / ev.contentHeight)
+        }
         style={{ flexGrow: 1, fontSize: 14 }}
       />
     </box>
   );
+}
+
+// the scroll surface, in logical pixels
+export function followScroll(handle: CodeEditorHandle): number {
+  handle.scrollToLine(12, 'center');
+  handle.scrollToLine(3);
+  // @ts-expect-error — no such alignment
+  handle.scrollToLine(3, 'bottom');
+  // @ts-expect-error — read-only: scroll with scrollBy or scrollToLine
+  handle.scrollTop = 4;
+  return handle.scrollTop + handle.scrollLeft + handle.firstVisibleLine;
 }
 
 // importing the component teaches JSX the raw element too
