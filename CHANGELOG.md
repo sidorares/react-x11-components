@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.65.0](https://github.com/sidorares/react-x11-components/compare/v0.64.0...v0.65.0) (2026-12-16)
+
+
+### Features
+
+* **html:** &lt;template for&gt; patches the markers it names — out-of-order streaming over &lt;?start&gt;, &lt;?end&gt; and &lt;?marker&gt; ([#3479](https://github.com/sidorares/react-x11-components/issues/3479)) ([5014582](https://github.com/sidorares/react-x11-components/commit/50145824773976fa329da8e983afdfe10ad1bfbd))
+* **html:** a column of flex-wrap: balance breaks its lines at its height, as a row does at its width ([#3481](https://github.com/sidorares/react-x11-components/issues/3481)) ([baad054](https://github.com/sidorares/react-x11-components/commit/baad054f5222da989aa3d02afe4c52871dbfdeb2))
+* **html:** a custom highlight of an OpaqueRange is drawn in its field, by core's highlights on the field's widget (react-x11 ^3.16.0) ([#3484](https://github.com/sidorares/react-x11-components/issues/3484)) ([c4eb094](https://github.com/sidorares/react-x11-components/commit/c4eb094ad2c8840b71df7ead8483a480231d59a1))
+* **html:** a timeline trigger's source may name a scroll-timeline or a view-timeline ([#3480](https://github.com/sidorares/react-x11-components/issues/3480)) ([3a6f7e1](https://github.com/sidorares/react-x11-components/commit/3a6f7e1ec56a2d1b1a23e475949ad61270156f4c))
+* **html:** createValueRange makes an OpaqueRange over a text field's value, live through its edits, its rects where the field's widget draws the text ([#3483](https://github.com/sidorares/react-x11-components/issues/3483)) ([1316c58](https://github.com/sidorares/react-x11-components/commit/1316c582bf448bfeda9566ac37d2f9f2deeebc46))
+* **html:** frame-sizing takes an iframe's size from its document, where the document opts in, and window.requestResize() takes it again ([#3482](https://github.com/sidorares/react-x11-components/issues/3482)) ([b93cf7d](https://github.com/sidorares/react-x11-components/commit/b93cf7d8043e0bb12f955f33d4e22f6e49b90b12))
+
+
+### Bug Fixes
+
+* **code-editor:** an edit through the handle stands on a controlled editor, the editor has a scroll position and onScroll, and the markdown subpath exports parseMarkdown ([#3496](https://github.com/sidorares/react-x11-components/issues/3496)) ([bc55405](https://github.com/sidorares/react-x11-components/commit/bc5540517c7e48e8016dd151e3706d8f731aaffb))
+* **examples:** the browser asks a page's user for its location, and grants the motion sensors unasked ([#3476](https://github.com/sidorares/react-x11-components/issues/3476)) ([3201b46](https://github.com/sidorares/react-x11-components/commit/3201b46a659f46ff3cd9b17d3fab40a760be69f2))
+* **html:** a box a scroll turned and turned back is rastered where it is drawn, where its layer kept the ink it had while turned ([#3491](https://github.com/sidorares/react-x11-components/issues/3491)) ([af90ff2](https://github.com/sidorares/react-x11-components/commit/af90ff25bc8cbb9845dcf89bfe2a997a0dec13d9))
+* **html:** a conic gradient draws on macOS, an italic glyph at a line's end is filled whole through background-clip: text, and a backdrop fixed at z-index: -1 keeps no animation over it off a layer ([#3492](https://github.com/sidorares/react-x11-components/issues/3492)) ([83d9b1a](https://github.com/sidorares/react-x11-components/commit/83d9b1a826a90c581dbcd32d0eeb1b9c84a5860f))
+* **html:** a page's querySelector(':navigation-source') finds what the cascade matches, where it threw a SyntaxError ([#3485](https://github.com/sidorares/react-x11-components/issues/3485)) ([db1d18a](https://github.com/sidorares/react-x11-components/commit/db1d18aea07f9140cb8a405c535d37db350013f6))
+* **html:** an OpaqueRange read before its field's widget is laid out is where the widget will draw its text, where it was 0 by 0 ([#3486](https://github.com/sidorares/react-x11-components/issues/3486)) ([5e497aa](https://github.com/sidorares/react-x11-components/commit/5e497aa4ae492be56e1176800483ca1e2ef219e8))
+* **html:** x11-dri 0.10.0, so a WebGL 2 page's integer attributes reach the GPU and unkernel.dev's terminal draws ([#3478](https://github.com/sidorares/react-x11-components/issues/3478)) ([35efc2e](https://github.com/sidorares/react-x11-components/commit/35efc2ea43ff187dc48bbb4df788350499b4c8dc))
+* react-x11 ^3.16.1, so an SVG stroked with a gradient draws the gradient on macOS, where it drew black ([#3494](https://github.com/sidorares/react-x11-components/issues/3494)) ([1dafdd9](https://github.com/sidorares/react-x11-components/commit/1dafdd943f3dc6096b97fecd883dea99c7eceb80))
+
+
+### Performance Improvements
+
+* **html:** a box fixed to the viewport goes on a layer of its own on a Mac, so a scroll copies the page under it rather than repainting it at every step ([#3488](https://github.com/sidorares/react-x11-components/issues/3488)) ([9ec1b13](https://github.com/sidorares/react-x11-components/commit/9ec1b13c3cde1a49a25dd5ff0273267568ced966))
+* **html:** a box in the top layer goes on a layer over every part, and is no part of what holds it, so opening a popover over animations leaves them on their layers ([#3495](https://github.com/sidorares/react-x11-components/issues/3495)) ([02ab42b](https://github.com/sidorares/react-x11-components/commit/02ab42b7a5cbeb7d2965816baf4ce5b39988edd0))
+* **html:** a document with an anchor keeps the blocks no anchor places, and a scroll-state query's answer turning is restyled in place ([#3487](https://github.com/sidorares/react-x11-components/issues/3487)) ([ec4afd3](https://github.com/sidorares/react-x11-components/commit/ec4afd302ed8c1146403d970fe3c3848233c0c45))
+* **html:** a frame of an animation restyles what it changed and no more, a scroll restyles no scroll-driven animation past its range, and a restyle in place places no player or frame it is nowhere near ([#3489](https://github.com/sidorares/react-x11-components/issues/3489)) ([84550b6](https://github.com/sidorares/react-x11-components/commit/84550b6a979d50e5563b10f96d44bb35c525f859))
+* **html:** a turning box is asked about where what it draws can go, its own mask goes on its layer, and what is painted over a part the clock runs goes on layers too ([#3493](https://github.com/sidorares/react-x11-components/issues/3493)) ([412ea85](https://github.com/sidorares/react-x11-components/commit/412ea8510adcc2ee5a6257f4afb3d274b86cf990))
+* **html:** an image a box shrinks through a scale is copied from a raster kept at the size it shows, and a scroll walks no tree for its marker groups ([#3490](https://github.com/sidorares/react-x11-components/issues/3490)) ([ca0e8f9](https://github.com/sidorares/react-x11-components/commit/ca0e8f9ac4d0c993b471aa1f941c2daab3be8bee))
+
 ## [0.64.0](https://github.com/sidorares/react-x11-components/compare/v0.63.0...v0.64.0) (2026-12-14)
 
 
