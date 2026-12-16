@@ -196,6 +196,23 @@ export interface TriggerRun {
  *  Animations 1): its progress, a percentage, and whether its scroller is
  *  at either end of its scroll, which puts a time on the end of the
  *  active phase in it (Web Animations 2, "at timeline boundary"). */
+/**
+ * Where a scroll-driven animation is on its timeline, as `restyleScrolled`
+ * compares it with where it was last styled: the timeline's place, held to
+ * the animation's range, and the range's ends. Past either end the
+ * animation is in its before or after phase, whose value no further scroll
+ * changes, so a scroll that moves the timeline and keeps it past the same
+ * end restyles nothing: chrome.dev's hero, a dozen pictures and cards a
+ * view timeline turns, was restyled at every step of a scroll anywhere on
+ * the page, 36,000 pixels below it as much as over it, some 15 ms a step.
+ */
+function scrolledAt(p: ScrollProgress, from: number, to: number): string {
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const at = p.at < lo ? lo - 1 : p.at > hi ? hi + 1 : p.at;
+  return `${at},${from},${to}`;
+}
+
 export interface ScrollProgress {
   at: number;
   edge: boolean;
@@ -491,7 +508,7 @@ export class AnimationTimeline {
           // is, so that the frame after the layout samples it again
           // (`STALE_AT`)
           scrolled.at.push(
-            !this.framing ? STALE_AT : p ? `${p.at},${from},${to}` : '',
+            !this.framing ? STALE_AT : p ? scrolledAt(p, from, to) : '',
           );
           scrolled.progress.push(p);
         }
@@ -803,7 +820,7 @@ export class AnimationTimeline {
           const [start, end] = scrolled.ranges[i];
           const from = start && p?.edgeAt ? p.edgeAt(start) : 0;
           const to = end && p?.edgeAt ? p.edgeAt(end) : 100;
-          return (p ? `${p.at},${from},${to}` : '') !== scrolled.at[i];
+          return (p ? scrolledAt(p, from, to) : '') !== scrolled.at[i];
         });
         if (moved) {
           target.next = 0;

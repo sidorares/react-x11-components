@@ -14913,6 +14913,9 @@ export class HtmlViewNode extends Node {
 
     // styled again from their parents, a parent first
     const fresh = new Map<Element, ComputedStyle>();
+    /** Of those, the ones whose style changed only in what no child reads
+     *  of it (`childrenReadNoneOf`). */
+    const unreadByChildren = new Set<Element>();
     const changed = new Map<Element, ComputedStyle>();
     // the ones whose ink is what it was: only their custom properties
     // changed, which the elements under them read
@@ -14988,7 +14991,19 @@ export class HtmlViewNode extends Node {
       }
       const parentWas = parent ? tree.styles.get(parent)!.style : parentStyle;
       let style = kept.style;
-      if (parentStyle !== parentWas || flipped(el)) {
+      // a parent whose style changed only in what no child reads of it
+      // (`CHILD_UNREAD`) leaves a child's as it was, but for one that takes
+      // a property as `inherit` or read a container query, which reads
+      // past its parent
+      const parentMoved =
+        parentStyle !== parentWas &&
+        !(
+          parent &&
+          unreadByChildren.has(parent) &&
+          !INHERITS_EXPLICITLY.has(el) &&
+          !cascade.readsAContainer(el)
+        );
+      if (parentMoved || flipped(el)) {
         const made = cascade.styleFor(el, parentStyle, kept.inFlex);
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
@@ -15002,6 +15017,7 @@ export class HtmlViewNode extends Node {
         else if (diff) {
           style = made;
           changed.set(el, made);
+          if (childrenReadNoneOf(kept.style, made)) unreadByChildren.add(el);
           // what is laid out next lays it out at these lengths: where it
           // moves is the layout's to say, and only what else changed is ink
           if (diff.lengths) resized.set(el, diff.lengths);
@@ -15468,6 +15484,9 @@ export class HtmlViewNode extends Node {
       const was = box.style;
       box.style = style;
       if (style.scrollSnapType !== was.scrollSnapType) snapTyped = true;
+      if (style.scrollInitialTarget !== was.scrollInitialTarget) {
+        this._initialTargets = null;
+      }
       // a transform is where the box reaches for the scroll containers
       // around it (`reachOf`), and no layout says so
       if (
@@ -15622,9 +15641,6 @@ export class HtmlViewNode extends Node {
     if (moved.length || widgets || (covers && tree.controls.length)) {
       this._reportControls();
     }
-    // a player over what moved, faded or came over it
-    if (tree.media.length) this._reportMedia();
-    if (tree.embedded.length) this._reportEmbedded();
     // which areas are visible, and where the watched ones are
     this._reportStops();
     if (reoffer) this.spritesChanged();
@@ -15639,6 +15655,16 @@ export class HtmlViewNode extends Node {
       const ink = this._inkOf(box);
       if (ink) inks.push(ink);
     }
+    // a player or a frame over what moved, faded or came over it, or a
+    // box of one that moved: where nothing the restyle repainted meets one
+    // and no layer changed place, what covers it is what covered it.
+    // chrome.dev's marquee, 30,000 pixels from any of its 40 frames and
+    // videos, placed every one of them again at each frame of its
+    // translation
+    const near = (boxes: readonly Box[]): boolean =>
+      reorders || reaches || boxesMeet(boxes, inks);
+    if (tree.media.length && near(tree.media)) this._reportMedia();
+    if (tree.embedded.length && near(tree.embedded)) this._reportEmbedded();
     // an anchor `visibility` hid or showed hides or shows what
     // `position-visibility` keeps to it (CSS Anchor Positioning 1, 5.4)
     if (tree.anchors) this._revisit(tree, inks);
@@ -18041,7 +18067,13 @@ export class HtmlViewNode extends Node {
       own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
-      // the chain of them
+      // the chain of them. Where it is inherited, a child is restyled as
+      // its parent's style comes out other than it was, `inherit` or not,
+      // and is none of `own`: chrome.dev's root animates `--main-in-view`
+      // on a view timeline, and each of its 480 links and buttons that
+      // takes a colour or a font as `inherit` was a place the restyle at
+      // every step of a scroll set out from, some 6 ms a step, for a value
+      // that stays 1 all through
       const stack: Element[] = [element];
       while (stack.length) {
         const at = stack.pop()!;
@@ -18049,8 +18081,11 @@ export class HtmlViewNode extends Node {
         reach.add(at);
         for (const child of at.children) {
           if (!isElement(child)) continue;
-          if (INHERITS_EXPLICITLY.has(child)) own.add(child);
-          if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
+          if (inherits) stack.push(child);
+          else if (INHERITS_EXPLICITLY.has(child)) {
+            own.add(child);
+            stack.push(child);
+          }
         }
       }
     }
@@ -19480,7 +19515,12 @@ export class HtmlViewNode extends Node {
         // a scroll-driven animation of a custom property reaches what
         // inherits it, and 300 was a rebuild of every box of the page
         const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
-        const grown = withDescendants(reach, limit);
+        // followed down from the animated elements alone (`from`), to each
+        // child whose parent's style came out other than it was, which is
+        // what a restyle of all they hold comes to: handed all of it, a
+        // marquee's 98 words were walked at every frame of its translation
+        // for the one element whose style changed
+        const grown = null;
         // Past that, followed down from the animated elements alone, to
         // each child whose parent's style came out other than it was: an
         // inherited custom property a root's view-timeline animation sets
@@ -23444,32 +23484,53 @@ export class HtmlViewNode extends Node {
    * so a target that moves, comes back or lines up otherwise takes the
    * container with it, until something else scrolls it.
    */
+  /**
+   * The boxes whose `scroll-initial-target` is `nearest`, in tree order,
+   * walked for once a tree (`_toInitialTargets`) and again where a restyle
+   * in place changed one: every restyle asks, and chrome.dev's marquee
+   * walked its 9,900 boxes for them at each frame of its translation.
+   */
+  private _initialTargetsOf(tree: BoxTree): Box[] {
+    const kept = this._initialTargets;
+    if (kept?.tree === tree) return kept.boxes;
+    const boxes: Box[] = [];
+    const stack: Box[] = [tree.root];
+    while (stack.length) {
+      const b = stack.pop()!;
+      if (
+        b !== tree.root &&
+        b.el &&
+        b.style.scrollInitialTarget === 'nearest' &&
+        b.kind !== 'text'
+      ) {
+        boxes.push(b);
+      }
+      for (let i = b.children.length - 1; i >= 0; i -= 1) {
+        stack.push(b.children[i]);
+      }
+    }
+    this._initialTargets = { tree, boxes };
+    return boxes;
+  }
+
+  private _initialTargets: { tree: BoxTree; boxes: Box[] } | null = null;
+
   private _toInitialTargets(): void {
     const tree = this._tree;
     if (!tree || !this._cascade?.initialTargets) return;
     const doc = this._source.document;
     const firsts = new Map<Box | null, Box>();
-    const walk = (b: Box): void => {
-      for (const c of b.children) {
-        if (
-          c.el &&
-          c.style.scrollInitialTarget === 'nearest' &&
-          c.kind !== 'text' &&
-          hasRect(c)
-        ) {
-          let scroller: Box | null = null;
-          for (let a = c.parent; a; a = a.parent) {
-            if (isScroller(a) && scrollMoves(a, c)) {
-              scroller = a;
-              break;
-            }
-          }
-          if (!firsts.has(scroller)) firsts.set(scroller, c);
+    for (const c of this._initialTargetsOf(tree)) {
+      if (c.style.scrollInitialTarget !== 'nearest' || !hasRect(c)) continue;
+      let scroller: Box | null = null;
+      for (let a = c.parent; a; a = a.parent) {
+        if (isScroller(a) && scrollMoves(a, c)) {
+          scroller = a;
+          break;
         }
-        walk(c);
       }
-    };
-    walk(tree.root);
+      if (!firsts.has(scroller)) firsts.set(scroller, c);
+    }
     const s = this._scale;
     for (const [scroller, target] of firsts) {
       if (!scroller) {
@@ -30949,6 +31010,72 @@ function addFlatSubtree(el: Element, into: Set<Element>): void {
  *  what is in them in the tree and in the flat tree both, since what
  *  inherits from a host is its shadow tree, and from a slot what is
  *  assigned to it. */
+/**
+ * Whether any of `boxes` — a document's players or frames — meets any of
+ * `inks`, where they are drawn: one drawn at the viewport, which a scroll
+ * moves under everything, meets them all.
+ */
+function boxesMeet(boxes: readonly Box[], inks: readonly Rect[]): boolean {
+  if (!inks.length) return false;
+  for (const box of boxes) {
+    if (drawnAtViewport(box)) return true;
+    const at = throughTransforms(
+      { x: box.x, y: box.y, width: box.width, height: box.height },
+      box,
+    );
+    for (const ink of inks) {
+      if (
+        ink.x < at.x + at.width &&
+        at.x < ink.x + ink.width &&
+        ink.y < at.y + at.height &&
+        at.y < ink.y + ink.height
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * The fields of a style no element's style is worked out from in its
+ * child's: none is inherited (`INHERITED`), and the cascade reads none of
+ * them off a parent's style. What an animation changes at each of its
+ * frames is nearly always among them, so a frame that turns a box restyles
+ * nothing it holds (`HtmlViewNode._restyleInPlace`): chrome.dev's marquees
+ * each restyled their 48 words at every frame of a translation, and its
+ * hero's pictures what was in them at every step of a scroll. A field a
+ * child's style does read joins none of this. `animations`, the animation
+ * lists and the transforms are made anew at each style, so are told apart
+ * as objects even where they read alike.
+ */
+const CHILD_UNREAD = new Set<string>([
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'transformOrigin',
+  'opacity',
+  'animations',
+  'animationTimeline',
+  'animationRangeStart',
+  'animationRangeEnd',
+]);
+
+/** Whether `made` differs from `was` only in what no child reads
+ *  (`CHILD_UNREAD`). */
+function childrenReadNoneOf(was: ComputedStyle, made: ComputedStyle): boolean {
+  const a = was as unknown as Record<string, unknown>;
+  const b = made as unknown as Record<string, unknown>;
+  for (const key in b) {
+    if (!Object.is(a[key], b[key]) && !CHILD_UNREAD.has(key)) return false;
+  }
+  for (const key in a) {
+    if (!(key in b)) return false;
+  }
+  return true;
+}
+
 function withDescendants(
   els: ReadonlySet<Element>,
   limit: number,
