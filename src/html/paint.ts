@@ -1302,7 +1302,14 @@ function boundsOf(
   // rectangle around the one it would have filled, and the one it would
   // have filled is kept for the paint inside it, which is in its own
   // coordinates. One flattened to nothing draws nothing.
+  // What is kept is let go of where the box draws through no matrix now: a
+  // box that turned and stopped is drawn where it is laid out, and kept,
+  // what it drew while turned was read as its ink inside the matrix it no
+  // longer has (`ownBounds`). chrome.dev's hero pictures, which a scroll
+  // turns and turns back, were rastered from where they had been the last
+  // time they turned, lower down the window, once the scroll came back.
   const matrix = own ? placedMatrix(box) : null;
+  if (own && !(matrix && x1 !== Infinity)) UNTRANSFORMED.delete(box);
   if (matrix && x1 !== Infinity) {
     UNTRANSFORMED.set(box, { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
     if (invert(matrix)) {
