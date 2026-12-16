@@ -346,7 +346,9 @@ import type {
 ```
 
 Same parser, same tolerance, no renderer attached — for a table of contents, a
-word count, or a second renderer of your own.
+word count, or a second renderer of your own. The subpath exports it as
+`parse` as well; the two names are one function, and the barrel
+(`@react-x11/components`) has it as `parseMarkdown` alone.
 
 To parse a changed source, pass the document its previous version parsed into:
 `parseMarkdown(next, { partial, previous: doc })`. Only the blocks around the

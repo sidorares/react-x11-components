@@ -351,7 +351,7 @@ export type {
   TileRequest,
 } from './maps/index.js';
 
-export { Markdown, parse as parseMarkdown } from './markdown/index.js';
+export { Markdown, parseMarkdown } from './markdown/index.js';
 export type {
   AttributeValue,
   MarkdownProps,
@@ -554,6 +554,7 @@ export type {
   CodeEditorEvent,
   CodeEditorHandle,
   CodeEditorProps,
+  CodeEditorScrollEvent,
   CompletionContext,
   CompletionItem,
   CompletionResult,

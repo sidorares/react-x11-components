@@ -104,7 +104,14 @@ export type {
 } from '../richtext/index.js';
 export { scanTag } from '../internal/markdown/tags.js';
 export type { ScannedTag, ScanResult } from '../internal/markdown/tags.js';
-export { parse, parseInline } from '../internal/markdown/parse.js';
+// `parseMarkdown` is the name the barrel exports it under, where `parse`
+// alone says nothing; both names are one function here, so an import
+// written against either entry point works against the other.
+export {
+  parse,
+  parse as parseMarkdown,
+  parseInline,
+} from '../internal/markdown/parse.js';
 
 const h = React.createElement;
 
