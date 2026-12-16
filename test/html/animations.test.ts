@@ -1809,7 +1809,7 @@ metric(
     const doc = await running(
       t,
       '<style>body { margin: 0 }' +
-        '@keyframes turn { from { transform: translateY(0) }' +
+        '@keyframes turn { from { transform: rotate(0deg) }' +
         ' to { transform: rotate(45deg) } }' +
         '@keyframes rise { from { top: 80px } to { top: 0 } }' +
         '#row { display: flex; gap: 4px; position: relative; height: 100px;' +
