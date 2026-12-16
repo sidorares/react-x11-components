@@ -10167,7 +10167,12 @@ the box through `placedMatrix`, about its origin where the translation put
 it (`css/transform.ts` has why the two are one matrix). So under a box that
 turns, the `x`, `y` and ink bounds of everything it holds are in the
 coordinates it was laid out in, and only the box's own `boundsX`… are where
-it is drawn. **A rectangle taken out of such a box goes through
+it is drawn. What it draws in its own coordinates is kept beside them
+(`UNTRANSFORMED`, `ownBounds`) only while it draws through a matrix: a box
+that turned and stopped lets it go, or a layer of it is rastered from where
+the box had been the last time it turned, as chrome.dev's hero pictures were
+once a scroll came back up. **Anything new kept by a box for as long as it
+turns is let go of in the same walk that would write it.** **A rectangle taken out of such a box goes through
 `throughTransforms`, and a point taken into one through the inverse**
 (`deepestAt`, `nearestText`): without the first, a link hovered in a turned
 box was repainted where it was laid out. Once, and from where layout put

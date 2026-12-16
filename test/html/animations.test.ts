@@ -58,6 +58,7 @@ import type { DocumentSprite } from '../../src/html/sprites.js';
 import {
   fixedToViewport,
   inkWalked,
+  ownBounds,
   stacksLayers,
 } from '../../src/html/paint.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -1808,7 +1809,7 @@ metric(
     const doc = await running(
       t,
       '<style>body { margin: 0 }' +
-        '@keyframes turn { from { transform: rotate(0deg) }' +
+        '@keyframes turn { from { transform: translateY(0) }' +
         ' to { transform: rotate(45deg) } }' +
         '@keyframes rise { from { top: 80px } to { top: 0 } }' +
         '#row { display: flex; gap: 4px; position: relative; height: 100px;' +
@@ -6825,4 +6826,53 @@ test('a frame far from a canvas does not place what is mounted over it again, an
   ]);
   await doc.at(900);
   assert.ok(count() > 0, 'over it');
+});
+
+test('a box a scroll turned and turned back is rastered where it is drawn, not where it was last turned', async (t) => {
+  // chrome.dev's hero pictures turn as the page scrolls down and turn back
+  // as it comes up: their ink inside the matrix they had was kept once they
+  // had none, and their layers were rastered from where they had been the
+  // last time they turned, lower down the window
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes turn { from { transform: translateY(0) }' +
+      ' to { transform: translateY(150px) rotate(30deg) } }' +
+      '#s { position: sticky; top: 0; height: 160px }' +
+      '#p { width: 80px; height: 40px; background: red;' +
+      ' animation: turn linear both; animation-timeline: scroll(root);' +
+      ' animation-range: 0 400px }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="s"><div id="p"><span>a</span></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  // at the top the stage is not held, and the box is a layer of its own
+  const reachOf = () => {
+    const sprites = (doc.el.sprites() as DocumentSprite[] | null) ?? [];
+    assert.strictEqual(sprites.length, 1, 'the box alone');
+    return { rect: sprites[0].rect, reach: sprites[0].reach };
+  };
+  await act();
+  for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+  await scrollPane(doc, 10);
+  await scrollPane(doc, 0);
+  const at = reachOf();
+  for (const y of [100, 200, 300]) await scrollPane(doc, y);
+  for (const y of [200, 100, 10, 0]) await scrollPane(doc, y);
+  assert.deepStrictEqual(reachOf(), at, 'its raster where it started');
+  // and what a part is made from: the box draws through no matrix, so its
+  // ink in its own coordinates is its ink
+  const box = boxOf(doc.el, 'p') as unknown as Box;
+  assert.deepStrictEqual(
+    ownBounds(box),
+    {
+      x: box.boundsX,
+      y: box.boundsY,
+      width: box.boundsWidth,
+      height: box.boundsHeight,
+    },
+    'no ink of the matrix it had',
+  );
 });
