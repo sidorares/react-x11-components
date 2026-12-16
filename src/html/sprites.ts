@@ -592,6 +592,13 @@ export function heldLiftOf(
   box: Box,
   bound: Rect,
 ): Lift | null {
+  const lift = restingLiftOf(host, box);
+  return lift && { ...lift, id: 'held', bound };
+}
+
+/** `overLiftOf`, but null for a box that moves on its own: a scroll drives
+ *  it, or it has a transform or a fade of its own. */
+function restingLiftOf(host: SpriteHost, box: Box): Lift | null {
   const lift = overLiftOf(host, box);
   if (!lift || host.timeline.drivenByScroll(lift.el, lift.pseudo)) {
     return null;
@@ -606,7 +613,22 @@ export function heldLiftOf(
   ) {
     return null;
   }
-  return { ...lift, id: 'held', bound };
+  return lift;
+}
+
+/**
+ * A box fixed to the viewport, as a part with no animation: its layer
+ * stays where the viewport is while the pane scrolls the document under
+ * it, and the scroll blit copies what is under it rather than repainting
+ * the strip it covers at every step (`viewportFixedRects`). chrome.dev's
+ * cookie bar, across the foot of the window, was half of every scroll
+ * frame's paint. A browser composites such a box for the same reason.
+ * Null where it is no part an over-part could be (`overLiftOf`), or moves
+ * on its own, as `heldLiftOf` has it.
+ */
+export function fixedLiftOf(host: SpriteHost, box: Box): Lift | null {
+  const lift = restingLiftOf(host, box);
+  return lift && { ...lift, id: 'fixed' };
 }
 
 /**

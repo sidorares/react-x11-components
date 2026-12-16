@@ -552,6 +552,7 @@ import {
   liftOf,
   overLiftOf,
   heldLiftOf,
+  fixedLiftOf,
   canvasLiftOf,
   clockedLiftOf,
   partOf,
@@ -5977,8 +5978,13 @@ export class HtmlViewNode extends Node {
     // width and the list's height, and every frame repainted the window.
     // Nor what draws nothing inside one: a menu's backdrop, hidden, over
     // the whole viewport (`drawnInkOf`).
+    // But for one on a layer of its own, or in one, which the document draws
+    // nothing of, and which stays where the viewport is (`fixedLiftOf`):
+    // the copy moves what is under it as it moves the rest.
+    const lifted = this._liftedBoxes(tree);
     for (const box of FIXED_BOXES.get(tree) ?? NO_BOXES) {
       if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
+      if (lifted && liftedIn(box, lifted)) continue;
       const ink = drawnInkOf(box);
       if (!ink) continue;
       pin({
@@ -18331,11 +18337,13 @@ export class HtmlViewNode extends Node {
     const animating = this._animating();
     // no animation, and no box turned out of the plane in the tree this
     // frame paints, or one a build it owes may make
+    // nor a box fixed to the viewport of a pane that scrolls the document
     if (
       !animating &&
       this._stale === Stale.Nothing &&
       !this._tree?.tilted &&
-      !this._layered.size
+      !this._layered.size &&
+      !(this._tree && FIXED_BOXES.has(this._tree) && this._viewport())
     ) {
       return null;
     }
@@ -18355,13 +18363,20 @@ export class HtmlViewNode extends Node {
     const layered = this._layeredBoxes(tree);
     // and what a scroll drives, which `live` has only right after a step
     const driven = animating ? this._timeline.scrollDriven() : [];
-    if (!live.length && !driven.length && !tilted.length && !layered.length) {
-      return null;
-    }
-    const now = animationClock.now();
     // the pane that scrolls the element, whose viewport a box fixed to it
     // is drawn at
     const viewport = this._viewport();
+    const fixed = (viewport && FIXED_BOXES.get(tree)) || NO_BOXES;
+    if (
+      !live.length &&
+      !driven.length &&
+      !tilted.length &&
+      !layered.length &&
+      !fixed.length
+    ) {
+      return null;
+    }
+    const now = animationClock.now();
     const host: SpriteHost = {
       tree,
       cascade,
@@ -18501,6 +18516,30 @@ export class HtmlViewNode extends Node {
         if (lift) lifts.push(lift);
       }
     }
+    // and each box fixed to the viewport that draws something: a layer that
+    // stays where the viewport is while the pane scrolls the document under
+    // it (`fixedLiftOf`), so that the scroll blit copies what is under it,
+    // where the box pinned the strip it covers to be repainted at every
+    // step (`viewportFixedRects`). chrome.dev's cookie bar, across the foot
+    // of the window, was half of each scroll frame's paint. Not one inside
+    // another part, or holding one but as its parent, nor one larger than
+    // the viewport: a raster as large as what shows the document, kept for
+    // a box. A few at most: each is a raster to keep.
+    if (fixed.length && viewport) {
+      const most = viewport.width * viewport.height;
+      let room = MAX_FIXED_PARTS;
+      for (const box of fixed) {
+        if (room === 0) break;
+        if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
+        if (lifts.some((l) => l.box === box || holds(l.box, box))) continue;
+        const ink = drawnInkOf(box);
+        if (!ink || ink.width * ink.height > most) continue;
+        const lift = fixedLiftOf(host, box);
+        if (!lift) continue;
+        lifts.push(lift);
+        room -= 1;
+      }
+    }
     // and each canvas whose frames are in a layer surface, which shows
     // them as they are (`layered`)
     for (const box of layered) {
@@ -18517,6 +18556,15 @@ export class HtmlViewNode extends Node {
       }
       lifts.sort((a, b) => depths.get(a.box)! - depths.get(b.box)!);
     }
+    // the boxes fixed to the viewport offered on layers of their own: no
+    // reason to keep a part under one in the document, since its layer is
+    // over the part's or under it as the document paints them. Where the
+    // presenter, or what is painted after it, turns one down, the parts
+    // it meets go with it (`coveredAfter`, react-x11's `Node.sprites()`).
+    // chrome.dev's cookie bar kept every picture of its hero off a layer.
+    const fixedLifts = new Set(
+      lifts.filter((l) => l.id === 'fixed').map((l) => l.box),
+    );
     // the parts made so far, by their boxes
     const madeBoxes = new Map<Box, Made>();
     const made: Made[] = [];
@@ -18585,7 +18633,7 @@ export class HtmlViewNode extends Node {
       // does.
       if (offer.part.fixed.length && !offer.part.atViewport) {
         if (shift === undefined) shift = this._fixedShift();
-        if (fixedWithin(offer.part, shift)) return null;
+        if (fixedWithin(offer.part, shift, fixedLifts)) return null;
       }
       const entry: Made = {
         lift,
@@ -18653,7 +18701,14 @@ export class HtmlViewNode extends Node {
       if (!viewport || entry.parent) return;
       if (entry.part.transform.length === 16) return;
       const id = entry.lift.id;
-      if (id !== 'scroll' && id !== 'still' && id !== 'held') return;
+      if (
+        id !== 'scroll' &&
+        id !== 'still' &&
+        id !== 'held' &&
+        id !== 'fixed'
+      ) {
+        return;
+      }
       keep(entry.part);
       if (entry.part.atViewport) {
         this._cutToViewport(entry.part, viewport);
@@ -32210,6 +32265,10 @@ interface SpriteOffer {
  *  part (`HtmlViewNode.sprites`). */
 const MAX_OVER_PARTS = 4;
 
+/** No more parts than this are made of boxes fixed to the viewport
+ *  (`fixedLiftOf`). */
+const MAX_FIXED_PARTS = 4;
+
 /** No more parts than this are made of boxes whose animations the
  *  document's clock runs inside a part (`clockedLiftOf`). */
 const MAX_CLOCKED_PARTS = 4;
@@ -32217,6 +32276,14 @@ const MAX_CLOCKED_PARTS = 4;
 /** The most boxes a scroll drives in the plane that go on layers of their
  *  own in a frame (`scrollLiftOf`): chrome.dev's hero has a dozen. */
 const MAX_SCROLLED_PARTS = 24;
+
+/** Whether `box`, or a box around it, is in `lifted`. */
+function liftedIn(box: Box, lifted: ReadonlySet<Box>): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (lifted.has(at)) return true;
+  }
+  return false;
+}
 
 /**
  * Whether a build that changed `roots`, each laid out apart from the rest
@@ -32250,12 +32317,14 @@ function byPaintOrder(a: readonly number[], b: readonly number[]): number {
 function fixedWithin(
   part: Part,
   shift: { x: number; y: number } | null,
+  lifted: ReadonlySet<Box>,
 ): boolean {
   const e = part.extent;
   const dx = shift?.x ?? 0;
   const dy = shift?.y ?? 0;
   for (const box of part.fixed) {
     if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
+    if (lifted.has(box)) continue;
     if (drawsNothing(box)) continue;
     const x = box.boundsX + dx;
     const y = box.boundsY + dy;

@@ -18,6 +18,9 @@
 //            (300,400; the middle of the window is the gap between two)
 //            its hover shadow is in every frame. Cocoa and Windows.
 //   STEP     pixels a step, default 20; DUR ms a region, default 3000
+//   SCRIPTS  1 to run the page's scripts (needs --experimental-vm-modules)
+//   CSS      a stylesheet put after the page's, to measure it without
+//            something: CSS='#cookie-consent{display:none}'
 //
 //   REACT_X11_BACKEND=cocoa npx tsx scripts/zengarden/scroll.tsx
 //
@@ -118,7 +121,10 @@ root.render(
         { scale: 1, style: { flexDirection: 'column', flexGrow: 1 } },
         h(Html, {
           fontSize: 16,
-          source: page.source,
+          source: process.env.CSS
+            ? `${page.source}<style>${process.env.CSS}</style>`
+            : page.source,
+          scripts: process.env.SCRIPTS === '1',
           partial: false,
           charset: page.charset,
           baseUrl: page.url,
