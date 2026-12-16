@@ -615,6 +615,9 @@ import {
   drawingOverflows,
   contentClipFor,
   containingBlockOf,
+  inkMeets,
+  shadowOutsets,
+  outlineGrowth,
   coverersAfter,
   drawnAtViewport,
   scaleAround,
@@ -18594,10 +18597,24 @@ export class HtmlViewNode extends Node {
     // another part, or holding one but as its parent, nor one larger than
     // the viewport: a raster as large as what shows the document, kept for
     // a box. A few at most: each is a raster to keep.
-    if (fixed.length && viewport) {
-      const most = viewport.width * viewport.height;
+    // And each box in the top layer — a popover, a modal dialog, its
+    // `::backdrop` where it draws something — first, and where no pane
+    // scrolls the document as well, wherever a part may be under it: its
+    // layer stands over the parts under it as a menu's window stands over
+    // the window it opens from, where it kept every one of them in the
+    // document (`fixedWithin`). Opening rewind.haveibeenpwned.com's
+    // soundtrack menu put its hero back at four frames a second.
+    const topFixed = lifts.length
+      ? (FIXED_BOXES.get(tree) ?? NO_BOXES).filter((b) => b.topLayer)
+      : NO_BOXES;
+    const fixedHere = viewport
+      ? [...topFixed, ...fixed.filter((b) => !b.topLayer)]
+      : topFixed;
+    if (fixedHere.length) {
+      const shown = viewport ?? this.abs;
+      const most = shown.width * shown.height;
       let room = MAX_FIXED_PARTS;
-      for (const box of fixed) {
+      for (const box of fixedHere) {
         if (room === 0) break;
         if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
         if (lifts.some((l) => l.box === box || holds(l.box, box))) continue;
@@ -18838,6 +18855,13 @@ export class HtmlViewNode extends Node {
     // drawn over them, under a headline beside them and under the header's
     // buttons, at a quarter of a second a frame on a Mac.
     let room = MAX_OVER_PARTS;
+    // the boxes around a box in the top layer
+    const holdsTop = new Set<Box>();
+    for (const top of topLayerBoxes(tree.root)) {
+      for (let at = top.parent; at && !holdsTop.has(at); at = at.parent) {
+        holdsTop.add(at);
+      }
+    }
     const shownArea =
       (viewport ?? this.abs).width * (viewport ?? this.abs).height;
     let overArea = 2 * shownArea;
@@ -18864,20 +18888,31 @@ export class HtmlViewNode extends Node {
       let area = 0;
       for (const box of over) {
         if (madeBoxes.has(box)) continue;
-        // its raster: what it draws as laid out, before its own matrix
-        const raster = ownBounds(box);
+        // its raster: what it draws as laid out, before its own matrix, and
+        // none of what it holds in the top layer, which its ink bounds take
+        // in and its paint leaves out: rewind.haveibeenpwned.com's header
+        // holds its soundtrack menu, whose `::backdrop` is the viewport
+        const apart = holdsTop.has(box) ? inkApartFromTop(box, holdsTop) : null;
+        if (holdsTop.has(box) && !apart) {
+          covers.length = 0;
+          break;
+        }
+        const raster = apart ?? ownBounds(box);
         const size = raster.width * raster.height;
         area += size;
         // one that holds a part already made is that part's to answer for
+        // — but for one in the top layer, which is painted over everything
+        // and not with the boxes around it: rewind.haveibeenpwned.com's
+        // soundtrack menu is a popover in its header
         const lift =
-          size > most || made.some((other) => holds(box, other.lift.box))
+          size > most || made.some((other) => holdsPainted(box, other.lift.box))
             ? null
             : overLiftOf(host, box);
         if (!lift) {
           covers.length = 0;
           break;
         }
-        covers.push(lift);
+        covers.push(apart ? { ...lift, bound: apart } : lift);
       }
       if (!covers.length || covers.length > room) continue;
       if (clock && area > overArea) continue;
@@ -18887,7 +18922,7 @@ export class HtmlViewNode extends Node {
         flatCut(over);
         room -= 1;
         if (clock) {
-          const raster = ownBounds(lift.box);
+          const raster = lift.bound ?? ownBounds(lift.box);
           overArea -= raster.width * raster.height;
         }
       }
@@ -32490,6 +32525,63 @@ function byPaintOrder(a: readonly number[], b: readonly number[]): number {
   return a.length - b.length;
 }
 
+/** The ink of `box` and what it holds, but for what is in the top layer
+ *  (`holding`, the boxes around one): a box's ink bounds take that in, and
+ *  its paint leaves it out. Null where a box on the way draws through a
+ *  matrix, whose ink is not where its rect is. */
+function inkApartFromTop(box: Box, holding: ReadonlySet<Box>): Rect | null {
+  if (!holding.has(box)) {
+    return {
+      x: box.boundsX,
+      y: box.boundsY,
+      width: box.boundsWidth,
+      height: box.boundsHeight,
+    };
+  }
+  if (placedMatrix(box)) return null;
+  const style = box.style;
+  let x0 = box.x;
+  let y0 = box.y;
+  let x1 = box.x + box.width;
+  let y1 = box.y + box.height;
+  if (style.boxShadow) {
+    const o = shadowOutsets(style.boxShadow);
+    x0 -= o.left;
+    y0 -= o.top;
+    x1 += o.right;
+    y1 += o.bottom;
+  }
+  if (style.outlineStyle !== 'none' && style.outlineWidth > 0) {
+    const [gx, gy] = outlineGrowth(style, box.width, box.height);
+    x0 -= Math.max(0, gx);
+    y0 -= Math.max(0, gy);
+    x1 += Math.max(0, gx);
+    y1 += Math.max(0, gy);
+  }
+  for (const child of box.children) {
+    if (child.topLayer) continue;
+    if (!(child.boundsWidth > 0 && child.boundsHeight > 0)) continue;
+    const ink = inkApartFromTop(child, holding);
+    if (!ink) return null;
+    x0 = Math.min(x0, ink.x);
+    y0 = Math.min(y0, ink.y);
+    x1 = Math.max(x1, ink.x + ink.width);
+    y1 = Math.max(y1, ink.y + ink.height);
+  }
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Whether `box` holds `inner` and paints it with what it holds: not
+ *  where `inner` is in the top layer, or in a box that is, which is painted
+ *  over everything and from no box around it. */
+function holdsPainted(box: Box, inner: Box): boolean {
+  if (!holds(box, inner)) return false;
+  for (let at: Box | null = inner; at && at !== box; at = at.parent) {
+    if (at.topLayer) return false;
+  }
+  return true;
+}
+
 /** Whether one of the boxes fixed to the viewport is within a part's reach
  *  where it is drawn now, `shift` from where it was laid out
  *  (`_fixedShift`), or where it was laid out where nothing scrolls the
@@ -32520,7 +32612,17 @@ function fixedWithin(
       x < e.x + e.width &&
       e.x < x + box.boundsWidth &&
       y < e.y + e.height &&
-      e.y < y + box.boundsHeight
+      e.y < y + box.boundsHeight &&
+      // and draws something there, where its bounds say only how far all
+      // of it reaches: a popover's `::backdrop` is a box over the whole
+      // viewport that draws nothing, and opening rewind.haveibeenpwned
+      // .com's soundtrack menu took every part of its hero off its layer
+      inkMeets(box, {
+        x: e.x - dx,
+        y: e.y - dy,
+        width: e.width,
+        height: e.height,
+      })
     ) {
       return true;
     }

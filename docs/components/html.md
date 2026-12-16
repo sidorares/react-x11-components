@@ -9510,6 +9510,14 @@ A box over it that cannot go on a layer — a filter, a blend — leaves the
 element to the document.
 Ink that meets where the element shows by less than half a pixel, as a box
 laid out at a fraction of one does the box beside it, is not over it.
+A box in the top layer — a popover, a modal dialog, a `::backdrop` that draws
+something — goes on a layer of its own over every other, whether or not a pane
+scrolls the document, as a menu's window stands over the window it opens from:
+opening rewind.haveibeenpwned.com's soundtrack menu leaves its hero on its
+layers.
+What a box holds in the top layer is no part of it, so a header holding an open
+popover goes on a layer of its own without it, and a `::backdrop` that draws
+nothing is over nothing.
 What is painted after it is asked about only where the element shows, inside
 what clips it.
 The order is the one the document paints in: an element its animation makes a

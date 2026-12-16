@@ -14443,6 +14443,9 @@ function apartFromFlow(parent: Box, child: Box): boolean {
   return child.topLayer || HOISTED.has(child) || layered(parent, child);
 }
 
+/** Whether `child` is in the top layer, as `inkMeets`' `apart` asks. */
+const inTopLayer = (_parent: Box, child: Box): boolean => child.topLayer;
+
 /** The walk `paintedAfter` and `coverersAfter` share: each layer painted
  *  after `box` whose ink is within the extent is handed to `meet`, which
  *  stops the walk by answering true. True where it was stopped, or an
@@ -14490,8 +14493,10 @@ function walkPaintedAfter(
     ) {
       return false;
     }
-    // what it and all it holds draw there, not how far all of it reaches
-    return inkMeets(later, within) && meet(later);
+    // what it and all it holds draw there, not how far all of it reaches —
+    // but for what it holds in the top layer, painted over everything and
+    // asked about there: a header holding an open popover
+    return inkMeets(later, within, inTopLayer) && meet(later);
   };
   let item = box;
   while (item.parent) {

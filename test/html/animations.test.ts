@@ -66,7 +66,7 @@ import type { HtmlViewNode } from '../../src/html/node.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import { Html } from '../../src/index.js';
 import { holdClock } from '../held-clock.js';
-import { shadowRootOf } from '../../src/html/dom.js';
+import { setPopoverOpen, shadowRootOf } from '../../src/html/dom.js';
 import type { Element } from 'domhandler';
 import {
   FONTS,
@@ -4089,6 +4089,62 @@ test('what is painted after a part and meets what it shows by less than half a p
   const into = await running(t, page(2));
   await into.at(32);
   assert.strictEqual(into.el.sprites(), null, 'two pixels into it');
+});
+
+test('an element in the top layer over a part is a still part of its own, listed after it, and keeps it on its layer; its backdrop, which draws nothing, keeps nothing off one', async (t) => {
+  // Opening rewind.haveibeenpwned.com's soundtrack menu, a popover in its
+  // header, took every part of its hero off its layer: the popover was
+  // painted over them, its `::backdrop` was a box over the whole viewport,
+  // and the header that holds the popover could be no part of its own.
+  const page = (header: string) =>
+    '<style>@keyframes spin { to { transform: rotate(360deg) } }' +
+    'body { margin: 0 } #tall { height: 1000px }' +
+    '#a { position: absolute; top: 20px; left: 20px; width: 60px;' +
+    ' height: 60px; background: #fc0; animation: spin 4s linear infinite }' +
+    `header { position: relative; z-index: 1; height: 30px; ${header} }` +
+    '#menu { position: fixed; inset: auto; left: 40px; top: 30px;' +
+    ' width: 80px; height: 40px; margin: 0; padding: 0; border: 0;' +
+    ' background: navy }</style>' +
+    '<div id="a"></div><header><div id="menu" popover></div></header>' +
+    '<div id="tall"></div>';
+  const open = async (header: string, how: typeof render) => {
+    const doc = await running(t, page(header), 400, how);
+    await doc.at(32);
+    const menu = findById(doc.el.document, 'menu')!;
+    setPopoverOpen(menu, true);
+    await act(() =>
+      doc.el.touchDocument([
+        { type: 'attributes', target: menu, attributeName: '-rx-popover-open' },
+      ]),
+    );
+    await doc.at(64);
+    return ((doc.el.sprites() ?? []) as DocumentSprite[]).map((p) => [
+      p.rect.width,
+      p.animations.length > 0,
+    ]);
+  };
+  for (const how of [render, inPane]) {
+    const where = how === render ? 'no pane' : 'in a pane';
+    assert.deepStrictEqual(
+      await open('background: #036', how),
+      [
+        [60, true],
+        [400, false],
+        [80, false],
+      ],
+      `${where}: the turning box, the header over it, and the menu over both`,
+    );
+    // a header that draws nothing is over nothing, the menu it holds being
+    // painted in the top layer and asked about there
+    assert.deepStrictEqual(
+      await open('', how),
+      [
+        [60, true],
+        [80, false],
+      ],
+      `${where}: the turning box and the menu, and no header`,
+    );
+  }
 });
 
 test('a box fixed to the viewport of a document nothing scrolls is no part', async (t) => {
