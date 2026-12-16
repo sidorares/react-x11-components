@@ -15800,6 +15800,42 @@ export class HtmlViewNode extends Node {
     Element,
     { href: string; at: number; target: Element | null }
   >();
+  /** The groups the markers are worked out in, kept until the tree, its
+   *  nodes or its styles change (`_stylesEpoch`): each is a walk of every
+   *  box, and a scroll asks at every step, where nothing it moves changes
+   *  which groups there are. chrome.dev's tree walked twice at each step
+   *  was some 7 ms of a scroll's frame. */
+  private _markerGroupsKept: {
+    tree: BoxTree;
+    epoch: number;
+    generation: number;
+    groups: Element[];
+    carousels: Element[][];
+  } | null = null;
+  private _markerGroups(tree: BoxTree): {
+    groups: Element[];
+    carousels: Element[][];
+  } {
+    const kept = this._markerGroupsKept;
+    const generation = treeGeneration();
+    if (
+      kept &&
+      kept.tree === tree &&
+      kept.epoch === this._stylesEpoch &&
+      kept.generation === generation
+    )
+      return kept;
+    const sensitive = !!this._cascade?.markerSensitive;
+    const made = {
+      tree,
+      epoch: this._stylesEpoch,
+      generation,
+      groups: sensitive ? scrollTargetGroups(tree.root) : [],
+      carousels: sensitive ? scrollMarkerGroupsIn(tree.root) : [],
+    };
+    this._markerGroupsKept = made;
+    return made;
+  }
   private _noteScrollMarkers(): void {
     const tree = this._tree;
     if (!tree) return;
@@ -15821,9 +15857,7 @@ export class HtmlViewNode extends Node {
     )
       return;
     this._markersAt = at;
-    const groups = this._cascade?.markerSensitive
-      ? scrollTargetGroups(tree.root)
-      : [];
+    const { groups, carousels } = this._markerGroups(tree);
     const isGroup = new Set(groups);
     const document = this._source.document;
     const page = (this._props().baseUrl ?? '').split('#')[0]!;
@@ -15887,7 +15921,7 @@ export class HtmlViewNode extends Node {
     // (CSS Overflow 5, 3.1.1), kept apart from a link's state
     const pseudo = new Map<Element, ScrollMarkerState>();
     if (this._cascade?.markerSensitive) {
-      for (const group of scrollMarkerGroupsIn(tree.root)) {
+      for (const group of carousels) {
         const markers = group.map((el) => ({ marker: el, target: el }));
         const active = activeScrollMarker(markers, geometry);
         if (!active) continue;

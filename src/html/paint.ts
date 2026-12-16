@@ -21552,7 +21552,73 @@ function drawRaster(
       return;
     }
   }
+  if (
+    !nearest &&
+    options.matrix &&
+    options.drawingKept &&
+    typeof own.width === 'number' &&
+    typeof own.height === 'number' &&
+    drawnThroughScale(ctx, image, own.width, own.height, x, y, w, h, options)
+  )
+    return;
   drawImageSized(ctx, image, x, y, w, h);
+}
+
+/**
+ * An image a box drawn through a scale shows smaller than its own size,
+ * drawn from a raster kept at the size it comes to in the window
+ * (`drawingKept`), copied with the matrix set aside onto the whole device
+ * pixel nearest its corner; false, having drawn nothing, where the matrix
+ * turns or skews, where the image is not shrunk, or where no raster is
+ * kept yet. CoreGraphics reads all of a source for a draw that scales it,
+ * whatever the clip, and interpolates one drawn at a fraction of a pixel,
+ * so chrome.dev's stack of cards, four 2160px photographs drawn at 800
+ * device pixels under `scale(0.84)` to `scale(0.96)`, cost 1.5 to 10 ms a
+ * card at every frame of a scroll that repainted a strip of them, and
+ * 1.5 ms a card drawn from the raster through the matrix; copied, 0.3. The
+ * copy lands within half a device pixel of where the matrix has it, which
+ * a shrunk photograph does not show.
+ */
+function drawnThroughScale(
+  ctx: PaintContext,
+  image: unknown,
+  ownWidth: number,
+  ownHeight: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  options: PaintOptions,
+): boolean {
+  const t = ctx.getTransform?.();
+  const m = t ? [t.a, t.b, t.c, t.d, t.e, t.f] : options.matrix!;
+  if (m[1] !== 0 || m[2] !== 0 || !(m[0] > 0) || !(m[3] > 0)) return false;
+  const dw = Math.round(w * m[0]);
+  const dh = Math.round(h * m[3]);
+  if (dw < 1 || dh < 1 || dw * dh > RASTER_TILE * RASTER_TILE) return false;
+  // what is no smaller is no cheaper kept
+  if (ownWidth * ownHeight <= dw * dh) return false;
+  const kept = options.drawingKept!(
+    `image|${imageId(image as object)}|${dw}x${dh}|through`,
+    dw,
+    dh,
+    (sctx) => drawImageSized(sctx, image, 0, 0, dw, dh),
+  );
+  if (!kept) return false;
+  if (!t || !ctx.setTransform) {
+    drawImageSized(ctx, kept, x, y, w, h);
+    return true;
+  }
+  ctx.save!();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawImageAt(
+    ctx,
+    kept,
+    Math.round(m[0] * x + m[4]),
+    Math.round(m[3] * y + m[5]),
+  );
+  ctx.restore!();
+  return true;
 }
 
 /** The side of a tile a large raster is kept in (`drawRasterTiles`), in

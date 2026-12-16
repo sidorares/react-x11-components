@@ -11038,6 +11038,17 @@ from it at a size of its own, and one drawn a second time later in the
 drag — a hand going back over the widths it came through — was made into a
 raster that nothing copied. Zen Garden 214's photographs were 278 of them
 in a drag of the bench's, and a frame's paint went from 17 ms to 10.
+**One a box shrinks through a scale is kept at the size it shows in the
+window** (`drawnThroughScale`), and copied with the matrix set aside onto
+the device pixel nearest its corner: a draw through the matrix reads all of
+the source, and CoreGraphics interpolates even a raster of the right size
+drawn at a fraction of a pixel. chrome.dev's stack of cards, four 2160px
+photographs at 800 device pixels under `scale(0.84)` to `scale(0.96)`, were
+1.5 to 10 ms a card at every frame of a scroll, 1.5 drawn from a kept raster
+through the matrix, and 0.3 copied. Only an axis-aligned matrix and an image
+it shrinks: the copy lands within half a device pixel of where the matrix
+has it, which a shrunk photograph does not show, and one a box turns or
+grows is drawn as before.
 
 **A replaced element's picture is cut by its `overflow`, which the sheet
 makes `clip` at the content box** (`img, video, canvas, iframe, embed,
@@ -13143,7 +13154,12 @@ calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
 (`Cascade.markerSensitive`), so a page with none walks nothing. The ids a
 fragment names are indexed once a tree, each hash link keeps the element
-it named, and a pass that moved nothing the markers read leaves them.
+it named, and a pass that moved nothing the markers read leaves them. The
+groups themselves are kept until the tree, its nodes or its styles change
+(`_markerGroups`, by `_stylesEpoch`): each is a walk of every box, and a
+scroll asks at every step, so chrome.dev's two walks were some 7 ms of each
+frame. **Anything new that changes which boxes are a group without a
+restyle or a build calls `_stylesMoved`.**
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):
