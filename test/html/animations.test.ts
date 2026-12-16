@@ -3476,10 +3476,10 @@ test('what the document paints over a box turned out of the plane goes on a laye
   assert.strictEqual(panel.transform.length, 16, 'the panel first');
   assert.deepStrictEqual(over.animations, [], 'what is over it, still');
   assert.ok(samePoints(layerCorners(over), drawnCorners(el, 'o')));
-  // a box a layer cannot draw over it keeps both in the document
+  // a box a layer cannot draw over it keeps both in the document: a
+  // filter is run over the document's pixels
   const masked = view(
-    (await render(page('mask-image: linear-gradient(black, transparent)'), 400))
-      .node,
+    (await render(page('filter: hue-rotate(10deg)'), 400)).node,
   );
   assert.strictEqual(masked.sprites(), null);
   // and nor does one larger than what shows the document, which would be a
@@ -3706,7 +3706,8 @@ test('what a layer cannot carry stays on the document’s clock: a colour, two a
       '#faded { opacity: .5; height: auto; background: none }' +
       '#inside { animation: fade 1s infinite }' +
       '#under { animation: fade 1s infinite; margin-top: 10px }' +
-      '#over { position: relative; top: -15px; left: 5px; background: green }' +
+      '#over { position: relative; top: -15px; left: 5px; background: green;' +
+      ' filter: hue-rotate(10deg) }' +
       '#free { animation: fade 1s infinite; margin-top: 30px }</style>' +
       '<div id="colour"></div><div id="two"></div><div id="paused"></div>' +
       '<div id="faded"><div id="inside"></div></div>' +
@@ -3969,6 +3970,127 @@ test('a box fixed to the viewport and painted under everything, a backdrop at z-
   );
 });
 
+test('a turning box masked to a ring is a part, its mask turning on its layer with it, and nothing goes on a layer inside it, which the mask would not cut', async (t) => {
+  // rewind.haveibeenpwned.com's dial is a conic gradient of ticks masked to
+  // a ring and turning, and was painted by the document at every frame
+  const doc = await running(
+    t,
+    '<style>@keyframes spin { to { transform: rotate(360deg) } }' +
+      'body { margin: 0 }' +
+      '#dial { position: absolute; top: 20px; left: 20px; width: 100px;' +
+      ' height: 100px; border-radius: 50%; background: #fc0;' +
+      ' mask-image: radial-gradient(closest-side, transparent 80%, black 81%);' +
+      ' animation: spin 4s linear infinite }' +
+      '#kid { width: 10px; height: 10px; background: red;' +
+      ' animation: spin 1s linear infinite }' +
+      '</style><div id="dial"><div id="kid"></div></div>',
+  );
+  await doc.at(32);
+  const parts = (doc.el.sprites() ?? []) as DocumentSprite[];
+  assert.deepStrictEqual(
+    parts.map((p) => p.rect.width),
+    [100],
+    'the dial, and not the box inside it',
+  );
+  assert.strictEqual(parts[0].animations.length, 1);
+});
+
+test('a turning box is asked about where what it draws can go, and not where its box turned whole can: a circle turning keeps its bounds, and a ring of boxes turning sweeps no further than they do', async (t) => {
+  // A box the clock turns reached everywhere its square could turn to, √2
+  // as far as a circle in it draws: rewind.haveibeenpwned.com's dial and
+  // ring of logos reached the headline beside them and the header above,
+  // and stayed off layers. Beside each here, a box no layer can carry
+  // (a filter) where the turned square reaches and nothing drawn does.
+  const page = (what: string) =>
+    '<style>@keyframes spin { to { transform: rotate(360deg) } }' +
+    'body { margin: 0 }' +
+    '#s { position: absolute; top: 20px; left: 20px; width: 100px;' +
+    ' height: 100px; animation: spin 4s linear infinite }' +
+    '#k { position: absolute; left: 45px; top: 0; width: 10px; height: 10px;' +
+    ' background: red; animation: spin 1s linear infinite reverse }' +
+    '#near { position: absolute; left: 132px; top: 67px; width: 6px;' +
+    ' height: 6px; background: blue; filter: hue-rotate(10deg) }' +
+    `${what}</style><div id="s"><div id="k"></div></div><div id="near"></div>`;
+  const offered = async (what: string) => {
+    const doc = await running(t, page(what));
+    await doc.at(32);
+    return ((doc.el.sprites() ?? []) as DocumentSprite[]).map(
+      (p) => p.rect.width,
+    );
+  };
+  // a disc: as far as its edge, 50px from its middle, whichever way it turns
+  assert.deepStrictEqual(
+    await offered(
+      '#s { border-radius: 50%; background: #fc0 } #k { display: none }',
+    ),
+    [100],
+    'the circle',
+  );
+  // a square turned does reach it
+  assert.deepStrictEqual(
+    await offered('#s { background: #fc0 } #k { display: none }'),
+    [],
+    'the square',
+  );
+  // a ring drawing nothing of its own, holding a box at its edge that turns
+  // the other way: the box sweeps a disc about the ring's middle out to
+  // the box's far corner, some 57px
+  const ring = await offered('');
+  assert.ok(ring.includes(100), `the ring: ${JSON.stringify(ring)}`);
+});
+
+test('what the document paints over a part the clock runs goes on a layer of its own over it, where it is a few boxes no larger than what shows the document; and nothing does where one of them cannot be a part', async (t) => {
+  // rewind.haveibeenpwned.com's floating `@` and turning dial sit under
+  // arcs drawn over them, and each of their frames repainted everything
+  // under and over them
+  const page = (over: string) =>
+    '<style>@keyframes float { 50% { transform: translateY(-4px) } }' +
+    'body { margin: 0 }' +
+    '#a { position: absolute; top: 20px; left: 20px; width: 60px;' +
+    ' height: 60px; background: #fc0; animation: float 2s infinite }' +
+    '#arc { position: absolute; top: 60px; left: 10px; width: 80px;' +
+    ` height: 10px; background: blue; transform: rotate(-10deg); ${over} }` +
+    '</style><div id="a"></div><div id="arc"></div>';
+  const doc = await running(t, page(''));
+  await doc.at(32);
+  const parts = (doc.el.sprites() ?? []) as DocumentSprite[];
+  assert.deepStrictEqual(
+    parts.map((p) => [p.rect.width, p.animations.length > 0]),
+    [
+      [60, true],
+      [80, false],
+    ],
+    'the floating box, then the arc over it, still',
+  );
+  // an arc a layer cannot draw keeps both in the document
+  const filtered = await running(t, page('filter: hue-rotate(10deg)'));
+  await filtered.at(32);
+  assert.strictEqual(filtered.el.sprites(), null);
+  // and so does one larger than what shows the document
+  const huge = await running(t, page('width: 3000px; height: 3000px'));
+  await huge.at(32);
+  assert.strictEqual(huge.el.sprites(), null);
+});
+
+test('what is painted after a part and meets what it shows by less than half a pixel does not keep it off a layer', async (t) => {
+  // rewind.haveibeenpwned.com's header ends 0.13 of a pixel into the main
+  // area its hero's arcs are clipped to, and kept them off layers
+  const page = (into: number) =>
+    '<style>@keyframes float { 50% { transform: translateY(4px) } }' +
+    'body { margin: 0 }' +
+    '#clip { overflow: hidden; height: 50px; width: 100px }' +
+    '#a { height: 60px; background: #fc0; animation: float 2s infinite }' +
+    `#after { position: relative; margin-top: -${into}px; height: 10px;` +
+    ' background: blue; filter: hue-rotate(10deg) }' +
+    '</style><div id="clip"><div id="a"></div></div><div id="after"></div>';
+  const graze = await running(t, page(0.2));
+  await graze.at(32);
+  assert.strictEqual(graze.el.sprites()?.length, 1, 'a graze');
+  const into = await running(t, page(2));
+  await into.at(32);
+  assert.strictEqual(into.el.sprites(), null, 'two pixels into it');
+});
+
 test('a box fixed to the viewport of a document nothing scrolls is no part', async (t) => {
   const doc = await running(t, FIXED_BAR);
   assert.strictEqual(doc.el.sprites(), null);
@@ -3981,7 +4103,8 @@ test('what is painted after a part at the viewport is asked of everywhere the sc
     '#toast { position: fixed; top: 10px; left: 10px; width: 120px;' +
     ' height: 30px; background: navy; z-index: 10;' +
     ' animation: fade 1s infinite }' +
-    `#after { width: 40px; height: 20px; background: red; ${after} }` +
+    '#after { width: 40px; height: 20px; background: red;' +
+    ` filter: hue-rotate(10deg); ${after} }` +
     '</style><div id="tall"></div><div id="toast"></div><div id="after"></div>';
   const offered = async (after: string, how = inPane) => {
     const doc = await running(t, page(after), 400, how);
@@ -4009,7 +4132,9 @@ test('what is painted after a part at the viewport is asked of everywhere the sc
   );
   // a layer over it, as a box fixed to the viewport is (`fixedLiftOf`)
   assert.strictEqual(
-    await offered('position: fixed; top: 20px; left: 20px; z-index: 20'),
+    await offered(
+      'position: fixed; top: 20px; left: 20px; z-index: 20; filter: none',
+    ),
     1,
     'fixed on it, on a layer over it',
   );
@@ -4086,7 +4211,8 @@ test('parts that overlap are offered together and listed in the order the docume
     ' to { opacity: 1; transform: none } }' +
     '.r { animation: in 400ms ease-out both; height: 10px; margin: 0;' +
     ' background: #ccd } #o { position: relative; height: 4px;' +
-    ' margin-top: -4px; background: #000 }</style>' +
+    ' margin-top: -4px; background: #000; filter: hue-rotate(10deg) }' +
+    '</style>' +
     `<div class="r" id="a" style="margin-bottom: ${gap}px"></div>` +
     '<div class="r" id="b"></div><div class="r" id="c"></div><div id="o"></div>';
   const covered = await running(t, page(0));
@@ -4115,7 +4241,7 @@ test('a box that clips an element cuts its layer: the sprite is offered with the
     '#marquee { width: 40px; height: 20px; background: red;' +
     ' animation: slide 1s linear infinite }' +
     '#after { position: absolute; left: 130px; top: 10px; width: 20px;' +
-    ' height: 20px; background: blue }</style>' +
+    ' height: 20px; background: blue; filter: hue-rotate(10deg) }</style>' +
     '<div id="frame"><div id="marquee"></div></div><div id="after"></div>';
   const doc = await running(t, page('hidden'));
   const abs = (doc.el as unknown as DrawnNode).abs;

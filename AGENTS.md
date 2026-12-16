@@ -11760,6 +11760,28 @@ inside a lifted part claims nothing of the document's — its ink is a hole
 records it the same way**, or every part on a layer is painted again with
 each build.
 
+**A part the clock runs is asked about where what it draws can go, and what
+is painted over it goes on layers too** (`inkPieces`, `turningDisc`, the
+over-parts' `clock` in `_offerSprites`). A turning box's extent through its
+frames is its own border box — a disc where its corners make it a circle —
+and each box it holds, a disc where that one only turns about its own origin,
+each mapped through each frame, never past its ink turned whole: a square's
+corners reach √2 as far as a circle in it draws, and rewind.haveibeenpwned
+.com's dial and ring of logos reached the headline and the header beside
+them. A part the clock runs gets over-parts as one out of the plane does,
+where the boxes over it are few and their rasters — `ownBounds`, before their
+own matrix — come to no more than twice what shows the document in all. Three
+things are load-bearing. **A box's own mask and `clip-path` go on its layer**,
+which `paintLiftedBox` paints through, so **nothing goes on a layer inside a
+part that clips or masks itself** (`liftableBox`'s `within` check): the
+presenter puts a child's layer over the parent's raster, where neither would
+cut it. **Anything new a box can draw past its border box that is not its
+shadow or its outline sends `inkPieces` to the whole ink** (null), as lines and
+markers do, or a turning box is taken to reach less far than it draws. And
+**`coveredAfter` passes over what meets a part by less than half a pixel**
+(`GRAZE`): a header laid out 0.13 of a pixel into the area an arc is clipped
+to kept the arc, and everything under it, in the document.
+
 **A box a scroll drives in the plane goes on a layer too, where all a
 scroll moves of it is what a layer carries** (`scrollLiftOf`'s `inPlane`).
 Each frame of one restyles it and repaints its ink where it was and where

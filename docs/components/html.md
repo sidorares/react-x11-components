@@ -9457,8 +9457,11 @@ compositor:
   two layers;
 - it is a box of its own — an element's, or its `::before`'s or
   `::after`'s, as a spinner drawn by one is, but not an inline split
-  across lines — and is not masked, cut by a `clip-path` or drawn against
-  the viewport, and holds nothing fixed to it unless it is fixed itself.
+  across lines — and is not drawn against the viewport, and holds nothing
+  fixed to it unless it is fixed itself. Its own mask and `clip-path` go on
+  its layer with it, turning as it turns, as a dial of ticks masked to a
+  ring does, but then nothing goes on a layer inside its layer, which they
+  would not cut.
   One out of the plane — by its list, `translate`'s or `scale`'s depth, or
   `rotate` about an axis in the page — goes over with its whole 4×4 (see
   below);
@@ -9491,6 +9494,22 @@ So a toast over the page, fixed or not, a panel fading in over text, a block
 that slides up over the paragraph after it, a spinner and a card turning pass,
 and a badge painted over a card it does not belong to leaves the card to the
 document.
+Where it can be is where what it draws can be: a turning box is asked about
+its own box with its shadows — as a disc where its corners make it a circle —
+and each box it holds, each as a disc where that box turns about its own
+origin, and not its square turned whole, which reaches √2 as far as a circle
+in it draws.
+What the document paints over an element the clock runs goes on a layer of
+its own over it, still, where those are a few boxes each no larger than what
+shows the document and no more than twice that in all, and each can be a part:
+rewind.haveibeenpwned.com's turning dial, ring of logos and floating `@` sit
+under arcs drawn over them and beside a headline, and with the arcs and the
+headline on layers of their own, the hero runs with no paint of the
+document's.
+A box over it that cannot go on a layer — a filter, a blend — leaves the
+element to the document.
+Ink that meets where the element shows by less than half a pixel, as a box
+laid out at a fraction of one does the box beside it, is not over it.
 What is painted after it is asked about only where the element shows, inside
 what clips it.
 The order is the one the document paints in: an element its animation makes a

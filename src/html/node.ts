@@ -18830,14 +18830,25 @@ export class HtmlViewNode extends Node {
     // all: a layer is a raster to keep. A part in the plane the document
     // draws as cheaply as anything over it, and is left to it — but for
     // one a scroll drives, whose every frame the document would repaint:
-    // chrome.dev's narrative comes up over its hero's pictures.
+    // chrome.dev's narrative comes up over its hero's pictures. And one
+    // the clock runs, where what is over it is a few boxes no larger in all
+    // than twice what shows the document (`overArea`): each of its frames would
+    // be a repaint of everything under and over it, and rewind.haveibeenpwned
+    // .com's turning dial, ring of logos and floating `@` sit under arcs
+    // drawn over them, under a headline beside them and under the header's
+    // buttons, at a quarter of a second a frame on a Mac.
     let room = MAX_OVER_PARTS;
+    const shownArea =
+      (viewport ?? this.abs).width * (viewport ?? this.abs).height;
+    let overArea = 2 * shownArea;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
+      const clock = entry.lift.tracks.length > 0;
       if (
         entry.part.transform.length !== 16 &&
         entry.lift.id !== 'scroll' &&
-        entry.lift.id !== 'held'
+        entry.lift.id !== 'held' &&
+        !clock
       ) {
         continue;
       }
@@ -18849,14 +18860,17 @@ export class HtmlViewNode extends Node {
       if (!over?.length) continue;
       const covers: Lift[] = [];
       // no layer of a raster larger than what shows the document
-      const shown = viewport ?? this.abs;
-      const most = shown.width * shown.height;
+      const most = shownArea;
+      let area = 0;
       for (const box of over) {
         if (madeBoxes.has(box)) continue;
+        // its raster: what it draws as laid out, before its own matrix
+        const raster = ownBounds(box);
+        const size = raster.width * raster.height;
+        area += size;
         // one that holds a part already made is that part's to answer for
         const lift =
-          box.boundsWidth * box.boundsHeight > most ||
-          made.some((other) => holds(box, other.lift.box))
+          size > most || made.some((other) => holds(box, other.lift.box))
             ? null
             : overLiftOf(host, box);
         if (!lift) {
@@ -18866,11 +18880,16 @@ export class HtmlViewNode extends Node {
         covers.push(lift);
       }
       if (!covers.length || covers.length > room) continue;
+      if (clock && area > overArea) continue;
       for (const lift of covers) {
         const over = make(lift);
         if (!over) break;
         flatCut(over);
         room -= 1;
+        if (clock) {
+          const raster = ownBounds(lift.box);
+          overArea -= raster.width * raster.height;
+        }
       }
     }
     // A part out of the plane is cut to the pane that shows it, and to the
@@ -32424,7 +32443,7 @@ interface SpriteOffer {
 
 /** No more parts than this are made of what the document paints over a
  *  part (`HtmlViewNode.sprites`). */
-const MAX_OVER_PARTS = 4;
+const MAX_OVER_PARTS = 8;
 
 /** No more parts than this are made of boxes fixed to the viewport
  *  (`fixedLiftOf`). */
