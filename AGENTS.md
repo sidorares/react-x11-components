@@ -10414,6 +10414,25 @@ animation that makes its `::before` `display: none` is the page's still
 (`_unboxedPseudo`): **anything that lists a pseudo-element's animations
 finds its style where it has no box**.
 
+**A frame of an animation restyles what it changed, and no more.** Three
+things keep chrome.dev/css-wrapped-2026's frames to a few elements, where
+each step of a scroll restyled some 75 of them, anywhere on the page, and
+placed every one of its 40 frames and videos again. A parent whose style
+changed only in what no child reads of it (`CHILD_UNREAD`: the transforms,
+the opacity, the animation lists) leaves its children's styles as they
+were, but for one that takes a property as `inherit` or read a container
+query (`childrenReadNoneOf`, in `_restyleInPlace`): a marquee restyled its
+48 words at every frame. So **anything a child's style comes to read of
+its parent's leaves `CHILD_UNREAD`**. A scroll-driven animation is
+compared with where it was last styled by its place held to its range
+(`scrolledAt`), since past either end its value is held: a hero a view
+timeline turns was restyled 36,000 pixels below it. And a restyle in place
+reports the players and the frames only where what it repainted meets one
+of their boxes, or a layer changed place (`boxesMeet`). The frame sets
+out from the animated elements alone (`_makeFrame`'s `from`), and an
+inherited property's reach adds no element that takes something as
+`inherit` to them (`_animationReach`).
+
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`
 other than `visible`, and that cannot show one (`setsVisibility`: it sets

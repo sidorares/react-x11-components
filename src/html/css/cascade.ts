@@ -9570,6 +9570,13 @@ export class Cascade {
     }
   }
 
+  /** Whether an element's style, or its pseudo-elements', read a
+   *  container query or a container's units: what it read is an ancestor's
+   *  past its parent (`HtmlViewNode._restyleInPlace`). */
+  readsAContainer(el: Element): boolean {
+    return this._containerReads.has(el);
+  }
+
   /** Whether some style read a container's scroll state, which a scroll
    *  can move with no layout (`containersMoved`'s `scrollOf`). */
   get readsScrollState(): boolean {

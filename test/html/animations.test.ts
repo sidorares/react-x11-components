@@ -43,7 +43,11 @@ import type {
   ComputedStyle,
   MaskLayers,
 } from '../../src/html/css/style.js';
-import { animationClock } from '../../src/html/node.js';
+import {
+  HtmlViewNode as ViewNode,
+  animationClock,
+} from '../../src/html/node.js';
+import { Cascade } from '../../src/html/css/cascade.js';
 import {
   timelineTriggersOf,
   triggerActive,
@@ -6691,4 +6695,134 @@ test('a layout a page forces again and again in one task styles no element whose
   assert.notStrictEqual(now, 'rgb(255, 0, 0)');
   await doc.at(600);
   assert.strictEqual(el.computedStyle(a as Element)!.color, 'rgb(255, 0, 0)');
+});
+
+/** How many times `styleFor` styles an element `which` picks, while `run`
+ *  runs. */
+async function stylesWhile(
+  t: TestContext,
+  which: (el: Element) => boolean,
+  run: () => Promise<void>,
+): Promise<number> {
+  const proto = Cascade.prototype as unknown as {
+    styleFor(el: Element, ...rest: unknown[]): unknown;
+  };
+  const styleFor = proto.styleFor;
+  let n = 0;
+  t.mock.method(
+    proto,
+    'styleFor',
+    function (this: unknown, el: Element, ...rest: unknown[]) {
+      if (which(el)) n += 1;
+      return styleFor.call(this, el, ...rest);
+    },
+  );
+  await run();
+  return n;
+}
+
+test("a frame that turns a box restyles nothing it holds, where nothing it changed is a child's", async (t) => {
+  // chrome.dev's marquees each restyled their 48 words at every frame of a
+  // translation, which no child reads of its parent
+  const words = Array.from({ length: 40 }, (_, i) => `<span>w${i}</span>`).join(
+    ' ',
+  );
+  const doc = await running(
+    t,
+    '<style>@keyframes slide { from { transform: translateX(0); opacity: 1 }' +
+      ' to { transform: translateX(-50px); opacity: .5 } }' +
+      '#m { color: #0000ff; animation: slide 1s linear infinite }' +
+      '#m b { color: inherit }</style>' +
+      `<div id="m">${words}<b id="b">x</b></div>`,
+  );
+  await doc.at(32);
+  const inside = (el: Element) => el.name === 'span' || el.attribs?.id === 'b';
+  const styled = await stylesWhile(t, inside, () => doc.at(320));
+  // the `<b>` that takes its colour as `inherit` is styled again, as an
+  // explicit `inherit` reads past what inherits; no word is
+  assert.ok(styled <= 20, `${styled} styles of what #m holds`);
+  assert.ok(doc.style('m').opacity < 1, 'the box runs');
+  assert.strictEqual(doc.style('b').color, '#0000ff');
+});
+
+test('a scroll that keeps a view timeline past its range restyles nothing of its animation', async (t) => {
+  // chrome.dev's hero, pictures and cards a view timeline turns, was
+  // restyled at every step of a scroll 36,000 pixels below it: an
+  // animation of what inherits is restyled out of view, and its value
+  // past the range is what it was at the last step
+  const items = Array.from(
+    { length: 10 },
+    (_, i) => `<div class="h" id="h${i}">${i}</div>`,
+  ).join('');
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes tint { from { color: #ff0000 } to { color: #0000ff } }' +
+      '#list{height:100px;overflow:auto}' +
+      '.h{height:10px;animation:tint linear both;animation-timeline:view()}' +
+      `</style><div id="list">${items}<div style="height:3000px"></div></div>`,
+  );
+  const list = findById(doc.el.document, 'list')!;
+  const scroll = async (y: number) => {
+    doc.el.scrollElementTo(list, { y });
+    await act();
+    for (let i = 0; i < 2; i += 1) if (!(await doc.clock.frame())) break;
+    await act();
+  };
+  const color = (id: string) =>
+    (doc.style(id) as unknown as { color: string }).color;
+  await scroll(0);
+  await scroll(1000);
+  assert.strictEqual(color('h0'), '#0000ff', 'past its range, at its end');
+  const styled = await stylesWhile(
+    t,
+    (e) => (e.attribs?.class ?? '') === 'h',
+    async () => {
+      for (let y = 1020; y <= 1400; y += 20) await scroll(y);
+    },
+  );
+  assert.strictEqual(styled, 0, `${styled} styles past the range`);
+  await scroll(0);
+  assert.notStrictEqual(color('h0'), '#0000ff', 'back in its range');
+});
+
+test('a frame far from a canvas does not place what is mounted over it again, and one that moves over it does', async (t) => {
+  // chrome.dev's marquee, 30,000 pixels from any of its frames and videos,
+  // placed every one of them again at each frame of its translation
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes slide { from { transform: translateY(0) }' +
+      ' to { transform: translateY(var(--to)) } }' +
+      '#m { width: 40px; height: 10px; background: red;' +
+      ' animation: slide 1s linear infinite }' +
+      '#c { display: block; width: 50px; height: 50px }</style>' +
+      '<div id="m" style="--to: 20px"></div>' +
+      '<div style="height: 400px"></div><canvas id="c"></canvas>',
+  );
+  await doc.at(32);
+  const reports = (): (() => number) => {
+    const proto = ViewNode.prototype as unknown as {
+      _reportEmbedded(): void;
+    };
+    const was = proto._reportEmbedded;
+    let n = 0;
+    proto._reportEmbedded = function (this: unknown) {
+      n += 1;
+      return was.call(this);
+    };
+    t.after(() => (proto._reportEmbedded = was));
+    return () => n;
+  };
+  const count = reports();
+  await doc.at(320);
+  assert.strictEqual(count(), 0, 'far from it');
+  // and over it
+  const m = findElement(doc.el, 'm');
+  m.attribs.style = '--to: 600px';
+  doc.el.touchDocument([
+    { type: 'attributes', target: m as never, attributeName: 'style' },
+  ]);
+  await doc.at(900);
+  assert.ok(count() > 0, 'over it');
 });
