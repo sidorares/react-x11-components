@@ -10014,6 +10014,8 @@ headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
 text laid out again with no ink of its own and filled with the gradient, which
 both text engines do natively; an elliptical gradient fills it as a picture of
 itself, drawn once.
+A glyph at either end of a line is filled whole, where it leans past its
+advance, as an italic's last letter does.
 A background with an image among its layers fills it as a picture of all of
 them, colour, images and gradients painted on a surface as the box's own
 background would be, its blending included.
@@ -10052,6 +10054,8 @@ a border image.
 A `conic-gradient()`, repeating or not, is drawn the same way (CSS Images 4,
 3.3): its stops round the centre `at` puts, clockwise from the angle `from`
 gives, worked out a pixel at a time.
+On a context that makes no pattern, macOS's, that picture is drawn in the box
+itself.
 Its `from` angle, a stop's angle and a linear gradient's angle may each be a
 math function, `calc(45deg * 2)`, and one that comes to infinity is the
 largest angle there is (CSS Values 4, 10.9).

@@ -14564,9 +14564,24 @@ export function paintOrderOf(box: Box): number[] | null {
     let context: Box | null = item.parent;
     while (context && !STACKED.has(context)) context = context.parent;
     const index = context ? STACKED.get(context)!.indexOf(item) : -1;
-    if (!context || index < 0) return null;
-    key.push(index);
-    item = context;
+    if (context && index >= 0) {
+      key.push(index);
+      item = context;
+      continue;
+    }
+    // or one with a negative `z-index`, which its stacking context paints
+    // below its flow and every layer of its own (`hoistNegative`): before
+    // them in the key. A backdrop fixed at `z-index: -1` had no place in
+    // the order, and nothing over it could be told to be painted after it.
+    let below: Box | null = item.parent;
+    let at = -1;
+    for (; below; below = below.parent) {
+      at = NEGATIVE.get(below)?.indexOf(item) ?? -1;
+      if (at >= 0) break;
+    }
+    if (!below) return null;
+    key.push(at - NEGATIVE.get(below)!.length);
+    item = below;
   }
   return key.reverse();
 }
@@ -16425,6 +16440,10 @@ function stopsOf(
 interface GradientFill {
   style: unknown;
   matrix: [number, number, number, number, number, number] | null;
+  /** A picture of the gradient, drawn through `matrix` where the context
+   *  makes no pattern of it (`style` null): macOS's has no
+   *  `createPattern`, and every conic gradient there drew nothing. */
+  image?: unknown;
 }
 
 /** A gradient's fill for a box at (`x`, `y`), `w` by `h`: null where the
@@ -16655,6 +16674,20 @@ function fillGradient(
   r: { x: number; y: number; w: number; h: number },
   corners: Corners | null = null,
 ): void {
+  if (fill.image) {
+    if (!fill.matrix || !ctx.drawImage) return;
+    if (!ctx.save || !ctx.transform || !ctx.beginPath || !ctx.rect) return;
+    if (!ctx.clip || !ctx.restore) return;
+    ctx.save();
+    ctx.beginPath();
+    if (corners) roundedRect(ctx, r.x, r.y, r.w, r.h, corners);
+    else ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    ctx.transform(...fill.matrix);
+    ctx.drawImage(fill.image, 0, 0);
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = fill.style;
   if (!fill.matrix) {
     if (corners) {
@@ -22656,6 +22689,17 @@ function paintClippedText(
           natural.baseline + (natural.descent ?? 0),
         ) +
         2;
+      // a glyph may reach past its advance, as an italic's top does: at
+      // either end of the line, where no other run of the layout is, the
+      // clip goes as far again as the line is tall, so the gradient fills
+      // the whole of the glyph and not a slice of it
+      let first = Infinity;
+      let last = -Infinity;
+      for (const run of natural.runs) {
+        first = Math.min(first, run.x);
+        last = Math.max(last, run.x + run.width);
+      }
+      const reach = bottom - top;
       for (const run of natural.runs) {
         const clip = clipBoxOf(text.spans.boxAt?.(run.start) ?? null);
         if (!clip) continue;
@@ -22666,10 +22710,12 @@ function paintClippedText(
           part = { layout: text.layout, x, y, rects: [] };
           byLayout.set(text.layout, part);
         }
+        const before = run.x <= first ? reach : 1;
+        const after = run.x + run.width >= last ? reach : 1;
         part.rects.push({
-          x: x + natural.x + run.x - 1,
+          x: x + natural.x + run.x - before,
           y: top,
-          width: run.width + 2,
+          width: run.width + before + after,
           height: bottom - top,
         });
       }
@@ -25708,7 +25754,7 @@ function conicFill(
   h: number,
   currentColor: string,
 ): GradientFill | null {
-  if (!ctx.createPattern) return null;
+  if (!ctx.createPattern && !ctx.drawImage) return null;
   if (Math.ceil(w) * Math.ceil(h) > CONIC_MOST) return null;
   // one thinner than that and longer than a server makes a picture is made
   // as long as it makes one and drawn out to its length, with a pixel past
@@ -25745,7 +25791,17 @@ function conicFill(
     if (CONIC_IMAGES.size > 64) CONIC_IMAGES.clear();
     CONIC_IMAGES.set(key, image);
   }
+  const matrix: GradientFill['matrix'] = [
+    kx,
+    0,
+    0,
+    ky,
+    x - endX * kx,
+    y - endY * ky,
+  ];
+  // a context with no patterns draws the picture itself (`fillGradient`)
+  if (!ctx.createPattern) return { style: null, matrix, image };
   const style = ctx.createPattern(image, 'no-repeat');
   if (!style) return null;
-  return { style, matrix: [kx, 0, 0, ky, x - endX * kx, y - endY * ky] };
+  return { style, matrix };
 }

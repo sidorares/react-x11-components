@@ -1479,6 +1479,26 @@ test('a radial gradient in a rounded box is the rounded shape, filled under its 
   assert.strictEqual(ops[at + 1]?.op, 'restore', 'restored after the fill');
 });
 
+test('a conic gradient on a context that makes no pattern is its picture drawn in the box', async () => {
+  // react-x11's macOS context has no `createPattern`, and every conic
+  // gradient there drew nothing: rewind.haveibeenpwned.com's dial, a
+  // repeating one of ticks, was not there at all
+  const { node } = await render(
+    '<div style="margin:0;width:100px;height:80px;' +
+      'background:conic-gradient(red, blue)"></div>',
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops);
+  const at = ops.findIndex((o) => o.op === 'image');
+  assert.ok(at > 0, `the picture is drawn: ${JSON.stringify(ops)}`);
+  const clip = ops
+    .slice(0, at)
+    .reverse()
+    .find((o) => o.op === 'clip') as Extract<PaintOp, { op: 'clip' }>;
+  assert.ok(clip, 'cut to the box');
+  assert.deepStrictEqual([clip.w, clip.h], [100, 80]);
+});
+
 test('a context that paints a radial gradient flat is not asked for one', async () => {
   // react-x11's macOS and Windows contexts have `createRadialGradient` and
   // paint what it returns in one colour: a vignette would cover what it
@@ -2513,6 +2533,36 @@ metric(
         'glyphs in both',
       );
     });
+  },
+);
+
+metric(
+  'a glyph that reaches past its advance at the end of its line is filled whole by the background shown through it',
+  async () => {
+    // rewind.haveibeenpwned.com's italic headline, letter-spaced tight: the
+    // fill was cut to each run's advance, and the top of its last letter,
+    // which leans past it, was gone
+    const word = (style: string) =>
+      `<h1 style="margin:0;font:italic 700 96px/1 sans-serif;` +
+      `letter-spacing:-0.1em;width:400px;${style}">ld</h1>`;
+    const { result } = await render(
+      '<style>body{margin:0}</style>' +
+        word('color:#00ff00') +
+        word('background:#00ff00;background-clip:text;color:transparent'),
+    );
+    const right = async (top: number) => {
+      let most = -1;
+      for (let y = top + 4; y < top + 60; y += 2) {
+        for (let x = 0; x < 400; x += 1) {
+          const [r, g, b] = await pixelAt(result.ctx, x, y);
+          if (g > 160 && r < 120 && b < 120) most = Math.max(most, x);
+        }
+      }
+      return most;
+    };
+    const ink = await right(0);
+    assert.ok(ink > 0, 'the plain word has ink');
+    assert.strictEqual(await right(96), ink, 'and reaches as far filled');
   },
 );
 
