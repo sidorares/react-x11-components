@@ -661,6 +661,13 @@ export async function fillsOf(
       height: number,
       draw: (ctx: never) => void,
     ) => unknown;
+    /** A raster of an image kept at a size (`PaintOptions.drawingKept`). */
+    drawingKept?: (
+      key: string,
+      width: number,
+      height: number,
+      draw: (ctx: never) => void,
+    ) => unknown;
     backgroundImageFor?: (url: string) => {
       image: unknown;
       width: number | null;

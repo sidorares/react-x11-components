@@ -6651,6 +6651,47 @@ metric(
   },
 );
 
+test('an image a box shrinks through its transform is drawn from a raster kept at the size it shows, on a context that draws through a matrix', async () => {
+  // CoreGraphics reads all of a source for a draw that scales it:
+  // chrome.dev's stack of cards, 2160px photographs at 800 device pixels
+  // under scale(0.84) to scale(0.96), were 1.5 to 10 ms a card a frame
+  const doc = (scale: number) =>
+    '<style>body{margin:0}</style><img src="a.png" width="200" height="200"' +
+    ` style="display:block;transform:scale(${scale});transform-origin:0 0">`;
+  const photo = { width: 400, height: 400 };
+  const paint = async (scale: number) => {
+    const { node } = await render(doc(scale));
+    const kept: { key: string; width: number; height: number }[] = [];
+    const raster = { raster: true };
+    const ops: PaintOp[] = [];
+    await fillsOf(view(node), ops, {
+      scalesText: true,
+      imageFor: () => photo,
+      drawingKept: (key, width, height, draw) => {
+        kept.push({ key, width, height });
+        void draw;
+        return raster;
+      },
+    });
+    cleanup();
+    return { kept, images: ops.filter((o) => o.op === 'image') };
+  };
+  const shrunk = await paint(0.75);
+  assert.deepStrictEqual(
+    shrunk.kept.map((k) => [k.key.split('|').slice(2).join('|'), k.width]),
+    [['150x150|through', 150]],
+    'kept at the size it comes to in the window',
+  );
+  assert.deepStrictEqual(
+    shrunk.images.map((o) => (o.op === 'image' ? [o.x, o.y, o.w, o.h] : null)),
+    [[0, 0, 200, 200]],
+    'and drawn over the box',
+  );
+  // one it does not shrink is drawn itself
+  const grown = await paint(3);
+  assert.deepStrictEqual(grown.kept, [], 'nothing kept for one drawn larger');
+});
+
 test('what an inline drawing reaches past its box follows what it names', () => {
   // Asked of a drawing no paint has reached: the ink of one off screen
   const doc = parseDocument(
