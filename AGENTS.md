@@ -11790,6 +11790,18 @@ markers do, or a turning box is taken to reach less far than it draws. And
 (`GRAZE`): a header laid out 0.13 of a pixel into the area an arc is clipped
 to kept the arc, and everything under it, in the document.
 
+**A box in the top layer goes on a layer over every part, and is no part of
+what holds it** (`topFixed` in `_offerSprites`, `holdsPainted`,
+`aboveInTopLayer`, `inkApartFromTop`, `walkPaintedAfter`'s `inTopLayer`). It
+is still in the box tree where its element is, so every walk that asks what a
+box holds finds it there, and its ink is in its ancestors' bounds, though it is
+painted over everything and from no box around it. So **anything new that asks
+whether a box holds a part, or a fixed box, or how far a box draws, for a layer,
+passes over what is in the top layer**, or opening a popover in a header keeps
+the header, and every part it is over, in the document. And `fixedWithin` asks
+what a fixed box draws in a part's extent, not how far its bounds reach: a
+popover's `::backdrop` is the viewport and draws nothing.
+
 **A box a scroll drives in the plane goes on a layer too, where all a
 scroll moves of it is what a layer carries** (`scrollLiftOf`'s `inPlane`).
 Each frame of one restyles it and repaints its ink where it was and where

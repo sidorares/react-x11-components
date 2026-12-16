@@ -749,7 +749,7 @@ function liftableBox(
   // a layer the document scrolls does not follow
   if (!drawnAtViewport(box)) {
     for (const fixed of FIXED_BOXES.get(host.tree) ?? NO_BOXES) {
-      if (holds(box, fixed)) return false;
+      if (holds(box, fixed) && !aboveInTopLayer(box, fixed)) return false;
     }
   }
   // up to the box whose layer its own goes in, which carries its fade, its
@@ -789,6 +789,16 @@ function liftableBox(
     }
   }
   return true;
+}
+
+/** Whether `inner`, inside `box`, is in the top layer or in a box that
+ *  is: painted over everything and from no box around it, so not in
+ *  `box`'s raster (`paintLiftedBox`) — a header holding a popover. */
+function aboveInTopLayer(box: Box, inner: Box): boolean {
+  for (let at: Box | null = inner; at && at !== box; at = at.parent) {
+    if (at.topLayer) return true;
+  }
+  return false;
 }
 
 /** `rect` through `m` about `origin`: the bounds of its corners, which
