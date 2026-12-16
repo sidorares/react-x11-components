@@ -11793,7 +11793,10 @@ under it, where its pin (`viewportFixedRects`) had core repaint the strip
 it covers, and the page scrolling under it, at every step. chrome.dev's
 cookie bar, across the foot of the window, was half of each scroll frame's
 paint: 5.1–5.3 ms a frame came to 2.7–3.6, and to 2.4–2.8 with the bar
-hidden. Three things are load-bearing. **A lifted fixed box, and what is
+hidden. And it kept every part a scroll could take under it in the
+document (`fixedWithin`), which a fixed box on a layer no longer does
+(`fixedLifts`): the hero's pictures go up with it, and its paint came from
+24–28 ms a frame to 3.4–3.6. Three things are load-bearing. **A lifted fixed box, and what is
 in it, is no pin** (`liftedIn`), or the copy is told to repaint a hole.
 **It is asked about what is painted after it as any part at the viewport
 is** (`coveredAfter`, over the whole document a scroll takes under it), so

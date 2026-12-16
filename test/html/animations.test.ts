@@ -3010,6 +3010,46 @@ test('a sticky box the viewport holds with a part in it is a part of its own, pi
   assert.strictEqual(after.version, held.version, 'and its raster kept');
 });
 
+test('a box a scroll moves under where a bar fixed to the viewport can be is still a part, once the bar is a layer of its own over it', async (t) => {
+  // chrome.dev's cookie bar, across the foot of the window, kept every
+  // picture of its hero off a layer: the scroll could take each under it
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes slide { from { transform: translateX(0) }' +
+      ' to { transform: translateX(120px) } }' +
+      '#s { position: sticky; top: 0; height: 200px }' +
+      '#p { margin-top: 150px; width: 80px; height: 40px; background: red;' +
+      ' animation: slide linear; animation-timeline: scroll(root) }' +
+      '#bar { position: fixed; bottom: 0; left: 0; right: 0; height: 30px;' +
+      ' background: #222; z-index: 10 }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="s"><div id="p"></div></div><div id="tall"></div>' +
+      '<div id="bar"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 200);
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  const bar = boxOf(doc.el, 'bar');
+  const pane = screen.getByTestName('pane') as DrawnNode;
+  const barPart = sprites.find(
+    (p) =>
+      p.parent === undefined && Math.abs(p.rect.y - (pane.abs.y + bar.y)) < 1,
+  );
+  assert.ok(
+    barPart,
+    `the bar is a part: ${JSON.stringify(sprites.map((p) => p.rect))}`,
+  );
+  assert.ok(
+    sprites.some((p) => p.parent !== undefined),
+    'and the box the scroll moves, in the held box under it',
+  );
+  // listed after them: its layer stands over theirs
+  assert.strictEqual(sprites.at(-1), barPart, 'the bar last');
+});
+
 test('a part in a held box partly under an opaque sticky header is in its layer, cut with it to below the header', async (t) => {
   const doc = await running(
     t,
@@ -3739,7 +3779,7 @@ test('the outline of the stacking context an element is in keeps it in the docum
   assert.deepStrictEqual(ys, [10], 'inside the first ring, under the second');
 });
 
-test('a box fixed to the viewport keeps an element in the document while the scroll has it within the element’s reach', async (t) => {
+test('a box fixed to the viewport that is a layer of its own keeps no element in the document while the scroll has it within the element’s reach', async (t) => {
   const doc = await running(
     t,
     '<style>@keyframes fade { to { opacity: .2 } }' +
@@ -3760,8 +3800,9 @@ test('a box fixed to the viewport keeps an element in the document while the scr
   const offered = () =>
     (doc.el.sprites() ?? []).filter((p) => p.animations.length).length;
   assert.strictEqual(offered(), 1, 'clear of it');
+  // under it, which is a layer over it (`fixedLiftOf`)
   await act(async () => pane.scrollTo(90));
-  assert.strictEqual(offered(), 0, 'under it');
+  assert.strictEqual(offered(), 1, 'under it, under its layer');
   await act(async () => pane.scrollTo(200));
   assert.strictEqual(offered(), 1, 'past it');
 });

@@ -18556,6 +18556,15 @@ export class HtmlViewNode extends Node {
       }
       lifts.sort((a, b) => depths.get(a.box)! - depths.get(b.box)!);
     }
+    // the boxes fixed to the viewport offered on layers of their own: no
+    // reason to keep a part under one in the document, since its layer is
+    // over the part's or under it as the document paints them. Where the
+    // presenter, or what is painted after it, turns one down, the parts
+    // it meets go with it (`coveredAfter`, react-x11's `Node.sprites()`).
+    // chrome.dev's cookie bar kept every picture of its hero off a layer.
+    const fixedLifts = new Set(
+      lifts.filter((l) => l.id === 'fixed').map((l) => l.box),
+    );
     // the parts made so far, by their boxes
     const madeBoxes = new Map<Box, Made>();
     const made: Made[] = [];
@@ -18624,7 +18633,7 @@ export class HtmlViewNode extends Node {
       // does.
       if (offer.part.fixed.length && !offer.part.atViewport) {
         if (shift === undefined) shift = this._fixedShift();
-        if (fixedWithin(offer.part, shift)) return null;
+        if (fixedWithin(offer.part, shift, fixedLifts)) return null;
       }
       const entry: Made = {
         lift,
@@ -32308,12 +32317,14 @@ function byPaintOrder(a: readonly number[], b: readonly number[]): number {
 function fixedWithin(
   part: Part,
   shift: { x: number; y: number } | null,
+  lifted: ReadonlySet<Box>,
 ): boolean {
   const e = part.extent;
   const dx = shift?.x ?? 0;
   const dy = shift?.y ?? 0;
   for (const box of part.fixed) {
     if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
+    if (lifted.has(box)) continue;
     if (drawsNothing(box)) continue;
     const x = box.boundsX + dx;
     const y = box.boundsY + dy;
