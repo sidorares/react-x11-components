@@ -79,9 +79,14 @@ import {
   cornersOf,
   drawnAtViewport,
   drawsAgainstViewport,
+  drawsNothing,
+  drawsOwn,
+  hasRect,
   holds,
   inkMeets,
+  outlineGrowth,
   ownBounds,
+  shadowOutsets,
   paintedAfter,
   spreadCorners,
 } from './paint.js';
@@ -720,7 +725,17 @@ function liftableBox(
   // whose frames are sampled against the border box (`transformFrame`)
   const which = box.style.passive['transform-box'];
   if (which === 'content-box' || which === 'fill-box') return false;
-  if (box.style.clipPath || masked(box.style)) return false;
+  // Its own clip path and mask turn with it, and go on its layer with it:
+  // `paintLiftedBox` paints the box through both, as the document does, in
+  // the box's own coordinates, which the layer's matrix takes where the
+  // document's would. A dial of ticks masked to a ring and turning is one.
+  // Not one around it (below), which stays where the box turns in it.
+  // Nor may a part go in the layer of one that clips or masks itself: the
+  // part's layer is over the other's raster, which the clip or the mask cut,
+  // and nothing would cut the part.
+  if (within && (within.style.clipPath || masked(within.style))) {
+    return false;
+  }
   // a filter's colour functions are run over the box's pixels as the
   // document draws them (`paintFiltered`), which a layer does not do
   if (box.style.filter !== null) return false;
@@ -814,6 +829,210 @@ function mapRect(
     y1 = Math.max(y1, y);
   }
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** A piece of what a part draws, for where its frames take it: a rect,
+ *  or a disc, whose bounds through a matrix of the plane are an ellipse's
+ *  and a turn about its centre leaves where they were. */
+type Piece = Rect | { cx: number; cy: number; r: number };
+
+/** How deep `inkPieces` looks into boxes that only hold others, and how
+ *  many pieces it makes before it takes the box's ink whole. */
+const PIECES_DEPTH = 3;
+const PIECES_MOST = 64;
+
+/**
+ * What `box` draws, in pieces, in the coordinates its ink is in
+ * (`ownBounds`), for where a turn takes it: its own border box with its
+ * shadows and its outline, as a disc where its corners make it one, and
+ * each box it holds — looked into where that one only holds others — at
+ * its ink, or as the disc a turn of its own about its origin sweeps. Its
+ * ink whole is a rect around all of them, and turned it reaches past them
+ * into corners nothing draws: a ring of logos turning, and a dial masked
+ * to a circle, reached √2 as far as they draw, over the header, the copy
+ * and the footer beside them, and stayed off layers. Null where the box
+ * draws what reaches past its box in a way this does not follow — lines of
+ * text, a marker — or holds something whose own animation may take it
+ * anywhere: the caller takes the ink whole then.
+ */
+function inkPieces(host: SpriteHost, box: Box): Piece[] | null {
+  const out: Piece[] = [];
+  const own = (at: Box): boolean => {
+    const style = at.style;
+    if (at.marker || (at.lines?.length ?? 0) > 0) return false;
+    if (style.visibility !== 'visible') return true;
+    const outlined = style.outlineStyle !== 'none' && style.outlineWidth > 0;
+    if (!outlined && !drawsOwn(at) && at.kind !== 'replaced') return true;
+    let left = 0;
+    let top = 0;
+    let right = 0;
+    let bottom = 0;
+    if (style.boxShadow) {
+      const o = shadowOutsets(style.boxShadow);
+      left = o.left;
+      top = o.top;
+      right = o.right;
+      bottom = o.bottom;
+    }
+    if (outlined) {
+      const [gx, gy] = outlineGrowth(style, at.width, at.height);
+      left = Math.max(left, gx);
+      right = Math.max(right, gx);
+      top = Math.max(top, gy);
+      bottom = Math.max(bottom, gy);
+    }
+    const corners = cornersOf(style, at.width, at.height);
+    const half = at.width / 2;
+    if (
+      corners &&
+      !corners.shape &&
+      Math.abs(at.width - at.height) < 0.5 &&
+      corners.x.every((r) => r >= half - 0.5) &&
+      corners.y.every((r) => r >= half - 0.5)
+    ) {
+      out.push({
+        cx: at.x + half,
+        cy: at.y + at.height / 2,
+        r: half + Math.max(0, left, top, right, bottom),
+      });
+    } else {
+      out.push({
+        x: at.x - left,
+        y: at.y - top,
+        width: at.width + left + right,
+        height: at.height + top + bottom,
+      });
+    }
+    return true;
+  };
+  const walk = (at: Box, depth: number): boolean => {
+    if (!own(at)) return false;
+    for (const child of at.children) {
+      if (out.length > PIECES_MOST) return false;
+      if (!(child.boundsWidth > 0 && child.boundsHeight > 0)) continue;
+      if (drawsNothing(child)) continue;
+      const pseudo = child.pseudo;
+      const el = pseudo ? GENERATED_FROM.get(child) : child.el;
+      const which: Pseudo =
+        pseudo === 'before' || pseudo === 'after' ? pseudo : '';
+      if (el && host.timeline.isLive(el, which)) {
+        const disc = turningDisc(host, child, el, which);
+        if (!disc) return false;
+        out.push(disc);
+        continue;
+      }
+      if (
+        depth < PIECES_DEPTH &&
+        hasRect(child) &&
+        !placedMatrix(child) &&
+        child.style.filter === null &&
+        !child.marker &&
+        !(child.lines?.length ?? 0)
+      ) {
+        if (!walk(child, depth + 1)) return false;
+        continue;
+      }
+      out.push({
+        x: child.boundsX,
+        y: child.boundsY,
+        width: child.boundsWidth,
+        height: child.boundsHeight,
+      });
+    }
+    return true;
+  };
+  return walk(box, 0) && out.length > 0 ? out : null;
+}
+
+/** Whether an animation sets nothing but a turn: `rotate`, or a
+ *  `transform` of `rotate()`s, at every frame. */
+const TURNS_ONLY =
+  /^\s*(?:none|(?:rotate(?:z)?\(\s*[-+0-9.e]+(?:deg|turn|rad|grad)?\s*\)\s*)+)\s*$/i;
+
+/**
+ * The disc a box held by a part sweeps where its own animations turn it
+ * and do nothing else — a logo that turns against the ring it is on, to
+ * stay upright: about its transform origin, out to the farthest corner of
+ * what it draws, at the scale it is drawn at. Null for one whose
+ * animations or transitions do anything but turn it.
+ */
+function turningDisc(
+  host: SpriteHost,
+  child: Box,
+  el: Element,
+  pseudo: Pseudo,
+): Piece | null {
+  if (host.cascade.scripts?.has(el)) return null;
+  const transits = host.timeline.transitsOf(el, pseudo);
+  if (transits) {
+    for (const [, run] of transits) {
+      if (host.now < run.start + run.duration) return null;
+    }
+  }
+  const animations = child.style.animations;
+  for (const name of animations.names) {
+    if (name === null) continue;
+    const rule = host.cascade.keyframes(name, animationTree(animations));
+    if (!rule) continue;
+    for (const [prop, frames] of tracksOf(rule)) {
+      if (prop === 'rotate') continue;
+      if (prop !== 'transform') return null;
+      for (const frame of frames) {
+        if (!TURNS_ONLY.test(frame.declaration.value)) return null;
+      }
+    }
+  }
+  const placed = placedMatrix(child);
+  if (placed && placed.length !== 6) return null;
+  // the largest scale the drawn matrix has, which a turn keeps
+  let scale = 1;
+  if (placed) {
+    const [a, b, c, d] = placed;
+    const t = a * a + b * b + c * c + d * d;
+    const det = a * d - b * c;
+    scale = Math.sqrt((t + Math.sqrt(Math.max(0, t * t - 4 * det * det))) / 2);
+  }
+  const origin = child.style.transformOrigin;
+  const ox = child.x + resolve(origin[0], child.width, 0);
+  const oy = child.y + resolve(origin[1], child.height, 0);
+  const ink = ownBounds(child);
+  let far = 0;
+  for (const [px, py] of [
+    [ink.x, ink.y],
+    [ink.x + ink.width, ink.y],
+    [ink.x, ink.y + ink.height],
+    [ink.x + ink.width, ink.y + ink.height],
+  ]) {
+    far = Math.max(far, Math.hypot(px - ox, py - oy));
+  }
+  return { cx: ox, cy: oy, r: far * scale };
+}
+
+/** `piece` through `m` about `origin`, as `mapRect` has a rect: a disc's
+ *  bounds through a matrix of the plane are an ellipse's. */
+function mapPiece(
+  piece: Piece,
+  m: LayerMatrix,
+  ox: number,
+  oy: number,
+): Rect | null {
+  if (!('r' in piece)) return mapRect(piece, m, ox, oy);
+  const { cx, cy, r } = piece;
+  if (m.length === 16) {
+    return mapRect(
+      { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r },
+      m,
+      ox,
+      oy,
+    );
+  }
+  const dx = cx - ox;
+  const dy = cy - oy;
+  const x = m[0] * dx + m[2] * dy + m[4] + ox;
+  const y = m[1] * dx + m[3] * dy + m[5] + oy;
+  const rx = r * Math.hypot(m[0], m[2]);
+  const ry = r * Math.hypot(m[1], m[3]);
+  return { x: x - rx, y: y - ry, width: 2 * rx, height: 2 * ry };
 }
 
 /** The overlap of two rects, or null where they have none. */
@@ -1309,11 +1528,35 @@ export function partOf(
   }
   // everywhere it can be: its reach where it rests, and through every frame
   // — none of it behind the viewer, which only the document can cut
-  let extent = mapRect(reach, transform, ox, oy);
+  // What it draws in pieces, where a frame turns it: its ink whole turned
+  // reaches into corners nothing draws (`inkPieces`).
+  const dx = now[4] + px;
+  const dy = now[5] + py;
+  const pieces =
+    lift.moves && !lift.bound
+      ? inkPieces(host, box)?.map((p): Piece =>
+          'r' in p
+            ? { cx: p.cx - dx, cy: p.cy - dy, r: p.r }
+            : { x: p.x - dx, y: p.y - dy, width: p.width, height: p.height },
+        )
+      : null;
+  const mapped = (m: LayerMatrix): Rect | null => {
+    if (!pieces) return mapRect(reach, m, ox, oy);
+    let all: Rect | null = null;
+    for (const piece of pieces) {
+      const at = mapPiece(piece, m, ox, oy);
+      if (!at) return null;
+      all = all ? unionRect(all, at) : at;
+    }
+    // and never past its ink turned whole
+    const whole = mapRect(reach, m, ox, oy);
+    return all && whole ? (meet(all, whole) ?? all) : all;
+  };
+  let extent = mapped(transform);
   for (const matrices of turns) {
     for (const m of matrices) {
       if (!extent) break;
-      const at = mapRect(reach, m, ox, oy);
+      const at = mapped(m);
       extent = at && unionRect(extent, at);
     }
   }
@@ -1441,10 +1684,26 @@ export function coveredAfter(
   above: ReadonlySet<Box> | null = null,
 ): boolean {
   const box = part.lift.box;
-  return (
-    paintedAfter(box, part.over, part.fixedOver, above) ??
-    crowded(tree, box, part.over)
-  );
+  const over = graze(part.over);
+  const fixedOver = part.fixedOver && graze(part.fixedOver);
+  return paintedAfter(box, over, fixedOver, above) ?? crowded(tree, box, over);
+}
+
+/** How far into what a part shows something painted after it may reach
+ *  and not count, in device pixels: a box laid out at a fraction of a pixel
+ *  meets one beside it by that fraction, which no pixel of either shows.
+ *  rewind.haveibeenpwned.com's header ends 0.13 of a pixel into the main
+ *  area its hero's arcs are clipped to. */
+const GRAZE = 0.5;
+
+function graze(r: Rect): Rect {
+  if (!(r.width > 2 * GRAZE && r.height > 2 * GRAZE)) return r;
+  return {
+    x: r.x + GRAZE,
+    y: r.y + GRAZE,
+    width: r.width - 2 * GRAZE,
+    height: r.height - 2 * GRAZE,
+  };
 }
 
 /** Everywhere a box and what it holds put ink. */
