@@ -3756,7 +3756,9 @@ test('a box fixed to the viewport keeps an element in the document while the scr
   const pane = screen.getByTestName('pane') as DrawnNode & {
     scrollTo(y: number): void;
   };
-  const offered = () => (doc.el.sprites() ?? []).length;
+  // the element's part, beside the bar's, which a layer carries too
+  const offered = () =>
+    (doc.el.sprites() ?? []).filter((p) => p.animations.length).length;
   assert.strictEqual(offered(), 1, 'clear of it');
   await act(async () => pane.scrollTo(90));
   assert.strictEqual(offered(), 0, 'under it');
@@ -3807,6 +3809,103 @@ test('a toast fixed to the viewport goes on a layer that stays where the viewpor
   assert.strictEqual(own(hole.fills).length, 0, 'a hole in the document');
 });
 
+const FIXED_BAR =
+  '<style>body { margin: 0 } #tall { height: 1000px; background: #08f }' +
+  '#bar { position: fixed; bottom: 0; left: 0; right: 0; height: 40px;' +
+  ' background: #222; z-index: 10 }' +
+  '#bar i { display: block; margin: 10px; width: 60px; height: 20px;' +
+  ' background: #fc0 }</style>' +
+  '<div id="tall"></div><div id="bar"><i></i></div>';
+
+test('a still box fixed to the viewport goes on a layer, pinned for the scroll blit only until its layer is up, and the document with its layer over it draws what the document drew', async (t) => {
+  // chrome.dev's cookie bar: pinned, the strip under it was repainted at
+  // every step of the scroll, half of each frame's paint
+  const doc = await running(t, FIXED_BAR, 400, inPane);
+  const pane = screen.getByTestName('pane') as DrawnNode & {
+    scrollTo(y: number): void;
+  };
+  await act(async () => pane.scrollTo(300));
+  await act();
+  const before = FONTS ? await snapshot(doc.result, doc.el) : null;
+  const sprites = doc.el.sprites() as DocumentSprite[] | null;
+  assert.strictEqual(sprites?.length, 1, 'the bar');
+  const [bar] = sprites!;
+  assert.deepStrictEqual(bar.animations, []);
+  const box = boxOf(doc.el, 'bar');
+  assert.deepStrictEqual(
+    bar.rect,
+    { x: pane.abs.x + box.x, y: pane.abs.y + box.y, width: 400, height: 40 },
+    'at the viewport',
+  );
+  const pinned = () =>
+    (doc.el.viewportFixedRects() ?? []).some((r) => r.height === 40);
+  assert.ok(pinned(), 'pinned while the document draws it');
+  doc.el.spritesLifted(new Set([bar.key]));
+  assert.ok(!pinned(), 'and not once its layer is up');
+  // a hole in the document, drawn by its own paint where the viewport is
+  const own = (fills: ReturnType<typeof recorder>['fills']) =>
+    fills.filter((f) => f.w === 400 && f.h === 40);
+  const hole = recorder();
+  doc.el.paint(hole.ctx as never);
+  assert.strictEqual(own(hole.fills).length, 0, 'a hole in the document');
+  const drawn = recorder();
+  bar.paint!(drawn.ctx as never);
+  assert.deepStrictEqual(
+    own(drawn.fills).map((f) => [f.x, f.y]),
+    [[bar.rect.x, bar.rect.y]],
+  );
+  // and still there after a scroll, its raster kept
+  await act(async () => pane.scrollTo(500));
+  await act();
+  const [again] = doc.el.sprites() as DocumentSprite[];
+  assert.deepStrictEqual(again.rect, bar.rect, 'where the viewport is');
+  assert.strictEqual(again.version, bar.version, 'its raster kept');
+  if (!before) return;
+  // the pixels: the document with the hole, the layer painted over it,
+  // come to what the document drew with the bar in it
+  await act(async () => pane.scrollTo(300));
+  await act();
+  (doc.el as unknown as { invalidate(): void }).invalidate();
+  await act();
+  const holed = await snapshot(doc.result, doc.el);
+  assert.ok(
+    holed.some((v, i) => v !== before[i]),
+    'the bar is not in the document',
+  );
+  again.paint!(doc.result.ctx as never);
+  const composed = await snapshot(doc.result, doc.el);
+  let apart = 0;
+  for (let i = 0; i < before.length; i += 1) {
+    if (composed[i] !== before[i]) apart += 1;
+  }
+  assert.strictEqual(apart, 0, 'what the document drew');
+});
+
+test('a box fixed to the viewport that something painted after it can reach is not lifted, and stays pinned', async (t) => {
+  // a box over the bar in the paint order, far down the document: a
+  // scroll brings it over the bar, which a layer would draw over it
+  const doc = await running(
+    t,
+    FIXED_BAR.replace(
+      '</style>',
+      '#over { position: absolute; top: 700px; left: 20px; width: 40px;' +
+        ' height: 20px; background: red; z-index: 20 }</style>',
+    ) + '<div id="over"></div>',
+    400,
+    inPane,
+  );
+  assert.strictEqual(doc.el.sprites(), null);
+  assert.ok(
+    (doc.el.viewportFixedRects() ?? []).some((r) => r.height === 40),
+    'pinned',
+  );
+});
+
+test('a box fixed to the viewport of a document nothing scrolls is no part', async (t) => {
+  const doc = await running(t, FIXED_BAR);
+  assert.strictEqual(doc.el.sprites(), null);
+});
+
 test('what is painted after a part at the viewport is asked of everywhere the scroll can take it over the document, and what is fixed after it of where it is', async (t) => {
   const page = (after: string) =>
     '<style>@keyframes fade { from { opacity: .2 } to { opacity: 1 } }' +
@@ -3818,7 +3917,8 @@ test('what is painted after a part at the viewport is asked of everywhere the sc
     '</style><div id="tall"></div><div id="toast"></div><div id="after"></div>';
   const offered = async (after: string, how = inPane) => {
     const doc = await running(t, page(after), 400, how);
-    return (doc.el.sprites() ?? []).length;
+    // the toast's part, and not one of a box fixed after it
+    return (doc.el.sprites() ?? []).filter((p) => p.animations.length).length;
   };
   // a box over it in the paint order, far down the document: a scroll
   // brings it under the toast
@@ -3839,10 +3939,11 @@ test('what is painted after a part at the viewport is asked of everywhere the sc
     1,
     'fixed clear of it',
   );
+  // a layer over it, as a box fixed to the viewport is (`fixedLiftOf`)
   assert.strictEqual(
     await offered('position: fixed; top: 20px; left: 20px; z-index: 20'),
-    0,
-    'fixed on it',
+    1,
+    'fixed on it, on a layer over it',
   );
   // where nothing scrolls the element, the box far down is only that
   assert.strictEqual(
@@ -3873,7 +3974,8 @@ test('an element inside a box fixed to the viewport goes on a layer at the viewp
   };
   await act(async () => pane.scrollTo(300));
   const spin = boxOf(doc.el, 'spin');
-  const [sprite] = doc.el.sprites()!;
+  // in the toast's, which is a part of its own
+  const sprite = doc.el.sprites()!.find((p) => p.animations.length)!;
   assert.deepStrictEqual(
     [sprite.rect.x, sprite.rect.y],
     [pane.abs.x + spin.x, pane.abs.y + spin.y],

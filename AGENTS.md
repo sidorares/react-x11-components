@@ -11786,6 +11786,22 @@ part that is no part of its own paints the held part's raster again**,
 which is a viewport-sized raster: a filtered picture in chrome.dev's hero,
 which no layer can carry, does so at every step.
 
+**A box fixed to the viewport that draws something is a part of its own
+too** (`fixedLiftOf`), where a pane scrolls the document: its layer stays
+at the viewport (`Part.atViewport`) and the scroll blit copies what is
+under it, where its pin (`viewportFixedRects`) had core repaint the strip
+it covers, and the page scrolling under it, at every step. chrome.dev's
+cookie bar, across the foot of the window, was half of each scroll frame's
+paint: 5.1–5.3 ms a frame came to 2.7–3.6, and to 2.4–2.8 with the bar
+hidden. Three things are load-bearing. **A lifted fixed box, and what is
+in it, is no pin** (`liftedIn`), or the copy is told to repaint a hole.
+**It is asked about what is painted after it as any part at the viewport
+is** (`coveredAfter`, over the whole document a scroll takes under it), so
+one a later layer can reach stays the document's and stays pinned; a box
+fixed after it is a layer over it, and both go up. And **a few at most,
+none larger than the viewport** (`MAX_FIXED_PARTS`): each is a raster, and
+a fixed backdrop the size of the window is better drawn as it was.
+
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
 cascade for an element's `::highlight()` when a paint first lights it, so
