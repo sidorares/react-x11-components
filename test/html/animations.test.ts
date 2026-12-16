@@ -3947,6 +3947,28 @@ test('a box fixed to the viewport that something painted after it can reach is n
   );
 });
 
+test('a box fixed to the viewport and painted under everything, a backdrop at z-index: -1, keeps no animation over it off a layer', async (t) => {
+  // rewind.haveibeenpwned.com fixes its glow under the whole page, and every
+  // turning ring and floating badge over it was painted by the document at
+  // each of its frames: the backdrop was within each one's reach, and had
+  // no place in the paint order to be told to be under them
+  const page =
+    '<style>body { margin: 0 } #tall { height: 1000px }' +
+    '#glow { position: fixed; inset: -24%; z-index: -1; background: #036 }' +
+    '@keyframes spin { to { transform: rotate(360deg) } }' +
+    '#a { position: absolute; top: 40px; left: 40px; width: 60px;' +
+    ' height: 60px; background: #fc0; animation: spin 4s linear infinite }' +
+    '</style><div id="glow"></div><div id="a"></div><div id="tall"></div>';
+  const under = await running(t, page, 400, inPane);
+  await under.at(32);
+  const parts = (under.el.sprites() ?? []) as DocumentSprite[];
+  const a = boxOf(under.el, 'a');
+  assert.ok(
+    parts.some((p) => Math.abs(p.rect.width - a.width) < 1),
+    `the spinning box is a part: ${JSON.stringify(parts.map((p) => p.rect))}`,
+  );
+});
+
 test('a box fixed to the viewport of a document nothing scrolls is no part', async (t) => {
   const doc = await running(t, FIXED_BAR);
   assert.strictEqual(doc.el.sprites(), null);

@@ -32483,10 +32483,18 @@ function fixedWithin(
   const e = part.extent;
   const dx = shift?.x ?? 0;
   const dy = shift?.y ?? 0;
+  let order: readonly number[] | null | undefined;
   for (const box of part.fixed) {
     if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
     if (lifted.has(box)) continue;
     if (drawsNothing(box)) continue;
+    // one painted before the part is under its layer wherever a scroll
+    // takes it, as it is under the part: a page's backdrop fixed at
+    // `z-index: -1`, under everything, kept every animation over it off a
+    // layer, and each of their frames repainted the window
+    order ??= paintOrderOf(part.lift.box);
+    const its = order && paintOrderOf(box);
+    if (its && byPaintOrder(its, order!) < 0) continue;
     const x = box.boundsX + dx;
     const y = box.boundsY + dy;
     if (
