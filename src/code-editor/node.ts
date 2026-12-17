@@ -75,6 +75,7 @@ import {
   wordRangeAt,
 } from './doc.js';
 import type { TabMap } from './doc.js';
+import { guessRows, LineRows, rowEnd } from './rows.js';
 import {
   DARK_TOKEN_STYLES,
   isDarkBackground,
@@ -107,6 +108,9 @@ const DEFAULT_ROWS = 6;
 const PREFERRED_WIDTH = 360;
 const GUTTER_PAD = 8; // each side of the line numbers
 const CARET_MARGIN = 24; // keep this many px visible beside the caret
+// what a wrapped row leaves at the text area's right: the caret at the end of
+// a full row, and the vertical thumb's strip beside it
+const WRAP_RESERVE = 6;
 const MATCH_SCAN_LIMIT = 20000; // chars examined looking for a bracket match
 
 /**
@@ -249,6 +253,13 @@ export interface CodeEditorProps {
   /** Indent with spaces (default) or a real tab. */
   insertSpaces?: boolean;
   lineNumbers?: boolean;
+  /** Soft-wrap a line wider than the text area into rows at its width,
+   * after a space or a hyphen where the row has one, anywhere in a word
+   * where it does not; no horizontal scrolling. The text, the positions and
+   * the scroll API stay in lines: `firstVisibleLine`, `scrollToLine` and
+   * `onScroll`'s `firstVisibleLine` name the line a row belongs to. Default
+   * false. */
+  lineWrapping?: boolean;
   /** Tint the caret's line. */
   activeLine?: boolean;
   /** Highlight the bracket pair around the caret (default true). */
@@ -460,6 +471,71 @@ interface LineCacheEntry {
   styleKey: string;
   layout: LayoutLike | null;
   map: TabMap;
+  /** The coloured runs the layout was made from, kept for cutting a
+   *  wrapped line into rows; null with no text engine. */
+  spans: Array<Record<string, unknown>> | null;
+  /** Where each span starts in `display`, made the first time a row is cut
+   *  from a line with many of them. */
+  spanStarts: number[] | null;
+  /** The line's rows at the width it was last wrapped at (`_wrapOf`). */
+  wrap: LineWrap | null;
+}
+
+/**
+ * A line broken into rows (`lineWrapping`): where each row starts in the
+ * line's display text, and each row's own layout. A row is drawn from a
+ * layout of its own, cut from the line's runs, so a paragraph of twelve
+ * rows draws each glyph once rather than the whole line once a row; the
+ * breaks themselves are read off the line's layout laid out whole
+ * (`rowEnd`), so a new width breaks the lines again without shaping them.
+ */
+interface LineWrap {
+  /** The width it was broken at, device pixels. */
+  width: number;
+  /** The display offset (UTF-16) each row starts at; `starts[0]` is 0. */
+  starts: number[];
+  /** Every row found. A long line (`ChunkedLayout`) is broken as far as
+   *  something asks about, as its pieces are laid out: the rest of it is a
+   *  guess from its length until then. */
+  done: boolean;
+  /** Each row's layout, made the first time it is drawn or asked about. */
+  layouts: Array<LayoutLike | null>;
+}
+
+/** The row of `starts` that display offset `at` is on. */
+function rowIndexOf(starts: readonly number[], at: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= at) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Spans cut to `[from, to)` of the text they make, `at` being where each
+ *  starts. */
+function sliceSpans(
+  spans: ReadonlyArray<Record<string, unknown>>,
+  at: readonly number[],
+  from: number,
+  to: number,
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  let i = Math.max(0, rowIndexOf(at, from));
+  for (; i < spans.length && at[i] < to; i++) {
+    const text = spans[i].text as string;
+    const a = Math.max(0, from - at[i]);
+    const b = Math.min(text.length, to - at[i]);
+    if (b > a)
+      out.push(
+        a === 0 && b === text.length
+          ? spans[i]
+          : { ...spans[i], text: text.slice(a, b) },
+      );
+  }
+  return out.length > 0 ? out : [{ text: '' }];
 }
 
 /** A line's tokens with no language. One array, so that a cached line
@@ -813,6 +889,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     fromLine: number;
     removed: number;
     inserted: number;
+    /** The rows the replaced lines took, where lines wrap. */
+    rowsBefore?: number;
   } | null = null;
   private _pendingValue: string | null = null;
   private _keyNative: unknown = null;
@@ -829,6 +907,34 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   private _baseline: number | null = null;
   private _textBottom = 0;
   private _widest = 0;
+  /** How many rows each line takes where lines wrap (`lineWrapping`), and
+   *  what they were counted at — see `_index`. Null where lines do not
+   *  wrap. */
+  private _rows: LineRows | null = null;
+  private _rowsKey = '';
+  private _rowsWidth = 0;
+  private _rowsLineH = 0;
+  /** Display columns a row holds at that width: what a line nobody has laid
+   *  out is guessed at. */
+  private _rowsColumns = 0;
+  /** What `_index` last found its key unchanged for, so the paint's many
+   *  questions do not work the width out again for each. */
+  private _rowsSeen: unknown[] = [];
+  /** Moves each time a line's count of rows does (`_setLineRows`). */
+  private _rowsEpoch = 0;
+  /** Where a caret at a wrap point is drawn: -1 at the end of the row that
+   *  breaks there, where End and a press past a row's end leave it; 1 at the
+   *  start of the next, where everything else does. */
+  private _caretSide: -1 | 1 = 1;
+  /** A line above the view was found to take another number of rows than
+   *  it was counted at, and the offset moved with it so the view held still
+   *  — to the nearest device pixel. Until the next paint a scroll repaints
+   *  rather than copying what is on screen. */
+  private _anchorShift = false;
+  /** What those moves left below a whole device pixel, carried into the
+   *  next: rounded one at a time, the lines above a jump broken in turn as
+   *  a scroll comes up to them drifted the view a pixel every few. */
+  private _anchorRest = 0;
 
   constructor(props: Record<string, unknown>, app: unknown) {
     super(ELEMENT, props, app as ConstructorParameters<typeof Node>[2]);
@@ -1208,9 +1314,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const fonts = this._fonts();
     const base = this._textStyle();
     let layout: LayoutLike | null = null;
+    let spans: Array<Record<string, unknown>> | null = null;
     if (fonts) {
       const styles = this._tokenStyles();
-      const spans: Array<Record<string, unknown>> = [];
+      spans = [];
       let cursor = 0;
       for (const t of tokens) {
         const from = map.toDisplay(t.from);
@@ -1265,6 +1372,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       styleKey,
       layout,
       map,
+      spans,
+      spanStarts: null,
+      wrap: null,
     };
     this._lineCache.set(line, entry);
     if (layout && layout.width > this._widest) this._widest = layout.width;
@@ -1462,26 +1572,561 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     return entry.layout.caretPosition(utf16ToCp(entry.display, disp)).x;
   }
 
-  /** Window coordinates, device pixels → document position. */
-  private _posAt(x: number, y: number): Position {
+  /** Window coordinates, device pixels → document position, and which row
+   *  a wrap point it lands on is drawn at (see `_caretSide`). */
+  private _hitAt(x: number, y: number): { pos: Position; side: -1 | 1 } {
     this._metrics();
     const content = this._contentRect();
     const textX = content.x + this._gutterWidth();
-    const line = Math.max(
+    const g = Math.max(
       0,
       Math.min(
-        this._lines.length - 1,
+        this._totalRows() - 1,
         Math.floor((y - content.y + this._scrollY) / this._lineH),
       ),
     );
+    const line = this._lineAtRow(g);
+    const hit = this._rowHit(
+      line,
+      g - this._firstRow(line),
+      x - textX + this._scrollX,
+    );
+    return { pos: clampPos(this._lines, hit.pos), side: hit.side };
+  }
+
+  // --- rows ----------------------------------------------------------------
+  //
+  // With `lineWrapping` a line is one row or more, every row a line height
+  // tall. Everything vertical goes through these: which row a line starts on
+  // (`_firstRow`, and `_lineTop` in pixels), how many it takes
+  // (`_lineRows`), which line a row is in (`_lineAtRow`), where a position
+  // is drawn (`_visual`) and what is at a point of a row (`_rowHit`). With
+  // wrapping off a line is one row, and each answers what the arithmetic
+  // always did — `line * lineHeight`.
+  //
+  // The counts are guesses from each line's length until the line is laid
+  // out and broken at the width (`_wrapOf`), which is what the paint does
+  // for the lines in view, and what a scroll does for the lines it brings
+  // into view before it decides where it stops. A line above the view that
+  // turns out to take another number of rows than its guess moves the
+  // offset with it (`_setLineRows`), so the view holds still while what is
+  // above it is put right.
+
+  private _wrapping(): boolean {
+    return Boolean(this.props.lineWrapping);
+  }
+
+  /**
+   * The rows each line takes, counted at the width the text area has now —
+   * or null where lines do not wrap. A new width, face or tab size counts
+   * every line again from its length, a few milliseconds for fifty thousand,
+   * and keeps the line at the top of the view at the top, as far into it as
+   * it was; a resize drag breaks no line it does not show.
+   */
+  private _index(): LineRows | null {
+    if (!this._wrapping()) return null;
+    const current = this._rows;
+    // what the width is worked out from, compared before it is worked out:
+    // the paint asks this a few times a row
+    const seen = this._rowsSeen;
+    const digits = String(this._lines.length).length;
+    if (
+      current &&
+      current.length === this._lines.length &&
+      seen[0] === this.style &&
+      seen[1] === this.abs.width &&
+      seen[2] === this.props.lineNumbers &&
+      seen[3] === digits &&
+      seen[4] === this.props.tabSize &&
+      seen[5] === this._scale
+    ) {
+      return current;
+    }
+    const now = [
+      this.style,
+      this.abs.width,
+      this.props.lineNumbers,
+      digits,
+      this.props.tabSize,
+      this._scale,
+    ];
+    this._metrics();
+    const content = this._contentRect();
+    const width = Math.max(
+      this._charW,
+      content.width - this._gutterWidth() - WRAP_RESERVE * this._scale,
+    );
+    const key = `${width}|${this._metricsKey}|${this._tabSize()}`;
+    if (
+      current &&
+      key === this._rowsKey &&
+      current.length === this._lines.length
+    ) {
+      this._rowsSeen = now;
+      return current;
+    }
+    const lineH = this._lineH;
+    const top = this._topRow();
+    const columns = width / (this._charW || 1);
+    const counts = new Array<number>(this._lines.length);
+    for (let i = 0; i < counts.length; i++) {
+      counts[i] = guessRows(this._lines[i].length, columns);
+    }
+    const rows = current ?? new LineRows();
+    rows.reset(counts);
+    this._rows = rows;
+    this._rowsKey = key;
+    this._rowsSeen = now;
+    this._rowsWidth = width;
+    this._rowsLineH = lineH;
+    this._rowsColumns = columns;
+    this._rowsEpoch++;
+    this._anchorShift = true;
+    this._scrollX = 0;
+    this._scrollRest.x = 0;
+    if (top && content.width > this._gutterWidth()) this._toTopRow(top);
+    return rows;
+  }
+
+  /**
+   * What is at the top of the view: the line, the column its row there
+   * starts at, and how far the view's top is from that row's — as
+   * `firstVisibleLine` reads it, the row whose middle the top pixel row of
+   * the view shows. What a new width or wrapping turned on or off keeps at
+   * the top (`_toTopRow`). Null at the top of the text.
+   */
+  private _topRow(): { line: number; column: number; offset: number } | null {
+    const lineH = this._lineH;
+    if (!(lineH > 0) || this._scrollY <= 0 || this._lines.length === 0) {
+      return null;
+    }
+    const rows = this._rows;
+    // the line height the offset was reached at: rows counted at another
+    // face are another height
+    const then = rows && this._rowsLineH > 0 ? this._rowsLineH : lineH;
+    const g = Math.floor((this._scrollY + 0.5) / then);
+    const offset = (this._scrollY - g * then) * (lineH / then);
+    if (!rows || rows.length !== this._lines.length) {
+      const line = Math.min(this._lines.length - 1, g);
+      return { line, column: 0, offset };
+    }
+    const line = rows.lineAt(g);
+    const k = g - rows.rowOf(line);
+    // where that row starts, where the line was broken at the old width
+    const wrap = this._lineCache.get(line)?.wrap;
+    const display = wrap && k < wrap.starts.length ? wrap.starts[k] : null;
+    const entry = this._lineCache.get(line);
+    const column =
+      display != null && entry
+        ? entry.map.toRaw(display)
+        : Math.floor(
+            (this._lines[line].length * k) / Math.max(1, rows.rowsOf(line)),
+          );
+    return { line, column, offset };
+  }
+
+  /** Put the row that holds `column` of `line` back at the top of the view,
+   *  `offset` from it — on the device grid, but never so far either way
+   *  that another row's middle is the view's top. */
+  private _toTopRow(top: {
+    line: number;
+    column: number;
+    offset: number;
+  }): void {
+    const lineH = this._lineHeight();
+    const line = Math.min(top.line, this._lines.length - 1);
+    const { row } = this._visual({ line, ch: top.column }, 1);
+    const rowTop = (this._firstRow(line) + row) * lineH;
+    let y = Math.round(rowTop + Math.min(top.offset, lineH - 1));
+    y = Math.max(y, Math.ceil(rowTop - 0.5));
+    y = Math.min(y, Math.ceil(rowTop + lineH - 0.5) - 1);
+    this._scrollY = Math.max(0, Math.min(y, this._maxScrollY()));
+    this._scrollRest.y = 0;
+    this._anchorRest = 0;
+  }
+
+  /** A line's count of rows, which a line above the view moves the offset
+   *  by — the lines on screen keep their place while one above them is
+   *  found to be taller or shorter than it was counted. */
+  private _setLineRows(line: number, rows: number): void {
+    const index = this._rows;
+    if (!index || index.rowsOf(line) === rows) return;
+    const lineH = this._lineH;
+    const top =
+      lineH > 0 && this._scrollY > 0
+        ? index.lineAt(Math.floor((this._scrollY + 0.5) / lineH))
+        : 0;
+    const delta = index.set(line, rows);
+    if (delta === 0) return;
+    this._rowsEpoch++;
+    if (line < top) {
+      const exact = this._scrollY + this._anchorRest + delta * lineH;
+      this._scrollY = Math.max(0, Math.round(exact));
+      this._anchorRest = this._scrollY > 0 ? exact - this._scrollY : 0;
+      this._anchorShift = true;
+    }
+  }
+
+  /**
+   * A line's rows at the current width: broken from its layout the first
+   * time anything asks (`rowEnd`), and its count in the index set to what
+   * that found. A long line in pieces (`ChunkedLayout`) is broken only as
+   * far as `throughRow` and `throughDisp` ask — the row with that index, the
+   * row holding that display offset — since breaking it to its end lays out
+   * every piece of it; the rest is counted from its length until something
+   * asks. Null where lines do not wrap.
+   */
+  private _wrapOf(
+    line: number,
+    throughRow = Infinity,
+    throughDisp = -1,
+  ): LineWrap | null {
+    const index = this._index();
+    if (!index) return null;
     const entry = this._lineEntry(line);
-    if (!entry.layout) return { line, ch: 0 };
-    const at = x - textX + this._scrollX;
-    const disp =
-      entry.layout instanceof ChunkedLayout
-        ? entry.layout.indexAtUtf16(at, 0)
-        : cpToUtf16(entry.display, entry.layout.indexAt(at, 0));
-    return clampPos(this._lines, { line, ch: entry.map.toRaw(disp) });
+    const width = this._rowsWidth;
+    let wrap = entry.wrap;
+    if (!wrap || wrap.width !== width) {
+      wrap = entry.wrap = {
+        width,
+        starts: [0],
+        done: entry.display.length === 0,
+        layouts: [],
+      };
+    }
+    const starts = wrap.starts;
+    if (!wrap.done) {
+      const display = entry.display;
+      const lazy = entry.layout instanceof ChunkedLayout;
+      const xAt = this._lineXAt(entry);
+      while (
+        !wrap.done &&
+        (!lazy ||
+          starts.length < throughRow + 2 ||
+          starts[starts.length - 1] <= throughDisp)
+      ) {
+        const end = rowEnd(
+          display,
+          starts[starts.length - 1],
+          width,
+          xAt,
+          this._charW,
+        );
+        if (end >= display.length) wrap.done = true;
+        else starts.push(end);
+      }
+    }
+    const rows = wrap.done
+      ? starts.length
+      : starts.length -
+        1 +
+        guessRows(
+          entry.display.length - starts[starts.length - 1],
+          this._rowsColumns,
+        );
+    this._setLineRows(line, rows);
+    return wrap;
+  }
+
+  /** The caret's x at a display offset of a line laid out whole — what its
+   *  rows are broken by. With no text engine, a column a code unit. */
+  private _lineXAt(entry: LineCacheEntry): (u16: number) => number {
+    const layout = entry.layout;
+    const column = this._charW;
+    if (!layout) return (u16) => u16 * column;
+    if (layout instanceof ChunkedLayout) return (u16) => layout.caretXAt(u16);
+    const display = entry.display;
+    if (!/[\uD800-\uDFFF]/.test(display)) {
+      return (u16) => layout.caretPosition(u16).x;
+    }
+    return (u16) => layout.caretPosition(utf16ToCp(display, u16)).x;
+  }
+
+  /** A row's display range: where it starts, and where the next one does or
+   *  the line ends. */
+  private _rowSpanOf(
+    entry: LineCacheEntry,
+    wrap: LineWrap,
+    row: number,
+  ): [number, number] {
+    const starts = wrap.starts;
+    return [
+      starts[row],
+      row + 1 < starts.length ? starts[row + 1] : entry.display.length,
+    ];
+  }
+
+  /** Whether `row` is the last of its line's. */
+  private _lastRow(wrap: LineWrap | null, row: number): boolean {
+    return !wrap || (wrap.done && row >= wrap.starts.length - 1);
+  }
+
+  /** A row's own layout: the line's, where the line is one row; else cut
+   *  from the line's runs and found again by what it holds
+   *  (`_pieceLayout`). Null with no text engine. */
+  private _rowLayout(
+    entry: LineCacheEntry,
+    wrap: LineWrap,
+    row: number,
+  ): LayoutLike | null {
+    const layout = entry.layout;
+    if (!layout) return null;
+    if (
+      wrap.done &&
+      wrap.starts.length === 1 &&
+      !(layout instanceof ChunkedLayout)
+    ) {
+      return layout;
+    }
+    const kept = wrap.layouts[row];
+    if (kept) return kept;
+    const fonts = this._fonts();
+    if (!fonts || !entry.spans) return null;
+    let at = entry.spanStarts;
+    if (!at) {
+      at = [];
+      let n = 0;
+      for (const span of entry.spans) {
+        at.push(n);
+        n += (span.text as string).length;
+      }
+      entry.spanStarts = at;
+    }
+    const [from, to] = this._rowSpanOf(entry, wrap, row);
+    const made = this._pieceLayout(
+      fonts,
+      this._textStyle(),
+      entry.styleKey,
+      sliceSpans(entry.spans, at, from, to),
+    );
+    wrap.layouts[row] = made;
+    return made;
+  }
+
+  /** Where display offset `disp` is across a row, from the row's start —
+   *  clamped into the row. `wrap` null: the line is its one row. */
+  private _xInRow(
+    entry: LineCacheEntry,
+    wrap: LineWrap | null,
+    row: number,
+    disp: number,
+  ): number {
+    if (!wrap) {
+      const layout = entry.layout;
+      if (!layout) return 0;
+      if (layout instanceof ChunkedLayout) return layout.caretXAt(disp);
+      return layout.caretPosition(utf16ToCp(entry.display, disp)).x;
+    }
+    const [from, to] = this._rowSpanOf(entry, wrap, row);
+    const at = Math.max(from, Math.min(to, disp));
+    const layout = this._rowLayout(entry, wrap, row);
+    if (!layout) return (at - from) * this._charW;
+    if (layout === entry.layout) {
+      return layout.caretPosition(utf16ToCp(entry.display, at)).x;
+    }
+    return layout.caretPosition(
+      utf16ToCp(entry.display.slice(from, to), at - from),
+    ).x;
+  }
+
+  /** The display offset at `x` across a row, from the row's start. */
+  private _indexInRow(
+    entry: LineCacheEntry,
+    wrap: LineWrap | null,
+    row: number,
+    x: number,
+  ): number {
+    if (!wrap) {
+      const layout = entry.layout;
+      if (!layout) return 0;
+      if (layout instanceof ChunkedLayout) return layout.indexAtUtf16(x, 0);
+      return cpToUtf16(entry.display, layout.indexAt(x, 0));
+    }
+    const [from, to] = this._rowSpanOf(entry, wrap, row);
+    const layout = this._rowLayout(entry, wrap, row);
+    if (!layout) {
+      return Math.max(
+        from,
+        Math.min(to, from + Math.round(x / (this._charW || 1))),
+      );
+    }
+    if (layout === entry.layout) {
+      return cpToUtf16(entry.display, layout.indexAt(x, 0));
+    }
+    const text = entry.display.slice(from, to);
+    return from + cpToUtf16(text, layout.indexAt(x, 0));
+  }
+
+  /** The row of line `line` the first row counts from: every row above it.
+   *  Past the last line, a row a line further. */
+  private _firstRow(line: number): number {
+    const index = this._index();
+    if (!index) return line;
+    const n = index.length;
+    if (line <= n) return index.rowOf(line);
+    return index.total() + line - n;
+  }
+
+  /** Where line `line` starts down the text, device pixels. */
+  private _lineTop(line: number): number {
+    return this._firstRow(line) * this._lineHeight();
+  }
+
+  /** How many rows line `line` takes: what it was broken into, or a guess
+   *  from its length until it is. */
+  private _lineRows(line: number): number {
+    const index = this._index();
+    return index ? index.rowsOf(line) : 1;
+  }
+
+  /** Every row of the text. */
+  private _totalRows(): number {
+    const index = this._index();
+    return index ? index.total() : this._lines.length;
+  }
+
+  /** The line row `g` is in. Past the last row, a line a row past the last
+   *  line — where a line an edit took away was drawn. */
+  private _lineAtRow(g: number): number {
+    const index = this._index();
+    if (!index) return g;
+    const total = index.total();
+    if (g < total) return index.lineAt(Math.max(0, g));
+    return index.length + (g - total);
+  }
+
+  /** Where a position is drawn: which row of its line, and how far across
+   *  it from the row's start. A position where a row breaks is drawn at the
+   *  start of the next row, or with `side` -1 at the end of the one it
+   *  ends. */
+  private _visual(pos: Position, side: -1 | 1 = 1): { row: number; x: number } {
+    if (!this._wrapping()) return { row: 0, x: this._caretX(pos) };
+    const entry = this._lineEntry(pos.line);
+    const disp = entry.map.toDisplay(pos.ch);
+    const wrap = this._wrapOf(pos.line, 0, disp)!;
+    let row = rowIndexOf(wrap.starts, disp);
+    if (side < 0 && row > 0 && wrap.starts[row] === disp) row--;
+    return { row, x: this._xInRow(entry, wrap, row, disp) };
+  }
+
+  /** The position at `x` across row `row` of line `line`; past the end of
+   *  a row that breaks, the wrap point, drawn at the end of the row. */
+  private _rowHit(
+    line: number,
+    row: number,
+    x: number,
+  ): { pos: Position; side: -1 | 1 } {
+    const entry = this._lineEntry(line);
+    if (!this._wrapping()) {
+      if (!entry.layout) return { pos: { line, ch: 0 }, side: 1 };
+      const disp = this._indexInRow(entry, null, 0, x);
+      return { pos: { line, ch: entry.map.toRaw(disp) }, side: 1 };
+    }
+    const wrap = this._wrapOf(line, row)!;
+    const r = Math.max(0, Math.min(row, wrap.starts.length - 1));
+    const [, to] = this._rowSpanOf(entry, wrap, r);
+    const disp = Math.min(to, this._indexInRow(entry, wrap, r, x));
+    const side = !this._lastRow(wrap, r) && disp >= to ? -1 : 1;
+    return { pos: { line, ch: entry.map.toRaw(disp) }, side };
+  }
+
+  /** Break into rows every line `[y0, y1)` of the text shows. */
+  private _measureSpan(y0: number, y1: number): void {
+    const index = this._index();
+    const lineH = this._lineH;
+    if (!index || !(lineH > 0)) return;
+    const n = this._lines.length;
+    for (
+      let line = index.lineAt(Math.floor(Math.max(0, y0) / lineH));
+      line < n;
+      line++
+    ) {
+      const top = this._lineTop(line);
+      if (top >= y1) break;
+      this._wrapOf(line, Math.max(0, Math.floor((y1 - top) / lineH)));
+    }
+  }
+
+  /** Break into rows the lines above the view that a scroll up by
+   *  `distance` device pixels brings into it. Each that a guess had wrong
+   *  moves the offset with it (`_setLineRows`), so what is on screen stays
+   *  where it is and the scroll is still `distance`. */
+  private _measureAbove(distance: number): void {
+    const index = this._index();
+    const lineH = this._lineH;
+    if (!index || !(lineH > 0) || distance <= 0) return;
+    for (
+      let line = index.lineAt(Math.floor((this._scrollY + 0.5) / lineH)) - 1;
+      line >= 0;
+      line--
+    ) {
+      if (this._lineTop(line + 1) <= this._scrollY - distance) break;
+      this._wrapOf(line);
+    }
+  }
+
+  /**
+   * Break into rows every line the view shows, as the paint and a press
+   * read them, and keep the offset inside what that makes of the text. True
+   * where that changed anything: a count a guess had wrong, or the offset.
+   */
+  private _settleView(): boolean {
+    const index = this._index();
+    const lineH = this._lineH;
+    if (!index || !(lineH > 0)) return false;
+    const view = this._contentRect().height;
+    const epoch = this._rowsEpoch;
+    const scrollY = this._scrollY;
+    for (let pass = 0; pass < 4; pass++) {
+      const before = this._rowsEpoch;
+      this._measureSpan(this._scrollY, this._scrollY + view);
+      const max = this._maxScrollY();
+      if (this._scrollY > max) this._scrollY = max;
+      else if (before === this._rowsEpoch) break;
+    }
+    return epoch !== this._rowsEpoch || scrollY !== this._scrollY;
+  }
+
+  /**
+   * Home and End, and ⌘← and ⌘→ on a Mac: to the start or the end of the
+   * row the caret is on, and from there, of its line — CodeMirror's
+   * `moveByLineBoundary` under `lineWrapping`. Unwrapped, a line is its one
+   * row, so this is the line's start or end. `smart`: Home's first stop on a
+   * line is where its indentation ends, as it always was.
+   */
+  private _boundary(
+    dir: -1 | 1,
+    smart: boolean,
+  ): { pos: Position; side: -1 | 1 } {
+    const caret = this._caret;
+    const line = caret.line;
+    const text = this._lines[line];
+    let pos: Position = { line, ch: dir > 0 ? text.length : 0 };
+    let side: -1 | 1 = 1;
+    if (this._wrapping()) {
+      const { row } = this._visual(caret, this._caretSide);
+      const entry = this._lineEntry(line);
+      const wrap = this._wrapOf(line, row)!;
+      const [from, to] = this._rowSpanOf(entry, wrap, row);
+      if (dir > 0) {
+        const end = entry.map.toRaw(to);
+        if (
+          !this._lastRow(wrap, row) &&
+          !(caret.ch === end && this._caretSide < 0)
+        ) {
+          pos = { line, ch: end };
+          side = -1;
+        }
+      } else {
+        const start = entry.map.toRaw(from);
+        if (row > 0 && caret.ch !== start) pos = { line, ch: start };
+      }
+    }
+    if (dir < 0 && smart && pos.ch === 0) {
+      const first = text.length - text.trimStart().length;
+      if (first > 0 && caret.ch !== first) pos = { line, ch: first };
+    }
+    return { pos, side };
   }
 
   /** Font facts the completion popup sizes itself with — logical pixels,
@@ -1525,16 +2170,13 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     this._metrics();
     const content = this._contentRect();
     const textX = content.x + this._gutterWidth() - this.abs.x;
+    const { row, x } = this._visual(this._caret, this._caretSide);
+    const g = this._firstRow(this._caret.line) + row;
     // everything above is device; the anchor is logical, so divide once
     const s = this._scale;
     return {
-      x: (textX + this._caretX(this._caret) - this._scrollX) / s,
-      y:
-        (content.y -
-          this.abs.y +
-          this._caret.line * this._lineH -
-          this._scrollY) /
-        s,
+      x: (textX + this._caretDrawX(x) - this._scrollX) / s,
+      y: (content.y - this.abs.y + g * this._lineH - this._scrollY) / s,
       height: this._lineH / s,
     };
   }
@@ -1548,11 +2190,13 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const content = this._contentRect();
     return Math.max(
       0,
-      Math.ceil(this._lines.length * this._lineHeight() - content.height),
+      Math.ceil(this._totalRows() * this._lineHeight() - content.height),
     );
   }
 
+  /** Where lines wrap there is nothing to the side: 0. */
   private _maxScrollX(): number {
+    if (this._wrapping()) return 0;
     const content = this._contentRect();
     const textW = content.width - this._gutterWidth();
     return Math.max(
@@ -1610,7 +2254,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       0,
       Math.min(
         this._lines.length - 1,
-        Math.floor((this._scrollY + 0.5) / this._lineH),
+        this._lineAtRow(Math.floor((this._scrollY + 0.5) / this._lineH)),
       ),
     );
   }
@@ -1619,7 +2263,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
    * Bring `line` to the top of the view, its middle, or — `'nearest'` —
    * only as far as shows the whole of it, the way the caret is revealed.
    * Lands on the device pixel nearest, clamped to the scroll range: a line
-   * brought to the top is `firstVisibleLine` after.
+   * brought to the top is `firstVisibleLine` after. A wrapped line is all
+   * its rows: a line taller than the view is brought to the top whatever
+   * `align` says, where its start can be read.
    */
   scrollToLine(
     line: number,
@@ -1634,15 +2280,29 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       Math.min(this._lines.length - 1, Math.trunc(Number(line) || 0)),
     );
     const view = this._contentRect().height;
-    const top = n * lineH;
-    let y: number;
-    if (align === 'center') y = Math.round(top - (view - lineH) / 2);
-    else if (align === 'nearest') {
-      if (top < this._scrollY) y = Math.floor(top);
-      else if (top + lineH > this._scrollY + view) {
-        y = Math.ceil(top + lineH - view);
-      } else return false;
-    } else y = Math.round(top);
+    const wrapping = this._wrapping();
+    let y = 0;
+    // A wrapped line is laid out and broken first, and then so is what the
+    // view at the place found shows, which can move the line itself where
+    // it is shown below lines a guess had counted wrong: the place is found
+    // again from what that made, twice at most.
+    for (let pass = 0; pass < (wrapping ? 3 : 1); pass++) {
+      if (wrapping) this._wrapOf(n, Math.ceil(view / lineH));
+      const top = this._lineTop(n);
+      const height = this._lineRows(n) * lineH;
+      if (align === 'center') {
+        y = Math.round(height > view ? top : top - (view - height) / 2);
+      } else if (align === 'nearest') {
+        if (top < this._scrollY) y = Math.floor(top);
+        else if (top + height > this._scrollY + view) {
+          y = height > view ? Math.floor(top) : Math.ceil(top + height - view);
+        } else return false;
+      } else y = Math.round(top);
+      if (!wrapping) break;
+      const epoch = this._rowsEpoch;
+      this._measureSpan(y, y + view);
+      if (epoch === this._rowsEpoch) break;
+    }
     this._scrollRest.y = 0;
     return this._scrollToDevice(
       this._scrollX,
@@ -1654,6 +2314,15 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     // Whole device pixels: the fraction a delta leaves is carried, where no
     // edge stopped the offset, into the next relative scroll.
     const rest = this._scrollRest;
+    if (dy !== 0 && this._wrapping()) {
+      // what the scroll brings into view, broken into rows before it is
+      // decided where the scroll stops — the lines above first, which keep
+      // what is on screen where it is (`_measureAbove`)
+      const d = rest.y + dy;
+      if (d < 0) this._measureAbove(-d);
+      const y0 = Math.max(0, this._scrollY + d);
+      this._measureSpan(y0, y0 + this._contentRect().height);
+    }
     const maxX = this._maxScrollX();
     const maxY = this._maxScrollY();
     const wantX = Math.max(0, Math.min(this._scrollX + rest.x + dx, maxX));
@@ -1760,6 +2429,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   ): boolean {
     if ((shiftX !== 0) === (shiftY !== 0)) return false;
     if (!Number.isInteger(shiftX) || !Number.isInteger(shiftY)) return false;
+    // what is on screen is a fraction of a pixel from where this offset puts
+    // it (`_anchorShift`): a copy would keep it there
+    if (this._anchorShift) return false;
     if ((this.style as Record<string, unknown>).backgroundImage) return false;
     const box = this._contentRect();
     const bar = 4 * this._scale;
@@ -1797,25 +2469,46 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const content = this._contentRect();
     const fromX = this._scrollX;
     const fromY = this._scrollY;
-    const lineTop = this._caret.line * this._lineH;
-    if (lineTop < this._scrollY) this._scrollY = Math.floor(lineTop);
-    const lineBottom = lineTop + this._lineH;
-    if (lineBottom > this._scrollY + content.height) {
-      this._scrollY = Math.ceil(lineBottom - content.height);
+    const wrapping = this._wrapping();
+    const reveal = (): void => {
+      // the caret's row: its line's, where lines do not wrap
+      const { row, x } = this._visual(this._caret, this._caretSide);
+      const rowTop = (this._firstRow(this._caret.line) + row) * this._lineH;
+      if (rowTop < this._scrollY) this._scrollY = Math.floor(rowTop);
+      const rowBottom = rowTop + this._lineH;
+      if (rowBottom > this._scrollY + content.height) {
+        this._scrollY = Math.ceil(rowBottom - content.height);
+      }
+      if (!wrapping) {
+        const textW = content.width - this._gutterWidth();
+        const margin = CARET_MARGIN * this._scale;
+        if (x < this._scrollX + margin) {
+          this._scrollX = Math.max(0, Math.floor(x - margin));
+        }
+        if (x > this._scrollX + textW - margin) {
+          this._scrollX = Math.ceil(x - textW + margin);
+        }
+      } else this._scrollX = 0;
+      this._scrollY = Math.max(0, Math.min(this._scrollY, this._maxScrollY()));
+      this._scrollX = Math.max(0, this._scrollX);
+    };
+    reveal();
+    // the lines the view now shows above the caret, broken into rows, can
+    // move its row down: revealed again from what they make
+    for (let pass = 0; wrapping && pass < 3; pass++) {
+      const epoch = this._rowsEpoch;
+      this._measureSpan(this._scrollY, this._scrollY + content.height);
+      if (epoch === this._rowsEpoch) break;
+      reveal();
     }
-    const textW = content.width - this._gutterWidth();
-    const x = this._caretX(this._caret);
-    const margin = CARET_MARGIN * this._scale;
-    if (x < this._scrollX + margin) {
-      this._scrollX = Math.max(0, Math.floor(x - margin));
-    }
-    if (x > this._scrollX + textW - margin) {
-      this._scrollX = Math.ceil(x - textW + margin);
-    }
-    this._scrollY = Math.max(0, Math.min(this._scrollY, this._maxScrollY()));
-    this._scrollX = Math.max(0, this._scrollX);
     if (this._scrollX !== fromX) this._scrollRest.x = 0;
     if (this._scrollY !== fromY) this._scrollRest.y = 0;
+  }
+
+  /** Where the caret is drawn across: at its x, but where it ends a wrapped
+   *  row behind the spaces that hang off it, at the text area's edge. */
+  private _caretDrawX(x: number): number {
+    return this._wrapping() ? Math.min(x, this._rowsWidth) : x;
   }
 
   // --- events out ----------------------------------------------------------
@@ -1906,17 +2599,17 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
    */
   private _rowBands(rows: Array<[number, number]>): Array<[number, number]> {
     const content = this._contentRect();
-    const lineH = this._lineH;
     const spill = 2 * this._scale;
     const bands: Array<[number, number]> = [];
+    // a line's rows, all of them, where lines wrap
     const band = (from: number, to: number): void => {
       const top = Math.max(
         content.y,
-        Math.floor(content.y + from * lineH - this._scrollY - spill),
+        Math.floor(content.y + this._lineTop(from) - this._scrollY - spill),
       );
       const bottom = Math.min(
         content.y + content.height,
-        Math.ceil(content.y + (to + 1) * lineH - this._scrollY + spill),
+        Math.ceil(content.y + this._lineTop(to + 1) - this._scrollY + spill),
       );
       if (bottom > top) bands.push([top, bottom]);
     };
@@ -1942,8 +2635,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const content = this._contentRect();
     const lineH = this._lineH;
     if (!this.root || content.width <= 0 || !(lineH > 0)) return;
-    const first = Math.floor(this._scrollY / lineH);
-    const bottom = Math.ceil((this._scrollY + content.height) / lineH);
+    const first = this._lineAtRow(Math.floor(this._scrollY / lineH));
+    const bottom = this._lineAtRow(
+      Math.ceil((this._scrollY + content.height) / lineH),
+    );
     const rows: Array<[number, number]> = [];
     const last = this._lines.length - 1;
     for (const d of [...before, ...after]) {
@@ -1988,7 +2683,12 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
    */
   private _repaintSince(
     before: ViewBefore,
-    edit: { fromLine: number; removed: number; inserted: number } | null,
+    edit: {
+      fromLine: number;
+      removed: number;
+      inserted: number;
+      rowsBefore?: number;
+    } | null,
   ): void {
     this._caretOn = true;
     const root = this.root;
@@ -2009,11 +2709,36 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       this._repaint();
       return;
     }
-    const first = Math.max(0, Math.floor(this._scrollY / lineH));
-    // rows in view, text or not: a row past the last line is still where a
-    // line was drawn before an edit took it away
-    const bottom = Math.ceil((this._scrollY + content.height) / lineH);
-    const last = Math.min(this._lines.length - 1, bottom);
+    // Lines in view, text or not: a row past the last line is still where a
+    // line was drawn before an edit took it away. Where lines wrap, the
+    // edited lines in view are broken into rows first — what is below them
+    // moves where their count of rows did — and the lines in view found
+    // again after.
+    const inView = (): [number, number, number] => {
+      const top = Math.max(
+        0,
+        this._lineAtRow(Math.floor(this._scrollY / lineH)),
+      );
+      const end = this._lineAtRow(
+        Math.ceil((this._scrollY + content.height) / lineH),
+      );
+      return [top, end, Math.min(this._lines.length - 1, end)];
+    };
+    let [first, bottom, last] = inView();
+    const index = this._index();
+    let rowsMoved = false;
+    if (edit && index) {
+      const to = Math.min(last, edit.fromLine + edit.inserted - 1);
+      for (let i = Math.max(first, edit.fromLine); i <= to; i++) {
+        this._wrapOf(i, Math.ceil(content.height / lineH));
+      }
+      rowsMoved =
+        edit.rowsBefore !== undefined &&
+        index.rowOf(edit.fromLine + edit.inserted) -
+          index.rowOf(edit.fromLine) !==
+          edit.rowsBefore;
+      [first, bottom, last] = inView();
+    }
     // rows as inclusive ranges, merged below
     const rows: Array<[number, number]> = [];
     const add = (from: number, to: number): void => {
@@ -2046,7 +2771,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       for (let i = Math.max(first, edit.fromLine); i <= to; i++) {
         this._lineEntry(i);
       }
-      if (edit.inserted !== edit.removed) {
+      if (edit.inserted !== edit.removed || rowsMoved) {
         add(edit.fromLine, bottom);
       } else {
         add(edit.fromLine, edit.fromLine + edit.inserted - 1);
@@ -2358,6 +3083,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const view = this._viewBefore();
     this._undoRun = null;
     this._goalX = null;
+    this._caretSide = 1;
     this._replaceLines(from, removed, lines);
     this._caret = clampPos(this._lines, selection.caret);
     this._anchor = clampPos(this._lines, selection.anchor);
@@ -2417,6 +3143,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     this._caret = caret;
     this._anchor = { ...caret };
     this._goalX = null;
+    this._caretSide = 1;
     this._afterEdit(view);
   }
 
@@ -2483,11 +3210,29 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       const width = this._lineCache.get(i)?.layout?.width ?? 0;
       widestGoes = width > 0 && width >= this._widest;
     }
+    // the rows the lines took, and a guess at the new ones' until they are
+    // laid out (`_repaintSince` breaks the ones in view) — spliced as the
+    // lines are, and moving nothing: an edit moves what is after it
+    const rows =
+      this._rows && this._rows.length === this._lines.length
+        ? this._rows
+        : null;
+    const rowsBefore = rows
+      ? rows.rowOf(from + removed) - rows.rowOf(from)
+      : undefined;
     spliceAll(this._lines, from, removed, lines);
+    if (rows) {
+      rows.splice(
+        from,
+        removed,
+        lines.map((text) => guessRows(text.length, this._rowsColumns)),
+      );
+      this._rowsEpoch++;
+    }
     const edit = { fromLine: from, removed, inserted: lines.length };
     this._tokenizer()?.edit(edit);
     this._moveLineCache(edit);
-    this._lastEdit = edit;
+    this._lastEdit = { ...edit, rowsBefore };
     if (widestGoes) {
       let widest = 0;
       for (const entry of this._lineCache.values()) {
@@ -2566,10 +3311,19 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   }
 
   moveCaret(pos: Position, extend: boolean): void {
+    this._moveCaret(pos, extend, 1);
+  }
+
+  /** `moveCaret`, with which row a wrap point is drawn on (`_caretSide`).
+   *  A move forgets the column a run of Up and Down keeps
+   *  (`_verticalMove`), which puts it back. */
+  private _moveCaret(pos: Position, extend: boolean, side: -1 | 1): void {
     this._syncProps();
     this.breakUndoRun();
     const view = this._viewBefore();
     this._caret = clampPos(this._lines, pos);
+    this._caretSide = side;
+    this._goalX = null;
     if (!extend) this._anchor = { ...this._caret };
     this._ensureCaretVisible();
     this._repaintSince(view, null);
@@ -2583,6 +3337,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const view = this._viewBefore();
     this._anchor = clampPos(this._lines, anchor);
     this._caret = clampPos(this._lines, head);
+    this._caretSide = 1;
+    this._goalX = null;
     this._ensureCaretVisible();
     this._repaintSince(view, null);
     this._noteScroll();
@@ -2814,7 +3570,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       if (readOnly) return true;
       if (hasSelection) this.replaceRange(a, b, '');
       else if (line) {
-        this.replaceRange({ line: a.line, ch: 0 }, a, '');
+        // to where ⌘← goes: the row's start, or the line's from there
+        this.replaceRange(this._boundary(-1, false).pos, a, '');
       } else if (word) {
         this.replaceRange(wordBoundary(this._lines, a, -1, wordChars), a, '');
       } else {
@@ -2838,8 +3595,12 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       const dir = k === XK_LEFT ? -1 : 1;
       let target: Position;
       if (line) {
-        const at = this._caret.line;
-        target = { line: at, ch: dir < 0 ? 0 : this._lines[at].length };
+        // the row's start or end, and the line's from there, as Home and
+        // End without the indentation stop
+        const to = this._boundary(dir, false);
+        this._moveCaret(to.pos, ev.shiftKey, to.side);
+        if (ev.shiftKey) this._ownPrimary();
+        return true;
       } else if (word) {
         target = wordBoundary(this._lines, this._caret, dir, wordChars);
       } else if (!ev.shiftKey && hasSelection) {
@@ -2866,6 +3627,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       return true;
     }
     if (k === XK_PAGE_UP || k === XK_PAGE_DOWN) {
+      // a view's worth of rows, less one
       const content = this._contentRect();
       const page = Math.max(
         1,
@@ -2879,10 +3641,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
         this.moveCaret({ line: 0, ch: 0 }, ev.shiftKey);
         return true;
       }
-      const text = this._lines[this._caret.line];
-      const first = text.length - text.trimStart().length;
-      const ch = this._caret.ch === first ? 0 : first;
-      this.moveCaret({ line: this._caret.line, ch }, ev.shiftKey);
+      // the row's start, then the line's indentation, then the line's start
+      const to = this._boundary(-1, true);
+      this._moveCaret(to.pos, ev.shiftKey, to.side);
       return true;
     }
     if (k === XK_END) {
@@ -2894,10 +3655,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
         );
         return true;
       }
-      this.moveCaret(
-        { line: this._caret.line, ch: this._lines[this._caret.line].length },
-        ev.shiftKey,
-      );
+      const to = this._boundary(1, false);
+      this._moveCaret(to.pos, ev.shiftKey, to.side);
       return true;
     }
     if (k === XK_TAB) {
@@ -2981,31 +3740,48 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     return false;
   }
 
-  private _verticalMove(deltaLines: number, extend: boolean): void {
-    if (this._goalX == null) this._goalX = this._caretX(this._caret);
-    const line = Math.max(
-      0,
-      Math.min(this._lines.length - 1, this._caret.line + deltaLines),
-    );
-    if (line === this._caret.line) {
+  /**
+   * Up and Down, PageUp and PageDown: `deltaRows` rows, keeping the column
+   * the run of them started at (`_goalX`, across the row). A row is a line
+   * where lines do not wrap, and one of a wrapped line's rows where they do.
+   */
+  private _verticalMove(deltaRows: number, extend: boolean): void {
+    const at = this._visual(this._caret, this._caretSide);
+    if (this._goalX == null) this._goalX = at.x;
+    const wrapping = this._wrapping();
+    // whether line `l` has a row `r`, broken as far as that
+    const has = (l: number, r: number): boolean =>
+      wrapping ? r < this._wrapOf(l, r)!.starts.length : r === 0;
+    const lastRowOf = (l: number): number =>
+      wrapping ? this._wrapOf(l)!.starts.length - 1 : 0;
+    let line = this._caret.line;
+    let row = at.row;
+    let moved = 0;
+    for (let i = 0; i < Math.abs(deltaRows); i++) {
+      if (deltaRows > 0) {
+        if (has(line, row + 1)) row++;
+        else if (line + 1 < this._lines.length) {
+          line++;
+          row = 0;
+        } else break;
+      } else if (row > 0) row--;
+      else if (line > 0) {
+        line--;
+        row = lastRowOf(line);
+      } else break;
+      moved++;
+    }
+    if (moved === 0) {
       // pressing against the document's edge: land on its corner, the way
       // every editor does
-      const ch = deltaLines < 0 ? 0 : this._lines[line].length;
-      this.moveCaret({ line, ch }, extend);
+      const ch = deltaRows < 0 ? 0 : this._lines[line].length;
+      this._moveCaret({ line, ch }, extend, 1);
       if (extend) this._ownPrimary();
       return;
     }
-    const entry = this._lineEntry(line);
-    let ch = 0;
-    if (entry.layout) {
-      ch = entry.map.toRaw(
-        entry.layout instanceof ChunkedLayout
-          ? entry.layout.indexAtUtf16(this._goalX, 0)
-          : cpToUtf16(entry.display, entry.layout.indexAt(this._goalX, 0)),
-      );
-    }
-    const goal = this._goalX; // moveCaret clears it; this move keeps it
-    this.moveCaret({ line, ch }, extend);
+    const goal = this._goalX; // a move forgets it; this one keeps it
+    const hit = this._rowHit(line, row, goal);
+    this._moveCaret(hit.pos, extend, hit.side);
     this._goalX = goal;
     if (extend) this._ownPrimary();
   }
@@ -3041,7 +3817,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     this._syncProps();
     this.breakUndoRun();
     const at = this._devicePoint(ev);
-    const pos = this._posAt(at.x, at.y);
+    const { pos, side } = this._hitAt(at.x, at.y);
     if (ev.button === 3) {
       const [a, b] = this._selectionRange();
       if (comparePos(pos, a) < 0 || comparePos(pos, b) > 0) {
@@ -3066,7 +3842,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     } else {
       this._drag = 'char';
       this._dragOrigin = pos;
-      this.moveCaret(pos, ev.shiftKey);
+      this._moveCaret(pos, ev.shiftKey, side);
     }
     ev.capturePointer?.();
     return true;
@@ -3075,8 +3851,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   handleMouseMove(ev: EditorMouseEvent): boolean {
     if (!this._drag) return false;
     const at = this._devicePoint(ev);
-    const pos = this._posAt(at.x, at.y);
-    if (this._drag === 'char') this.moveCaret(pos, true);
+    const { pos, side } = this._hitAt(at.x, at.y);
+    if (this._drag === 'char') this._moveCaret(pos, true, side);
     else if (this._drag === 'word')
       this._selectWordRange(this._dragOrigin, pos);
     else this._selectLineRange(this._dragOrigin, pos);
@@ -3176,7 +3952,11 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   private _claimCaretRow(): void {
     const content = this._contentRect();
     const gutterW = this._gutterWidth();
-    const top = content.y + this._caret.line * this._lineH - this._scrollY;
+    const { row } = this._visual(this._caret, this._caretSide);
+    const top =
+      content.y +
+      (this._firstRow(this._caret.line) + row) * this._lineH -
+      this._scrollY;
     const y = Math.max(content.y, Math.floor(top));
     const bottom = Math.min(
       content.y + content.height,
@@ -3226,6 +4006,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       this._repaint();
     }
     if (nextProps.rows !== before.rows) this.invalidateMeasure('props');
+    if (Boolean(nextProps.lineWrapping) !== Boolean(before.lineWrapping)) {
+      this._wrapToggled();
+    }
     // A new face, size, weight or line height in the style is every row
     // set again, and
     // the box may not move for it — a fixed height — so nothing in core
@@ -3273,6 +4056,28 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     }
   }
 
+  /**
+   * `lineWrapping` turned on or off: the line at the top of the view stays
+   * at the top. Turning it on, `_index` does that as it first counts the
+   * rows; turning it off, it is done here, while the rows are still known.
+   */
+  private _wrapToggled(): void {
+    if (!this._wrapping() && this._rows) {
+      // the row at the top, read off the rows before they go
+      const top = this._topRow();
+      this._rows = null;
+      this._rowsKey = '';
+      this._rowsSeen = [];
+      this._rowsLineH = 0;
+      if (top) this._toTopRow(top);
+    }
+    this._caretSide = 1;
+    this._goalX = null;
+    this._scrollRest = { x: 0, y: 0 };
+    this._anchorShift = true;
+    this._repaint();
+  }
+
   override destroySubtree(): void {
     blinkClock.disarm(this._blinkTimer);
     this._blinkTimer = null;
@@ -3305,15 +4110,22 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (typeof c.fillRect !== 'function') return; // mock backend: geometry only
     const content = this._contentRect();
     if (content.width <= 0 || content.height <= 0) return;
+    // Where lines wrap, every line in view broken into rows at this width
+    // before anything is placed by them. Done already by whatever moved the
+    // view — a scroll, an edit, a caret — but for what nothing did: a resize,
+    // the first frame, a line a new token colour laid out again.
+    const settled = this._settleView();
     const lineH = this._lineH;
     const gutterW = this._gutterWidth();
     const textX = content.x + gutterW - this._scrollX;
+    const scrollY = this._scrollY;
     // the context draws in device pixels, like everything measured above;
     // the hairlines, insets and minimums below are logical constants
     const s = this._scale;
     const props = this.props as unknown as CodeEditorProps;
     const styles = this._textStyle();
     const baseColor = styles.color as string;
+    const wrapping = this._wrapping();
 
     const canClip =
       typeof c.save === 'function' &&
@@ -3342,35 +4154,119 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       return b > a ? [a, b] : null;
     };
 
-    let first = Math.max(0, Math.floor(this._scrollY / lineH));
-    let last = Math.min(
-      this._lines.length - 1,
-      Math.ceil((this._scrollY + content.height) / lineH),
+    // The rows in view, counted from the text's first — a line a row where
+    // lines do not wrap.
+    const total = this._totalRows();
+    let firstRow = Math.max(0, Math.floor(scrollY / lineH));
+    let lastRow = Math.min(
+      total - 1,
+      Math.ceil((scrollY + content.height) / lineH),
     );
-    if (this._lineCache.size > LINE_CACHE_MAX) this._trimLineCache(first, last);
-    // Only the lines this pass repaints, and one either side for ink that
+    const viewFirst = this._lineAtRow(firstRow);
+    const viewLast = Math.min(this._lines.length - 1, this._lineAtRow(lastRow));
+    if (this._lineCache.size > LINE_CACHE_MAX) {
+      this._trimLineCache(viewFirst, viewLast);
+    }
+    // Only the rows this pass repaints, and one either side for ink that
     // overhangs its row: a scroll blit hands over the band it exposed, and
     // a blink the caret's row. The clip would throw the rest away after
     // they were laid out and drawn.
     const damage = this.paintDamage();
     if (damage) {
-      const from = damage.y - content.y + this._scrollY;
-      first = Math.max(first, Math.floor(from / lineH) - 1);
-      last = Math.min(last, Math.ceil((from + damage.height) / lineH) + 1);
+      const from = damage.y - content.y + scrollY;
+      firstRow = Math.max(firstRow, Math.floor(from / lineH) - 1);
+      lastRow = Math.min(
+        lastRow,
+        Math.ceil((from + damage.height) / lineH) + 1,
+      );
     }
-    const lineY = (i: number): number => content.y + i * lineH - this._scrollY;
-    // A fill as tall as a line, on whole device pixels. A line is as tall as
-    // its face says, a fraction of a pixel, and a backend rounds a fill's
-    // fractional edges its own way: X11 cut a band's top and its height
-    // separately, which left a row of background between two selected lines
-    // every seventh or eighth line — at a row that moved with the scroll, so
-    // a blit copied a seam a repaint did not draw. Edges rounded from the
-    // same arithmetic meet whichever line they are shared by.
-    const fillRow = (i: number, x0: number, x1: number): void => {
+    // each row this pass draws: its line, which of the line's rows it is,
+    // and its row counted from the first
+    const rows: Array<{ line: number; row: number; g: number }> = [];
+    if (firstRow <= lastRow) {
+      let line = this._lineAtRow(firstRow);
+      let row = firstRow - this._firstRow(line);
+      for (let g = firstRow; g <= lastRow && line < this._lines.length; g++) {
+        rows.push({ line, row, g });
+        if (++row >= this._lineRows(line)) {
+          line++;
+          row = 0;
+        }
+      }
+    }
+    const first = rows.length > 0 ? rows[0].line : 0;
+    const last = rows.length > 0 ? rows[rows.length - 1].line : -1;
+    // A row's top, on the device grid the pass is drawn in.
+    const rowY = (g: number): number => content.y + g * lineH - scrollY;
+    // A fill as tall as rows `[g0, g1)`, on whole device pixels. A line is
+    // as tall as its face says, a fraction of a pixel, and a backend rounds
+    // a fill's fractional edges its own way: X11 cut a band's top and its
+    // height separately, which left a row of background between two
+    // selected lines every seventh or eighth line — at a row that moved with
+    // the scroll, so a blit copied a seam a repaint did not draw. Edges
+    // rounded from the same arithmetic meet whichever row they are shared
+    // by.
+    const fillRows = (g0: number, g1: number, x0: number, x1: number): void => {
       const left = Math.round(x0);
-      const top = Math.round(lineY(i));
-      const bottom = Math.round(lineY(i + 1));
+      const top = Math.round(rowY(g0));
+      const bottom = Math.round(rowY(g1));
       c.fillRect!(left, top, Math.round(x1) - left, bottom - top);
+    };
+    // A row of a line: its wrap, the layout it is drawn from, and what of
+    // the line's columns it holds.
+    const rowOf = (
+      line: number,
+      row: number,
+    ): {
+      entry: LineCacheEntry;
+      wrap: LineWrap | null;
+      layout: LayoutLike | null;
+      from: number;
+      to: number;
+      last: boolean;
+    } => {
+      const entry = this._lineEntry(line);
+      const wrap = wrapping ? this._wrapOf(line, row) : null;
+      const [a, b] = wrap
+        ? this._rowSpanOf(entry, wrap, row)
+        : [0, entry.display.length];
+      return {
+        entry,
+        wrap,
+        layout: wrap ? this._rowLayout(entry, wrap, row) : entry.layout,
+        from: entry.map.toRaw(a),
+        to: entry.map.toRaw(b),
+        last: this._lastRow(wrap, row),
+      };
+    };
+    // What of columns `[f, t]` of `line` row `row` holds, as x from the
+    // row's start, or null. A range that starts where a row breaks starts on
+    // the next row, and one that ends there ends on this one.
+    const cut = (
+      line: number,
+      row: number,
+      f: number,
+      t: number,
+    ): {
+      x0: number;
+      x1: number;
+      toEnd: boolean;
+      last: boolean;
+      width: number;
+    } | null => {
+      const r = rowOf(line, row);
+      if (t < r.from || f > r.to) return null;
+      if (!r.last && f >= r.to) return null;
+      if (row > 0 && t <= r.from && f < t) return null;
+      const x = (ch: number): number =>
+        this._xInRow(r.entry, r.wrap, row, r.entry.map.toDisplay(ch));
+      return {
+        x0: f <= r.from ? 0 : x(f),
+        x1: x(Math.min(t, r.to)),
+        toEnd: t >= r.to,
+        last: r.last,
+        width: r.layout?.width ?? (r.wrap ? (r.to - r.from) * this._charW : 0),
+      };
     };
 
     // Everything the editor draws — gutter included — stays inside the
@@ -3399,7 +4295,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       content.height,
     );
 
-    // active line
+    // active line: every row of it in this pass
     if (
       props.activeLine &&
       this._focused &&
@@ -3410,7 +4306,13 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       c.fillStyle =
         this._resolveColor(props.activeLineColor) ??
         (dark ? 'rgba(255,255,255,0.06)' : 'rgba(120,140,180,0.10)');
-      fillRow(this._caret.line, content.x + gutterW, content.x + content.width);
+      const g0 = this._firstRow(this._caret.line);
+      fillRows(
+        Math.max(g0, firstRow),
+        Math.min(g0 + this._lineRows(this._caret.line), lastRow + 1),
+        content.x + gutterW,
+        content.x + content.width,
+      );
     }
 
     // selection bands
@@ -3419,18 +4321,26 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       c.fillStyle =
         this._resolveColor(props.selectionColor) ??
         (dark ? 'rgba(82,139,255,0.35)' : 'rgba(80,140,255,0.28)');
-      for (let i = Math.max(a.line, first); i <= Math.min(b.line, last); i++) {
-        const entry = this._lineEntry(i);
-        const startX =
-          i === a.line && entry.layout
-            ? this._caretX({ line: i, ch: a.ch })
-            : 0;
+      for (const { line: i, row, g } of rows) {
+        if (i < a.line || i > b.line) continue;
+        const piece = cut(
+          i,
+          row,
+          i === a.line ? a.ch : 0,
+          i === b.line ? b.ch : this._lines[i].length,
+        );
+        if (!piece) continue;
+        // a line selected through its end takes its newline: half a column
+        // past what it draws
         const endX =
-          i === b.line
-            ? this._caretX({ line: i, ch: b.ch })
-            : (entry.layout?.width ?? 0) + this._charW * 0.5; // the newline
-        const band = within(startX, startX + Math.max(2 * s, endX - startX));
-        if (band) fillRow(i, textX + band[0], textX + band[1]);
+          piece.toEnd && piece.last && i < b.line
+            ? piece.width + this._charW * 0.5
+            : piece.x1;
+        const band = within(
+          piece.x0,
+          piece.x0 + Math.max(2 * s, endX - piece.x0),
+        );
+        if (band) fillRows(g, g + 1, textX + band[0], textX + band[1]);
       }
     }
 
@@ -3443,10 +4353,18 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
           (dark ? 'rgba(90,190,130,0.35)' : 'rgba(80,180,120,0.30)');
         for (const pos of match) {
           if (pos.line < first || pos.line > last) continue;
-          const x0 = this._caretX(pos);
-          const x1 = this._caretX({ line: pos.line, ch: pos.ch + 1 });
+          const { row, x: x0 } = this._visual(pos, 1);
+          const g = this._firstRow(pos.line) + row;
+          if (g < firstRow || g > lastRow) continue;
+          const r = rowOf(pos.line, row);
+          const x1 = this._xInRow(
+            r.entry,
+            r.wrap,
+            row,
+            r.entry.map.toDisplay(pos.ch + 1),
+          );
           const box = within(x0, x0 + Math.max(s, x1 - x0));
-          if (box) fillRow(pos.line, textX + box[0], textX + box[1]);
+          if (box) fillRows(g, g + 1, textX + box[0], textX + box[1]);
         }
       }
     }
@@ -3470,8 +4388,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
             },
           ],
           styles,
+          // a placeholder wraps where the text would
+          wrapping ? { maxWidth: this._rowsWidth } : undefined,
         );
-        layout.draw(ctx, textX, lineY(0) + (lineH - layout.height) / 2);
+        layout.draw(ctx, textX, rowY(0) + (lineH - layout.height) / 2);
       }
     } else {
       // across, what the text region shows of a line, in its own x — and
@@ -3487,9 +4407,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
           damage.x + damage.width - textX + this._charW,
         );
       }
-      for (let i = first; shownFrom < shownTo && i <= last; i++) {
-        const entry = this._lineEntry(i);
-        const layout = entry.layout;
+      for (const { line: i, row, g } of rows) {
+        if (!(shownFrom < shownTo)) break;
+        const layout = rowOf(i, row).layout;
         if (!layout) continue;
         // a long line's width past what is laid out is a guess, and one
         // short of the truth would skip text that is there: its pieces are
@@ -3500,7 +4420,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
         // Every row's text on the base face's baseline. Centred by its own
         // height, a line with an emoji in it — laid out taller, in a
         // fallback face — sat a pixel off every other line.
-        const top = lineY(i);
+        const top = rowY(g);
         const base = this._baseline;
         const own = base == null ? null : baselineOf(layout);
         const y =
@@ -3535,32 +4455,31 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       const color = SEVERITY_COLORS[d.severity ?? 'error'] ?? '#e5484d';
       const from = clampPos(this._lines, d.from);
       const to = clampPos(this._lines, maxPos(d.from, d.to));
-      for (
-        let i = Math.max(from.line, first);
-        i <= Math.min(to.line, last);
-        i++
-      ) {
-        const x0 = i === from.line ? this._caretX({ line: i, ch: from.ch }) : 0;
-        const lineText = this._lines[i];
-        const x1 =
-          i === to.line
-            ? this._caretX({ line: i, ch: to.ch })
-            : this._caretX({ line: i, ch: lineText.length });
+      for (const { line: i, row, g } of rows) {
+        if (i < from.line || i > to.line) continue;
+        const piece = cut(
+          i,
+          row,
+          i === from.line ? from.ch : 0,
+          i === to.line ? to.ch : this._lines[i].length,
+        );
+        if (!piece) continue;
+        const { x0, x1 } = piece;
         // hug the glyphs, not the line box: the text is centred in its
         // band, so a squiggle at the band's bottom floats visibly below
         // short text — measure where the drawn layout actually ends
-        const entry = this._lineEntry(i);
+        const layout = rowOf(i, row).layout;
         const glyphBottom =
           this._baseline != null
-            ? lineY(i) + this._textBottom
-            : lineY(i) +
-              (lineH - (entry.layout?.height || lineH)) / 2 +
-              (entry.layout?.height || lineH);
+            ? rowY(g) + this._textBottom
+            : rowY(g) +
+              (lineH - (layout?.height || lineH)) / 2 +
+              (layout?.height || lineH);
         // …and inside its own row: the zigzag is 2px tall and stroked 1px
         // wide, so it inks half a stroke past its path either way. Ink past
         // the row's bottom is in the next row's pixels, which an edit to
         // this row does not repaint — the old squiggle left a speck there.
-        const y = Math.min(lineY(i) + lineH - 2.5 * s, glyphBottom - s);
+        const y = Math.min(rowY(g) + lineH - 2.5 * s, glyphBottom - s);
         const width = Math.max(this._charW * 0.6, x1 - x0);
         if (
           typeof c.beginPath === 'function' &&
@@ -3601,24 +4520,32 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       }
     }
 
-    // caret — 2 logical px, in the (theme-resolved) text colour
-    const caretAt =
-      this._focused && this._caretOn ? this._caretX(this._caret) : 0;
-    if (this._focused && this._caretOn && within(caretAt, caretAt + 2 * s)) {
-      const x = caretAt;
-      c.fillStyle = this._resolveColor(props.caretColor) ?? baseColor;
-      c.fillRect(
-        Math.round(textX + x),
-        lineY(this._caret.line) + s,
-        2 * s,
-        lineH - 2 * s,
-      );
+    // caret — 2 logical px, in the (theme-resolved) text colour; on its row,
+    // where it is in view (a caret off the view is laid out for nothing)
+    if (
+      this._focused &&
+      this._caretOn &&
+      this._caret.line >= viewFirst &&
+      this._caret.line <= viewLast
+    ) {
+      const { row, x: at } = this._visual(this._caret, this._caretSide);
+      const x = this._caretDrawX(at);
+      if (within(x, x + 2 * s)) {
+        c.fillStyle = this._resolveColor(props.caretColor) ?? baseColor;
+        c.fillRect(
+          Math.round(textX + x),
+          rowY(this._firstRow(this._caret.line) + row) + s,
+          2 * s,
+          lineH - 2 * s,
+        );
+      }
     }
 
     if (textClip) c.restore!();
 
     // gutter numbers: inside the content clip, outside the text clip — and
-    // not for a pass that lies to the right of them
+    // not for a pass that lies to the right of them. A wrapped line's number
+    // is on its first row.
     if (gutterW > 0 && !(damage && damage.x >= content.x + gutterW)) {
       const fonts = this._fonts();
       if (fonts) {
@@ -3626,7 +4553,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
           this._resolveColor(props.gutterColor) ??
           this._themeColor('dim') ??
           '#9aa0a6';
-        for (let i = first; i <= last; i++) {
+        for (const { line: i, row, g } of rows) {
+          if (row !== 0) continue;
           const active = i === this._caret.line;
           const layout = fonts.layout(
             [
@@ -3640,7 +4568,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
           layout.draw(
             ctx,
             content.x + gutterW - GUTTER_PAD * s - layout.width,
-            lineY(i) + (lineH - layout.height) / 2,
+            rowY(g) + (lineH - layout.height) / 2,
           );
         }
       }
@@ -3651,11 +4579,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const maxY = this._maxScrollY();
     if (maxY > 0) {
       const trackH = content.height;
-      const thumbH = Math.max(
-        24 * s,
-        (trackH * trackH) / (this._lines.length * lineH),
-      );
-      const yOff = (this._scrollY / maxY) * (trackH - thumbH);
+      const thumbH = Math.max(24 * s, (trackH * trackH) / (total * lineH));
+      const yOff = (scrollY / maxY) * (trackH - thumbH);
       c.fillStyle = 'rgba(128,128,128,0.35)';
       c.fillRect(
         content.x + content.width - 4 * s,
@@ -3702,6 +4627,13 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     }
 
     if (outerClip) c.restore!();
+    // the frame is drawn from the offset it was drawn at: a copy of it is a
+    // copy again
+    this._anchorShift = false;
+    // Breaking the lines in view into rows moved what this pass was not
+    // asked to repaint — a line taller or shorter than its guess, below it
+    // all of the view — so the next frame repaints the editor.
+    if (settled && damage) this.root?.invalidate(false, this.abs, 'text');
   }
 
   /** The bracket pair to highlight: the caret sits beside one of them. */

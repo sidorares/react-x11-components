@@ -59,6 +59,7 @@ export function AsComponent(): React.JSX.Element {
         tokenStyles={DARK_TOKEN_STYLES}
         diagnostics={diagnostics}
         lineNumbers
+        lineWrapping
         activeLine
         rows={8}
         tabSize={2}
@@ -88,9 +89,13 @@ export const asElement = (
   <codeeditor
     defaultValue="x"
     language={javascript({ typescript: true })}
+    lineWrapping={false}
     style={{ width: 200 }}
   />
 );
+
+// @ts-expect-error — a switch, not a width
+export const wrapAt = <codeeditor defaultValue="x" lineWrapping={80} />;
 
 // a custom language is a plain object — the seam is structural
 export const custom: Language = streamLanguage<{ n: number }>({

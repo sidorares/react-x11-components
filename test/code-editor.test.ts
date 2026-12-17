@@ -2256,3 +2256,790 @@ test('on a Mac ⌥ moves by words and ⌘ by lines', async () => {
     app.primaryModifier = was;
   }
 });
+
+// --- line wrapping -----------------------------------------------------------
+//
+// `lineWrapping` cuts a line wider than the text area into rows. What that
+// changes is everything vertical — which row a position is drawn on, where
+// a line starts, what a press lands on, how far a key moves — so each is
+// held to what the rows are, at 1x and at 2x, and the scroll API to lines,
+// which is what a preview beside the editor follows.
+
+/** Forty four-letter words: a paragraph of an MDX file, one line of it. */
+const PARAGRAPH = 'word '.repeat(40).trimEnd();
+
+/** An inset of 12 logical pixels a side (padding 10, border 2). */
+const INSET = { padding: 10, borderWidth: 2 };
+
+/** The columns a line's rows start at, read off the caret's rect a column
+ *  at a time: a new row is a caret further down. The line has to be in
+ *  view, since placing the caret scrolls to it. */
+function rowStarts(node: CodeEditorNode, line: number): number[] {
+  const text = node.lines[line];
+  const starts = [0];
+  node.select({ line, ch: 0 }, { line, ch: 0 });
+  let y = node.caretRect().y;
+  for (let ch = 1; ch <= text.length; ch++) {
+    node.select({ line, ch }, { line, ch });
+    const at = node.caretRect().y;
+    if (at > y + 0.5) starts.push(ch);
+    y = at;
+  }
+  return starts;
+}
+
+/** Whether anything is drawn in the gutter beside each of the view's first
+ *  `rows` rows — a line number, or not. */
+async function gutterInk(
+  ctx: unknown,
+  node: CodeEditorNode,
+  rows: number,
+): Promise<boolean[]> {
+  const inside = node as unknown as {
+    _contentRect(): { x: number; y: number };
+    _gutterWidth(): number;
+    _lineH: number;
+  };
+  const content = inside._contentRect();
+  const width = inside._gutterWidth();
+  const lineH = inside._lineH;
+  const height = Math.ceil(rows * lineH);
+  const { data } = await (
+    ctx as {
+      getImageData(
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+      ): Promise<{ data: Uint8ClampedArray }>;
+    }
+  ).getImageData(content.x, content.y, width, height);
+  const ground = data.slice(0, 4).join(',');
+  const ink: boolean[] = [];
+  for (let row = 0; row < rows; row++) {
+    let any = false;
+    const top = Math.ceil(row * lineH) + 1;
+    const bottom = Math.floor((row + 1) * lineH) - 1;
+    for (let y = top; y < bottom && !any; y++) {
+      for (let x = 0; x < width && !any; x++) {
+        const i = (y * width + x) * 4;
+        any = data.slice(i, i + 4).join(',') !== ground;
+      }
+    }
+    ink.push(any);
+  }
+  return ink;
+}
+
+test('lineWrapping: a long line is rows broken between words, numbered on the first, and Up and Down walk them', async (t) => {
+  holdClock(t, blinkClock);
+  const value = ['top', PARAGRAPH, 'end'].join('\n');
+  let reference: number[] | null = null;
+  for (const scale of [1, 2]) {
+    const at = `at ${scale}x`;
+    const { ctx } = await renderX11(
+      h(CodeEditor, {
+        defaultValue: value,
+        lineWrapping: true,
+        lineNumbers: true,
+        rows: 12,
+        style: { width: 300, ...INSET },
+      }),
+      { scale, width: 400, height: 320, screen: { width: 1000, height: 800 } },
+    );
+    const node = editorNode();
+    const { lineHeight } = node.metrics();
+    const starts = rowStarts(node, 1);
+    assert.ok(
+      starts.length >= 3,
+      `the paragraph is ${starts.length} rows ${at}`,
+    );
+    for (const start of starts) {
+      assert.strictEqual(start % 5, 0, `a row starts a word: ${starts} ${at}`);
+    }
+    assert.ok(starts.length <= 10, `${starts.length} rows ${at}`);
+    if (reference) {
+      assert.deepStrictEqual(
+        starts,
+        reference,
+        `the logical width breaks alike ${at}`,
+      );
+    }
+    reference = starts;
+
+    // the caret on each row: a row further down, at the text's left edge
+    const top = node.caretRect;
+    for (const [k, start] of starts.entries()) {
+      node.select({ line: 1, ch: start }, { line: 1, ch: start });
+      near(top.call(node).y, 12 + (1 + k) * lineHeight, `row ${k} ${at}`, 0.5);
+    }
+
+    // Down walks the rows of the line, keeping the column, then the next line
+    await userEvent.click(node as unknown as DrawnNode);
+    node.moveCaret({ line: 0, ch: 2 }, false);
+    const x = node.caretRect().x;
+    for (const [k, start] of starts.entries()) {
+      await userEvent.key(XK_DOWN);
+      assert.deepStrictEqual(
+        node.selection.head,
+        { line: 1, ch: start + 2 },
+        `Down to row ${k} ${at}`,
+      );
+      near(node.caretRect().x, x, `the column kept on row ${k} ${at}`, 0.5);
+    }
+    await userEvent.key(XK_DOWN);
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 2, ch: 2 },
+      `past it ${at}`,
+    );
+    for (let k = starts.length - 1; k >= 0; k--) {
+      await userEvent.key(XK_UP);
+      assert.deepStrictEqual(
+        node.selection.head,
+        { line: 1, ch: starts[k] + 2 },
+        `Up to row ${k} ${at}`,
+      );
+    }
+    await userEvent.key(XK_UP);
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 0, ch: 2 },
+      `back ${at}`,
+    );
+
+    // a number beside each line's first row, and none beside the rest
+    await act();
+    assert.deepStrictEqual(
+      await gutterInk(ctx, node, 2 + starts.length),
+      [true, true, ...starts.slice(1).map(() => false), true],
+      `the gutter ${at}`,
+    );
+    await cleanup();
+  }
+});
+
+test('lineWrapping: Home and End stop at the row’s ends, then the line’s, and so do ⌘← and ⌘→ on a Mac', async () => {
+  const value = `  ${PARAGRAPH}`;
+  await renderX11(
+    h(CodeEditor, {
+      defaultValue: value,
+      lineWrapping: true,
+      rows: 10,
+      style: { width: 300, ...INSET },
+    }),
+    { width: 400, height: 300 },
+  );
+  const node = editorNode();
+  const starts = rowStarts(node, 0);
+  assert.ok(starts.length >= 3, `${starts.length} rows`);
+  const rowY = (k: number): number => {
+    node.select({ line: 0, ch: starts[k] }, { line: 0, ch: starts[k] });
+    return node.caretRect().y;
+  };
+  const row1 = rowY(1);
+  const row2 = rowY(2);
+  await userEvent.click(node as unknown as DrawnNode);
+  const inRow1 = { line: 0, ch: starts[1] + 3 };
+
+  node.moveCaret(inRow1, false);
+  await userEvent.key(XK_END);
+  assert.deepStrictEqual(node.selection.head, { line: 0, ch: starts[2] });
+  near(node.caretRect().y, row1, 'End stays on the row, at its end', 0.5);
+  assert.ok(node.caretRect().x > 100, 'at the right of it');
+  await userEvent.key(XK_END);
+  assert.deepStrictEqual(
+    node.selection.head,
+    { line: 0, ch: value.length },
+    'End again goes to the line’s end',
+  );
+
+  node.moveCaret(inRow1, false);
+  await userEvent.key(XK_HOME);
+  assert.deepStrictEqual(
+    node.selection.head,
+    { line: 0, ch: starts[1] },
+    'the row’s start',
+  );
+  near(node.caretRect().y, row1, 'and on the row', 0.5);
+  await userEvent.key(XK_HOME);
+  assert.deepStrictEqual(
+    node.selection.head,
+    { line: 0, ch: 2 },
+    'the indentation',
+  );
+  await userEvent.key(XK_HOME);
+  assert.deepStrictEqual(
+    node.selection.head,
+    { line: 0, ch: 0 },
+    'the line’s start',
+  );
+
+  // a caret End left at a row's end, Down: the next row, at the same x
+  node.moveCaret(inRow1, false);
+  await userEvent.key(XK_END);
+  await userEvent.key(XK_DOWN);
+  near(node.caretRect().y, row2, 'Down from a row’s end is the next row', 0.5);
+
+  const app = node.app as unknown as { primaryModifier?: string };
+  const was = app.primaryModifier;
+  app.primaryModifier = 'Super';
+  try {
+    node.moveCaret(inRow1, false);
+    await userEvent.key(XK_RIGHT, { modifiers: ['Super'] });
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 0, ch: starts[2] },
+      '⌘→',
+    );
+    near(node.caretRect().y, row1, '⌘→ stays on the row', 0.5);
+    await userEvent.key(XK_RIGHT, { modifiers: ['Super'] });
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 0, ch: value.length },
+      '⌘→ again',
+    );
+    node.moveCaret(inRow1, false);
+    await userEvent.key(XK_LEFT, { modifiers: ['Super'] });
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 0, ch: starts[1] },
+      '⌘←',
+    );
+    await userEvent.key(XK_LEFT, { modifiers: ['Super'] });
+    assert.deepStrictEqual(
+      node.selection.head,
+      { line: 0, ch: 0 },
+      '⌘← again: the line’s start, with no stop at the indentation',
+    );
+    // ⌘⌫ deletes back to where ⌘← goes
+    node.moveCaret(inRow1, false);
+    await userEvent.key(XK_BACKSPACE, { modifiers: ['Super'] });
+    assert.strictEqual(
+      node.value,
+      value.slice(0, starts[1]) + value.slice(starts[1] + 3),
+      '⌘⌫ to the row’s start',
+    );
+  } finally {
+    app.primaryModifier = was;
+  }
+});
+
+test('lineWrapping: a press and a drag on wrapped rows land on the characters under the pointer, at 1x and 2x', async () => {
+  // The targets are logical window points, chosen from the 1x editor's
+  // metrics a quarter of a column and half a row inside a cell; the same
+  // points at 2x land on the same characters, and the same logical width
+  // breaks the same rows.
+  const value = ['top', PARAGRAPH, 'end'].join('\n');
+  const props = {
+    defaultValue: value,
+    lineWrapping: true,
+    rows: 12,
+    style: { width: 300, ...INSET },
+  };
+  let reference: unknown = null;
+  for (const scale of [1, 2]) {
+    await renderX11(h(CodeEditor, props), {
+      scale,
+      width: 400,
+      height: 320,
+      screen: { width: 1000, height: 800 },
+    });
+    const node = editorNode();
+    const drawn = node as unknown as DrawnNode;
+    const origin = { x: drawn.abs.x / scale, y: drawn.abs.y / scale };
+    const { lineHeight, charWidth } = node.metrics();
+    const starts = rowStarts(node, 1);
+    const point = (row: number, column: number) => ({
+      x: origin.x + 12 + charWidth * (column + 0.25),
+      y: origin.y + 12 + lineHeight * (1 + row + 0.5),
+    });
+    const press = point(2, 7);
+    await userEvent.click(drawn, offsetTo(node, press.x, press.y, scale));
+    const pressed = { ...node.selection.head };
+    assert.deepStrictEqual(
+      pressed,
+      { line: 1, ch: starts[2] + 7 },
+      `at ${scale}x`,
+    );
+    // past the end of a row: its end, drawn on it
+    const right = {
+      x: origin.x + drawn.abs.width / scale - 14,
+      y: point(1, 0).y,
+    };
+    await userEvent.click(drawn, offsetTo(node, right.x, right.y, scale));
+    const past = { ...node.selection.head };
+    assert.deepStrictEqual(past, { line: 1, ch: starts[2] }, `at ${scale}x`);
+    near(
+      node.caretRect().y,
+      12 + 2 * lineHeight,
+      `drawn on row 1 at ${scale}x`,
+      0.5,
+    );
+    const from = point(0, 3);
+    const to = point(3, 4);
+    await act(() => {
+      fireEvent.mouseDown(drawn, offsetTo(node, from.x, from.y, scale));
+      fireEvent.mouseMove(drawn, offsetTo(node, to.x, to.y, scale));
+      fireEvent.mouseUp(drawn, offsetTo(node, to.x, to.y, scale));
+    });
+    assert.deepStrictEqual(node.selection, {
+      anchor: { line: 1, ch: starts[0] + 3 },
+      head: { line: 1, ch: starts[3] + 4 },
+    });
+    const result = { starts, pressed, past, dragged: node.selection };
+    if (reference) assert.deepStrictEqual(result, reference, `2x as 1x`);
+    reference = result;
+    await cleanup();
+  }
+});
+
+test('lineWrapping: a resize breaks the rows again, and what was at the top stays there', async () => {
+  // What is kept is the text at the top: the row the view showed first is
+  // found again in the line broken at the new width, wider or narrower.
+  const value = Array.from({ length: 80 }, (_, i) => `${i} ${PARAGRAPH}`).join(
+    '\n',
+  );
+  const ref = React.createRef<CodeEditorHandle>();
+  const editor = (width: number) =>
+    h(CodeEditor, {
+      defaultValue: value,
+      lineWrapping: true,
+      ref,
+      style: { width, height: 300, ...INSET },
+    });
+  const { rerender } = await renderX11(editor(300), {
+    width: 700,
+    height: 400,
+  });
+  const node = editorNode();
+  const handle = ref.current!;
+  const starts = (line: number): number[] =>
+    (
+      node as unknown as { _wrapOf(line: number): { starts: number[] } }
+    )._wrapOf(line).starts;
+  // the caret is on line 30, and placed before the view is moved: placing
+  // it after would move the view to it
+  node.select({ line: 30, ch: 0 }, { line: 30, ch: 0 });
+  assert.ok(handle.scrollToLine(30));
+  assert.strictEqual(handle.firstVisibleLine, 30);
+  near(node.caretRect().y, 12, 'line 30 at the top', 1);
+  const narrow = starts(30);
+  await rerender(editor(600));
+  await act();
+  assert.strictEqual(
+    handle.firstVisibleLine,
+    30,
+    'wider: line 30 still at the top',
+  );
+  near(node.caretRect().y, 12, 'its first row at the top of the view', 1);
+  const wide = starts(30);
+  assert.ok(
+    wide.length < narrow.length,
+    `wider rows hold more: ${wide.length} rows, from ${narrow.length}`,
+  );
+  await rerender(editor(300));
+  await act();
+  assert.strictEqual(handle.firstVisibleLine, 30, 'and narrower again');
+  assert.deepStrictEqual(starts(30), narrow, 'the rows it had');
+
+  // a row inside a line at the top: the words it starts with stay there
+  node.select({ line: 30, ch: narrow[3] }, { line: 30, ch: narrow[3] });
+  assert.ok(handle.scrollBy(0, 3 * node.metrics().lineHeight));
+  near(node.caretRect().y, 12, 'the fourth row at the top', 1);
+  await rerender(editor(600));
+  await act();
+  assert.strictEqual(handle.firstVisibleLine, 30);
+  near(node.caretRect().y, 12, 'the row it is on now, wider, at the top', 1);
+  // nothing to scroll across, however long a line
+  assert.strictEqual(handle.scrollBy(100, 0), false);
+  assert.strictEqual(handle.scrollLeft, 0);
+});
+
+test('lineWrapping: scrollToLine, firstVisibleLine and onScroll speak lines, at 1x and 2x', async () => {
+  // A preview kept beside the editor reads the line at the top and brings a
+  // line to the top: both in lines, however many rows a line is.
+  const value = Array.from({ length: 60 }, (_, i) =>
+    i === 20
+      ? `${PARAGRAPH} ${PARAGRAPH} ${PARAGRAPH}`
+      : i % 2
+        ? `short ${i}`
+        : `${i} ${PARAGRAPH}`,
+  ).join('\n');
+  for (const options of [{ width: 400, height: 300 }, AT_2X]) {
+    const s = options === AT_2X ? 2 : 1;
+    const at = `at ${s}x`;
+    const events: CodeEditorScrollEvent[] = [];
+    const ref = React.createRef<CodeEditorHandle>();
+    await renderX11(
+      h(CodeEditor, {
+        defaultValue: value,
+        lineWrapping: true,
+        rows: 10,
+        ref,
+        style: { width: 300, ...INSET },
+        onScroll: (ev: CodeEditorScrollEvent) => events.push(ev),
+      }),
+      options,
+    );
+    const handle = ref.current!;
+    const node = editorNode();
+    const { lineHeight } = node.metrics();
+    const rowsOf = (line: number): number =>
+      (
+        node as unknown as { _wrapOf(line: number): { starts: number[] } }
+      )._wrapOf(line).starts.length;
+    const above = (line: number): number => {
+      let rows = 0;
+      for (let i = 0; i < line; i++) rows += rowsOf(i);
+      return rows;
+    };
+    assert.ok(
+      rowsOf(10) > 2 && rowsOf(10) < 9,
+      `line 10 is ${rowsOf(10)} rows, and the view ten ${at}`,
+    );
+
+    assert.ok(handle.scrollToLine(10));
+    assert.strictEqual(handle.firstVisibleLine, 10, `line 10 at the top ${at}`);
+    near(
+      handle.scrollTop,
+      above(10) * lineHeight,
+      `scrollToLine(10) ${at}`,
+      1 / s,
+    );
+    assert.strictEqual(events.at(-1)!.firstVisibleLine, 10, `reported ${at}`);
+    node.select({ line: 10, ch: 0 }, { line: 10, ch: 0 });
+    near(node.caretRect().y, 12, `its first row at the top ${at}`, 1 / s);
+
+    // the line after it, below its rows, is in view
+    assert.strictEqual(
+      handle.scrollToLine(11, 'nearest'),
+      false,
+      `in view ${at}`,
+    );
+
+    // a row down is still line 10 at the top: its second row is
+    assert.ok(handle.scrollBy(0, lineHeight));
+    assert.strictEqual(handle.firstVisibleLine, 10, `a row into line 10 ${at}`);
+    assert.strictEqual(events.at(-1)!.firstVisibleLine, 10);
+    assert.ok(handle.scrollBy(0, (rowsOf(10) - 1) * lineHeight));
+    assert.strictEqual(
+      handle.firstVisibleLine,
+      11,
+      `past its rows, line 11 ${at}`,
+    );
+
+    // only as far as shows it, and to the middle
+    assert.ok(handle.scrollToLine(15, 'nearest'));
+    near(
+      handle.scrollTop + 10 * lineHeight,
+      above(16) * lineHeight,
+      `line 15's last row at the bottom ${at}`,
+      1 / s + 0.5,
+    );
+    assert.ok(handle.scrollToLine(13, 'center'));
+    near(
+      above(13) * lineHeight + 0.5 * lineHeight - handle.scrollTop,
+      5 * lineHeight,
+      `the one-row line 13 in the middle ${at}`,
+      1 / s + 0.5,
+    );
+    // a line taller than the view goes to the top, where it starts
+    assert.ok(rowsOf(20) > 10, `line 20 is ${rowsOf(20)} rows ${at}`);
+    assert.ok(handle.scrollToLine(20, 'center'));
+    assert.strictEqual(
+      handle.firstVisibleLine,
+      20,
+      `a tall line at the top ${at}`,
+    );
+    near(
+      handle.scrollTop,
+      above(20) * lineHeight,
+      `its first row ${at}`,
+      1 / s,
+    );
+
+    // the event's extent is the rows': scrolled to the end, the offset is
+    // what it says is left
+    handle.scrollBy(0, 1e7);
+    const last = events.at(-1)!;
+    near(
+      last.scrollY,
+      last.contentHeight - last.viewportHeight,
+      `the end ${at}`,
+      1 / s,
+    );
+    assert.ok(
+      last.contentHeight > 60 * lineHeight,
+      `more than a row a line ${at}`,
+    );
+    assert.strictEqual(
+      last.contentWidth,
+      last.viewportWidth,
+      `nothing across ${at}`,
+    );
+    assert.ok(handle.firstVisibleLine > 50, `the last lines ${at}`);
+    await cleanup();
+  }
+});
+
+test('lineWrapping: a scroll, a key and an edit paint what a full repaint would, at 1x and 2x', async (t) => {
+  // Every step held to the same editor repainted whole, byte for byte: a
+  // scroll copies the rows it keeps, an edit that makes a line a row longer
+  // or shorter moves everything under it, and a scroll up into lines broken
+  // for the first time keeps the view still while they are.
+  holdClock(t, blinkClock);
+  const value = Array.from({ length: 120 }, (_, i) =>
+    i % 3 === 0 ? `${i} ${PARAGRAPH}` : `line ${i}`,
+  ).join('\n');
+  for (const scale of [1, 2]) {
+    const { ctx, windowNode } = await renderX11(
+      h(CodeEditor, {
+        defaultValue: value,
+        lineWrapping: true,
+        lineNumbers: true,
+        activeLine: true,
+        style: { flexGrow: 1 },
+      }),
+      { scale, width: 400, height: 480, screen: { width: 1000, height: 1200 } },
+    );
+    const node = editorNode();
+    const { abs } = node as unknown as DrawnNode;
+    const area = abs.width * abs.height;
+    const handle = node as unknown as CodeEditorHandle;
+    node.focus();
+    node.moveCaret({ line: 3, ch: 30 }, false);
+    await act();
+    const steps: Array<[string, () => void, number]> = [
+      ['a scroll down', () => node.scrollBy(0, 48), 0.3],
+      ['and another', () => node.scrollBy(0, 96), 0.3],
+      ['back up', () => node.scrollBy(0, -30), 0.3],
+      [
+        'the caret down a row',
+        () => node.moveCaret({ line: 3, ch: 70 }, false),
+        1,
+      ],
+      [
+        'a word typed: the line a row longer',
+        () => node.insertText('extra words here '),
+        1,
+      ],
+      ['undone', () => node.undo(), 1],
+      [
+        'a selection over rows and lines',
+        () => node.select({ line: 3, ch: 20 }, { line: 6, ch: 50 }),
+        1,
+      ],
+      ['let go', () => node.moveCaret({ line: 6, ch: 50 }, false), 1],
+      ['a jump far down', () => handle.scrollToLine(90), 1],
+      [
+        'a scroll up into lines broken for the first time',
+        () => node.scrollBy(0, -60),
+        1,
+      ],
+      ['and again', () => node.scrollBy(0, -200), 1],
+      [
+        'a line joined to the one before',
+        () => {
+          node.replaceRange({ line: 80, ch: 999 }, { line: 81, ch: 0 }, ' ');
+        },
+        1,
+      ],
+    ];
+    for (const [what, step, most] of steps) {
+      const label = `${what} at ${scale}x`;
+      const record = recordPasses(node);
+      await act(() => step());
+      record.stop();
+      const painted = record.passes.reduce(
+        (sum, d) => sum + (d ? d.width * d.height : area),
+        0,
+      );
+      assert.ok(
+        painted <= area * most,
+        `${label} painted ${Math.round((100 * painted) / area)}% of the editor`,
+      );
+      const drawn = await editorPixels(ctx, node);
+      await act(() => {
+        (
+          windowNode as unknown as { invalidate(all: boolean): void }
+        ).invalidate(true);
+      });
+      assert.ok(
+        Buffer.from(drawn).equals(Buffer.from(await editorPixels(ctx, node))),
+        `after ${label} the frame and a full repaint differ`,
+      );
+    }
+    await cleanup();
+  }
+});
+
+test('lineWrapping: fifty thousand lines open and jump laying out only what is shown, and the view holds still while what is above it is broken', async () => {
+  // A line nobody has looked at is counted from its length. Every fourth is
+  // a paragraph; and of every sixteen, two are a row of long words that
+  // wraps a word a row — more rows than their length says — and one is two
+  // words with spaces between them that hang off the first row — fewer.
+  // Which is what a scroll up onto them finds out.
+  const long = `${'x'.repeat(20)} `.repeat(10).trimEnd();
+  const spaced = `a${' '.repeat(300)}b`;
+  const value = Array.from({ length: 50_000 }, (_, i) =>
+    i % 16 === 15 || i % 16 === 13
+      ? long
+      : i % 16 === 14
+        ? spaced
+        : i % 4 === 0
+          ? `${i} ${PARAGRAPH}`
+          : `line ${i}`,
+  ).join('\n');
+  const ref = React.createRef<CodeEditorHandle>();
+  await renderX11(
+    h(CodeEditor, {
+      defaultValue: value,
+      lineWrapping: true,
+      ref,
+      style: { width: 300, height: 300, ...INSET },
+    }),
+    { width: 400, height: 400 },
+  );
+  const node = editorNode();
+  const handle = ref.current!;
+  const inside = node as unknown as {
+    _lineCache: Map<number, { wrap: unknown }>;
+    _rows: { rowsOf(line: number): number };
+    _wrapOf(line: number): { starts: number[] };
+  };
+  const broken = (): number =>
+    [...inside._lineCache.values()].filter((e) => e.wrap).length;
+  assert.ok(broken() > 0 && broken() < 40, `${broken()} lines broken to open`);
+
+  assert.ok(handle.scrollToLine(40_000));
+  await act();
+  assert.strictEqual(handle.firstVisibleLine, 40_000);
+  assert.ok(broken() < 80, `${broken()} lines broken after the jump`);
+
+  // line 39,999 is a row of long words, guessed fewer rows than it takes
+  const guessed = inside._rows.rowsOf(39_999);
+  node.select({ line: 40_000, ch: 0 }, { line: 40_000, ch: 0 });
+  const before = node.caretRect().y;
+  const { lineHeight } = node.metrics();
+  assert.ok(handle.scrollBy(0, -lineHeight));
+  await act();
+  assert.ok(
+    inside._wrapOf(39_999).starts.length > guessed,
+    `line 39999 takes ${inside._wrapOf(39_999).starts.length} rows, guessed ${guessed}`,
+  );
+  near(
+    node.caretRect().y,
+    before + lineHeight,
+    'the line at the top moved down a row, as the scroll said, and no more',
+    1,
+  );
+  assert.strictEqual(handle.firstVisibleLine, 39_999);
+  assert.ok(broken() < 80, `${broken()} lines broken`);
+
+  // Up past the rest of it and the spaced line, onto the last row of
+  // another long one: the spaced line was counted more rows than it takes,
+  // which brings the line above it into view as well, and that is broken
+  // before the scroll stops too
+  const guessedSpaced = inside._rows.rowsOf(39_998);
+  const rest = 10 - 1 + 2 + 1;
+  assert.ok(handle.scrollBy(0, -rest * lineHeight));
+  await act();
+  assert.strictEqual(inside._wrapOf(39_999).starts.length, 10, 'a word a row');
+  assert.strictEqual(
+    inside._wrapOf(39_998).starts.length,
+    2,
+    'the spaces hang',
+  );
+  assert.ok(guessedSpaced > 2, `guessed ${guessedSpaced} rows`);
+  near(
+    node.caretRect().y,
+    before + (1 + rest) * lineHeight,
+    'the line at the top moved down as far as the scrolls said, and no more',
+    1,
+  );
+  assert.strictEqual(handle.firstVisibleLine, 39_997);
+
+  // to the end and back
+  node.focus();
+  await userEvent.key(XK_END, { modifiers: ['Control'] });
+  assert.ok(
+    handle.firstVisibleLine > 49_990,
+    `${handle.firstVisibleLine} at the end`,
+  );
+  await userEvent.key(XK_HOME, { modifiers: ['Control'] });
+  assert.strictEqual(handle.firstVisibleLine, 0);
+  assert.ok(broken() < 160, `${broken()} lines broken in all`);
+});
+
+test('lineWrapping: a line in pieces is broken only as far as the view asks', async () => {
+  // A minified file's one line, a hundred thousand characters a line: its
+  // pieces are laid out as far as anything asks about them, and so are its
+  // rows — the rest is counted from its length until the caret goes there.
+  const line = 'let alpha = beta(gamma, { delta: 1 }); '.repeat(2000); // 78,000
+  await renderX11(
+    h(CodeEditor, {
+      defaultValue: `${line}\nafter`,
+      lineWrapping: true,
+      style: { width: 600, height: 200 },
+    }),
+    { width: 700, height: 300 },
+  );
+  const node = editorNode();
+  const inside = node as unknown as {
+    _lineEntry(line: number): {
+      layout: unknown;
+      wrap: { starts: number[]; done: boolean } | null;
+    };
+  };
+  const layout = inside._lineEntry(0).layout as unknown as Pieces;
+  const wrap = inside._lineEntry(0).wrap!;
+  assert.ok(
+    laidOut(layout) <= 3,
+    `${laidOut(layout)} of ${layout.chunks.length} pieces laid out to show the line's start`,
+  );
+  assert.ok(
+    !wrap.done && wrap.starts.length < 40,
+    `${wrap.starts.length} rows broken`,
+  );
+  node.focus();
+  await userEvent.key(XK_END, { modifiers: ['Control'] });
+  assert.deepStrictEqual(node.selection.head, { line: 1, ch: 5 });
+  const done = inside._lineEntry(0).wrap!;
+  assert.ok(done.done, 'past it, the line is broken to its end');
+  assert.strictEqual(laidOut(layout), layout.chunks.length);
+  // its rows are the line, each starting where the one before stopped
+  const rows = done.starts.length;
+  assert.ok(rows > 1000, `${rows} rows`);
+  await userEvent.key(XK_UP);
+  assert.strictEqual(node.selection.head.line, 0, 'Up is the line’s last row');
+  assert.ok(node.selection.head.ch > line.length - 200);
+});
+
+test('lineWrapping turned on and off keeps the line at the top there', async () => {
+  const value = Array.from({ length: 100 }, (_, i) => `${i} ${PARAGRAPH}`).join(
+    '\n',
+  );
+  const ref = React.createRef<CodeEditorHandle>();
+  const editor = (lineWrapping: boolean) =>
+    h(CodeEditor, {
+      defaultValue: value,
+      lineWrapping,
+      ref,
+      style: { width: 300, height: 300, ...INSET },
+    });
+  const { rerender } = await renderX11(editor(false), {
+    width: 400,
+    height: 400,
+  });
+  const handle = ref.current!;
+  assert.ok(handle.scrollToLine(40));
+  assert.ok(handle.scrollBy(60, 0), 'unwrapped, the line scrolls across');
+  await rerender(editor(true));
+  await act();
+  assert.strictEqual(handle.firstVisibleLine, 40, 'wrapped');
+  assert.strictEqual(handle.scrollLeft, 0, 'and nothing across');
+  await rerender(editor(false));
+  await act();
+  assert.strictEqual(handle.firstVisibleLine, 40, 'unwrapped again');
+});
