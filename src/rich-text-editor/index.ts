@@ -279,6 +279,14 @@ interface CommonProps {
   fontFamily?: string;
   /** Code, inline and fenced. Default `'monospace'`. */
   monoFamily?: string;
+  /** Body text's line height — paragraphs, list items, quotes, table cells
+   *  — as a multiple of the font's own line, as `<Markdown lineHeight>` is.
+   *  Default: the font's own. Headings keep the font's own, and code its
+   *  fence's. */
+  lineHeight?: number;
+  /** Pixels between blocks. Default 0.7 × `fontSize`, as `<Markdown>`'s;
+   *  0 under `format="text"`. A heading's space above it is 0.4 of this. */
+  blockGap?: number;
   /** How a mark looks, by mark name — over, or instead of, the built-in
    *  look. A function is handed the mark and the style under it. */
   markStyles?: Readonly<Record<string, MarkStyle>>;
@@ -474,10 +482,14 @@ export function RichTextEditor(props: RichTextEditorProps): ReactElement {
         highlight: props.highlight,
         dim: disabled,
         lines,
+        lineHeight: props.lineHeight,
+        blockGap: props.blockGap,
       }),
     [
       theme,
       lines,
+      props.lineHeight,
+      props.blockGap,
       props.fontSize,
       props.fontFamily,
       props.monoFamily,
@@ -895,7 +907,9 @@ export function RichTextEditor(props: RichTextEditorProps): ReactElement {
     doc: state.doc,
     keys: view.keys,
     virtual: props.virtual ?? 'auto',
-    estimate: Math.round(look.size * 1.5) + look.blockGap,
+    estimate:
+      Math.round(look.size * 1.5 * Math.max(1, look.lineHeight ?? 1)) +
+      look.blockGap,
     gap: look.blockGap,
   });
   const { virtualizing, first, last, register } = windowed;

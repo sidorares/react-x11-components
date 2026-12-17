@@ -38,6 +38,12 @@ export interface LookOptions {
   /** A document of lines (`format="text"`): no gap between its blocks, so
    *  a paragraph is spaced as a wrapped line is. */
   lines?: boolean;
+  /** Body text's line height, a multiple of the font's own line, as
+   *  `<Markdown lineHeight>` is. Undefined: the font's own. */
+  lineHeight?: number;
+  /** Pixels between blocks. Default: 0.7 of the font size, as `<Markdown>`
+   *  spaces them, or 0 in a document of lines. */
+  blockGap?: number;
 }
 
 /** Where a textblock sits, as far as its look is concerned. */
@@ -71,6 +77,10 @@ export interface EditorLook {
   highlight: string;
   radius: number;
   blockGap: number;
+  /** Body text's line height — paragraphs, list items, quotes, table cells —
+   *  or undefined for the font's own. Headings and code keep theirs, as
+   *  `<Markdown>`'s do. */
+  lineHeight: number | undefined;
   headingScales: readonly number[];
   code: CodeBlockLook;
   /** The code fill made opaque over the background: what a fence's lines
@@ -222,6 +232,14 @@ function opaqueOver(color: string, under: string): string {
   return typeof blended === 'string' ? blended : color;
 }
 
+/** A number no less than `least`, or undefined for anything else — a
+ *  NaN gap would lay every block out at NaN. */
+function finite(value: unknown, least: number): number | undefined {
+  return typeof value === 'number' && value >= least && value < Infinity
+    ? value
+    : undefined;
+}
+
 function str(value: unknown, fallback: string): string {
   return typeof value === 'string' && value ? value : fallback;
 }
@@ -272,6 +290,9 @@ export function deriveLook(
   const codeBg = tint(text, 0.08);
   const highlight = tint('#f5c400', 0.45);
   const radius = Number(theme.radius ?? 6);
+  const lineHeight = finite(options.lineHeight, 0);
+  const blockGap =
+    finite(options.blockGap, 0) ?? (options.lines ? 0 : Math.round(size * 0.7));
 
   const markStyles = options.markStyles;
   const resolveLanguage = options.resolveLanguage;
@@ -450,7 +471,8 @@ export function deriveLook(
     headerBg: tint(text, 0.05),
     highlight,
     radius,
-    blockGap: options.lines ? 0 : Math.round(size * 0.7),
+    blockGap,
+    lineHeight,
     headingScales: HEADING_SCALES,
     code,
     codeBand: opaqueOver(code.fill, background),
@@ -470,6 +492,8 @@ export function deriveLook(
       caret,
       highlightCode,
       options.lines ? 'lines' : '',
+      blockGap,
+      lineHeight,
     ].join('|'),
     inline,
   };

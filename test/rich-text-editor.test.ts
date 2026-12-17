@@ -259,6 +259,169 @@ test('markdown in: a text element per textblock, lists and quotes drawn around t
   );
 });
 
+// --- the look ------------------------------------------------------------------------
+
+const PROSE =
+  'A paragraph long enough to wrap onto several lines at this width, so ' +
+  'that the space between its lines can be measured off the layout.';
+
+/** The font's own line at a size, from the font manager — what a numeric
+ *  `lineHeight` multiplies. */
+function fontLine(r: RenderX11Result, size: number): number {
+  const fonts = (
+    r.app as unknown as {
+      fonts: {
+        layout(
+          text: string,
+          style: { family: string; size: number },
+        ): { lines: { height: number }[] };
+      };
+    }
+  ).fonts;
+  return fonts.layout('Hx', { family: 'sans-serif', size }).lines[0].height;
+}
+
+/** Where each visual line of a block starts, as logical tops. */
+function lineTops(
+  editor: RichTextEditorHandle,
+  block: EditorTextNode,
+): number[] {
+  const tops: number[] = [];
+  const at = editor.view.keys.posOf(block.blockKey);
+  assert.ok(at !== undefined, 'the block is in the document');
+  const count = block.textContent().length;
+  for (let i = 0; i <= count;) {
+    const line = block.lineRange(i);
+    assert.ok(line, 'the block has a layout');
+    tops.push(editor.view.coordsAtPos(at + 1 + line.start).top);
+    if (line.last) break;
+    i = line.end + 1;
+  }
+  return tops;
+}
+
+test(
+  "lineHeight spaces body text by that multiple of the font's line, and a heading and code keep theirs",
+  { skip: !FONTS },
+  async () => {
+    const source = `# Title\n\n${PROSE}\n\n\`\`\`\nlet a = 1\n\`\`\``;
+    const { r, editor } = await mount(
+      { defaultValue: source, fontSize: 15, fontFamily: 'sans-serif' },
+      { width: 320, height: 400 },
+    );
+    const own = fontLine(r, 15);
+    const before = lineTops(editor, blocks()[1]);
+    assert.ok(before.length >= 3, `the paragraph wraps (${before.length})`);
+    const ownHeight = drawn(blocks()[1]).abs.height;
+
+    await r.rerender(
+      h(RichTextEditor, {
+        defaultValue: source,
+        fontSize: 15,
+        fontFamily: 'sans-serif',
+        lineHeight: 1.55,
+      }),
+    );
+    const [heading, paragraph, code] = blocks();
+    const style = (b: EditorTextNode) =>
+      (drawn(b) as unknown as { style: { lineHeight?: unknown } }).style;
+    assert.strictEqual(style(paragraph).lineHeight, 1.55);
+    assert.strictEqual(style(heading).lineHeight, undefined, 'a heading');
+    assert.notStrictEqual(style(code).lineHeight, 1.55, 'code');
+
+    const tops = lineTops(editor, paragraph);
+    assert.strictEqual(tops.length, before.length, 'the same lines');
+    for (let i = 1; i < tops.length; i++) {
+      const pitch = tops[i] - tops[i - 1];
+      assert.ok(
+        Math.abs(pitch - own * 1.55) <= 1,
+        `line ${i} is ${pitch}px below the one above, where 1.55 × ${own} is ${own * 1.55}`,
+      );
+    }
+    const height = drawn(paragraph).abs.height;
+    assert.ok(
+      Math.abs(height - tops.length * own * 1.55) <= 1,
+      `${tops.length} lines are ${height}px tall, where they were ${ownHeight}`,
+    );
+  },
+);
+
+test(
+  'at 2x, with a lineHeight, a press on the second line puts the caret on it',
+  { skip: !FONTS },
+  async () => {
+    const { editor } = await mount(
+      {
+        defaultValue: PROSE,
+        fontSize: 15,
+        fontFamily: 'sans-serif',
+        lineHeight: 1.55,
+      },
+      {
+        scale: 2,
+        width: 320,
+        height: 300,
+        screen: { width: 1000, height: 800 },
+      },
+    );
+    const [block] = blocks();
+    const tops = lineTops(editor, block);
+    assert.ok(tops.length >= 2, 'the paragraph wraps');
+    const first = block.lineRange(0);
+    assert.ok(first);
+    const second = block.lineRange(first.end + 1);
+    assert.ok(second && second.start > first.start);
+    for (const index of [second.start, second.start + 3]) {
+      await press(block, index);
+      assert.strictEqual(
+        editor.state.selection.head,
+        1 + index,
+        `a press before character ${index}`,
+      );
+      const caret = editor.view.coordsAtPos(editor.state.selection.head);
+      assert.strictEqual(caret.top, tops[1], 'the caret is on the second line');
+    }
+    // and in the leading above the second line's letters: still that line
+    const r = block.textCaretRect(second.start + 3);
+    assert.ok(r);
+    const { abs } = drawn(block);
+    const point = {
+      dx: at(block, second.start + 3).dx,
+      dy: r.y + 2 - (abs.y + abs.height / 2),
+    };
+    fireEvent.mouseDown(drawn(block), point);
+    fireEvent.mouseUp(drawn(block), point);
+    await act();
+    assert.strictEqual(editor.state.selection.head, 1 + second.start + 3);
+  },
+);
+
+test("blockGap sets the space between blocks, and a heading's above it", async () => {
+  const gapOf = () => {
+    const [a, b] = blocks().slice(-2);
+    return drawn(b).abs.y - (drawn(a).abs.y + drawn(a).abs.height);
+  };
+  const source = 'one\n\ntwo';
+  const { r } = await mount({ defaultValue: source, fontSize: 15 });
+  assert.strictEqual(gapOf(), Math.round(15 * 0.7), 'the default');
+  await r.rerender(
+    h(RichTextEditor, { defaultValue: source, fontSize: 15, blockGap: 14 }),
+  );
+  assert.strictEqual(gapOf(), 14);
+
+  cleanup();
+  await mount({ defaultValue: 'one\n\n## Two', fontSize: 15, blockGap: 20 });
+  assert.strictEqual(
+    gapOf(),
+    20 + Math.round(20 * 0.4),
+    "the gap and the heading's own space",
+  );
+
+  cleanup();
+  await mount({ defaultValue: 'one\ntwo', format: 'text', blockGap: 6 });
+  assert.strictEqual(gapOf(), 6, 'a document of lines takes one too');
+});
+
 // --- typing --------------------------------------------------------------------------
 
 test('the caret blinks at the desktop rate, and holds still where the desktop asks for it', async (t) => {
