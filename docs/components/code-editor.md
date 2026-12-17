@@ -130,6 +130,14 @@ toggling, bracket matching, and diagnostics squiggles.
 **Escape then Tab leaves the field**, so a multiline editor in a form is not
 a keyboard trap. Ctrl+Space asks for completions. Ctrl+Enter submits.
 
+**The chords are the backend's.** Where ⌘ is the app's primary modifier (the
+Cocoa backend), undo, cut, copy, paste, select all and the comment toggle are
+⌘ chords, ⌥ moves and deletes by words, ⌘←/⌘→ go to the line's ends and
+⌘↑/⌘↓ to the document's, as in every Mac text field; ⌘Enter submits as well
+as Ctrl+Enter. Elsewhere Ctrl does all of it. **A chord is never typed**: a
+key pressed with Ctrl or ⌘ (Super on X11) that the editor has no use for is
+left to the app's shortcuts, so ⌘S saves without typing an `s`.
+
 **The history is a list of changes, not of copies.** A step holds the lines
 it changed and the selection it found and left, so an undo is an edit like
 any other: in a 50,000-line file it tokenizes and lays out the line it
