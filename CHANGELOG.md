@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.67.0](https://github.com/sidorares/react-x11-components/compare/v0.66.0...v0.67.0) (2026-12-17)
+
+
+### Features
+
+* **code-editor:** lineWrapping soft-wraps long lines into rows ([#3502](https://github.com/sidorares/react-x11-components/issues/3502)) ([3a59c0c](https://github.com/sidorares/react-x11-components/commit/3a59c0c3e2ce1e2ea255119577d9646eba812d4f))
+
+
+### Bug Fixes
+
+* **code-editor:** ⌘ is the primary modifier on a Mac, and a chord is never typed ([#3500](https://github.com/sidorares/react-x11-components/issues/3500)) ([01f574c](https://github.com/sidorares/react-x11-components/commit/01f574ce3486995bcd7e2a08d9931405dc85fbb9))
+
 ## [0.66.0](https://github.com/sidorares/react-x11-components/compare/v0.65.0...v0.66.0) (2026-12-17)
 
 
