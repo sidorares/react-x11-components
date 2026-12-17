@@ -81,7 +81,16 @@ export function followScroll(handle: CodeEditorHandle): number {
   handle.scrollToLine(3, 'bottom');
   // @ts-expect-error — read-only: scroll with scrollBy or scrollToLine
   handle.scrollTop = 4;
-  return handle.scrollTop + handle.scrollLeft + handle.firstVisibleLine;
+  // @ts-expect-error — read-only: the text's height is its rows'
+  handle.scrollHeight = 4;
+  const line: number = handle.lineAt(handle.scrollTop);
+  const top: number = handle.lineTop(line + 0.5);
+  return (
+    handle.scrollTop +
+    handle.scrollLeft +
+    handle.firstVisibleLine +
+    top / (handle.scrollHeight - handle.viewportHeight)
+  );
 }
 
 // importing the component teaches JSX the raw element too

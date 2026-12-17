@@ -276,7 +276,10 @@ brought to the top whatever the alignment, where it starts. `onScroll`'s
 `contentHeight` counts rows, and so do `scrollTop` and `scrollY`, so
 `scrollY / (contentHeight - viewportHeight)` is still how far down the
 document the view is — of the rows, which is what a scroll bar shows. A
-preview that follows the editor follows `firstVisibleLine`.
+preview that follows the editor a line at a time follows
+`firstVisibleLine`; one that follows it smoothly maps
+[`lineAt(scrollTop)`](#scrolling) and `lineTop()`, which count a line's
+rows.
 
 **A long file is counted, not laid out.** Rows are counted for every line,
 since a line's place is the rows above it, but a line nobody has looked at
@@ -331,12 +334,13 @@ on: setting it does **not** fire `onChange`. Setting it, or passing a
 controlled `value` that differs from the text, changes only the lines that
 differ and repaints only those rows. Read-only members: `name`, `selection`,
 `lines`, `language`, `canUndo`, `canRedo`, `diagnostics` (the prop as it
-stands in the current text — see above), `scrollTop`, `scrollLeft` and
-`firstVisibleLine`. Methods:
+stands in the current text — see above), `scrollTop`, `scrollLeft`,
+`firstVisibleLine`, `scrollHeight` and `viewportHeight`. Methods:
 `selectedText()`, `replaceRange()`, `insertText()`, `moveCaret()`,
 `select()`, `selectAll()`, `undo()`, `redo()`, `indentSelection(dir)`,
 `toggleLineComment()`, `copySelection(sel?)`, `pasteFrom(sel?)`,
-`scrollBy(dx, dy)`, `scrollToLine(line, align?)`, `caretRect()`,
+`scrollBy(dx, dy)`, `scrollToLine(line, align?)`, `lineTop(line)`,
+`lineAt(y)`, `caretRect()`,
 `focus()`, `blur()`.
 
 **On a controlled editor, an edit through the handle stands until a
@@ -395,6 +399,28 @@ plus `firstVisibleLine` and `target`. The viewport is the text area beside
 the gutter and the content is that plus the scroll range, so
 `scrollY / (contentHeight - viewportHeight)` is how far down the document
 the view is.
+
+**Lines and pixels.** A preview scrolled along with the editor maps one to
+the other, and `line × lineHeight` stops being true once lines wrap. So the
+handle answers both ways, in the logical pixels `scrollTop` is in, down the
+text from its first row:
+
+```ts
+const top = ref.current.lineAt(ref.current.scrollTop); // 12.25: a quarter into line 12
+const y = ref.current.lineTop(12.25); // and back
+```
+
+`lineTop(line)` is where a line's first row starts. A fraction is that far
+through all of the line's rows, so `lineTop(n + 1) - lineTop(n)` is line
+`n`'s height, every row of it, and `lineTop(lines.length)` is
+`scrollHeight`, the text's full height. `lineAt(y)` is the inverse, a line
+and how far through its rows `y` is; both clamp to the text.
+`viewportHeight` is the text area's height, inside the border and padding,
+so `scrollHeight - viewportHeight` is the scroll range. They read the rows
+as they are counted: under [`lineWrapping`](#line-wrapping) a line nobody
+has laid out yet is as many rows as its length says until it is, the same
+count the scroll range and the scroll bar use, so all of them agree at any
+moment, and a line's height firms up as it comes into view.
 
 The offsets are always whole device pixels, since a scroll that is not one
 cannot be a copy of the view. On a fractional scale the logical numbers can

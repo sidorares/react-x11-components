@@ -2272,16 +2272,18 @@ const PARAGRAPH = 'word '.repeat(40).trimEnd();
 const INSET = { padding: 10, borderWidth: 2 };
 
 /** The columns a line's rows start at, read off the caret's rect a column
- *  at a time: a new row is a caret further down. The line has to be in
- *  view, since placing the caret scrolls to it. */
+ *  at a time: a new row is a caret further down the text — its rect plus
+ *  the scroll, since placing the caret scrolls to it. */
 function rowStarts(node: CodeEditorNode, line: number): number[] {
   const text = node.lines[line];
-  const starts = [0];
-  node.select({ line, ch: 0 }, { line, ch: 0 });
-  let y = node.caretRect().y;
-  for (let ch = 1; ch <= text.length; ch++) {
+  const down = (ch: number): number => {
     node.select({ line, ch }, { line, ch });
-    const at = node.caretRect().y;
+    return node.caretRect().y + node.scrollTop;
+  };
+  const starts = [0];
+  let y = down(0);
+  for (let ch = 1; ch <= text.length; ch++) {
+    const at = down(ch);
     if (at > y + 0.5) starts.push(ch);
     y = at;
   }
@@ -3042,4 +3044,106 @@ test('lineWrapping turned on and off keeps the line at the top there', async () 
   await rerender(editor(false));
   await act();
   assert.strictEqual(handle.firstVisibleLine, 40, 'unwrapped again');
+});
+
+test('lineTop, lineAt, scrollHeight and viewportHeight speak the pixels scrollTop does, wrapped and not, at 1x and 2x', async () => {
+  // What a preview scrolled along with the editor maps through: a line's
+  // place in the text, in logical pixels, from the top of its first row.
+  // Held to the caret's rect, which is placed by the rows the paint draws,
+  // and to `abs` for the viewport — not to another answer of the same
+  // arithmetic.
+  const value = ['top', PARAGRAPH, 'mid', PARAGRAPH, 'end'].join('\n');
+  for (const lineWrapping of [false, true]) {
+    for (const options of [{ width: 400, height: 300 }, AT_2X]) {
+      const s = options === AT_2X ? 2 : 1;
+      const at = `${lineWrapping ? 'wrapped' : 'unwrapped'} at ${s}x`;
+      const ref = React.createRef<CodeEditorHandle>();
+      await renderX11(
+        h(CodeEditor, {
+          defaultValue: value,
+          lineWrapping,
+          rows: 4,
+          ref,
+          style: { width: 300, ...INSET },
+        }),
+        options,
+      );
+      const handle = ref.current!;
+      const node = editorNode();
+      const drawn = node as unknown as DrawnNode;
+      const { lineHeight } = node.metrics();
+      assert.strictEqual(
+        handle.viewportHeight,
+        drawn.abs.height / s - 24,
+        `the viewport is the box inside the inset ${at}`,
+      );
+      // the paragraph's rows, read off the caret; one where lines do not wrap
+      const starts = rowStarts(node, 1);
+      const rows = starts.length;
+      assert.ok(lineWrapping ? rows > 2 : rows === 1, `${rows} rows ${at}`);
+      // where the caret's row is down the text: its rect plus the scroll
+      const caretY = (line: number, ch: number): number => {
+        node.select({ line, ch }, { line, ch });
+        return node.caretRect().y + handle.scrollTop - 12;
+      };
+      for (let line = 0; line < 5; line++) {
+        near(handle.lineTop(line), caretY(line, 0), `line ${line} ${at}`, 0.01);
+      }
+      for (let k = 0; k < rows; k++) {
+        near(
+          handle.lineTop(1 + k / rows),
+          caretY(1, starts[k]),
+          `row ${k} of the paragraph ${at}`,
+          0.01,
+        );
+      }
+      near(
+        handle.lineTop(2) - handle.lineTop(1),
+        rows * lineHeight,
+        `the paragraph is all its rows ${at}`,
+        0.01,
+      );
+      near(
+        handle.scrollHeight,
+        (3 + 2 * rows) * lineHeight,
+        `the text is every row ${at}`,
+        0.01,
+      );
+      assert.strictEqual(
+        handle.lineTop(5),
+        handle.scrollHeight,
+        `the end ${at}`,
+      );
+      assert.strictEqual(handle.lineTop(-3), 0, `clamped above ${at}`);
+      assert.strictEqual(handle.lineTop(99), handle.scrollHeight);
+
+      // the inverse, fractions and all
+      for (const x of [0, 0.5, 1, 1.25, 1 + 2 / rows, 2.5, 3.75, 4.9, 5]) {
+        near(
+          handle.lineAt(handle.lineTop(x)),
+          x,
+          `lineAt(lineTop(${x})) ${at}`,
+          1e-9,
+        );
+      }
+      assert.strictEqual(handle.lineAt(-5), 0);
+      assert.strictEqual(handle.lineAt(1e9), 5);
+
+      // and the scroll in the same pixels: the line at the top, and the end
+      handle.scrollBy(0, 1.5 * lineHeight);
+      assert.strictEqual(
+        Math.floor(handle.lineAt(handle.scrollTop + 0.5 / s)),
+        handle.firstVisibleLine,
+        `lineAt(scrollTop) is the line at the top ${at}`,
+      );
+      handle.scrollBy(0, 1e6);
+      near(
+        handle.scrollTop,
+        handle.scrollHeight - handle.viewportHeight,
+        `scrolled to the end ${at}`,
+        1 / s,
+      );
+      await cleanup();
+    }
+  }
 });

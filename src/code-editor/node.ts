@@ -185,6 +185,21 @@ export interface CodeEditorHandle {
    * middle, or (`'nearest'`) only as far as shows all of it. True when the
    * offset moved. */
   scrollToLine(line: number, align?: 'top' | 'center' | 'nearest'): boolean;
+  /** Where `line` starts down the text, in the logical pixels `scrollTop`
+   * is in: the top of its first row. A fraction is that far through all of
+   * the line's rows, so `lineTop(n + 1) - lineTop(n)` is line n's height,
+   * wrapped or not, and `lineTop(lines.length)` is `scrollHeight`. Clamped
+   * to the text. */
+  lineTop(line: number): number;
+  /** `lineTop`'s inverse: the line `y` is in, and how far through its rows,
+   * as a fraction — `lineAt(scrollTop)` is the line at the top of the view
+   * and how much of it is scrolled away. Clamped to `[0, lines.length]`. */
+  lineAt(y: number): number;
+  /** The text's full height, logical pixels: every row of it. */
+  readonly scrollHeight: number;
+  /** The height of the text area that scrolls, logical pixels: the content
+   * box, inside the border and padding. */
+  readonly viewportHeight: number;
   /** The caret in the editor's own coordinates, logical pixels — what a
    * `<popup anchor={{ at }}>` takes. */
   caretRect(): { x: number; y: number; height: number };
@@ -2308,6 +2323,51 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       this._scrollX,
       Math.max(0, Math.min(y, this._maxScrollY())),
     );
+  }
+
+  /** See `CodeEditorHandle.lineTop`. A pure read: a line where lines wrap
+   *  that nobody has laid out is the rows its length says it will be, as
+   *  `scrollHeight` and the scroll bar count it, until it is laid out. */
+  lineTop(line: number): number {
+    this._syncProps();
+    this._metrics();
+    const n = this._lines.length;
+    const at = Math.max(0, Math.min(n, Number(line) || 0));
+    const whole = Math.floor(at);
+    const rows =
+      whole < n
+        ? this._firstRow(whole) + (at - whole) * this._lineRows(whole)
+        : this._totalRows();
+    return (rows * this._lineH) / this._scale;
+  }
+
+  /** See `CodeEditorHandle.lineAt`. */
+  lineAt(y: number): number {
+    this._syncProps();
+    this._metrics();
+    const lineH = this._lineH;
+    if (!(lineH > 0)) return 0;
+    const total = this._totalRows();
+    const g = Math.max(
+      0,
+      Math.min(total, ((Number(y) || 0) * this._scale) / lineH),
+    );
+    if (g >= total) return this._lines.length;
+    const line = this._lineAtRow(Math.floor(g));
+    return line + (g - this._firstRow(line)) / this._lineRows(line);
+  }
+
+  /** Every row of the text, logical pixels — what the scroll range is the
+   *  text area's height short of. */
+  get scrollHeight(): number {
+    this._syncProps();
+    return (this._totalRows() * this._lineHeight()) / this._scale;
+  }
+
+  /** The text area's height, logical pixels: what `scrollTop` shows of
+   *  `scrollHeight`. */
+  get viewportHeight(): number {
+    return this._contentRect().height / this._scale;
   }
 
   private _scrollByDevice(dx: number, dy: number): boolean {
