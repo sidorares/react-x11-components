@@ -95,6 +95,10 @@ leading is shared above and below the glyphs. The default `padding` and
 that names either wins. A new font in the style repaints the editor at once,
 whether or not its box moves for it.
 
+The scroll thumbs are drawn at the padding's outer edge, 4px in from the
+border, where CSS puts a scroll bar. So the padding is room between the text
+and its thumbs, and a wider padding moves the text in, not the thumbs.
+
 Colours: `selectionColor`, `caretColor`, `gutterColor`, `gutterBackground`,
 `activeLineColor`, `matchingBracketColor`, `placeholderColor`. Each defaults
 from the react-x11 theme.
