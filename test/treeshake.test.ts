@@ -201,6 +201,38 @@ test('naming one component does not pull in the others', async () => {
 });
 
 /**
+ * A language costs the languages it names, and markdown names them all:
+ * a fence may be in any of them, so `markdown()` reaches the built-in
+ * tags the way `<Code>` does. What must not happen is the nesting seam
+ * reaching them — `streamLanguage` resolving a fence's name itself — which
+ * would put every language in every bundle with a stream language in it.
+ * The markers are the languages' names, which survive minification as data.
+ */
+test('a language bundles the languages it names, and nesting names none', async () => {
+  const NAMES = ['markdown', 'javascript', 'sql', 'glsl', 'shell', 'css'];
+  const cases: Array<[string, string, string[]]> = [
+    ['streamLanguage, NESTED', './dist/code-language/index.js', []],
+    ['javascript', './dist/code-language/index.js', ['javascript']],
+    ['CodeEditor, sql', './dist/code-editor/index.js', ['sql']],
+    ['CodeEditor', './dist/index.js', []],
+    ['markdown', './dist/code-language/index.js', NAMES],
+  ];
+  for (const [names, from, want] of cases) {
+    const out = await bundle(
+      `import { ${names} } from '${from}';\n` +
+        `globalThis.__keep = [${names}];\n`,
+    );
+    for (const name of NAMES) {
+      assert.strictEqual(
+        out.includes(`"${name}"`),
+        want.includes(name),
+        `importing ${names} ${want.includes(name) ? 'lost' : 'dragged in'} ${name}`,
+      );
+    }
+  }
+});
+
+/**
  * The same bundle with code splitting on — what a real bundler does with a
  * dynamic `import()`. Returns every chunk, entry first.
  */

@@ -314,15 +314,26 @@ knows `ev.target.value` and `ev.target.name` needs no adapter.
 Three ways in, all through [`code-language`](code-language.md):
 
 - **Built-in, zero dependencies** — `sql()`, `shell()`, `glsl()`,
-  `javascript()` (`{ typescript: true }` for TS), `json()`. Hand-written
-  stream tokenizers on a CodeMirror-5-style line-state engine, or write your
-  own with `streamLanguage(…)` in about fifty lines.
+  `javascript()` (`{ typescript: true }` for TS), `json()`, `css()`,
+  `markdown()`. Hand-written stream tokenizers on a CodeMirror-5-style
+  line-state engine, or write your own with `streamLanguage(…)` in about
+  fifty lines.
 - **The CodeMirror grammar world** — `lezerLanguage({ name, parser })` runs
   any `@lezer/<lang>` parser. Install the grammar you want; nothing lezer
   ships with this package.
 - **The VS Code grammar world** — `textMateLanguage({ name, grammar })` runs
   an initialized TextMate grammar (via `vscode-textmate`, or shiki's core).
   Their tokenizer is line-state shaped too, so it drops straight in.
+
+`language={markdown()}` highlights each fenced code block in its fence's
+language, the way `<Code>` and `<Markdown>` render it. That is
+[nesting](code-language.md#nesting-one-language-in-another), which a stream
+language of your own takes up with `innerLanguage` and `NESTED` — an MDX
+mode handing its fences, and its `{…}` expressions, to JavaScript. The
+editor needs nothing for it: the inner language's state is carried in the
+line state, so an edit inside a fence re-tokenizes from there, and opening,
+closing or retagging a fence recolours the rows below it in the same frame,
+as opening a block comment does.
 
 ## Completion sources
 

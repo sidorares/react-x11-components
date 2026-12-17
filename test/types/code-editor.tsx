@@ -8,7 +8,10 @@ import {
   DARK_TOKEN_STYLES,
   javascript,
   keywordCompletionSource,
+  languageForTag,
   lezerLanguage,
+  markdown,
+  NESTED,
   sql,
   sqlCompletionSource,
   streamLanguage,
@@ -99,6 +102,50 @@ export const custom: Language = streamLanguage<{ n: number }>({
     return state.n % 2 ? 'comment' : null;
   },
 });
+
+// a language that hands a span to another: by name, or a Language
+export const fenced: Language = streamLanguage<{ lang: string }>({
+  name: 'fenced',
+  startState: () => ({ lang: '' }),
+  token(stream, state) {
+    if (state.lang && stream.sol()) {
+      stream.skipToEnd();
+      return NESTED;
+    }
+    stream.skipToEnd();
+    return 'meta';
+  },
+  innerLanguage: (state) => state.lang || null,
+  resolveLanguage: languageForTag,
+  blankLine(state) {
+    state.lang = '';
+  },
+});
+
+export const byLanguage: Language = streamLanguage<{ on: boolean }>({
+  name: 'inline',
+  startState: () => ({ on: false }),
+  token: () => NESTED,
+  innerLanguage: (state) => (state.on ? javascript({ jsx: true }) : null),
+});
+
+streamLanguage<{ n: number }>({
+  name: 'wrong',
+  startState: () => ({ n: 0 }),
+  token: () => null,
+  // @ts-expect-error a span is named by a string or a Language
+  innerLanguage: (state) => state.n,
+});
+
+// markdown, with an app's own languages in front of the built-in tags
+export const md = (
+  <CodeEditor
+    language={markdown({
+      resolveLanguage: (tag) => (tag === 'q' ? sql() : null),
+    })}
+  />
+);
+export const plainMarkdown: Language = markdown();
 
 // adapters typecheck against structural fakes — no @lezer/*, no
 // vscode-textmate in the type graph

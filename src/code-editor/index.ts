@@ -611,8 +611,11 @@ declare module 'react-x11/jsx-runtime' {
 // keeps only what an app touches.
 export {
   lineModeLanguage,
+  NESTED,
+  NESTED_FALLBACK,
   streamLanguage,
   StringStream,
+  tokenizesByLine,
 } from '../code-language/stream.js';
 export type { LineMode, StreamMode } from '../code-language/stream.js';
 export { sql } from '../code-language/languages/sql.js';
@@ -622,6 +625,8 @@ export { glsl } from '../code-language/languages/glsl.js';
 export { javascript } from '../code-language/languages/javascript.js';
 export type { JavascriptOptions } from '../code-language/languages/javascript.js';
 export { json } from '../code-language/languages/json.js';
+export { markdown } from '../code-language/languages/markdown.js';
+export type { MarkdownOptions } from '../code-language/languages/markdown.js';
 export { css } from '../code-language/languages/css.js';
 export {
   keywordCompletionSource,

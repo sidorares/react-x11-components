@@ -7,6 +7,7 @@ import type { Language } from './types.js';
 import { glsl } from './languages/glsl.js';
 import { javascript } from './languages/javascript.js';
 import { json } from './languages/json.js';
+import { markdown } from './languages/markdown.js';
 import { css } from './languages/css.js';
 import { shell } from './languages/shell.js';
 import { sql } from './languages/sql.js';
@@ -46,6 +47,9 @@ export function languageForTag(tag: string): Language | null {
       return sql();
     case 'glsl':
       return glsl();
+    case 'md':
+    case 'markdown':
+      return markdown();
     default:
       return null;
   }
