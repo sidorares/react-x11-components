@@ -69,7 +69,22 @@ export interface CellFonts {
   layout(
     runs: readonly object[],
     style: { family?: string; size?: number },
-  ): { width: number };
+  ): { width: number; lines?: readonly { height: number }[] };
+}
+
+/** How far body text's first line sets its letters below the line's top
+ *  past where the font's own line would: half the leading a `lineHeight`
+ *  adds, which is shared above and below the letters. What lines a list
+ *  item's checkbox up with its text. */
+function leadingAbove(ctx: RenderContext): number {
+  const lh = ctx.look.lineHeight;
+  if (lh === undefined || lh === 1) return 0;
+  const line = ctx.fonts?.layout([{ text: 'Hx' }], {
+    family: ctx.look.family,
+    size: ctx.look.size,
+  }).lines?.[0];
+  const height = line && line.height > 0 ? line.height : ctx.look.size * 1.2;
+  return ((lh - 1) * height) / 2;
 }
 
 /** Everything a block renders with. One object per look and seam set, so a
@@ -428,7 +443,11 @@ function TextblockView({
     );
   }, [node, look, decorations, markup]);
   const code = !!look.code;
+  const heading =
+    node.type.name === 'heading' ||
+    /^h[1-6]$/.test(domTagOf(node.type.spec, node)?.tag ?? '');
   const align = node.attrs.align;
+  const lineHeight = ctx.look.lineHeight;
   const text = h(TEXT_ELEMENT, {
     runs: built.runs,
     map: built.map,
@@ -436,7 +455,13 @@ function TextblockView({
     blockKey,
     host: ctx.view,
     style: {
-      ...(code || fenced ? codeTextStyle(ctx.look.code) : null),
+      // body text's line height; a heading and code keep the font's own
+      // and the code face's, as `<Markdown>`'s do
+      ...(code || fenced
+        ? codeTextStyle(ctx.look.code)
+        : lineHeight !== undefined && !heading
+          ? { lineHeight }
+          : null),
       ...(align === 'left' || align === 'center' || align === 'right'
         ? { textAlign: align }
         : null),
@@ -451,10 +476,7 @@ function TextblockView({
       { style: { ...codeBlockStyle(ctx.look.code), flexDirection: 'column' } },
       text,
     );
-  } else if (
-    node.type.name === 'heading' ||
-    /^h[1-6]$/.test(domTagOf(node.type.spec, node)?.tag ?? '')
-  ) {
+  } else if (heading) {
     out = hx(
       'box',
       {
@@ -623,7 +645,10 @@ const ItemView = React.memo(
                   backgroundColor: checked ? look.accent : undefined,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  marginTop: Math.round(look.size * 0.25),
+                  marginTop: Math.max(
+                    0,
+                    Math.round(look.size * 0.25 + leadingAbove(ctx)),
+                  ),
                   cursor: 'default',
                 },
               },
@@ -648,6 +673,10 @@ const ItemView = React.memo(
                   color: look.muted,
                   fontSize: look.size,
                   fontFamily: look.family,
+                  // on the item's first line, which `lineHeight` makes taller
+                  ...(look.lineHeight !== undefined
+                    ? { lineHeight: look.lineHeight }
+                    : null),
                 },
               },
               marker,

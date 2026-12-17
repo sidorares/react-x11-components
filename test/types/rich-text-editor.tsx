@@ -187,6 +187,19 @@ export const alwaysWhole = <RichTextEditor virtual={false} />;
 // @ts-expect-error `virtual` is a boolean or 'auto'
 export const wrongVirtual = <RichTextEditor virtual="on" />;
 
+// spaced as `<Markdown lineHeight>` sets prose: a multiplier and pixels
+export const prose = (
+  <RichTextEditor
+    defaultValue=""
+    fontSize={15}
+    lineHeight={1.55}
+    blockGap={14}
+  />
+);
+
+// @ts-expect-error a line height is a multiplier, not CSS text
+export const cssLineHeight = <RichTextEditor lineHeight="1.5em" />;
+
 // suggestions: a list the editor filters, a function it asks, a command row —
 // and the plugin itself, for an app that owns the state
 const people: SuggestionItem[] = [
