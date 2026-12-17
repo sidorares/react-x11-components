@@ -59,6 +59,7 @@ export function AsComponent(): React.JSX.Element {
         tokenStyles={DARK_TOKEN_STYLES}
         diagnostics={diagnostics}
         lineNumbers
+        lineWrapping
         activeLine
         rows={8}
         tabSize={2}
@@ -80,7 +81,16 @@ export function followScroll(handle: CodeEditorHandle): number {
   handle.scrollToLine(3, 'bottom');
   // @ts-expect-error — read-only: scroll with scrollBy or scrollToLine
   handle.scrollTop = 4;
-  return handle.scrollTop + handle.scrollLeft + handle.firstVisibleLine;
+  // @ts-expect-error — read-only: the text's height is its rows'
+  handle.scrollHeight = 4;
+  const line: number = handle.lineAt(handle.scrollTop);
+  const top: number = handle.lineTop(line + 0.5);
+  return (
+    handle.scrollTop +
+    handle.scrollLeft +
+    handle.firstVisibleLine +
+    top / (handle.scrollHeight - handle.viewportHeight)
+  );
 }
 
 // importing the component teaches JSX the raw element too
@@ -88,9 +98,13 @@ export const asElement = (
   <codeeditor
     defaultValue="x"
     language={javascript({ typescript: true })}
+    lineWrapping={false}
     style={{ width: 200 }}
   />
 );
+
+// @ts-expect-error — a switch, not a width
+export const wrapAt = <codeeditor defaultValue="x" lineWrapping={80} />;
 
 // a custom language is a plain object — the seam is structural
 export const custom: Language = streamLanguage<{ n: number }>({

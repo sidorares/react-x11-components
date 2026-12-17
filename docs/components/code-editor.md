@@ -82,6 +82,7 @@ again.
 | `tabSize`       | `number`  | Tab display width and indent size. Default 4.      |
 | `insertSpaces`  | `boolean` | Indent with spaces (default) or a real tab.        |
 | `lineNumbers`   | `boolean` | A gutter.                                          |
+| `lineWrapping`  | `boolean` | Soft-wrap long lines into rows. See below.         |
 | `activeLine`    | `boolean` | Tint the caret's line.                             |
 | `matchBrackets` | `boolean` | Highlight the pair around the caret. Default true. |
 
@@ -132,11 +133,17 @@ a keyboard trap. Ctrl+Space asks for completions. Ctrl+Enter submits.
 
 **The chords are the backend's.** Where ⌘ is the app's primary modifier (the
 Cocoa backend), undo, cut, copy, paste, select all and the comment toggle are
-⌘ chords, ⌥ moves and deletes by words, ⌘←/⌘→ go to the line's ends and
+⌘ chords, ⌥ moves and deletes by words, ⌘←/⌘→ go to the line's ends (a
+wrapped row's first, under [`lineWrapping`](#line-wrapping)) and
 ⌘↑/⌘↓ to the document's, as in every Mac text field; ⌘Enter submits as well
 as Ctrl+Enter. Elsewhere Ctrl does all of it. **A chord is never typed**: a
 key pressed with Ctrl or ⌘ (Super on X11) that the editor has no use for is
 left to the app's shortcuts, so ⌘S saves without typing an `s`.
+
+**Up and Down keep the column a run of them started at**, across a line too
+short to reach it, and so do PageUp and PageDown. Any other move — a key, a
+click, a selection through the handle, an edit — starts the next run from
+where it leaves the caret.
 
 **The history is a list of changes, not of copies.** A step holds the lines
 it changed and the selection it found and left, so an undo is an edit like
@@ -208,6 +215,111 @@ whole on every edit to it, and the rest of a longer one is drawn unstyled.
 A construct that opens past the cut and closes on a later line is coloured
 as if it had not.
 
+## Line wrapping
+
+```tsx
+<CodeEditor
+  language={markdown()}
+  lineWrapping
+  value={post}
+  onChange={(ev) => setPost(ev.value)}
+/>
+```
+
+With `lineWrapping` a line wider than the text area is drawn in rows at its
+width, and there is nothing to scroll across. Off by default, as in every
+code editor, since code reads by its columns; prose — a paragraph of an MDX
+file is one line — reads by its rows. Turning it on or off, or a new width,
+keeps what was at the top of the view at the top.
+
+**Where a row breaks.** As CSS's `white-space: pre-wrap` breaks it: after
+the last space, or hyphen between two letters, that fits; the spaces after
+what fits hang off the row's end rather than starting the next one; and
+only a word no row can hold — a URL, a hash, a line of ideographs — is cut
+inside, at the width, never between the halves of a surrogate pair or
+before a combining mark. An indented word too long for any row is cut at
+the width rather than leaving its indentation a row of its own. A row holds
+what its glyphs measure, read off the line's own layout, so a wide
+character, a bold token or a fallback face breaks where it ends, not at a
+count of columns. What it does not know is the rest of UAX #14, where a
+browser may break after a slash or between two ideographs beside Latin
+text; and a kerning pair or a ligature that straddles a break is set as
+two, as across a long line's pieces.
+
+**Each row is drawn from a layout of its own**, cut from the line's
+coloured runs, so a paragraph of twelve rows draws each glyph once. The
+breaks are read off the line laid out whole, which a new width does not lay
+out again: a resize breaks the lines in view anew, lays out their rows, and
+touches no line it does not show. Every row is a line height tall, on the
+editor's grid of rows, and a row with an emoji in it keeps its glyphs on the
+row's baseline as a line does.
+
+**What follows the rows.** The caret, the selection, the active line, the
+bracket pair and a diagnostic's squiggle are drawn row by row, and a press
+lands on the row under it. The line number is on a line's first row, and
+the active line tints all of its rows. Up and Down move a row at a time,
+keeping the column; PageUp and PageDown a view of rows. Home and End go to
+the row's start or end and, pressed there, to the line's — Home's
+indentation stop still the first on a line's first row — which is
+CodeMirror's `moveByLineBoundary`; ⌘← and ⌘→ on a Mac do the same without
+the indentation stop, and ⌘⌫ deletes back to where ⌘← goes. A position
+where a row breaks is both the end of one row and the start of the next:
+End, a press past a row's end and Up or Down onto a row's end leave the
+caret drawn at the end of the row, and everything else at the start of the
+next.
+
+**The scroll API stays in lines.** `firstVisibleLine` is the line a row at
+the top belongs to, and stays that line while its rows go by;
+`scrollToLine(n)` brings the line's first row to the top, and `'nearest'`
+and `'center'` take all of the line's rows. A line taller than the view is
+brought to the top whatever the alignment, where it starts. `onScroll`'s
+`contentHeight` counts rows, and so do `scrollTop` and `scrollY`, so
+`scrollY / (contentHeight - viewportHeight)` is still how far down the
+document the view is — of the rows, which is what a scroll bar shows. A
+preview that follows the editor a line at a time follows
+`firstVisibleLine`; one that follows it smoothly maps
+[`lineAt(scrollTop)`](#scrolling) and `lineTop()`, which count a line's
+rows.
+
+**A long file is counted, not laid out.** Rows are counted for every line,
+since a line's place is the rows above it, but a line nobody has looked at
+is counted from its length — 0.4 ms for fifty thousand, and nearly exact
+in a monospace face — and broken at the width only as it comes into view,
+its count corrected then. Where lines start is a prefix
+sum over the counts (a Fenwick tree), so a line's top, the line at a row
+and an edit's correction are logarithmic in the file. A count a guess had
+wrong for a line above the view moves the scroll offset with it, so a
+scroll up onto lines nobody has looked at keeps what is on screen where it
+is and scrolls as far as it was asked to. What that leaves is the scroll
+bar: until the file has been seen, `contentHeight` is a count of guesses,
+which firms up as lines are laid out. An Enter, which splices the counts,
+adds 0.3 ms. In a 50,000-line file, measured in the tests' in-process X
+server, a keystroke's frame costs no more wrapped than not, and a step of a
+resize drag 7 ms against 5.5, the rows of the lines in view laid out again
+at each.
+
+**A long line in pieces** ([above](#long-lines)) is broken only as far as
+something asks about it — the rows in view, the caret, a press — and laid
+out that far, as without wrapping; the rest of it is counted from its
+length. Opening a minified file wrapped lays out the pieces its first rows
+show. Coming at it from below, its last rows, lays it all out first, since
+where those rows start depends on every break before them.
+
+**Why rows and not the text engine's own wrapping.** Every engine wraps a
+paragraph given a width, and the editor does not ask it to. A paragraph the
+engine wraps is one layout whose rows sit where the engine's line spacing
+puts them — a row with a fallback face in it is taller — where the
+editor's rows are the grid every caret, band, line number and scroll offset
+is placed on; and a line of a hundred thousand characters, laid out in
+pieces, would show a short row at every seam.
+
+**Why not `src/internal/`'s height index.** `<Tree>`, `<Table>` and a long
+`<RichTextEditor>` stand on one that is keyed by a row's id and guesses
+every unseen row at one height. A line has no id — every line after an
+Enter is one further down — and its length is a better guess than any
+mean. The counts are kept by position instead, spliced with the lines
+(`src/code-editor/rows.ts`), over the same Fenwick tree.
+
 ## `CodeEditorHandle`
 
 ```ts
@@ -222,12 +334,13 @@ on: setting it does **not** fire `onChange`. Setting it, or passing a
 controlled `value` that differs from the text, changes only the lines that
 differ and repaints only those rows. Read-only members: `name`, `selection`,
 `lines`, `language`, `canUndo`, `canRedo`, `diagnostics` (the prop as it
-stands in the current text — see above), `scrollTop`, `scrollLeft` and
-`firstVisibleLine`. Methods:
+stands in the current text — see above), `scrollTop`, `scrollLeft`,
+`firstVisibleLine`, `scrollHeight` and `viewportHeight`. Methods:
 `selectedText()`, `replaceRange()`, `insertText()`, `moveCaret()`,
 `select()`, `selectAll()`, `undo()`, `redo()`, `indentSelection(dir)`,
 `toggleLineComment()`, `copySelection(sel?)`, `pasteFrom(sel?)`,
-`scrollBy(dx, dy)`, `scrollToLine(line, align?)`, `caretRect()`,
+`scrollBy(dx, dy)`, `scrollToLine(line, align?)`, `lineTop(line)`,
+`lineAt(y)`, `caretRect()`,
 `focus()`, `blur()`.
 
 **On a controlled editor, an edit through the handle stands until a
@@ -270,7 +383,8 @@ ref.current.scrollToLine(120, 'center');
 `firstVisibleLine` is the line at the top of the view — what a preview kept
 beside the editor follows. It is the line the view's top row of device
 pixels shows, so the sliver of a line above it, less than a pixel, does not
-count. `scrollToLine(line, align?)` brings a line to the `'top'` of the view
+count. With [`lineWrapping`](#line-wrapping) every number here is still
+about lines, and a line is its rows. `scrollToLine(line, align?)` brings a line to the `'top'` of the view
 (the default; it is then `firstVisibleLine`), its `'center'`, or —
 `'nearest'` — only as far as shows all of it, the way the caret is revealed;
 it answers whether the view moved.
@@ -285,6 +399,28 @@ plus `firstVisibleLine` and `target`. The viewport is the text area beside
 the gutter and the content is that plus the scroll range, so
 `scrollY / (contentHeight - viewportHeight)` is how far down the document
 the view is.
+
+**Lines and pixels.** A preview scrolled along with the editor maps one to
+the other, and `line × lineHeight` stops being true once lines wrap. So the
+handle answers both ways, in the logical pixels `scrollTop` is in, down the
+text from its first row:
+
+```ts
+const top = ref.current.lineAt(ref.current.scrollTop); // 12.25: a quarter into line 12
+const y = ref.current.lineTop(12.25); // and back
+```
+
+`lineTop(line)` is where a line's first row starts. A fraction is that far
+through all of the line's rows, so `lineTop(n + 1) - lineTop(n)` is line
+`n`'s height, every row of it, and `lineTop(lines.length)` is
+`scrollHeight`, the text's full height. `lineAt(y)` is the inverse, a line
+and how far through its rows `y` is; both clamp to the text.
+`viewportHeight` is the text area's height, inside the border and padding,
+so `scrollHeight - viewportHeight` is the scroll range. They read the rows
+as they are counted: under [`lineWrapping`](#line-wrapping) a line nobody
+has laid out yet is as many rows as its length says until it is, the same
+count the scroll range and the scroll bar use, so all of them agree at any
+moment, and a line's height firms up as it comes into view.
 
 The offsets are always whole device pixels, since a scroll that is not one
 cannot be a copy of the view. On a fractional scale the logical numbers can
