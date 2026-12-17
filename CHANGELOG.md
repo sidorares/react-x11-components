@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.66.0](https://github.com/sidorares/react-x11-components/compare/v0.65.0...v0.66.0) (2026-12-17)
+
+
+### Features
+
+* **code-language:** a stream language can hand a span to another, and markdown() highlights each fenced block in its fence's language ([#3499](https://github.com/sidorares/react-x11-components/issues/3499)) ([b2295ad](https://github.com/sidorares/react-x11-components/commit/b2295ad08c8e7ed70587acb91684525341324549))
+* **rich-text-editor:** lineHeight and blockGap, so an editor can set prose as a &lt;Markdown&gt; does ([#3497](https://github.com/sidorares/react-x11-components/issues/3497)) ([ea6a81c](https://github.com/sidorares/react-x11-components/commit/ea6a81cfb125b0320f60c1d8c352f5870902cda7))
+
 ## [0.65.0](https://github.com/sidorares/react-x11-components/compare/v0.64.0...v0.65.0) (2026-12-16)
 
 
