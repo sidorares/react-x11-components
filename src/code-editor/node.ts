@@ -2457,21 +2457,49 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
   }
 
   /**
+   * Where the scroll thumbs are drawn (`paint` draws a 3px bar in each): a
+   * column 4px wide at the padding box's right edge, as tall as the text,
+   * and a row as tall at its bottom edge, as wide as the text. That is where
+   * a scroll bar is in CSS, between the border and the padding, so the
+   * padding is room between the text and its thumbs. Drawn at the content
+   * box's edge, the thumbs had all of it on their far side, a padding's
+   * width in from the editor's edge. With no padding the two are one place.
+   * Device pixels.
+   */
+  private _thumbStrips(): { down: Rect; across: Rect } {
+    const st = this.style as Record<string, unknown>;
+    const num = (v: unknown): number => (typeof v === 'number' ? v : 0);
+    const border = num(st.borderWidth);
+    const bar = 4 * this._scale;
+    const box = this._contentRect();
+    const { x, y, width, height } = this.abs;
+    const right = x + width - num(st.borderRightWidth ?? border);
+    const bottom = y + height - num(st.borderBottomWidth ?? border);
+    return {
+      down: { x: right - bar, y: box.y, width: bar, height: box.height },
+      across: { x: box.x, y: bottom - bar, width: box.width, height: bar },
+    };
+  }
+
+  /**
    * The rect a scroll of the view shifts (core's `scrollContents`): the
-   * content box less the scroll thumbs' strips, which stay put while the
-   * text moves under them — and sideways, less the gutter as well, which
-   * stays put while the text moves beside it.
+   * content box less what of it the scroll thumbs' strips cover, which stay
+   * put while the text moves under them — none where the padding holds them
+   * — and sideways, less the gutter as well, which stays put while the text
+   * moves beside it.
    */
   private _scrollRegion(sideways: boolean): Rect {
     const box = this._contentRect();
-    const bar = 4 * this._scale; // a thumb's inset, see `paint`
-    const across = this._maxScrollX() > 0 ? bar : 0;
+    const { down, across } = this._thumbStrips();
+    const right = Math.max(0, box.x + box.width - down.x);
+    const under =
+      this._maxScrollX() > 0 ? Math.max(0, box.y + box.height - across.y) : 0;
     const gutter = sideways ? this._gutterWidth() : 0;
     return {
       x: box.x + gutter,
       y: box.y,
-      width: box.width - gutter - bar,
-      height: box.height - across,
+      width: box.width - gutter - right,
+      height: box.height - under,
     };
   }
 
@@ -2503,29 +2531,32 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (this._anchorShift) return false;
     if ((this.style as Record<string, unknown>).backgroundImage) return false;
     const box = this._contentRect();
-    const bar = 4 * this._scale;
+    const { down, across } = this._thumbStrips();
     const rect = this._scrollRegion(shiftX !== 0);
-    const whole = [rect.x, rect.y, rect.width, rect.height, bar];
+    const whole = [rect.x, rect.y, rect.width, rect.height, down.x, across.y];
     if (!whole.every(Number.isInteger)) return false;
     if (rect.width <= 0 || rect.height <= 0) return false;
     if (Math.abs(shiftX) >= rect.width || Math.abs(shiftY) >= rect.height) {
       return false;
     }
     this.scrollContents(rect, shiftX, shiftY, null, pinned);
-    this.invalidate(
-      false,
-      { x: box.x + box.width - bar, y: box.y, width: bar, height: box.height },
-      'scroll',
-    );
-    const across = box.height - rect.height;
-    if (across > 0) {
+    // the thumbs moved, in strips the copy leaves out; the two claims meet
+    // and do not overlap, which core would take as the box around both
+    this.invalidate(false, down, 'scroll');
+    const top =
+      this._maxScrollX() > 0
+        ? Math.min(rect.y + rect.height, across.y)
+        : rect.y + rect.height;
+    const end =
+      this._maxScrollX() > 0 ? across.y + across.height : box.y + box.height;
+    if (end > top) {
       this.invalidate(
         false,
         {
           x: box.x,
-          y: rect.y + rect.height,
-          width: box.width - bar,
-          height: across,
+          y: top,
+          width: Math.min(box.x + box.width, down.x) - box.x,
+          height: end - top,
         },
         'scroll',
       );
@@ -2907,42 +2938,33 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
         'text',
       );
     }
-    const strip = 4 * this._scale; // a thumb's inset, see `paint`
+    const { down, across } = this._thumbStrips();
     const maxY = this._maxScrollY();
     if (maxY !== before.maxY && (maxY > 0 || before.maxY > 0)) {
-      // the rows between the bands, in the right thumb's column
-      let y = content.y;
-      for (const [top, bottom] of [
-        ...bands,
-        [content.y + content.height, content.y + content.height],
-      ]) {
-        if (top > y) {
-          this.invalidate(
-            false,
-            {
-              x: content.x + content.width - strip,
-              y,
-              width: strip,
-              height: top - y,
-            },
-            'text',
-          );
+      if (down.x >= content.x + content.width) {
+        // in the padding, beside every row: claimed whole
+        this.invalidate(false, down, 'text');
+      } else {
+        // over the text: the rows between the bands, in the thumb's column
+        let y = content.y;
+        for (const [top, bottom] of [
+          ...bands,
+          [content.y + content.height, content.y + content.height],
+        ]) {
+          if (top > y) {
+            this.invalidate(
+              false,
+              { x: down.x, y, width: down.width, height: top - y },
+              'text',
+            );
+          }
+          y = Math.max(y, bottom);
         }
-        y = Math.max(y, bottom);
       }
     }
     const maxX = this._maxScrollX();
     if (maxX !== before.maxX && (maxX > 0 || before.maxX > 0)) {
-      this.invalidate(
-        false,
-        {
-          x: content.x,
-          y: content.y + content.height - strip,
-          width: content.width,
-          height: strip,
-        },
-        'text',
-      );
+      this.invalidate(false, across, 'text');
     }
   }
 
@@ -4643,20 +4665,20 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       }
     }
 
-    // scroll thumbs — minimal, panel-style: a 3px bar inset 4px, never
-    // shorter than 24px, every one of those logical
+    if (outerClip) c.restore!();
+
+    // scroll thumbs — minimal, panel-style: a 3px bar in a 4px strip at the
+    // padding box's edge (`_thumbStrips`), never shorter than 24px, every one
+    // of those logical. Past the clip to the content box, since the padding
+    // is where they are.
+    const strips = this._thumbStrips();
     const maxY = this._maxScrollY();
     if (maxY > 0) {
       const trackH = content.height;
       const thumbH = Math.max(24 * s, (trackH * trackH) / (total * lineH));
       const yOff = (scrollY / maxY) * (trackH - thumbH);
       c.fillStyle = 'rgba(128,128,128,0.35)';
-      c.fillRect(
-        content.x + content.width - 4 * s,
-        content.y + yOff,
-        3 * s,
-        thumbH,
-      );
+      c.fillRect(strips.down.x, content.y + yOff, 3 * s, thumbH);
     }
     const maxX = this._maxScrollX();
     if (maxX > 0) {
@@ -4668,12 +4690,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       );
       const xOff = (this._scrollX / maxX) * (trackW - thumbW);
       c.fillStyle = 'rgba(128,128,128,0.35)';
-      c.fillRect(
-        content.x + gutterW + xOff,
-        content.y + content.height - 4 * s,
-        thumbW,
-        3 * s,
-      );
+      c.fillRect(content.x + gutterW + xOff, strips.across.y, thumbW, 3 * s);
     }
     // A line this pass laid out wider than the view gives the text a
     // horizontal thumb, where there was none when the scroll decided what
@@ -4681,21 +4698,8 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     // the thumb is drawn in, so the strip is claimed for the next one.
     if (maxX > 0 !== this._thumbAcross) {
       this._thumbAcross = maxX > 0;
-      if (damage) {
-        this.invalidate(
-          false,
-          {
-            x: content.x,
-            y: content.y + content.height - 4 * s,
-            width: content.width,
-            height: 4 * s,
-          },
-          'scroll',
-        );
-      }
+      if (damage) this.invalidate(false, strips.across, 'scroll');
     }
-
-    if (outerClip) c.restore!();
     // the frame is drawn from the offset it was drawn at: a copy of it is a
     // copy again
     this._anchorShift = false;

@@ -935,13 +935,19 @@ test('a scroll copies the lines it keeps, and paints what a full repaint would',
     (_, i) =>
       `select col${i}, 'text ${i}' from t${i} where x > ${i}; -- ${'n'.repeat(i % 40)}`,
   ).join('\n');
-  for (const scale of [1, 2]) {
+  // and with a wide padding, which the thumbs sit outside of
+  for (const [scale, padding] of [
+    [1, undefined],
+    [2, undefined],
+    [1, 12],
+    [2, 12],
+  ] as const) {
     const { ctx, windowNode } = await renderX11(
       h(CodeEditor, {
         defaultValue: value,
         language: sql(),
         lineNumbers: true,
-        style: { flexGrow: 1 },
+        style: { flexGrow: 1, ...(padding === undefined ? {} : { padding }) },
       }),
       {
         scale,
@@ -954,7 +960,7 @@ test('a scroll copies the lines it keeps, and paints what a full repaint would',
     const { abs } = node as unknown as DrawnNode;
     const area = abs.width * abs.height;
     for (const dy of [48, 48, -48, 96, 17, -30]) {
-      const what = `a scroll by ${dy} at ${scale}x`;
+      const what = `a scroll by ${dy} at ${scale}x, padding ${padding ?? 'default'}`;
       const record = recordPasses(node);
       await act(() => {
         assert.ok(node.scrollBy(0, dy), `${what} moved`);
@@ -3184,5 +3190,69 @@ test('lineTop, lineAt, scrollHeight and viewportHeight speak the pixels scrollTo
       );
       await cleanup();
     }
+  }
+});
+
+test("the scroll thumbs are at the padding's edge, the padding between them and the text", async () => {
+  // Where CSS puts a scroll bar: between the border and the padding. Drawn
+  // at the content box's edge, the thumb had the whole padding on its far
+  // side, a padding's width in from the editor's edge, and next to the text.
+  const value = Array.from(
+    { length: 200 },
+    (_, i) => `select ${i} from t; -- ${'x'.repeat(i % 150)}`,
+  ).join('\n');
+  for (const scale of [1, 2]) {
+    const { ctx } = await renderX11(
+      h(CodeEditor, {
+        defaultValue: value,
+        language: sql(),
+        style: { flexGrow: 1, padding: 12, backgroundColor: '#ffffff' },
+      }),
+      { scale, width: 300, height: 300 },
+    );
+    const node = editorNode();
+    const { abs } = node as unknown as DrawnNode;
+    const data = await editorPixels(ctx, node);
+    // inside the editor's own border, its default frame
+    const border = Number(
+      (node as unknown as { style: { borderWidth?: number } }).style
+        .borderWidth ?? 0,
+    );
+    const inked = (x: number, y: number) => {
+      const i = (y * abs.width + x) * 4;
+      return data[i]! < 250 || data[i + 1]! < 250 || data[i + 2]! < 250;
+    };
+    // the vertical thumb's columns, read across the middle of its track
+    const pad = 12 * scale;
+    const columns: number[] = [];
+    for (let x = abs.width - pad - 2 * scale; x < abs.width - border; x++) {
+      let n = 0;
+      for (let y = pad; y < pad + 24 * scale; y++) if (inked(x, y)) n++;
+      if (n >= 20 * scale) columns.push(x);
+    }
+    assert.deepEqual(
+      columns,
+      Array.from(
+        { length: 3 * scale },
+        (_, i) => abs.width - border - 4 * scale + i,
+      ),
+      `at ${scale}x the thumb is drawn in the padding, 4px in from its edge`,
+    );
+    // and the horizontal one in the bottom padding
+    const rows: number[] = [];
+    for (let y = abs.height - pad - 2 * scale; y < abs.height - border; y++) {
+      let n = 0;
+      for (let x = pad; x < pad + 24 * scale; x++) if (inked(x, y)) n++;
+      if (n >= 20 * scale) rows.push(y);
+    }
+    assert.deepEqual(
+      rows,
+      Array.from(
+        { length: 3 * scale },
+        (_, i) => abs.height - border - 4 * scale + i,
+      ),
+      `at ${scale}x the horizontal thumb is in the bottom padding`,
+    );
+    await cleanup();
   }
 });
