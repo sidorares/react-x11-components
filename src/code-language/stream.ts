@@ -101,6 +101,21 @@ export class StringStream {
 }
 
 /**
+ * What a mode's `token` returns for text written in another language: the
+ * stretch it consumed is handed to the language {@link StreamMode.innerLanguage}
+ * names, whose tokens go in its place. See `innerLanguage` for the rest.
+ */
+export const NESTED = '\u0000nested';
+
+/**
+ * What a nested stretch paints as when its language cannot tokenize it —
+ * a name nothing resolves, a resolver that threw, or a `Language` that does
+ * not tokenize line by line (Lezer, highlight.js): one token over the whole
+ * stretch, which the built-in palettes leave plain.
+ */
+export const NESTED_FALLBACK = 'monospace';
+
+/**
  * A stream mode: `startState` before line 0, `token` consuming one token at
  * the stream's cursor (return its type, or `null` for plain text), the state
  * mutated in place as it goes.
@@ -119,6 +134,42 @@ export interface StreamMode<S> {
   copyState?(state: S): S;
   /** Override alongside `copyState`, and keep the two consistent. */
   stateEquals?(a: S, b: S): boolean;
+  /**
+   * Called for an empty line, which `token` never sees: where a mode ends
+   * what a blank line ends — a markdown paragraph, say.
+   */
+  blankLine?(state: S): void;
+  /**
+   * The language the stretch the state is in is written in — a markdown
+   * fence's body, a `<style>` element's — or `null` outside one. A string
+   * is a name, resolved by {@link resolveLanguage}; a `Language` is used as
+   * it is.
+   *
+   * It names the span; `token` marks its text, by consuming it and
+   * returning {@link NESTED}. A fence's body is a line at a time —
+   * `stream.skipToEnd(); return NESTED` — and the line that closes it
+   * returns a type of its own, and leaves the state saying `null` again.
+   *
+   * The engine carries the inner language's state beside the mode's, from
+   * the first stretch to the last, so a string or a comment open at the end
+   * of one line of a fence is still open on the next; copies and compares
+   * it with the mode's, so an edit inside a fence re-tokenizes from there
+   * and stops where the two converge; and drops it as this answers `null`,
+   * or another language. An empty line inside a span is the inner
+   * language's too, which the mode's `token` never sees.
+   *
+   * A name nothing resolves, and a `Language` that does not tokenize line
+   * by line, paint each stretch as one {@link NESTED_FALLBACK} token.
+   */
+  innerLanguage?(state: S): Language | string | null;
+  /**
+   * Turns a name {@link innerLanguage} answered into a `Language`, or null
+   * for one it does not know. `languageForTag` is the built-in tags'
+   * (`jsx`, `ts`, `sh`, …); a chain of an app's own in front of it is the
+   * same shape `<Code resolveLanguage>` takes. With none, every name paints
+   * as {@link NESTED_FALLBACK}. Asked once per span, not once a line.
+   */
+  resolveLanguage?(name: string): Language | null;
 }
 
 /**
@@ -501,16 +552,22 @@ function runStreamLine<S>(
   state: S,
 ): Token[] {
   const out: Token[] = [];
+  if (text.length === 0) {
+    mode.blankLine?.(state);
+    return out;
+  }
   const stream = new StringStream(text);
   while (!stream.eol()) {
     stream.start = stream.pos;
-    const type = mode.token(stream, state);
+    let type = mode.token(stream, state);
     if (stream.pos <= stream.start) {
       // A mode that consumes nothing would loop forever; skip a character
       // and paint it plain, which also makes mode bugs visible instead of
       // hanging the app.
       stream.pos = stream.start + 1;
     }
+    // a stretch handed on with no `innerLanguage` to name its language
+    if (type === NESTED) type = NESTED_FALLBACK;
     if (type) {
       const last = out[out.length - 1];
       if (last && last.to === stream.start && last.type === type) {
@@ -523,18 +580,170 @@ function runStreamLine<S>(
   return out;
 }
 
-/** Wrap a whole-line {@link LineMode} as a {@link Language} — the seam the
- * TextMate adapter enters through. */
-export function lineModeLanguage<S>(mode: LineMode<S>): Language {
+// --- nesting ---------------------------------------------------------------
+//
+// A language nests another by carrying its state: the outer mode's own state
+// and, while a span is open, the inner language's beside it, copied and
+// compared together. So the inner language has to be one that runs a line
+// from a state — a `LineMode` — and every `Language` made here is: the
+// table below is how one is found again from the `Language` that wraps it.
+// Lezer's and highlight.js's tokenize a whole document and cannot resume
+// from a line, and are painted as `NESTED_FALLBACK`.
+
+/** The `LineMode` under each `Language` made by `lineModeLanguage` — made
+ *  the first time one is, so that importing this module does nothing. */
+let lineModes: WeakMap<Language, LineMode<unknown>> | undefined;
+
+function lineModeOf(language: Language): LineMode<unknown> | null {
+  return lineModes?.get(language) ?? null;
+}
+
+/** Whether `language` can be nested — tokenizes a line at a time from a
+ *  state, as every language `lineModeLanguage` and `streamLanguage` make
+ *  does. */
+export function tokenizesByLine(language: Language): boolean {
+  return lineModeOf(language) !== null;
+}
+
+/** An open span: what named it, what tokenizes it, and its state. */
+interface InnerSlot {
+  /** What `innerLanguage` answered — a name or a `Language` — which is
+   *  what says a span is still the same one. */
+  key: Language | string;
+  /** Null when `key` came to nothing that runs a line from a state. */
+  mode: LineMode<unknown> | null;
+  state: unknown;
+}
+
+/** The state a nesting mode runs on: the mode's, and the open span's. */
+interface NestState<S> {
+  s: S;
+  inner: InnerSlot | null;
+}
+
+function openSlot<S>(mode: StreamMode<S>, key: Language | string): InnerSlot {
+  let language: Language | null = null;
+  if (typeof key !== 'string') language = key;
+  else if (mode.resolveLanguage) {
+    try {
+      language = mode.resolveLanguage(key);
+    } catch {
+      // a resolver that throws is a name it does not know
+      language = null;
+    }
+  }
+  const inner = language ? lineModeOf(language) : null;
+  return { key, mode: inner, state: inner ? inner.startState() : null };
+}
+
+/** The slot for the span `key` names, opened fresh if it is another. */
+function slotFor<S>(
+  mode: StreamMode<S>,
+  w: NestState<S>,
+  key: Language | string,
+): InnerSlot {
+  if (w.inner === null || w.inner.key !== key) w.inner = openSlot(mode, key);
+  return w.inner;
+}
+
+function pushToken(out: Token[], from: number, to: number, type: string) {
+  const last = out[out.length - 1];
+  if (last && last.to === from && last.type === type) last.to = to;
+  else out.push({ from, to, type });
+}
+
+/** Run one line of a nesting mode: the mode's tokens, and each stretch it
+ *  marked `NESTED` tokenized by the open span's language in its place. */
+function runNestingLine<S>(
+  mode: StreamMode<S>,
+  text: string,
+  w: NestState<S>,
+): Token[] {
+  const inner = mode.innerLanguage!;
+  const out: Token[] = [];
+  if (text.length === 0) {
+    // the mode sees no token on an empty line; the span's language does
+    mode.blankLine?.(w.s);
+    const key = inner(w.s);
+    if (key == null) w.inner = null;
+    else {
+      const slot = slotFor(mode, w, key);
+      slot.mode?.runLine('', slot.state);
+    }
+    return out;
+  }
+  const stream = new StringStream(text);
+  while (!stream.eol()) {
+    stream.start = stream.pos;
+    const type = mode.token(stream, w.s);
+    if (stream.pos <= stream.start) stream.pos = stream.start + 1;
+    const from = stream.start;
+    const to = stream.pos;
+    const key = inner(w.s);
+    if (key == null) w.inner = null;
+    else if (w.inner !== null && w.inner.key !== key) w.inner = null;
+    if (type !== NESTED) {
+      if (type) pushToken(out, from, to, type);
+      continue;
+    }
+    const slot = key == null ? null : slotFor(mode, w, key);
+    if (!slot?.mode) {
+      pushToken(out, from, to, NESTED_FALLBACK);
+      continue;
+    }
+    for (const t of slot.mode.runLine(text.slice(from, to), slot.state)) {
+      pushToken(out, t.from + from, t.to + from, t.type);
+    }
+  }
+  return out;
+}
+
+/** The line mode a nesting stream mode runs as: its state and the open
+ *  span's, copied and compared together. */
+function nestingLineMode<S>(mode: StreamMode<S>): LineMode<NestState<S>> {
+  const copy = mode.copyState ?? defaultCopy;
+  const equals = mode.stateEquals ?? defaultEquals;
   return {
+    name: mode.name,
+    languageData: mode.languageData,
+    startState: () => ({ s: mode.startState(), inner: null }),
+    runLine: (text, state) => runNestingLine(mode, text, state),
+    copyState: (w) => {
+      const slot = w.inner;
+      if (slot === null) return { s: copy(w.s), inner: null };
+      const state = slot.mode
+        ? (slot.mode.copyState ?? defaultCopy)(slot.state)
+        : null;
+      return { s: copy(w.s), inner: { key: slot.key, mode: slot.mode, state } };
+    },
+    stateEquals: (a, b) => {
+      if (!equals(a.s, b.s)) return false;
+      const x = a.inner;
+      const y = b.inner;
+      if (x === null || y === null) return x === y;
+      if (x.key !== y.key) return false;
+      if (x.mode === null || y.mode === null) return x.mode === y.mode;
+      return (x.mode.stateEquals ?? defaultEquals)(x.state, y.state);
+    },
+  };
+}
+
+/** Wrap a whole-line {@link LineMode} as a {@link Language} — the seam the
+ * TextMate adapter enters through. A language made so can be nested in
+ * another: see {@link StreamMode.innerLanguage}. */
+export function lineModeLanguage<S>(mode: LineMode<S>): Language {
+  const language: Language = {
     name: mode.name,
     data: mode.languageData,
     createTokenizer: (host) => new StreamTokenizer(mode, host),
   };
+  (lineModes ??= new WeakMap()).set(language, mode as LineMode<unknown>);
+  return language;
 }
 
 /** Wrap a {@link StreamMode} as a {@link Language}. */
 export function streamLanguage<S>(mode: StreamMode<S>): Language {
+  if (mode.innerLanguage) return lineModeLanguage(nestingLineMode(mode));
   return lineModeLanguage({
     name: mode.name,
     languageData: mode.languageData,

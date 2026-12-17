@@ -13,6 +13,11 @@ import { TOKEN_FALLBACK } from './types.js';
 
 /** For light backgrounds (the default). */
 export const LIGHT_TOKEN_STYLES: TokenStyles = {
+  heading: { color: '#e45649', weight: 700 },
+  emphasis: { fontStyle: 'italic' },
+  strong: { weight: 700 },
+  link: { color: '#4078f2' },
+  url: { color: '#0184bc' },
   keyword: { color: '#a626a4' },
   operator: { color: '#526066' },
   variableName: { color: '#383a42' },
@@ -33,6 +38,11 @@ export const LIGHT_TOKEN_STYLES: TokenStyles = {
 
 /** For dark backgrounds. */
 export const DARK_TOKEN_STYLES: TokenStyles = {
+  heading: { color: '#e06c75', weight: 700 },
+  emphasis: { fontStyle: 'italic' },
+  strong: { weight: 700 },
+  link: { color: '#61afef' },
+  url: { color: '#56b6c2' },
   keyword: { color: '#c678dd' },
   operator: { color: '#9da5b4' },
   variableName: { color: '#abb2bf' },

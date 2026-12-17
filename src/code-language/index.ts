@@ -4,13 +4,22 @@
 // stand on this — it is the "shared module that both import" the
 // tree-shaking rules call for, and it registers nothing: importing a
 // language costs exactly that language.
-export { lineModeLanguage, streamLanguage, StringStream } from './stream.js';
+export {
+  lineModeLanguage,
+  NESTED,
+  NESTED_FALLBACK,
+  streamLanguage,
+  StringStream,
+  tokenizesByLine,
+} from './stream.js';
 export type { LineMode, StreamMode } from './stream.js';
 
 export { glsl } from './languages/glsl.js';
 export { javascript } from './languages/javascript.js';
 export type { JavascriptOptions } from './languages/javascript.js';
 export { json } from './languages/json.js';
+export { markdown } from './languages/markdown.js';
+export type { MarkdownOptions } from './languages/markdown.js';
 export { css } from './languages/css.js';
 export { shell } from './languages/shell.js';
 export { sql } from './languages/sql.js';

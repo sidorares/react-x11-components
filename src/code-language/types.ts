@@ -40,8 +40,21 @@ export interface Token {
  * A theme may style any string; unknown types fall back through
  * {@link TOKEN_FALLBACK} and then to the editor's plain text colour, so a
  * language inventing `'heredoc'` degrades to readable rather than invisible.
+ *
+ * The prose types (`heading` … `url`) are classHighlighter's too; `quote`
+ * and `monospace` are Lezer's tag names for the two it leaves unstyled.
+ * `monospace` is code with no language to highlight it — a markdown code
+ * span, or a fence whose language nothing here knows — and the built-in
+ * palettes leave it plain, as `<Code>` paints an unknown fence.
  */
 export type TokenType =
+  | 'heading'
+  | 'emphasis'
+  | 'strong'
+  | 'link'
+  | 'url'
+  | 'quote'
+  | 'monospace'
   | 'keyword'
   | 'operator'
   | 'variableName'
@@ -101,6 +114,8 @@ export const TOKEN_FALLBACK: Readonly<Record<string, string>> = {
   function: 'variableName',
   unit: 'number',
   bracket: 'punctuation',
+  url: 'link',
+  quote: 'comment',
 };
 
 /**

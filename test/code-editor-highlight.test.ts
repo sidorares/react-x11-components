@@ -15,6 +15,7 @@ import {
   glsl,
   javascript,
   json,
+  markdown,
   shell,
   sql,
   tokenizeText,
@@ -98,6 +99,61 @@ void main() {
   vec3 p = position.xyz * 2.0;
   gl_Position = u_mvp * vec4(p, 1.0);
 }`;
+
+/** Fences of every kind and one nothing knows, a fence inside a fence, and
+ *  the markdown around them: what nesting carries state across. */
+const MARKDOWN = `---
+title: A post
+---
+# A heading
+
+Some *emphasis*, **strong**, \`code\` and a [link](https://example.com).
+
+\`\`\`jsx
+const s = \`template \${\`nested\`}\`;
+/* a block
+   comment */
+function App() {
+  return <window title="x"><text>{s}</text></window>;
+}
+\`\`\`
+
+> a quote
+
+- a list
+  \`\`\`ts
+  type T = { a: number };
+  \`\`\`
+
+~~~bash
+cat <<EOF
+heredoc $var
+EOF
+~~~
+
+\`\`\`css
+a { color: red; /* c
+*/ }
+\`\`\`
+
+\`\`\`json
+{ "a": [1, 2] }
+\`\`\`
+
+\`\`\`unknown
+plain
+\`\`\`
+
+\`\`\`\`md
+\`\`\`sql
+SELECT 'a
+b';
+\`\`\`
+\`\`\`\`
+
+<!-- a
+comment -->
+The end.`;
 
 /** What a random edit inserts: mostly the tokens a tokenizer has a state
  *  for, the ones an edit most often gets wrong. */
@@ -194,6 +250,41 @@ const SNIPPETS: Record<string, readonly string[]> = {
     '\\',
     '"k": ',
   ],
+  markdown: [
+    '```',
+    '```jsx\n',
+    '\n```\n',
+    '````',
+    '~~~',
+    '```ts',
+    '```css\n',
+    '```nope\n',
+    '/*',
+    '*/',
+    '`',
+    '${',
+    '}',
+    '"',
+    "'",
+    '*',
+    '**',
+    '_',
+    '[',
+    '](',
+    ')',
+    '<!--',
+    '-->',
+    '<a href="x">',
+    '\n',
+    '\n\n',
+    '# ',
+    '> ',
+    '- ',
+    '---\n',
+    'x',
+    ' ',
+    '\\',
+  ],
   glsl: [
     '/*',
     '*/',
@@ -247,6 +338,12 @@ const CASES: Case[] = [
     snippets: SNIPPETS.json,
   },
   { name: 'glsl', language: () => glsl(), doc: GLSL, snippets: SNIPPETS.glsl },
+  {
+    name: 'markdown',
+    language: () => markdown(),
+    doc: MARKDOWN,
+    snippets: SNIPPETS.markdown,
+  },
 ];
 
 interface Pos {
@@ -502,9 +599,12 @@ const DIAGNOSTICS: readonly Diagnostic[] = [
 
 const EDITOR_DOC = `${TS}\n${JS}\n${JS}`;
 
-function editorProps(extra: Record<string, unknown>): Record<string, unknown> {
+function editorProps(
+  extra: Record<string, unknown>,
+  language: Language = javascript({ typescript: true }),
+): Record<string, unknown> {
   return {
-    language: javascript({ typescript: true }),
+    language,
     lineNumbers: true,
     activeLine: true,
     style: { flexGrow: 1 },
@@ -585,11 +685,21 @@ const ORACLE_DOCS: Array<{
   name: string;
   doc: string;
   snippets: readonly string[];
+  /** The editor's language; TypeScript's when absent. */
+  language?: Language;
   /** Sequences at the default SEEDS: the long line is laid out again in
    *  every fresh editor, and makes each one several times the cost. */
   share: number;
 }> = [
   { name: 'code', doc: EDITOR_DOC, snippets: SNIPPETS.js, share: 5 },
+  {
+    // a fence opened, closed or retagged recolours the rows below the edit
+    name: 'markdown with fences',
+    doc: MARKDOWN,
+    snippets: SNIPPETS.markdown,
+    language: markdown(),
+    share: 5,
+  },
   {
     // tabs, astral and combining characters, CJK, and a line past the
     // length the editor lays out in pieces
@@ -622,7 +732,7 @@ const ORACLE_DOCS: Array<{
   },
 ];
 
-for (const { name: docName, doc, snippets, share } of ORACLE_DOCS)
+for (const { name: docName, doc, snippets, share, language } of ORACLE_DOCS)
   for (const scale of [1, 2]) {
     test(`${docName}: an edited editor paints what a fresh editor paints for the same state, at ${scale}x`, async (t) => {
       // the blink is held and takes no step, so every frame compared has
@@ -646,7 +756,10 @@ for (const { name: docName, doc, snippets, share } of ORACLE_DOCS)
         const { ctx } = await renderX11(
           h(
             CodeEditor,
-            editorProps({ defaultValue: doc, diagnostics: DIAGNOSTICS }),
+            editorProps(
+              { defaultValue: doc, diagnostics: DIAGNOSTICS },
+              language,
+            ),
           ),
           options,
         );
@@ -678,10 +791,13 @@ for (const { name: docName, doc, snippets, share } of ORACLE_DOCS)
         const { ctx, windowNode } = await renderX11(
           h(
             CodeEditor,
-            editorProps({
-              defaultValue: cp.value,
-              diagnostics: cp.diagnostics,
-            }),
+            editorProps(
+              {
+                defaultValue: cp.value,
+                diagnostics: cp.diagnostics,
+              },
+              language,
+            ),
           ),
           options,
         );
