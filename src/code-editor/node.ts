@@ -42,6 +42,7 @@ import type { ScrollEvent } from 'react-x11';
 import type { Style } from 'react-x11/style';
 import {
   ctrlChordLetter,
+  primaryModifier,
   XK_BACKSPACE,
   XK_DELETE,
   XK_DOWN,
@@ -405,6 +406,9 @@ export interface EditorKeyEvent {
   key?: string;
   shiftKey: boolean;
   ctrlKey: boolean;
+  altKey?: boolean;
+  /** ⌘ on the Cocoa backend, Super elsewhere. */
+  metaKey?: boolean;
   nativeEvent?: unknown;
   defaultPrevented?: boolean;
   /** Consumes the key: what it suppresses is the default action *after*
@@ -2770,9 +2774,16 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const [a, b] = this._selectionRange();
     const hasSelection = this._hasSelection();
     const wordChars = this.language?.data?.wordChars ?? '';
+    // A Mac's keys where the backend says it is one (⌘ is the app's
+    // primary modifier): ⌘ for the chords, ⌥ moves by words and ⌘ by
+    // lines, as every Mac text field. Ctrl does all three elsewhere.
+    const mac = primaryModifier(this.app as never) === 'Super';
+    const primary = mac ? Boolean(ev.metaKey) : ev.ctrlKey;
+    const word = mac ? Boolean(ev.altKey) : ev.ctrlKey;
+    const line = mac && Boolean(ev.metaKey);
 
     if (k === XK_RETURN || k === XK_KP_ENTER) {
-      if (ev.ctrlKey) {
+      if (ev.ctrlKey || primary) {
         this._fire('onSubmit', this.value);
         return true;
       }
@@ -2802,7 +2813,9 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (k === XK_BACKSPACE) {
       if (readOnly) return true;
       if (hasSelection) this.replaceRange(a, b, '');
-      else if (ev.ctrlKey) {
+      else if (line) {
+        this.replaceRange({ line: a.line, ch: 0 }, a, '');
+      } else if (word) {
         this.replaceRange(wordBoundary(this._lines, a, -1, wordChars), a, '');
       } else {
         const from = movePos(this._lines, a, -1);
@@ -2813,7 +2826,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (k === XK_DELETE) {
       if (readOnly) return true;
       if (hasSelection) this.replaceRange(a, b, '');
-      else if (ev.ctrlKey) {
+      else if (word) {
         this.replaceRange(a, wordBoundary(this._lines, a, 1, wordChars), '');
       } else {
         const to = movePos(this._lines, a, 1);
@@ -2824,7 +2837,10 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     if (k === XK_LEFT || k === XK_RIGHT) {
       const dir = k === XK_LEFT ? -1 : 1;
       let target: Position;
-      if (ev.ctrlKey) {
+      if (line) {
+        const at = this._caret.line;
+        target = { line: at, ch: dir < 0 ? 0 : this._lines[at].length };
+      } else if (word) {
         target = wordBoundary(this._lines, this._caret, dir, wordChars);
       } else if (!ev.shiftKey && hasSelection) {
         target = dir < 0 ? a : b;
@@ -2836,6 +2852,16 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       return true;
     }
     if (k === XK_UP || k === XK_DOWN) {
+      if (line) {
+        const last = this._lines.length - 1;
+        this.moveCaret(
+          k === XK_UP
+            ? { line: 0, ch: 0 }
+            : { line: last, ch: this._lines[last].length },
+          ev.shiftKey,
+        );
+        return true;
+      }
       this._verticalMove(k === XK_UP ? -1 : 1, ev.shiftKey);
       return true;
     }
@@ -2899,7 +2925,7 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       return false; // the component owns Escape (completion, then Tab-out)
     }
 
-    if (ev.ctrlKey) {
+    if (primary) {
       const letter = ctrlChordLetter(ev);
       if (letter === 0x61 /* a */) {
         this.selectAll();
@@ -2936,8 +2962,13 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
       return false;
     }
 
+    // a chord is never text: ⌘S is the app's Save, whether or not anything
+    // here answered it, and typing its `s` as well is what a key the editor
+    // does not know must not do
     if (
       !readOnly &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
       ev.codepoint != null &&
       ev.codepoint >= 0x20 &&
       ev.codepoint !== 0x7f

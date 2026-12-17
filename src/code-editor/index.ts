@@ -401,7 +401,7 @@ export function CodeEditor(props: CodeEditorComponentProps): ReactElement {
     // reads is the text the key is about to produce.
     if (!completionSources || completionSources.length === 0) return;
     const typed =
-      ev.codepoint != null && ev.codepoint >= 0x20 && !ev.ctrlKey
+      ev.codepoint != null && ev.codepoint >= 0x20 && !ev.ctrlKey && !ev.metaKey
         ? String.fromCodePoint(ev.codepoint)
         : null;
     const editKey = typed !== null || k === XK_BACKSPACE;

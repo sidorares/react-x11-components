@@ -20,6 +20,7 @@ import {
   XK_END,
   XK_ESCAPE,
   XK_HOME,
+  XK_LEFT,
   XK_RETURN,
   XK_RIGHT,
   XK_TAB,
@@ -2172,4 +2173,86 @@ test('lineHeight sets the rows apart, and the caret and clicks follow', async ()
     0.5,
   );
   await cleanup();
+});
+
+test('a chord is never typed: Super+S, and on a Mac ⌘S, leave the text as it was', async () => {
+  await renderX11(h(CodeEditor, { defaultValue: 'select 1', language: sql() }));
+  const node = editorNode();
+  const app = node.app as unknown as { primaryModifier?: string };
+  await userEvent.click(node as unknown as DrawnNode);
+  await userEvent.key(XK_END);
+  await userEvent.key(0x73 /* s */, { modifiers: ['Super'] });
+  await userEvent.key(0x73, { modifiers: ['Control'] });
+  assert.equal(
+    node.value,
+    'select 1',
+    'Super+S and Ctrl+S type nothing on X11',
+  );
+  const was = app.primaryModifier;
+  app.primaryModifier = 'Super';
+  try {
+    await userEvent.key(0x73, { modifiers: ['Super'] });
+    assert.equal(node.value, 'select 1', '⌘S types nothing on a Mac');
+    await userEvent.key(0x6e /* n */, { modifiers: ['Super'] });
+    await userEvent.key(0x32 /* 2 */, { modifiers: ['Super'] });
+    assert.equal(
+      node.value,
+      'select 1',
+      'nor does any other ⌘ chord the editor does not know',
+    );
+    // the chords the editor does know are ⌘ ones there
+    await userEvent.type(node as unknown as DrawnNode, '0', {
+      skipClick: true,
+    });
+    assert.equal(node.value, 'select 10');
+    await userEvent.key(0x7a /* z */, { modifiers: ['Super'] });
+    assert.equal(node.value, 'select 1', '⌘Z undoes');
+    await userEvent.key(0x61 /* a */, { modifiers: ['Super'] });
+    await userEvent.type(node as unknown as DrawnNode, 'x', {
+      skipClick: true,
+    });
+    assert.equal(node.value, 'x', '⌘A selects all');
+  } finally {
+    app.primaryModifier = was;
+  }
+});
+
+test('on a Mac ⌥ moves by words and ⌘ by lines', async () => {
+  await renderX11(
+    h(CodeEditor, { defaultValue: 'select one two\nfrom t', language: sql() }),
+  );
+  const node = editorNode();
+  const app = node.app as unknown as { primaryModifier?: string };
+  await userEvent.click(node as unknown as DrawnNode);
+  const was = app.primaryModifier;
+  app.primaryModifier = 'Super';
+  try {
+    await userEvent.key(XK_UP, { modifiers: ['Super'] }); // to the start
+    await userEvent.key(XK_END);
+    await userEvent.key(XK_LEFT, { modifiers: ['Alt'] });
+    await userEvent.type(node as unknown as DrawnNode, 'q', {
+      skipClick: true,
+    });
+    assert.equal(
+      node.value.split('\n')[0],
+      'select one qtwo',
+      '⌥← goes back a word',
+    );
+    await userEvent.key(XK_LEFT, { modifiers: ['Super'] });
+    await userEvent.type(node as unknown as DrawnNode, 'w', {
+      skipClick: true,
+    });
+    assert.equal(
+      node.value.split('\n')[0],
+      'wselect one qtwo',
+      '⌘← goes to the line’s start',
+    );
+    await userEvent.key(XK_DOWN, { modifiers: ['Super'] });
+    await userEvent.type(node as unknown as DrawnNode, 'k', {
+      skipClick: true,
+    });
+    assert.equal(node.value.split('\n')[1], 'from tk', '⌘↓ goes to the end');
+  } finally {
+    app.primaryModifier = was;
+  }
 });
