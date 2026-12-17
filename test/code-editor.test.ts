@@ -2620,13 +2620,22 @@ test('lineWrapping: a resize breaks the rows again, and what was at the top stay
     (
       node as unknown as { _wrapOf(line: number): { starts: number[] } }
     )._wrapOf(line).starts;
+  // Which row of line 30 is the one at the top, as `firstVisibleLine` reads
+  // a row: the one the view's top pixel row shows the middle of. Not the
+  // caret's place to a pixel — the offsets are whole pixels, so a row
+  // brought to the top and kept there through a resize is a fraction of a
+  // pixel either way of it each time, and how far depends on the face.
+  const topRow = (rows: number): number =>
+    Math.floor((handle.lineAt(handle.scrollTop + 0.5) - 30) * rows);
   // the caret is on line 30, and placed before the view is moved: placing
   // it after would move the view to it
   node.select({ line: 30, ch: 0 }, { line: 30, ch: 0 });
   assert.ok(handle.scrollToLine(30));
   assert.strictEqual(handle.firstVisibleLine, 30);
-  near(node.caretRect().y, 12, 'line 30 at the top', 1);
   const narrow = starts(30);
+  assert.strictEqual(topRow(narrow.length), 0, 'line 30 at the top');
+  const atNarrow = node.caretRect().y;
+  near(atNarrow, 12, 'its first row at the top of the view', 1);
   await rerender(editor(600));
   await act();
   assert.strictEqual(
@@ -2634,8 +2643,9 @@ test('lineWrapping: a resize breaks the rows again, and what was at the top stay
     30,
     'wider: line 30 still at the top',
   );
-  near(node.caretRect().y, 12, 'its first row at the top of the view', 1);
   const wide = starts(30);
+  assert.strictEqual(topRow(wide.length), 0, 'its first row');
+  near(node.caretRect().y, atNarrow, 'where it was, to a pixel', 1.5);
   assert.ok(
     wide.length < narrow.length,
     `wider rows hold more: ${wide.length} rows, from ${narrow.length}`,
@@ -2647,12 +2657,25 @@ test('lineWrapping: a resize breaks the rows again, and what was at the top stay
 
   // a row inside a line at the top: the words it starts with stay there
   node.select({ line: 30, ch: narrow[3] }, { line: 30, ch: narrow[3] });
-  assert.ok(handle.scrollBy(0, 3 * node.metrics().lineHeight));
-  near(node.caretRect().y, 12, 'the fourth row at the top', 1);
+  assert.ok(
+    handle.scrollBy(
+      0,
+      handle.lineTop(30 + 3 / narrow.length) - handle.scrollTop,
+    ),
+  );
+  assert.strictEqual(topRow(narrow.length), 3, 'the fourth row at the top');
+  const atFourth = node.caretRect().y;
   await rerender(editor(600));
   await act();
   assert.strictEqual(handle.firstVisibleLine, 30);
-  near(node.caretRect().y, 12, 'the row it is on now, wider, at the top', 1);
+  // the last of the wider rows starting at or before the column
+  const holding = wide.filter((start) => start <= narrow[3]).length - 1;
+  assert.strictEqual(
+    topRow(wide.length),
+    holding,
+    'the row it is on now, wider, at the top',
+  );
+  near(node.caretRect().y, atFourth, 'where it was, to a pixel', 1.5);
   // nothing to scroll across, however long a line
   assert.strictEqual(handle.scrollBy(100, 0), false);
   assert.strictEqual(handle.scrollLeft, 0);
@@ -2661,12 +2684,16 @@ test('lineWrapping: a resize breaks the rows again, and what was at the top stay
 test('lineWrapping: scrollToLine, firstVisibleLine and onScroll speak lines, at 1x and 2x', async () => {
   // A preview kept beside the editor reads the line at the top and brings a
   // line to the top: both in lines, however many rows a line is.
+  // Line 10 is a few rows and leaves room under it in a view of ten, in any
+  // monospace face from narrow to wide.
   const value = Array.from({ length: 60 }, (_, i) =>
     i === 20
       ? `${PARAGRAPH} ${PARAGRAPH} ${PARAGRAPH}`
-      : i % 2
-        ? `short ${i}`
-        : `${i} ${PARAGRAPH}`,
+      : i === 10
+        ? `10 ${'word '.repeat(24).trimEnd()}`
+        : i % 2
+          ? `short ${i}`
+          : `${i} ${PARAGRAPH}`,
   ).join('\n');
   for (const options of [{ width: 400, height: 300 }, AT_2X]) {
     const s = options === AT_2X ? 2 : 1;
@@ -2687,17 +2714,23 @@ test('lineWrapping: scrollToLine, firstVisibleLine and onScroll speak lines, at 
     const handle = ref.current!;
     const node = editorNode();
     const { lineHeight } = node.metrics();
-    const rowsOf = (line: number): number =>
-      (
-        node as unknown as { _wrapOf(line: number): { starts: number[] } }
-      )._wrapOf(line).starts.length;
-    const above = (line: number): number => {
-      let rows = 0;
-      for (let i = 0; i < line; i++) rows += rowsOf(i);
-      return rows;
-    };
+    // Every line this looks at broken into rows first, at the top of the
+    // text, where finding one taller than it was counted moves nothing: a
+    // line broken for the first time above the view moves the offset with
+    // it, and a sum of rows taken across such a move would not be the
+    // place the editor scrolled to.
+    const counted = Array.from(
+      { length: 25 },
+      (_, line) =>
+        (
+          node as unknown as { _wrapOf(line: number): { starts: number[] } }
+        )._wrapOf(line).starts.length,
+    );
+    const rowsOf = (line: number): number => counted[line];
+    const above = (line: number): number =>
+      counted.slice(0, line).reduce((a, b) => a + b, 0);
     assert.ok(
-      rowsOf(10) > 2 && rowsOf(10) < 9,
+      rowsOf(10) > 1 && rowsOf(10) < 8,
       `line 10 is ${rowsOf(10)} rows, and the view ten ${at}`,
     );
 
@@ -2724,7 +2757,9 @@ test('lineWrapping: scrollToLine, firstVisibleLine and onScroll speak lines, at 
     assert.ok(handle.scrollBy(0, lineHeight));
     assert.strictEqual(handle.firstVisibleLine, 10, `a row into line 10 ${at}`);
     assert.strictEqual(events.at(-1)!.firstVisibleLine, 10);
-    assert.ok(handle.scrollBy(0, (rowsOf(10) - 1) * lineHeight));
+    // the rest of its rows and half of line 11's one: the offsets are whole
+    // pixels, so a scroll to a row's very edge lands a fraction either side
+    assert.ok(handle.scrollBy(0, (rowsOf(10) - 0.5) * lineHeight));
     assert.strictEqual(
       handle.firstVisibleLine,
       11,
@@ -2734,17 +2769,17 @@ test('lineWrapping: scrollToLine, firstVisibleLine and onScroll speak lines, at 
     // only as far as shows it, and to the middle
     assert.ok(handle.scrollToLine(15, 'nearest'));
     near(
-      handle.scrollTop + 10 * lineHeight,
+      handle.scrollTop + handle.viewportHeight,
       above(16) * lineHeight,
       `line 15's last row at the bottom ${at}`,
-      1 / s + 0.5,
+      1 / s + 0.01,
     );
     assert.ok(handle.scrollToLine(13, 'center'));
     near(
       above(13) * lineHeight + 0.5 * lineHeight - handle.scrollTop,
-      5 * lineHeight,
+      handle.viewportHeight / 2,
       `the one-row line 13 in the middle ${at}`,
-      1 / s + 0.5,
+      1 / s + 0.01,
     );
     // a line taller than the view goes to the top, where it starts
     assert.ok(rowsOf(20) > 10, `line 20 is ${rowsOf(20)} rows ${at}`);
@@ -2878,25 +2913,17 @@ test('lineWrapping: a scroll, a key and an edit paint what a full repaint would,
 
 test('lineWrapping: fifty thousand lines open and jump laying out only what is shown, and the view holds still while what is above it is broken', async () => {
   // A line nobody has looked at is counted from its length. Every fourth is
-  // a paragraph; and of every sixteen, two are a row of long words that
-  // wraps a word a row — more rows than their length says — and one is two
-  // words with spaces between them that hang off the first row — fewer.
-  // Which is what a scroll up onto them finds out.
-  const long = `${'x'.repeat(20)} `.repeat(10).trimEnd();
-  const spaced = `a${' '.repeat(300)}b`;
-  const value = Array.from({ length: 50_000 }, (_, i) =>
-    i % 16 === 15 || i % 16 === 13
-      ? long
-      : i % 16 === 14
-        ? spaced
-        : i % 4 === 0
-          ? `${i} ${PARAGRAPH}`
-          : `line ${i}`,
-  ).join('\n');
+  // a paragraph; and of every sixteen, three are ten words each wider than
+  // half a row, which wrap a word a row — more rows than their length says
+  // — and one is two letters with spaces between them that hang off the
+  // first row — fewer. Which is what a scroll up onto them finds out. The
+  // words are sized from the columns a row holds, which are the face's: a
+  // word of twenty letters was one a row on a Mac and what its length said
+  // on Linux.
   const ref = React.createRef<CodeEditorHandle>();
   await renderX11(
     h(CodeEditor, {
-      defaultValue: value,
+      defaultValue: '',
       lineWrapping: true,
       ref,
       style: { width: 300, height: 300, ...INSET },
@@ -2906,10 +2933,26 @@ test('lineWrapping: fifty thousand lines open and jump laying out only what is s
   const node = editorNode();
   const handle = ref.current!;
   const inside = node as unknown as {
+    _rowsColumns: number;
     _lineCache: Map<number, { wrap: unknown }>;
     _rows: { rowsOf(line: number): number };
     _wrapOf(line: number): { starts: number[] };
   };
+  const columns = inside._rowsColumns;
+  assert.ok(columns > 10, `${columns} columns a row`);
+  const word = 'x'.repeat(Math.floor(columns * 0.6));
+  const long = Array.from({ length: 10 }, () => word).join(' ');
+  const spaced = `a${' '.repeat(300)}b`;
+  handle.value = Array.from({ length: 50_000 }, (_, i) =>
+    i % 16 >= 12
+      ? i % 16 === 14
+        ? spaced
+        : long
+      : i % 4 === 0
+        ? `${i} ${PARAGRAPH}`
+        : `line ${i}`,
+  ).join('\n');
+  await act();
   const broken = (): number =>
     [...inside._lineCache.values()].filter((e) => e.wrap).length;
   assert.ok(broken() > 0 && broken() < 40, `${broken()} lines broken to open`);
@@ -2919,33 +2962,25 @@ test('lineWrapping: fifty thousand lines open and jump laying out only what is s
   assert.strictEqual(handle.firstVisibleLine, 40_000);
   assert.ok(broken() < 80, `${broken()} lines broken after the jump`);
 
-  // line 39,999 is a row of long words, guessed fewer rows than it takes
-  const guessed = inside._rows.rowsOf(39_999);
+  // The line above it is broken already where a sliver of it, under a
+  // pixel, is in view — which is the face's to say — and is broken here
+  // where it is not. The two above that nobody has seen: the spaced line,
+  // counted more rows than it takes, and ten words, counted fewer.
+  inside._wrapOf(39_999);
+  const guessedSpaced = inside._rows.rowsOf(39_998);
+  const guessedLong = inside._rows.rowsOf(39_997);
+  assert.ok(guessedSpaced > 2, `the spaced line counted ${guessedSpaced} rows`);
+  assert.ok(guessedLong < 10, `ten words counted ${guessedLong} rows`);
   node.select({ line: 40_000, ch: 0 }, { line: 40_000, ch: 0 });
   const before = node.caretRect().y;
   const { lineHeight } = node.metrics();
-  assert.ok(handle.scrollBy(0, -lineHeight));
-  await act();
-  assert.ok(
-    inside._wrapOf(39_999).starts.length > guessed,
-    `line 39999 takes ${inside._wrapOf(39_999).starts.length} rows, guessed ${guessed}`,
-  );
-  near(
-    node.caretRect().y,
-    before + lineHeight,
-    'the line at the top moved down a row, as the scroll said, and no more',
-    1,
-  );
-  assert.strictEqual(handle.firstVisibleLine, 39_999);
-  assert.ok(broken() < 80, `${broken()} lines broken`);
 
-  // Up past the rest of it and the spaced line, onto the last row of
-  // another long one: the spaced line was counted more rows than it takes,
-  // which brings the line above it into view as well, and that is broken
-  // before the scroll stops too
-  const guessedSpaced = inside._rows.rowsOf(39_998);
-  const rest = 10 - 1 + 2 + 1;
-  assert.ok(handle.scrollBy(0, -rest * lineHeight));
+  // Up past line 39,999's ten rows, the spaced line's two and onto the last
+  // of 39,997's. The spaced line found shorter than it was counted brings
+  // the line above it into view as well, and that is broken before the
+  // scroll stops too, or the line at the top moves under it.
+  const rows = 10 + 2 + 1;
+  assert.ok(handle.scrollBy(0, -rows * lineHeight));
   await act();
   assert.strictEqual(inside._wrapOf(39_999).starts.length, 10, 'a word a row');
   assert.strictEqual(
@@ -2953,14 +2988,15 @@ test('lineWrapping: fifty thousand lines open and jump laying out only what is s
     2,
     'the spaces hang',
   );
-  assert.ok(guessedSpaced > 2, `guessed ${guessedSpaced} rows`);
+  assert.strictEqual(inside._wrapOf(39_997).starts.length, 10);
   near(
     node.caretRect().y,
-    before + (1 + rest) * lineHeight,
-    'the line at the top moved down as far as the scrolls said, and no more',
-    1,
+    before + rows * lineHeight,
+    'the line at the top moved down as far as the scroll said, and no more',
+    1.5,
   );
   assert.strictEqual(handle.firstVisibleLine, 39_997);
+  assert.ok(broken() < 80, `${broken()} lines broken`);
 
   // to the end and back
   node.focus();
@@ -2989,6 +3025,7 @@ test('lineWrapping: a line in pieces is broken only as far as the view asks', as
   );
   const node = editorNode();
   const inside = node as unknown as {
+    _rowsColumns: number;
     _lineEntry(line: number): {
       layout: unknown;
       wrap: { starts: number[]; done: boolean } | null;
@@ -3010,9 +3047,11 @@ test('lineWrapping: a line in pieces is broken only as far as the view asks', as
   const done = inside._lineEntry(0).wrap!;
   assert.ok(done.done, 'past it, the line is broken to its end');
   assert.strictEqual(laidOut(layout), layout.chunks.length);
-  // its rows are the line, each starting where the one before stopped
+  // its rows are the line: no more than a row's columns each, and the
+  // space each ends on
   const rows = done.starts.length;
-  assert.ok(rows > 1000, `${rows} rows`);
+  const most = Math.floor(inside._rowsColumns) + 1;
+  assert.ok(rows >= line.length / most, `${rows} rows of ${most} at most`);
   await userEvent.key(XK_UP);
   assert.strictEqual(node.selection.head.line, 0, 'Up is the line’s last row');
   assert.ok(node.selection.head.ch > line.length - 200);

@@ -1767,16 +1767,25 @@ export class CodeEditorNode extends Node implements CodeEditorHandle {
     const index = this._rows;
     if (!index || index.rowsOf(line) === rows) return;
     const lineH = this._lineH;
-    const top =
+    const topRow =
       lineH > 0 && this._scrollY > 0
-        ? index.lineAt(Math.floor((this._scrollY + 0.5) / lineH))
+        ? Math.floor((this._scrollY + 0.5) / lineH)
         : 0;
+    const top = topRow > 0 ? index.lineAt(topRow) : 0;
     const delta = index.set(line, rows);
     if (delta === 0) return;
     this._rowsEpoch++;
     if (line < top) {
+      // The row at the top moves down by `delta` rows. A row is not a
+      // whole number of pixels, so the offset is rounded, and rounding
+      // alone can leave a sliver of the row above over half a pixel —
+      // which makes that row the top one. Held to the row instead.
       const exact = this._scrollY + this._anchorRest + delta * lineH;
-      this._scrollY = Math.max(0, Math.round(exact));
+      const row = topRow + delta;
+      let y = Math.round(exact);
+      y = Math.max(y, Math.ceil(row * lineH - 0.5));
+      y = Math.min(y, Math.ceil((row + 1) * lineH - 0.5) - 1);
+      this._scrollY = Math.max(0, y);
       this._anchorRest = this._scrollY > 0 ? exact - this._scrollY : 0;
       this._anchorShift = true;
     }
