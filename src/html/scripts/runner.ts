@@ -541,6 +541,13 @@ export class ScriptRunner {
     // as HTML's "the end" queues what it tells, since a `close` reaches it
     // from inside the page's op, and a frame's `onload` set after it heard
     // nothing
+    this.host.reopenOwn = () => {
+      this._parsed = false;
+      this._loaded = false;
+      this._ready = 'loading';
+      this._aborted = false;
+      this._queue = [];
+    };
     this.host.ownWritten = () => {
       this.engine.call('__writing', [false]);
       setTimeout(() => {

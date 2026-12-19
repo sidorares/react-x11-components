@@ -5033,6 +5033,10 @@ export class DomHost {
    *  (`_frameWrite`), has come to its end: set by the runner, which then
    *  takes it as parsed and loaded, as a view would tell it. */
   ownWritten: (() => void) | null = null;
+  /** The realm's own document opened again once its parse ended (HTML
+   *  8.4.2), whose parse and `load` are to come again: set by the runner,
+   *  which forgets that it was parsed and loaded. */
+  reopenOwn: (() => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -19533,6 +19537,9 @@ export class DomHost {
         driving: false,
       };
       this._openParsers.set(doc, parser);
+      // its own, which its runner took as parsed and loaded: what this
+      // parse reaches the end of is told again, its frame's `load` too
+      if (doc === this.document) this.reopenOwn?.();
     }
     const running = parser.running[parser.running.length - 1];
     // from a script of its own as it runs: in at the insertion point after

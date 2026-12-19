@@ -2542,6 +2542,35 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   assert.equal(await until(s, 'recorded'), '7');
 });
 
+test("a frame's document opened again after its scripts took a realm of their own is parsed by that realm and loads again", async () => {
+  // HTML 8.4.2: WPT's html5lib_write reuses each frame, `open`, `write` and
+  // `close` a test at a time, and the second document of a frame whose
+  // first had a script never told its frame `load`
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const f = document.getElementById('f');
+      let n = 0;
+      const go = () => {
+        n += 1;
+        f.onload = () => {
+          console.log('frame' + n, f.contentDocument.head.innerHTML + ' ' + (window.ran || []).join());
+          if (n < 3) setTimeout(go, 0);
+        };
+        f.contentDocument.open();
+        f.contentDocument.write("<!doctype html><script>parent.ran = (parent.ran || []).concat(" + n + ")<\\/script><script>" + n + "</SCRIP");
+        f.contentDocument.close();
+      };
+      go();
+    `)}`,
+  );
+  assert.match(await until(s, 'frame1', 3000), / 1$/);
+  assert.match(
+    await until(s, 'frame2', 3000),
+    /<script>2<\/SCRIP<\/script> 1,2$/,
+  );
+  assert.match(await until(s, 'frame3', 3000), / 1,2,3$/);
+});
+
 test("a frame's document written and never closed goes where its window's location sends it, and the page stays", async () => {
   // WPT's execution-timing/083: its realm was made before any view, with
   // the page's seams, and the frame's `location` navigated the page, whose

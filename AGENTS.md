@@ -5867,6 +5867,16 @@ each styled all of the page again. Six things are load-bearing:
   `async` script's write, and a module's own, still write nothing. **Anything
   new that runs a script element's code from a file raises it too**, or the
   page that script was written for is replaced by what it writes.
+- **A realm's own document opened again ends again** (`reopenOwn`, from
+  `_frameWrite` as it makes the document a parser of its own): its runner
+  forgets that it was parsed and loaded, so the end of the new parse tells
+  `DOMContentLoaded`, `load` and its frame's `load` once more. Its `open()`
+  runs in its own realm whoever calls it, since a same-origin frame's
+  `contentDocument` is that realm's document. WPT's `html5lib_write` reuses
+  each of its frames, a test at a time, and every second document of a frame
+  whose first had a script never loaded. **Anything new a runner tells once
+  for a document is reset there too**, or a document written a second time
+  waits for it.
 
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
