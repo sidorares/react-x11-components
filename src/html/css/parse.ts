@@ -3834,7 +3834,12 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
         !/^[\w-]/.test(own.slice(1))
           ? parent + own.slice(1)
           : replaceNesting(own, `:is(${parent})`);
-      if (!isSelector(resolved) || hasInHas(resolved)) return null;
+      // a `&` forgives nothing, though it is written as an `:is()`: a
+      // `:has()` it puts in another makes no selector (WPT's has-nesting)
+      const strict = /:has\(/i.test(parent)
+        ? replaceNesting(own, `:-rx-nesting(${parent})`)
+        : resolved;
+      if (!isSelector(resolved) || hasInHas(strict)) return null;
       out.push(resolved);
     }
   }

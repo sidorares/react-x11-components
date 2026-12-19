@@ -575,6 +575,14 @@ test("a page's selector is closed where it ends open, its & is :scope, :is() and
      r.push(getComputedStyle(d).color);
      try { document.styleSheets[0].insertRule('.a:has(.b:has(.c)) {}'); r.push('inserted'); }
      catch (e) { r.push(e.name); }
+     // an :is() around the inner :has() forgives the entry it is in, and
+     // the rule stands, matching nothing (parse-has-forgiving-selector)
+     for (var s of [':has(:is(:has(*)))', ':is(:has(:has(*)))', '.x:has(:not(:has(*)))']) {
+       try { document.styleSheets[0].insertRule(s + ' { color: rgb(255, 0, 0) }');
+         r.push(document.styleSheets[0].cssRules[0].selectorText); }
+       catch (e) { r.push(e.name); }
+     }
+     r.push(getComputedStyle(d).color);
      return r;`,
   );
   assert.deepEqual(out, [
@@ -587,6 +595,10 @@ test("a page's selector is closed where it ends open, its & is :scope, :is() and
     false,
     'rgb(0, 0, 255)',
     'SyntaxError',
+    ':has(:is(:has(*)))',
+    ':is(:has(:has(*)))',
+    'SyntaxError',
+    'rgb(0, 0, 255)',
   ]);
 });
 
