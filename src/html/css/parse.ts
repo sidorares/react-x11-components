@@ -616,17 +616,7 @@ export function importHead(text: string, base: string | null): ImportStep[] {
   let i = 0;
   while (i < text.length) {
     i = skipTrivia(text, i);
-    if (i >= text.length) break;
-    if (text[i] !== '@' || !startsIdent(text, i + 1)) {
-      // a style rule whose selector is none is dropped as the parse drops
-      // it, and closes nothing: an `@import` after `# { … }` still counts
-      const blockAt = scanTo(text, i, '{');
-      if (blockAt >= text.length) break;
-      const selectors = rawSelectors(trimSelector(text.slice(i, blockAt)));
-      if (selectors?.every((s) => qualifiedSelector(s) !== null)) break;
-      i = readBlock(text, blockAt).end;
-      continue;
-    }
+    if (text[i] !== '@' || !startsIdent(text, i + 1)) break;
     const at = readAtRule(text, i);
     i = at.end;
     const name = at.name.toLowerCase();

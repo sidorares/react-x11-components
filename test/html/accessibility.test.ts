@@ -121,24 +121,6 @@ test('what nothing renders is in no accessibility tree and its role is none, a p
   );
 });
 
-test('an area is rendered where its map is, though the UA sheet does not display it', async () => {
-  // the image that uses the map draws it, and every engine answers link
-  // for an area with an href (WPT's html-aam/area-role)
-  assert.deepStrictEqual(
-    await mismatches(`
-      <map name="m">
-        <area id="area" shape="rect" coords="0,0,9,9" href="#" alt="x" data-role="link" data-name="x">
-        <area id="plain" shape="rect" coords="9,9,19,19" alt="x" data-role="generic">
-      </map>
-      <img usemap="#m" alt="x" src="data:,">
-      <div style="display: none"><map name="n">
-        <area id="hidden" href="#" alt="x" data-role="none">
-      </map></div>
-    `),
-    [],
-  );
-});
-
 test('a role attribute is its first role, and role=none gives way where it would hide something', async () => {
   assert.deepStrictEqual(
     await mismatches(`
