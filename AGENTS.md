@@ -10704,7 +10704,8 @@ through `colorFieldsOf`, the `oklab()` as the source. An interpolation runs
 in Oklab only where an end is an `oklab()`, which no field holds of itself:
 an additive animation's sum is a `color(srgb …)`, and taken for a modern
 colour it ran every composition in Oklab. Two legacy colours run in sRGB as
-before. **Anything new that runs
+before. A `background-color` kept as null, its initial value, is transparent
+black to `colorEnd`, or nothing runs from it. **Anything new that runs
 a colour field reads its ends through `colorEnd` and writes it through
 `colorFieldsOf`**, or a `color-mix()` runs as the `rgb()` it draws as and
 reads back as one. A transition a page sought with its effect filling
