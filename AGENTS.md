@@ -4012,7 +4012,11 @@ with none matches nothing, in the cascade (`compileSelector`) as in a page's
 query (`_query`). Only a selector that fails is rewritten, so one that
 compiles costs nothing more. A `:has()` inside a `:has()` is no selector
 (14.1), refused in `rawSelectors` and `sheetInsert`, and dropped where an
-`:is()` or a `:where()` holds it. A page's query is closed where it ends open
+`:is()` or a `:where()` holds it, between the two `:has()`s or around both
+(`hasInHas` asks for one), so `:has(:is(:has(*)))` is a rule that matches
+nothing. A `&` forgives nothing, though it is written as an `:is()`:
+**anything that asks `hasInHas` of a nested selector writes its `&` as no
+`:is()`** (`nestedSelectors`' `strict`). A page's query is closed where it ends open
 (`closedSelector`, CSS Syntax 3, 4.3), and its `&` is `:scope`, before
 anything reads it.
 
