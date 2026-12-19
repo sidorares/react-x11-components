@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { embedderPolicyOf } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -1341,6 +1342,11 @@ export class PageWorkers implements PageWorkersLike {
             policy: referrerPolicyOfHeaders(response.headers),
             csp: response.headers.filter(([k]) =>
               /^content-security-policy(-report-only)?$/i.test(k),
+            ),
+            // and its embedder policy, a worker's own (HTML 7.1.4)
+            embedder: embedderPolicyOf(
+              response.headers,
+              trustworthy(response.url || url),
             ),
           }
         : // an import's, with where it came from, which says whose its
