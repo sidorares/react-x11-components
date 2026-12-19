@@ -3663,7 +3663,11 @@ export class HtmlViewNode extends Node {
     const base = this._speculativeBase(found);
     // the URL as the store keys it, by CORS where an image asks so
     const { url: written, mode } = corsOfKey(url);
-    const absolute = base ? resolveUrl(written, base) : written;
+    // a query in the document's encoding, as the element's will be: a
+    // `<meta charset>` the scan meets is no part of it (HTML 13.2.7)
+    const absolute = base
+      ? resolveUrl(written, base, this._urls.encoding)
+      : written;
     const self = this._urls.base ? originOf(this._urls.base) : '';
     const csp = {
       url: absolute,
@@ -7307,9 +7311,18 @@ export class HtmlViewNode extends Node {
       // — up to an eighth of the document, past which the build of all of
       // it the other way costs less
       const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+      // A marker is no box, and is made with its item as the boxes are
+      // built: one that reads the side that moved, under an item whose own
+      // style may come out as it was, is built again with the item, where
+      // a restyle in place kept the marker of the first width
+      // (css-pseudo/marker-content-014)
+      const markers =
+        cascade.pseudoReadsViewport(sides) &&
+        [...readers].some((el) => !!this._boxOf(tree, el)?.marker);
       const inPlace =
         readers.size > 0 &&
         !rootReads &&
+        !markers &&
         !(rootFont && cascade.pseudoReadsRoot(rootFont));
       // and a `::before` or an `::after` that reads it is made again with
       // its element, which is among the readers (`viewportReaders`): Apple's
