@@ -2394,9 +2394,11 @@ nor does one of an element that is not being rendered (`_renderedForFocus`),
 which a `focus()` had put the focus on, owed, to wait for a widget that
 never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
-that has one, in the flat tree, with `display: none` between counting only
-where the canvas's document runs no scripts and the canvas shows its
-fallback — where it is an `<area>`, and where the outermost `<svg>` around
+that has one, in the flat tree, but where `display: none` on it or between
+it and the canvas keeps it from the focus, whether or not the document runs
+scripts, a container query of the canvas's size among what can say so
+(WPT's canvas-descendants-focusability-003, canvas-as-container-005) —
+where it is an `<area>`, and where the outermost `<svg>` around
 it has one, a drawing's element and the HTML in its `<foreignObject>`
 among them. **Anything new that has the focus taken by what has no box of
 the document's says so there.**
