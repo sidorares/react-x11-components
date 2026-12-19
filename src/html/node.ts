@@ -39,6 +39,8 @@
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
+  addressOrigin,
+  embeddingAllowed,
   respondsToEmbedding,
   setFrameContentSize,
   watchFrameSizes,
@@ -943,6 +945,10 @@ export interface HtmlViewProps {
   embedderScheme?: 'light' | 'dark';
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
+  /** The origin of the document that frame is in, which the document's
+   *  `<meta name=responsive-embedded-sizing>` has to allow before it gives
+   *  the frame its size (`embeddingAllowed`). Absent, the document's own. */
+  embedderOrigin?: string;
   /** What a `<canvas>` shows: an image `ctx.drawImage` takes — an ntk
    *  `Image` of the canvas's pixels — or null for nothing, drawn in its
    *  content box as an `<img>` is. `canvasChanged` says it changed. */
@@ -6531,6 +6537,19 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** The origin of the document's address, the `baseUrl` prop: what a
+   *  `'self'` in its `<meta name=responsive-embedded-sizing>` names. An
+   *  `about:srcdoc` or `about:blank` document is of the document it is
+   *  embedded in, whose origin its address does not say. */
+  private _ownOrigin(): string {
+    const props = this._props();
+    const url = props.baseUrl ?? '';
+    if (/^about:/i.test(url) && props.embedderOrigin) {
+      return props.embedderOrigin;
+    }
+    return addressOrigin(url);
+  }
+
   /**
    * The window's `requestResize()` (CSS Sizing 4, 5.3.2): the document's
    * pending style and layout brought up to date, and its frame given the
@@ -6602,7 +6621,11 @@ export class HtmlViewNode extends Node {
       // its first layout from here on says (CSS Sizing 4, 5.3.1)
       const frame = props.frameElement;
       if (frame) {
-        this._sizesFrame = respondsToEmbedding(doc);
+        this._sizesFrame = embeddingAllowed(
+          respondsToEmbedding(doc),
+          props.embedderOrigin,
+          this._ownOrigin(),
+        );
         this._frameSizeOwed = this._sizesFrame;
         if (!this._sizesFrame) setFrameContentSize(frame, null);
       }
