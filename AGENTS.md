@@ -6837,8 +6837,15 @@ closes a way out a DOM binding opens by accident:
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables, its body's height and its line heights are a
-  standards document's. A stylesheet a quirks document asks for says so
+  otherwise yet: its tables and its body's height are a standards
+  document's. Its line heights take the line height calculation quirk
+  (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
+  only where the block holds text on it outside every inline box, a line
+  of a `<br>` alone is as tall as the `<br>`'s own line height, and a
+  `<br>` beside anything else takes no room. **Anything that lets a
+  quirks-mode line keep one layout's geometry asks `quirkLine` first**, as
+  `shortOfStrut` does, or a line of spans or a `<br>` keeps the strut's
+  height. A stylesheet a quirks document asks for says so
   (`ResourceRequest.quirks`), since the network that judges a sheet's type
   knows no document: one of the page's own origin is a sheet whatever its
   type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a

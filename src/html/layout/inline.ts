@@ -4923,6 +4923,55 @@ export const quirkLines = { any: false };
  */
 const QUIRK_STRUTS = new WeakSet<InlineDecoration>();
 
+/**
+ * What a quirks-mode line's text says of its strut (Quirks Mode Standard
+ * 3.3, the line height calculation quirk): whether the block's own inline
+ * box holds text on it, outside every inline box, without which its strut
+ * takes no room; and which of the texts are a `<br>` alone, by their place
+ * on the line, with the break. Text all in a `<span>` of a smaller line
+ * height is as tall as the span makes it, and a line holding a `<br>` and
+ * nothing else is as tall as the `<br>`'s own line height, as all three
+ * engines have it (WPT's br-line-height-*-quirks); on a line with
+ * anything else a `<br>` takes no room at all.
+ */
+function quirkLine(texts: readonly LineText[]): {
+  root: boolean;
+  breaks: Map<number, Box>;
+} {
+  let root = false;
+  const breaks = new Map<number, Box>();
+  for (let i = 0; i < texts.length; i += 1) {
+    const text = texts[i];
+    const natural = text.layout.lines[text.layoutLine];
+    let brk: Box | null = null;
+    let other = false;
+    for (const run of natural?.runs ?? []) {
+      const at = text.spans.boxAt?.(run.start);
+      if (!at) {
+        if (!controlsAlone(run)) {
+          other = true;
+          root = true;
+        }
+        continue;
+      }
+      if (at.kind === 'break') {
+        brk = at;
+        continue;
+      }
+      other = true;
+      if (at.parent?.kind !== 'inline') root = true;
+    }
+    // a line of a `<br>` alone, whose line feed its engine lays out as no
+    // run at all
+    if (!brk && !other && natural) {
+      const at = text.spans.boxAt?.(natural.start);
+      if (at?.kind === 'break') brk = at;
+    }
+    if (brk && !other) breaks.set(i, brk);
+  }
+  return { root, breaks };
+}
+
 function quirkStrut(
   strut: InlineDecoration,
   quirks: boolean,
@@ -4989,9 +5038,10 @@ function finishLine(
   // empty inline box does not: an empty `<rb>` made one, and what is
   // positioned in it stood on its baseline (WPT's contain-paint-005)
   const quirky = strut !== null && QUIRK_STRUTS.has(strut);
+  const quirk = quirky ? quirkLine(open.texts) : null;
   const held =
     strut &&
-    (open.texts.length > 0 ||
+    ((quirk ? quirk.root : open.texts.length > 0) ||
       open.atomics.some(
         (placed) =>
           placed.box.style.display.startsWith('inline') &&
@@ -5037,18 +5087,38 @@ function finishLine(
       continue;
     }
     const natural = open.texts[i].layout.lines[open.texts[i].layoutLine];
+    // A `<br>` on a quirks-mode line takes its own line height where it is
+    // all the line holds, and none where it holds anything else (`quirkLine`)
+    if (quirk && boxed && quirk.breaks.has(i)) {
+      if (
+        open.texts.length > 1 ||
+        open.atomics.length > 0 ||
+        open.edges.length > 0
+      ) {
+        continue;
+      }
+      // its room whole, a descent below nothing and all: a line height
+      // under its face's leaves an ascent past the line's top
+      const room = strutOf(boxed.fonts, quirk.breaks.get(i)!.style);
+      ascent = room.ascent;
+      descent = room.descent;
+      continue;
+    }
     // with its leading shared as the strut's is: it is drawn on the line's
     // baseline, wherever its engine put its own
     let own = lineAscent(natural);
     let under = natural.height - own;
     // and no taller than its boxes are, where their line heights say how
-    // tall that is: asked only of a text that reaches past the strut
+    // tall that is: asked only of a text that reaches past the strut, or of
+    // any on a quirks-mode line the strut does not hold
     if (
       boxed &&
       strut &&
-      (own > strut.ascent + ROOM_EPS || under > strut.descent + ROOM_EPS)
+      ((quirk !== null && !held) ||
+        own > strut.ascent + ROOM_EPS ||
+        under > strut.descent + ROOM_EPS)
     ) {
-      const room = boxRoom(boxed, open.texts[i], natural);
+      const room = boxRoom(boxed, open.texts[i], natural, quirk !== null);
       if (room) {
         own = Math.min(own, room.ascent);
         under = Math.min(under, room.descent);
@@ -9018,6 +9088,24 @@ function shortOfStrut(
     const line = lines[i];
     const holds = i === 0 && first ? first : strut;
     if (!holds) continue;
+    // a quirks-mode line the quirk makes another height (`quirkLine`)
+    if (strut && QUIRK_STRUTS.has(strut) && line.texts.length) {
+      const quirk = quirkLine(line.texts);
+      if (quirk.breaks.size > 0) return true;
+      if (!quirk.root && boxed) {
+        for (const text of line.texts) {
+          const natural = text.layout.lines[text.layoutLine];
+          const room = natural && boxRoom(boxed, text, natural, true);
+          if (
+            room &&
+            (room.ascent < holds.ascent - 0.5 ||
+              room.descent < holds.descent - 0.5)
+          ) {
+            return true;
+          }
+        }
+      }
+    }
     // its room as the strut's is worked out, whichever baseline the layout
     // it is drawn with could keep (`layoutLift`)
     const text = line.texts.length === 1 ? line.texts[0] : null;
@@ -9138,6 +9226,9 @@ function boxRoom(
   boxed: BoxRooms,
   text: LineText,
   natural: TextLayoutLike['lines'][number],
+  /** Leaving out a `<br>`'s, as a quirks-mode line does where it holds
+   *  anything else (`quirkLine`). */
+  breaksOut = false,
 ): InlineDecoration | null {
   let ascent = -Infinity;
   let descent = -Infinity;
@@ -9148,6 +9239,7 @@ function boxRoom(
       if (controlsAlone(run)) continue;
       return null;
     }
+    if (breaksOut && at.kind === 'break') continue;
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
