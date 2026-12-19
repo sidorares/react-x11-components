@@ -10418,7 +10418,10 @@ element, so a document built again finds them — and the cascade asks it
 for each animation's progress as it styles the element, interpolates the
 computed values between the frames around it (`css/interpolate.ts`) and
 applies them at the animation origin, as declarations that carry their
-computed fields (`Declaration.computed`). Three things are load-bearing. A
+computed fields (`Declaration.computed`). A name no `@keyframes` answers,
+in the tree whose rule named it, makes no run at all (CSS Animations 1, 3):
+`getAnimations()` lists the runs, and one for a missing name was a shadow
+tree's keyframes seeming to leak to the page. Three things are load-bearing. A
 style an animation runs in is that element's alone, since its animations
 started when it did, so `sharedStyleFor` shares none. A frame restyles
 the animated elements through the hover's path (`_restyleInPlace`) — which
