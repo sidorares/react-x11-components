@@ -29,6 +29,7 @@ import { nodeModule } from './platform.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
+  MessagePortLike,
   WorkerThreadsModule,
 } from './platform.js';
 
@@ -65,6 +66,28 @@ const WORKER_TIMEOUT_MS = 30_000;
  *  an `importScripts`. */
 const WORKER_CEILING_MS = 60_000;
 
+const port = parentPort!;
+const tell = (message: FromWorker): void => port.postMessage(message);
+
+// every module this thread starts with is in by here
+tell({ kind: 'up' });
+
+/** What this thread is a worker as: what it was started with, or, for a
+ *  thread started ahead of the worker that takes it (`threadFor` in
+ *  `workers.ts`), what it is handed on a port of its own. Not on the
+ *  parent's port, whose messages wait for the listener below where a
+ *  first listener would have started it early and dropped them. */
+const given = workerData as WorkerThreadData | { spare: MessagePortLike };
+const threadData: WorkerThreadData =
+  'spare' in given
+    ? await new Promise<WorkerThreadData>((resolve) =>
+        given.spare.on('message', (data: WorkerThreadData) => {
+          given.spare.close();
+          resolve(data);
+        }),
+      )
+    : given;
+
 const {
   init,
   userAgent,
@@ -79,13 +102,8 @@ const {
   gpuLock,
   gpuInflight,
   born,
-} = workerData as WorkerThreadData;
-const port = parentPort!;
+} = threadData;
 const word = new Int32Array(flag);
-const tell = (message: FromWorker): void => port.postMessage(message);
-
-// every module this thread starts with is in by here
-tell({ kind: 'up' });
 
 /** A worker has no `<Html>`: what a script could ask of a layout answers
  *  nothing. */

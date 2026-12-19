@@ -7411,6 +7411,18 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker after the first takes a thread started ahead of it**
+  (`threadFor`): loading a thread's modules is most of what starting a
+  worker costs, some 600 ms from source, and WPT's
+  `dedicated-worker-import-csp` starts eleven module workers one after
+  another in its ten seconds. One is kept for the process, unref'd, its
+  modules in, let go after `SPARE_IDLE_MS`, and handed what the worker is on
+  a port of its own, never the parent's, whose first listener would start
+  it and drop what the page posts before the thread listens. So **nothing a
+  thread reads at module scope may say what worker it is**: that is
+  `threadData`, after the await. A test that holds what a thread does as it
+  starts turns the spare off first (`useSpareThreads(false)`, and awaits
+  it).
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from

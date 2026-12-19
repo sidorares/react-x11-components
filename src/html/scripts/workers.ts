@@ -75,6 +75,9 @@ declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 declare const performance: { now(): number; timeOrigin: number };
 declare const URL: UrlClass;
 declare const setTimeout: (fn: () => void, ms: number) => { unref?(): void };
+declare const clearTimeout: (timer: unknown) => void;
+declare const setInterval: (fn: () => void, ms: number) => unknown;
+declare const clearInterval: (timer: unknown) => void;
 declare const AbortController: AbortControllerClass;
 type AbortController = InstanceType<AbortControllerClass>;
 
@@ -449,6 +452,170 @@ export const workerResourceLimits = {
   maxYoungGenerationSizeMb: 16,
 };
 
+/** How long a thread started ahead waits for a worker to take it before it
+ *  is let go: a page that starts one worker starts more as a rule, and one
+ *  that stopped has no thread held for it after this. */
+const SPARE_IDLE_MS = 30_000;
+
+/** A thread started before a worker asks for one: its modules are loaded
+ *  as a thread's are, and it waits for what a worker is to it
+ *  (`WorkerThreadData`) on a port of its own. Loading them is most of what
+ *  starting a worker costs, half a second from source and a good part of it
+ *  from the build, which a page that makes workers one after another paid
+ *  for each. One is kept, for the process, made once a worker has started
+ *  a thread, and let go after `SPARE_IDLE_MS`. It holds the process open
+ *  for nothing while it waits (`unref`). */
+interface SpareThread {
+  thread: WorkerLike;
+  take: { postMessage(message: unknown, transfer?: unknown[]): void };
+  /** the limits it was started with, which a test may have changed since */
+  limits: string;
+  up: boolean;
+  /** what its owner listens with once it is taken */
+  heard: {
+    message: ((m: FromWorker) => void)[];
+    error: ((e: Error) => void)[];
+    exit: ((code: number) => void)[];
+  };
+  taken: boolean;
+  gone: boolean;
+  /** settled as its thread exits */
+  exited: Promise<void>;
+}
+
+let spareThread: SpareThread | null = null;
+let spareTimer: unknown = null;
+let sparesOn = true;
+
+/** Whether workers start on a thread started ahead, and whether one is kept:
+ *  off, the one waiting is let go. For a test that holds what a thread does
+ *  as it starts. */
+export function useSpareThreads(on: boolean): Promise<void> {
+  sparesOn = on;
+  const spare = spareThread;
+  if (on || !spare) return Promise.resolve();
+  dropSpare(spare);
+  return spare.exited;
+}
+
+function limitsKey(): string {
+  return JSON.stringify(workerResourceLimits);
+}
+
+/** Start the spare, where there is none. */
+function primeSpare(): void {
+  if (spareThread || !sparesOn) return;
+  const { port1, port2 } = new MessageChannel();
+  const source = threadSource();
+  const thread = new Thread(source, {
+    workerData: { spare: port2 },
+    transferList: [port2],
+    name: 'worker',
+    eval: typeof source === 'string',
+    resourceLimits: { ...workerResourceLimits },
+  });
+  thread.unref();
+  let exit = (): void => {};
+  const spare: SpareThread = {
+    exited: new Promise<void>((resolve) => (exit = resolve)),
+    thread,
+    take: port1,
+    limits: limitsKey(),
+    up: false,
+    heard: { message: [], error: [], exit: [] },
+    taken: false,
+    gone: false,
+  };
+  (port1 as { unref?(): void }).unref?.();
+  thread.on('message', (m: FromWorker) => {
+    if (m.kind === 'up') spare.up = true;
+    if (spare.taken) for (const fn of spare.heard.message) fn(m);
+  });
+  thread.on('error', (error: Error) => {
+    if (spare.taken) for (const fn of spare.heard.error) fn(error);
+    else dropSpare(spare);
+  });
+  thread.on('exit', (code: number) => {
+    spare.gone = true;
+    exit();
+    if (spare.taken) for (const fn of spare.heard.exit) fn(code);
+    else if (spareThread === spare) spareThread = null;
+  });
+  spareThread = spare;
+  armSpareTimer();
+}
+
+function armSpareTimer(): void {
+  if (spareTimer) clearTimeout(spareTimer);
+  const timer = setTimeout(() => {
+    spareTimer = null;
+    if (spareThread) dropSpare(spareThread);
+  }, SPARE_IDLE_MS);
+  timer.unref?.();
+  spareTimer = timer;
+}
+
+/** Let the spare go: once it is up, since a thread ended in the middle of
+ *  loading its modules can take the process with it (`PageWorkers.end`). */
+function dropSpare(spare: SpareThread): void {
+  if (spareThread === spare) spareThread = null;
+  if (spare.taken || spare.gone) return;
+  if (spare.up) void spare.thread.terminate();
+  else {
+    const wait = setInterval(() => {
+      if (spare.gone) clearInterval(wait);
+      else if (spare.up) {
+        clearInterval(wait);
+        void spare.thread.terminate();
+      }
+    }, 50);
+    (wait as { unref?(): void }).unref?.();
+  }
+}
+
+/** A thread for a worker: the spare, handed what the worker is, where one
+ *  is waiting, else one started for it; and a spare started for the next. */
+function threadFor(
+  data: WorkerThreadData,
+  name: string,
+): { thread: WorkerLike; up: boolean } {
+  const spare = spareThread;
+  let got: { thread: WorkerLike; up: boolean } | null = null;
+  if (spare && sparesOn && !spare.gone && spare.limits === limitsKey()) {
+    spareThread = null;
+    spare.taken = true;
+    spare.take.postMessage(data, [data.sync]);
+    spare.thread.ref();
+    const facade: WorkerLike = {
+      postMessage: (message, transfer) =>
+        spare.thread.postMessage(message, transfer),
+      on: ((event: 'message' | 'error' | 'exit', fn: never) => {
+        (spare.heard[event] as unknown[]).push(fn);
+      }) as WorkerLike['on'],
+      terminate: () => spare.thread.terminate(),
+      ref: () => spare.thread.ref(),
+      unref: () => spare.thread.unref(),
+    };
+    got = { thread: facade, up: spare.up };
+  }
+  if (!got) {
+    const source = threadSource();
+    got = {
+      thread: new Thread(source, {
+        workerData: data,
+        transferList: [data.sync],
+        name,
+        eval: typeof source === 'string',
+        resourceLimits: { ...workerResourceLimits },
+      }),
+      up: false,
+    };
+  }
+  primeSpare();
+  armSpareTimer();
+  return got;
+}
+
 let pageWorkersMade = 0;
 
 /** A blob URL's origin, as its path names it (`blob:<origin>/<id>`), or
@@ -591,20 +758,14 @@ export class PageWorkers implements PageWorkersLike {
       gpuInflight,
       born: performance.timeOrigin + performance.now(),
     };
-    const source = threadSource();
-    const thread = new Thread(source, {
-      workerData: data,
-      transferList: [port2],
-      name: init.name || init.url,
-      eval: typeof source === 'string',
-      resourceLimits: { ...workerResourceLimits },
-    });
+    const started = threadFor(data, init.name || init.url);
+    const thread = started.thread;
     /** Who holds the file locks this worker takes (`opfs.ts`), let go as
      *  its thread ends. */
     const owner = `worker:${this._uid}:${id}`;
     const running: Running = {
       thread,
-      up: false,
+      up: started.up,
       url: init.url,
       sync: port1,
       gpu: false,
