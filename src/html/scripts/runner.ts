@@ -2499,6 +2499,8 @@ export class ScriptRunner {
     const asker = {
       client: this.host.url,
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
+      // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
+      ...(worklet && { destination: worklet.destination }),
       // under what its importer's response said, its element's referrer
       // policy, or its document's
       referrerPolicy:

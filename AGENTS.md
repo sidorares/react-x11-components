@@ -3258,7 +3258,14 @@ URL, and a hop that is not potentially trustworthy carries none. So
 destination and its origin**, the browser's own navigation with no origin
 at all (`Sec-Fetch-Site: none`), and anything new that makes a request the
 host sends (`FetchRequest`) says its `mode` and `destination`, or it is a
-script's `fetch` to a server. Where the host follows the redirects a hop at
+script's `fetch` to a server. A resource's destination is its kind's
+(`RESOURCE_DESTINATIONS`) but where its request says another
+(`ResourceRequest.destination`, a worklet's module's), and what an
+`<embed>` or an `<object>` asks for is a navigation of the element, whatever
+it turns out to be: **anything new that asks for a resource whose kind is
+not what it is to Fetch says its `destination`**, or a server that keeps to
+fetch metadata reads a worklet's module as a page's script.
+Where the host follows the redirects a hop at
 a time (`_hops`), each hop carries the URLs before it (`through`), or a
 request that came home through another site reads `same-origin`. Only
 where nothing of that is there does `_exchange` hand the transport

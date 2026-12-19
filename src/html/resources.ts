@@ -109,6 +109,10 @@ export interface ResourceRequest {
    *  such a document's: same-site with nothing, so with no cookie that is
    *  only a site's own, and `Origin: null` where it sends one. */
   opaqueOrigin?: boolean;
+  /** Its destination where its kind does not say it (Fetch, "request
+   *  destination"): a worklet's module's, `audioworklet` or `paintworklet`,
+   *  where a script's is `script`. What `Sec-Fetch-Dest` says. */
+  destination?: string;
   /** The policy its `Referer` is made under (Referrer Policy): its
    *  element's `referrerpolicy`, else its document's, from its response's
    *  `Referrer-Policy` and its `<meta name="referrer">`. Absent, the
@@ -157,6 +161,7 @@ export type ResourceAsker = Pick<
   | 'referrerPolicy'
   | 'nextHop'
   | 'timing'
+  | 'destination'
 > &
   Partial<Pick<ResourceRequest, 'element'>>;
 

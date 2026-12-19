@@ -1868,6 +1868,9 @@ export class HtmlNetwork {
     // which no upgrade reaches (Mixed Content 2, 3.1: its destination is
     // neither an image's nor a media element's)
     const tag = asker.element?.name;
+    // and is a navigation of what the element holds, whatever it turns out
+    // to be (Fetch, "request destination": `embed` and `object`)
+    const frames = !!tag && FRAMES_DOCUMENTS.has(tag);
     const allowed = mixedContent(url, kind, page, tag);
     if (allowed === null) return refused;
     if (allowed !== url) {
@@ -1960,8 +1963,10 @@ export class HtmlNetwork {
               cors,
               opaque,
               {
-                mode: resourceMode(kind, cors),
-                destination: module ?? RESOURCE_DESTINATIONS[kind],
+                mode: frames ? 'navigate' : resourceMode(kind, cors),
+                destination:
+                  asker.destination ??
+                  (frames ? tag! : (module ?? RESOURCE_DESTINATIONS[kind])),
                 origin: opaque ? 'null' : originOf(asker.client ?? page),
                 referrer,
                 referrerPolicy: policy,
