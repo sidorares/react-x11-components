@@ -18591,6 +18591,31 @@ test('a focused control a fieldset or its own disabled disables lets the focus g
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'a blur BODY BODY');
 });
 
+test('a focused element that comes to be inert lets the focus go at the next rendering update', async () => {
+  // HTML 8.1.7.3, the focus fixup: what is inert is no focusable area, a
+  // field's as much as one a stop holds (WPT's dynamic-inert-on-focused-element)
+  const doc = await hosted(
+    '<input id="a"><div id="w"><div id="b" tabindex="-1">b</div></div>' +
+      '<div id="g"><p><span id="c" tabindex="-1">c</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function step(el, inert, next) { el.focus(); r.push(document.activeElement.id);' +
+      '  inert.inert = true;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement.tagName); next(); }); }); }' +
+      'requestAnimationFrame(function () {' +
+      '  var $ = function (id) { return document.getElementById(id); };' +
+      '  step($("a"), $("a"), function () { step($("b"), $("w"), function () {' +
+      '    step($("c"), $("g"), function () {' +
+      '      $("out").textContent = r.join(" "); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a BODY b BODY c BODY',
+  );
+});
+
 test("an input's list finds its datalist in a tree no document holds", async () => {
   // HTML 4.10.5.3.10, the first element of its tree with the ID (WPT's
   // input-list-detached)

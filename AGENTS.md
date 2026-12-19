@@ -2419,7 +2419,10 @@ something else does or it closes, which lets it go (`closeDialog`). And one
 whose element stops being a focusable area before anything took it — a host
 its own `:focus` makes `display: none` — is the rendering update's fixup's
 (`_waitingFocus`), as a stop's is, and the paint that finds it so wakes a
-frame for it.
+frame for it. What still holds the focus is asked too (`_focusedArea`), but
+only whether it came to be inert, which leaves its widget or stop mounted:
+**the fixup runs at every frame, so what it asks of an element that took the
+focus lays nothing out.**
 
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
