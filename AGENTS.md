@@ -9385,6 +9385,18 @@ a drawing came out whole. reactmelbourne.com's grain, a full-window rect at
 group took the fade. Every alpha the drawing sets is a fraction of the one
 it was lent at, and what it reads back is what it set.
 
+**A path's data reaches ntk cut at its first error** (`pathDataPrefix`,
+SVG 2, 9.5.4). ntk's `parseSvgPath` reads what follows a close that is no
+command letter as another close, for good (sidorares/ntk#591), so
+`d="M0 0 L3 -4 Z # suffix"` ran the process out of heap: one page could
+end the application. The copy cuts every path's `d` (`copyTree`), a drawing
+with such a path is always copied (`pathsToCut`), and the facade's own
+readers stop there too — `pathLines` for a box, keeping the command under
+way, and the page's `Path2D` at a number after a close. **Anything new that
+hands ntk a path's data goes through `pathDataPrefix`.** When an ntk release
+fixes #591, the copy no longer needs to be forced for it: drop `pathsToCut`
+and keep the cut, which is what a browser draws anyway.
+
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
 `HOVER_STATE`): what a press of any button, or Space held on a button or a
 box, is activating, every element around it in the flat tree, and a label's
