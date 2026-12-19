@@ -300,6 +300,7 @@ import {
   anPlusBValid,
   blockParts,
   cssInput,
+  importHead,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -308,6 +309,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  selectorWithoutComments,
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
@@ -432,6 +434,7 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
@@ -3754,9 +3757,68 @@ interface Observer {
  *  everything rather than what they reach. */
 const CHANGES_TOLD = 4000;
 
-/** The pseudo-classes that take an identifier, or a list of them, or a
- *  list of integers (`:heading()`): what css-select takes as any text. */
-const TAKES_AN_IDENT = /:(?:state|dir|lang|heading)\(/i;
+/**
+ * A page's selector with each `:host()` and `:host-context()` made a bare
+ * `:host`, which matches nothing in a query, as a featureless host matches
+ * nothing a query is asked of. css-what reads their argument as a selector
+ * list, and css-select then looks them up among its own functions alone and
+ * throws, where `:not(:host(.a))` is a selector that matches every element
+ * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
+ * asked before.
+ */
+function withoutHostArguments(selector: string): string {
+  if (!/:host(?:-context)?\(/i.test(selector)) return selector;
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < selector.length; i += 1) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') {
+        out += selector.slice(i, i + 2);
+        i += 1;
+        continue;
+      }
+      if (c === quote) quote = '';
+      out += c;
+      continue;
+    }
+    if (c === '\\') {
+      out += selector.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    const host = /^:host(?:-context)?\(/i.exec(selector.slice(i));
+    if (c === ':' && host && !/[\w-]/.test(selector[i - 1] ?? '')) {
+      let depth = 0;
+      let j = i + host[0].length - 1;
+      let inner = '';
+      for (; j < selector.length; j += 1) {
+        const d = selector[j];
+        if (inner) {
+          if (d === '\\') j += 1;
+          else if (d === inner) inner = '';
+        } else if (d === '"' || d === "'") inner = d;
+        else if (d === '\\') j += 1;
+        else if (d === '(') depth += 1;
+        else if (d === ')' && --depth === 0) break;
+      }
+      out += ':host';
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/** What css-select takes and a sheet's parser refuses: a pseudo-class that
+ *  takes an identifier, or a list of them, or a list of integers
+ *  (`:heading()`), which css-select reads as any text; a `:has()` or a
+ *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
+ *  simple selector in one compound (`.foo*`). */
+const TAKES_AN_IDENT =
+  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -5113,6 +5175,12 @@ export class DomHost {
   /** The headers of the response this document came in, which its
    *  declared Permissions Policy is read from (`_declaredPolicy`). */
   documentHeaders: [string, string][] = [];
+  /** The document's embedder policy (HTML 7.1.4): its response's
+   *  `Cross-Origin-Embedder-Policy` over a secure context, or, for a
+   *  document of no response of its own, that of the one that made it. A
+   *  page's `no-cors` responses of another origin are its to refuse
+   *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
+  embedderPolicy: EmbedderPolicy = 'unsafe-none';
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -7571,11 +7639,11 @@ export class DomHost {
    * Whether an element `focus()` asks of is rendered enough to be a
    * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
    * image is what is drawn, or it is relevant canvas fallback content
-   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
-   * represents its fallback content where its document's scripts are off,
-   * and what it holds is then rendered as anything is, so `display: none`
-   * on it or between it and the canvas keeps it from the focus; nothing
-   * here draws that content, so the styles say.
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box, where
+   * `display: none` on it or between it and the canvas keeps it from the
+   * focus whether or not scripts run, as in every engine (WPT's
+   * canvas-descendants-focusability-003); nothing here draws that content,
+   * so the styles say, a container query of the canvas's among them.
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -7597,10 +7665,6 @@ export class DomHost {
     }
     if (drawing) return visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
-    const scripted = !(
-      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
-    );
-    if (scripted) return true;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
     );
@@ -13235,10 +13299,33 @@ export class DomHost {
           this._handle.base ?? this.url,
         );
         if (!rule) return false;
-        fonts.makeFace(id, rule, root as Element, (ok) =>
-          this._faceDone(id, ok),
+        fonts.makeFace(
+          id,
+          rule,
+          root as Element,
+          (ok) => this._faceDone(id, ok),
+          () => this._faceStarted(id),
         );
         return true;
+      },
+    ],
+    // a document's `document.fonts` was made: it hears from here on that a
+    // face of the sheets' started to load, and what came of it
+    // (`__fontRuleFace`), as a face a script made is told its own
+    [
+      'fontsWatch',
+      function (op, a, b, c, d) {
+        const fonts = this._fontsOf(a)?.scriptFonts?.();
+        if (!fonts) return null;
+        const doc = a;
+        fonts.faceEvents = (key, ok) => {
+          void Promise.resolve().then(() => {
+            if (!this._disposed) {
+              this.entries?.call('__fontRuleFace', [doc, key, ok]);
+            }
+          });
+        };
+        return null;
       },
     ],
     [
@@ -16906,7 +16993,9 @@ export class DomHost {
    *  left, and one written as no selector takes it is a syntax error
    *  (`highlightSelectorValid`). */
   private _withoutHighlights(written: string): string | null {
-    const given = closedSelector(written);
+    // with its comments out, as a sheet's parser reads it: css-select
+    // reads none, and `[foo='bar' /**/ i]` was no selector
+    const given = closedSelector(selectorWithoutComments(written));
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
@@ -16914,7 +17003,11 @@ export class DomHost {
     // sheet's parser's to judge: a `::-webkit-` one whatever it names
     // (Compat Standard), and `::-webkit-x::before` none; a `::slotted()`
     // of one compound, and `::slotted(0)` and `::slotted(a):hover` none
-    if (valid === false || (/::/.test(given) && selectorList(given) === null)) {
+    if (
+      valid === false ||
+      (/::|:(?:before|after|first-l)/i.test(given) &&
+        selectorList(given) === null)
+    ) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);
@@ -16999,7 +17092,8 @@ export class DomHost {
           : isDropDown(el) && !isPickerOpen(el),
       // one that takes an argument has a second parameter, as css-select
       // counts them
-      modal: (el) => isModal(el),
+      // and the fullscreen element (Selectors 4, 9.5)
+      modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
@@ -17127,8 +17221,9 @@ export class DomHost {
     if (!anPlusBValid(selector)) throw new Error('no An+B');
     if (numericHash(selector)) throw new Error('a hash that is no identifier');
     // no namespace is declared for a query, so a prefix makes it none
-    const qualified = qualifiedSelector(selector);
-    if (qualified === null) throw new Error('an undeclared namespace prefix');
+    const namespaced = qualifiedSelector(selector);
+    if (namespaced === null) throw new Error('an undeclared namespace prefix');
+    const qualified = withoutHostArguments(namespaced);
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
@@ -17202,6 +17297,11 @@ export class DomHost {
    *  by the document's id. */
   /** What came of a load of a face a page's script made, told a microtask
    *  later: a source already here settles inside the op that asked. */
+  private _faceStarted(id: number): void {
+    void Promise.resolve().then(() => {
+      if (!this._disposed) this.entries?.call('__fontFaceStarted', [id]);
+    });
+  }
   private _faceDone(id: number, ok: boolean): void {
     void Promise.resolve().then(() => {
       if (!this._disposed) this.entries?.call('__fontFaceDone', [id, ok]);
@@ -19229,6 +19329,57 @@ export class DomHost {
     };
   }
 
+  /** The embedder policy of a document this realm holds (HTML 7.1.4): its
+   *  own response's, or, for a document of no response of its own, that of
+   *  the one around its frame; the realm's own document's is the host's. */
+  private _embedderPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    for (let at = doc; at && at !== this.document;) {
+      const holder = this._frameOf.get(at);
+      if (!holder) break;
+      const address = this._frameAt.get(holder) ?? 'about:blank';
+      if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
+        return embedderPolicyOf(
+          this.responseHeadersOf(at),
+          trustworthy(address),
+        );
+      }
+      at = this._ownerOf(holder);
+    }
+    return this.embedderPolicy;
+  }
+
+  /**
+   * Whether the embedder policy of the document a frame is in keeps a
+   * response from it (HTML, "check a navigation response's adherence to its
+   * embedder policy"; Fetch 3.7 for a navigation): under any policy but
+   * `unsafe-none`, a document that sets none of its own, and one of another
+   * origin with no `Cross-Origin-Resource-Policy` that lets it in.
+   */
+  private _embedderRefuses(
+    frame: Element,
+    response: FetchResponse,
+    url: string,
+  ): boolean {
+    const doc = this._ownerOf(frame);
+    const parent = this._embedderPolicyOfDoc(doc);
+    if (parent === 'unsafe-none') return false;
+    // a document of no response of its own takes the parent's
+    if (!/^https?:/i.test(url)) return false;
+    if (
+      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
+    ) {
+      return true;
+    }
+    const origin = doc ? this._docOrigin(doc) : this._origin();
+    return corpBlocked(
+      origin,
+      url,
+      response.headers,
+      registrableSite,
+      'require-corp',
+    );
+  }
+
   /** Why a response may not be shown in a frame, or null: read from its
    *  headers, of every document around the frame, before any of it is. */
   private _refusedFraming(
@@ -19236,7 +19387,8 @@ export class DomHost {
     response: FetchResponse,
     url: string,
     sandbox: number,
-  ): 'frame-ancestors' | 'x-frame-options' | null {
+  ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
+    if (this._embedderRefuses(frame, response, url)) return 'embedder policy';
     const ancestors = this._ancestorOrigins(frame);
     const refused = framingRefused(
       response.headers,
@@ -20138,7 +20290,10 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
-        if (el.name === 'style') continue;
+        if (el.name === 'style') {
+          this._contextlessStyle(el);
+          continue;
+        }
         // a `content-language` pragma sets the document's language as it
         // goes in, which its going leaves set (HTML 4.2.5.3), and a
         // referrer policy is the document's from here, the last one put in
@@ -20464,6 +20619,66 @@ export class DomHost {
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
     }
+  }
+
+  /**
+   * A `<style>` put into a document no realm runs and no view draws — one
+   * `createHTMLDocument` or `DOMParser` made (whatwg/html#4547): it styles
+   * nothing, but its imports are fetched all the same, and it hears `load`
+   * once they are in, or `error` where one failed, as a connected `<style>`
+   * does in every engine. No `<Html>` ever reads such a document's sheets,
+   * so nobody else would tell it. One with nothing to import is told
+   * nothing, as before.
+   */
+  private _contextlessStyle(el: Element): void {
+    if (isForeign(el)) return;
+    const doc = treeRootOf(el);
+    if (!(doc instanceof Document) || doc === this.document) return;
+    if (this._realmOf(doc) || this._s.drawn.has(doc)) return;
+    const urls: string[] = [];
+    for (const step of importHead(DomUtils.textContent(el), null)) {
+      if (!('url' in step) || !step.url) continue;
+      // against its own document's base, which for one a script made is
+      // `about:blank`, and a path of the page's origin resolves against
+      // nothing there: every engine fetches it from the page's
+      const url =
+        this._resolve(step.url, el, true) ||
+        this._resolve(step.url, null, true);
+      if (url) urls.push(url);
+    }
+    if (!urls.length) return;
+    const id = this.idOf(el);
+    const fetched = urls.map((url) =>
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'no-cors',
+        credentials: 'include',
+        destination: 'style',
+        initiator: 'css',
+      }).then(
+        (response) => {
+          release(response);
+          const type = (
+            response.headers.find(
+              ([n]) => n.toLowerCase() === 'content-type',
+            )?.[1] ?? ''
+          ).toLowerCase();
+          return (
+            response.status >= 200 &&
+            response.status < 300 &&
+            /^\s*text\/css\b/.test(type)
+          );
+        },
+        () => false,
+      ),
+    );
+    void Promise.all(fetched).then((all) => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [id, all.every(Boolean) ? 'load' : 'error']);
+    });
   }
 
   /**
@@ -24788,9 +25003,17 @@ export class DomHost {
       }
       // whether it carries credentials: `same-origin`'s are a request's
       // while it has not left its origin (Fetch 4.5)
+      // and none under `credentialless` where a `no-cors` request has left
+      // the page's origin (Fetch, "Cross-Origin-Embedder-Policy allows
+      // credentials")
+      const embedderAllows =
+        request.mode !== 'no-cors' ||
+        this.embedderPolicy !== 'credentialless' ||
+        (!opaqueOrigin && originOf(hop.url) === page);
       const include =
-        request.credentials === 'include' ||
-        (request.credentials === 'same-origin' && tainting === 'basic');
+        embedderAllows &&
+        (request.credentials === 'include' ||
+          (request.credentials === 'same-origin' && tainting === 'basic'));
       // a Basic authentication the user agent keeps for where it goes, sent
       // from the start where the page set no `Authorization` and its URL
       // had no credentials (Fetch 4.5, "HTTP-network-or-cache fetch")
@@ -24865,6 +25088,8 @@ export class DomHost {
           response.url || hop.url,
           response.headers,
           registrableSite,
+          this.embedderPolicy,
+          include,
         )
       ) {
         release(response);

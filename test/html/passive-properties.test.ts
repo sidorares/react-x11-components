@@ -247,7 +247,7 @@ test("overscroll-behavior's logical longhands are an axis each by the writing mo
 
 test("css-text's properties compute as their grammars and their writing modes say", async () => {
   const page = await scriptedPage(
-    `<div id="a" style="text-emphasis: open; line-break: anywhere; text-wrap: nowrap stable"></div>
+    `<div id="a" style="text-emphasis: open; line-break: anywhere; text-wrap: nowrap stable; accent-color: black"></div>
     <div id="b" style="writing-mode: vertical-lr; text-emphasis-style: filled; text-emphasis-color: red"></div>
     <script>
     var a = getComputedStyle(document.getElementById('a'));
@@ -255,6 +255,8 @@ test("css-text's properties compute as their grammars and their writing modes sa
     console.log('out ' + JSON.stringify([
       a.textEmphasisStyle, a.lineBreak, a.textWrapMode, a.textWrapStyle,
       a.textWrap, b.textEmphasisStyle, b.textEmphasis,
+      // a colour reads as one (WPT's media-pseudo-classes-in-has)
+      b.textEmphasisColor, a.accentColor, b.accentColor,
     ]));
     </script>`,
   );
@@ -268,6 +270,9 @@ test("css-text's properties compute as their grammars and their writing modes sa
     'nowrap stable',
     'sesame',
     'sesame rgb(255, 0, 0)',
+    'rgb(255, 0, 0)',
+    'rgb(0, 0, 0)',
+    'auto',
   ]);
 });
 
