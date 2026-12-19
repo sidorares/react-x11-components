@@ -470,6 +470,7 @@ import {
   isScroller,
   scrollBarHit,
   scrollBarsOf,
+  barStrips,
   anchoredAcross,
   anchorScrollsOf,
   movesAnchors,
@@ -3385,6 +3386,7 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    this._claimBarsAround(changed, inks);
     // a lifted box's pixels are its layer's, painted again in a frame
     if (this._lifted.size && changed.some((box) => this._insideLifted(box))) {
       this.spritesChanged();
@@ -21633,6 +21635,9 @@ export class HtmlViewNode extends Node {
       if (!shift || !drawnAtViewport(box)) return padded;
       return { ...padded, x: padded.x + shift.x, y: padded.y + shift.y };
     };
+    // the boxes claimed, and what held what went, whose scroll containers'
+    // bars a change in them may show or take away (`_claimBarsAround`)
+    const claimed: Box[] = [];
     /** A box that changed, or the box with a rect around it, whose ink takes
      *  in a run of text's or an inline box's. */
     const claim = (box: Box): boolean => {
@@ -21652,6 +21657,7 @@ export class HtmlViewNode extends Node {
       }
       const ink = drawnFrom(at, at, at.parent);
       if (ink) inks.push(ink);
+      claimed.push(at);
       return inks.length <= COMPARED_INKS_MOST;
     };
     // a pass of its own, since a compare goes on across builds (`across`)
@@ -21682,12 +21688,46 @@ export class HtmlViewNode extends Node {
       const old = was.at(row);
       const ink = drawnFrom(box, old, old.parent);
       if (ink) inks.push(ink);
+      claimed.push(parent);
       if (inks.length > COMPARED_INKS_MOST) {
         whole();
         return;
       }
     }
+    this._claimBarsAround(claimed, inks);
+    if (inks.length > COMPARED_INKS_MOST) {
+      whole();
+      return;
+    }
     this._repaintInk(inks);
+  }
+
+  /**
+   * The bars of each scroll container around `boxes`, where they can be
+   * (`barStrips`), added to `inks`: a change in what one holds changes how
+   * far that reaches, which shows, moves or takes away its bars with its
+   * rect, its style and its ink as they were. A box that changed to
+   * `overflow: clip` in a scroller left the scroller's thumb drawn as long
+   * as it had reached (css-overflow/dynamic-visible-to-clip-001).
+   */
+  private _claimBarsAround(boxes: readonly Box[], inks: Rect[]): void {
+    const seen = new Set<Box>();
+    const shift = this._fixedShift();
+    for (const box of boxes) {
+      for (let at = box.parent; at; at = at.parent) {
+        if (seen.has(at)) break;
+        seen.add(at);
+        for (const strip of barStrips(at, this._scale)) {
+          const ink = throughTransforms(strip, at.parent);
+          if (!ink) continue;
+          inks.push(
+            shift && drawnAtViewport(at)
+              ? { ...ink, x: ink.x + shift.x, y: ink.y + shift.y }
+              : ink,
+          );
+        }
+      }
+    }
   }
 
   /**
