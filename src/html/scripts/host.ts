@@ -7517,6 +7517,19 @@ export class DomHost {
 
   /** The element a script focused that no widget or stop has taken yet
    *  (`_focusing`), where it is in the document. */
+  /** What the page has focused that took the focus, a widget or a stop,
+   *  and still holds it: the fixup asks whether it came to be inert, which
+   *  leaves what took the focus for it mounted and makes it no focusable
+   *  area (WPT's dynamic-inert-on-focused-element). Not the body or the
+   *  root, which stand for the viewport. */
+  private _focusedArea(): Element | null {
+    const el = this._handle.activeElement as Element | null | undefined;
+    if (!el?.parent) return null;
+    const tag = tagOf(el);
+    if (tag === 'body' || tag === 'html') return null;
+    return this._isDocument(shadowIncludingRoot(el)) ? el : null;
+  }
+
   private _waitingFocus(): Element | null {
     const el = this._focusing;
     return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
@@ -9802,7 +9815,15 @@ export class DomHost {
           this._handle.focusHeld?.() ??
           this._waitingFocus() ??
           null;
-        if (!el || this._ownerOf(el) !== this.document) return 0;
+        if (!el) {
+          // what still holds the focus, which only inertness takes it
+          // from without a render: asked at each frame, so with no layout
+          const held = this._focusedArea();
+          return held && this._ownerOf(held) === this.document && isInert(held)
+            ? this.idOf(held)
+            : 0;
+        }
+        if (this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       },
     ],
