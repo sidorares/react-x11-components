@@ -107,6 +107,9 @@ export interface WindowInternals {
     target: string,
     rel: string,
     userInitiated: boolean,
+    /** The window of the link's document, whose parent and top `_parent`
+     *  and `_top` name: a frame's of this realm's, else this one. */
+    from?: unknown,
   ): boolean;
   /** Where this window's features put it, across or down. */
   screen(across: boolean): number;
@@ -610,11 +613,12 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowName', name);
     },
     blank: () => isBlank,
-    follow(href, target, rel, userInitiated) {
+    follow(href, target, rel, userInitiated, from = G) {
       const keyword = target.toLowerCase();
       if (keyword === '_parent' || keyword === '_top') {
-        const win = keyword === '_top' ? G.top : G.parent;
-        if (win === G) return false;
+        const own = from as Any;
+        const win = keyword === '_top' ? own.top : own.parent;
+        if (win === own) return false;
         sendUp(win, href);
         return true;
       }

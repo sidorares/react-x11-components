@@ -57137,11 +57137,18 @@ export function installDom(
         return false;
       }
       if (!framed) {
+        // `_parent` and `_top` are of the window the link's document is
+        // shown in, a frame's of this realm's as much as the realm's own
+        // (HTML 7.3.1.7): taken as the realm's, a link in a frame of a
+        // window's document aimed at `_parent` sent the frame itself
+        const from =
+          owner && owner !== document ? windowOfDocument(owner) : null;
         return !WINDOWS!.follow(
           address(),
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
+          from ?? undefined,
         );
       }
       const href = address();
