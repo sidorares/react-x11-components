@@ -36,6 +36,7 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { drawsGapRules } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
@@ -3378,7 +3379,16 @@ export class HtmlViewNode extends Node {
       }
       changed.push(box);
       const shift = drawnAtViewport(box) ? this._fixedShift() : null;
-      for (const bounds of [was.ink, boundsOf(box)]) {
+      const around = box.parent;
+      // where its container draws rules in its gaps, they are drawn by
+      // where it is (`drawsGapRules`), and the container's ink holds them
+      const ruling =
+        around && drawsGapRules(around) ? shapes.boxes.get(around) : undefined;
+      for (const bounds of [
+        was.ink,
+        boundsOf(box),
+        ...(ruling ? [ruling.ink, boundsOf(around!)] : []),
+      ]) {
         if (!bounds) continue;
         const ink = throughTransforms(bounds, box.parent);
         inks.push(
@@ -21649,6 +21659,11 @@ export class HtmlViewNode extends Node {
         at = at.parent;
       }
       if (!at) return false;
+      // a box in a container that draws rules in its gaps moves them
+      // (`drawsGapRules`): the container's ink holds them
+      if (at.parent && drawsGapRules(at.parent) && !claim(at.parent)) {
+        return false;
+      }
       const row = was.rowOf(at);
       if (row >= 0) {
         const old = was.at(row);
