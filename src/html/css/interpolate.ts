@@ -1656,12 +1656,6 @@ export function visibleSpan(
 ): number {
   if (same(a, b)) return 0;
   switch (key) {
-    case 'textDecorationThicknessPct':
-      // `from-font` is no percentage, and runs to nothing (`THICKNESS_FROM_FONT`)
-      if (a === -1 || b === -1) return undefined;
-      return typeof a === 'number' && typeof b === 'number'
-        ? a + (b - a) * q
-        : undefined;
     case 'opacity':
       return typeof a === 'number' && typeof b === 'number'
         ? Math.abs(b - a) * 255
