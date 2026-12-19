@@ -3721,6 +3721,31 @@ test('a window that goes to a javascript: URL whose script comes to a string is 
   assert.equal(await s.until('heard'), 'jsdoc');
 });
 
+test('a document a javascript: URL makes in a window runs none of the timers the document it took the place of left waiting', async () => {
+  // WPT's cross-origin-opener-policy/javascript-url: the dispatcher's poll,
+  // a loop of fetches and timers, went on in the document before it, and
+  // took the messages meant for the new one
+  const jsUrl = `javascript:'<script>setTimeout(() => opener.postMessage("new:" + ticks, "*"), 300)<\\/script>'`;
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}one');
+      addEventListener('message', (e) => {
+        if (e.data === 'ready') w.postMessage('go', '*');
+        else console.log('heard', e.data);
+      });
+    `),
+    {
+      [`${APP}one`]:
+        '<!doctype html><script>var ticks = 0;' +
+        'const tick = () => { ticks++; setTimeout(tick, 20); }; tick();' +
+        `addEventListener("message", () => { ticks = 0; location.assign(${JSON.stringify(jsUrl)}); });` +
+        'opener.postMessage("ready", "*");</script>',
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('heard'), 'new:0');
+});
+
 test('a window a page opened autofocuses what asks, whatever of the application holds the focus beside it', async () => {
   const s = await scene(
     pressed(`

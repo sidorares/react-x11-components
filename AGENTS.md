@@ -5833,8 +5833,14 @@ each styled all of the page again. Six things are load-bearing:
   scripts run as the realm's own (`runOwnScript`), a written external one
   holding the parse until it is here; `fillOwn` takes the markup whole only
   where that parser is not had. A `javascript:` URL whose script comes to a
-  string is such a document too (`replaceWith`), the window kept. What
-  holds it off is HTML's
+  string is such a document too (`replaceWith`), the window kept. Kept,
+  the window still holds what the document before it had under way, where a
+  browser's new window holds none of it, so **the old document's timers,
+  fetches and animation frame callbacks are let go of unrun as the new one
+  comes in** (`dropDocumentTasks`): WPT's dispatcher polls from a loop of
+  both, and the old document's loop took the new one's messages. Anything
+  new that a window keeps waiting for a document is let go of there too.
+  What holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
   a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an
