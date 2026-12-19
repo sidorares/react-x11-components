@@ -4888,8 +4888,8 @@ answers a page in CSS pixels from a style divides by both, as
 `cssomStyle` does. And **a length a child inherits is rescaled by its own
 zoom**: one added to `INHERITED` that holds a length joins `zoomedBy`, or a
 zoomed child inherits it at its parent's size. That holds for what only an `inherit` takes as
-much — a corner, a scroll margin, a shape, a rule's width, which `zoomedBy`
-scales too — and for an initial value that is a length: a `medium` width a
+much — a corner, a scroll margin, a shape, a rule's width, a transform and
+a `matrix()`'s translation, which `zoomedBy` scales too — and for an initial value that is a length: a `medium` width a
 zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 (`initialAtZoom`), where the initial style is at the display's scale alone.
 **Anything new that keeps a length in a field that does not inherit joins
