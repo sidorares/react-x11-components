@@ -1043,6 +1043,34 @@ test('letters spaced apart take no optional ligature a face or a variant asks fo
   assert.deepStrictEqual(seen[3], { liga: 1, ss01: 1 });
 });
 
+test("a variable face whose rule names no weight is set across its file's weights, and matched as the normal it is", async () => {
+  // css-fonts/font-face-weight-default-variable: `font-weight` is `auto`
+  // where a rule says none (CSS Fonts 4, 4.3), and text at 100 in such a
+  // face was set at 400
+  const { variationsOf } = await import('../../src/html/fonts.js');
+  const rule = (css: string) =>
+    parseStylesheet(`@font-face { font-family: f; src: url(f.ttf); ${css} }`)
+      .fontFaces![0];
+  const face = (css: string) =>
+    ({
+      rule: rule(css),
+      state: 'ready',
+      local: null,
+      wght: [100, 1000],
+      wdth: null,
+      slnt: null,
+      ital: false,
+    }) as never;
+  assert.deepStrictEqual(rule('').weight, [400, 400], 'matched as normal');
+  assert.deepStrictEqual(variationsOf(face(''), 100, 100), { wght: 100 });
+  assert.deepStrictEqual(variationsOf(face(''), 900, 100), { wght: 900 });
+  assert.deepStrictEqual(
+    variationsOf(face('font-weight: 400'), 100, 100),
+    { wght: 400 },
+    'a weight the rule names holds it',
+  );
+});
+
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
   // css-fonts/variations/slnt-variable, font-slant-1, ital-variable and
   // font-face-style-*-variable, font-variation-settings-descriptor-*: since

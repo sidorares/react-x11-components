@@ -362,6 +362,11 @@ export interface FontFaceRule {
   /** The weights the face covers: `[400, 400]` for a static regular, a
    *  range for a variable face. */
   weight: [number, number];
+  /** Whether the rule named no weight: the descriptor is then `auto`, the
+   *  weights its file has (CSS Fonts 4, 4.3), which a variable face is set
+   *  across while it is matched as the `normal` it was always matched as
+   *  (`ranged` in `fonts.ts`). */
+  weightUnset?: true;
   style: 'normal' | 'italic';
   /** Whether the face was declared `oblique` rather than `italic`: both are
    *  a slanted face to an engine, and CSS matches them apart (CSS Fonts 4,
@@ -4440,6 +4445,7 @@ function parseFontFace(
   let family: string | null = null;
   let src: string | null = null;
   let weight: [number, number] = [400, 400];
+  let weightUnset = true;
   let style: 'normal' | 'italic' = 'normal';
   let oblique = false;
   let stretch: [number, number] | null = null;
@@ -4475,6 +4481,7 @@ function parseFontFace(
       const read = faceWeight(d.value);
       if (read) {
         weight = read;
+        weightUnset = false;
         written.weight = d.value;
       }
     } else if (d.prop === 'font-style') {
@@ -4513,6 +4520,7 @@ function parseFontFace(
     family,
     sources,
     weight,
+    ...(weightUnset && { weightUnset: true as const }),
     style,
     ...(oblique && { oblique: true as const }),
     stretch,
@@ -4693,7 +4701,10 @@ export function scriptFontFace(
  *  them is no value of its descriptor. */
 export function faceMatching(
   init: FontFaceInit,
-): Pick<FontFaceRule, 'weight' | 'style' | 'oblique' | 'stretch'> | null {
+): Pick<
+  FontFaceRule,
+  'weight' | 'weightUnset' | 'style' | 'oblique' | 'stretch'
+> | null {
   const weight = faceWeight(init.weight ?? 'normal');
   const stretch = init.stretch === undefined ? null : faceStretch(init.stretch);
   const slant = (init.style ?? 'normal').trim().toLowerCase();
@@ -4703,6 +4714,7 @@ export function faceMatching(
   }
   return {
     weight,
+    ...(init.weight === undefined && { weightUnset: true as const }),
     style: slant === 'normal' ? 'normal' : 'italic',
     ...(/^oblique\b/.test(slant) && { oblique: true as const }),
     stretch,
