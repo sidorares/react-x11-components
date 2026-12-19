@@ -2824,6 +2824,13 @@ shuts a control's picker goes through `pickerChanged`**, or the menu and
 `:open` come apart. A core before `open` hands both props to the trigger's
 box, which is how `holdsOpen` tells, so they go on the `<Select>` itself
 and never on a box around it.
+**A customizable drop-down's picker holds the focus while it is open**: its
+options are focusable areas then (`focusableElement`), the selected one, or
+the first enabled, takes the focus as `pickerChanged` opens it, the keys on
+an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
+picker that shuts with the focus in it gives it back to its select. The
+option has no stop yet as the picker opens, so the focus is owed to it
+(`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
