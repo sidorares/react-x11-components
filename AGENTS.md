@@ -10661,7 +10661,15 @@ scroll brings it back. **Out of the pane, not of no area in it**: an empty
 `<div>`'s ink has none, and taken for out, no frame sampled it and its
 transition never told `transitionend`. And **where a page hears CSS events
 nothing is skipped**, as `_drawsNothing` skips nothing there: its events
-come of its frames.
+come of its frames. **Nor is one whose animation moves its box**
+(`movesItsBox`, `MOVES_INK`: a transform, an inset, a margin, a motion
+path): where its ink is now is where its last sample put it, which the
+next sample may move into view. A box at the top of a scroller a script
+scrolled away was out of view by its ink at progress 0 until its scroll
+timeline, the one thing that brings it back, was sampled again, and only
+a frame of another element's animation that restyled all of the body did
+(WPT's `scroll-animation-initial-offset`, an Interop test). **Anything new
+an animation can move a box by joins `MOVES_INK`.**
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
