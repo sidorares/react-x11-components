@@ -5040,7 +5040,12 @@ in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
 central baselines, as a first one does (`dominantBaselineOf`); a grid put
 back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end.
+the end. And **an item with no baseline makes one up in its middle where the
+box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
+`itemBaseline`, `centralBaseline`): a vertical box whose text is not set
+sideways. Made up at its line-under edge, an empty item stood its whole
+width beside a line of text. Anything new that makes up a vertical item's
+baseline asks `centralBaseline` of the alignment context.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
