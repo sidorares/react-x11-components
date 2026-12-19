@@ -25,6 +25,7 @@
 // host's API alone.
 import { withoutFragmentDirective } from '../text-fragments.js';
 import type { UrlClass } from './platform.js';
+import type { HtmlNavigationSource } from '../popups.js';
 
 declare const crypto: { randomUUID?(): string } | undefined;
 declare const URL: UrlClass;
@@ -48,6 +49,13 @@ export interface HtmlSessionEntry {
    *  or a traversal to an entry whose document has gone, makes the
    *  document again under the same number. */
   readonly document: number;
+  /** The document that sent the window to the entry's document, as the
+   *  host's `navigate` was handed it (`HtmlScripts.sentBy`), where one did:
+   *  a step back to the entry, or a reload of it, is asked for as from that
+   *  document again (Fetch Metadata's `Sec-Fetch-Site`, HTML 7.4.1.2's
+   *  initiator origin), with no user activation behind it. Absent where the
+   *  host itself sent the window there. */
+  readonly source?: HtmlNavigationSource;
 }
 
 /** How a session keeps the documents it shows. */
@@ -240,6 +248,9 @@ interface SessionState {
    *  document writes its entries anew as they change (`writeSession`), and
    *  beside them, which a host may write out, never in them. */
   initiators: Map<number, SessionInitiator>;
+  /** The document that sent the window to each document, by its number
+   *  (`HtmlSessionEntry.source`), beside the entries for the same reason. */
+  sources: Map<number, HtmlNavigationSource>;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -261,6 +272,7 @@ function stateOf(session: HtmlSessionHistory): SessionState {
       kept: new Map(),
       inbound: null,
       initiators: new Map(),
+      sources: new Map(),
     };
     STATES.set(session, state);
   }
@@ -316,12 +328,17 @@ function uuid(): string {
 }
 
 /** An entry as a host is handed it. */
-function publicOf(record: SessionRecord): HtmlSessionEntry {
+function publicOf(
+  record: SessionRecord,
+  state?: SessionState,
+): HtmlSessionEntry {
+  const source = state?.sources.get(record.doc);
   return {
     url: record.url,
     key: record.key,
     id: record.id,
     document: record.doc,
+    ...(source && { source }),
   };
 }
 
@@ -388,7 +405,8 @@ export class HtmlSessionHistory {
 
   /** The entries, oldest first. */
   get entries(): readonly HtmlSessionEntry[] {
-    return stateOf(this).entries.map(publicOf);
+    const state = stateOf(this);
+    return state.entries.map((record) => publicOf(record, state));
   }
 
   /** Where the current entry is in `entries`: -1 before any document. */
@@ -400,7 +418,7 @@ export class HtmlSessionHistory {
   get current(): HtmlSessionEntry | null {
     const state = stateOf(this);
     const record = state.entries[state.index];
-    return record ? publicOf(record) : null;
+    return record ? publicOf(record, state) : null;
   }
 
   /** The documents the session keeps to show again (`backForwardCache`),
@@ -440,7 +458,7 @@ export class HtmlSessionHistory {
       return null;
     }
     state.plan = { type: 'traverse', key: target.key };
-    return publicOf(target);
+    return publicOf(target, state);
   }
 
   /** The next document shown with this session is the current entry's
@@ -490,7 +508,7 @@ export class HtmlSessionHistory {
       },
       swap: () => false,
     };
-    return publicOf(arrival.entry);
+    return publicOf(arrival.entry, stateOf(this));
   }
 
   /**
@@ -519,7 +537,7 @@ export class HtmlSessionHistory {
     state.entries.push(record);
     state.index = state.entries.length - 1;
     changed(state);
-    return publicOf(record);
+    return publicOf(record, state);
   }
 }
 
@@ -560,6 +578,9 @@ export function arriveAt(
   /** Where the responses that redirected the document here came from,
    *  first first (`HtmlScripts.redirects`). */
   redirects: readonly { url: string }[] = [],
+  /** The document that sent the window here (`HtmlScripts.sentBy`), which
+   *  a new entry keeps (`HtmlSessionEntry.source`). */
+  sentBy?: HtmlNavigationSource,
 ): SessionArrival {
   const state = stateOf(session);
   const plan = state.plan;
@@ -605,6 +626,12 @@ export function arriveAt(
     }
     entry = record;
     if (plan?.initiator) state.initiators.set(record.doc, plan.initiator);
+    // what asked for it, kept for a step back to it; what it had prefetched
+    // and the user's press behind it are that navigation's alone
+    if (sentBy) {
+      const { prefetched: _, ...kept } = sentBy;
+      state.sources.set(record.doc, { ...kept, user: false });
+    }
   }
   leave(state, left, from, entry);
   const initiator = state.initiators.get(entry.doc);
