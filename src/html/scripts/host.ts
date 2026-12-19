@@ -11942,7 +11942,14 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
-        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+        // and a document it was answered with: its initial `about:blank`
+        // is no child navigable of an `<object>` or an `<embed>`, which
+        // has none until a document comes, and none where its load failed
+        return (
+          !!doc &&
+          !this._initialBlank.has(doc) &&
+          !this._s.mediaTypes.get(doc)?.startsWith('image/')
+        );
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
