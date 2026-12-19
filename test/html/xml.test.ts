@@ -198,10 +198,10 @@ test("a form straight in an XML document's table is a block, where the HTML pars
   const body =
     '<table><tr id="r"><form id="f"><b>x</b></form></tr></table>';
   const xml = view((await xhtml(page(body))).node);
-  const form = findById(xml, 'f')!;
+  const form = findById(xml.document, 'f')!;
   assert.equal(xml.computedStyle(form)?.display, 'block');
   const html = view((await render(body)).node);
-  const parsed = findById(html, 'f');
+  const parsed = findById(html.document, 'f');
   assert.ok(parsed, 'the HTML parser keeps the form');
   assert.equal(html.computedStyle(parsed)?.display, 'none');
 });
