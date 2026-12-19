@@ -3253,7 +3253,12 @@ URL, and a hop that is not potentially trustworthy carries none. So
 destination and its origin**, the browser's own navigation with no origin
 at all (`Sec-Fetch-Site: none`), and anything new that makes a request the
 host sends (`FetchRequest`) says its `mode` and `destination`, or it is a
-script's `fetch` to a server. A resource's destination is its kind's
+script's `fetch` to a server. A cross-site request that carries its
+cookies, no top-level navigation, says `Sec-Fetch-Storage-Access: none`
+(Storage Access Headers), worked out at each hop beside the rest
+(`_crossSite`): no grant of the `storage-access` permission reaches the
+network, so **a network that learns of one says `inactive` or `active`
+there**, and nowhere else. A resource's destination is its kind's
 (`RESOURCE_DESTINATIONS`) but where its request says another
 (`ResourceRequest.destination`, a worklet's module's), and what an
 `<embed>` or an `<object>` asks for is a navigation of the element, whatever
