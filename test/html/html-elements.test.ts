@@ -241,7 +241,7 @@ test("a fieldset's rendered legend is in the room its block-start border takes, 
   assert.strictEqual(at('m1').x - mid.x, 2 + 80, 'centred by its margins');
 });
 
-test("a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one", async () => {
+test('a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one', async () => {
   // WPT's contain-size-fieldset-002/-003: under size containment the
   // legend counts for nothing, as what else the fieldset holds does; and
   // its room comes out of a height the fieldset sets, at least the room
