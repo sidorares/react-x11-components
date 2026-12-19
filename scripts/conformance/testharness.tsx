@@ -932,13 +932,19 @@ function Tab(props: {
       },
       reload: () => {
         const entry = session.current;
-        load(entry?.url ?? doc.baseUrl, entry?.document);
+        load(
+          entry?.url ?? doc.baseUrl,
+          entry?.document,
+          undefined,
+          entry?.source,
+        );
       },
       // a step to an entry of a document the window keeps shows it again
       // as the session tells of it; to another document's, loads it
       go: (delta) => {
         const to = session.go(delta);
-        if (to) load(to.url, to.document);
+        // asked for as from the document that first sent the window there
+        if (to) load(to.url, to.document, undefined, to.source);
       },
       // `document.cookie` is the jar the network sends with, a jar a test
       cookies: network.cookies ?? undefined,
