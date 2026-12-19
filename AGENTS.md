@@ -5355,6 +5355,17 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A pointer lock is the page's** (`requestPointerLock`, `lock` in
+`pointers.ts`, Pointer Lock 2). Core can neither confine the pointer nor hide
+it, so a lock is granted behind a gesture and kept in the realm: every mouse's
+event goes to the element, at the point the mouse was last told at before the
+lock, with only `movementX` and `movementY` moving, and no boundary events. A
+lock lets a capture go before it is had, and a capture is refused while it
+holds. A pointer that leaves the window is heard no more, which is where it
+differs from a browser's. So **anything new that tells the page where the
+mouse is goes through `locate`, and anything that picks the mouse's target
+through `lockedOr`**, or a locked page hears the pointer wander.
+
 **A user's wheel is cancelable only where a listener on its way may cancel
 it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
 would run**: a target with no listener of the type is heard by its legacy
