@@ -271,7 +271,7 @@ import type {
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
-import { AnimationTimeline } from './css/timeline.js';
+import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
@@ -18084,7 +18084,7 @@ export class HtmlViewNode extends Node {
       // not only sharing no area with it: a box of no height in view,
       // an empty `<div>`, has ink of no area, and taken for one out of
       // it, no frame sampled it and a transition it ran never ended
-      if (shown && !inherits && first) {
+      if (shown && !inherits && first && !movesItsBox(tree, element)) {
         const box = first.get(element);
         if (
           box &&
@@ -31098,6 +31098,38 @@ function addFlatSubtree(el: Element, into: Set<Element>): void {
  *  what is in them in the tree and in the flat tree both, since what
  *  inherits from a host is its shadow tree, and from a slot what is
  *  assigned to it. */
+/**
+ * The fields an animation can move a box's ink by: where it is now says
+ * nothing of where the next sample puts it, so one that sets them is never
+ * out of view (`HtmlViewNode._animationReach`).
+ */
+const MOVES_INK = [
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'motion',
+  'passive',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+];
+
+/** Whether `el`'s animations, at its last sample, set a field that moves
+ *  its box (`MOVES_INK`). */
+function movesItsBox(tree: BoxTree, el: Element): boolean {
+  const style = tree.styles.get(el)?.style;
+  const fields = style ? animatedFieldsOf(style) : null;
+  if (!fields) return false;
+  for (const f of MOVES_INK) if (fields.has(f)) return true;
+  return false;
+}
+
 /**
  * Whether any of `boxes` — a document's players or frames — meets any of
  * `inks`, where they are drawn: one drawn at the viewport, which a scroll
