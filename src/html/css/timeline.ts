@@ -467,7 +467,9 @@ export class AnimationTimeline {
     const { names, easings, playStates, triggers } = animations;
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i];
-      if (name === null) {
+      // a name no `@keyframes` answers makes no animation (CSS Animations
+      // 1, 3): none is listed, and none runs until one does
+      if (name === null || !keyframesOf(name)) {
         running.push(null);
         continue;
       }

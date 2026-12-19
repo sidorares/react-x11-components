@@ -139,6 +139,28 @@ test('getAnimations() takes a pseudo-element, and a document lists only what is 
   assert.deepEqual(out, [1, 1, 2, 2, '::before', 'SyntaxError']);
 });
 
+test('an animation-name no @keyframes answers is no animation, a shadow tree’s keyframes its own', async () => {
+  // CSS Animations 1, 3, and the tree-scoped names of CSS Scoping 1, 3.5:
+  // WPT's css-shadow/keyframes-001 and -005, and css-animations'
+  // Element-getAnimations "animation-name: missing"
+  const out = await inPage(
+    `var s = document.createElement('style');
+     s.textContent = '@keyframes anim1 { to { left: 10px } }';
+     document.head.appendChild(s);
+     e.style.animation = 'missing 100s';
+     var missing = e.getAnimations().length;
+     e.style.animation = 'anim1 100s, missing 100s';
+     var one = e.getAnimations().length;
+     e.style.animation = 'inner 100s';
+     c.attachShadow({ mode: 'open' }).innerHTML =
+       '<style>@keyframes inner { to { left: 5px } } #i { animation: inner 100s }</style><slot></slot><div id="i"></div>';
+     var leaked = e.getAnimations().length;
+     var own = c.shadowRoot.getElementById('i').getAnimations().length;
+     return [missing, one, leaked, own];`,
+  );
+  assert.deepEqual(out, [0, 1, 0, 1]);
+});
+
 test('an element an effect no longer targets reads its own style at once', async () => {
   const out = await inPage(
     `e.style.marginLeft = '10px';
