@@ -195,8 +195,7 @@ test("a form straight in an XML document's table is a block, where the HTML pars
   // HTML 15.3.8 hides a form the HTML parser put in a table; in an XML
   // document a form there is one the page wrote, and every engine draws it
   // (WPT's form-in-tables-xhtml)
-  const body =
-    '<table><tr id="r"><form id="f"><b>x</b></form></tr></table>';
+  const body = '<table><tr id="r"><form id="f"><b>x</b></form></tr></table>';
   const xml = view((await xhtml(page(body))).node);
   const form = findById(xml.document, 'f')!;
   assert.equal(xml.computedStyle(form)?.display, 'block');
