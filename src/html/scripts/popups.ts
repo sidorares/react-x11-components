@@ -49,6 +49,7 @@ import {
   openerPolicyOf,
   refusedAt,
   type DocumentHop,
+  type EmbedderPolicy,
   type OpenerPolicy,
   type PolicyOf,
 } from './coop.js';
@@ -697,6 +698,9 @@ export class Popup implements HtmlPopup {
   /** The policies of the document that made it, which its first
    *  `about:blank` has (CSP 3, 4.2.1). */
   creatorCsp: PageCsp<unknown> | null = null;
+  /** The embedder policy of the document that opened it, which its
+   *  `about:blank` takes (HTML 7.1.4). */
+  creatorEmbedder: EmbedderPolicy = 'unsafe-none';
 
   /** The sandboxing flags each document it shows has. */
   get sandbox(): number {
@@ -1035,6 +1039,7 @@ export function windowOps(
     popup.creatorOrigin = runner.host.opaqueOrigin;
     popup.creatorDocument = runner.host.document;
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
+    popup.creatorEmbedder = runner.host.embedderPolicy;
     if (!popups.open(popup)) return 0;
     const slot = new WindowSlot(from.group, from, popup, popup.id);
     slot.session = runner.host.copySessionShed();

@@ -372,6 +372,7 @@ export function installDom(
       op !== 'optionText' &&
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
+      op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
       op !== 'featureValues' &&
       op !== 'featureValuesText' &&
@@ -457,6 +458,14 @@ export function installDom(
         op !== 'setStyle'
       ) {
         afterPopoverOp();
+      }
+      if (
+        afterFullscreenOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterFullscreenOp();
       }
     } else if (
       customElementsDefined &&
@@ -686,6 +695,9 @@ export function installDom(
   /** What an op that changes the tree is followed by while a popover shows
    *  in a stack: a popover taken out takes those above it (`popoversGone`). */
   let afterPopoverOp: (() => void) | null = null;
+  /** What an op that changes the tree owes the document's fullscreen
+   *  elements, while there is one (`fullscreenGone`). */
+  let afterFullscreenOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -1033,7 +1045,11 @@ export function installDom(
   // into as a matter of course; told on the console regardless, Photos'
   // updates page printed one for each update. An exception thrown while
   // one is being reported is told on the console alone.
-  const report = (error: Any, madeOfString = false): void => {
+  const report = (
+    error: Any,
+    madeOfString = false,
+    at: Any = windowTarget,
+  ): void => {
     const init = errorInit(error, 'Uncaught ', madeOfString);
     if (!reporting) {
       reporting = true;
@@ -1042,7 +1058,7 @@ export function installDom(
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
         // the user agent's, as every event it reports an exception with is
         ev.isTrusted = true;
-        handled = !dispatch(windowTarget, ev);
+        handled = !dispatch(at, ev);
       } catch {
       } finally {
         reporting = false;
@@ -1059,6 +1075,13 @@ export function installDom(
    *  (Web IDL 3.11, "invoke a callback function"): found by the callback's
    *  own `Function`, and this realm where it cannot be. */
   const reportFor = (fn: Any, error: Any): void => {
+    // one a frame's window with no realm of its own made, by its own
+    // `Function` (`frameWindowOf`): that window's
+    const made = fn && FUNCTION_WINDOWS.get(fn);
+    if (made) {
+      report(error, false, made);
+      return;
+    }
     let here: Any = null;
     try {
       const F = Object.getPrototypeOf(fn)?.constructor;
@@ -1069,6 +1092,10 @@ export function installDom(
     if (typeof here === 'function') here(error);
     else report(error);
   };
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Function` made a function (`frameWindowOf`): where what it throws as a
+   *  callback is reported, as it would be in its realm (`reportFor`). */
+  const FUNCTION_WINDOWS = new WeakMap<object, Any>();
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -2804,7 +2831,7 @@ export function installDom(
       }
     } catch (error) {
       event._threw = true;
-      report(error);
+      reportFor(handler, error);
     }
   };
 
@@ -2873,7 +2900,7 @@ export function installDom(
           // DOM's "legacy-output did throw", which IndexedDB aborts a
           // transaction on (`fireAtRequest`)
           event._threw = true;
-          report(error);
+          reportFor(l.fn, error);
         }
         event._passive = false;
       }
@@ -8563,7 +8590,7 @@ export function installDom(
               try {
                 fn(time);
               } catch (error) {
-                report(error);
+                reportFor(fn, error);
               }
             }
             updateResizeObservers();
@@ -13284,9 +13311,12 @@ export function installDom(
     get ownerElement(): Any {
       return this._el;
     }
+    // its element's document, and off one the document it was last of
+    // (DOM 4.9): adopting an element adopts its attributes
     get ownerDocument(): Any {
-      return document;
+      return this._el ? this._el.ownerDocument : (this._doc ?? document);
     }
+    declare _doc: Any;
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
@@ -13307,7 +13337,9 @@ export function installDom(
       this.value = v;
     }
     cloneNode(): Any {
-      return new Attr(this._name, null, this.value);
+      const copy = new Attr(this._name, null, this.value);
+      copy._doc = this.ownerDocument;
+      return copy;
     }
   }
   const attrNodes = new WeakMap<object, Map<string, Any>>();
@@ -13328,6 +13360,7 @@ export function installDom(
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
     attr._ns = attr._namespace();
+    attr._doc = el.ownerDocument;
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
@@ -16710,6 +16743,52 @@ export function installDom(
   };
   /** HTML 6.10.1, the close request steps for an Escape the page let be, in
    *  the document it was typed in: the close watchers of its window. */
+  /**
+   * An access key's action, for a trusted key with the access key chord
+   * (HTML 6.7.3, "the accesskey attribute"): the first element of the
+   * document whose assigned access key, the first one-character token of
+   * its `accesskey`, is the key, is focused as a key focuses, ringed,
+   * and what has an activation behaviour is clicked. Whether it did.
+   */
+  const accessKeyed = (e: Any, target: Any): boolean => {
+    const chord =
+      !e.metaKey &&
+      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+    if (!chord) return false;
+    // the key's letter, which Option or Shift may have made another
+    // character of: read from the key's place first
+    const code = /^(?:Key|Digit)([A-Z0-9])$/.exec(String(e.code ?? ''));
+    const typed = code
+      ? code[1]
+      : [...String(e.key ?? '')].length === 1
+        ? String(e.key)
+        : '';
+    if (!typed) return false;
+    const want = typed.toLowerCase();
+    const doc = target.nodeType === 9 ? target : target.ownerDocument;
+    if (!doc) return false;
+    const all = doc.querySelectorAll('[accesskey]');
+    for (let i = 0; i < all.length; i += 1) {
+      const el = all[i];
+      const token = String(el.getAttribute('accesskey'))
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token || token.toLowerCase() !== want) continue;
+      if (el.closest('[hidden]') || el.disabled) continue;
+      el.focus({ focusVisible: true });
+      if (
+        el.matches(
+          'button, a[href], area[href], summary, label, ' +
+            'input:is([type=button i], [type=submit i], [type=reset i], ' +
+            '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
+        )
+      ) {
+        el.click();
+      }
+      return true;
+    }
+    return false;
+  };
   const closeRequest = (doc: Any): void => {
     if (!documentFullyActive(doc)) return;
     if (doc === document) syncOpenDialogs();
@@ -20387,6 +20466,29 @@ export function installDom(
         enumerable: true,
       });
     }
+    // and a `Function` of its own, which makes the page's functions but
+    // notes them as this window's: what one throws as a callback is
+    // reported here, as it would be in a realm of the window's own (Web IDL
+    // 3.11, "invoke a callback function"; `reportFor`)
+    const PageFunction = win.Function;
+    const OwnFunction = function Function(...args: Any[]): Any {
+      const made = reflectApply(PageFunction, undefined, args);
+      FUNCTION_WINDOWS.set(made, target);
+      return made;
+    };
+    Object.defineProperty(OwnFunction, 'prototype', {
+      value: PageFunction.prototype,
+      writable: false,
+    });
+    Object.defineProperty(OwnFunction, 'length', { value: 1 });
+    if (typeof PageFunction === 'function') {
+      Object.defineProperty(win, 'Function', {
+        value: OwnFunction,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     const size = (): number[] =>
       String(call('frameSize', current._id)).split(' ').map(Number);
     const own: Record<string, () => Any> = {
@@ -20640,6 +20742,16 @@ export function installDom(
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
       getSelection: () => selectionOf(current),
+      // an `error` event at this window, whosever `reportError` it is
+      // (HTML 8.1.4.7: `this`'s relevant global object)
+      reportError: (...args: Any[]) => {
+        if (args.length < 1) {
+          throw new TypeError(
+            "Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.",
+          );
+        }
+        report(args[0], false, target);
+      },
     };
     for (const [key, value] of Object.entries(methods)) {
       Object.defineProperty(win, key, {
@@ -21121,6 +21233,7 @@ export function installDom(
       addEventListener: forward('addEventListener'),
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
+      reportError: forward('reportError'),
     });
     windowProxies.add(proxy);
     return proxy;
@@ -29269,6 +29382,9 @@ export function installDom(
       }
       texts.splice(at, 0, text);
       setRules(this, texts);
+      // a list held from before the insert lists the new rule
+      // (`group.cssRules[group.insertRule(…)]` reads the list first)
+      if (this._childList) void this.cssRules;
       return at;
     }
     deleteRule(index?: Any): void {
@@ -29287,6 +29403,7 @@ export function installDom(
       }
       texts.splice(at, 1);
       setRules(this, texts);
+      if (this._childList) void this.cssRules;
     }
   }
   /**
@@ -29470,6 +29587,12 @@ export function installDom(
     v = v.replace(/::[\w-]+/g, (name) =>
       name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
     );
+    // the four pseudo-elements CSS 2 wrote with one colon serialize with
+    // two (CSSOM 6.7.2, "serialize a simple selector")
+    v = v.replace(
+      /(^|[^:\\]):(before|after|first-line|first-letter)(?![\w-])/gi,
+      (_, before: string, name: string) => `${before}::${name.toLowerCase()}`,
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -29566,9 +29689,15 @@ export function installDom(
       // a nested rule's selectors are relative, and serialize with the `&`
       // they stand for (CSS Nesting 1, 3.2): `> .bar` is `& > .bar`
       if (!nestedInStyle(this)) return text;
-      return selectorParts(text)
-        .map((part) => (part.includes('&') ? part : `& ${part}`))
-        .join(', ');
+      return (
+        selectorParts(text)
+          // and one that starts with a combinator has it before that
+          // combinator whatever else it holds: `> & .bar` is `& > & .bar`
+          .map((part) =>
+            part.includes('&') && !/^[>+~]/.test(part) ? part : `& ${part}`,
+          )
+          .join(', ')
+      );
     }
     // CSSOM 6.4.2: its selector, and its own declarations on its line where
     // it holds no rule, or on one of their own before the rules it holds,
@@ -30700,6 +30829,66 @@ export function installDom(
     }
   }
   idlAttributes(CSSFontFeatureValuesRule);
+  /** What a `CSSFontPaletteValuesRule` reads of its text: its name, its
+   *  descriptors as they serialize, and the rule as it does. */
+  type PaletteValuesParts = {
+    name: string;
+    fontFamily: string;
+    basePalette: string;
+    overrideColors: string;
+    text: string;
+  };
+  /**
+   * An `@font-palette-values` rule (CSS Fonts 4, 11.3): the palette's name
+   * and its descriptors, each the last of its declarations the descriptor's
+   * grammar takes, all read-only.
+   */
+  class CSSFontPaletteValuesRule extends CSSRule {
+    _read?: { text: string; parts: PaletteValuesParts };
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): PaletteValuesParts {
+      if (this._read?.text !== this._text) {
+        const json = call('paletteValues', this._text);
+        this._read = {
+          text: this._text,
+          parts:
+            typeof json === 'string'
+              ? (JSON.parse(json) as PaletteValuesParts)
+              : {
+                  name: '',
+                  fontFamily: '',
+                  basePalette: '',
+                  overrideColors: '',
+                  text: this._text,
+                },
+        };
+      }
+      return this._read.parts;
+    }
+    override get cssText(): string {
+      return this._parts().text;
+    }
+    override set cssText(_v: Any) {}
+    get name(): string {
+      return this._parts().name;
+    }
+    get fontFamily(): string {
+      return this._parts().fontFamily;
+    }
+    get basePalette(): string {
+      return this._parts().basePalette;
+    }
+    get overrideColors(): string {
+      return this._parts().overrideColors;
+    }
+  }
+  idlAttributes(CSSFontPaletteValuesRule);
   /** What only a rule may hand `CSSFontFeatureValuesMap`'s constructor. */
   const FEATURE_VALUES_MAP = {};
   /**
@@ -31250,6 +31439,12 @@ export function installDom(
     // a `@keyframes` names an identifier or a string (CSS Animations 1, 3)
     (/^@(?:-[a-z]+-)?keyframes(?![\w-])/i.test(text) &&
       !keyframesNameValid(conditionOf(text))) ||
+    // an `@font-palette-values` names one dashed ident (CSS Fonts 4, 9.2)
+    (/^@font-palette-values(?![\w-])/i.test(text) &&
+      call(
+        'paletteValuesName',
+        preludeOf(text).slice('@font-palette-values'.length),
+      ) !== true) ||
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
@@ -31403,6 +31598,7 @@ export function installDom(
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
     'font-feature-values': CSSFontFeatureValuesRule,
+    'font-palette-values': CSSFontPaletteValuesRule,
     property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
@@ -31823,6 +32019,9 @@ export function installDom(
           one,
           ...this._rules.slice(at),
         ];
+        // a list held from before the insert lists the new rule
+        // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
+        if (this._list) void this.cssRules;
         if (this._constructed) readopt(this);
         return at;
       }
@@ -32796,6 +32995,9 @@ export function installDom(
     /** Whether its font was handed over as bytes, which fail to load as a
      *  `SyntaxError` where a URL's is a `NetworkError` (2.1.1). */
     _fromBytes = false;
+    /** The family as the page last named it, which the host reads as the
+     *  constructor's (`faceUpdated`). */
+    _name = '';
     constructor(family: Any, source: Any, descriptors: Any = {}) {
       if (arguments.length < 2) {
         throw new TypeError(
@@ -32823,6 +33025,7 @@ export function installDom(
       }
       const name = str(family);
       desc.family = familyText(name);
+      this._name = name;
       this._desc = desc;
       this._script = fontSeq += 1;
       this._doc = document;
@@ -32917,7 +33120,9 @@ export function installDom(
       return this._desc.family;
     }
     set family(v: Any) {
-      this._desc.family = familyText(str(v));
+      this._name = str(v);
+      this._desc.family = familyText(this._name);
+      this._matchedBy();
     }
     /** A descriptor set by its grammar, or a `SyntaxError` that leaves it
      *  as it was (2.1). */
@@ -32961,15 +33166,22 @@ export function installDom(
       this._matchedBy();
     }
     /** What it is matched by is the host's, which went by what it was made
-     *  with: a width set after that left it the normal one. */
+     *  with: a width set after that left it the normal one, and a family or
+     *  a range set after it left text set in the face as before. */
     _matchedBy(): void {
-      if (!this._script) return;
-      const { style, weight, stretch } = this._desc;
+      if (!this._script || this._realm) return;
+      const { style, weight, stretch, unicodeRange } = this._desc;
       call(
         'fontFaceSet',
         this._doc._id,
         this._script,
-        JSON.stringify({ style, weight, stretch }),
+        JSON.stringify({
+          family: this._name,
+          style,
+          weight,
+          stretch,
+          unicodeRange,
+        }),
       );
     }
     get unicodeRange(): string {
@@ -32977,6 +33189,7 @@ export function installDom(
     }
     set unicodeRange(v: Any) {
       this._setDescriptor('unicodeRange', 'unicodeRange', v);
+      this._matchedBy();
     }
     get display(): string {
       return this._desc.display;
@@ -33170,6 +33383,47 @@ export function installDom(
       if (args[0] !== FONT_SET) throw new TypeError('Illegal constructor');
       super();
       this._doc = args[1];
+      if (this._doc) call('fontsWatch', this._doc._id);
+    }
+    /** The faces of the sheets' on their way, which the set's events count
+     *  beside a script's (`__fontRuleFace`). */
+    _rulesLoading = new Set<string>();
+    /** A face of the sheets' started to load, or settled, as `<Html>` tells
+     *  it: the set is loading where nothing was, and says what came of it
+     *  once nothing is (2.5). */
+    _ruleFace(key: string, ok: boolean | null): void {
+      if (ok === null) {
+        if (this._rulesLoading.has(key)) return;
+        if (!this._loading && !this._rulesLoading.size) {
+          dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
+        }
+        this._rulesLoading.add(key);
+        return;
+      }
+      if (!this._rulesLoading.delete(key)) return;
+      const desc = this._list().find((d: Any) => d.key === key);
+      if (desc) (ok ? this._came : this._failed).push(this._face(desc));
+      this._settledAll();
+    }
+    /** Nothing is loading: what came of it is said (2.5). */
+    _settledAll(): void {
+      if (this._loading || this._rulesLoading.size) return;
+      const came = this._came;
+      const failed = this._failed;
+      this._came = [];
+      this._failed = [];
+      dispatch(
+        this,
+        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
+      );
+      if (failed.length) {
+        dispatch(
+          this,
+          trusted(
+            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
+          ),
+        );
+      }
     }
     /** Each face's status, by key, as `<Html>` has it now. */
     _statuses(): Map<string, string> {
@@ -33207,7 +33461,7 @@ export function installDom(
      *  says so where nothing here was (2.5, "switch the FontFaceSet to
      *  loading"). */
     _faceLoading(_face: Any): void {
-      if (!this._loading) {
+      if (!this._loading && !this._rulesLoading.size) {
         dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
       }
       this._loading += 1;
@@ -33217,23 +33471,7 @@ export function installDom(
       (ok ? this._came : this._failed).push(face);
       this._loading -= 1;
       for (const fn of this._afterLoad.splice(0)) fn();
-      if (this._loading) return;
-      const came = this._came;
-      const failed = this._failed;
-      this._came = [];
-      this._failed = [];
-      dispatch(
-        this,
-        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
-      );
-      if (failed.length) {
-        dispatch(
-          this,
-          trusted(
-            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
-          ),
-        );
-      }
+      this._settledAll();
     }
     /** The keys of the faces a `font` matches, or null for a `font` that
      *  is none. */
@@ -33566,13 +33804,27 @@ export function installDom(
           ) || text.includes(face.family.toLowerCase()),
       );
     }
+    /** A `font` that is no `font` shorthand, a CSS-wide keyword or a
+     *  `var()`, is a `SyntaxError` (2.6, step 1). */
+    _syntax(font: Any): Any {
+      return call('fontQueryValid', str(font)) === true
+        ? null
+        : new DOMException(
+            `Could not resolve '${str(font)}' as a font.`,
+            'SyntaxError',
+          );
+    }
     override load(font: Any, _text: Any = ' '): Any {
+      const error = this._syntax(font);
+      if (error) return Promise.reject(error);
       const faces = this._named(font);
       return Promise.all(
         faces.map((face) => (face._script ? face.load() : face.loaded)),
       ).then(() => faces);
     }
     override check(font: Any, _text: Any = ' '): boolean {
+      const error = this._syntax(font);
+      if (error) throw error;
       return this._named(font).every((face) => face._status === 'loaded');
     }
   }
@@ -34219,7 +34471,9 @@ export function installDom(
           'InvalidCharacterError',
         );
       }
-      return new Attr(n, null);
+      const attr = new Attr(n, null);
+      attr._doc = this;
+      return attr;
     }
     createAttributeNS(_ns: Any, name: Any): Any {
       return this.createAttribute(String(name).replace(/^.*:/, ''));
@@ -37708,6 +37962,21 @@ export function installDom(
     }
     return null;
   };
+  /** A fullscreen element taken out of the document is fullscreen no
+   *  longer, which the host undid as it went (Fullscreen 2, the removing
+   *  steps): the document exits fullscreen where it was the fullscreen
+   *  one, and hears `fullscreenchange` of it as `exitFullscreen()` has it
+   *  told. */
+  const fullscreenGone = (): void => {
+    const top = fullscreenStack[fullscreenStack.length - 1];
+    for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
+      const el = fullscreenStack[i];
+      if (!el.isConnected) fullscreenStack.splice(i, 1);
+    }
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+    if (top && !top.isConnected)
+      fullscreenEvent(top, 'fullscreenchange', () => {});
+  };
   /** `fullscreenchange` or `fullscreenerror`, in a task of its own, at the
    *  element where it is still in the document, and at the document where
    *  it is not (Fullscreen 2, "run the fullscreen steps"). */
@@ -37754,6 +38023,7 @@ export function installDom(
         const at = fullscreenStack.indexOf(el);
         if (at >= 0) fullscreenStack.splice(at, 1);
         fullscreenStack.push(el);
+        afterFullscreenOp = fullscreenGone;
         fullscreenEvent(el, 'fullscreenchange', () => resolve(undefined));
       });
     },
@@ -57205,6 +57475,7 @@ export function installDom(
         );
       }
       const href = address();
+      if (keepsPlannedSubmission(anchor, framed.session, href)) return false;
       navigateTo(
         framed.session,
         href,
@@ -57228,6 +57499,16 @@ export function installDom(
     });
     return went === 'other';
   };
+
+  /** Whether a link to a fragment of its own document gives way to a form
+   *  submission planned for the other navigable it is aimed at: a link whose
+   *  click handler submits a form and whose `href` is `#` sends the form,
+   *  as every engine has it and many sites rely on, where its navigation
+   *  to another document took the plan's place (`cancelPlanned`; WPT's
+   *  anchor-fragment-form-submit). */
+  const keepsPlannedSubmission = (anchor: Any, s: Session, href: string) =>
+    plannedNavigations.has(s) &&
+    fragmentOf(str((anchor.ownerDocument ?? document).URL), href);
 
   /** What a followed link's `ping` names hears of it (HTML 4.6.6,
    *  hyperlink auditing): each URL, parsed against the link's document, is
@@ -58543,8 +58824,8 @@ export function installDom(
     return true;
   };
 
-  /** HTML 7.4.2.4, "unload a document": `pagehide` and the visibility
-   *  hidden where it was shown, then `unload`, and it is gone. */
+  /** HTML 7.4.2.4, "unload a document": `pagehide` where it was shown,
+   *  the visibility hidden, then `unload`, and it is gone. */
   const unloadOne = (doc: Any, target: Any): void => {
     if (doc._unloaded) return;
     doc._unloadCounter += 1;
@@ -58561,14 +58842,17 @@ export function installDom(
           }),
         ),
       );
-      if (!doc._hidden) {
-        doc._hidden = true;
-        releaseWakeLocks(doc);
-        dispatch(
-          doc,
-          asTrusted(new Event('visibilitychange', { bubbles: true })),
-        );
-      }
+    }
+    // a document going is hidden, told so where it was visible, whether or
+    // not its page was showing yet: a frame taken out in its own `load` is
+    // told so in every engine, where HTML tells only one that was showing
+    if (!doc._hidden) {
+      doc._hidden = true;
+      releaseWakeLocks(doc);
+      dispatch(
+        doc,
+        asTrusted(new Event('visibilitychange', { bubbles: true })),
+      );
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
@@ -64309,6 +64593,7 @@ export function installDom(
     CSSCounterStyleRule,
     CSSFontFeatureValuesRule,
     CSSFontFeatureValuesMap,
+    CSSFontPaletteValuesRule,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
@@ -65569,7 +65854,7 @@ export function installDom(
       try {
         fn();
       } catch (e) {
-        report(e);
+        reportFor(fn, e);
       }
     });
   });
@@ -65582,13 +65867,16 @@ export function installDom(
     giveUp(list);
     return data;
   });
-  define('reportError', function reportError(error: Any) {
+  define('reportError', function reportError(this: Any, error: Any) {
     if (arguments.length < 1) {
       throw new TypeError(
         `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
       );
     }
-    report(error);
+    // a frame's window's, called on it from here (`windowMethods`)
+    const own = this && this !== G ? windowMethods.get(this) : undefined;
+    if (own?.reportError) own.reportError(error);
+    else report(error);
   });
   define('alert', (message?: Any) =>
     bridge(
@@ -68490,6 +68778,10 @@ export function installDom(
           const el = POINTERS.locked();
           if (el) unlockPointer(el);
         }
+        // the access key chord the page let be is the access key's action
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
+        // engines take it, both here
+        if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
         if (go && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -68752,7 +69044,15 @@ export function installDom(
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') {
-      reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+      // what a frame's window made throws in that window, where it would be
+      // reported in its realm (`reportFor`)
+      if (FUNCTION_WINDOWS.has(timer.fn)) {
+        try {
+          reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+        } catch (error) {
+          reportFor(timer.fn, error);
+        }
+      } else reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
     }
     // asked of the policies as it was set (`stringRefused`); one that does
     // not parse is reported at the document's address, as its script is
@@ -69327,7 +69627,7 @@ export function installDom(
           try {
             fn(t);
           } catch (error) {
-            report(error);
+            reportFor(fn, error);
           }
         }
         dueFrameCallbacks = null;
@@ -69489,6 +69789,25 @@ export function installDom(
     if (!done) return false;
     fontLoads.delete(id);
     done(Array.isArray(loaded) ? loaded : []);
+    return true;
+  });
+  // a face of a document's sheets started to load, or settled
+  entry('__fontRuleFace', () => {
+    const [id, key, ok] = input();
+    const doc = id === undefined || id === null ? document : wrap(id);
+    const set = doc?._fontSet;
+    if (!set) return false;
+    set._ruleFace(String(key), ok === null ? null : ok === true);
+    return true;
+  });
+  // a face a page's script made that a style asked for: it is loading,
+  // and its set with it, before what came of it is told
+  entry('__fontFaceStarted', () => {
+    const [id] = input();
+    const face = scriptFaces.get(id);
+    if (!face || face._status !== 'unloaded') return false;
+    face._status = 'loading';
+    face._set?._faceLoading(face);
     return true;
   });
   entry('__fontFaceDone', () => {

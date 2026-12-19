@@ -2578,6 +2578,44 @@ test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page r
   ]);
 });
 
+test('a @font-palette-values rule is a CSSFontPaletteValuesRule, each descriptor the last its grammar takes, and a rule that names no dashed ident is none', async () => {
+  // CSS Fonts 4, 9.2 and 11.3 (WPT's font-palette-values-valid and -invalid)
+  const doc = await hosted(
+    '<style>@font-palette-values A {} @font-palette-values --A --B {}' +
+      '@font-palette-values --C { font-family: foo; font-family: bar; base-palette: 1;' +
+      ' base-palette: "baz"; base-palette: 2; override-colors: "a" #123;' +
+      ' override-colors: 3 #123, 4 green; font-weight: 400 }' +
+      '@font-palette-values --D { font-family: a, serif; base-palette: -1;' +
+      ' override-colors: 0 currentcolor; override-colors: 0 canvas }' +
+      '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue) }' +
+      '</style><p id="out">-</p><script>' +
+      'var r = [], rules = document.styleSheets[0].cssRules, c = rules[0];' +
+      'r.push(rules.length, c instanceof CSSFontPaletteValuesRule, c.name, c.fontFamily,' +
+      '  c.basePalette, c.overrideColors, c.cssText);' +
+      'c.fontFamily = "x"; r.push(c.fontFamily, typeof c.clear);' +
+      'var d = rules[1]; r.push(d.fontFamily, d.basePalette, d.overrideColors);' +
+      'var e = rules[2]; r.push(e.name, e.overrideColors, e.cssText);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    '--C',
+    'bar',
+    '2',
+    '3 rgb(17, 34, 51), 4 green',
+    '@font-palette-values --C { font-family: bar; base-palette: 2; override-colors: 3 rgb(17, 34, 51), 4 green; }',
+    'bar',
+    'undefined',
+    '',
+    '',
+    '',
+    '--{',
+    '0 color-mix(in lch, red, blue)',
+    '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue); }',
+  ]);
+});
+
 test('a @font-feature-values rule is a CSSFontFeatureValuesRule, whose maps a page reads and sets, written back in the order the CSSOM serializes', async () => {
   // CSS Fonts 4, 11.2 (WPT's test_font_feature_values_parsing,
   // font-feature-values-serialization-order and -map-order): a rule that
@@ -10528,6 +10566,20 @@ test('attribute nodes are the element’s, one each, in a map that is live', asy
   );
 });
 
+test('an attribute node is of its element’s document, and off one of the document it was last of', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var other = document.implementation.createHTMLDocument("o");' +
+      'var d = other.createElement("div"); d.setAttribute("a", "1"); var a = d.getAttributeNode("a");' +
+      'r.push(a.ownerDocument === other); document.adoptNode(d); r.push(a.ownerDocument === document);' +
+      'd.removeAttribute("a"); other.body.appendChild(document.createElement("i")).setAttributeNode(a); r.push(a.ownerDocument === other);' +
+      'r.push(other.createAttribute("b").ownerDocument === other, a.cloneNode().ownerDocument === other);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|true|true');
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
@@ -13691,6 +13743,37 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
 });
 
+test('an access key focuses its element as a key does, ringed, and clicks what has an activation behaviour', async () => {
+  // HTML 6.7.3: Alt+Shift, or Ctrl+Option on a Mac, and the key. WPT's
+  // focus-visible-024 and -025
+  const doc = await hosted(
+    `<style>:focus-visible { outline: 3px solid green }</style>
+     <input id="c">
+     <div id="t" tabindex="0" accesskey="x">t</div>
+     <button id="b" accesskey="y z">b</button>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('b').onclick = () => r.push('click');
+       document.getElementById('c').focus();
+       window.show = () => {
+         const a = document.activeElement;
+         document.getElementById('out').textContent =
+           r.concat(a.id, getComputedStyle(a).outlineStyle).join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x78 /* x */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 't solid', doc.logs.join('\n'));
+  await userEvent.key(0x79 /* y */, { modifiers: ['Control', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
@@ -13995,6 +14078,66 @@ test('a caret moved by an edit the frame is to lay out is repainted once it is l
   assert.ok(
     after && after.x > before.x,
     'and the caret is drawn where it went',
+  );
+});
+
+test('what a canvas holds keeps the focus it took through the frames after, and a canvas around it is :focus-within', async () => {
+  // the rendering update's focus fixup asked for a box, which relevant
+  // canvas fallback content has none of, and blurred it a frame later
+  // (WPT's css-conditional/container-queries/canvas-as-container-001)
+  const doc = await hosted(
+    `<style>canvas:focus-within { border: 10px solid green }</style>
+     <p id="out"></p>
+     <canvas id="c"><div id="t" tabindex="1"></div></canvas>
+     <script>
+       document.getElementById('t').focus();
+       requestAnimationFrame(() => requestAnimationFrame(() => {
+         const c = document.getElementById('c');
+         document.getElementById('out').textContent =
+           (document.activeElement.id || 'none') + ' ' +
+           c.matches(':focus-within') + ' ' +
+           getComputedStyle(c).borderTopWidth;
+       }));
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 't true 10px', doc.logs.join('\n'));
+});
+
+test('focus() of what a canvas holds goes by its display, scripts on or off', async () => {
+  // relevant canvas fallback content is rendered where its styles say: a
+  // `hidden` one, and one a container query on the canvas hides, keep the
+  // focus where it was, where scripts run as much as where they do not
+  // (WPT's canvas-descendants-focusability-003, canvas-as-container-005)
+  const doc = await hosted(
+    `<style>
+       canvas { display: block; width: 100px; height: 100px; container-type: size; }
+       #queried { display: none; }
+       @container (width = 200px) { #queried { display: block; } }
+     </style>
+     <p id="out"></p><button id="shown">s</button>
+     <canvas><button id="gone" hidden>g</button>
+       <section hidden><span id="deep" tabindex="-1">d</span></section>
+       <button id="contents" style="display: contents">c</button></canvas>
+     <canvas id="sized"><div id="queried" tabindex="1"></div></canvas>
+     <script>
+       const r = [];
+       const at = (id) => {
+         document.getElementById('shown').focus();
+         document.getElementById(id).focus();
+         r.push(id + ':' + document.activeElement.id);
+       };
+       for (const id of ['gone', 'deep', 'contents', 'queried']) at(id);
+       document.getElementById('sized').style.width = '200px';
+       at('queried');
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'gone:shown deep:shown contents:contents queried:shown queried:queried',
+    doc.logs.join('\n'),
   );
 });
 
@@ -18640,6 +18783,37 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test('a link to a fragment of its own document, aimed at a frame, gives way to a submission its click planned there', async () => {
+  // WPT's anchor-fragment-form-submit and -longfragment: an href of "#"
+  // whose click handler submits a form sends the form, as every engine has
+  // it; the link's navigation of the frame to another document took the
+  // plan's place
+  const doc = await hosted(
+    '<iframe name="t" id="fr"></iframe><form target="t" action="go.html"></form>' +
+      '<a id="a" target="t" href="#x" onclick="document.forms[0].submit()">x</a>' +
+      '<p id="out"></p><script>' +
+      'var fr = document.getElementById("fr"); fr.onload = function () {' +
+      '  document.getElementById("out").textContent = fr.contentDocument.location.pathname; };' +
+      'document.getElementById("a").click();' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<title>t</title>',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '' && t !== 'blank'),
+    '/dir/go.html',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update', async () => {
   // HTML's focus fixup, as every engine has it (WPT's disabled-003)
   const doc = await hosted(
@@ -21287,6 +21461,30 @@ test('a dataset is a DOMStringMap, whose names hide its prototype’s members', 
 });
 
 metric(
+  'a face of another width supplies no character its range holds, and is not asked for',
+  async () => {
+    // WPT's font-face-unicode-range-stretch-isolation: the width, slant and
+    // weight are matched over all of a family's faces before their ranges
+    const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    const doc = await hosted(
+      '<style>' +
+        '@font-face { font-family: Iso; src: url(a.ttf); unicode-range: U+61; }' +
+        '@font-face { font-family: Iso; src: url(b.ttf); font-stretch: 200%; unicode-range: U+62; }' +
+        'p { font-family: Iso, sans-serif; }' +
+        '</style><p id="t">ab</p><p id="out"></p><script>' +
+        'document.fonts.ready.then(function () {' +
+        '  document.getElementById("out").textContent = Array.from(document.fonts)' +
+        '    .map(function (f) { return f.stretch + ":" + f.status; }).join(",");' +
+        '});' +
+        '</script>',
+      { fonts: { 'a.ttf': sans, 'b.ttf': sans } },
+    );
+    const out = await settled(doc, 'out', (t) => t.length > 0);
+    assert.equal(out, 'normal:loaded,200%:unloaded');
+  },
+);
+
+metric(
   "document.fonts loads the document's own faces a font names, and says which have",
   async () => {
     const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
@@ -21467,6 +21665,66 @@ metric(
 );
 
 metric(
+  "a FontFace's family and unicode-range a page sets after making it are what text is set in it by",
+  async () => {
+    // WPT's fontface-descriptor-updates: a family or a range set after the
+    // constructor reached the host's face as it was made
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<p id=out></p>
+       <span id=renamed style="font: 40px Renamed, Fallback">MMMM</span>
+       <span id=ranged style="font: 40px Ranged, Fallback">MMMM</span>
+       <span id=plain style="font: 40px Fallback">MMMM</span>
+       <script>
+         window.go = async () => {
+           const bytes = await (await fetch('brand.bin')).arrayBuffer();
+           const a = new FontFace('Original', bytes);
+           const b = new FontFace('Ranged', bytes, { unicodeRange: 'U+0' });
+           document.fonts.add(a);
+           document.fonts.add(b);
+           a.family = 'Renamed';
+           b.unicodeRange = 'U+0-7F';
+           await Promise.all([a.loaded, b.loaded]);
+           document.getElementById('out').textContent = JSON.stringify([
+             document.fonts.check('16px Renamed'),
+             a.family,
+             b.unicodeRange,
+           ]);
+         };
+       </script>`,
+      {
+        answer: (request) =>
+          request.url.endsWith('brand.bin')
+            ? {
+                status: 200,
+                statusText: 'OK',
+                headers: [['content-type', 'font/ttf']],
+                url: request.url,
+                redirected: false,
+                body: '',
+                bytes: sans,
+              }
+            : null,
+      },
+    );
+    await settle();
+    doc.run('go()');
+    await waitFor(() => assert.notEqual(doc.text('out'), ''), {
+      timeout: 3000,
+    });
+    assert.deepEqual(JSON.parse(doc.text('out')), [true, 'Renamed', 'U+0-7F']);
+    await settle(40);
+    const width = (id: string) => doc.view.elementRect(doc.byId(id))!.width;
+    assert.notEqual(
+      width('renamed'),
+      width('plain'),
+      'set in the renamed face',
+    );
+    assert.notEqual(width('ranged'), width('plain'), 'set in the wider range');
+  },
+);
+
+metric(
   'new FontFace loads a font from a URL or from bytes, and sets text once document.fonts has it',
   async () => {
     // tldraw and Excalidraw make every face with `new FontFace`, and threw
@@ -21558,6 +21816,58 @@ metric(
       before,
       'the text in it is set in it',
     );
+  },
+);
+
+metric(
+  'document.fonts says loading and loadingdone for a face a style loads, and a face a script made that no source loads rejects',
+  async () => {
+    // WPT's test_datafont_same_origin and font-face-reject waited for good:
+    // nothing told the page of a load no load() asked for
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<style>@font-face { font-family: Brand; src: url(brand.ttf); }</style>
+       <p id=out></p>
+       <script>
+         const out = { heard: [] };
+         const fonts = document.fonts;
+         fonts.onloading = (e) => out.heard.push('loading:' + e.fontfaces.length);
+         fonts.onloadingdone = (e) =>
+           out.heard.push('done:' + e.fontfaces.map((f) => f.family).join());
+         fonts.onloadingerror = (e) =>
+           out.heard.push('error:' + e.fontfaces.map((f) => f.family).join());
+         const none = new FontFace('None', 'local("no-such-font-9a1a9f78")');
+         fonts.add(none);
+         none.loaded.then(
+           () => (out.none = 'loaded'),
+           (e) => (out.none = e.name),
+         );
+         window.go = () => {
+           for (const family of ['Brand', 'None']) {
+             const p = document.createElement('p');
+             p.style.fontFamily = family;
+             p.textContent = 'set in ' + family;
+             document.body.append(p);
+           }
+         };
+         window.done = () => {
+           out.status = none.status;
+           document.getElementById('out').textContent = JSON.stringify(out);
+         };
+       </script>`,
+      { fonts: { 'brand.ttf': sans } },
+    );
+    await settle();
+    doc.run('go()');
+    await settle(40);
+    doc.run('done()');
+    const out = JSON.parse(doc.text('out'));
+    assert.equal(out.none, 'NetworkError');
+    assert.equal(out.status, 'error');
+    assert.ok(out.heard.includes('done:Brand'), JSON.stringify(out.heard));
+    assert.ok(out.heard.includes('error:None'), JSON.stringify(out.heard));
+    assert.equal(out.heard[0], 'loading:0', JSON.stringify(out.heard));
+    doc.result.unmount();
   },
 );
 
@@ -25704,6 +26014,37 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
     'true|false|full|TypeError|true',
     doc.logs.join('\n'),
   );
+});
+
+test('the fullscreen element matches :modal, and taken out of the document it exits fullscreen and tells fullscreenchange', async () => {
+  // Selectors 4, 9.5; Fullscreen 2, the removing steps. WPT's
+  // modal-pseudo-class, invalidation/fullscreen-pseudo-class-in-has and
+  // invalidation/modal-pseudo-class-in-has
+  const doc = await hosted(
+    '<style>#p { color: rgb(0, 0, 0) } #p:has(#fs:modal) { color: rgb(0, 0, 255) }</style>' +
+      '<p id="out"></p><div id="p"><div id="fs"></div></div><input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), p = document.getElementById("p"), r = [];' +
+      'document.getElementById("b").onclick = function () {' +
+      '  fs.requestFullscreen().then(function () {' +
+      '    r.push(fs.matches(":modal"), getComputedStyle(p).color);' +
+      '    document.addEventListener("fullscreenchange", function () {' +
+      '      r.push(document.fullscreenElement, fs.matches(":modal"), getComputedStyle(p).color);' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }, { once: true });' +
+      '    fs.remove();' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
+    true,
+    'rgb(0, 0, 255)',
+    null,
+    false,
+    'rgb(0, 0, 0)',
+  ]);
 });
 
 test('getHTML() writes the shadow trees it is asked for as declarative templates, and an empty attribute as `=""`', async () => {
