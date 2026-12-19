@@ -30782,9 +30782,14 @@ function unchangedAttributes(
     if (change.type !== 'attributes') continue;
     const name = change.attributeName.toLowerCase();
     const was = before.get(change.target)!.get(name);
-    if (was === undefined || was !== (attr(change.target, name) ?? null)) {
-      continue;
-    }
+    // read by the name the tree keeps it under: SVG's `pathLength` is
+    // nothing lowercased, and a new one read as no value was taken for no
+    // change at all
+    const now =
+      attr(change.target, change.attributeName) ??
+      attr(change.target, name) ??
+      null;
+    if (was === undefined || was !== now) continue;
     (out ??= new Set()).add(change);
   }
   return out;
