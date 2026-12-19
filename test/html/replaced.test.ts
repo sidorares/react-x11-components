@@ -2891,6 +2891,53 @@ metric(
   },
 );
 
+test('a pathLength set on a shape that had none scales its dashes, where the change was taken for none', async () => {
+  // WPT's pathlength-004b: a script gives a polygon a `pathLength` after
+  // its first paint. The record says it had no value, and read back by its
+  // name lowercased, `pathlength`, it had none still: a change that changed
+  // nothing, which drew nothing again
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const source =
+    '<style>body{margin:0} svg{display:block}</style>' +
+    '<svg width="100" height="20"><g style="fill:none;stroke:#0000ff;stroke-width:10px">' +
+    '<polyline id="p" points="0,10, 100,10" style="stroke-dasharray:1"/></g></svg>';
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  const result = await renderX11(
+    h('box', { style: { width: 200, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 240, height: 100, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  if (!FONTS) return;
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  await act();
+  const path = findById(el.document, 'p')!;
+  path.attribs.pathLength = '4';
+  await act(() =>
+    handle!.refresh([
+      {
+        type: 'attributes',
+        target: path,
+        attributeName: 'pathLength',
+        oldValue: null,
+      },
+    ]),
+  );
+  await act();
+  const ctx = result.ctx;
+  await expectPixel(ctx, 10, 10, '#0000ff', { message: 'a dash of 1 in 4' });
+  await expectPixel(ctx, 30, 10, '#ffffff', { message: 'and its gap' });
+  await expectPixel(ctx, 60, 10, '#0000ff', { message: 'its next dash' });
+});
+
 metric(
   "an ellipse's or a rectangle's radius that is auto, none or negative is its other one, and a style's geometry is drawn",
   async () => {
