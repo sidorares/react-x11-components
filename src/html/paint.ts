@@ -8315,7 +8315,6 @@ function paintShapedBorder(
   }
 }
 
-
 /**
  * The rules in a container's gaps (CSS Gap Decorations 1), painted just
  * above its border and under what it holds, where `gapSegments` has them.
