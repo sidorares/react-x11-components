@@ -90,6 +90,34 @@ metric(
 );
 
 metric(
+  'spaces on lines taller than their line height still break as its spaces do, each line as tall as its line height',
+  async () => {
+    // A line the engine makes taller than its boxes, its glyphs in a face
+    // other than the block's (WPT's trailing-ideographic-space-break-spaces-
+    // 001, whose kana and spaces are in a fallback face), was given up to the
+    // loop, which knows nothing of `break-spaces`: the spaces hung and the
+    // line broke after them. A line height under the face's own stands in
+    // for that face here: the engine sets each line taller than 10px.
+    const { node } = await render(
+      '<style>body{margin:0} div{font:20px/10px monospace;' +
+        'white-space:break-spaces;width:4ch}</style>' +
+        '<div id="a">XX    YY</div>',
+    );
+    const el = view(node);
+    const box = boxOf(el, 'a') as unknown as Lined & { height: number };
+    assert.deepEqual(linesOf(box), [
+      [0, 4],
+      [4, 8],
+    ]);
+    const heights = (box.lines as unknown as { height: number }[]).map(
+      (l) => l.height,
+    );
+    assert.deepEqual(heights, [10, 10]);
+    assert.equal(box.height, 20);
+  },
+);
+
+metric(
   'a line breaks after a space, not before one, and a run of spaces wraps',
   async () => {
     const { node } = await render(

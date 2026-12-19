@@ -80,6 +80,8 @@ async function scene(
     sources?: Record<string, string | Source>;
     follows?: boolean;
     head?: string;
+    /** The document's own response's headers (`HtmlScripts.headers`). */
+    headers?: [string, string][];
   } = {},
 ): Promise<{ logs: string[]; asked: FetchRequest[] }> {
   const logs: string[] = [];
@@ -120,6 +122,7 @@ async function scene(
   const scripts: HtmlScripts = {
     log: (level, text) => void logs.push(`${level}: ${text}`),
     fetch,
+    ...(options.headers ? { headers: options.headers } : {}),
   };
   await renderX11(
     h(Html, {
@@ -448,6 +451,68 @@ test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and
     logs.filter((l) => /^log: (no-cors|cors)/.test(l)),
     ['log: no-cors TypeError', 'log: cors answered cors'],
   );
+});
+
+test("a document's embedder policy refuses another origin's no-cors response that names no policy of its own", async () => {
+  // Fetch 3.7, step 4: under `require-corp` a response with no policy, or
+  // one it does not know, is `same-origin`; `credentialless` sends a
+  // no-cors request to another origin with no credentials, and lets it in
+  const corp = (
+    value: string | null,
+    embedder: 'unsafe-none' | 'require-corp' | 'credentialless',
+    credentials = false,
+  ) =>
+    corpBlocked(
+      APP.slice(0, -1),
+      `${OTHER}x`,
+      value === null ? [] : [['cross-origin-resource-policy', value]],
+      registrableSite,
+      embedder,
+      credentials,
+    );
+  assert.equal(corp(null, 'unsafe-none'), false);
+  assert.equal(corp(null, 'require-corp'), true);
+  assert.equal(corp('junk', 'require-corp'), true);
+  assert.equal(corp('cross-origin', 'require-corp'), false);
+  assert.equal(corp(null, 'credentialless'), false);
+  assert.equal(corp(null, 'credentialless', true), true);
+  assert.equal(
+    corpBlocked(
+      APP.slice(0, -1),
+      `${APP}x`,
+      [],
+      registrableSite,
+      'require-corp',
+    ),
+    false,
+  );
+
+  for (const [policy, want] of [
+    ['require-corp', 'TypeError'],
+    ['credentialless', 'answered'],
+    ['unsafe-none', 'answered'],
+  ] as const) {
+    const { logs, asked } = await scene(
+      `
+      fetch('${OTHER}none', { mode: 'no-cors', credentials: 'include' }).then(
+        () => console.log('got answered'),
+        (e) => console.log('got', e.name),
+      );
+      `,
+      {
+        headers: [['cross-origin-embedder-policy', policy]],
+        pages: { [`${OTHER}none`]: { body: 'x' } },
+      },
+    );
+    assert.equal(await seen(logs, 'got'), want, policy);
+    const sent = asked.find((r) => r.url === `${OTHER}none`);
+    assert.equal(
+      sent?.credentials,
+      policy === 'credentialless' ? 'omit' : 'include',
+      policy,
+    );
+    cleanup();
+  }
 });
 
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {

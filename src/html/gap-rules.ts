@@ -40,6 +40,20 @@ export interface RuleSegment {
   span?: readonly [number, number];
 }
 
+/** Whether a gap's rule draws anything: a style that is drawn, and a
+ *  width. */
+export function ruled(rule: GapRule): boolean {
+  if (rule.styles || rule.widths) return true;
+  return rule.style !== 'none' && rule.style !== 'hidden' && rule.width > 0;
+}
+
+/** Whether a box draws rules in its gaps: where they are drawn is where
+ *  what it holds is, so a child that moves moves them, and a repaint of
+ *  the child alone leaves them where they were. */
+export function drawsGapRules(box: Box): boolean {
+  return ruled(box.style.columnRule) || ruled(box.style.rowRule);
+}
+
 const CAP: RuleEnd = { junction: false, size: 0, cross: -1, crossOf: 0 };
 
 /** A piece's end at a gap crossing it, or a cap where there is none. */
