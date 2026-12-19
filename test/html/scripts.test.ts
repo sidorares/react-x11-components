@@ -10528,6 +10528,20 @@ test('attribute nodes are the element’s, one each, in a map that is live', asy
   );
 });
 
+test('an attribute node is of its element’s document, and off one of the document it was last of', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var other = document.implementation.createHTMLDocument("o");' +
+      'var d = other.createElement("div"); d.setAttribute("a", "1"); var a = d.getAttributeNode("a");' +
+      'r.push(a.ownerDocument === other); document.adoptNode(d); r.push(a.ownerDocument === document);' +
+      'd.removeAttribute("a"); other.body.appendChild(document.createElement("i")).setAttributeNode(a); r.push(a.ownerDocument === other);' +
+      'r.push(other.createAttribute("b").ownerDocument === other, a.cloneNode().ownerDocument === other);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|true|true');
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
@@ -13689,6 +13703,37 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   await settle();
   await act(() => doc.run('show()'));
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
+});
+
+test('an access key focuses its element as a key does, ringed, and clicks what has an activation behaviour', async () => {
+  // HTML 6.7.3: Alt+Shift, or Ctrl+Option on a Mac, and the key. WPT's
+  // focus-visible-024 and -025
+  const doc = await hosted(
+    `<style>:focus-visible { outline: 3px solid green }</style>
+     <input id="c">
+     <div id="t" tabindex="0" accesskey="x">t</div>
+     <button id="b" accesskey="y z">b</button>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('b').onclick = () => r.push('click');
+       document.getElementById('c').focus();
+       window.show = () => {
+         const a = document.activeElement;
+         document.getElementById('out').textContent =
+           r.concat(a.id, getComputedStyle(a).outlineStyle).join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x78 /* x */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 't solid', doc.logs.join('\n'));
+  await userEvent.key(0x79 /* y */, { modifiers: ['Control', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
 });
 
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
@@ -21658,6 +21703,58 @@ metric(
   },
 );
 
+metric(
+  'document.fonts says loading and loadingdone for a face a style loads, and a face a script made that no source loads rejects',
+  async () => {
+    // WPT's test_datafont_same_origin and font-face-reject waited for good:
+    // nothing told the page of a load no load() asked for
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<style>@font-face { font-family: Brand; src: url(brand.ttf); }</style>
+       <p id=out></p>
+       <script>
+         const out = { heard: [] };
+         const fonts = document.fonts;
+         fonts.onloading = (e) => out.heard.push('loading:' + e.fontfaces.length);
+         fonts.onloadingdone = (e) =>
+           out.heard.push('done:' + e.fontfaces.map((f) => f.family).join());
+         fonts.onloadingerror = (e) =>
+           out.heard.push('error:' + e.fontfaces.map((f) => f.family).join());
+         const none = new FontFace('None', 'local("no-such-font-9a1a9f78")');
+         fonts.add(none);
+         none.loaded.then(
+           () => (out.none = 'loaded'),
+           (e) => (out.none = e.name),
+         );
+         window.go = () => {
+           for (const family of ['Brand', 'None']) {
+             const p = document.createElement('p');
+             p.style.fontFamily = family;
+             p.textContent = 'set in ' + family;
+             document.body.append(p);
+           }
+         };
+         window.done = () => {
+           out.status = none.status;
+           document.getElementById('out').textContent = JSON.stringify(out);
+         };
+       </script>`,
+      { fonts: { 'brand.ttf': sans } },
+    );
+    await settle();
+    doc.run('go()');
+    await settle(40);
+    doc.run('done()');
+    const out = JSON.parse(doc.text('out'));
+    assert.equal(out.none, 'NetworkError');
+    assert.equal(out.status, 'error');
+    assert.ok(out.heard.includes('done:Brand'), JSON.stringify(out.heard));
+    assert.ok(out.heard.includes('error:None'), JSON.stringify(out.heard));
+    assert.equal(out.heard[0], 'loading:0', JSON.stringify(out.heard));
+    doc.result.unmount();
+  },
+);
+
 test("a FontFace's descriptors are read by their grammar and written as a browser writes them", async () => {
   // CSS Font Loading 3, 2.1: each is parsed as its `@font-face` descriptor,
   // and one that is none is a `SyntaxError`; `width` is `stretch`'s other
@@ -25801,6 +25898,37 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
     'true|false|full|TypeError|true',
     doc.logs.join('\n'),
   );
+});
+
+test('the fullscreen element matches :modal, and taken out of the document it exits fullscreen and tells fullscreenchange', async () => {
+  // Selectors 4, 9.5; Fullscreen 2, the removing steps. WPT's
+  // modal-pseudo-class, invalidation/fullscreen-pseudo-class-in-has and
+  // invalidation/modal-pseudo-class-in-has
+  const doc = await hosted(
+    '<style>#p { color: rgb(0, 0, 0) } #p:has(#fs:modal) { color: rgb(0, 0, 255) }</style>' +
+      '<p id="out"></p><div id="p"><div id="fs"></div></div><input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), p = document.getElementById("p"), r = [];' +
+      'document.getElementById("b").onclick = function () {' +
+      '  fs.requestFullscreen().then(function () {' +
+      '    r.push(fs.matches(":modal"), getComputedStyle(p).color);' +
+      '    document.addEventListener("fullscreenchange", function () {' +
+      '      r.push(document.fullscreenElement, fs.matches(":modal"), getComputedStyle(p).color);' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }, { once: true });' +
+      '    fs.remove();' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
+    true,
+    'rgb(0, 0, 255)',
+    null,
+    false,
+    'rgb(0, 0, 0)',
+  ]);
 });
 
 test('getHTML() writes the shadow trees it is asked for as declarative templates, and an empty attribute as `=""`', async () => {
