@@ -104,6 +104,7 @@ import {
   lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
+  mirroredLastBaselineIn,
 } from './inline.js';
 import {
   FRAMES,
@@ -299,13 +300,16 @@ function alignBaselines(
     const child = item.box;
     if (text.startsWith('last')) {
       if (!lastBaselines) return;
-      const at = fonts
-        ? dominantBaselineOf(child, fonts, true)
-        : itemBaselineOf(child, true);
-      const offset =
-        (across ? at - child.y : child.y + child.height - at) +
-        child.marginBottom +
-        edge;
+      // put back across, its lines are moved whole as for a first
+      // baseline (`mirroredLastBaselineIn`), and one with none is taken as
+      // mirrored whole
+      const found = across ? mirroredLastBaselineIn(child, fonts) : null;
+      const at = across
+        ? (found ?? child.y)
+        : fonts
+          ? dominantBaselineOf(child, fonts, true)
+          : itemBaselineOf(child, true);
+      const offset = child.y + child.height - at + child.marginBottom + edge;
       const row = item.row + item.rows - 1;
       const list = ends.get(row);
       const entry = { item, offset, held };
@@ -847,7 +851,7 @@ export function layoutGrid(
       // another flow's, its baselines across the page being no line's
       box.style.writingMode === 'horizontal-tb'
         ? !(framed.any && inFrame(box))
-        : !putBackAcross(box),
+        : true,
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
       sub?.rows?.baselines,
       box.style.writingMode === 'horizontal-tb' &&
