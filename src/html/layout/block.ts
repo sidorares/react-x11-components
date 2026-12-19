@@ -5480,11 +5480,17 @@ function layoutBoxAt(
     // As tall as the legend's room and what it holds, where its height is
     // its content's; one of its own is its border's and what it holds,
     // the legend's room past its border taken from it, and no less than
-    // the room (HTML 15.3.13)
+    // the room (HTML 15.3.13). Under size containment the legend counts
+    // for nothing, as what else the fieldset holds does, and there is no
+    // such least: as Chromium lays one out (WPT's contain-size-fieldset-002
+    // and -003), where since the legend went in the border (#2698) a
+    // contained fieldset was as tall as its legend
     box.borderTop = place.border;
     finishHeight(box, withFloats + place.room - place.border);
     box.borderTop = place.room;
-    box.height = Math.max(box.height, box.verticalExtra);
+    if (!contained(box, CONTAIN_SIZE)) {
+      box.height = Math.max(box.height, box.verticalExtra);
+    }
   } else {
     if (box.style.columns) forgetColumns(box);
     finishHeight(box, withFloats);
@@ -7897,31 +7903,6 @@ function ratioMinimum(
 export const CELL_CONTENT = new WeakMap<Box, number>();
 
 export function finishHeight(box: Box, contentHeight: number): void {
-  // A fieldset's legend takes room in its block-start border
-  // (`placeLegend`), but a height of its own is not grown for it: the
-  // legend eats from the content box, and the border box is at least the
-  // legend's room and the padding. Under size containment the legend
-  // counts for nothing, as what else it holds does, and there is no such
-  // least. Chromium's fieldset layout has both; WPT's
-  // contain-size-fieldset-002 and -003.
-  const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
-  if (place && box.borderTop === place.room && place.room > place.border) {
-    const sized = contained(box, CONTAIN_SIZE);
-    if (sized || specifiedHeight(box) !== null) {
-      box.borderTop = place.border;
-      try {
-        finishOwnHeight(box, contentHeight);
-      } finally {
-        box.borderTop = place.room;
-      }
-      if (!sized) box.height = Math.max(box.height, box.verticalExtra);
-      return;
-    }
-  }
-  finishOwnHeight(box, contentHeight);
-}
-
-function finishOwnHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment: but a grid's rows,
   // which are there with nothing in them (`emptyGrid`)
   if (contained(box, CONTAIN_SIZE)) {
