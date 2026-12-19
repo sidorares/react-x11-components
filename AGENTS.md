@@ -9198,6 +9198,17 @@ font sets every longhand to a marker that reads back as ''. The cascade's
 the text is not set in. A family is written unquoted where its words read
 back as it (`familyNameText`), which `getComputedStyle` reads too.
 
+**What `el.style` keeps of `background` is its longhands, where the layers'
+grammar reads it** (`background-shorthand.ts`: `backgroundLonghands`,
+`backgroundComposed`, `collapseBackgrounds`). Each layer's image, position,
+size, repeat, attachment and boxes, the colour the last layer's, a component
+left out at its initial value; and the shorthand composed back as Chromium
+writes it, which is also what the block's text, and so the cascade, reads.
+A value the grammar does not read is kept as written, as every `background`
+was before, and the cascade judges it. So **anything new a layer takes is
+read by `readLayer` before the cascade sees it**, or a value the cascade draws
+reads back from `el.style` as nothing.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.

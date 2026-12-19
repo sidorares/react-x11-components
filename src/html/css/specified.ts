@@ -5,6 +5,11 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import {
+  backgroundComposed,
+  backgroundLonghands,
+  backgroundTakes,
+} from './background-shorthand.js';
 import { parseWhiteSpace, whiteSpaceText } from './white-space.js';
 import {
   gapRuleComposed,
@@ -952,6 +957,10 @@ export function specifiedValue(
   ) {
     return null;
   }
+  // the shorthand that the layers' grammar reads is kept as its longhands
+  // (`background-shorthand.ts`); one it does not read is the cascade's to
+  // judge, as before
+  if (name === 'background' && backgroundTakes(value)) return value.trim();
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
@@ -1795,6 +1804,7 @@ export function expandShorthand(
       [`${name}-y`, axes[1]],
     ];
   }
+  if (name === 'background') return backgroundLonghands(value);
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1948,6 +1958,7 @@ export function composeShorthand(
     if (CSS_WIDE.test(x) || CSS_WIDE.test(y)) return x === y ? x : '';
     return x === y ? x : `${x} ${y}`;
   }
+  if (name === 'background') return backgroundComposed(longhand);
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);

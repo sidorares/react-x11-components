@@ -238,6 +238,10 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -2773,7 +2777,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2814,6 +2820,13 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    const background =
+      d.prop === 'background' ? backgroundLonghands(value) : null;
+    if (background) {
+      return background.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
