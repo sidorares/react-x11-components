@@ -4422,8 +4422,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // attribute nothing has (`DomHost`'s `ceDefined`)
   defined: ['a:-rx-defined'],
   // a dialog `showModal()` opened, which the script engine tells as a
-  // change of this attribute nothing has (`DomHost`'s `modal`)
-  modal: ['a:-rx-modal'],
+  // change of this attribute nothing has (`DomHost`'s `modal`), and an
+  // element made the fullscreen one, as a change of the other
+  modal: ['a:-rx-modal', 'a:-rx-fullscreen'],
   // and as modal while it leaves, which the UA sheet places it by
   '-rx-modal-placed': ['a:-rx-modal'],
   // a select whose author `appearance` is `base-select`, which its own
@@ -15073,8 +15074,8 @@ const PSEUDOS = {
   '-rx-nth-last-of-type': (el: Element, arg: string | null) =>
     nthHolds(arg, el, 'ofTypeFromEnd'),
   // a dialog in its document's top layer, which only a page's scripts put
-  // one in (`isModal`)
-  modal: (el: Element) => isModal(el),
+  // one in (`isModal`), and the fullscreen element (Selectors 4, 9.5)
+  modal: (el: Element) => isModal(el) || isFullscreen(el),
   // one, or one a transition holds in the top layer as it leaves as one:
   // what the UA sheet places as a modal dialog — a cascade's own, which
   // asks what drew it (`Cascade._modalPlaced`), and only `:modal` here
