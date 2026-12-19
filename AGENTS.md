@@ -9133,6 +9133,11 @@ not before. Three things are load-bearing:
   only where it is answered one** (`_loadFrame`), and lists no blank one in
   `frames()`: it has no `contentDocument`, so nothing could write in one, and
   a mount there is a box over the page that takes its presses.
+  One that holds a document is a child navigable of the window as a frame
+  is, which `length` and an index count in tree order (`childFrameList`):
+  **anything that lists a document's child navigables goes through
+  `childFrameList`**, and reaches each window by `childWindowOfFrame`, since
+  an `<embed>` has no `contentWindow`.
 - **An `<embed>` loads only while it is rendered, which is a style's to say
   and not a box's** (`embedRendered`, `_embedLoads`, HTML 4.8.6). What
   `content-visibility: hidden` holds has no box here and is rendered in a

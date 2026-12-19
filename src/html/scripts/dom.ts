@@ -37277,9 +37277,25 @@ export function installDom(
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
   const childFramesOf = (doc: Any): Any[] =>
-    doc && activeToTheTop(doc)
-      ? navigableFrames(doc.querySelectorAll('iframe, frame'))
-      : [];
+    doc && activeToTheTop(doc) ? navigableFrames(childFrameList(doc)) : [];
+  /** A document's frame elements that hold a child navigable, in tree
+   *  order: every `<iframe>` and `<frame>`, and an `<object>` or an
+   *  `<embed>` where it holds a document (HTML 7.3.3, "create a new child
+   *  navigable"), which `length` and an index count as a frame (HTML
+   *  7.2.3.3, "document-tree child navigables"). */
+  const childFrameList = (doc: Any): Any[] =>
+    (
+      Array.from(doc.querySelectorAll('iframe, frame, object, embed')) as Any[]
+    ).filter(
+      (el) =>
+        el.localName === 'iframe' ||
+        el.localName === 'frame' ||
+        call('holdsDocument', el._id) === true,
+    );
+  /** A child navigable's window, by its frame element: an `<embed>` has no
+   *  `contentWindow`, and its window is its document's all the same. */
+  const childWindowOfFrame = (frame: Any): Any =>
+    frame.localName === 'embed' ? frameProxyOf(frame) : frame.contentWindow;
   /** The frames of a list that hold a navigable: all of them, but those
    *  whose post-connection steps have yet to run (`holdsNavigable`). */
   const navigableFrames = (list: Any): Any[] => {
@@ -37298,9 +37314,14 @@ export function installDom(
     const index = first >= 48 && first <= 57 && `${+key}` === key;
     if (!index && !doc) return undefined;
     const frames = childFramesOf(doc);
-    if (index) return frames[+key]?.contentWindow ?? undefined;
+    if (index) {
+      const frame = frames[+key];
+      return frame ? (childWindowOfFrame(frame) ?? undefined) : undefined;
+    }
     for (const f of frames) {
-      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+      if (f.getAttribute('name') === key) {
+        return childWindowOfFrame(f) ?? undefined;
+      }
     }
     return undefined;
   };
@@ -57192,8 +57213,7 @@ export function installDom(
    * frame here has.
    */
   /** The frames a window's `length` and its indices count, in tree order. */
-  const windowFrames = (): Any[] =>
-    navigableFrames(document.querySelectorAll('iframe, frame'));
+  const windowFrames = (): Any[] => navigableFrames(childFrameList(document));
   const namedFrame = (name: string): { frame: Any; session: Any } | null => {
     if (!name || name.startsWith('_')) return null;
     for (const frame of Array.from(
@@ -66037,7 +66057,7 @@ export function installDom(
         `${+key}` === key
       ) {
         const frame = framesOf()[+key];
-        if (frame) return frame.contentWindow;
+        if (frame) return childWindowOfFrame(frame);
       }
       const doc = docOf();
       if (!doc) return undefined;
