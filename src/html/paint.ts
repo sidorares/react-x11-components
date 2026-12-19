@@ -157,7 +157,7 @@ import {
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
-import { gapSegments } from './gap-rules.js';
+import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
 import {
@@ -8313,13 +8313,6 @@ function paintShapedBorder(
     traceOutline(ctx, strokeBands(outer.polys, stroke));
     ctx.fill();
   }
-}
-
-/** Whether a gap's rule draws anything: a style that is drawn, and a
- *  width. */
-function ruled(rule: GapRule): boolean {
-  if (rule.styles || rule.widths) return true;
-  return rule.style !== 'none' && rule.style !== 'hidden' && rule.width > 0;
 }
 
 /**

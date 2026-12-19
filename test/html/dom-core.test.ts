@@ -429,6 +429,37 @@ test('a query asks its argument, and a pseudo-element matches nothing', async ()
   ]);
 });
 
+test('a query takes what a sheet takes: :host() and ::part() states match nothing, and :has(123) is no selector', async () => {
+  // Selectors 4, 4.3 and 4.5 (`:has()` and `:not()` forgive nothing), CSS
+  // Scoping 1, 3.2.1, CSS Shadow Parts 1, 4.2; WPT's parse-has, parse-not,
+  // parse-is-where, parse-part and attribute-case/syntax
+  const out = await inPage(
+    `var box = document.getElementById('box');
+     box.setAttribute('foo', 'BAR');
+     var q = function (s) { try { return document.querySelectorAll(s).length; } catch (e) { return e.name; } };
+     return [q(':has(123)'), q(':has(.a, 123)'), q(':not(:not())'), q('.foo*'),
+       q('#box:not(:host(.a))'), q(':host(:is(div))'), q(':host(:state(--x))'),
+       q('::part(foo):is(:focus)'), q('::part(foo):dir(ltr)'),
+       q("[foo='bar' /**/ i]"), q("[foo='bar'/**/i/**/]"), q('[foo*=B]'),
+       q('#box:has(> a, + b)')];`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    0,
+  ]);
+});
+
 test('a form a submit button sends tells each control that is not valid, and is not sent', async () => {
   // HTML 4.10.21.3, "interactively validate the constraints"; WPT
   // forms/form-submission-0/historical
