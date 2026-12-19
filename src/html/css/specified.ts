@@ -960,7 +960,14 @@ export function specifiedValue(
   // the shorthand that the layers' grammar reads is kept as its longhands
   // (`background-shorthand.ts`); one it does not read is the cascade's to
   // judge, as before
-  if (name === 'background' && backgroundTakes(value)) return value.trim();
+  // and a layer is no value where its longhand refuses what it says of it,
+  // an image a gradient whose angle is a percentage among them
+  if (name === 'background' && backgroundTakes(value)) {
+    const refused = backgroundLonghands(value)!.some(
+      ([longhand, v]) => specifiedValue(longhand, v) === null,
+    );
+    return refused ? null : value.trim();
+  }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
