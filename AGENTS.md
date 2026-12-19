@@ -1905,11 +1905,6 @@ rank those. The imported sheet is parsed inside its import's layer
 (`parseStylesheet`'s `outer`), which a parse kept by its text is kept by as
 well. **Anything new that parses a sheet a document places goes through
 `_placeImports` first**, or its imports' layers rank after its own.
-`importHead` closes the imports where the parse does and nowhere sooner: a
-style rule whose selector is none is read past, as the parse drops it, so
-**anything new that closes or keeps open the parse's imports does the same in
-`importHead`**, or the sheet an `@import` after `# { … }` names is fetched by
-nobody.
 
 **A rule in an `@scope` is matched from its roots, and its text says
 more than it matches** (`StyleRule.scope`, `compileRule`, CSS Cascade 6,
@@ -2424,7 +2419,10 @@ something else does or it closes, which lets it go (`closeDialog`). And one
 whose element stops being a focusable area before anything took it — a host
 its own `:focus` makes `display: none` — is the rendering update's fixup's
 (`_waitingFocus`), as a stop's is, and the paint that finds it so wakes a
-frame for it.
+frame for it. What still holds the focus is asked too (`_focusedArea`), but
+only whether it came to be inert, which leaves its widget or stop mounted:
+**the fixup runs at every frame, so what it asks of an element that took the
+focus lays nothing out.**
 
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
@@ -3255,7 +3253,14 @@ URL, and a hop that is not potentially trustworthy carries none. So
 destination and its origin**, the browser's own navigation with no origin
 at all (`Sec-Fetch-Site: none`), and anything new that makes a request the
 host sends (`FetchRequest`) says its `mode` and `destination`, or it is a
-script's `fetch` to a server. Where the host follows the redirects a hop at
+script's `fetch` to a server. A resource's destination is its kind's
+(`RESOURCE_DESTINATIONS`) but where its request says another
+(`ResourceRequest.destination`, a worklet's module's), and what an
+`<embed>` or an `<object>` asks for is a navigation of the element, whatever
+it turns out to be: **anything new that asks for a resource whose kind is
+not what it is to Fetch says its `destination`**, or a server that keeps to
+fetch metadata reads a worklet's module as a page's script.
+Where the host follows the redirects a hop at
 a time (`_hops`), each hop carries the URLs before it (`through`), or a
 request that came home through another site reads `same-origin`. Only
 where nothing of that is there does `_exchange` hand the transport
@@ -4012,7 +4017,11 @@ with none matches nothing, in the cascade (`compileSelector`) as in a page's
 query (`_query`). Only a selector that fails is rewritten, so one that
 compiles costs nothing more. A `:has()` inside a `:has()` is no selector
 (14.1), refused in `rawSelectors` and `sheetInsert`, and dropped where an
-`:is()` or a `:where()` holds it. A page's query is closed where it ends open
+`:is()` or a `:where()` holds it, between the two `:has()`s or around both
+(`hasInHas` asks for one), so `:has(:is(:has(*)))` is a rule that matches
+nothing. A `&` forgives nothing, though it is written as an `:is()`:
+**anything that asks `hasInHas` of a nested selector writes its `&` as no
+`:is()`** (`nestedSelectors`' `strict`). A page's query is closed where it ends open
 (`closedSelector`, CSS Syntax 3, 4.3), and its `&` is `:scope`, before
 anything reads it.
 
@@ -4483,7 +4492,13 @@ divider sets its panes' `flex` at every step of a drag, and each step
 built the panes and repainted the whole article in view. **Anything new
 a layout can change in how a box is drawn, besides its rect, its lines
 and its marker, joins `reshaped`**, or a refresh leaves it drawn as it
-was.
+was. A scroll container's bars are the one a box draws from what it
+holds: a change inside it moves how far that reaches with the
+container's rect, style and ink as they were, so both claims, an owed
+layout's and a compared build's, add the strips each scroll container
+around what they claim draws its bars in (`_claimBarsAround`,
+`barStrips`): a box that came to clip a tall child left the scroller's
+thumb drawn.
 
 **A box is laid out where it stands, and what its layout keeps stays there**
 (`layoutSubtree`). A flex or grid item, a table's cell and what a probe
@@ -7414,6 +7429,18 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker after the first takes a thread started ahead of it**
+  (`threadFor`): loading a thread's modules is most of what starting a
+  worker costs, some 600 ms from source, and WPT's
+  `dedicated-worker-import-csp` starts eleven module workers one after
+  another in its ten seconds. One is kept for the process, unref'd, its
+  modules in, let go after `SPARE_IDLE_MS`, and handed what the worker is on
+  a port of its own, never the parent's, whose first listener would start
+  it and drop what the page posts before the thread listens. So **nothing a
+  thread reads at module scope may say what worker it is**: that is
+  `threadData`, after the await. A test that holds what a thread does as it
+  starts turns the spare off first (`useSpareThreads(false)`, and awaits
+  it).
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from
@@ -7639,6 +7666,18 @@ closes a way out a DOM binding opens by accident:
   whatever it says (`ResourceStore._opaque`), so **what decides whether an
   image is the page's reads its response as `_imageClean` does**, in both
   places.
+  **An image is sniffed, but by a raster's signature alone, and CORB comes
+  before the sniff** (`resourceResult`'s `sniffed`, `corbBlocks` in
+  `HtmlNetwork.resources`). An `<img>`'s or a style's image is read whatever
+  its `Content-Type` says, but markup is an image only under
+  `image/svg+xml` (`startsAsMarkup`): a drawing served as `-`, as nothing or
+  as `application/dash+xml` is a broken image, as in every engine. And
+  another origin's response asked for with no CORS that says it is HTML,
+  JSON or XML under `nosniff` is a broken image before anything reads it.
+  Both come out null, a load that failed, never `{ kind: 'document' }`,
+  which an `<img>` takes for no failure and keeps no broken image's room
+  for. **Anything new that answers an image request from `HtmlNetwork`
+  passes through both**, or a page sees what CORB keeps from it.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
@@ -9885,7 +9924,11 @@ drawn at; a rule's lengths are read at the drawing's zoom and come to the
 same (`DrawingUnits`). **The geometry properties are written as the
 attributes they stand for** (`placeBy`): `x`, `width`, `cx`, `r`, `d` and
 their kin, each only on the elements `GEOMETRY_OF` names, over the
-attribute, which is their presentation hint. A percentage among them is
+attribute, which is their presentation hint, from a rule and a `style`
+alike. A nested `<svg>`'s `width` and `height` are none of them
+(svgwg#1059): taken for geometry, a `style="width:50px"` on an inner
+drawing cut it to 50px, where every engine sizes it by its attributes. A
+percentage among them is
 left for the copy's lengths, so a drawing a rule gives one is copied
 with its viewport (`placesByPercent`). A `<foreignObject>`'s place is
 its attribute's, since its HTML is laid out from that. **A rule that gives a
@@ -10690,7 +10733,15 @@ scroll brings it back. **Out of the pane, not of no area in it**: an empty
 `<div>`'s ink has none, and taken for out, no frame sampled it and its
 transition never told `transitionend`. And **where a page hears CSS events
 nothing is skipped**, as `_drawsNothing` skips nothing there: its events
-come of its frames.
+come of its frames. **Nor is one whose animation moves its box**
+(`movesItsBox`, `MOVES_INK`: a transform, an inset, a margin, a motion
+path): where its ink is now is where its last sample put it, which the
+next sample may move into view. A box at the top of a scroller a script
+scrolled away was out of view by its ink at progress 0 until its scroll
+timeline, the one thing that brings it back, was sampled again, and only
+a frame of another element's animation that restyled all of the body did
+(WPT's `scroll-animation-initial-offset`, an Interop test). **Anything new
+an animation can move a box by joins `MOVES_INK`.**
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
@@ -12149,6 +12200,12 @@ clone — reads what a page left in its content. Made as a copy, it was what the
 template held the first time, and from the second time on Vue moved nothing out
 of the one `<template>` it keeps for its static trees. **Anything new that puts
 a template's children somewhere else takes `content` with it.**
+And once a page has asked for `content`, the children's parent is the
+content, which has none, so **anything that walks up across a template's
+content goes on to its template through `CONTENT_HOSTS`**, as the
+pre-insert check does (DOM's host-including inclusive ancestor): stopping at
+the content, it let a page put a template's ancestor in its content, and
+every walk down that tree went round for good.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
@@ -12236,6 +12293,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+The judgement is the parse's in every place that makes it: `selectorList`
+reads a selector with its comments cut, as the parse does before it reads one,
+a `selectorText` setter asks `selectorTaken` before it takes the rule out to
+put it back (refused there, the rule went nowhere), and `insertRule` into a
+block CSS Nesting reads leaves the selector to `nestedSelectorValid`, since
+`> .foo` is relative there and no sheet's (`oneRule`'s `relative`). **Anything
+new that refuses a selector for the sheet refuses it where all three do.**
 **An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
 `withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
 as a descriptor, and as a property it takes no page size, so a block read as a

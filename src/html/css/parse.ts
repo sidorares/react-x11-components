@@ -616,17 +616,7 @@ export function importHead(text: string, base: string | null): ImportStep[] {
   let i = 0;
   while (i < text.length) {
     i = skipTrivia(text, i);
-    if (i >= text.length) break;
-    if (text[i] !== '@' || !startsIdent(text, i + 1)) {
-      // a style rule whose selector is none is dropped as the parse drops
-      // it, and closes nothing: an `@import` after `# { … }` still counts
-      const blockAt = scanTo(text, i, '{');
-      if (blockAt >= text.length) break;
-      const selectors = rawSelectors(trimSelector(text.slice(i, blockAt)));
-      if (selectors?.every((s) => qualifiedSelector(s) !== null)) break;
-      i = readBlock(text, blockAt).end;
-      continue;
-    }
+    if (text[i] !== '@' || !startsIdent(text, i + 1)) break;
     const at = readAtRule(text, i);
     i = at.end;
     const name = at.name.toLowerCase();
@@ -2069,10 +2059,12 @@ export function trimSelector(text: string): string {
 /**
  * A rule's selectors, or null where any of them is not a selector — an
  * empty one in the list, an identifier that starts with a digit, a
- * combinator with nothing after it — and the rule is dropped whole.
+ * combinator with nothing after it — and the rule is dropped whole. Its
+ * comments are nothing, as the parse cuts them before it reads a selector:
+ * `[foo="bar"] /* sanity check *\/` is a rule a page inserts.
  */
 export function selectorList(prelude: string): string[] | null {
-  const raw = rawSelectors(prelude);
+  const raw = rawSelectors(trimSelector(withoutComments(prelude)));
   return raw && raw.map((s) => (s.includes('\\') ? forMatcher(s) : s));
 }
 
@@ -3834,7 +3826,12 @@ function nestedSelectors(prelude: string, parents: string[]): string[] | null {
         !/^[\w-]/.test(own.slice(1))
           ? parent + own.slice(1)
           : replaceNesting(own, `:is(${parent})`);
-      if (!isSelector(resolved) || hasInHas(resolved)) return null;
+      // a `&` forgives nothing, though it is written as an `:is()`: a
+      // `:has()` it puts in another makes no selector (WPT's has-nesting)
+      const strict = /:has\(/i.test(parent)
+        ? replaceNesting(own, `:-rx-nesting(${parent})`)
+        : resolved;
+      if (!isSelector(resolved) || hasInHas(strict)) return null;
       out.push(resolved);
     }
   }
@@ -3963,28 +3960,35 @@ export function anPlusBValid(selector: string): boolean {
 
 /** Whether a `:has()` holds another, which no selector may (Selectors 4,
  *  4.5): a `&` for a parent with one, in a nested `:has()`, makes the rule
- *  none. */
+ *  none. Not where an `:is()` or a `:where()` is around the inner one,
+ *  which forgives the entry it is in (`forgivenSelector`):
+ *  `:has(:is(:has(*)))` is a selector, its `:is()` matching nothing. */
 function hasInHas(selector: string): boolean {
   const lower = selector.toLowerCase();
-  let at = lower.indexOf(':has(');
-  if (at < 0) return false;
-  // where each open `:has(` closes, by depth
-  const stack: boolean[] = [];
-  let inside = 0;
+  if (lower.indexOf(':has(') < 0) return false;
+  // what each open bracket is: a `:has(`, an `:is(` or a `:where(`, or other
+  const stack: ('has' | 'forgives' | '')[] = [];
+  let has = 0;
+  let forgiving = 0;
   for (let i = 0; i < lower.length; i += 1) {
     const c = lower[i];
     if (c === '\\') {
       i += 1;
     } else if (c === '(') {
-      const opensHas = lower.endsWith(':has', i) && i === at + 4;
-      if (opensHas) {
-        if (inside > 0) return true;
-        inside += 1;
-        at = lower.indexOf(':has(', i + 1);
+      let kind: 'has' | 'forgives' | '' = '';
+      if (lower.endsWith(':has', i)) kind = 'has';
+      else if (lower.endsWith(':is', i) || lower.endsWith(':where', i)) {
+        kind = 'forgives';
       }
-      stack.push(opensHas);
+      if (kind === 'has') {
+        if (has > 0 && forgiving === 0) return true;
+        has += 1;
+      } else if (kind === 'forgives') forgiving += 1;
+      stack.push(kind);
     } else if (c === ')') {
-      if (stack.pop()) inside -= 1;
+      const kind = stack.pop();
+      if (kind === 'has') has -= 1;
+      else if (kind === 'forgives') forgiving -= 1;
     }
   }
   return false;

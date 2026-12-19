@@ -7080,3 +7080,38 @@ test('a box a scroll turned and turned back is rastered where it is drawn, not w
     'no ink of the matrix it had',
   );
 });
+
+test('a scroll-driven animation that moves its box is sampled again when its scroller moves, wherever its box was drawn', async (t) => {
+  // WPT's scroll-animation-initial-offset: a box at the top of a scroller
+  // that a script scrolls away is out of view by its ink until its
+  // animation, the one thing that brings it back, is sampled again. The
+  // frame passed it over as out of view, and only a frame of another
+  // element's animation that restyled all of the body sampled it
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes down { from { transform: translateY(0) }' +
+      ' to { transform: translateY(800px) } }' +
+      '#sc{height:200px;overflow-y:auto;position:relative}' +
+      '#a{position:absolute;top:0;width:100%;height:50px;' +
+      'animation:down 10s linear;animation-timeline:scroll()}' +
+      '</style><div id="sc"><div id="a"></div><div style="height:1000px"></div></div>',
+    400,
+    inPane,
+  );
+  await doc.at(32);
+  const sc = findById(doc.el.document, 'sc')!;
+  const styled = await stylesWhile(
+    t,
+    (e) => e.attribs?.id === 'a',
+    async () => {
+      doc.el.scrollElementTo(sc, { y: 200 });
+      await act();
+      for (let i = 0; i < 3; i += 1) if (!(await doc.clock.frame())) break;
+      await act();
+    },
+  );
+  assert.ok(styled > 0, 'a frame samples it where its scroller is now');
+  const at = doc.style('a').transform;
+  assert.strictEqual(JSON.stringify(at), JSON.stringify([{ by: [0, 200] }]));
+});

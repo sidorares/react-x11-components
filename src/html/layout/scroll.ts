@@ -1185,8 +1185,24 @@ function reachOf(
     // a scroll container's own child counts by its margin box with no
     // area of its own as much as with one, as all three engines count it
     // (Blink's `BoxFragmentBuilder::AddChild`); anything else with no area
-    // overflows with nothing
-    if (hasRect(child) && (margins || child.width + child.height > 0)) {
+    // overflows with nothing; and an anonymous block with no width or no
+    // height overflows with nothing whatever it is, since Blink makes no
+    // such box: the 10×0 one the fix-up leaves after a block in an inline
+    // box, where the flow put it before the block's relative offset moved
+    // the block up, reached as far as that place (css-overflow/scrollable-
+    // overflow-relative-positioned-block-in-inline). A box of an element
+    // 0px wide and 2000px tall reaches 2000px down, as all three engines
+    // have it (cssom-view/scrollWidthHeight-contain-layout)
+    if (
+      hasRect(child) &&
+      (margins || child.width + child.height > 0) &&
+      !(
+        child.el === null &&
+        !child.pseudo &&
+        child.kind === 'block' &&
+        !(child.width > 0 && child.height > 0)
+      )
+    ) {
       const x2 = child.x + dx + child.width;
       const y2 = child.y + dy + child.height;
       if (margins) {
@@ -1588,6 +1604,38 @@ const MIN_THUMB = 20;
 /** How far past the drawn bar a press still takes it: the bar is thin,
  *  the pointer's target is not (core's `SCROLLBAR_SLOP`). */
 const BAR_SLOP = 4;
+
+/**
+ * Where a scroll container's bars can be, whatever its content reaches: a
+ * strip as thick as a bar and its inset along each edge of its padding
+ * box, in the coordinates its rect is in. A layout that changes how far
+ * what it holds reaches shows, moves or takes away its bars without
+ * changing its rect, its style or its ink, so what claims a change in it
+ * claims these too (`HtmlViewNode._claimBarsAround`). Each edge, since a
+ * frame of a writing mode draws them on the sides the page has at its
+ * right and bottom. Empty for a box no wheel scrolls or that draws none.
+ */
+export function barStrips(
+  box: Box,
+  scale: number,
+): { x: number; y: number; width: number; height: number }[] {
+  if (!isScroller(box) || box.style.scrollbarWidth === 'none') return [];
+  if (!wheelScrolls(box, 'x') && !wheelScrolls(box, 'y')) return [];
+  const t = (BAR + BAR_INSET + 1) * scale;
+  const x = box.x + box.borderLeft;
+  const y = box.y + box.borderTop;
+  const w = Math.max(0, box.width - box.borderLeft - box.borderRight);
+  const h = Math.max(0, box.height - box.borderTop - box.borderBottom);
+  if (!(w > 0 && h > 0)) return [];
+  const a = Math.min(t, w);
+  const b = Math.min(t, h);
+  return [
+    { x: x + w - a, y, width: a, height: h },
+    { x, y: y + h - b, width: w, height: b },
+    { x, y, width: a, height: h },
+    { x, y, width: w, height: b },
+  ];
+}
 
 /**
  * The bars a scroll container draws: on each axis whose `overflow` the user
