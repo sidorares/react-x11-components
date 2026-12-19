@@ -3645,7 +3645,11 @@ export class HtmlViewNode extends Node {
     const base = this._speculativeBase(found);
     // the URL as the store keys it, by CORS where an image asks so
     const { url: written, mode } = corsOfKey(url);
-    const absolute = base ? resolveUrl(written, base) : written;
+    // a query in the document's encoding, as the element's will be: a
+    // `<meta charset>` the scan meets is no part of it (HTML 13.2.7)
+    const absolute = base
+      ? resolveUrl(written, base, this._urls.encoding)
+      : written;
     const self = this._urls.base ? originOf(this._urls.base) : '';
     const csp = {
       url: absolute,

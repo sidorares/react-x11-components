@@ -361,7 +361,7 @@ async function settle(ms = 40) {
  *  does. */
 async function hosted(
   source: string,
-  options: { held: Held; headers?: [string, string][] },
+  options: { held: Held; headers?: [string, string][]; charset?: string },
 ) {
   const asked: ResourceRequest[] = [];
   let handle: ReturnType<typeof useHtmlHandle> | null = null;
@@ -372,6 +372,7 @@ async function hosted(
       partial: false,
       ref: handle.ref,
       baseUrl: PAGE,
+      ...(options.charset && { charset: options.charset }),
       scripts: options.headers ? { headers: options.headers } : true,
       onResource: (
         request: ResourceRequest,
@@ -605,6 +606,21 @@ test('a speculative request goes by the <base> and the <meta name=referrer> befo
   assert.equal(by('a.png').url, 'https://cdn.example.test/assets/a.png');
   assert.equal(by('a.png').cors?.mode, 'anonymous');
   assert.equal(by('a.png').referrerPolicy, 'no-referrer');
+});
+
+test("a speculative request's query is in the document's encoding, whatever <meta charset> the scan meets", async () => {
+  // WPT's meta-charset-script-src: a URL's query is encoding-parsed in the
+  // document's encoding (HTML 2.4.2), and a `<meta charset>` past the
+  // prescan changes none of it; read ahead, the request went in UTF-8, and
+  // the element's in windows-1252
+  const held = new Held();
+  const doc = await hosted(
+    HEAD + '<meta charset=windows-1254><script src="q.js?e=&Gbreve;"></script>',
+    { held, charset: 'windows-1252' },
+  );
+  const by = doc.asked.find((r) => r.speculative && r.url.includes('q.js'));
+  assert.ok(by, 'read ahead');
+  assert.equal(by.url, 'https://example.test/dir/q.js?e=%26%23286%3B');
 });
 
 test('a speculative request is held to the policies the scan met, which tell nobody of it', async () => {
