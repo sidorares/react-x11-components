@@ -432,6 +432,7 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
@@ -5113,6 +5114,12 @@ export class DomHost {
   /** The headers of the response this document came in, which its
    *  declared Permissions Policy is read from (`_declaredPolicy`). */
   documentHeaders: [string, string][] = [];
+  /** The document's embedder policy (HTML 7.1.4): its response's
+   *  `Cross-Origin-Embedder-Policy` over a secure context, or, for a
+   *  document of no response of its own, that of the one that made it. A
+   *  page's `no-cors` responses of another origin are its to refuse
+   *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
+  embedderPolicy: EmbedderPolicy = 'unsafe-none';
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -19229,6 +19236,57 @@ export class DomHost {
     };
   }
 
+  /** The embedder policy of a document this realm holds (HTML 7.1.4): its
+   *  own response's, or, for a document of no response of its own, that of
+   *  the one around its frame; the realm's own document's is the host's. */
+  private _embedderPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    for (let at = doc; at && at !== this.document;) {
+      const holder = this._frameOf.get(at);
+      if (!holder) break;
+      const address = this._frameAt.get(holder) ?? 'about:blank';
+      if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
+        return embedderPolicyOf(
+          this.responseHeadersOf(at),
+          trustworthy(address),
+        );
+      }
+      at = this._ownerOf(holder);
+    }
+    return this.embedderPolicy;
+  }
+
+  /**
+   * Whether the embedder policy of the document a frame is in keeps a
+   * response from it (HTML, "check a navigation response's adherence to its
+   * embedder policy"; Fetch 3.7 for a navigation): under any policy but
+   * `unsafe-none`, a document that sets none of its own, and one of another
+   * origin with no `Cross-Origin-Resource-Policy` that lets it in.
+   */
+  private _embedderRefuses(
+    frame: Element,
+    response: FetchResponse,
+    url: string,
+  ): boolean {
+    const doc = this._ownerOf(frame);
+    const parent = this._embedderPolicyOfDoc(doc);
+    if (parent === 'unsafe-none') return false;
+    // a document of no response of its own takes the parent's
+    if (!/^https?:/i.test(url)) return false;
+    if (
+      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
+    ) {
+      return true;
+    }
+    const origin = doc ? this._docOrigin(doc) : this._origin();
+    return corpBlocked(
+      origin,
+      url,
+      response.headers,
+      registrableSite,
+      'require-corp',
+    );
+  }
+
   /** Why a response may not be shown in a frame, or null: read from its
    *  headers, of every document around the frame, before any of it is. */
   private _refusedFraming(
@@ -19236,7 +19294,8 @@ export class DomHost {
     response: FetchResponse,
     url: string,
     sandbox: number,
-  ): 'frame-ancestors' | 'x-frame-options' | null {
+  ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
+    if (this._embedderRefuses(frame, response, url)) return 'embedder policy';
     const ancestors = this._ancestorOrigins(frame);
     const refused = framingRefused(
       response.headers,
@@ -24788,9 +24847,17 @@ export class DomHost {
       }
       // whether it carries credentials: `same-origin`'s are a request's
       // while it has not left its origin (Fetch 4.5)
+      // and none under `credentialless` where a `no-cors` request has left
+      // the page's origin (Fetch, "Cross-Origin-Embedder-Policy allows
+      // credentials")
+      const embedderAllows =
+        request.mode !== 'no-cors' ||
+        this.embedderPolicy !== 'credentialless' ||
+        (!opaqueOrigin && originOf(hop.url) === page);
       const include =
-        request.credentials === 'include' ||
-        (request.credentials === 'same-origin' && tainting === 'basic');
+        embedderAllows &&
+        (request.credentials === 'include' ||
+          (request.credentials === 'same-origin' && tainting === 'basic'));
       // a Basic authentication the user agent keeps for where it goes, sent
       // from the start where the page set no `Authorization` and its URL
       // had no credentials (Fetch 4.5, "HTTP-network-or-cache fetch")
@@ -24865,6 +24932,8 @@ export class DomHost {
           response.url || hop.url,
           response.headers,
           registrableSite,
+          this.embedderPolicy,
+          include,
         )
       ) {
         release(response);
