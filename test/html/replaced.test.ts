@@ -1612,6 +1612,33 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
   assert.equal(text('lateSaid'), 'late fox');
 });
 
+test('an image that names none is its alt text, and nothing where it says nothing', async () => {
+  // WPT's blocked-by-csp, whose reference is `<img alt="PASS">`: with no
+  // source its request is broken from the start (HTML 4.8.4.3.4)
+  const { node } = await render(
+    '<p><img id="said" alt="PASS"><img id="blank" src=" " alt="also">' +
+      '<img id="none"></p>',
+    400,
+  );
+  const doc = view(node);
+  const said = boxOf(doc, 'said') as unknown as {
+    kind: string;
+    height: number;
+  };
+  assert.equal(said.kind, 'block', 'its alt text');
+  assert.ok(said.height > 0);
+  assert.equal(
+    (boxOf(doc, 'blank') as unknown as { kind: string }).kind,
+    'block',
+  );
+  // one with no alt is the empty box it was, with no icon's room
+  const none = boxOf(doc, 'none') as unknown as {
+    width: number;
+    height: number;
+  };
+  assert.deepStrictEqual([none.width, none.height], [0, 0]);
+});
+
 test('a choice that is declined is a declined image, and its src is not asked for in its place', async () => {
   const { asked, size } = await choosing(
     '<img id="a" srcset="gone.png 1x" src="small.png" width="30" height="12">',
