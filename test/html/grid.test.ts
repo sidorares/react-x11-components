@@ -3417,7 +3417,7 @@ metric(
     );
     const el = view(node);
     await snapshot(result, el);
-    const item = findById(node, 'i')!;
+    const item = findById(el.document, 'i')!;
     item.attribs.style = 'grid-row:2;grid-column:2';
     el.touchDocument([
       { type: 'attributes', target: item, attributeName: 'style' },
