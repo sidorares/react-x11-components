@@ -47,6 +47,7 @@ import {
   physicalSide,
   positionCountsOf,
   listGradientOf,
+  THICKNESS_FROM_FONT,
   urlOf,
   variationSettingsText,
 } from './css/style.js';
@@ -1685,7 +1686,9 @@ function cssomAt(
     'text-decoration-style': style.textDecorationStyle,
     'text-decoration-thickness':
       style.textDecorationThickness === null
-        ? 'auto'
+        ? style.textDecorationThicknessPct === THICKNESS_FROM_FONT
+          ? 'from-font'
+          : 'auto'
         : lengthPercentText(
             style.textDecorationThickness,
             style.textDecorationThicknessPct,

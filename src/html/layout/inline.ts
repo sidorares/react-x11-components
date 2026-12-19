@@ -42,6 +42,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   masked,
   scrolls,
+  THICKNESS_FROM_FONT,
 } from '../css/style.js';
 import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
@@ -7127,6 +7128,7 @@ function collect(
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
+          if (run.underline && fonts) underlineFromFont(run, child, fonts);
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -10038,6 +10040,85 @@ function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
   }
 }
 
+/** A run's underline in the band `band` thick, its top `top` under the
+ *  baseline (`ruleRun`). */
+function placeUnderline(run: TextRun, band: number, top: number): void {
+  if (run.underlineStyle === 'dotted' || run.underlineStyle === 'dashed') {
+    // dots and dashes are a stroke along the band's middle, its width the
+    // nearest whole pixel to the band's: 1.6 is two, where a solid rule's
+    // is the one pixel it fills
+    const width = Math.round(band);
+    run.underlineThickness = width;
+    run.underlineOffset =
+      top + Math.floor(Math.max(band / 2, 0.5)) - Math.floor(width / 2);
+  } else {
+    run.underlineThickness = Math.floor(band);
+    run.underlineOffset = top;
+  }
+}
+
+/**
+ * A run's underline where the element that set it takes it from its font
+ * (CSS Text Decoration 4, 2.7 and 2.4): `text-underline-position:
+ * from-font` puts the band's top where the face's `post` table says, as
+ * far under the baseline, `text-underline-offset` after it, and
+ * `text-decoration-thickness: from-font` makes it as thick as the table
+ * says, on whole pixels as a length is. Neither engine reports a face's
+ * underline, so it is read off the file an ntk face carries (fontkit's),
+ * of the face the element's own first family comes to; a face that reads
+ * out no file keeps `ruleRun`'s place and thickness (WPT's
+ * text-decoration-thickness-fixed and its kin).
+ */
+function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
+  let at: Box | null = text.parent;
+  while (at && !at.style.textDecorationLine.split(' ').includes('underline')) {
+    at = at.parent;
+  }
+  if (!at) return;
+  const style = at.style;
+  const position = passiveValue(
+    style.passiveInherited,
+    'text-underline-position',
+  ).includes('from-font');
+  const thick =
+    style.textDecorationThickness === null &&
+    style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
+  if (!position && !thick) return;
+  let file: { unitsPerEm?: number; post?: Record<string, unknown> } | undefined;
+  try {
+    file = (
+      fonts.match(style.fontFamily, {
+        size: style.textSize,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      }) as { fk?: typeof file }
+    ).fk;
+  } catch {
+    return;
+  }
+  const em = file?.unitsPerEm;
+  const said = file?.post;
+  if (!(typeof em === 'number' && em > 0) || !said) return;
+  const scale = style.textSize / em;
+  const fromPosition = said.underlinePosition;
+  const fromThickness = said.underlineThickness;
+  const band = thick
+    ? typeof fromThickness === 'number'
+      ? Math.max(1, Math.round(fromThickness * scale))
+      : (style.underlineThickness ?? 1)
+    : (style.underlineThickness ?? 1);
+  let top: number;
+  if (position && typeof fromPosition === 'number') {
+    top = Math.round(-fromPosition * scale + (style.underlineOffset ?? 0));
+  } else {
+    top =
+      style.underlineOffset === null
+        ? Math.max(1, Math.ceil(band / 2))
+        : Math.round(style.underlineOffset);
+  }
+  placeUnderline(run, band, top);
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -10058,18 +10139,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
       style.underlineOffset === null
         ? Math.max(1, Math.ceil(band / 2))
         : Math.round(style.underlineOffset);
-    if (run.underlineStyle === 'dotted' || run.underlineStyle === 'dashed') {
-      // dots and dashes are a stroke along the band's middle, its width the
-      // nearest whole pixel to the band's: 1.6 is two, where a solid rule's
-      // is the one pixel it fills
-      const width = Math.round(band);
-      run.underlineThickness = width;
-      run.underlineOffset =
-        top + Math.floor(Math.max(band / 2, 0.5)) - Math.floor(width / 2);
-    } else {
-      run.underlineThickness = Math.floor(band);
-      run.underlineOffset = top;
-    }
+    placeUnderline(run, band, top);
   }
   if (style.lineThrough) {
     run.strike = style.lineThrough;
