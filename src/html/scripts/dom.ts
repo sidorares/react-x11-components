@@ -33509,13 +33509,27 @@ export function installDom(
           ) || text.includes(face.family.toLowerCase()),
       );
     }
+    /** A `font` that is no `font` shorthand, a CSS-wide keyword or a
+     *  `var()`, is a `SyntaxError` (2.6, step 1). */
+    _syntax(font: Any): Any {
+      return call('fontQueryValid', str(font)) === true
+        ? null
+        : new DOMException(
+            `Could not resolve '${str(font)}' as a font.`,
+            'SyntaxError',
+          );
+    }
     override load(font: Any, _text: Any = ' '): Any {
+      const error = this._syntax(font);
+      if (error) return Promise.reject(error);
       const faces = this._named(font);
       return Promise.all(
         faces.map((face) => (face._script ? face.load() : face.loaded)),
       ).then(() => faces);
     }
     override check(font: Any, _text: Any = ' '): boolean {
+      const error = this._syntax(font);
+      if (error) throw error;
       return this._named(font).every((face) => face._status === 'loaded');
     }
   }

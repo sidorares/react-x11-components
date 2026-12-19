@@ -13177,6 +13177,14 @@ export class DomHost {
         return JSON.stringify(match ?? { keys: [], found: false });
       },
     ],
+    // whether a `font` a worker's `fonts` is asked about is one: it has no
+    // document to match it against (CSS Font Loading 3, 2.6, step 1)
+    [
+      'fontQueryValid',
+      function (op, a, b, c, d) {
+        return fontQuery(text(a)) !== null;
+      },
+    ],
     // faces loaded by key, and the page told whether each did
     // (`__fontsLoaded`)
     [

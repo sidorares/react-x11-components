@@ -68,6 +68,27 @@ test('a worker’s face that is not a FontFace is refused by its set, and a bad 
   );
 });
 
+test('a worker’s fonts refuse a font that is no font, a CSS-wide keyword or a var(), as the page’s do', async () => {
+  // WPT's fontfaceset-load-css-wide-keywords and fontfaceset-load-var
+  const p = await scriptedPage(
+    '<script>' +
+      `var w = ${worker(
+        'function err(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+          'var out = [err(function () { self.fonts.check("initial"); }), err(function () { self.fonts.check("12px serif"); })];' +
+          'Promise.all(["inherit", "var(--x) serif", "12px serif"].map(function (f) {' +
+          '  return self.fonts.load(f).then(function () { return "ok"; }, function (e) { return e.name; });' +
+          '})).then(function (r) { postMessage(out.concat(r).join(",")); });',
+      )};` +
+      'w.onmessage = function (e) { console.log("syntax|" + e.data); };' +
+      '</script>',
+    15000,
+  );
+  assert.equal(
+    await p.until('syntax|'),
+    'SyntaxError,none,SyntaxError,SyntaxError,ok',
+  );
+});
+
 test('text drawn on an OffscreenCanvas in a worker is set in the page’s fonts, as it is on the page', async () => {
   const draw =
     'var c = new OffscreenCanvas(120, 30); var x = c.getContext("2d");' +
