@@ -372,6 +372,7 @@ export function installDom(
       op !== 'optionText' &&
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
+      op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
       op !== 'featureValues' &&
       op !== 'featureValuesText' &&
@@ -33170,6 +33171,47 @@ export function installDom(
       if (args[0] !== FONT_SET) throw new TypeError('Illegal constructor');
       super();
       this._doc = args[1];
+      if (this._doc) call('fontsWatch', this._doc._id);
+    }
+    /** The faces of the sheets' on their way, which the set's events count
+     *  beside a script's (`__fontRuleFace`). */
+    _rulesLoading = new Set<string>();
+    /** A face of the sheets' started to load, or settled, as `<Html>` tells
+     *  it: the set is loading where nothing was, and says what came of it
+     *  once nothing is (2.5). */
+    _ruleFace(key: string, ok: boolean | null): void {
+      if (ok === null) {
+        if (this._rulesLoading.has(key)) return;
+        if (!this._loading && !this._rulesLoading.size) {
+          dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
+        }
+        this._rulesLoading.add(key);
+        return;
+      }
+      if (!this._rulesLoading.delete(key)) return;
+      const desc = this._list().find((d: Any) => d.key === key);
+      if (desc) (ok ? this._came : this._failed).push(this._face(desc));
+      this._settledAll();
+    }
+    /** Nothing is loading: what came of it is said (2.5). */
+    _settledAll(): void {
+      if (this._loading || this._rulesLoading.size) return;
+      const came = this._came;
+      const failed = this._failed;
+      this._came = [];
+      this._failed = [];
+      dispatch(
+        this,
+        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
+      );
+      if (failed.length) {
+        dispatch(
+          this,
+          trusted(
+            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
+          ),
+        );
+      }
     }
     /** Each face's status, by key, as `<Html>` has it now. */
     _statuses(): Map<string, string> {
@@ -33207,7 +33249,7 @@ export function installDom(
      *  says so where nothing here was (2.5, "switch the FontFaceSet to
      *  loading"). */
     _faceLoading(_face: Any): void {
-      if (!this._loading) {
+      if (!this._loading && !this._rulesLoading.size) {
         dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
       }
       this._loading += 1;
@@ -33217,23 +33259,7 @@ export function installDom(
       (ok ? this._came : this._failed).push(face);
       this._loading -= 1;
       for (const fn of this._afterLoad.splice(0)) fn();
-      if (this._loading) return;
-      const came = this._came;
-      const failed = this._failed;
-      this._came = [];
-      this._failed = [];
-      dispatch(
-        this,
-        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
-      );
-      if (failed.length) {
-        dispatch(
-          this,
-          trusted(
-            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
-          ),
-        );
-      }
+      this._settledAll();
     }
     /** The keys of the faces a `font` matches, or null for a `font` that
      *  is none. */
@@ -69489,6 +69515,25 @@ export function installDom(
     if (!done) return false;
     fontLoads.delete(id);
     done(Array.isArray(loaded) ? loaded : []);
+    return true;
+  });
+  // a face of a document's sheets started to load, or settled
+  entry('__fontRuleFace', () => {
+    const [id, key, ok] = input();
+    const doc = id === undefined || id === null ? document : wrap(id);
+    const set = doc?._fontSet;
+    if (!set) return false;
+    set._ruleFace(String(key), ok === null ? null : ok === true);
+    return true;
+  });
+  // a face a page's script made that a style asked for: it is loading,
+  // and its set with it, before what came of it is told
+  entry('__fontFaceStarted', () => {
+    const [id] = input();
+    const face = scriptFaces.get(id);
+    if (!face || face._status !== 'unloaded') return false;
+    face._status = 'loading';
+    face._set?._faceLoading(face);
     return true;
   });
   entry('__fontFaceDone', () => {

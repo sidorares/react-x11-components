@@ -13232,10 +13232,33 @@ export class DomHost {
           this._handle.base ?? this.url,
         );
         if (!rule) return false;
-        fonts.makeFace(id, rule, root as Element, (ok) =>
-          this._faceDone(id, ok),
+        fonts.makeFace(
+          id,
+          rule,
+          root as Element,
+          (ok) => this._faceDone(id, ok),
+          () => this._faceStarted(id),
         );
         return true;
+      },
+    ],
+    // a document's `document.fonts` was made: it hears from here on that a
+    // face of the sheets' started to load, and what came of it
+    // (`__fontRuleFace`), as a face a script made is told its own
+    [
+      'fontsWatch',
+      function (op, a, b, c, d) {
+        const fonts = this._fontsOf(a)?.scriptFonts?.();
+        if (!fonts) return null;
+        const doc = a;
+        fonts.faceEvents = (key, ok) => {
+          void Promise.resolve().then(() => {
+            if (!this._disposed) {
+              this.entries?.call('__fontRuleFace', [doc, key, ok]);
+            }
+          });
+        };
+        return null;
       },
     ],
     [
@@ -17199,6 +17222,11 @@ export class DomHost {
    *  by the document's id. */
   /** What came of a load of a face a page's script made, told a microtask
    *  later: a source already here settles inside the op that asked. */
+  private _faceStarted(id: number): void {
+    void Promise.resolve().then(() => {
+      if (!this._disposed) this.entries?.call('__fontFaceStarted', [id]);
+    });
+  }
   private _faceDone(id: number, ok: boolean): void {
     void Promise.resolve().then(() => {
       if (!this._disposed) this.entries?.call('__fontFaceDone', [id, ok]);
