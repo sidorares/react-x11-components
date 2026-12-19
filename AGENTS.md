@@ -5216,8 +5216,12 @@ where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
 navigate"): a timer by the navigable it goes to (`plannedNavigations`), which
 the next submission planned for that navigable, from any form, cancels, and
 so does that navigable's navigation to another document by anything else, a
-`location` set among them. A form's plan for another navigable stands, as in
-every engine: one form aimed at three frames in turn navigates all three.
+`location` set among them — but a link to a fragment of its own document
+aimed at that navigable, which gives way to the plan and goes nowhere
+(`keepsPlannedSubmission`): a link of `href="#"` whose click submits a form
+sends the form, as every engine has it and sites rely on. A form's plan for
+another navigable stands, as in every engine: one form aimed at three
+frames in turn navigates all three.
 And a click on a form's control, or its `requestSubmit()`, holds what the
 form submits until it is over (`holdSubmissions`, by the form's id, since
 what submits holds its wrapper or the proxy over it), the last held going as
