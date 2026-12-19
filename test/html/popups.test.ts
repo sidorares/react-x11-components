@@ -1053,6 +1053,28 @@ test("a frame behind a parent of another origin has the page for its top: its ow
   assert.equal(await s.until(`${other} other heard`), 'back other');
 });
 
+test("a blob URL one realm made loads in a frame another realm of the page puts in, of the URL's origin", async () => {
+  // File API 8.3: the blob URL store is the agent's, not a realm's, so a
+  // window's frame finds the opener's blob, as WPT's RemoteContextHelper
+  // has another window frame a blob its test page made
+  const s = await scene(
+    pressed(`
+      window.u = URL.createObjectURL(new Blob(['<p>from the opener</p>'], { type: 'text/html' }));
+      window.open('${APP}popup');
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.onload = () => console.log('framed', f.contentDocument.body.textContent);
+        f.src = opener.u;
+        document.body.append(f);
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('framed'), 'from the opener');
+});
+
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
   // HTML 7.2.3.3: a window of another origin is still indexed, an index
   // past its frames is a SecurityError, and what it holds crosses origins
