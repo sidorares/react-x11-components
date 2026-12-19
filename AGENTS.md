@@ -2176,7 +2176,10 @@ boxes are kept: a change only of ink, or of what nothing draws — under
 `display: none` before and after, which `_restyleInPlace` takes whatever
 the change is, since no box shows it. Node's API pages hold a hidden picker
 `max-width: 75vw`, and every step of a drag built the whole document's
-boxes for it. And since a layout follows, a change of a block's lengths
+boxes for it. A marker that reads the side is not: it is no box, made with
+its item as the boxes are built, so such an item is built again, where its
+own style comes out as it was and a restyle in place kept the marker of the
+first width (`markers` in `_update`). And since a layout follows, a change of a block's lengths
 alone is taken in place too (`lengths`, `lengthChange`): its width and its
 limits, its margins, paddings, offsets and gaps, on a block or a flex or
 grid box that is not replaced, an element's or a `::before`'s or an
