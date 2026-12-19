@@ -5534,6 +5534,11 @@ new one's `load` never shows the page under neither. It cannot be the
 host's, from `onResource`: the store asks for a URL once, so a `<link>` put
 in for a sheet already in — a switcher going back to a theme it showed —
 asks for nothing, and was never told. Each is told once an `href`.
+**But a `<style>` in a document no realm runs and no view draws is the
+host's to tell** (`_contextlessStyle`): `createHTMLDocument`'s and
+`DOMParser`'s have no `<Html>` to read their sheets, so the host fetches
+what one imports, from the page's base where its own `about:blank` resolves
+nothing, and tells `load` or `error` once each is in.
 
 **What blocks a page's rendering is a set the host keeps, not a scan**
 (`scripts/render-blocking.ts`, HTML's render-blocking element set). An
