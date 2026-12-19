@@ -1045,7 +1045,11 @@ export function installDom(
   // into as a matter of course; told on the console regardless, Photos'
   // updates page printed one for each update. An exception thrown while
   // one is being reported is told on the console alone.
-  const report = (error: Any, madeOfString = false): void => {
+  const report = (
+    error: Any,
+    madeOfString = false,
+    at: Any = windowTarget,
+  ): void => {
     const init = errorInit(error, 'Uncaught ', madeOfString);
     if (!reporting) {
       reporting = true;
@@ -1054,7 +1058,7 @@ export function installDom(
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
         // the user agent's, as every event it reports an exception with is
         ev.isTrusted = true;
-        handled = !dispatch(windowTarget, ev);
+        handled = !dispatch(at, ev);
       } catch {
       } finally {
         reporting = false;
@@ -1071,6 +1075,13 @@ export function installDom(
    *  (Web IDL 3.11, "invoke a callback function"): found by the callback's
    *  own `Function`, and this realm where it cannot be. */
   const reportFor = (fn: Any, error: Any): void => {
+    // one a frame's window with no realm of its own made, by its own
+    // `Function` (`frameWindowOf`): that window's
+    const made = fn && FUNCTION_WINDOWS.get(fn);
+    if (made) {
+      report(error, false, made);
+      return;
+    }
     let here: Any = null;
     try {
       const F = Object.getPrototypeOf(fn)?.constructor;
@@ -1081,6 +1092,10 @@ export function installDom(
     if (typeof here === 'function') here(error);
     else report(error);
   };
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Function` made a function (`frameWindowOf`): where what it throws as a
+   *  callback is reported, as it would be in its realm (`reportFor`). */
+  const FUNCTION_WINDOWS = new WeakMap<object, Any>();
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -2816,7 +2831,7 @@ export function installDom(
       }
     } catch (error) {
       event._threw = true;
-      report(error);
+      reportFor(handler, error);
     }
   };
 
@@ -2885,7 +2900,7 @@ export function installDom(
           // DOM's "legacy-output did throw", which IndexedDB aborts a
           // transaction on (`fireAtRequest`)
           event._threw = true;
-          report(error);
+          reportFor(l.fn, error);
         }
         event._passive = false;
       }
@@ -8575,7 +8590,7 @@ export function installDom(
               try {
                 fn(time);
               } catch (error) {
-                report(error);
+                reportFor(fn, error);
               }
             }
             updateResizeObservers();
@@ -20451,6 +20466,29 @@ export function installDom(
         enumerable: true,
       });
     }
+    // and a `Function` of its own, which makes the page's functions but
+    // notes them as this window's: what one throws as a callback is
+    // reported here, as it would be in a realm of the window's own (Web IDL
+    // 3.11, "invoke a callback function"; `reportFor`)
+    const PageFunction = win.Function;
+    const OwnFunction = function Function(...args: Any[]): Any {
+      const made = reflectApply(PageFunction, undefined, args);
+      FUNCTION_WINDOWS.set(made, target);
+      return made;
+    };
+    Object.defineProperty(OwnFunction, 'prototype', {
+      value: PageFunction.prototype,
+      writable: false,
+    });
+    Object.defineProperty(OwnFunction, 'length', { value: 1 });
+    if (typeof PageFunction === 'function') {
+      Object.defineProperty(win, 'Function', {
+        value: OwnFunction,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     const size = (): number[] =>
       String(call('frameSize', current._id)).split(' ').map(Number);
     const own: Record<string, () => Any> = {
@@ -20704,6 +20742,16 @@ export function installDom(
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
       getSelection: () => selectionOf(current),
+      // an `error` event at this window, whosever `reportError` it is
+      // (HTML 8.1.4.7: `this`'s relevant global object)
+      reportError: (...args: Any[]) => {
+        if (args.length < 1) {
+          throw new TypeError(
+            "Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.",
+          );
+        }
+        report(args[0], false, target);
+      },
     };
     for (const [key, value] of Object.entries(methods)) {
       Object.defineProperty(win, key, {
@@ -21185,6 +21233,7 @@ export function installDom(
       addEventListener: forward('addEventListener'),
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
+      reportError: forward('reportError'),
     });
     windowProxies.add(proxy);
     return proxy;
@@ -65723,7 +65772,7 @@ export function installDom(
       try {
         fn();
       } catch (e) {
-        report(e);
+        reportFor(fn, e);
       }
     });
   });
@@ -65736,13 +65785,16 @@ export function installDom(
     giveUp(list);
     return data;
   });
-  define('reportError', function reportError(error: Any) {
+  define('reportError', function reportError(this: Any, error: Any) {
     if (arguments.length < 1) {
       throw new TypeError(
         `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
       );
     }
-    report(error);
+    // a frame's window's, called on it from here (`windowMethods`)
+    const own = this && this !== G ? windowMethods.get(this) : undefined;
+    if (own?.reportError) own.reportError(error);
+    else report(error);
   });
   define('alert', (message?: Any) =>
     bridge(
@@ -68910,7 +68962,15 @@ export function installDom(
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') {
-      reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+      // what a frame's window made throws in that window, where it would be
+      // reported in its realm (`reportFor`)
+      if (FUNCTION_WINDOWS.has(timer.fn)) {
+        try {
+          reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+        } catch (error) {
+          reportFor(timer.fn, error);
+        }
+      } else reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
     }
     // asked of the policies as it was set (`stringRefused`); one that does
     // not parse is reported at the document's address, as its script is
@@ -69485,7 +69545,7 @@ export function installDom(
           try {
             fn(t);
           } catch (error) {
-            report(error);
+            reportFor(fn, error);
           }
         }
         dueFrameCallbacks = null;
