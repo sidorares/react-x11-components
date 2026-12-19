@@ -12207,6 +12207,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+The judgement is the parse's in every place that makes it: `selectorList`
+reads a selector with its comments cut, as the parse does before it reads one,
+a `selectorText` setter asks `selectorTaken` before it takes the rule out to
+put it back (refused there, the rule went nowhere), and `insertRule` into a
+block CSS Nesting reads leaves the selector to `nestedSelectorValid`, since
+`> .foo` is relative there and no sheet's (`oneRule`'s `relative`). **Anything
+new that refuses a selector for the sheet refuses it where all three do.**
 **An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
 `withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
 as a descriptor, and as a property it takes no page size, so a block read as a
