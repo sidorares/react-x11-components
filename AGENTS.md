@@ -6021,6 +6021,14 @@ Two things it changed elsewhere, both extractions rather than copies:
   two directories need the code-point/code-unit conversions. Exactly the
   promotion path "Layout" describes for `src/internal/`.
 
+**A rule a negative `text-decoration-inset` draws past its text is the
+block's ink** (`insetReach`, in `boundsOf`): as far past the text as the
+inset says, a percentage taken of all the paragraph's lines together, so
+the reach is never short of the paint's (`ruleInsets`). The rule is past
+the block's border box where the text starts at it, and with ink no wider
+than the box a class taken off left a stub of the rule. **Anything new a
+text draws past its glyphs across the line is reached for there too.**
+
 **A text's shadow is its glyphs and its decorations together, one shadow
 at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
 shadow draws the layout and then its underlines and lines through
