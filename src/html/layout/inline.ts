@@ -1846,8 +1846,10 @@ function linesOf(
   const vertical =
     framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
   if (vertical) uprightItems(items, fonts, block.style.writingMode);
-  // and across, the ideographic spaces a line may end on, as spaces
-  else hangIdeographic(items, fonts);
+  // and across, the ideographic spaces a line may end on, as spaces; but
+  // not in a ruby column's base or annotation, whose text is in the line
+  // around the column, where it ends nothing (`inRubyColumn`)
+  else if (!inRubyColumn(block)) hangIdeographic(items, fonts);
   // a vertical line's dominant baseline is the central one, where its text
   // is not set sideways (CSS Writing Modes 4, 4.2): what is on it in
   // another font is lined up by its middle
@@ -7788,6 +7790,21 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     items.splice(i, 1, ...pieces);
     i += pieces.length - 1;
   }
+}
+
+/** Whether a block is a ruby column's base or one of its annotations
+ *  (`RUBY_COLUMNS`). A column is an atomic inline here, its base and its
+ *  annotations each a line of their own, where a browser lays the ruby out
+ *  in the line around it: ideographic spaces at the end of a base are in
+ *  the middle of that line, and hang no more than any there do. Hung, they
+ *  were left out of the base's width as it was centred, and a base of
+ *  `　　あ　　` set its あ two spaces right of the middle (WPT's
+ *  ruby-overhang-spaces-001's reference). */
+function inRubyColumn(block: Box): boolean {
+  const column = block.parent ? RUBY_COLUMNS.get(block.parent) : undefined;
+  return (
+    !!column && (column.base === block || column.annotations.includes(block))
+  );
 }
 
 /** Ideographic spaces and the spaces between them (`hangIdeographic`). */

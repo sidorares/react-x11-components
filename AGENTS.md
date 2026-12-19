@@ -3077,6 +3077,11 @@ selection read, keeps the ideographic spaces. `break-spaces` takes them as
 it takes spaces, on the line and a place to break after each, which its
 own way of laying out finds of spaces alone (`layoutBreakSpaces`), so they
 are swapped there too, each run of them apart from the spaces beside it.
+None of it is done in a ruby column's base or annotation
+(`inRubyColumn`): a column is an atomic inline here, its base a line of
+its own, where a browser lays the ruby out in the line around it, so what
+ends a base ends no line. Hung there, a base's trailing ideographic spaces
+were left out of it as it was centred under a wider annotation.
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
