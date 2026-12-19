@@ -1905,6 +1905,11 @@ rank those. The imported sheet is parsed inside its import's layer
 (`parseStylesheet`'s `outer`), which a parse kept by its text is kept by as
 well. **Anything new that parses a sheet a document places goes through
 `_placeImports` first**, or its imports' layers rank after its own.
+`importHead` closes the imports where the parse does and nowhere sooner: a
+style rule whose selector is none is read past, as the parse drops it, so
+**anything new that closes or keeps open the parse's imports does the same in
+`importHead`**, or the sheet an `@import` after `# { … }` names is fetched by
+nobody.
 
 **A rule in an `@scope` is matched from its roots, and its text says
 more than it matches** (`StyleRule.scope`, `compileRule`, CSS Cascade 6,
