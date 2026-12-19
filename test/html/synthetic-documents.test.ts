@@ -11,6 +11,10 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -52,5 +56,54 @@ test('a synthetic document’s base URL is about:blank, or an absolute <base> in
   );
   assert.deepEqual(logs, [
     'about:blank about:blank about:blank about:blank http://example.com/ https://example.test/page.html',
+  ]);
+});
+
+test('a <style> in a document no view draws fetches its imports and hears load or error', async () => {
+  const asked: string[] = [];
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'function put(css) { var d = document.implementation.createHTMLDocument();' +
+        ' var s = d.createElement("style"); s.textContent = css;' +
+        ' s.onload = function () { console.log("load " + css); };' +
+        ' s.onerror = function () { console.log("error " + css); };' +
+        ' d.head.append(s); }' +
+        'put("@import url(/ok.css);"); put("@import url(/missing.css);");' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          asked.push(request.url);
+          const ok = request.url.endsWith('/ok.css');
+          return {
+            url: request.url,
+            status: ok ? 200 : 404,
+            statusText: ok ? 'OK' : 'Not Found',
+            redirected: false,
+            headers: [['content-type', ok ? 'text/css' : 'text/plain']],
+            body: '',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(asked.sort(), [
+    'https://example.test/missing.css',
+    'https://example.test/ok.css',
+  ]);
+  assert.deepEqual(logs.sort(), [
+    'error @import url(/missing.css);',
+    'load @import url(/ok.css);',
   ]);
 });

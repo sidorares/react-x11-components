@@ -2,6 +2,7 @@
 // clamping.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -16,6 +17,7 @@ import { textOverflowMarkOf } from '../../src/html/css/style.js';
 import {
   boxOf,
   extentOf,
+  FONTS,
   fillsOf,
   findById,
   lineTextsOf,
@@ -791,6 +793,67 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+  },
+);
+
+/** A TrueType file's underline, as its `post` table says it in em, and its
+ *  em: what `from-font` reads. */
+function postUnderline(path: string): { position: number; thickness: number } {
+  const file = readFileSync(path);
+  const tables = file.readUInt16BE(4);
+  const at = (tag: string): number => {
+    for (let i = 0; i < tables; i += 1) {
+      const entry = 12 + i * 16;
+      if (file.toString('latin1', entry, entry + 4) === tag) {
+        return file.readUInt32BE(entry + 8);
+      }
+    }
+    throw new Error(`no ${tag} table`);
+  };
+  const em = file.readUInt16BE(at('head') + 18);
+  const post = at('post');
+  return {
+    position: file.readInt16BE(post + 8) / em,
+    thickness: file.readInt16BE(post + 10) / em,
+  };
+}
+
+metric(
+  "an underline from-font is placed and as thick as its face's post table says",
+  async () => {
+    // CSS Text Decoration 4, 2.7 and 2.4 (WPT's
+    // text-decoration-thickness-fixed, -ink-skip-dilation and -scroll-001):
+    // read off the file the face carries, at the size of the box that set
+    // the line, where both had been `auto`'s whatever the font said
+    const { node } = await render(
+      '<style>body{margin:0;font:64px sans-serif}p{margin:0}' +
+        'u{text-decoration-color:#ff0000}</style>' +
+        '<p id="a"><u id="ua" style="text-underline-position:from-font;' +
+        'text-decoration-thickness:from-font">aaa</u></p>' +
+        '<p id="b"><u style="text-underline-position:from-font;' +
+        'text-decoration-thickness:3px;text-underline-offset:2px">aaa</u></p>',
+      600,
+    );
+    const el = view(node);
+    const fills = await fillsOf(el);
+    const rules = (id: string) => {
+      const [line] = linesOf(el, id);
+      const b = line.y + line.baseline;
+      return fills
+        .filter((f) => f.style === '#ff0000' && f.y > b - 1 && f.y < b + 30)
+        .map((f) => [Math.round(f.y - b), f.h]);
+    };
+    const said = postUnderline(FONTS!['sans-serif']);
+    const top = Math.round(-said.position * 64);
+    const thick = Math.max(1, Math.round(said.thickness * 64));
+    assert.deepStrictEqual(rules('a')[0], [top, thick]);
+    assert.deepStrictEqual(rules('b')[0], [top + 2, 3], 'offset after it');
+    assert.equal(
+      el.computedStyle(findById(el.document, 'ua')!)![
+        'text-decoration-thickness'
+      ],
+      'from-font',
+    );
   },
 );
 

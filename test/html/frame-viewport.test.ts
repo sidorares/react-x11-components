@@ -8,6 +8,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { embeddingAllowed } from '../../src/html/frame-sizing.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -51,7 +52,9 @@ test("a frame's document no view draws runs its animations as a page reads its s
 
 test("frame-sizing takes a frame's size from its document, where the document opts in", async () => {
   const doc = (meta: boolean, h: number) =>
-    (meta ? "<meta name='responsive-embedded-sizing'>" : '') +
+    (meta
+      ? "<meta name='responsive-embedded-sizing' content='allow-origins=*'>"
+      : '') +
     `<style>body{margin:0}</style><div style='height:${h}px;width:40px'></div>`;
   const page = await scriptedPage(
     '<style>iframe{border:0;width:100px;frame-sizing:content-height}' +
@@ -78,10 +81,75 @@ test("frame-sizing takes a frame's size from its document, where the document op
   assert.equal(await page.until('sizes'), '100x500 100x150 100x150 300x20');
 });
 
+test("frame-sizing takes a frame's size only where its document allows the embedder's origin", async () => {
+  const doc = (content: string | null) =>
+    "<meta name='responsive-embedded-sizing'" +
+    // in the frame's `srcdoc`, double quotes around what holds single ones
+    (content === null ? '' : ` content=&quot;${content}&quot;`) +
+    "><style>body{margin:0}</style><div style='height:400px'></div>";
+  const frames: [string, string | null][] = [
+    ['self', "allow-origins='self'"],
+    ['list', 'allow-origins=https://other.example *'],
+    ['other', 'allow-origins=https://other.example'],
+    ['none', "allow-origins='none'"],
+    ['bare', '*'],
+    ['upper', 'ALLOW-ORIGINS=*'],
+    ['empty', 'allow-origins= '],
+    ['missing', null],
+  ];
+  const page = await scriptedPage(
+    '<style>iframe{border:0;width:100px;frame-sizing:content-height}</style>' +
+      frames
+        .map(([id, c]) => `<iframe id="${id}" srcdoc="${doc(c)}"></iframe>`)
+        .join('') +
+      '<script>onload = function () {' +
+      '  var ids = ' +
+      JSON.stringify(frames.map(([id]) => id)) +
+      ';' +
+      '  var h = function (id) {' +
+      '    return document.getElementById(id).getBoundingClientRect().height;' +
+      '  };' +
+      '  var n = 0;' +
+      '  var t = setInterval(function () {' +
+      '    if (h("self") !== 400 && ++n < 100) return;' +
+      '    clearInterval(t);' +
+      '    setTimeout(function () {' +
+      '      console.log("heights " + ids.map(h).join(" "));' +
+      '    }, 50);' +
+      '  }, 20);' +
+      '};</script>',
+  );
+  // an srcdoc document is of its embedder's origin, which `'self'` and `*`
+  // name; any other origin, `'none'`, a list with nothing in it and any
+  // other spelling leave the frame HTML's 150
+  assert.equal(await page.until('heights'), '400 400 150 150 150 150 150 150');
+});
+
+test("embeddingAllowed reads an origin list as CSP's source expressions", () => {
+  const top = 'http://web-platform.test:8000';
+  const sub = 'http://www.web-platform.test:8000';
+  const wild = 'allow-origins=http://*.web-platform.test:8000';
+  assert.equal(embeddingAllowed(wild, top, top), false);
+  assert.equal(embeddingAllowed(wild, sub, top), true);
+  assert.equal(embeddingAllowed('allow-origins=http:', top, top), true);
+  assert.equal(embeddingAllowed('allow-origins=https:', top, top), false);
+  assert.equal(embeddingAllowed(`allow-origins=${top}`, top, sub), true);
+  assert.equal(embeddingAllowed(`allow-origins=${top}/`, top, sub), true);
+  assert.equal(embeddingAllowed("allow-origins='self'", top, sub), false);
+  assert.equal(
+    embeddingAllowed('allow-origins=https://a.test', 'https://a.test:443', top),
+    true,
+  );
+  assert.equal(embeddingAllowed('allow-origins=*', undefined, 'null'), true);
+  assert.equal(embeddingAllowed('', top, top), false);
+  assert.equal(embeddingAllowed(null, top, top), false);
+});
+
 test("requestResize gives a frame its document's size again, and a window in no frame refuses it", async () => {
   const page = await scriptedPage(
     '<style>iframe{border:0;width:100px;frame-sizing:content-height}</style>' +
-      '<iframe id="f" srcdoc="<meta name=responsive-embedded-sizing>' +
+      '<iframe id="f" srcdoc="<meta name=responsive-embedded-sizing' +
+      ' content=allow-origins=*>' +
       "<style>body{margin:0}</style><div style='height:200px'></div>\"></iframe>" +
       '<iframe id="n" srcdoc="<p>n</p>"></iframe>' +
       '<script>onload = function () {' +
