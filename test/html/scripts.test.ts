@@ -18677,7 +18677,7 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
-test("a link to a fragment of its own document, aimed at a frame, gives way to a submission its click planned there", async () => {
+test('a link to a fragment of its own document, aimed at a frame, gives way to a submission its click planned there', async () => {
   // WPT's anchor-fragment-form-submit and -longfragment: an href of "#"
   // whose click handler submits a form sends the form, as every engine has
   // it; the link's navigation of the frame to another document took the
