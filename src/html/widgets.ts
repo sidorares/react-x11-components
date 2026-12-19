@@ -1990,6 +1990,10 @@ function renderControl(
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
             ...(rect.direction && { direction: rect.direction }),
+            ...(rect.noWrap && { textWrap: 'nowrap' as const }),
+            // each line wider than what shows of it cut in a mark while
+            // nobody is editing it, as an input's is
+            ...(rect.textOverflow && { textOverflow: rect.textOverflow }),
           },
         ],
         onChange: readOnly ? undefined : (ev) => typed(ev.value),
