@@ -9403,6 +9403,7 @@ export class Cascade {
         // in the container's CSS pixels (CSS Viewport 1, 5)
         const zoom = style.effectiveZoom;
         const root = this._root;
+        const rootZoom = root ? zoom / root.effectiveZoom : 1;
         const ctx: UnitContext = {
           em: style.fontSize,
           rem: root
@@ -9415,6 +9416,19 @@ export class Cascade {
               ? (this._lineHeightOf(root) * zoom) / root.effectiveZoom
               : this._lineHeightOf(style);
           },
+          // and its font-relative lengths of every kind the container's,
+          // the root's for the root's units, as a style's are
+          ex: () => this._exOf(style),
+          cap: () => this._capOf(style),
+          ch: () => this._chIn(style, style),
+          ic: () => this._icIn(style, style),
+          lh: () => this._lineHeightOf(style),
+          rex: () => this._rootFace(this._exOf(root ?? style) * rootZoom),
+          rcap: () => this._rootFace(this._capOf(root ?? style) * rootZoom),
+          rch: () =>
+            this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
+          ric: () =>
+            this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
           vw: this.viewportWidth * zoom,
           vh: this.viewportHeight * zoom,
           viewport: this._queryViewportRead,

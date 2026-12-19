@@ -1704,3 +1704,39 @@ test(
     assert.deepStrictEqual(out, ['rgb(255, 0, 0)', '1', 'rgb(0, 128, 0)']);
   },
 );
+
+metric(
+  "a query's ex, ch, cap, ic and lh are its container's font's, and rex and its kin the root's",
+  async () => {
+    // CSS Conditional 5, 3.2 (WPT's container-queries/font-relative-units):
+    // the query's unit context had an em and no other font-relative unit,
+    // so each fell to a guess at a fraction of the em
+    const units = ['ex', 'ch', 'cap', 'lh'];
+    const { node } = await render(
+      '<style>:root{font:16px/24px monospace}' +
+        '.c{container-type:inline-size;font:30px/45px monospace}' +
+        units
+          .map(
+            (u) =>
+              `#${u}{width:10${u}} #r${u}{width:20r${u}}` +
+              `@container (width: 10${u}) { #${u} p { color: #0000ff } }` +
+              `@container (width: 20r${u}) { #r${u} p { color: #0000ff } }`,
+          )
+          .join('') +
+        '</style>' +
+        units
+          .map(
+            (u) =>
+              `<div class="c" id="${u}"><p id="${u}-p">x</p></div>` +
+              `<div class="c" id="r${u}"><p id="r${u}-p">x</p></div>`,
+          )
+          .join(''),
+      800,
+    );
+    const el = view(node);
+    for (const u of units) {
+      assert.strictEqual(colorOf(el, `${u}-p`), BLUE, u);
+      assert.strictEqual(colorOf(el, `r${u}-p`), BLUE, `r${u}`);
+    }
+  },
+);
