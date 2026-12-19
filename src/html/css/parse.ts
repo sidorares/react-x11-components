@@ -2059,10 +2059,12 @@ export function trimSelector(text: string): string {
 /**
  * A rule's selectors, or null where any of them is not a selector — an
  * empty one in the list, an identifier that starts with a digit, a
- * combinator with nothing after it — and the rule is dropped whole.
+ * combinator with nothing after it — and the rule is dropped whole. Its
+ * comments are nothing, as the parse cuts them before it reads a selector:
+ * `[foo="bar"] /* sanity check *\/` is a rule a page inserts.
  */
 export function selectorList(prelude: string): string[] | null {
-  const raw = rawSelectors(prelude);
+  const raw = rawSelectors(trimSelector(withoutComments(prelude)));
   return raw && raw.map((s) => (s.includes('\\') ? forMatcher(s) : s));
 }
 
