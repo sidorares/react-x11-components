@@ -3290,7 +3290,11 @@ URL, and a hop that is not potentially trustworthy carries none. So
 destination and its origin**, the browser's own navigation with no origin
 at all (`Sec-Fetch-Site: none`), and anything new that makes a request the
 host sends (`FetchRequest`) says its `mode` and `destination`, or it is a
-script's `fetch` to a server. A cross-site request that carries its
+script's `fetch` to a server. A style preload's `crossorigin` is its CORS
+mode, kept in the store's key as an image preload's is (`preloadSheetUrl`):
+**anything that looks a style preload up by its URL asks `preloadSheetUrl`**,
+or its `load` is looked for under a key nothing was asked by.
+A cross-site request that carries its
 cookies, no top-level navigation, says `Sec-Fetch-Storage-Access: none`
 (Storage Access Headers), worked out at each hop beside the rest
 (`_crossSite`): no grant of the `storage-access` permission reaches the
