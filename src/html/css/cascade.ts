@@ -14977,13 +14977,13 @@ export const NAMESPACE_PSEUDOS = {
 /** Whether an element is in a document in quirks mode: what its tree is
  *  in, through the shadow trees it is in, is one. */
 function inQuirksDocument(el: Element): boolean {
-  const at = documentAround(el);
+  const at = topThroughHosts(el);
   return isDocument(at) && isQuirksDocument(at);
 }
 
 /** The top of the tree an element is in, through the hosts of the shadow
  *  trees it is in: its document, where it is in one. */
-function documentAround(el: Element): AnyNode {
+function topThroughHosts(el: Element): AnyNode {
   let at: AnyNode = el;
   for (;;) {
     while (at.parent) at = at.parent;
@@ -15019,7 +15019,7 @@ const PSEUDOS = {
   // an element of no XML document: what the HTML parser can have made,
   // which the UA sheet's rules for a form in a table are about (HTML
   // 15.3.8, WPT's form-in-tables-xhtml)
-  '-rx-html-document': (el: Element) => !isXmlDocument(documentAround(el)),
+  '-rx-html-document': (el: Element) => !isXmlDocument(topThroughHosts(el)),
   ...NAMESPACE_PSEUDOS,
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
