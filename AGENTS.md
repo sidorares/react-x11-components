@@ -9133,6 +9133,13 @@ not before. Three things are load-bearing:
   only where it is answered one** (`_loadFrame`), and lists no blank one in
   `frames()`: it has no `contentDocument`, so nothing could write in one, and
   a mount there is a box over the page that takes its presses.
+  **What the two ask for is one request** (`_objectFetches`): the store's
+  image and the host's frame both ask, and the first's response is read
+  whole and handed to the second, once, within a few seconds, as a browser
+  fetches it once. So **anything new that asks for an `<object>`'s or an
+  `<embed>`'s URL says its destination**, `object` or `embed`, or the server
+  hears it a third time, and one that records what it heard, as WPT's
+  `record-header.py` does, answers the repeat with a 500.
 - **An `<embed>` loads only while it is rendered, which is a style's to say
   and not a box's** (`embedRendered`, `_embedLoads`, HTML 4.8.6). What
   `content-visibility: hidden` holds has no box here and is rendered in a
