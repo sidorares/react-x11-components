@@ -134,6 +134,9 @@ export interface WindowOps {
   ): 'done' | 'load' | undefined;
   /** A window's opener's number. */
   openerOf(id: number): number;
+  /** The opener's number of the window this document's frames are in, which
+   *  a frame reaches through a `top` of another origin (HTML 7.2.3.1). */
+  topOpener(): number;
   /** How many frames a window has. */
   lengthOf(id: number): number;
   /** A document of the page set `document.domain`: every realm of it is
@@ -946,9 +949,10 @@ export function windowOps(
   ): { runner: ScriptRunner; from: number } | null => {
     if (name < 0) {
       const there = slotById(-name)?.runner;
-      return there && runner.slot
-        ? { runner: there, from: -runner.slot.id }
-        : null;
+      if (!there) return null;
+      // a frame's realm, which that window has no name for: its message
+      // comes from no window it can reach (0 is a top's parent, null)
+      return { runner: there, from: runner.slot ? -runner.slot.id : 0 };
     }
     // a frame of the parent's document, which a frame reaches through a
     // parent of another origin's (`SIBLING` in the facade's `siblingOf`):
@@ -1154,6 +1158,10 @@ export function windowOps(
       slot.relinkGroup();
     },
     openerOf: (id) => slotById(id)?.opener?.id ?? 0,
+    topOpener: () => {
+      const slot = runner.topmost.slot;
+      return slot && !slot.severed ? (slot.opener?.id ?? 0) : 0;
+    },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
     follow(url, target, noopener, noreferrer, post) {
       // what comes of it may be no window at all, and is never a tab

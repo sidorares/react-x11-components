@@ -14829,6 +14829,12 @@ export class DomHost {
       },
     ],
     [
+      'topOpener',
+      function (op, a, b, c, d) {
+        return this.windows?.topOpener() ?? 0;
+      },
+    ],
+    [
       'windowLength',
       function (op, a, b, c, d) {
         return this.windows?.lengthOf(Number(a)) ?? 0;

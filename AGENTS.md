@@ -6560,6 +6560,12 @@ closes a way out a DOM binding opens by accident:
   `about:blank`, which `useScriptedHtml` turns into the document `window.open`
   made. **Nothing but the seam says a window may open**: no `popups`, and
   `window.open` is null, as "Nothing is fetched, by construction" has it.
+  **A frame's realm has no slot of its own, and still reaches the windows of
+  its group**: its `top` of another origin answers `opener` from the top's
+  slot (`topOpener`), and a message it posts to a window goes there as from
+  no window (`realmAt`'s `from` 0), since that window has no name for a
+  frame of another window. Anything new that sends to a window by its
+  number asks `runner.slot` only for what the receiver calls the sender.
 
 - **A frame's window holds the page's realm.** `contentWindow` is a
   WindowProxy over the window of the frame's current document, with the
