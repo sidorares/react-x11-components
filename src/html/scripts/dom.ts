@@ -40272,6 +40272,14 @@ export function installDom(
       const first = this._list.find(([n]) => n.toLowerCase() === key);
       if (first) name = first[0];
       this._list.push([name, value]);
+      this._dropPrivileged();
+    }
+    /** A request-no-cors list a mutation got through drops its privileged
+     *  no-CORS request-headers (Fetch 5.2, "append", "delete", "set"):
+     *  `Range`, which only the user agent sets on one. */
+    _dropPrivileged(): void {
+      if (this._guard !== 'request-no-cors') return;
+      this._list = this._list.filter(([n]) => n.toLowerCase() !== 'range');
     }
     set(k: Any, v: Any): void {
       headersOf(this, 'set');
@@ -40283,12 +40291,14 @@ export function installDom(
       const at = this._list.findIndex(([n]) => n.toLowerCase() === key);
       if (at < 0) {
         this._list.push([name, value]);
+        this._dropPrivileged();
         return;
       }
       this._list[at] = [this._list[at][0], value];
       this._list = this._list.filter(
         ([n], i) => i <= at || n.toLowerCase() !== key,
       );
+      this._dropPrivileged();
     }
     get(k: Any): string | null {
       headersOf(this, 'get');
@@ -40328,7 +40338,10 @@ export function installDom(
         return;
       }
       if (this._guard === 'response' && /^set-cookie2?$/.test(key)) return;
+      // nothing there is nothing removed, and no mutation
+      if (!this._list.some(([n]) => n.toLowerCase() === key)) return;
       this._list = this._list.filter(([n]) => n.toLowerCase() !== key);
+      this._dropPrivileged();
     }
     /** The list as a page iterates it (Fetch 2.2, "sort and combine"):
      *  names lowercased and sorted, each name's values combined but
@@ -41515,10 +41528,16 @@ export function installDom(
       // encoding (Fetch 5.4, the Request constructor, step 5.1)
       const url = str(probe.url);
       const mode = str(init.mode ?? request?.mode ?? 'cors');
-      const headers = guardedHeaders(
-        init.headers ?? input?.headers ?? {},
-        mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request fetched with nothing in its init goes with its header
+      // list as it is, a privileged `Range` among them, as the `Request`
+      // `fetch` makes of it has it (Fetch 5.4, step 32)
+      const headers =
+        request && REQUEST_MEMBERS.every((k) => init[k] === undefined)
+          ? guardedHeaders(request._headers._list, 'request')
+          : guardedHeaders(
+              init.headers ?? input?.headers ?? {},
+              mode === 'no-cors' ? 'request-no-cors' : 'request',
+            );
       const duplex = init.duplex;
       const signal = init.signal ?? request?.signal;
       const aborted = () =>
@@ -41944,10 +41963,23 @@ export function installDom(
           `${on}: '${this._method}' is unsupported in no-cors mode.`,
         );
       }
-      this._headers = guardedHeaders(
-        given.headers ?? from?._headers ?? {},
-        this._mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request copied with nothing in its init keeps its header list as
+      // it is, a privileged `Range` among them, and only an init that is
+      // not empty fills them again under the guard (Fetch 5.4, the Request
+      // constructor, step 32)
+      if (from && initEmpty) {
+        this._headers = new Headers();
+        this._headers._list = from._headers._list.map(
+          ([n, v]: [string, string]) => [n, v],
+        );
+        this._headers._guard =
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request';
+      } else {
+        this._headers = guardedHeaders(
+          given.headers ?? from?._headers ?? {},
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request',
+        );
+      }
       const hasInit = given.body !== undefined && given.body !== null;
       const fromHas = !!from && hasBody(from);
       // a request whose body was read, or is being read, gives none, but
