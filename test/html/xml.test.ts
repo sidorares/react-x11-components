@@ -191,6 +191,21 @@ test('only what is in a language the user agent knows has its look', async () =>
   assert.equal(displayOf(el, 'c'), 'block');
 });
 
+test("a form straight in an XML document's table is a block, where the HTML parser's is no box", async () => {
+  // HTML 15.3.8 hides a form the HTML parser put in a table; in an XML
+  // document a form there is one the page wrote, and every engine draws it
+  // (WPT's form-in-tables-xhtml)
+  const body =
+    '<table><tr id="r"><form id="f"><b>x</b></form></tr></table>';
+  const xml = view((await xhtml(page(body))).node);
+  const form = findById(xml, 'f')!;
+  assert.equal(xml.computedStyle(form)?.display, 'block');
+  const html = view((await render(body)).node);
+  const parsed = findById(html, 'f');
+  assert.ok(parsed, 'the HTML parser keeps the form');
+  assert.equal(html.computedStyle(parsed)?.display, 'none');
+});
+
 test("an XML document's root element is whatever it says, and takes what a root takes", async () => {
   const { node } = await render(
     `<?xml version="1.0"?><root id="r" style="display: inline; background-color: #123456; font-size: 30px"><item id="i" style="display: block; width: 1rem">x</item></root>`,
