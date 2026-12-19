@@ -157,6 +157,35 @@ test('the wheel goes on to the pane around the document where the scroll contain
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
 
+test("the root's overscroll-behavior keeps a wheel the viewport has no room for from the box around the document", async () => {
+  // CSS Overscroll Behavior 1, 3: the root's value is the viewport's, and
+  // `contain` or `none` stops the wheel going on to what is around the
+  // document where the viewport can go no further, as a frame's page does
+  // under it in every engine (css-overscroll-behavior/overscroll-behavior-
+  // root). Core asks each node out from the pointer whether it takes the
+  // wheel; the element takes it and moves nothing
+  const page = (root: string) =>
+    `<!doctype html><html><head><style>body{margin:0}${root}</style></head>` +
+    '<body><div style="height:2000px"></div></body></html>';
+  const { el: contained } = await renderScrolled(
+    page(':root{overscroll-behavior-y:contain}'),
+    300,
+  );
+  assert.equal(contained.canScroll(0, -1), true, 'at the top, up stays');
+  assert.equal(contained.canScroll(0, 1), false, 'down, the pane takes it');
+  assert.equal(contained.canScroll(-1, 0), false, 'across is not contained');
+  contained.scrollBy({ y: -48 });
+  await act();
+  assert.equal(paneOf(contained).scrollY, 0, 'and moves nothing');
+  const { el: none } = await renderScrolled(
+    page(':root{overscroll-behavior:none}'),
+    300,
+  );
+  assert.equal(none.canScroll(-1, 0), true);
+  const { el: plain } = await renderScrolled(page(''), 300);
+  assert.equal(plain.canScroll(0, -1), false, 'auto chains');
+});
+
 test('a document wider than its window scrolls the pane around it across, as far as its scrollable overflow reaches, and a fixed box stays', async () => {
   // CSS Overflow 3, 2.2: the viewport's scrollable overflow is the root's
   // and what it holds; the element stays its window's width, and a box of

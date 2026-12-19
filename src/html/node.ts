@@ -23828,13 +23828,42 @@ export class HtmlViewNode extends Node {
    * itself, so that it snaps once the wheel rests (`_viewportWheel`).
    */
   canScroll(dx: number, dy: number): boolean {
-    return this._wheelScroller(dx, dy) !== null || this._viewportWheel(dx, dy);
+    return (
+      this._wheelScroller(dx, dy) !== null ||
+      this._viewportWheel(dx, dy) ||
+      this._viewportContains(dx, dy)
+    );
+  }
+
+  /**
+   * Whether the root's `overscroll-behavior` keeps a wheel the viewport has
+   * no room for from going on to what is around the document (CSS
+   * Overscroll Behavior 1, 3: the root element's value is the viewport's):
+   * `contain` or `none` on an axis a delta moves on, where the pane
+   * cannot move that way. The element then takes the wheel and moves
+   * nothing, as a frame's page under `:root { overscroll-behavior-y:
+   * contain }` scrolls the page around it no further (css-overscroll-
+   * behavior/overscroll-behavior-root). Where the pane has room, core
+   * scrolls the pane as it always does.
+   */
+  private _viewportContains(dx: number, dy: number): boolean {
+    const passive = this._rootBox()?.style.passive;
+    if (!passive) return false;
+    const stops = (axis: 'x' | 'y', d: number) => {
+      if (!d) return false;
+      const value = passive[`overscroll-behavior-${axis}`];
+      if (value !== 'contain' && value !== 'none') return false;
+      return axis === 'x' ? !this._paneRoom(d, 0) : !this._paneRoom(0, d);
+    };
+    return stops('x', dx) || stops('y', dy);
   }
 
   /** Scroll the scroll container `canScroll` found, by logical pixels. */
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
     if (!box) {
+      // a viewport whose root contains the wheel takes it and moves nothing
+      if (!this._viewportWheel(by.x ?? 0, by.y ?? 0)) return;
       this._wheelViewport(by);
       return;
     }
