@@ -1613,6 +1613,33 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
   assert.equal(text('lateSaid'), 'late fox');
 });
 
+test('an image that names none is its alt text, and nothing where it says nothing', async () => {
+  // WPT's blocked-by-csp, whose reference is `<img alt="PASS">`: with no
+  // source its request is broken from the start (HTML 4.8.4.3.4)
+  const { node } = await render(
+    '<p><img id="said" alt="PASS"><img id="blank" src=" " alt="also">' +
+      '<img id="none"></p>',
+    400,
+  );
+  const doc = view(node);
+  const said = boxOf(doc, 'said') as unknown as {
+    kind: string;
+    height: number;
+  };
+  assert.equal(said.kind, 'block', 'its alt text');
+  assert.ok(said.height > 0);
+  assert.equal(
+    (boxOf(doc, 'blank') as unknown as { kind: string }).kind,
+    'block',
+  );
+  // one with no alt is the empty box it was, with no icon's room
+  const none = boxOf(doc, 'none') as unknown as {
+    width: number;
+    height: number;
+  };
+  assert.deepStrictEqual([none.width, none.height], [0, 0]);
+});
+
 test('a choice that is declined is a declined image, and its src is not asked for in its place', async () => {
   const { asked, size } = await choosing(
     '<img id="a" srcset="gone.png 1x" src="small.png" width="30" height="12">',
@@ -2906,6 +2933,53 @@ test("a path's arcs are cut fine enough for a pathLength to lay its dashes where
   );
 });
 
+test('a pathLength set on a shape that had none scales its dashes, where the change was taken for none', async () => {
+  // WPT's pathlength-004b: a script gives a polygon a `pathLength` after
+  // its first paint. The record says it had no value, and read back by its
+  // name lowercased, `pathlength`, it had none still: a change that changed
+  // nothing, which drew nothing again
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  const source =
+    '<style>body{margin:0} svg{display:block}</style>' +
+    '<svg width="100" height="20"><g style="fill:none;stroke:#0000ff;stroke-width:10px">' +
+    '<polyline id="p" points="0,10, 100,10" style="stroke-dasharray:1"/></g></svg>';
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source,
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  const result = await renderX11(
+    h('box', { style: { width: 200, flexDirection: 'column' } }, h(Doc)),
+    FONTS
+      ? { width: 240, height: 100, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  if (!FONTS) return;
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  await act();
+  const path = findById(el.document, 'p')!;
+  path.attribs.pathLength = '4';
+  await act(() =>
+    handle!.refresh([
+      {
+        type: 'attributes',
+        target: path,
+        attributeName: 'pathLength',
+        oldValue: null,
+      },
+    ]),
+  );
+  await act();
+  const ctx = result.ctx;
+  await expectPixel(ctx, 10, 10, '#0000ff', { message: 'a dash of 1 in 4' });
+  await expectPixel(ctx, 30, 10, '#ffffff', { message: 'and its gap' });
+  await expectPixel(ctx, 60, 10, '#0000ff', { message: 'its next dash' });
+});
+
 metric(
   "an ellipse's or a rectangle's radius that is auto, none or negative is its other one, and a style's geometry is drawn",
   async () => {
@@ -2943,6 +3017,36 @@ metric(
     await expectPixel(ctx, 42, 42, '#0000ff', { message: 'a square corner' });
     await expectPixel(ctx, 82, 42, '#ffffff', { message: "a style's rx" });
     await expectPixel(ctx, 100, 60, '#0000ff', { message: 'and all of it' });
+  },
+);
+
+metric(
+  "a nested svg's width and height are its attributes, whatever a style or a rule says",
+  async () => {
+    // svgwg#1059: on an `<svg>` that is not the outermost one, `width` and
+    // `height` are no properties, so a `style` or a rule that sets them
+    // sizes nothing. Taken for geometry, each cut its circle to 50px
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} .r{width:50px;height:50px}</style>' +
+        '<svg width="200" height="100">' +
+        '<svg style="width:50px;height:50px"><circle cx="50" cy="50" r="40" fill="#00aa00"/></svg>' +
+        '<svg x="100" class="r"><circle cx="50" cy="50" r="40" fill="#00aa00"/></svg>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 75, 50, '#00aa00', {
+      message: "past the style's width",
+    });
+    await expectPixel(ctx, 50, 75, '#00aa00', {
+      message: "past the style's height",
+    });
+    await expectPixel(ctx, 175, 50, '#00aa00', {
+      message: "past the rule's width",
+    });
+    await expectPixel(ctx, 150, 75, '#00aa00', {
+      message: "past the rule's height",
+    });
   },
 );
 

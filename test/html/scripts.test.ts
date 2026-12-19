@@ -60,7 +60,10 @@ import {
   watchdogsStarted,
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
-import { PageWorkers } from '../../src/html/scripts/workers.js';
+import {
+  PageWorkers,
+  useSpareThreads,
+} from '../../src/html/scripts/workers.js';
 import {
   closeChannel,
   openChannel,
@@ -3418,8 +3421,12 @@ test('a worker runs in a thread of its own, started from a blob URL as Parcel st
 /** A page's workers with nothing behind them, to hold what becomes of their
  *  threads: what their scripts post and what is warned of is counted, and
  *  each wait ends with its test. */
-function bareWorkers(t: TestContext, limit?: number) {
-  const said = { posted: 0, warned: 0 };
+function bareWorkers(t: TestContext, limit?: number, spares = false) {
+  // what a thread does as it starts is held here, which a thread started
+  // ahead of its worker has done already
+  const spareGone = useSpareThreads(spares);
+  t.after(() => void useSpareThreads(true));
+  const said = { posted: 0, warned: 0, data: [] as string[] };
   const workers = new PageWorkers(
     {
       fetch: async () => {
@@ -3430,8 +3437,9 @@ function bareWorkers(t: TestContext, limit?: number) {
       },
       error: () => {},
       letGo: () => {},
-      message: () => {
+      message: (_id: number, data: string) => {
         said.posted += 1;
+        said.data.push(data);
       },
       userAgent: 'test',
       language: 'en-US',
@@ -3455,7 +3463,7 @@ function bareWorkers(t: TestContext, limit?: number) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  return { workers, said, start, until };
+  return { workers, said, start, until, spareGone };
 }
 
 test(
@@ -3466,8 +3474,9 @@ test(
     // middle of its CommonJS lexer (nodejs/node#63323), and CI runs none of
     // them, so this holds the order instead: nothing is terminated until the
     // thread has said it is up
+    const { workers, said, start, until, spareGone } = bareWorkers(t);
+    await spareGone;
     const terminate = t.mock.method(Worker.prototype, 'terminate');
-    const { workers, said, start, until } = bareWorkers(t);
     workers.end(start(''));
     assert.equal(terminate.mock.callCount(), 0);
     await until(() => terminate.mock.callCount() === 1);
@@ -3479,13 +3488,37 @@ test(
 );
 
 test(
+  'a worker after the first takes a thread started ahead of it, with its modules in, and runs as one started for it',
+  { timeout: 120_000 },
+  async (t) => {
+    // loading a thread's modules is most of what starting a worker costs, and
+    // WPT's dedicated-worker-import-csp opens eleven module workers one after
+    // another under a ten-second budget
+    const { workers, said, start, until } = bareWorkers(t, undefined, true);
+    const running = (
+      workers as unknown as { _running: Map<number, { thread: unknown }> }
+    )._running;
+    const first = start('postMessage("first " + self.name);');
+    assert.ok(running.get(first)!.thread instanceof Worker);
+    await until(() => said.posted === 1);
+    const second = start('postMessage("second " + typeof importScripts);');
+    // the spare, handed what the worker is: no thread of its own
+    assert.ok(!(running.get(second)!.thread instanceof Worker));
+    await until(() => said.posted === 2);
+    assert.match(said.data[1], /second function/);
+    workers.end(second);
+  },
+);
+
+test(
   'a thread still loading after its worker ended counts against the workers a page may have, until it has gone',
   { timeout: 120_000 },
   async (t) => {
     // a page that starts and ends workers in a loop would otherwise have as
     // many threads loading as its loop goes round
+    const { workers, said, start, until, spareGone } = bareWorkers(t, 1);
+    await spareGone;
     const terminate = t.mock.method(Worker.prototype, 'terminate');
-    const { workers, said, start, until } = bareWorkers(t, 1);
     workers.end(start(''));
     start('postMessage("up");');
     assert.equal(said.warned, 1);
@@ -8029,6 +8062,42 @@ test('a rule inserted with a string or a block left open ends where its text doe
     await settled(doc, 'adopted', (t) => t === 'rgb(1, 1, 1)'),
     'rgb(1, 1, 1)',
   );
+});
+
+test('a selector is judged as the sheet reads it: its comments are nothing, a refused one leaves a rule as it was, and one in a nested block is relative', async () => {
+  // WPT's attribute-case/cssom, CSSStyleRule-set-selectorText and
+  // at-scope-relative-syntax: a comment refused `insertRule`, `-` took the
+  // rule out and put it back nowhere, and `> .foo` was judged as a sheet's
+  const doc = await hosted(
+    '<div id="c" class="style1"></div><p id="out"></p>' +
+      '<style>.style0 { color: rgb(0, 0, 255) } .style1 { color: rgb(255, 0, 255) }</style><script>' +
+      'var r = [], s = document.createElement("style");' +
+      'document.body.append(s);' +
+      'var sheet = s.sheet;' +
+      'try { sheet.insertRule(\'[foo="bar"] /* sanity check */ {}\');' +
+      '  r.push(sheet.cssRules[0].selectorText); } catch (e) { r.push(e.name); }' +
+      'var rule = document.styleSheets[0].cssRules[0];' +
+      'rule.selectorText = "-";' +
+      'r.push(rule.selectorText, rule.parentStyleSheet === document.styleSheets[0]);' +
+      'rule.selectorText = "#c";' +
+      'r.push(getComputedStyle(document.getElementById("c")).color);' +
+      'var t = document.createElement("style");' +
+      'document.body.append(t);' +
+      'var scope = t.sheet.cssRules[t.sheet.insertRule("@scope {}")];' +
+      'var ni = scope.insertRule(".nest {}");' +
+      'var nest = scope.cssRules[ni];' +
+      'nest.insertRule("> .foo {}");' +
+      'r.push(nest.cssRules[0].selectorText);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.deepEqual((await settled(doc, 'out', (t) => t !== '')).split('|'), [
+    '[foo="bar"]',
+    '.style0',
+    'true',
+    'rgb(0, 0, 255)',
+    '& > .foo',
+  ]);
 });
 
 test('a page edits a <style>’s rules as CSS-in-JS does, and what it inserts is drawn', async () => {
@@ -18589,6 +18658,31 @@ test('a focused control a fieldset or its own disabled disables lets the focus g
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'a blur BODY BODY');
+});
+
+test('a focused element that comes to be inert lets the focus go at the next rendering update', async () => {
+  // HTML 8.1.7.3, the focus fixup: what is inert is no focusable area, a
+  // field's as much as one a stop holds (WPT's dynamic-inert-on-focused-element)
+  const doc = await hosted(
+    '<input id="a"><div id="w"><div id="b" tabindex="-1">b</div></div>' +
+      '<div id="g"><p><span id="c" tabindex="-1">c</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function step(el, inert, next) { el.focus(); r.push(document.activeElement.id);' +
+      '  inert.inert = true;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement.tagName); next(); }); }); }' +
+      'requestAnimationFrame(function () {' +
+      '  var $ = function (id) { return document.getElementById(id); };' +
+      '  step($("a"), $("a"), function () { step($("b"), $("w"), function () {' +
+      '    step($("c"), $("g"), function () {' +
+      '      $("out").textContent = r.join(" "); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a BODY b BODY c BODY',
+  );
 });
 
 test("an input's list finds its datalist in a tree no document holds", async () => {

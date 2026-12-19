@@ -271,7 +271,7 @@ import type {
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
-import { AnimationTimeline } from './css/timeline.js';
+import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
@@ -18084,7 +18084,7 @@ export class HtmlViewNode extends Node {
       // not only sharing no area with it: a box of no height in view,
       // an empty `<div>`, has ink of no area, and taken for one out of
       // it, no frame sampled it and a transition it ran never ended
-      if (shown && !inherits && first) {
+      if (shown && !inherits && first && !movesItsBox(tree, element)) {
         const box = first.get(element);
         if (
           box &&
@@ -23828,13 +23828,42 @@ export class HtmlViewNode extends Node {
    * itself, so that it snaps once the wheel rests (`_viewportWheel`).
    */
   canScroll(dx: number, dy: number): boolean {
-    return this._wheelScroller(dx, dy) !== null || this._viewportWheel(dx, dy);
+    return (
+      this._wheelScroller(dx, dy) !== null ||
+      this._viewportWheel(dx, dy) ||
+      this._viewportContains(dx, dy)
+    );
+  }
+
+  /**
+   * Whether the root's `overscroll-behavior` keeps a wheel the viewport has
+   * no room for from going on to what is around the document (CSS
+   * Overscroll Behavior 1, 3: the root element's value is the viewport's):
+   * `contain` or `none` on an axis a delta moves on, where the pane
+   * cannot move that way. The element then takes the wheel and moves
+   * nothing, as a frame's page under `:root { overscroll-behavior-y:
+   * contain }` scrolls the page around it no further (css-overscroll-
+   * behavior/overscroll-behavior-root). Where the pane has room, core
+   * scrolls the pane as it always does.
+   */
+  private _viewportContains(dx: number, dy: number): boolean {
+    const passive = this._rootBox()?.style.passive;
+    if (!passive) return false;
+    const stops = (axis: 'x' | 'y', d: number) => {
+      if (!d) return false;
+      const value = passive[`overscroll-behavior-${axis}`];
+      if (value !== 'contain' && value !== 'none') return false;
+      return axis === 'x' ? !this._paneRoom(d, 0) : !this._paneRoom(0, d);
+    };
+    return stops('x', dx) || stops('y', dy);
   }
 
   /** Scroll the scroll container `canScroll` found, by logical pixels. */
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
     if (!box) {
+      // a viewport whose root contains the wheel takes it and moves nothing
+      if (!this._viewportWheel(by.x ?? 0, by.y ?? 0)) return;
       this._wheelViewport(by);
       return;
     }
@@ -30753,9 +30782,14 @@ function unchangedAttributes(
     if (change.type !== 'attributes') continue;
     const name = change.attributeName.toLowerCase();
     const was = before.get(change.target)!.get(name);
-    if (was === undefined || was !== (attr(change.target, name) ?? null)) {
-      continue;
-    }
+    // read by the name the tree keeps it under: SVG's `pathLength` is
+    // nothing lowercased, and a new one read as no value was taken for no
+    // change at all
+    const now =
+      attr(change.target, change.attributeName) ??
+      attr(change.target, name) ??
+      null;
+    if (was === undefined || was !== now) continue;
     (out ??= new Set()).add(change);
   }
   return out;
@@ -31098,6 +31132,38 @@ function addFlatSubtree(el: Element, into: Set<Element>): void {
  *  what is in them in the tree and in the flat tree both, since what
  *  inherits from a host is its shadow tree, and from a slot what is
  *  assigned to it. */
+/**
+ * The fields an animation can move a box's ink by: where it is now says
+ * nothing of where the next sample puts it, so one that sets them is never
+ * out of view (`HtmlViewNode._animationReach`).
+ */
+const MOVES_INK = [
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'motion',
+  'passive',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+];
+
+/** Whether `el`'s animations, at its last sample, set a field that moves
+ *  its box (`MOVES_INK`). */
+function movesItsBox(tree: BoxTree, el: Element): boolean {
+  const style = tree.styles.get(el)?.style;
+  const fields = style ? animatedFieldsOf(style) : null;
+  if (!fields) return false;
+  for (const f of MOVES_INK) if (fields.has(f)) return true;
+  return false;
+}
+
 /**
  * Whether any of `boxes` — a document's players or frames — meets any of
  * `inks`, where they are drawn: one drawn at the viewport, which a scroll

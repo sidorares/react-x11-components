@@ -3,6 +3,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
+import { Element } from 'domhandler';
+
 import {
   metadataHeaders,
   plainSite,
@@ -319,4 +321,39 @@ test('a request that says no Sec-Fetch-Mode leaves with none', () => {
     'sec-fetch-mode',
     'same-origin',
   ]);
+});
+
+test("a worklet's module says it is the worklet's, and what an <embed> or an <object> asks for is a navigation of it", async () => {
+  const { network, seen } = recording({});
+  await network.resource(
+    'https://a.example/w.js',
+    'script',
+    PAGE,
+    undefined,
+    { origin: 'https://a.example', mode: 'anonymous' },
+    undefined,
+    { destination: 'audioworklet' },
+  );
+  assert.equal(
+    seen.get('https://a.example/w.js')!['sec-fetch-dest'],
+    'audioworklet',
+  );
+  for (const tag of ['embed', 'object']) {
+    const url = `https://a.example/${tag}.png`;
+    await network.resource(
+      url,
+      'image',
+      PAGE,
+      undefined,
+      undefined,
+      undefined,
+      {
+        element: new Element(tag, {}),
+      },
+    );
+    assert.deepEqual(
+      [seen.get(url)!['sec-fetch-dest'], seen.get(url)!['sec-fetch-mode']],
+      [tag, 'navigate'],
+    );
+  }
 });

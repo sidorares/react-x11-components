@@ -29158,7 +29158,9 @@ export function installDom(
       const nesting = this._nesting();
       let text: string;
       try {
-        text = oneRule(given);
+        // a selector in a block CSS Nesting reads is relative to it, and
+        // judged so below (`nestedSelectorValid`): `> .foo` in an `@scope`
+        text = oneRule(given, nesting !== null);
       } catch (error) {
         // in a block CSS Nesting reads, what is no rule may be declarations,
         // which are a `CSSNestedDeclarations` (CSS Nesting 1, 3.2): those a
@@ -29564,6 +29566,10 @@ export function installDom(
         } catch {
           return;
         }
+        // and what the sheet takes, which a query may not refuse: the rule
+        // is taken out and put back, and a selector the sheet refuses put
+        // it back nowhere, so the rule was lost (`-`)
+        if (!selectorTaken(given)) return;
       }
       const text = given.replace(/[ \t\n\r\f]+/g, ' ');
       // the block stays as it is written: the rules nested in it are the
@@ -31456,6 +31462,9 @@ export function installDom(
     texts: string[],
     nested: boolean,
     inStyle = false,
+    /** Its style rules' selectors are relative to a block CSS Nesting
+     *  reads, which its caller judges (`oneRule`), and no sheet's. */
+    relative = false,
   ): number[] => {
     const out: number[] = [];
     // what may still come: imports, then namespaces, then the rest
@@ -31478,6 +31487,7 @@ export function installDom(
       // "consume a qualified rule"): `p:selection {}`, `:-khtml-drag {}`
       if (
         !nested &&
+        !relative &&
         text[0] !== '@' &&
         text[0] !== ';' &&
         !selectorTaken(withoutComments(preludeOf(text)))
@@ -31534,9 +31544,12 @@ export function installDom(
     }
   };
   /** The one rule a text is, for `insertRule`. */
-  const oneRule = (text: string): string => {
+  const oneRule = (text: string, relative = false): string => {
     const rules = JSON.parse(String(call('cssRules', text, true))) as string[];
-    if (rules.length !== 1 || !keptRules(rules, false).length) {
+    if (
+      rules.length !== 1 ||
+      !keptRules(rules, false, false, relative).length
+    ) {
       throw new DOMException(
         `Failed to parse the rule '${text}'.`,
         'SyntaxError',

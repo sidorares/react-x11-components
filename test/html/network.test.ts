@@ -364,13 +364,26 @@ test("a sheet served as anything but CSS is no sheet, and a page where an <objec
   );
   // and an `<img>`'s, or a style's, is sniffed whatever it says it is, a
   // page and XML among them (WPT's fetch/nosniff/image)
+  const png = (type: string) => ({
+    ...fetched(type),
+    bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  });
   for (const type of ['text/html', 'application/xml', 'application/a+xml']) {
     assert.equal(
-      resourceResult(fetched(type), 'image', null, true)?.kind,
+      resourceResult(png(type), 'image', null, true)?.kind,
       'image',
       type,
     );
   }
+  // but markup is no image by its signature: a drawing is one under its
+  // own type alone (WPT's fetch/corb/img-svg-labeled-as-dash)
+  for (const type of ['text/html', 'application/dash+xml', '']) {
+    assert.equal(resourceResult(fetched(type), 'image', null, true), null);
+  }
+  assert.equal(
+    resourceResult(fetched('image/svg+xml'), 'image', null, true)?.kind,
+    'image',
+  );
 });
 
 test("a page's request hands its body on as it arrives where it asks to, and sends bytes as bytes", async () => {
@@ -2225,6 +2238,42 @@ test("an <img>'s image the server says is a page is an image, and an <object>'s 
     )?.kind;
   assert.equal(await as('img'), 'image');
   assert.equal(await as('object'), 'document');
+});
+
+test("another origin's image it labels a page or JSON under nosniff is blocked, as CORB has it", async (t) => {
+  const server = createServer((req, res) => {
+    const type = new URL(req.url!, 'http://x').searchParams.get('type')!;
+    res.writeHead(200, {
+      'content-type': type,
+      ...(!req.url!.includes('sniff=no') && {
+        'x-content-type-options': 'nosniff',
+      }),
+    });
+    res.end(Buffer.from('89504e470d0a1a0a', 'hex'));
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const origin = `http://127.0.0.1:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const as = async (page: string, query: string) =>
+    (
+      await network.resources(page)({
+        url: `${origin}/a.png?${query.replace(/\+/g, '%2B')}`,
+        kind: 'image',
+        element: new Element('img', {}),
+      })
+    )?.kind ?? null;
+  const other = `http://localhost:${port}/`;
+  for (const type of ['text/html', 'application/json', 'text/blah+xml']) {
+    assert.equal(await as(other, `type=${type}`), null, type);
+    // its own origin's is the page's already
+    assert.equal(await as(`${origin}/`, `type=${type}`), 'image', type);
+  }
+  // a type CORB does not protect, and no nosniff, is sniffed as an image
+  assert.equal(await as(other, 'type=application/dash+xml'), 'image');
+  assert.equal(await as(other, 'type=x/x'), 'image');
+  assert.equal(await as(other, 'type=text/html&sniff=no'), 'image');
 });
 
 test("a document's no-cors load of another origin's resource is refused where its Cross-Origin-Resource-Policy names its own origin or site", async (t) => {

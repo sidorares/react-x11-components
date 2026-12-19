@@ -616,17 +616,7 @@ export function importHead(text: string, base: string | null): ImportStep[] {
   let i = 0;
   while (i < text.length) {
     i = skipTrivia(text, i);
-    if (i >= text.length) break;
-    if (text[i] !== '@' || !startsIdent(text, i + 1)) {
-      // a style rule whose selector is none is dropped as the parse drops
-      // it, and closes nothing: an `@import` after `# { … }` still counts
-      const blockAt = scanTo(text, i, '{');
-      if (blockAt >= text.length) break;
-      const selectors = rawSelectors(trimSelector(text.slice(i, blockAt)));
-      if (selectors?.every((s) => qualifiedSelector(s) !== null)) break;
-      i = readBlock(text, blockAt).end;
-      continue;
-    }
+    if (text[i] !== '@' || !startsIdent(text, i + 1)) break;
     const at = readAtRule(text, i);
     i = at.end;
     const name = at.name.toLowerCase();
@@ -2069,10 +2059,12 @@ export function trimSelector(text: string): string {
 /**
  * A rule's selectors, or null where any of them is not a selector — an
  * empty one in the list, an identifier that starts with a digit, a
- * combinator with nothing after it — and the rule is dropped whole.
+ * combinator with nothing after it — and the rule is dropped whole. Its
+ * comments are nothing, as the parse cuts them before it reads a selector:
+ * `[foo="bar"] /* sanity check *\/` is a rule a page inserts.
  */
 export function selectorList(prelude: string): string[] | null {
-  const raw = rawSelectors(prelude);
+  const raw = rawSelectors(trimSelector(withoutComments(prelude)));
   return raw && raw.map((s) => (s.includes('\\') ? forMatcher(s) : s));
 }
 
