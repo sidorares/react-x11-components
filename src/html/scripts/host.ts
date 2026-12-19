@@ -13241,6 +13241,14 @@ export class DomHost {
         return JSON.stringify(match ?? { keys: [], found: false });
       },
     ],
+    // whether a `font` a worker's `fonts` is asked about is one: it has no
+    // document to match it against (CSS Font Loading 3, 2.6, step 1)
+    [
+      'fontQueryValid',
+      function (op, a, b, c, d) {
+        return fontQuery(text(a)) !== null;
+      },
+    ],
     // faces loaded by key, and the page told whether each did
     // (`__fontsLoaded`)
     [
@@ -13331,9 +13339,12 @@ export class DomHost {
     [
       'fontFaceSet',
       function (op, a, b, c, d) {
+        const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
+          family: string;
+        };
         this._fontsOf(a)
           ?.scriptFonts?.()
-          ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
+          ?.setFace(Number(b), String(family), init);
         return null;
       },
     ],

@@ -18722,6 +18722,37 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test('a link to a fragment of its own document, aimed at a frame, gives way to a submission its click planned there', async () => {
+  // WPT's anchor-fragment-form-submit and -longfragment: an href of "#"
+  // whose click handler submits a form sends the form, as every engine has
+  // it; the link's navigation of the frame to another document took the
+  // plan's place
+  const doc = await hosted(
+    '<iframe name="t" id="fr"></iframe><form target="t" action="go.html"></form>' +
+      '<a id="a" target="t" href="#x" onclick="document.forms[0].submit()">x</a>' +
+      '<p id="out"></p><script>' +
+      'var fr = document.getElementById("fr"); fr.onload = function () {' +
+      '  document.getElementById("out").textContent = fr.contentDocument.location.pathname; };' +
+      'document.getElementById("a").click();' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<title>t</title>',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '' && t !== 'blank'),
+    '/dir/go.html',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update', async () => {
   // HTML's focus fixup, as every engine has it (WPT's disabled-003)
   const doc = await hosted(
@@ -21545,6 +21576,66 @@ metric(
       }
       doc.result.unmount();
     }
+  },
+);
+
+metric(
+  "a FontFace's family and unicode-range a page sets after making it are what text is set in it by",
+  async () => {
+    // WPT's fontface-descriptor-updates: a family or a range set after the
+    // constructor reached the host's face as it was made
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<p id=out></p>
+       <span id=renamed style="font: 40px Renamed, Fallback">MMMM</span>
+       <span id=ranged style="font: 40px Ranged, Fallback">MMMM</span>
+       <span id=plain style="font: 40px Fallback">MMMM</span>
+       <script>
+         window.go = async () => {
+           const bytes = await (await fetch('brand.bin')).arrayBuffer();
+           const a = new FontFace('Original', bytes);
+           const b = new FontFace('Ranged', bytes, { unicodeRange: 'U+0' });
+           document.fonts.add(a);
+           document.fonts.add(b);
+           a.family = 'Renamed';
+           b.unicodeRange = 'U+0-7F';
+           await Promise.all([a.loaded, b.loaded]);
+           document.getElementById('out').textContent = JSON.stringify([
+             document.fonts.check('16px Renamed'),
+             a.family,
+             b.unicodeRange,
+           ]);
+         };
+       </script>`,
+      {
+        answer: (request) =>
+          request.url.endsWith('brand.bin')
+            ? {
+                status: 200,
+                statusText: 'OK',
+                headers: [['content-type', 'font/ttf']],
+                url: request.url,
+                redirected: false,
+                body: '',
+                bytes: sans,
+              }
+            : null,
+      },
+    );
+    await settle();
+    doc.run('go()');
+    await waitFor(() => assert.notEqual(doc.text('out'), ''), {
+      timeout: 3000,
+    });
+    assert.deepEqual(JSON.parse(doc.text('out')), [true, 'Renamed', 'U+0-7F']);
+    await settle(40);
+    const width = (id: string) => doc.view.elementRect(doc.byId(id))!.width;
+    assert.notEqual(
+      width('renamed'),
+      width('plain'),
+      'set in the renamed face',
+    );
+    assert.notEqual(width('ranged'), width('plain'), 'set in the wider range');
   },
 );
 

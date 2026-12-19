@@ -1325,6 +1325,19 @@ export class HtmlNetwork {
           headers,
           metadataHeaders(at, metadata, before, this._siteOf),
         );
+        // and whether a cross-site request that carries its cookies may use
+        // unpartitioned storage (Storage Access Headers, "set the
+        // `Sec-Fetch-Storage-Access` header"): `none`, since no grant of
+        // the `storage-access` permission reaches the network. Not for a
+        // top-level navigation, whose cookies are its own site's
+        if (
+          cookies?.credentials === 'include' &&
+          !cookies.topLevel &&
+          trustworthy(at) &&
+          this._crossSite(at, cookies.site, before)
+        ) {
+          headers['sec-fetch-storage-access'] = 'none';
+        }
       }
       if (referrer !== undefined) {
         delete headers.referer;
@@ -1501,6 +1514,20 @@ export class HtmlNetwork {
    *  (`Sec-Fetch-Site`). */
   private readonly _siteOf = (url: string): string | null =>
     this._cookies ? this._cookies.site(url) : plainSite(url);
+
+  /** Whether a request to `url`, which came through `before`, is
+   *  cross-site with the top-level document at `site` (Storage Access
+   *  Headers): any URL on its way of another site, or a document of no
+   *  origin, which is same-site with nothing. */
+  private _crossSite(
+    url: string,
+    site: string | null,
+    before: readonly string[],
+  ): boolean {
+    const top = site === null ? null : this._siteOf(site);
+    if (top === null) return true;
+    return [...before, url].some((at) => this._siteOf(at) !== top);
+  }
 
   /** Whether a request to `url` is same-site for its cookies (6265bis
    *  5.2): with its top-level document, or for a navigation with the

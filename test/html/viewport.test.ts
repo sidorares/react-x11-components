@@ -2327,3 +2327,23 @@ test('a sticky header in a single-axis scroll container holds to the viewport do
   await act(async () => pane.scrollTo(0));
   assert.deepStrictEqual(at(), [50, 100], 'and let go');
 });
+
+test("a marker's vw follows the width of the viewport, where its item's style reads none", async () => {
+  // css-pseudo/marker-content-014: `::marker { font-size: 3vw }` read the
+  // viewport and its item did not, so a restyle in place of the item came
+  // out as it was and kept the marker it had made at the first width
+  const source =
+    '<style>body{margin:0}::marker{font-size:3vw}</style>' +
+    '<ol><li id="i">item</li></ol>';
+  const markerOf = (el: HtmlViewNode) =>
+    (boxOf(el, 'i') as unknown as { marker: { layout: { height: number } } })
+      .marker.layout.height;
+  const fresh = await renderScrolled(source, 300, 600);
+  const wide = markerOf(fresh.el);
+  cleanup();
+  const { el, resize } = await renderScrolled(source, 300, 200);
+  const narrow = markerOf(el);
+  assert.ok(narrow < wide, `${narrow} at 200px, ${wide} at 600px`);
+  await resize(300, 600);
+  assert.strictEqual(markerOf(el), wide);
+});

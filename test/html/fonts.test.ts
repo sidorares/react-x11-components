@@ -751,6 +751,32 @@ metric(
 );
 
 metric(
+  "a later layer's @font-feature-values goes over an earlier layer's, wherever it is in the sheet",
+  async () => {
+    // WPT's font-variant-alternates-layers: the names were joined in
+    // document order, so the first layer's, written last, won
+    const { node } = await render(
+      '<style>@layer one, two, three;' +
+        ' @layer three { @font-feature-values f { @styleset { foo: 1; bar: 1 } } }' +
+        ' @layer one { @font-feature-values f { @styleset { foo: 2; bar: 2; baz: 2 } } }' +
+        ' @layer two { @font-feature-values f { @styleset { baz: 3 } } }' +
+        ' @font-feature-values f { @styleset { qux: 5 } }' +
+        ' @layer three { @font-feature-values f { @styleset { qux: 6 } } }' +
+        ' p { font-family: f, sans-serif }</style>' +
+        '<p id="p" style="font-variant-alternates:styleset(foo, bar, baz, qux)">1</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { features?: unknown } }[] }[] };
+    const [line] = linesOf(el, 'p');
+    const layout = line.texts[0].layout as unknown as Spans;
+    assert.deepStrictEqual(
+      layout.lines[line.texts[0].layoutLine].runs[0].span?.features,
+      { ss01: 1, ss03: 1, ss05: 1 },
+    );
+  },
+);
+
+metric(
   "text is shaped in its element's language's OpenType system, or the one font-language-override names",
   async () => {
     // CSS Fonts 4, 6.13 (WPT's lang-attribute-affects-rendering-001 and
