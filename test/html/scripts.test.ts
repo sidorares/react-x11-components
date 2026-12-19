@@ -13998,6 +13998,29 @@ test('a caret moved by an edit the frame is to lay out is repainted once it is l
   );
 });
 
+test('what a canvas holds keeps the focus it took through the frames after, and a canvas around it is :focus-within', async () => {
+  // the rendering update's focus fixup asked for a box, which relevant
+  // canvas fallback content has none of, and blurred it a frame later
+  // (WPT's css-conditional/container-queries/canvas-as-container-001)
+  const doc = await hosted(
+    `<style>canvas:focus-within { border: 10px solid green }</style>
+     <p id="out"></p>
+     <canvas id="c"><div id="t" tabindex="1"></div></canvas>
+     <script>
+       document.getElementById('t').focus();
+       requestAnimationFrame(() => requestAnimationFrame(() => {
+         const c = document.getElementById('c');
+         document.getElementById('out').textContent =
+           (document.activeElement.id || 'none') + ' ' +
+           c.matches(':focus-within') + ' ' +
+           getComputedStyle(c).borderTopWidth;
+       }));
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 't true 10px', doc.logs.join('\n'));
+});
+
 test('focus() of what a canvas holds goes by its display, scripts on or off', async () => {
   // relevant canvas fallback content is rendered where its styles say: a
   // `hidden` one, and one a container query on the canvas hides, keep the

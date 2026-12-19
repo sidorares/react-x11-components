@@ -7564,8 +7564,21 @@ export class DomHost {
         opacity: false,
         visibility: true,
       }) ?? !!this._handle.elementRect(el);
-    if (!shown) return 0;
+    // what has no box at all is rendered where `focus()` takes it as such:
+    // relevant canvas fallback content and a drawing's element, which the
+    // fixup kept blurring a frame after they took the focus
+    if (!shown && (this._hasBox(el) || !this._renderedForFocus(el))) return 0;
     return isTabbable(el) ? 2 : 1;
+  }
+
+  /** Whether an element has a box, shown or not. */
+  private _hasBox(el: Element): boolean {
+    return (
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      }) ?? !!this._handle.elementRect(el)
+    );
   }
 
   /**
