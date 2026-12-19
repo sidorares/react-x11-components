@@ -659,6 +659,7 @@ import {
   OUT_OF_FLOW_REACH,
   pathClips,
   queryChildIndex,
+  rasterFilterPainter,
   selectedPieces,
   selectionRows,
   stackLayers,
@@ -4776,7 +4777,38 @@ export class HtmlViewNode extends Node {
       this._svgRasters.set(url, null);
       return null;
     }
-    const ctx = surface.getContext('2d') as {
+    // an element a `filter` reaches is drawn as a paint draws it, read
+    // back and filtered (`rasterFilterPainter`): a first draw asks for the
+    // reads, and the raster is drawn once they are in
+    const filtered = drawing.filteredAsImage(width, height, 1, 'light')
+      ? (() => {
+          let idle: (() => void) | null = null;
+          const store = new FilterStore(
+            null,
+            () => {
+              if (!store.busy) idle?.();
+            },
+            SVG_RASTER_MOST,
+            (w, h) => this._surface(w, h),
+          );
+          const painter = rasterFilterPainter(
+            store,
+            (w, h) => this._surface(w, h),
+            (el) => bboxOf(el, this._svgMeasureNow()),
+          );
+          return {
+            store,
+            painter,
+            settled: (): Promise<void> | null =>
+              store.busy
+                ? new Promise<void>((done) => {
+                    idle = done;
+                  })
+                : null,
+          };
+        })()
+      : null;
+    type Readable2d = {
       getImageData?(
         x: number,
         y: number,
@@ -4784,16 +4816,32 @@ export class HtmlViewNode extends Node {
         h: number,
       ): Promise<RasterPixels> | RasterPixels;
       destroy?(): void;
-    } | null;
-    let answer: Promise<RasterPixels> | RasterPixels | undefined;
-    try {
-      drawing.drawImage(ctx as ClipContext, 0, 0, width, height, 1);
-      answer = ctx?.getImageData?.(0, 0, width, height);
-    } catch {
-      answer = undefined;
-    } finally {
-      ctx?.destroy?.();
-    }
+    };
+    const drawOn = (
+      on: SurfaceLike,
+      read: boolean,
+    ): Promise<RasterPixels> | RasterPixels | undefined => {
+      const ctx = on.getContext('2d') as Readable2d | null;
+      try {
+        drawing.drawImage(
+          ctx as ClipContext,
+          0,
+          0,
+          width,
+          height,
+          1,
+          'light',
+          null,
+          null,
+          filtered?.painter ?? null,
+        );
+        return read ? ctx?.getImageData?.(0, 0, width, height) : undefined;
+      } catch {
+        return undefined;
+      } finally {
+        ctx?.destroy?.();
+      }
+    };
     const land = (pixels: RasterPixels | undefined): void => {
       surface.destroy?.();
       const data = pixels?.data;
@@ -4811,6 +4859,21 @@ export class HtmlViewNode extends Node {
           : null,
       );
     };
+    let answer: Promise<RasterPixels> | RasterPixels | undefined;
+    if (filtered) {
+      // on a surface of its own, since what it draws is drawn again
+      const first = this._surface(width, height);
+      if (first) {
+        drawOn(first, false);
+        first.destroy?.();
+      }
+      const waiting = filtered.settled();
+      answer = waiting
+        ? waiting.then(() => drawOn(surface, true) ?? Promise.reject())
+        : drawOn(surface, true);
+    } else {
+      answer = drawOn(surface, true);
+    }
     if (
       answer &&
       typeof (answer as Promise<RasterPixels>).then === 'function'

@@ -461,6 +461,35 @@ test("an <img> of an SVG image is drawn on a page's canvas, at the fragment a re
   ]);
 });
 
+test("an SVG image's filtered elements are drawn, filtered, on a page's canvas", async (t) => {
+  // the raster a canvas draws is made as a paint draws the image, its
+  // `<filter>`s run over what is read back of each element, where it drew
+  // nothing of them (the reference pages of WPT's 2d.layer.global-states.filter)
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const svg = new TextEncoder().encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">' +
+      '<filter id="f" x="0" y="0" width="1" height="1">' +
+      '<feFlood flood-color="#00ff00"/></filter>' +
+      '<rect width="100" height="50" fill="red" filter="url(#f)"/></svg>',
+  );
+  const page = await show(
+    DRAWN_AT +
+      '<script>var img = new Image(); img.onload = function () {' +
+      '  var c = document.createElement("canvas"); c.width = 100; c.height = 50;' +
+      '  log("drawn", drawn(img, c.getContext("2d")));' +
+      '}; img.src = "flood.svg";</script>',
+    {},
+    {
+      onResource: (request: ResourceRequest) =>
+        request.kind === 'image' ? { kind: 'image', bytes: svg } : null,
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['drawn 0,255,0,255']);
+});
+
 test('an SVG image a script loads out of the document is drawn on a canvas it makes after', async (t) => {
   // a document with no canvas, whose script makes one only once the image
   // is in: an image in no document is one a script means to draw or keep

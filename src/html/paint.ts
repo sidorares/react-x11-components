@@ -20369,6 +20369,27 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
 }
 
 /**
+ * What draws an SVG image's filtered elements where it is made a raster of
+ * for a page's canvas (`HtmlViewNode._svgRasterFor`), as a paint draws them
+ * (`drawingFilterPainter`), over a store and surfaces of its own: the first
+ * draw reads each element back, and one after the reads land draws them
+ * filtered.
+ */
+export function rasterFilterPainter(
+  store: FilterStore,
+  surface: (width: number, height: number) => Offscreen | null,
+  /** An element's bounding box, a filter's region is of (`svgBox`). */
+  svgBox: PaintOptions['svgBox'],
+): FilterPainter {
+  const owner = { style: { color: '#000000' } } as unknown as Box;
+  return drawingFilterPainter(
+    owner,
+    { filters: store, surface, svgBox, scale: 1 } as unknown as PaintOptions,
+    true,
+  );
+}
+
+/**
  * What draws an inline drawing's filtered elements (`DrawingFilter`): the
  * element alone, unfiltered, on a surface the filter region's size in the
  * device pixels its user space is drawn at, read back (`FilterStore`), the
