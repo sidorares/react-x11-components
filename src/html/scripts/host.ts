@@ -7571,11 +7571,11 @@ export class DomHost {
    * Whether an element `focus()` asks of is rendered enough to be a
    * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
    * image is what is drawn, or it is relevant canvas fallback content
-   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
-   * represents its fallback content where its document's scripts are off,
-   * and what it holds is then rendered as anything is, so `display: none`
-   * on it or between it and the canvas keeps it from the focus; nothing
-   * here draws that content, so the styles say.
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box, where
+   * `display: none` on it or between it and the canvas keeps it from the
+   * focus whether or not scripts run, as in every engine (WPT's
+   * canvas-descendants-focusability-003); nothing here draws that content,
+   * so the styles say, a container query of the canvas's among them.
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -7597,10 +7597,6 @@ export class DomHost {
     }
     if (drawing) return visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
-    const scripted = !(
-      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
-    );
-    if (scripted) return true;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
     );

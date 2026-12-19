@@ -158,6 +158,27 @@ test('the wheel goes on to the pane around the document where the scroll contain
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
 
+test('a scroll container whose origin is at its end scrolls to whole pixels at both ends, where what it holds spills a fraction past the other', async () => {
+  // Chromium's: scrollLeft 0 as far right as an `rtl` container goes, and
+  // -(scrollWidth - clientWidth) as far left, each a whole pixel, as
+  // `maxScroll` takes how far it goes. The origin kept the fraction, and a
+  // script that scrolled right read -0.28 (css-overflow/unicode-bidi-
+  // plaintext-scroll-direction)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{direction:rtl;width:50px;height:20px;' +
+      'overflow-x:auto}#w{width:100.4px;height:10px}</style>' +
+      '<div id="s"><div id="w"></div></div>',
+    300,
+  );
+  const s = el(node, 's');
+  const right = node.scrollElementTo(s, { x: 100000 })!;
+  assert.equal(right.x, 0);
+  const state = node.scrollStateOf(s)!;
+  const left = node.scrollElementTo(s, { x: -100000 })!;
+  assert.equal(left.x, -(state.width - state.clientWidth));
+  assert.equal(left.x, Math.round(left.x));
+});
+
 metric(
   "a change inside a scroll container repaints its bars where it moves how far what it holds reaches, though the container's box, style and ink are as they were",
   async () => {

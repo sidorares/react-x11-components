@@ -622,18 +622,57 @@ test('the interfaces are Web IDL’s: attributes on the prototypes, conversions,
   ]);
 });
 
-test('no lock is to be had, and a page is told so rather than throwing', async () => {
+test('a lock is the page’s: the mouse’s events go to the element at the point it was locked, with only their movement moving', async () => {
   const p = await page(
-    `<script>
+    `<style>body{margin:0}</style>
+    <div id="a" style="width:100px;height:100px"></div>
+    <div id="b" style="width:100px;height:100px"></div>
+    <script>
+    const a = document.getElementById('a');
+    const b = document.getElementById('b');
     document.addEventListener('pointerlockerror', () => console.log('error'));
-    document.addEventListener('pointerlockchange', () => console.log('change'));
-    console.log(String(document.pointerLockElement));
-    document.exitPointerLock();
-    document.body.requestPointerLock().catch((e) => console.log(e.name));
+    document.addEventListener('pointerlockchange', () =>
+      console.log('change ' + (document.pointerLockElement?.id ?? null)));
+    a.requestPointerLock().catch((e) => console.log(e.name));
+    a.addEventListener('pointerdown', (e) => {
+      a.setPointerCapture(e.pointerId);
+      a.requestPointerLock().then(() => {
+        try { b.setPointerCapture(e.pointerId); } catch (x) { console.log(x.name); }
+      });
+    });
+    a.addEventListener('gotpointercapture', () => console.log('got'));
+    for (const n of ['pointermove', 'mousemove'])
+      a.addEventListener(n, (e) => {
+        if (document.pointerLockElement)
+          console.log(n, e.clientX, e.clientY, e.movementX, e.movementY);
+      });
+    b.addEventListener('pointerover', () => console.log('over b'));
+    a.addEventListener('click', () => {
+      if (document.pointerLockElement) document.exitPointerLock();
+    });
   </script>`,
   );
   await p.step();
-  assert.deepEqual(p.log, ['null', 'NotAllowedError', 'error']);
+  // with no gesture, nothing is locked
+  assert.deepEqual(p.log, ['NotAllowedError', 'error']);
+  p.log.length = 0;
+  await p.move(10, 10);
+  await p.press();
+  // the capture asked for in the same press is let go before it is had
+  assert.deepEqual(p.log, ['change a', 'InvalidStateError']);
+  p.log.length = 0;
+  // over b, and the events still go to a, at the point it was locked
+  await p.move(20, 150);
+  assert.deepEqual(p.log, [
+    'pointermove 10 10 10 140',
+    'mousemove 10 10 10 140',
+  ]);
+  p.log.length = 0;
+  await p.release();
+  assert.deepEqual(p.log, ['change null']);
+  p.log.length = 0;
+  await p.move(25, 150);
+  assert.deepEqual(p.log, ['over b']);
 });
 
 test('a selection the reader drags is told as it goes, and a page can turn one down as it starts', async () => {

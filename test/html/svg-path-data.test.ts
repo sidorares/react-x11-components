@@ -214,3 +214,17 @@ test("a page's Path2D stops at a number after a close", async () => {
   );
   assert.deepEqual(out, [true, false]);
 });
+
+test("a page's Path2D stops at a character that is no path data, and reads a flag as one character", async () => {
+  const out = await inPage(
+    `var ctx = document.createElement('canvas').getContext('2d');
+     var cut = new Path2D('M0 0 h20 v20 h-20 z # M 40 40 h20 v20 h-20 z');
+     var arc = new Path2D('M0 10 a10 10 0 102 0 z');
+     return [
+       ctx.isPointInPath(cut, 10, 10),
+       ctx.isPointInPath(cut, 50, 50),
+       ctx.isPointInPath(arc, 1, 10),
+     ];`,
+  );
+  assert.deepEqual(out, [true, false, true]);
+});

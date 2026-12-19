@@ -2394,9 +2394,11 @@ nor does one of an element that is not being rendered (`_renderedForFocus`),
 which a `focus()` had put the focus on, owed, to wait for a widget that
 never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
-that has one, in the flat tree, with `display: none` between counting only
-where the canvas's document runs no scripts and the canvas shows its
-fallback — where it is an `<area>`, and where the outermost `<svg>` around
+that has one, in the flat tree, but where `display: none` on it or between
+it and the canvas keeps it from the focus, whether or not the document runs
+scripts, a container query of the canvas's size among what can say so
+(WPT's canvas-descendants-focusability-003, canvas-as-container-005) —
+where it is an `<area>`, and where the outermost `<svg>` around
 it has one, a drawing's element and the HTML in its `<foreignObject>`
 among them. **Anything new that has the focus taken by what has no box of
 the document's says so there.**
@@ -5360,6 +5362,17 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A pointer lock is the page's** (`requestPointerLock`, `lock` in
+`pointers.ts`, Pointer Lock 2). Core can neither confine the pointer nor hide
+it, so a lock is granted behind a gesture and kept in the realm: every mouse's
+event goes to the element, at the point the mouse was last told at before the
+lock, with only `movementX` and `movementY` moving, and no boundary events. A
+lock lets a capture go before it is had, and a capture is refused while it
+holds. A pointer that leaves the window is heard no more, which is where it
+differs from a browser's. So **anything new that tells the page where the
+mouse is goes through `locate`, and anything that picks the mouse's target
+through `lockedOr`**, or a locked page hears the pointer wander.
+
 **A user's wheel is cancelable only where a listener on its way may cancel
 it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
 would run**: a target with no listener of the type is heard by its legacy
@@ -5858,8 +5871,14 @@ each styled all of the page again. Six things are load-bearing:
   scripts run as the realm's own (`runOwnScript`), a written external one
   holding the parse until it is here; `fillOwn` takes the markup whole only
   where that parser is not had. A `javascript:` URL whose script comes to a
-  string is such a document too (`replaceWith`), the window kept. What
-  holds it off is HTML's
+  string is such a document too (`replaceWith`), the window kept. Kept,
+  the window still holds what the document before it had under way, where a
+  browser's new window holds none of it, so **the old document's timers,
+  fetches and animation frame callbacks are let go of unrun as the new one
+  comes in** (`dropDocumentTasks`): WPT's dispatcher polls from a loop of
+  both, and the old document's loop took the new one's messages. Anything
+  new that a window keeps waiting for a document is let go of there too.
+  What holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
   a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an
