@@ -1081,8 +1081,23 @@ export function accessibleElement(
   el: Element,
   seams: AccessibilitySeams,
 ): AccessibleElement {
-  const role = hiddenFromAll(el, seams) ? 'none' : computedRole(el, seams);
+  const role = notRendered(el, seams) ? 'none' : computedRole(el, seams);
   return { role, name: accessibleName(el, seams) };
+}
+
+/** Whether nothing renders an element, for its role. An `<area>` is
+ *  `display: none` by the UA sheet and is drawn by the image that uses its
+ *  map, so it is rendered where its `<map>` is (HTML 4.8.14): every engine
+ *  answers `link` for an `<area href>` (WPT's html-aam/area-role). */
+function notRendered(el: Element, seams: AccessibilitySeams): boolean {
+  if (tagOf(el) === 'area') {
+    let map: Element | null = isElement(el.parent) ? el.parent : null;
+    while (map && tagOf(map) !== 'map') {
+      map = isElement(map.parent) ? map.parent : null;
+    }
+    return !map || hiddenFromAll(map, seams);
+  }
+  return hiddenFromAll(el, seams);
 }
 
 /** The roles a control embedded in another's name stands in it for by its
