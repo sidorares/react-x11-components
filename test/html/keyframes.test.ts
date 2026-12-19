@@ -139,6 +139,27 @@ test('getAnimations() takes a pseudo-element, and a document lists only what is 
   assert.deepEqual(out, [1, 1, 2, 2, '::before', 'SyntaxError']);
 });
 
+test('a background colour runs from its initial transparent black, by a transition and by an animation', async () => {
+  // CSS Color 4, 12.3: the initial value was kept as null, which ran to
+  // nothing, so no transition started from it (WPT's
+  // background-color-transition-with-initially-transparent and the
+  // background-color-interpolation cases from initial)
+  const out = await inPage(
+    `e.style.transition = 'background-color 100s linear';
+     getComputedStyle(e).backgroundColor;
+     e.style.backgroundColor = 'rgb(200, 0, 0)';
+     var list = document.getAnimations();
+     var t = list[0];
+     if (t) { t.pause(); t.currentTime = 50000; }
+     var mid = getComputedStyle(e).backgroundColor;
+     var a = c.animate({ backgroundColor: ['initial', 'rgb(0, 100, 0)'] }, 100000);
+     a.pause();
+     a.currentTime = 50000;
+     return [list.length, mid, getComputedStyle(c).backgroundColor];`,
+  );
+  assert.deepEqual(out, [1, 'rgba(200, 0, 0, 0.5)', 'rgba(0, 100, 0, 0.5)']);
+});
+
 test('an element an effect no longer targets reads its own style at once', async () => {
   const out = await inPage(
     `e.style.marginLeft = '10px';
