@@ -58483,8 +58483,8 @@ export function installDom(
     return true;
   };
 
-  /** HTML 7.4.2.4, "unload a document": `pagehide` and the visibility
-   *  hidden where it was shown, then `unload`, and it is gone. */
+  /** HTML 7.4.2.4, "unload a document": `pagehide` where it was shown,
+   *  the visibility hidden, then `unload`, and it is gone. */
   const unloadOne = (doc: Any, target: Any): void => {
     if (doc._unloaded) return;
     doc._unloadCounter += 1;
@@ -58501,14 +58501,17 @@ export function installDom(
           }),
         ),
       );
-      if (!doc._hidden) {
-        doc._hidden = true;
-        releaseWakeLocks(doc);
-        dispatch(
-          doc,
-          asTrusted(new Event('visibilitychange', { bubbles: true })),
-        );
-      }
+    }
+    // a document going is hidden, told so where it was visible, whether or
+    // not its page was showing yet: a frame taken out in its own `load` is
+    // told so in every engine, where HTML tells only one that was showing
+    if (!doc._hidden) {
+      doc._hidden = true;
+      releaseWakeLocks(doc);
+      dispatch(
+        doc,
+        asTrusted(new Event('visibilitychange', { bubbles: true })),
+      );
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
