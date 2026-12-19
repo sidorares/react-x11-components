@@ -6165,6 +6165,7 @@ export function applyDeclaration(
       let color: string | null = null;
       let decorationStyle: ComputedStyle['textDecorationStyle'] | null = null;
       let thickness: { px: number; pct: number } | null | undefined;
+      let thicknessFromFont = false;
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
         if (LINE_KEYWORDS.has(v)) {
@@ -6189,6 +6190,7 @@ export function applyDeclaration(
           const t = decorationLength(part, ctx, 'from-font');
           if (t === undefined || thickness !== undefined) return;
           thickness = t;
+          thicknessFromFont = v === 'from-font';
         }
       }
       if (!none && !lines.length && name === 'text-decoration-line') return;
@@ -6198,7 +6200,8 @@ export function applyDeclaration(
         style.textDecorationColor = color;
         style.textDecorationStyle = decorationStyle ?? 'solid';
         style.textDecorationThickness = thickness?.px ?? null;
-        style.textDecorationThicknessPct = thickness?.pct ?? 0;
+        style.textDecorationThicknessPct =
+          thickness?.pct ?? (thicknessFromFont ? THICKNESS_FROM_FONT : 0);
       }
       return;
     }
@@ -6206,7 +6209,11 @@ export function applyDeclaration(
       const thickness = decorationLength(value, ctx, 'from-font');
       if (thickness !== undefined) {
         style.textDecorationThickness = thickness?.px ?? null;
-        style.textDecorationThicknessPct = thickness?.pct ?? 0;
+        style.textDecorationThicknessPct =
+          thickness?.pct ??
+          (value.trim().toLowerCase() === 'from-font'
+            ? THICKNESS_FROM_FONT
+            : 0);
       }
       return;
     }
@@ -14370,6 +14377,11 @@ const PROBE_UNITS: UnitContext = {
  * percentage of the font size, or null for `auto` (and `alsoAuto`, which is
  * `from-font` for a thickness); undefined for a value that is none.
  */
+/** What `textDecorationThicknessPct` holds beside a null thickness for
+ *  `from-font`, which a percentage cannot be: the face's own underline
+ *  thickness, which only a run's font can say (`underlineFromFont`). */
+export const THICKNESS_FROM_FONT = -1;
+
 function decorationLength(
   value: string,
   ctx: UnitContext,

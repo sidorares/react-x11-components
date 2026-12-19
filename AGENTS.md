@@ -2911,6 +2911,10 @@ starting `shift` down with its own border: drawn from `borderTop`, the border
 is the legend's height. And **anything new that decides a fieldset has no
 rendered legend after a layout placed one goes through `legendToPlace`**,
 which takes the room back, or `resolveEdges` keeps giving it.
+A height of its own is not grown for the legend, which takes its room from
+the content box, and the border box is at least the room and the padding;
+under size containment the legend counts for nothing and there is no such
+least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
@@ -3077,6 +3081,11 @@ selection read, keeps the ideographic spaces. `break-spaces` takes them as
 it takes spaces, on the line and a place to break after each, which its
 own way of laying out finds of spaces alone (`layoutBreakSpaces`), so they
 are swapped there too, each run of them apart from the spaces beside it.
+None of it is done in a ruby column's base or annotation
+(`inRubyColumn`): a column is an atomic inline here, its base a line of
+its own, where a browser lays the ruby out in the line around it, so what
+ends a base ends no line. Hung there, a base's trailing ideographic spaces
+were left out of it as it was centred under a wider annotation.
 
 **A `break-spaces` paragraph's lines are found by probes the pass keeps
 none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
@@ -3108,9 +3117,17 @@ no line held it whole, a grapheme at a time. `Intl.Segmenter`'s words are
 ICU's dictionaries', which a browser breaks at, so a paragraph with such
 letters breaks its own way (`breaksOwnWay`, `layoutOwnBreaks`). Two things
 are load-bearing. **It is that path or none**: a paragraph the one-layout
-paths cannot take — an atomic, an inline box's edges, a float, `justify`,
-a line shorter than the strut, as a fallback face's Thai can make it — is
-laid out a line at a time by the engine's breaks, and loses the words. And
+paths cannot take — an atomic, an inline box's edges, a float, `justify` —
+is laid out a line at a time by the engine's breaks, and loses the words. A
+line a fallback face makes taller or shorter than its strut is no such
+paragraph: the lines are made as tall as `finishLine` makes a line of their
+text (`restrutLines`), which is all the loop would do with them, since these
+paths take nothing else it places, where they had been handed to
+`shortOfStrut` and given up — Japanese under `break-spaces` and Thai in
+`sans-serif` lost their breaks on every page whose first font lacks the
+script. So **anything new `finishLine` does to a line of text alone
+`restrutLines` does too**, or these paragraphs' lines come out another
+height than the same text broken by the loop. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and
@@ -3127,6 +3144,19 @@ font or a `vertical-align` inside the element moves it no more than
 `ruleDrop` lets it move an underline. **Anything new that makes a run of
 the document's text with an overline outside `collect` sets
 `overlineAscent` too**, or it is overlined on its own face's ascent.
+
+**An underline `from-font` is the decorating box's face's file's**
+(`underlineFromFont` in `collect`, CSS Text Decoration 4, 2.4 and 2.7):
+`text-underline-position: from-font` and `text-decoration-thickness:
+from-font` read the `post` table of the face the element that set the line
+comes to, off the fontkit font an ntk face carries, since neither engine
+reports a face's underline; a face with no file keeps `auto`'s. A
+`from-font` thickness is held as a null thickness beside
+`THICKNESS_FROM_FONT` in its percentage, which no percentage can be, so a
+page reads it back and it runs to nothing. **Anything new that makes a run
+of the document's text with an underline outside `collect` calls
+`underlineFromFont` too**, or a `from-font` underline is drawn where
+`auto`'s is.
 
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
@@ -3704,7 +3734,10 @@ well**, or a `:has()` keeps what it answered of it. The states a page's
 script or a widget sets — `:modal`, `:popover-open`, `:fullscreen`,
 `:defined`, a `<select>`'s `:open`, the media pseudo-classes, a control's
 state — are told as a change of an attribute nothing has, and that refresh
-moves the clock. A
+moves the clock. `:modal` reads two of them, since the fullscreen element is
+modal too (Selectors 4, 9.5), and is answered beside `isModal`, which a
+dialog's inertness and placement read and a fullscreen element has no part
+in. A
 fragment refreshes nothing, so `Cascade.setTarget` moves it itself, and
 `div:has(:target)` had answered what it first did through every fragment
 after it. The pointer and the focus are the two that do not: a selector
@@ -5051,7 +5084,11 @@ inherits and what anything reading the record later parses, so **anything
 that reads a passive record reads the computed form**: a keyword is a
 percentage and an `em` is pixels there. A `<position>` is one value, two,
 or four, and its parts are split at the top level (`topLevel`), since a
-`calc()` holds spaces.
+`calc()` holds spaces. A colour is kept as written, since `currentColor` in
+it is the element's colour as it is read, and `getComputedStyle` reads it
+as every colour field reads (`cssomColor`): **a passive property whose value
+is a colour joins `PASSIVE_COLORS`**, or `accent-color: black` reads
+`black`.
 
 **The offset properties that run, run in the passive record, an entry at a
 time** (`passive-mix.ts`). `offset-distance`, `offset-rotate`,
@@ -6828,6 +6865,20 @@ closes a way out a DOM binding opens by accident:
   lone `data-` attribute with a value is a lookup of the attribute
   (`QUERY_DATA`), since css-select matches its value with its case; an
   attribute it lists as matched without one is no such lookup.
+  And **what a query is valid as is the sheet's parser's to say wherever
+  css-select takes more** (`TAKES_AN_IDENT`, judged by `selectorList`): a
+  `:has()` and a `:not()` forgive nothing, wherever they are, so
+  `:has(123)` and `:not(::before)` are no selectors, in a sheet as in a
+  query; a `*` after a simple selector in one compound, `.foo*`, is none;
+  and a comment is read as a sheet reads it, a space inside an attribute
+  selector's brackets (`[foo='bar' /**/ i]`). css-select reads a
+  `:host()`'s argument as a list and then knows no such function, so a
+  query has it as a bare `:host`, which matches nothing
+  (`withoutHostArguments`), and a pseudo-element with any pseudo-class
+  after it, a part's state among them, matches nothing once the parser
+  has taken it (`TRAILING_PSEUDO_ELEMENT`). **Anything new css-select
+  takes that a sheet refuses joins `TAKES_AN_IDENT`**: it is asked once a
+  selector, since a query is kept.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
@@ -6855,8 +6906,15 @@ closes a way out a DOM binding opens by accident:
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
   hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables, its body's height and its line heights are a
-  standards document's. A stylesheet a quirks document asks for says so
+  otherwise yet: its tables and its body's height are a standards
+  document's. Its line heights take the line height calculation quirk
+  (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
+  only where the block holds text on it outside every inline box, a line
+  of a `<br>` alone is as tall as the `<br>`'s own line height, and a
+  `<br>` beside anything else takes no room. **Anything that lets a
+  quirks-mode line keep one layout's geometry asks `quirkLine` first**, as
+  `shortOfStrut` does, or a line of spans or a `<br>` keeps the strut's
+  height. A stylesheet a quirks document asks for says so
   (`ResourceRequest.quirks`), since the network that judges a sheet's type
   knows no document: one of the page's own origin is a sheet whatever its
   type there, but under `nosniff` (`sheetTypeAllowed`). **Anything new a
@@ -7625,6 +7683,23 @@ closes a way out a DOM binding opens by accident:
   worker `none`. **Anything in the facade that asks whether a value is a
   `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
   shared `WebAssembly.Memory`'s buffer is one where the global is gone.
+- **A document's embedder policy is the host's, and a local document's is its
+  creator's** (`DomHost.embedderPolicy`, `embedderPolicyOf`, HTML 7.1.4): its
+  response's `Cross-Origin-Embedder-Policy` over a secure context, and for an
+  `about:blank`, an `about:srcdoc`, a `data:` or a `blob:` document the policy
+  of the document around its frame or of its opener, set in the runner beside
+  the CSP it inherits the same way. It decides three things. A page's
+  `no-cors` response of another origin that names no
+  `Cross-Origin-Resource-Policy` is `same-origin` under `require-corp`, and
+  under `credentialless` where it was sent with credentials (`corpBlocked`'s
+  `embedder`, Fetch 3.7); a `no-cors` request that has left the page's origin
+  carries none under `credentialless` (`embedderAllows` in `_hops`). And a
+  frame in a document under either refuses a response that sets no policy of
+  its own, or one of another origin with no CORP that lets it in
+  (`_embedderRefuses`, in `_refusedFraming`), and shows the error page a
+  refused frame shows. **Anything new that makes a document of no response of
+  its own sets its embedder policy where it inherits its CSP**, or a `srcdoc`
+  frame of a `require-corp` page loads what the page may not.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -9269,6 +9344,19 @@ of a name a browser does not list keeps it out of `take`'s `names`**: a page
 that copies a style item by item sets every item it finds. `SHORTHAND_ROWS` in
 `test/html/values.test.ts` is Chrome's answers, so a row is changed by asking
 Chrome again.
+
+**`document.fonts` is told of every load, whoever asked for it**
+(`WebFonts.faceEvents`, `ScriptFace.started`, `__fontRuleFace`,
+`__fontFaceStarted`). A style that wants a face loads it in `_load`, which no
+page's `load()` asked for, and the set says `loading`, `loadingdone` and
+`loadingerror` for it all the same (CSS Font Loading 3, 2.5): a face of the
+sheets' is told by its key once the page has made its `document.fonts`
+(`fontsWatch`), and a face a page made by its number. An outcome `_load`
+comes to before it returns — a `local()` nobody has, a face registered
+already — is told as one that settles later is, or a face a page added that
+no source loads stays `unloaded` and its `loaded` never settles (WPT's
+font-face-reject). **Anything new that loads a face goes through `_load`, or
+tells both**.
 
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an
@@ -13029,6 +13117,12 @@ rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
 union across columns; a row gap a break falls in is drawn in no piece.
+And **a child that moves, comes or goes moves the rules its container
+draws** (`drawsGapRules`), which are where the items are and no part of
+the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a
+compared build's (`_claimCompared`), claim the container with a child
+of such a box. Claimed alone, an item moved to another cell left the
+rules `rule-visibility-items: around` drew beside where it had been.
 
 **A view transition's tree is boxes in the top layer, and what it
 captured is a hole** (`src/html/transition.ts`). The page's realm runs
@@ -13452,6 +13546,10 @@ things are load-bearing.
   the two tables from their bytes. foliojs/fontkit#419 fixed it, which
   windowkit/fontkit's master has and no release of the fork ntk vendors
   yet: **once ntk vendors one, read `advanceHeight` and drop the reach**.
+  A `ch` set upright, and an `ic` in a vertical line, is that length too
+  (`Cascade._rawDown`, over `downAdvanceOf` in `node.ts`): **anything new
+  that decides an upright cell's length decides those units' with it**, or
+  five `ch` and five upright "0"s come apart (WPT's ch-unit-017).
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
