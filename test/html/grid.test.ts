@@ -9,14 +9,17 @@ import {
   RED_PNG,
   SVG_NS,
   boxOf,
+  bytesApart,
   fillsOf,
   findById,
   linesOf,
   metric,
+  rebuilt,
   render,
   renderScrolled,
   renderWithBytes,
   rulesIn,
+  snapshot,
   svgBytes,
   view,
 } from './harness.js';
@@ -3396,3 +3399,30 @@ test('a subgrid lines its items up by their baselines in the rows its parent siz
   assert.ok(own > 0, `the small one is moved down: ${own}`);
   assert.strictEqual(boxOf(el, 'small').y - boxOf(el, 'big').y, own);
 });
+
+metric(
+  'an item that moves to another cell repaints the gap rules its container draws by where items are',
+  async () => {
+    // css-gaps/grid-gap-decorations-repaint-on-item-position-change: with
+    // `rule-visibility-items: around` the rules drawn are the gaps beside
+    // an item, so an item's move changes them, though the container's box
+    // is where it was; only the item was claimed, and the rules beside
+    // where it had been stayed drawn
+    const { result, node } = await render(
+      '<style>body{margin:0}#g{display:grid;grid-template:repeat(2,50px)/repeat(2,50px);' +
+        'gap:20px;column-rule:20px solid green;row-rule:20px solid green;' +
+        'rule-visibility-items:around}#i{background:green;grid-row:1;grid-column:1}' +
+        '</style><div id="g"><div id="i"></div></div>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const item = findById(node, 'i')!;
+    item.attribs.style = 'grid-row:2;grid-column:2';
+    el.touchDocument([
+      { type: 'attributes', target: item, attributeName: 'style' },
+    ]);
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
