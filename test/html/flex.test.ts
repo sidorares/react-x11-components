@@ -2898,6 +2898,31 @@ test("a vertical flex box's absolute child is aligned in the page's axes, its fr
   assert.deepStrictEqual(at('e'), [108 + 3, 2], 'the end of a row up');
 });
 
+test("a vertical flex box's item with no baseline makes one up in its middle, where the box's text is upright", async () => {
+  // CSS Box Alignment 3, 9.1: where the alignment context's dominant
+  // baseline is the central one — a vertical box whose text is not set
+  // sideways — a box with no baseline has one half way across it, and
+  // not at its line-under edge. WPT's css-flexbox/baseline-synthesis-001
+  // and -004: the empty item stood its whole width beside the one with text
+  const row = (id: string, mode: string, orient: string) =>
+    `<div style="display:flex;align-items:baseline;writing-mode:${mode};` +
+    `text-orientation:${orient};margin-bottom:10px">` +
+    `<div id="${id}t" style="line-height:100px;height:50px">text</div>` +
+    `<div id="${id}e" style="width:100px;height:50px"></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      row('rl', 'vertical-rl', 'mixed') +
+      row('lr', 'vertical-lr', 'upright'),
+  );
+  const el = view(node);
+  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  // within the rounding of the face's central baseline, where the empty
+  // one stood 50px aside
+  const near = (a: string, b: string) => Math.abs(x(a) - x(b)) < 0.5;
+  assert.ok(near('rle', 'rlt'), 'side by side down the column');
+  assert.ok(near('lre', 'lrt'), 'and in a flow that runs left to right');
+});
+
 test('an absolute flex box between two offsets lays its items out in the height they leave', async () => {
   // CSS 2.1 10.6.4: with `top` and `bottom` and no height, the box is as
   // tall as they leave of its containing block, and that height is

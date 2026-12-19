@@ -6129,7 +6129,7 @@ function atomicRaise(
 /** Whether a vertical line in `style` has the central baseline for its
  *  dominant one: not where its text is set sideways, by its orientation or
  *  its writing mode, which keeps the alphabetic one. */
-function centralBaseline(style: ComputedStyle): boolean {
+export function centralBaseline(style: ComputedStyle): boolean {
   const mode = style.writingMode;
   return (
     style.textOrientation !== 'sideways' &&

@@ -85,9 +85,11 @@ import { balancedLines } from './flex-balance.js';
 import { LineNode, onOneLine } from './flex-line.js';
 import {
   baselineKind,
+  centralBaseline,
   dominantBaselineOf,
-  firstBaselineIn,
+  firstAlignedBaselineIn,
   itemBaselineOf,
+  lastAlignedBaselineIn,
 } from './inline.js';
 import { TABLE_CONTENT } from './table.js';
 import {
@@ -4504,6 +4506,7 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
   fonts: FontsLike | null = null,
 ): (T[] & { margins: number[] })[] | null {
   const reverse = style.flexWrap === 'wrap-reverse';
+  const central = fonts !== null && centralBaseline(style);
   const out: (T[] & { margins: number[] })[] = [];
   let several = false;
   for (const all of itemLines(style, items, true)) {
@@ -4515,8 +4518,8 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
       const length = reverse
-        ? box.height + box.marginBottom - itemBaseline(box, fonts)
-        : box.marginTop + itemBaseline(box, fonts);
+        ? box.height + box.marginBottom - itemBaseline(box, fonts, central)
+        : box.marginTop + itemBaseline(box, fonts, central);
       reach = Math.max(reach, length);
       return length;
     });
@@ -4636,6 +4639,7 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
   fonts: FontsLike | null = null,
 ): (T[] & { margins: number[] })[] | null {
   const reverse = style.flexWrap === 'wrap-reverse';
+  const central = fonts !== null && centralBaseline(style);
   const out: (T[] & { margins: number[] })[] = [];
   let several = false;
   for (const all of itemLines(style, items, true)) {
@@ -4647,9 +4651,8 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
       const at =
-        (fonts
-          ? dominantBaselineOf(box, fonts, true)
-          : itemBaselineOf(box, true)) - box.y;
+        (lastAlignedBaselineIn(box, fonts) ??
+          box.y + (central ? box.height / 2 : box.height)) - box.y;
       const length = reverse
         ? box.marginTop + at
         : box.height + box.marginBottom - at;
@@ -5231,19 +5234,24 @@ function lineMarginFix(
 
 /** An item's first baseline, down from its border edge: its content's
  *  first line's, or where it has none, or is replaced, one synthesized
- *  from its border box — its bottom edge. Past that edge where the line
- *  is: only a scroll container's is held to its box (`firstBaselineIn`),
- *  and an item shorter than its text, or whose padding puts the text
- *  under it, sits on its text where it had sat on its bottom. */
-function itemBaseline(item: Box, fonts: FontsLike | null): number {
+ *  from its border box — its bottom edge, or its middle where the flex
+ *  box's dominant baseline is the central one (`central`: a vertical box
+ *  whose text is not set sideways, CSS Box Alignment 3, 9.1). Past that
+ *  edge where the line is: only a scroll container's is held to its box
+ *  (`firstBaselineIn`), and an item shorter than its text, or whose
+ *  padding puts the text under it, sits on its text where it had sat on
+ *  its bottom. */
+function itemBaseline(
+  item: Box,
+  fonts: FontsLike | null,
+  central = false,
+): number {
   if (item.kind !== 'replaced') {
     // a vertical box's lines by their central baselines (`dominantLift`)
-    const found = fonts
-      ? dominantBaselineOf(item, fonts)
-      : firstBaselineIn(item);
+    const found = firstAlignedBaselineIn(item, fonts);
     if (found !== null) return found - item.y;
   }
-  return item.height;
+  return central ? item.height / 2 : item.height;
 }
 
 /**
