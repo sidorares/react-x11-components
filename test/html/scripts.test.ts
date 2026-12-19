@@ -25743,6 +25743,37 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
   );
 });
 
+test('the fullscreen element matches :modal, and taken out of the document it exits fullscreen and tells fullscreenchange', async () => {
+  // Selectors 4, 9.5; Fullscreen 2, the removing steps. WPT's
+  // modal-pseudo-class, invalidation/fullscreen-pseudo-class-in-has and
+  // invalidation/modal-pseudo-class-in-has
+  const doc = await hosted(
+    '<style>#p { color: rgb(0, 0, 0) } #p:has(#fs:modal) { color: rgb(0, 0, 255) }</style>' +
+      '<p id="out"></p><div id="p"><div id="fs"></div></div><input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), p = document.getElementById("p"), r = [];' +
+      'document.getElementById("b").onclick = function () {' +
+      '  fs.requestFullscreen().then(function () {' +
+      '    r.push(fs.matches(":modal"), getComputedStyle(p).color);' +
+      '    document.addEventListener("fullscreenchange", function () {' +
+      '      r.push(document.fullscreenElement, fs.matches(":modal"), getComputedStyle(p).color);' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    }, { once: true });' +
+      '    fs.remove();' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
+    true,
+    'rgb(0, 0, 255)',
+    null,
+    false,
+    'rgb(0, 0, 0)',
+  ]);
+});
+
 test('getHTML() writes the shadow trees it is asked for as declarative templates, and an empty attribute as `=""`', async () => {
   // HTML 8.5.2: a serializable root where serializableShadowRoots, one
   // listed in shadowRoots either way, closed or not; `=""` for every empty
