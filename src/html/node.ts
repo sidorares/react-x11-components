@@ -33507,7 +33507,11 @@ function downAdvanceOf(
   run: Omit<TextRun, 'text'>,
   text: string,
 ): number | null {
-  const layout = fonts.layout([{ text, ...run, features: { vert: 1 } }], run, {});
+  const layout = fonts.layout(
+    [{ text, ...run, features: { vert: 1 } }],
+    run,
+    {},
+  );
   let total = 0;
   for (const line of layout.lines) {
     for (const placed of line.runs) {
