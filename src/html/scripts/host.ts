@@ -238,6 +238,11 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  BACKGROUND_LONGHANDS,
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -2781,7 +2786,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2822,6 +2829,19 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    if (d.prop === 'background') {
+      const specified = specifiedValue('background', value);
+      if (specified === null) return [];
+      const background =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : backgroundLonghands(specified ?? value);
+      if (background) {
+        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
@@ -2871,9 +2891,40 @@ function declarationsIn(block: string | null | undefined) {
     }
     stands.set(out[i].prop, i);
   }
-  return stands.size === out.length
-    ? out
-    : out.filter((d, i) => stands.get(d.prop) === i);
+  const once =
+    stands.size === out.length
+      ? out
+      : out.filter((d, i) => stands.get(d.prop) === i);
+  return supersededBackgrounds(once);
+}
+
+/** A block's declarations with what a later one of `background` takes the
+ *  place of left out: a shorthand kept as written — one with a `var()` in
+ *  it, which no longhand says yet — gives way to a longhand after it, and
+ *  a longhand to such a shorthand after it, as one property's declarations
+ *  do (`collapseBackgrounds` writes the longhands back as the shorthand). */
+function supersededBackgrounds<D extends { prop: string; important: boolean }>(
+  decls: D[],
+): D[] {
+  const longhand = (prop: string) =>
+    (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
+  if (!decls.some((d) => d.prop === 'background')) return decls;
+  const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
+  return decls.filter((d, i) => {
+    if (!covers(d)) return true;
+    for (let j = i + 1; j < decls.length; j += 1) {
+      const later = decls[j];
+      if (
+        !covers(later) ||
+        (later.prop !== 'background') === (d.prop !== 'background')
+      ) {
+        continue;
+      }
+      if (d.important && !later.important) continue;
+      return false;
+    }
+    return true;
+  });
 }
 
 const CSS_WIDE_VALUE =
