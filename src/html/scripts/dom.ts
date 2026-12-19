@@ -16711,6 +16711,52 @@ export function installDom(
   };
   /** HTML 6.10.1, the close request steps for an Escape the page let be, in
    *  the document it was typed in: the close watchers of its window. */
+  /**
+   * An access key's action, for a trusted key with the access key chord
+   * (HTML 6.7.3, "the accesskey attribute"): the first element of the
+   * document whose assigned access key, the first one-character token of
+   * its `accesskey`, is the key, is focused as a key focuses, ringed,
+   * and what has an activation behaviour is clicked. Whether it did.
+   */
+  const accessKeyed = (e: Any, target: Any): boolean => {
+    const chord =
+      !e.metaKey &&
+      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+    if (!chord) return false;
+    // the key's letter, which Option or Shift may have made another
+    // character of: read from the key's place first
+    const code = /^(?:Key|Digit)([A-Z0-9])$/.exec(String(e.code ?? ''));
+    const typed = code
+      ? code[1]
+      : [...String(e.key ?? '')].length === 1
+        ? String(e.key)
+        : '';
+    if (!typed) return false;
+    const want = typed.toLowerCase();
+    const doc = target.nodeType === 9 ? target : target.ownerDocument;
+    if (!doc) return false;
+    const all = doc.querySelectorAll('[accesskey]');
+    for (let i = 0; i < all.length; i += 1) {
+      const el = all[i];
+      const token = String(el.getAttribute('accesskey'))
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token || token.toLowerCase() !== want) continue;
+      if (el.closest('[hidden]') || el.disabled) continue;
+      el.focus({ focusVisible: true });
+      if (
+        el.matches(
+          'button, a[href], area[href], summary, label, ' +
+            'input:is([type=button i], [type=submit i], [type=reset i], ' +
+            '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
+        )
+      ) {
+        el.click();
+      }
+      return true;
+    }
+    return false;
+  };
   const closeRequest = (doc: Any): void => {
     if (!documentFullyActive(doc)) return;
     if (doc === document) syncOpenDialogs();
@@ -68516,6 +68562,10 @@ export function installDom(
           const el = POINTERS.locked();
           if (el) unlockPointer(el);
         }
+        // the access key chord the page let be is the access key's action
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
+        // engines take it, both here
+        if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
         if (go && !e.ctrlKey && !e.metaKey && !e.altKey) {
