@@ -6,6 +6,8 @@
 // realm hears that a window has gone, and nothing of why.
 import { headerList } from './sandbox.js';
 
+declare const URL: new (url: string, base?: string) => { href: string };
+
 /** What a document asks of the windows around it (HTML, "opener policy
  *  value"). `same-origin-plus-coep` is `same-origin` with a
  *  `Cross-Origin-Embedder-Policy` that isolates, which no header says alone. */
@@ -21,6 +23,26 @@ export type OpenerPolicy =
 export interface PolicyOf {
   value: OpenerPolicy;
   origin: string;
+  /** Where the document reports a group switch to, where it says
+   *  (`openerReportingOf`). */
+  reporting?: OpenerReporting;
+}
+
+/** What a response's opener policy reports, and where (HTML 7.1.3.1, an
+ *  opener policy's reporting endpoint and report-only value): its URL, its
+ *  `Cross-Origin-Opener-Policy-Report-Only` value, and the endpoints its
+ *  `report-to` names, resolved against its `Reporting-Endpoints`. */
+export interface OpenerReporting {
+  url: string;
+  reportOnly: OpenerPolicy;
+  endpoint: string | null;
+  reportOnlyEndpoint: string | null;
+}
+
+/** A report of a group switch to send, its endpoint and its JSON. */
+export interface CoopReport {
+  endpoint: string;
+  body: string;
 }
 
 /** A response on the way to a document, that redirected it. */
@@ -222,7 +244,7 @@ export function embedderPolicyOf(
  * What a response asks of the windows around it (HTML, "obtain an opener
  * policy"). `secure` is whether its address is a secure context, which COOP
  * says nothing outside of. `Cross-Origin-Opener-Policy-Report-Only` changes
- * nothing a page sees, and there is no reporting here to tell.
+ * nothing a page sees, and only reports (`openerReportingOf`).
  */
 export function openerPolicyOf(
   headers: [string, string][],
@@ -246,6 +268,172 @@ export function openerPolicyOf(
 
 /** Whether two origins are one: an opaque origin is no other's. */
 const sameOrigin = (a: string, b: string): boolean => a === b && a !== 'null';
+
+/** A structured item's `report-to` parameter, where it is a string (HTML,
+ *  "obtain an opener policy": a token or anything else names nothing). */
+function reportToOf(raw: string | null): string | null {
+  if (raw === null || itemToken(raw) === null) return null;
+  const m = /;\s*report-to\s*=\s*"((?:[^"\\]|\\.)*)"/.exec(raw);
+  return m ? m[1].replace(/\\(.)/g, '$1') : null;
+}
+
+/** The opener policy a value of `Cross-Origin-Opener-Policy-Report-Only`
+ *  comes to, `same-origin` with a COEP of either kind being
+ *  `same-origin-plus-coep`. */
+function reportOnlyOf(
+  headers: [string, string][],
+  secure: boolean,
+): OpenerPolicy {
+  if (!secure) return 'unsafe-none';
+  const raw = headerList(headers, 'cross-origin-opener-policy-report-only');
+  switch (raw === null ? null : itemToken(raw)) {
+    case 'same-origin': {
+      const ro = headerList(
+        headers,
+        'cross-origin-embedder-policy-report-only',
+      );
+      const token = ro === null ? null : itemToken(ro);
+      return embedderIsolates(headers) ||
+        token === 'require-corp' ||
+        token === 'credentialless'
+        ? 'same-origin-plus-coep'
+        : 'same-origin';
+    }
+    case 'same-origin-allow-popups':
+      return 'same-origin-allow-popups';
+    case 'noopener-allow-popups':
+      return 'noopener-allow-popups';
+    default:
+      return 'unsafe-none';
+  }
+}
+
+/** What a response's opener policy reports, and where (`OpenerReporting`).
+ *  `endpoints` is its `Reporting-Endpoints`, by group, as written. */
+export function openerReportingOf(
+  headers: [string, string][],
+  url: string,
+  secure: boolean,
+  endpoints: Map<string, string>,
+): OpenerReporting {
+  const resolve = (group: string | null): string | null => {
+    const at = group === null ? undefined : endpoints.get(group);
+    if (!secure || !at) return null;
+    try {
+      return new URL(at, url).href;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    url,
+    reportOnly: reportOnlyOf(headers, secure),
+    endpoint: resolve(
+      reportToOf(headerList(headers, 'cross-origin-opener-policy')),
+    ),
+    reportOnlyEndpoint: resolve(
+      reportToOf(headerList(headers, 'cross-origin-opener-policy-report-only')),
+    ),
+  };
+}
+
+/**
+ * HTML, "check if enforcing report-only COOP would require a browsing context
+ * group switch": the two policies' report-only values would, where enforcing
+ * either one's report-only value against the other's value would.
+ */
+export function reportOnlyRequiresSwitch(
+  initial: boolean,
+  active: PolicyOf,
+  response: PolicyOf,
+): boolean {
+  const ro = (p: PolicyOf): PolicyOf => ({
+    value: p.reporting?.reportOnly ?? 'unsafe-none',
+    origin: p.origin,
+  });
+  if (!requiresGroupSwitch(initial, ro(active), ro(response))) return false;
+  return (
+    requiresGroupSwitch(initial, active, ro(response)) ||
+    requiresGroupSwitch(initial, ro(active), response)
+  );
+}
+
+/**
+ * The violation reports a navigation's responses send where they take a
+ * window out of a group of more than one, or would under their report-only
+ * values (HTML 7.1.3.4, "enforce a response's opener policy", and its two
+ * "queue a violation report for browsing context group switch"): to the
+ * response's endpoint a `navigation-to-response`, and to the document's it
+ * leaves a `navigation-from-response`, where that document is of the
+ * navigation's source's origin. `referrer` is the first request's.
+ */
+export function groupSwitchReports(
+  initial: boolean,
+  active: PolicyOf,
+  responses: readonly PolicyOf[],
+  source: string,
+  referrer: string,
+): CoopReport[] {
+  const out: CoopReport[] = [];
+  let current = active;
+  let navigationSource = sameOrigin(active.origin, source);
+  responses.forEach((response, i) => {
+    for (const disposition of ['enforce', 'reporting'] as const) {
+      const switches =
+        disposition === 'enforce'
+          ? requiresGroupSwitch(initial, current, response)
+          : reportOnlyRequiresSwitch(initial, current, response);
+      if (!switches) continue;
+      const to = response.reporting;
+      const toEndpoint =
+        disposition === 'enforce' ? to?.endpoint : to?.reportOnlyEndpoint;
+      if (to && toEndpoint) {
+        out.push(
+          coopReport(toEndpoint, to.url, {
+            disposition,
+            effectivePolicy:
+              disposition === 'enforce' ? response.value : to.reportOnly,
+            previousResponseURL:
+              current.reporting && sameOrigin(current.origin, response.origin)
+                ? current.reporting.url
+                : '',
+            referrer: i === 0 ? referrer : '',
+            type: 'navigation-to-response',
+          }),
+        );
+      }
+      const from = current.reporting;
+      const fromEndpoint =
+        disposition === 'enforce' ? from?.endpoint : from?.reportOnlyEndpoint;
+      if (from && fromEndpoint && navigationSource) {
+        out.push(
+          coopReport(fromEndpoint, from.url, {
+            disposition,
+            effectivePolicy:
+              disposition === 'enforce' ? current.value : from.reportOnly,
+            nextResponseURL: to?.url ?? '',
+            type: 'navigation-from-response',
+          }),
+        );
+      }
+    }
+    current = response;
+    navigationSource = true;
+  });
+  return out;
+}
+
+/** A report of type `coop`, as the Reporting API sends it. */
+function coopReport(
+  endpoint: string,
+  url: string,
+  body: Record<string, string>,
+): CoopReport {
+  return {
+    endpoint,
+    body: JSON.stringify([{ type: 'coop', age: 0, url, user_agent: '', body }]),
+  };
+}
 
 /** HTML, "match opener policy values". */
 export function policiesMatch(a: PolicyOf, b: PolicyOf): boolean {
