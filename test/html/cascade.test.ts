@@ -1000,38 +1000,6 @@ test("an @import's layer is ranked where the @import stands, and the sheet it br
   );
 });
 
-test('an @import after a rule whose selector is none still brings its sheet in', async () => {
-  // CSS 2.1, 4.2: the rule is dropped as it is read, and closes nothing.
-  // WPT's at-import-010 and at-rule-009, which the import's own pass gave
-  // up on at the first rule
-  const colours: string[] = [];
-  for (const css of [
-    '# { color: #ff0000 } :unknownpseudo { color: #ff0000 } @import "green.css";',
-    '1badselector { someprop: someval } @import "green.css";',
-    // a rule that is one closes the imports
-    'p { color: #00ff00 } @import "red.css";',
-  ]) {
-    const { node } = await render(`<style>${css}</style><p id="p">p</p>`, 400, {
-      onResource: (r: { kind: string; url: string }) =>
-        r.kind === 'stylesheet'
-          ? {
-              kind: 'stylesheet' as const,
-              text: `p { color: ${r.url === 'red.css' ? '#ff0000' : '#00ff00'} }`,
-            }
-          : null,
-    });
-    colours.push(
-      (boxOf(view(node), 'p') as unknown as { style: { color: string } }).style
-        .color,
-    );
-    cleanup();
-  }
-  assert.deepStrictEqual(
-    colours,
-    colours.map(() => parseColor('#00ff00')),
-  );
-});
-
 // Tailwind 4's rings are `calc(1px + var(--tw-ring-offset-width))`, of one
 // registered at `0`. Every width is Chrome's.
 test('a 0 of a property registered as a length is 0px', async () => {

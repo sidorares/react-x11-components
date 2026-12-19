@@ -8031,6 +8031,42 @@ test('a rule inserted with a string or a block left open ends where its text doe
   );
 });
 
+test('a selector is judged as the sheet reads it: its comments are nothing, a refused one leaves a rule as it was, and one in a nested block is relative', async () => {
+  // WPT's attribute-case/cssom, CSSStyleRule-set-selectorText and
+  // at-scope-relative-syntax: a comment refused `insertRule`, `-` took the
+  // rule out and put it back nowhere, and `> .foo` was judged as a sheet's
+  const doc = await hosted(
+    '<div id="c" class="style1"></div><p id="out"></p>' +
+      '<style>.style0 { color: rgb(0, 0, 255) } .style1 { color: rgb(255, 0, 255) }</style><script>' +
+      'var r = [], s = document.createElement("style");' +
+      'document.body.append(s);' +
+      'var sheet = s.sheet;' +
+      'try { sheet.insertRule(\'[foo="bar"] /* sanity check */ {}\');' +
+      '  r.push(sheet.cssRules[0].selectorText); } catch (e) { r.push(e.name); }' +
+      'var rule = document.styleSheets[0].cssRules[0];' +
+      'rule.selectorText = "-";' +
+      'r.push(rule.selectorText, rule.parentStyleSheet === document.styleSheets[0]);' +
+      'rule.selectorText = "#c";' +
+      'r.push(getComputedStyle(document.getElementById("c")).color);' +
+      'var t = document.createElement("style");' +
+      'document.body.append(t);' +
+      'var scope = t.sheet.cssRules[t.sheet.insertRule("@scope {}")];' +
+      'var ni = scope.insertRule(".nest {}");' +
+      'var nest = scope.cssRules[ni];' +
+      'nest.insertRule("> .foo {}");' +
+      'r.push(nest.cssRules[0].selectorText);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.deepEqual((await settled(doc, 'out', (t) => t !== '')).split('|'), [
+    '[foo="bar"]',
+    '.style0',
+    'true',
+    'rgb(0, 0, 255)',
+    '& > .foo',
+  ]);
+});
+
 test('a page edits a <style>’s rules as CSS-in-JS does, and what it inserts is drawn', async () => {
   const doc = await hosted(
     '<style id="s">/* lead */ p { margin: 0 } @media (min-width: 1px) { .m { color: blue } }</style>' +
@@ -18589,6 +18625,31 @@ test('a focused control a fieldset or its own disabled disables lets the focus g
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'a blur BODY BODY');
+});
+
+test('a focused element that comes to be inert lets the focus go at the next rendering update', async () => {
+  // HTML 8.1.7.3, the focus fixup: what is inert is no focusable area, a
+  // field's as much as one a stop holds (WPT's dynamic-inert-on-focused-element)
+  const doc = await hosted(
+    '<input id="a"><div id="w"><div id="b" tabindex="-1">b</div></div>' +
+      '<div id="g"><p><span id="c" tabindex="-1">c</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function step(el, inert, next) { el.focus(); r.push(document.activeElement.id);' +
+      '  inert.inert = true;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement.tagName); next(); }); }); }' +
+      'requestAnimationFrame(function () {' +
+      '  var $ = function (id) { return document.getElementById(id); };' +
+      '  step($("a"), $("a"), function () { step($("b"), $("w"), function () {' +
+      '    step($("c"), $("g"), function () {' +
+      '      $("out").textContent = r.join(" "); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a BODY b BODY c BODY',
+  );
 });
 
 test("an input's list finds its datalist in a tree no document holds", async () => {

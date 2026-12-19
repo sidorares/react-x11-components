@@ -2861,6 +2861,14 @@ export function noteAnimated(
   ANIMATED_FIELDS.set(style, fields);
 }
 
+/** The fields `style`'s animations set (`noteAnimated`), or null where it
+ *  was made with none. */
+export function animatedFieldsOf(
+  style: ComputedStyle,
+): ReadonlySet<string> | null {
+  return ANIMATED_FIELDS.get(style) ?? null;
+}
+
 /**
  * A CSS animation's timing on a scroll's timeline (Web Animations 2, 4.2,
  * "convert a time-based animation to a proportional animation"): every

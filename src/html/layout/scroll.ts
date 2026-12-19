@@ -1185,8 +1185,24 @@ function reachOf(
     // a scroll container's own child counts by its margin box with no
     // area of its own as much as with one, as all three engines count it
     // (Blink's `BoxFragmentBuilder::AddChild`); anything else with no area
-    // overflows with nothing
-    if (hasRect(child) && (margins || child.width + child.height > 0)) {
+    // overflows with nothing; and an anonymous block with no width or no
+    // height overflows with nothing whatever it is, since Blink makes no
+    // such box: the 10×0 one the fix-up leaves after a block in an inline
+    // box, where the flow put it before the block's relative offset moved
+    // the block up, reached as far as that place (css-overflow/scrollable-
+    // overflow-relative-positioned-block-in-inline). A box of an element
+    // 0px wide and 2000px tall reaches 2000px down, as all three engines
+    // have it (cssom-view/scrollWidthHeight-contain-layout)
+    if (
+      hasRect(child) &&
+      (margins || child.width + child.height > 0) &&
+      !(
+        child.el === null &&
+        !child.pseudo &&
+        child.kind === 'block' &&
+        !(child.width > 0 && child.height > 0)
+      )
+    ) {
       const x2 = child.x + dx + child.width;
       const y2 = child.y + dy + child.height;
       if (margins) {

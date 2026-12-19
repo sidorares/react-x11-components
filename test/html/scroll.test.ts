@@ -205,6 +205,35 @@ metric(
   },
 );
 
+test("the root's overscroll-behavior keeps a wheel the viewport has no room for from the box around the document", async () => {
+  // CSS Overscroll Behavior 1, 3: the root's value is the viewport's, and
+  // `contain` or `none` stops the wheel going on to what is around the
+  // document where the viewport can go no further, as a frame's page does
+  // under it in every engine (css-overscroll-behavior/overscroll-behavior-
+  // root). Core asks each node out from the pointer whether it takes the
+  // wheel; the element takes it and moves nothing
+  const page = (root: string) =>
+    `<!doctype html><html><head><style>body{margin:0}${root}</style></head>` +
+    '<body><div style="height:2000px"></div></body></html>';
+  const { el: contained } = await renderScrolled(
+    page(':root{overscroll-behavior-y:contain}'),
+    300,
+  );
+  assert.equal(contained.canScroll(0, -1), true, 'at the top, up stays');
+  assert.equal(contained.canScroll(0, 1), false, 'down, the pane takes it');
+  assert.equal(contained.canScroll(-1, 0), false, 'across is not contained');
+  contained.scrollBy({ y: -48 });
+  await act();
+  assert.equal(paneOf(contained).scrollY, 0, 'and moves nothing');
+  const { el: none } = await renderScrolled(
+    page(':root{overscroll-behavior:none}'),
+    300,
+  );
+  assert.equal(none.canScroll(-1, 0), true);
+  const { el: plain } = await renderScrolled(page(''), 300);
+  assert.equal(plain.canScroll(0, -1), false, 'auto chains');
+});
+
 test('a document wider than its window scrolls the pane around it across, as far as its scrollable overflow reaches, and a fixed box stays', async () => {
   // CSS Overflow 3, 2.2: the viewport's scrollable overflow is the root's
   // and what it holds; the element stays its window's width, and a box of
@@ -3038,6 +3067,35 @@ test("a scroll container's own child with no area counts by its margin box, as o
     const state = node.scrollStateOf(el(node, `t${i}`))!;
     assert.deepEqual([state.width, state.height], [width, height], `${i}`);
   });
+});
+
+test('an anonymous block with no area reaches nowhere, and a box of an element 0px wide reaches as far as it is tall', async () => {
+  // Chromium's scrollHeight: a relatively positioned block in an inline box
+  // reaches as far as the same block beside the image does, 404, though
+  // the fix-up leaves a 10×0 anonymous block after it where the flow had
+  // the block before its offset, which Blink makes no box for (css-
+  // overflow/scrollable-overflow-relative-positioned-block-in-inline); and
+  // a box 0px wide and 2000px tall in an `overflow: visible` box reaches
+  // 2000px down (cssom-view/scrollWidthHeight-contain-layout)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.c{width:10px;height:10px}' +
+      '.s{width:10px;height:500px;position:relative;bottom:300px}</style>' +
+      '<div class="c" id="nested"><img style="width:10px;height:200px">' +
+      '<span><div class="s"></div></span></div>' +
+      '<div class="c" id="sibling"><img style="width:10px;height:200px">' +
+      '<div class="s"></div></div>' +
+      '<div id="thin" style="width:0;height:0"><div style="height:2000px">' +
+      '</div></div>',
+    300,
+  );
+  const inner = node as unknown as {
+    clientBoxOf(e: unknown): { scrollHeight: number } | null;
+  };
+  const nested = inner.clientBoxOf(el(node, 'nested'))!.scrollHeight;
+  const sibling = inner.clientBoxOf(el(node, 'sibling'))!.scrollHeight;
+  assert.equal(nested, sibling);
+  assert.ok(nested < 410, `${nested}`);
+  assert.equal(inner.clientBoxOf(el(node, 'thin'))!.scrollHeight, 2000);
 });
 
 test('a scroll across held where the pane was short is handed over once the box marking how far the document reaches has mounted', async () => {

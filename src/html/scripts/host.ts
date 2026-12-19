@@ -2208,6 +2208,10 @@ function isTemplate(node: AnyNode): boolean {
  *  for it: the realms over one document share its templates. */
 const TEMPLATE_CONTENTS = new WeakMap<Element, Document>();
 const CONTENT_FRAGMENTS = new WeakSet<AnyNode>();
+/** Each content fragment's template, its host (DOM's "host-including
+ *  inclusive ancestor" goes on through it, so nothing holding a template is
+ *  put in its content, however many boundaries apart). */
+const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -2227,6 +2231,7 @@ function templateContent(template: Element): Document {
     for (const kid of template.children) kid.parent = content;
     TEMPLATE_CONTENTS.set(template, content);
     CONTENT_FRAGMENTS.add(content);
+    CONTENT_HOSTS.set(content, template);
   }
   return content;
 }
@@ -7517,6 +7522,19 @@ export class DomHost {
 
   /** The element a script focused that no widget or stop has taken yet
    *  (`_focusing`), where it is in the document. */
+  /** What the page has focused that took the focus, a widget or a stop,
+   *  and still holds it: the fixup asks whether it came to be inert, which
+   *  leaves what took the focus for it mounted and makes it no focusable
+   *  area (WPT's dynamic-inert-on-focused-element). Not the body or the
+   *  root, which stand for the viewport. */
+  private _focusedArea(): Element | null {
+    const el = this._handle.activeElement as Element | null | undefined;
+    if (!el?.parent) return null;
+    const tag = tagOf(el);
+    if (tag === 'body' || tag === 'html') return null;
+    return this._isDocument(shadowIncludingRoot(el)) ? el : null;
+  }
+
   private _waitingFocus(): Element | null {
     const el = this._focusing;
     return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
@@ -9802,7 +9820,15 @@ export class DomHost {
           this._handle.focusHeld?.() ??
           this._waitingFocus() ??
           null;
-        if (!el || this._ownerOf(el) !== this.document) return 0;
+        if (!el) {
+          // what still holds the focus, which only inertness takes it
+          // from without a render: asked at each frame, so with no layout
+          const held = this._focusedArea();
+          return held && this._ownerOf(held) === this.document && isInert(held)
+            ? this.idOf(held)
+            : 0;
+        }
+        if (this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       },
     ],
@@ -16001,10 +16027,16 @@ export class DomHost {
       throw hierarchy('That node cannot have children.');
     }
     // a host-including inclusive ancestor, through a shadow root's host
+    // and a template content's template (DOM 4.2.3): its children's parent
+    // is the content, which has none, and read so a page put a template's
+    // ancestor in its content, a tree every walk down went round for good
     for (
       let at: AnyNode | null = parent;
       at;
-      at = at instanceof ShadowRoot ? at.host : at.parent
+      at =
+        at instanceof ShadowRoot
+          ? at.host
+          : (at.parent ?? CONTENT_HOSTS.get(at) ?? null)
     ) {
       if (at === node) {
         throw hierarchy('The new child element contains the parent.');
@@ -21709,18 +21741,27 @@ export class DomHost {
    *  first `about:blank` what made it. UTF-8 for anything else, a page's
    *  own `createHTMLDocument` among them. */
   private _encodingOf(doc: Document): string {
-    const known = this._s.encodings.get(doc);
-    if (known) return known;
-    if (doc === this.document) {
-      const label = this._seams.charset;
-      if (this._charset[0] !== label) {
-        this._charset = [label, (label && encodingOf(label)) || 'UTF-8'];
+    // up through the frames whose first `about:blank` each is, and never
+    // round: a frame a page moved into the document it shows is in that
+    // document until the end of the task takes its navigable
+    // (`_framesLeft`), and asked of it, the walk came back to where it began
+    for (let at: Document | null = doc, depth = 0; at; depth += 1) {
+      const known = this._s.encodings.get(at);
+      if (known) return known;
+      if (at === this.document) {
+        const label = this._seams.charset;
+        if (this._charset[0] !== label) {
+          this._charset = [label, (label && encodingOf(label)) || 'UTF-8'];
+        }
+        return this._charset[1];
       }
-      return this._charset[1];
+      const frame: Element | null | undefined =
+        depth < MAX_FRAME_DEPTH && this._initialBlank.has(at)
+          ? this._frameOf.get(at)
+          : null;
+      at = frame ? documentHolding(frame) : null;
     }
-    const frame = this._initialBlank.has(doc) ? this._frameOf.get(doc) : null;
-    const holder = frame ? documentHolding(frame) : null;
-    return holder ? this._encodingOf(holder) : 'UTF-8';
+    return 'UTF-8';
   }
 
   /** A `TextDecoder`'s bytes, in any encoding but UTF-8, which the realm
