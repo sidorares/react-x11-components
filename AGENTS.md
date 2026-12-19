@@ -4992,6 +4992,14 @@ vertical box a `last baseline` lines its items' last lines up by their
 central baselines, as a first one does (`dominantBaselineOf`); a grid put
 back across after it is laid out (`vertical-lr`) still keeps its fallback,
 the end.
+A replaced item has no baseline but a field's, a select's and an input
+button's, the text it shows, as on a line (`replacedBaseline`, read by
+`childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
+flex or grid item's baseline asks `replacedBaseline` of a replaced one**, or
+an `<input>` in an inline grid stands the grid on its bottom edge. In a
+vertical line it is still the alphabetic one of the field's own face, where
+a line aligns by central baselines: what is left of WPT's
+`grid-item-input-type-*`.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is

@@ -6229,17 +6229,7 @@ function ownBaseline(box: Box): number | null {
   const control =
     box.style.contain & CONTAIN_LAYOUT ? undefined : CONTROL_BASELINES.get(box);
   if (control === 'border') return box.marginTop + box.height;
-  if (control) {
-    const content = box.height - box.verticalExtra;
-    const text = control.ascent + control.descent;
-    return (
-      box.marginTop +
-      box.borderTop +
-      box.padTop +
-      (content - text) / 2 +
-      control.ascent
-    );
-  }
+  if (control) return box.marginTop + controlTextBaseline(box, control);
   const button = isButton(box);
   // `baseline-source` names the first or the last (CSS Inline 3, 4.1), and
   // the legacy rule for a box that clips is `auto`'s alone
@@ -6772,13 +6762,35 @@ function heldIn(box: Box, found: number | null): number | null {
   return Math.min(Math.max(found, box.y), box.y + box.height);
 }
 
+/** Where the text a control shows has its baseline, down from its border
+ *  edge: its line in its face centred in its content box (`CONTROL_BASELINES`). */
+function controlTextBaseline(box: Box, control: InlineDecoration): number {
+  const content = box.height - box.verticalExtra;
+  const text = control.ascent + control.descent;
+  return box.borderTop + box.padTop + (content - text) / 2 + control.ascent;
+}
+
+/**
+ * A replaced box's baseline in document coordinates, as a flex or a grid
+ * item gives it: a field's, a select's or an input button's is the text
+ * it shows, as on a line (`ownBaseline`), and anything else replaced has
+ * none, and has one made up from its border box. Taken for one with none,
+ * an `<input>` in an inline grid stood the grid on its bottom edge, where
+ * every engine stands it on the field's text.
+ */
+export function replacedBaseline(box: Box): number | null {
+  if (box.style.contain & CONTAIN_LAYOUT) return null;
+  const control = CONTROL_BASELINES.get(box);
+  if (!control || control === 'border') return null;
+  return box.y + controlTextBaseline(box, control);
+}
+
 function childBaseline(
   child: Box,
   inside: (box: Box) => number | null,
 ): number | null {
-  if (child.outOfFlow || child.isFloat || child.kind === 'replaced') {
-    return null;
-  }
+  if (child.outOfFlow || child.isFloat) return null;
+  if (child.kind === 'replaced') return replacedBaseline(child);
   // An inline box gives a baseline only through the lines it is on, which
   // are its block's, and holds no line of its own, clipped or not: no
   // overflow applies to it, and its rectangle is never laid out — it is
