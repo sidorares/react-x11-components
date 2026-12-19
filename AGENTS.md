@@ -4483,7 +4483,13 @@ divider sets its panes' `flex` at every step of a drag, and each step
 built the panes and repainted the whole article in view. **Anything new
 a layout can change in how a box is drawn, besides its rect, its lines
 and its marker, joins `reshaped`**, or a refresh leaves it drawn as it
-was.
+was. A scroll container's bars are the one a box draws from what it
+holds: a change inside it moves how far that reaches with the
+container's rect, style and ink as they were, so both claims, an owed
+layout's and a compared build's, add the strips each scroll container
+around what they claim draws its bars in (`_claimBarsAround`,
+`barStrips`): a box that came to clip a tall child left the scroller's
+thumb drawn.
 
 **A box is laid out where it stands, and what its layout keeps stays there**
 (`layoutSubtree`). A flex or grid item, a table's cell and what a probe

@@ -1590,6 +1590,38 @@ const MIN_THUMB = 20;
 const BAR_SLOP = 4;
 
 /**
+ * Where a scroll container's bars can be, whatever its content reaches: a
+ * strip as thick as a bar and its inset along each edge of its padding
+ * box, in the coordinates its rect is in. A layout that changes how far
+ * what it holds reaches shows, moves or takes away its bars without
+ * changing its rect, its style or its ink, so what claims a change in it
+ * claims these too (`HtmlViewNode._claimBarsAround`). Each edge, since a
+ * frame of a writing mode draws them on the sides the page has at its
+ * right and bottom. Empty for a box no wheel scrolls or that draws none.
+ */
+export function barStrips(
+  box: Box,
+  scale: number,
+): { x: number; y: number; width: number; height: number }[] {
+  if (!isScroller(box) || box.style.scrollbarWidth === 'none') return [];
+  if (!wheelScrolls(box, 'x') && !wheelScrolls(box, 'y')) return [];
+  const t = (BAR + BAR_INSET + 1) * scale;
+  const x = box.x + box.borderLeft;
+  const y = box.y + box.borderTop;
+  const w = Math.max(0, box.width - box.borderLeft - box.borderRight);
+  const h = Math.max(0, box.height - box.borderTop - box.borderBottom);
+  if (!(w > 0 && h > 0)) return [];
+  const a = Math.min(t, w);
+  const b = Math.min(t, h);
+  return [
+    { x: x + w - a, y, width: a, height: h },
+    { x, y: y + h - b, width: w, height: b },
+    { x, y, width: a, height: h },
+    { x, y, width: w, height: b },
+  ];
+}
+
+/**
  * The bars a scroll container draws: on each axis whose `overflow` the user
  * may scroll (`auto`, `scroll`) and whose content overflows, but where
  * `scrollbar-width: none` or a page's `::-webkit-scrollbar` (`hiddenOf`)

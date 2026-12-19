@@ -23,6 +23,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 
 import { Html } from '../../src/html/index.js';
+import { useHtmlHandle } from '../../src/index.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
@@ -156,6 +157,49 @@ test('the wheel goes on to the pane around the document where the scroll contain
   await wheel(node, 50, 50 + paneOf(node).scrollY, -1);
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
+
+metric(
+  "a change inside a scroll container repaints its bars where it moves how far what it holds reaches, though the container's box, style and ink are as they were",
+  async () => {
+    // css-overflow/dynamic-visible-to-clip-001: a box that comes to clip
+    // what it holds takes a 5000px block out of the scroller's reach, and
+    // the scroller's thumb is drawn no more; a compared build claimed only
+    // the box, and the thumb stayed drawn where it was
+    let handle: ReturnType<typeof useHtmlHandle> | null = null;
+    function Doc() {
+      handle = useHtmlHandle();
+      return h(Html, {
+        source:
+          '<!doctype html><style>body{margin:0}#t{width:100px;height:100px}' +
+          '#c{overflow:auto;height:300px}#f{height:5000px;background:blue}' +
+          '</style><div id="c"><div id="t"><div id="f"></div></div></div>',
+        partial: false,
+        ref: handle.ref,
+        'data-testname': 'doc',
+      });
+    }
+    const result = await renderX11(
+      h('box', { style: { width: 400, height: 400, overflow: 'scroll' } }, h(Doc)),
+      { width: 400, height: 400, fonts: FONTS! },
+    );
+    await act();
+    const node = view(screen.getByTestName('doc') as DrawnNode);
+    const c = el(node, 'c');
+    // where the thumb is drawn, on the right of the scroller, at its top
+    const state = node.scrollStateOf(c)!;
+    const thumbX = state.clientWidth - 5;
+    const thumbAt = async () => pixelAt(result.ctx, thumbX, 4);
+    assert.notDeepEqual(await thumbAt(), [255, 255, 255], 'a thumb at first');
+    const target = el(node, 't');
+    target.attribs.style = 'overflow: clip';
+    await act(() =>
+      handle!.refresh([{ type: 'attributes', target, attributeName: 'style' }]),
+    );
+    await act();
+    assert.equal(node.scrollStateOf(c)?.height, 300);
+    assert.deepEqual(await thumbAt(), [255, 255, 255], 'and none after');
+  },
+);
 
 test('a document wider than its window scrolls the pane around it across, as far as its scrollable overflow reaches, and a fixed box stays', async () => {
   // CSS Overflow 3, 2.2: the viewport's scrollable overflow is the root's
