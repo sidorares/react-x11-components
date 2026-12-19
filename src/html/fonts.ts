@@ -999,6 +999,20 @@ export class WebFonts implements FontFamilies {
         if (family.asked.has(want)) continue;
         family.asked.add(want);
         const [weight, italic, stretch, angle] = want.split('|');
+        // CSS matches the width, the slant and the weight over all of a
+        // family's faces before it looks at their ranges (CSS Fonts 4, 5.2):
+        // a face of another width supplies no character, whatever its range
+        // holds, so only the faces described as the best one is are asked for
+        const best = bestFace(
+          family.groups.flatMap((g) =>
+            g.faces.filter((f) => f.state !== 'failed'),
+          ),
+          Number(weight),
+          italic as Slant,
+          Number(stretch),
+          angle ? Number(angle) : null,
+        );
+        const matched = best ? matchedAs(best.rule) : null;
         for (const group of family.groups) {
           if (group.coverage <= 0) continue;
           if (
@@ -1008,6 +1022,7 @@ export class WebFonts implements FontFamilies {
               italic as Slant,
               Number(stretch),
               angle ? Number(angle) : null,
+              matched,
             )
           ) {
             stale = true;
@@ -1307,10 +1322,15 @@ export class WebFonts implements FontFamilies {
     italic: Slant,
     stretch: number,
     angle: number | null = null,
+    matched: string | null = null,
   ): boolean {
     for (;;) {
       const face = bestFace(
-        group.faces.filter((f) => f.state !== 'failed'),
+        group.faces.filter(
+          (f) =>
+            f.state !== 'failed' &&
+            (matched === null || matchedAs(f.rule) === matched),
+        ),
         weight,
         italic,
         stretch,
@@ -2275,6 +2295,13 @@ function orderedGroups(family: Family): Group[] {
  * 400, heavier above 500, and between them up to 500 before down. A face
  * whose width is `auto` is matched as a normal one (4.4).
  */
+/** What CSS matches a face by: its widths, its slant and its weights. */
+function matchedAs(rule: FontFaceRule): string {
+  return `${rule.stretch?.join('-') ?? 'auto'}|${rule.style}|${
+    rule.oblique ? 'oblique' : ''
+  }|${rule.weight.join('-')}`;
+}
+
 export function bestFace<T extends { rule: FontFaceRule }>(
   faces: T[],
   weight: number,

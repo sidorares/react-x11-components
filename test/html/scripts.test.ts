@@ -21324,6 +21324,30 @@ test('a dataset is a DOMStringMap, whose names hide its prototype’s members', 
 });
 
 metric(
+  'a face of another width supplies no character its range holds, and is not asked for',
+  async () => {
+    // WPT's font-face-unicode-range-stretch-isolation: the width, slant and
+    // weight are matched over all of a family's faces before their ranges
+    const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    const doc = await hosted(
+      '<style>' +
+        '@font-face { font-family: Iso; src: url(a.ttf); unicode-range: U+61; }' +
+        '@font-face { font-family: Iso; src: url(b.ttf); font-stretch: 200%; unicode-range: U+62; }' +
+        'p { font-family: Iso, sans-serif; }' +
+        '</style><p id="t">ab</p><p id="out"></p><script>' +
+        'document.fonts.ready.then(function () {' +
+        '  document.getElementById("out").textContent = Array.from(document.fonts)' +
+        '    .map(function (f) { return f.stretch + ":" + f.status; }).join(",");' +
+        '});' +
+        '</script>',
+      { fonts: { 'a.ttf': sans, 'b.ttf': sans } },
+    );
+    const out = await settled(doc, 'out', (t) => t.length > 0);
+    assert.equal(out, 'normal:loaded,200%:unloaded');
+  },
+);
+
+metric(
   "document.fonts loads the document's own faces a font names, and says which have",
   async () => {
     const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
