@@ -3725,7 +3725,7 @@ test('a document a javascript: URL makes in a window runs none of the timers the
   // WPT's cross-origin-opener-policy/javascript-url: the dispatcher's poll,
   // a loop of fetches and timers, went on in the document before it, and
   // took the messages meant for the new one
-  const jsUrl = `javascript:'<script>setTimeout(() => opener.postMessage("new:" + ticks, "*"), 300)<\\/script>'`;
+  const jsUrl = `javascript:'<script>const at = ticks; setTimeout(() => opener.postMessage("new:" + (ticks - at), "*"), 300)<\\/script>'`;
   const s = await scene(
     pressed(`
       const w = window.open('${APP}one');
@@ -3738,7 +3738,7 @@ test('a document a javascript: URL makes in a window runs none of the timers the
       [`${APP}one`]:
         '<!doctype html><script>var ticks = 0;' +
         'const tick = () => { ticks++; setTimeout(tick, 20); }; tick();' +
-        `addEventListener("message", () => { ticks = 0; location.assign(${JSON.stringify(jsUrl)}); });` +
+        `addEventListener("message", () => { location.assign(${JSON.stringify(jsUrl)}); });` +
         'opener.postMessage("ready", "*");</script>',
     },
   );
