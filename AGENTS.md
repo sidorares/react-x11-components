@@ -3108,9 +3108,17 @@ no line held it whole, a grapheme at a time. `Intl.Segmenter`'s words are
 ICU's dictionaries', which a browser breaks at, so a paragraph with such
 letters breaks its own way (`breaksOwnWay`, `layoutOwnBreaks`). Two things
 are load-bearing. **It is that path or none**: a paragraph the one-layout
-paths cannot take — an atomic, an inline box's edges, a float, `justify`,
-a line shorter than the strut, as a fallback face's Thai can make it — is
-laid out a line at a time by the engine's breaks, and loses the words. And
+paths cannot take — an atomic, an inline box's edges, a float, `justify` —
+is laid out a line at a time by the engine's breaks, and loses the words. A
+line a fallback face makes taller or shorter than its strut is no such
+paragraph: the lines are made as tall as `finishLine` makes a line of their
+text (`restrutLines`), which is all the loop would do with them, since these
+paths take nothing else it places, where they had been handed to
+`shortOfStrut` and given up — Japanese under `break-spaces` and Thai in
+`sans-serif` lost their breaks on every page whose first font lacks the
+script. So **anything new `finishLine` does to a line of text alone
+`restrutLines` does too**, or these paragraphs' lines come out another
+height than the same text broken by the loop. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and

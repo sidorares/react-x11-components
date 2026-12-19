@@ -2106,9 +2106,9 @@ function linesOf(
       align,
       fonts,
     );
-    if (laid && !shortOfStrut(laid.lines, strut, firstStrut, boxed))
-      return laid;
-    if (laid) strutted = true;
+    // each line as tall as `finishLine` makes it, which is all the loop
+    // would do with these breaks (`restrutLines`)
+    if (laid) return restrutLines(laid, strut, firstStrut, boxed);
   }
 
   // Spaces kept as `break-spaces` keeps them, which take room at a line's
@@ -2142,8 +2142,7 @@ function linesOf(
       align,
       fonts,
     );
-    if (!shortOfStrut(laid.lines, strut, firstStrut, boxed)) return laid;
-    strutted = true;
+    return restrutLines(laid, strut, firstStrut, boxed);
   }
 
   // The text-only, float-free, unindented case: one call, every line — or
@@ -9136,6 +9135,69 @@ function shortOfStrut(
     }
   }
   return liftsApart(lines);
+}
+
+/**
+ * The lines a paragraph broke its own way (`layoutOwnBreaks`,
+ * `layoutBreakSpaces`), each one text's layout of its own, made as tall as
+ * `finishLine` makes a line of that text: the strut, and the text's own
+ * room about its baseline, no taller than its boxes where their line
+ * heights say so and no shorter than its fonts where they are `normal`.
+ * Those paths take no atomic, edge, float, indent, raise or emphasis, so
+ * that is all `finishLine` would do with their breaks. They had handed
+ * their lines to `shortOfStrut` and given them up where a fallback face
+ * made one taller than its boxes, and the loop that took them knows
+ * nothing of their breaks: Japanese ideographic spaces under
+ * `break-spaces`, and `break-all` and dictionary words in a script the
+ * first font lacks, broke where UAX #14 says.
+ */
+function restrutLines(
+  laid: InlineResult,
+  strut: InlineDecoration | null,
+  first: InlineDecoration | null,
+  boxed: BoxRooms | null,
+): InlineResult {
+  let y = 0;
+  for (let i = 0; i < laid.lines.length; i += 1) {
+    const line = laid.lines[i];
+    const holds = i === 0 && first ? first : strut;
+    const text = line.texts.length === 1 ? line.texts[0] : null;
+    const natural = text?.layout.lines[text.layoutLine];
+    if (!text || !natural) {
+      line.y = y;
+      y += line.height;
+      continue;
+    }
+    let own = lineAscent(natural);
+    let under = natural.height - own;
+    if (
+      boxed &&
+      holds &&
+      (own > holds.ascent + ROOM_EPS || under > holds.descent + ROOM_EPS)
+    ) {
+      const room = boxRoom(boxed, text, natural);
+      if (room) {
+        own = Math.min(own, room.ascent);
+        under = Math.min(under, room.descent);
+      }
+    }
+    if (boxed && reachesPastLine(natural)) {
+      const reach = reachOfFonts(boxed, text, natural);
+      if (reach) {
+        own = Math.max(own, reach.ascent);
+        under = Math.max(under, reach.descent);
+      }
+    }
+    const ascent = holds ? Math.max(holds.ascent, own) : own;
+    const descent = holds ? Math.max(holds.descent, under) : under;
+    line.y = y;
+    line.height = ascent + descent;
+    line.baseline = ascent;
+    text.drawY = y + ascent - natural.baseline;
+    y += line.height;
+  }
+  laid.height = y;
+  return laid;
 }
 
 /** Whether the fonts a line's glyphs are in reach further above and below
