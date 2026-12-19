@@ -3248,7 +3248,7 @@ function outlineLength(
   let length: number;
   switch (local) {
     case 'path':
-      length = totalLength(pathLines(attribs.d ?? ''));
+      length = totalLength(pathLines(attribs.d ?? '', 64));
       break;
     case 'line':
       length = Math.hypot(n('x2') - n('x1'), n('y2') - n('y1'));
