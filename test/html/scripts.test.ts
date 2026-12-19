@@ -18640,6 +18640,37 @@ test('a form aimed at three frames in turn navigates each, and a location set af
   );
 });
 
+test("a link to a fragment of its own document, aimed at a frame, gives way to a submission its click planned there", async () => {
+  // WPT's anchor-fragment-form-submit and -longfragment: an href of "#"
+  // whose click handler submits a form sends the form, as every engine has
+  // it; the link's navigation of the frame to another document took the
+  // plan's place
+  const doc = await hosted(
+    '<iframe name="t" id="fr"></iframe><form target="t" action="go.html"></form>' +
+      '<a id="a" target="t" href="#x" onclick="document.forms[0].submit()">x</a>' +
+      '<p id="out"></p><script>' +
+      'var fr = document.getElementById("fr"); fr.onload = function () {' +
+      '  document.getElementById("out").textContent = fr.contentDocument.location.pathname; };' +
+      'document.getElementById("a").click();' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<title>t</title>',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '' && t !== 'blank'),
+    '/dir/go.html',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a focused control a fieldset or its own disabled disables lets the focus go at the next rendering update', async () => {
   // HTML's focus fixup, as every engine has it (WPT's disabled-003)
   const doc = await hosted(

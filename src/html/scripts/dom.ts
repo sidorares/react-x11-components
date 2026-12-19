@@ -57145,6 +57145,7 @@ export function installDom(
         );
       }
       const href = address();
+      if (keepsPlannedSubmission(anchor, framed.session, href)) return false;
       navigateTo(
         framed.session,
         href,
@@ -57168,6 +57169,16 @@ export function installDom(
     });
     return went === 'other';
   };
+
+  /** Whether a link to a fragment of its own document gives way to a form
+   *  submission planned for the other navigable it is aimed at: a link whose
+   *  click handler submits a form and whose `href` is `#` sends the form,
+   *  as every engine has it and many sites rely on, where its navigation
+   *  to another document took the plan's place (`cancelPlanned`; WPT's
+   *  anchor-fragment-form-submit). */
+  const keepsPlannedSubmission = (anchor: Any, s: Session, href: string) =>
+    plannedNavigations.has(s) &&
+    fragmentOf(str((anchor.ownerDocument ?? document).URL), href);
 
   /** What a followed link's `ping` names hears of it (HTML 4.6.6,
    *  hyperlink auditing): each URL, parsed against the link's document, is
