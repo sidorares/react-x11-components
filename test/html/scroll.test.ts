@@ -2992,6 +2992,35 @@ test("a scroll container's own child with no area counts by its margin box, as o
   });
 });
 
+test('an anonymous block with no area reaches nowhere, and a box of an element 0px wide reaches as far as it is tall', async () => {
+  // Chromium's scrollHeight: a relatively positioned block in an inline box
+  // reaches as far as the same block beside the image does, 404, though
+  // the fix-up leaves a 10×0 anonymous block after it where the flow had
+  // the block before its offset, which Blink makes no box for (css-
+  // overflow/scrollable-overflow-relative-positioned-block-in-inline); and
+  // a box 0px wide and 2000px tall in an `overflow: visible` box reaches
+  // 2000px down (cssom-view/scrollWidthHeight-contain-layout)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}.c{width:10px;height:10px}' +
+      '.s{width:10px;height:500px;position:relative;bottom:300px}</style>' +
+      '<div class="c" id="nested"><img style="width:10px;height:200px">' +
+      '<span><div class="s"></div></span></div>' +
+      '<div class="c" id="sibling"><img style="width:10px;height:200px">' +
+      '<div class="s"></div></div>' +
+      '<div id="thin" style="width:0;height:0"><div style="height:2000px">' +
+      '</div></div>',
+    300,
+  );
+  const inner = node as unknown as {
+    clientBoxOf(e: unknown): { scrollHeight: number } | null;
+  };
+  const nested = inner.clientBoxOf(el(node, 'nested'))!.scrollHeight;
+  const sibling = inner.clientBoxOf(el(node, 'sibling'))!.scrollHeight;
+  assert.equal(nested, sibling);
+  assert.ok(nested < 410, `${nested}`);
+  assert.equal(inner.clientBoxOf(el(node, 'thin'))!.scrollHeight, 2000);
+});
+
 test('a scroll across held where the pane was short is handed over once the box marking how far the document reaches has mounted', async () => {
   // WPT css-view-transitions/massive-element-left-of-viewport-partially-
   // onscreen-ref, on a busy thread: the paint that hands the pane a scroll
