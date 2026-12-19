@@ -7607,6 +7607,23 @@ closes a way out a DOM binding opens by accident:
   worker `none`. **Anything in the facade that asks whether a value is a
   `SharedArrayBuffer` asks its tag**, never `instanceof` behind a `typeof`: a
   shared `WebAssembly.Memory`'s buffer is one where the global is gone.
+- **A document's embedder policy is the host's, and a local document's is its
+  creator's** (`DomHost.embedderPolicy`, `embedderPolicyOf`, HTML 7.1.4): its
+  response's `Cross-Origin-Embedder-Policy` over a secure context, and for an
+  `about:blank`, an `about:srcdoc`, a `data:` or a `blob:` document the policy
+  of the document around its frame or of its opener, set in the runner beside
+  the CSP it inherits the same way. It decides three things. A page's
+  `no-cors` response of another origin that names no
+  `Cross-Origin-Resource-Policy` is `same-origin` under `require-corp`, and
+  under `credentialless` where it was sent with credentials (`corpBlocked`'s
+  `embedder`, Fetch 3.7); a `no-cors` request that has left the page's origin
+  carries none under `credentialless` (`embedderAllows` in `_hops`). And a
+  frame in a document under either refuses a response that sets no policy of
+  its own, or one of another origin with no CORP that lets it in
+  (`_embedderRefuses`, in `_refusedFraming`), and shows the error page a
+  refused frame shows. **Anything new that makes a document of no response of
+  its own sets its embedder policy where it inherits its CSP**, or a `srcdoc`
+  frame of a `require-corp` page loads what the page may not.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
