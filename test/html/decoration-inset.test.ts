@@ -7,7 +7,7 @@ import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
 import { parseColor } from '../../src/html/css/values.js';
-import { findById, fillsOf, metric, render, view } from './harness.js';
+import { boxOf, findById, fillsOf, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
 
@@ -183,5 +183,40 @@ metric(
       Math.abs(s0 - c0 - 5) <= 1,
       `cloned lines 5px shorter: ${s0}, ${c0}`,
     );
+  },
+);
+
+metric(
+  'a rule a negative inset draws past its text is ink of the block it is in, so a change that takes it away repaints where it was',
+  async () => {
+    // css-text-decor/invalidation/text-decoration-inset-invalidation: the
+    // rule 20px past the text at its start is in the block's margin, past
+    // its border box; with its ink no further than the text, a class taken
+    // off left a stub of the old rule, and one put on drew the new rule
+    // only as far as the text
+    const { node } = await render(
+      '<style>body{margin:0;font:20px monospace} p{margin:0 40px}' +
+        'u{text-decoration-thickness:4px}</style>' +
+        '<p id="p"><u id="a" style="text-decoration-inset:-20px -10%">abcdef</u></p>' +
+        '<p id="q"><u>abcdef</u></p>',
+    );
+    const el = view(node);
+    await act();
+    const a = el.elementRect(findById(el.document, 'a')!)!;
+    const p = boxOf(el, 'p') as unknown as {
+      boundsX: number;
+      boundsWidth: number;
+    };
+    const s = el.scale;
+    assert.ok(p.boundsX / s <= a.x - 20, `${p.boundsX / s} for ${a.x - 20}`);
+    // -10% of a base no shorter than the text reaches past its end by at
+    // least a tenth of it
+    assert.ok(
+      (p.boundsX + p.boundsWidth) / s >= a.x + a.width * 1.1 - 0.5,
+      `${(p.boundsX + p.boundsWidth) / s} for ${a.x + a.width * 1.1}`,
+    );
+    // and a rule with no inset reaches no further than its block
+    const q = boxOf(el, 'q') as unknown as { boundsX: number; x: number };
+    assert.equal(q.boundsX, q.x);
   },
 );
