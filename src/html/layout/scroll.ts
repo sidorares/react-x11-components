@@ -581,8 +581,12 @@ export function scrollStateOf(box: Box): ScrollState {
   // from an origin at the right or the bottom, what spills past the left
   // or the top is what scrolls, and what spills the other way does not
   const [endX, endY] = endOrigins(box);
-  const originX = endX ? extent.left : 0;
-  const originY = endY ? extent.top : 0;
+  // on the pixel grid, as `maxScroll` takes how far it can go: a fraction
+  // left in it was a `scrollLeft` of -0.28 where a script scrolled an
+  // `rtl` container as far right as it goes, which is 0 (css-overflow/
+  // unicode-bidi-plaintext-scroll-direction)
+  const originX = endX ? Math.round(extent.left) : 0;
+  const originY = endY ? Math.round(extent.top) : 0;
   return {
     x: (at?.x ?? 0) + originX,
     y: (at?.y ?? 0) + originY,
