@@ -823,6 +823,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
+   *  is a blob or `data:` URL takes, and which a dedicated worker's own
+   *  response has to answer with a policy of its own. */
+  embedder?: EmbedderPolicy;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -11059,6 +11063,7 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          embedder: this.embedderPolicy,
           ...(!init.shared && {
             refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
           }),

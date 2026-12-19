@@ -7756,6 +7756,11 @@ closes a way out a DOM binding opens by accident:
   refused frame shows. **Anything new that makes a document of no response of
   its own sets its embedder policy where it inherits its CSP**, or a `srcdoc`
   frame of a `require-corp` page loads what the page may not.
+  A worker's is its own script's response's, handed back with it
+  (`embedder` beside `csp`), and its owner's for a blob or `data:` script
+  (`WorkerInit.embedder`); a dedicated worker whose owner is under a policy
+  and whose response sets none fails to load (HTML 10.2.4, "check a global
+  object's embedder policy"), where a shared one starts.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
