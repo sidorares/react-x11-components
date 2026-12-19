@@ -6522,6 +6522,14 @@ closes a way out a DOM binding opens by accident:
   (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
   `NAVIGATOR_DOCS` whose navigator it is called on**, never
   `this === navigator`, or a frame's navigator throws `Illegal invocation`.
+  Its `Function` is its own too (`frameWindowOf`): the page's constructor,
+  whose functions it notes as the window's (`FUNCTION_WINDOWS`), so that what
+  one throws as a callback — a listener, a handler, a timer, a microtask, an
+  animation frame callback — is reported at that window, as in a realm of its
+  own (Web IDL 3.11; `reportFor`), and `reportError` reports at the window it
+  is called on. **Anything new that runs a page's callback reports what it
+  throws through `reportFor`**, or a frame's function's error reaches the
+  page's `onerror`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,

@@ -138,3 +138,30 @@ test('a handler attribute’s scope is its element, its form owner and its docum
     'number',
   ]);
 });
+
+test("what a frame's window made reports what it throws as a callback in that window, and reportError reports in the window it is called on", async () => {
+  // Web IDL 3.11 and HTML 8.1.4.7: a frame with no script of its own runs in
+  // the page's realm, and its window's own `Function` is what tells its
+  // functions from the page's (WPT's *-cross-realm-callback-report-exception
+  // and window-onerror-with-cross-frame-event-listeners-*)
+  const logs = await errors(
+    '<iframe></iframe><iframe></iframe><script>' +
+      'frames[0].onerror = function () { console.log("frame0"); return true; };' +
+      'frames[1].onerror = function () { console.log("frame1"); return true; };' +
+      'frames[0].document.addEventListener("e", new frames[1].Function("throw new Error(\'listener\')"));' +
+      'frames[0].document.dispatchEvent(new Event("e"));' +
+      'reportError.call(frames[0], 1);' +
+      'queueMicrotask(new frames[0].Function("throw 2"));' +
+      'setTimeout(new frames[1].Function("throw 3"), 0);' +
+      'console.log(frames[1].Function === Function, (new frames[1].Function("return 4")) instanceof Function);' +
+      '</script>',
+    5,
+  );
+  assert.deepEqual(logs, [
+    'frame1',
+    'frame0',
+    'false true',
+    'frame0',
+    'frame1',
+  ]);
+});
