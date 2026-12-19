@@ -1979,6 +1979,8 @@ function widthKey(rule: FontFaceRule): string {
  *  has. Null for a face with no axis, or none of it in that range. */
 function ranged(face: Face): [number, number] | null {
   if (face.state !== 'ready' || !face.wght) return null;
+  // a rule that names no weight is `auto`: every weight its file has
+  if (face.rule.weightUnset) return face.wght;
   const lo = Math.max(face.rule.weight[0], face.wght[0]);
   const hi = Math.min(face.rule.weight[1], face.wght[1]);
   return lo <= hi ? [lo, hi] : null;
@@ -1996,6 +1998,8 @@ const BOLD = 600;
  * so the weight is left to the engine there.
  */
 function emboldened(face: Face, weight: number): boolean {
+  // a face of `auto` weight has every weight its file has
+  if (face.rule.weightUnset && face.wght) return false;
   const [lo, hi] = face.rule.weight;
   return lo === hi && hi < BOLD && weight >= BOLD;
 }
