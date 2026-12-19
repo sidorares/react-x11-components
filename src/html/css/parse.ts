@@ -257,6 +257,9 @@ export interface Stylesheet {
 export interface FeatureValuesRule {
   families: string[];
   values: [type: string, name: string, numbers: number[]][];
+  /** Its cascade layer, as a `@property`'s (`PropertyRule.layer`): a name
+   *  of a later layer's rule goes over one of an earlier layer's. */
+  layer?: readonly number[] | null;
 }
 
 const FEATURE_TYPES = new Set([
@@ -1000,7 +1003,7 @@ export function parseStylesheet(
           if (fn) (sheet.functions ??= []).push({ ...fn, media, layer });
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
-          if (rule) (sheet.featureValues ??= []).push(rule);
+          if (rule) (sheet.featureValues ??= []).push({ ...rule, layer });
         } else if (name === 'counter-style' && at.block !== null) {
           (sheet.counterStyles ??= []).push({
             prelude: at.prelude,

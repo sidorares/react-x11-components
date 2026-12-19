@@ -6517,20 +6517,32 @@ export class Cascade {
     if (takes) this._takeOver(before);
     else this._makeMatchers(documentElement);
     const breakpoints = new Set<number>();
-    for (const sheet of sheets) {
-      // a family's feature values, a name's last over any before it
-      for (const { families, values } of sheet.featureValues ?? []) {
-        const all = (this.featureValues ??= new Map());
-        for (const family of families) {
-          let types = all.get(family);
-          if (!types) all.set(family, (types = new Map()));
-          for (const [type, name, numbers] of values) {
-            let names = types.get(type);
-            if (!names) types.set(type, (names = new Map()));
-            names.set(name, numbers);
-          }
+    // a family's feature values, a name's last over any before it, in
+    // layer order and then document order: a later layer's rule goes over
+    // an earlier layer's wherever it is (WPT's
+    // font-variant-alternates-layers)
+    const featureRules = sheets
+      .flatMap((sheet) => sheet.featureValues ?? [])
+      .map((rule, order) => ({ rule, order }))
+      .sort(
+        (a, b) =>
+          compareLayers(a.rule.layer ?? null, b.rule.layer ?? null) ||
+          a.order - b.order,
+      );
+    for (const { rule } of featureRules) {
+      const { families, values } = rule;
+      const all = (this.featureValues ??= new Map());
+      for (const family of families) {
+        let types = all.get(family);
+        if (!types) all.set(family, (types = new Map()));
+        for (const [type, name, numbers] of values) {
+          let names = types.get(type);
+          if (!names) types.set(type, (names = new Map()));
+          names.set(name, numbers);
         }
       }
+    }
+    for (const sheet of sheets) {
       // a counter style's rule whole over any before it of its name in
       // its layer or an earlier one (`counterStyles`)
       for (const {
