@@ -5667,7 +5667,13 @@ export interface MetricFace {
 
 /** What a face measures, where the fonts can say: of a text, for a width,
  *  and `cap` for the height of its capitals where it is asked heights. */
-export type FaceMetric = (face: MetricFace, text?: string) => number | null;
+export type FaceMetric = (
+  face: MetricFace,
+  text?: string,
+  /** The advance down a vertical line, set upright, its face's `vmtx`
+   *  says, where it says one. */
+  vertical?: boolean,
+) => number | null;
 
 /** What a style's face is read from: a computed style, or the part of one
  *  a declaration's font-relative units are measured against. */
@@ -6036,6 +6042,7 @@ export class Cascade {
   private _zeroWidthOf: FaceMetric | null;
   private _zeroWidths = new Map<string, number>();
   private _waterWidths = new Map<string, number>();
+  private _downAdvances = new Map<string, number>();
   /** A face's own line height, for `lh` where `line-height` is `normal`,
    *  likewise. */
   private _normalLineOf: FaceMetric | null;
@@ -11365,6 +11372,7 @@ export class Cascade {
     this._capHeights.clear();
     this._zeroWidths.clear();
     this._waterWidths.clear();
+    this._downAdvances.clear();
     this._normalLines.clear();
   }
 
@@ -11526,7 +11534,7 @@ export class Cascade {
         style.writingMode === 'vertical-lr') &&
       style.textOrientation === 'upright'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '0') * this._adjustFactor(face);
     }
     return this._chOf(face);
   }
@@ -11543,9 +11551,25 @@ export class Cascade {
       style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '\u6c34') * this._adjustFactor(face);
     }
     return this._rawIc(face) * this._adjustFactor(face);
+  }
+
+  /** How far down a vertical line a character set upright advances in a
+   *  style's font: its glyph's vertical advance, which the face's `vmtx`
+   *  says and an upright cell is laid out as long as (`uprightItems`), or
+   *  an em where the face says none (CSS Values 4, 6.1.1). */
+  private _rawDown(face: FaceSource, text: string): number {
+    this._faceRead = true;
+    const key = `${faceKey(face)}|${text}`;
+    let down = this._downAdvances.get(key);
+    if (down === undefined) {
+      down = this._zeroWidthOf?.(faceOf(face), text, true) ?? NaN;
+      if (!(down > 0)) down = face.fontSize;
+      this._downAdvances.set(key, down);
+    }
+    return down;
   }
 
   /** The advance of a style's font's "水" at its `font-size`. */

@@ -13452,6 +13452,10 @@ things are load-bearing.
   the two tables from their bytes. foliojs/fontkit#419 fixed it, which
   windowkit/fontkit's master has and no release of the fork ntk vendors
   yet: **once ntk vendors one, read `advanceHeight` and drop the reach**.
+  A `ch` set upright, and an `ic` in a vertical line, is that length too
+  (`Cascade._rawDown`, over `downAdvanceOf` in `node.ts`): **anything new
+  that decides an upright cell's length decides those units' with it**, or
+  five `ch` and five upright "0"s come apart (WPT's ch-unit-017).
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
