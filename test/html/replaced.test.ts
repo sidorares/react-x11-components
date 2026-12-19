@@ -2932,6 +2932,36 @@ metric(
 );
 
 metric(
+  "a nested svg's width and height are its attributes, whatever a style or a rule says",
+  async () => {
+    // svgwg#1059: on an `<svg>` that is not the outermost one, `width` and
+    // `height` are no properties, so a `style` or a rule that sets them
+    // sizes nothing. Taken for geometry, each cut its circle to 50px
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} .r{width:50px;height:50px}</style>' +
+        '<svg width="200" height="100">' +
+        '<svg style="width:50px;height:50px"><circle cx="50" cy="50" r="40" fill="#00aa00"/></svg>' +
+        '<svg x="100" class="r"><circle cx="50" cy="50" r="40" fill="#00aa00"/></svg>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 75, 50, '#00aa00', {
+      message: "past the style's width",
+    });
+    await expectPixel(ctx, 50, 75, '#00aa00', {
+      message: "past the style's height",
+    });
+    await expectPixel(ctx, 175, 50, '#00aa00', {
+      message: "past the rule's width",
+    });
+    await expectPixel(ctx, 150, 75, '#00aa00', {
+      message: "past the rule's height",
+    });
+  },
+);
+
+metric(
   'a drawing is cut to the clipPath its clip-path names, through a use in it as Illustrator writes one, in an image and inline',
   async () => {
     // CSS Zen Garden 215's arm in a circle: an Illustrator drawing whose
