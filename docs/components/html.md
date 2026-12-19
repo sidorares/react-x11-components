@@ -2906,7 +2906,8 @@ const show = (url: string) => setShown(({ n }) => ({ url, n: n + 1 }));
     reload: () => show(shown.url),
     go: (delta) => {
       const to = session.go(delta);
-      if (to) show(to.url);
+      // asked for as from the document that first sent the window there
+      if (to) show(to.url, to.source);
     },
   }}
 />;
@@ -2945,7 +2946,10 @@ is a `popstate`, not a document. The host's own Back and Forward are
 `session.go(delta)`: it answers the entry whose `url` to show, which the
 next document is at, or null where there is none, or where the entry is
 one of the document shown now, which goes there itself, as `history.go`
-would. `session.reload()` and `session.replace()` say the next document is
+would. The entry's `source` is the document that sent the window to the
+entry's document, as `navigate` was handed it (`sentBy`), with no press
+behind it: a host loads a step back as from that document again, so its
+`Sec-Fetch-Site` is what the first request's was, not `none`. `session.reload()` and `session.replace()` say the next document is
 a reload of the current entry, or takes its place, and `session.push()`
 that it is a new entry whatever the page planned and did not go through
 with — an address typed. `entries`, `index` and `current` are the history
