@@ -7803,8 +7803,7 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
 function inRubyColumn(block: Box): boolean {
   const column = block.parent ? RUBY_COLUMNS.get(block.parent) : undefined;
   return (
-    !!column &&
-    (column.base === block || column.annotations.includes(block))
+    !!column && (column.base === block || column.annotations.includes(block))
   );
 }
 

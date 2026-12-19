@@ -360,7 +360,10 @@ metric(
     const second = text.indexOf('\u3000x\u3000') + 1;
     assert.ok(first > 0 && second > first, text);
     const apart = xAt(first) - xAt(second);
-    assert.ok(apart > 1, `the trailing space is centred with the rest: ${apart}`);
+    assert.ok(
+      apart > 1,
+      `the trailing space is centred with the rest: ${apart}`,
+    );
   },
 );
 
