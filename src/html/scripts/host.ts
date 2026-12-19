@@ -5942,6 +5942,10 @@ export class DomHost {
     // module or a preload of the page's own (`_preloadLink`), as a link a
     // script put in is: the first time, all of them before the scripts
     this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
+    // and the details it made open, which tell `toggle` (`_parsedDetails`)
+    this._parsedDetails(
+      this._linksSwept ? (made ?? []) : this.document.children,
+    );
     this._linksSwept = true;
     // and the frames it made with nothing to load hear their `load` as they
     // go in, before the script after them (`_parsedBlankFrames`)
@@ -6064,6 +6068,29 @@ export class DomHost {
       ) {
         this._frameIn(node);
       }
+    }
+  }
+
+  /** Each details the parser made open, which tells `toggle` as its
+   *  attribute's being set does (HTML 4.11.1, "the details element's
+   *  attribute changed steps", run as the parser gives an element its
+   *  attributes): in the page's own document as its parse goes on, and in a
+   *  document `DOMParser` made, which no view draws. Once an element
+   *  (`_detailsSeen`), so a later insertion tells nothing more. */
+  private _parsedDetails(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (n) => n.name === 'details' && n.attribs.open !== undefined,
+      nodes as AnyNode[],
+    )) {
+      if (namespaceOf(el) !== XHTML_NS || this._detailsSeen.has(el)) continue;
+      // a template's content is in no document
+      let inert = false;
+      for (let at = el.parent; at; at = at.parent) {
+        if (at instanceof Element && tagOf(at) === 'template') inert = true;
+      }
+      if (inert) continue;
+      this._detailsSeen.add(el);
+      this._detailsToggle(el, 'closed');
     }
   }
 
@@ -12179,6 +12206,8 @@ export class DomHost {
             kid.next = kept[i + 1] ?? null;
           });
         }
+        // what it made open tells `toggle` (`_parsedDetails`)
+        this._parsedDetails(doc.children);
         return this.idOf(doc);
       },
     ],

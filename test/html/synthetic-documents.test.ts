@@ -54,3 +54,29 @@ test('a synthetic document’s base URL is about:blank, or an absolute <base> in
     'about:blank about:blank about:blank about:blank http://example.com/ https://example.test/page.html',
   ]);
 });
+
+test('a details the parser made open in a DOMParser document tells toggle', async () => {
+  const logs = await logged(
+    '<script>' +
+      'var d = new DOMParser().parseFromString("<details open></details><details></details>", "text/html");' +
+      'var all = d.querySelectorAll("details");' +
+      'all[0].ontoggle = function (e) { console.log("open " + e.oldState + " " + e.newState); };' +
+      'all[1].ontoggle = function () { console.log("closed one told"); };' +
+      'setTimeout(function () { console.log("end"); }, 50);' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, ['open closed open', 'end']);
+});
+
+test('a details the page’s own parse made open tells toggle once, and one in a template nothing', async () => {
+  const logs = await logged(
+    '<script>var told = [];</script>' +
+      '<details id="a" ontoggle="told.push(this.id + \':\' + event.newState)" open><summary>s</summary></details>' +
+      '<template><details id="t" ontoggle="told.push(this.id)" open></details></template>' +
+      '<script>setTimeout(function () { document.getElementById("a").open = true;' +
+      ' setTimeout(function () { console.log(told.join(" ")); }, 50); }, 50);</script>',
+    1,
+  );
+  assert.deepEqual(logs, ['a:open']);
+});
