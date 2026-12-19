@@ -435,6 +435,11 @@ export function pathLines(d: string): number[][] {
     x = ex;
     y = ey;
   };
+  // drawn up to its first error, the line under way included (SVG 2, 9.5.4)
+  const finish = (): number[][] => {
+    if (line.length > 2) lines.push(line);
+    return lines;
+  };
   let command = '';
   for (;;) {
     space();
@@ -457,7 +462,7 @@ export function pathLines(d: string): number[][] {
       case 'm': {
         const a = number();
         const b = number();
-        if (a === null || b === null) return lines;
+        if (a === null || b === null) return finish();
         if (line.length > 2) lines.push(line);
         x = a + X;
         y = b + Y;
@@ -470,19 +475,19 @@ export function pathLines(d: string): number[][] {
       case 'l': {
         const a = number();
         const b = number();
-        if (a === null || b === null) return lines;
+        if (a === null || b === null) return finish();
         to(a + X, b + Y);
         break;
       }
       case 'h': {
         const a = number();
-        if (a === null) return lines;
+        if (a === null) return finish();
         to(a + X, y);
         break;
       }
       case 'v': {
         const a = number();
-        if (a === null) return lines;
+        if (a === null) return finish();
         to(x, a + Y);
         break;
       }
@@ -495,7 +500,8 @@ export function pathLines(d: string): number[][] {
         const e = number();
         const f = number();
         const g = number();
-        if (c === null || e === null || f === null || g === null) return lines;
+        if (c === null || e === null || f === null || g === null)
+          return finish();
         const cont = /[cs]/i.test(previous);
         const x1 = smooth ? (cont ? 2 * x - controlX : x) : a! + X;
         const y1 = smooth ? (cont ? 2 * y - controlY : y) : b! + Y;
@@ -511,7 +517,7 @@ export function pathLines(d: string): number[][] {
         const b = smooth ? null : number();
         const c = number();
         const e = number();
-        if (c === null || e === null) return lines;
+        if (c === null || e === null) return finish();
         const cont = /[qt]/i.test(previous);
         controlX = smooth ? (cont ? 2 * x - controlX : x) : a! + X;
         controlY = smooth ? (cont ? 2 * y - controlY : y) : b! + Y;
@@ -535,18 +541,17 @@ export function pathLines(d: string): number[][] {
           ex === null ||
           ey === null
         ) {
-          return lines;
+          return finish();
         }
         arc(rx, ry, angle, large, sweep, ex + X, ey + Y);
         break;
       }
       default:
-        return lines;
+        return finish();
     }
     previous = command;
   }
-  if (line.length > 2) lines.push(line);
-  return lines;
+  return finish();
 }
 
 /** A shape's outline, as lines of points in its user units. */

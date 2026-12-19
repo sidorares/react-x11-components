@@ -10,7 +10,10 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import type { DrawnNode } from 'react-x11';
+
+import { pathDataPrefix } from '../../src/html/path-data.js';
+import { render, scriptedPage, snapshot, view } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -136,4 +139,78 @@ test('getPathSegmentAtLength answers the segment a length falls in, as written',
     null,
     'TypeError',
   ]);
+});
+
+nodeTest(
+  'a path is cut at the first error in its data, at the end of a whole command',
+  () => {
+    // SVG 2, 9.5.4: rendered up to, and not including, the first error
+    for (const [d, cut] of [
+      ['none', ''],
+      ['# invalid', ''],
+      ['', ''],
+      ['L 1 1', ''],
+      ['m 0 0 l 3 -4 z # ignored suffix v 123', 'm 0 0 l 3 -4 z'],
+      ['m 0 0 l -9 11 -123 z # ignore last l parameter', 'm 0 0 l -9 11'],
+      ['M1 1 z 5', 'M1 1 z'],
+      ['M0,0 1,1 2,2z', 'M0,0 1,1 2,2z'],
+      ['M 10 10 a5 5 0 102 2', 'M 10 10 a5 5 0 102 2'],
+      ['M 10 10 A 5 5 0 2 0 20 20', 'M 10 10'],
+      ['M1.5.5 2e1-3', 'M1.5.5 2e1-3'],
+    ]) {
+      assert.equal(pathDataPrefix(d), cut, d);
+    }
+  },
+);
+
+nodeTest(
+  'a drawing whose path data goes on past a close draws up to it, and its document goes on',
+  async () => {
+    // ntk's parser read what follows a close as another close, for good, and
+    // the process ran out of heap: the copy hands it nothing past the error
+    const { result, node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<svg width="40" height="40" style="display:block">' +
+        '<path fill="#00ff00" d="M0 0 h20 v20 h-20 z # tail v 10"/>' +
+        '<path fill="#0000ff" d="M20 20 h20 v20 h-20 z 5"/>' +
+        '</svg>',
+    );
+    const el = view(node);
+    const px = await snapshot(result, el);
+    const width = (el as unknown as DrawnNode).abs.width;
+    const at = (x: number, y: number) =>
+      Array.from(px.slice((y * width + x) * 4, (y * width + x) * 4 + 3));
+    assert.deepEqual(at(10, 10), [0, 255, 0]);
+    assert.deepEqual(at(30, 30), [0, 0, 255]);
+  },
+);
+
+test("a group's box holds each path up to its error, the command under way included", async () => {
+  // WPT's svg/path/error-handling/bounding.svg
+  const out = await inPage(
+    `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+     document.body.appendChild(svg);
+     var g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+     svg.appendChild(g);
+     [['translate(80,20)', 'none'], ['translate(70,30)', '# invalid'],
+      ['translate(60,40)', 'm 0 0 l 3 -4 z # ignored suffix v 123'],
+      ['translate(40,60)', 'm 0 0 l -9 11 -123 z # ignore last l parameter']]
+       .forEach(function (p) {
+         var e = path(p[1]);
+         e.setAttribute('transform', p[0]);
+         g.appendChild(e);
+       });
+     var b = g.getBBox();
+     return [b.x, b.y, b.width, b.height];`,
+  );
+  assert.deepEqual(out, [31, 36, 32, 35]);
+});
+
+test("a page's Path2D stops at a number after a close", async () => {
+  const out = await inPage(
+    `var ctx = document.createElement('canvas').getContext('2d');
+     var p = new Path2D('M0 0 h20 v20 h-20 z 5 L 100 100');
+     return [ctx.isPointInPath(p, 10, 10), ctx.isPointInPath(p, 50, 50)];`,
+  );
+  assert.deepEqual(out, [true, false]);
 });

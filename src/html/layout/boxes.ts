@@ -5415,7 +5415,7 @@ class Builder {
       replaced === 'image' &&
       tag === 'img' &&
       !this._options.imageSize(el) &&
-      this._options.imageBroken?.(el)
+      (this._options.imageBroken?.(el) || namesNoImage(el))
         ? (attr(el, 'alt') ?? null)
         : null;
     // and what a document came to has what it will have: listed, it was
@@ -8109,6 +8109,19 @@ export function intrinsicsOf(
 /** An image box's intrinsic size while its image has not arrived: what
  *  the `width` and `height` of `sized` say, its own or the `<source>`'s
  *  its `<picture>` chose (`dimensionSource`), and no size without them. */
+/** Whether an `<img>` names no image at all: no `src`, or an empty one,
+ *  no `srcset` and no `<picture>` around it. Its request is broken from the
+ *  start (HTML 4.8.4.3.4), so one that says what it is is its alt text, as
+ *  one whose image failed is (WPT's blocked-by-csp, whose reference is
+ *  such an image). */
+function namesNoImage(el: Element): boolean {
+  return (
+    !(attr(el, 'src') ?? '').trim() &&
+    attr(el, 'srcset') === undefined &&
+    !(el.parent && tagOf(el.parent as Element) === 'picture')
+  );
+}
+
 /** The side of the icon a broken image with no `alt` is drawn as, in CSS
  *  pixels: Chromium's. */
 const BROKEN_ICON = 16;

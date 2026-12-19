@@ -657,7 +657,9 @@ export function installRaster(
     try {
       while (i < tokens.length) {
         if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
-        else if (!cmd) break;
+        // a close takes no numbers: one after it is an error, where
+        // reading it as another close would never move on
+        else if (!cmd || cmd === 'z' || cmd === 'Z') break;
         const rel = cmd === cmd.toLowerCase();
         const ox = rel ? x : 0;
         const oy = rel ? y : 0;

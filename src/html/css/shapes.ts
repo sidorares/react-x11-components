@@ -236,12 +236,14 @@ const BLEND_MODES = new Set([
 
 /** The elements each geometry property applies to (SVG 2, 10 and 9.2–9.4;
  *  a `<foreignObject>`'s is the attribute, since its HTML is laid out from
- *  it). */
+ *  it). A nested `<svg>`'s `width` and `height` are its attributes alone
+ *  (svgwg#1059, as every engine has them): a rule or a `style` that sizes
+ *  one sizes nothing, and the outermost one's are its box's. */
 export const GEOMETRY_OF: Readonly<Record<string, ReadonlySet<string>>> = {
   x: new Set(['rect', 'image', 'svg', 'use']),
   y: new Set(['rect', 'image', 'svg', 'use']),
-  width: new Set(['rect', 'image', 'svg', 'use']),
-  height: new Set(['rect', 'image', 'svg', 'use']),
+  width: new Set(['rect', 'image', 'use']),
+  height: new Set(['rect', 'image', 'use']),
   cx: new Set(['circle', 'ellipse']),
   cy: new Set(['circle', 'ellipse']),
   r: new Set(['circle']),
