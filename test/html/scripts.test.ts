@@ -2578,6 +2578,44 @@ test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page r
   ]);
 });
 
+test('a @font-palette-values rule is a CSSFontPaletteValuesRule, each descriptor the last its grammar takes, and a rule that names no dashed ident is none', async () => {
+  // CSS Fonts 4, 9.2 and 11.3 (WPT's font-palette-values-valid and -invalid)
+  const doc = await hosted(
+    '<style>@font-palette-values A {} @font-palette-values --A --B {}' +
+      '@font-palette-values --C { font-family: foo; font-family: bar; base-palette: 1;' +
+      ' base-palette: "baz"; base-palette: 2; override-colors: "a" #123;' +
+      ' override-colors: 3 #123, 4 green; font-weight: 400 }' +
+      '@font-palette-values --D { font-family: a, serif; base-palette: -1;' +
+      ' override-colors: 0 currentcolor; override-colors: 0 canvas }' +
+      '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue) }' +
+      '</style><p id="out">-</p><script>' +
+      'var r = [], rules = document.styleSheets[0].cssRules, c = rules[0];' +
+      'r.push(rules.length, c instanceof CSSFontPaletteValuesRule, c.name, c.fontFamily,' +
+      '  c.basePalette, c.overrideColors, c.cssText);' +
+      'c.fontFamily = "x"; r.push(c.fontFamily, typeof c.clear);' +
+      'var d = rules[1]; r.push(d.fontFamily, d.basePalette, d.overrideColors);' +
+      'var e = rules[2]; r.push(e.name, e.overrideColors, e.cssText);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    '--C',
+    'bar',
+    '2',
+    '3 rgb(17, 34, 51), 4 rgb(0, 128, 0)',
+    '@font-palette-values --C { font-family: bar; base-palette: 2; override-colors: 3 rgb(17, 34, 51), 4 rgb(0, 128, 0); }',
+    'bar',
+    'undefined',
+    '',
+    '',
+    '',
+    '--{',
+    '0 color-mix(in lch, red, blue)',
+    '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue); }',
+  ]);
+});
+
 test('a @font-feature-values rule is a CSSFontFeatureValuesRule, whose maps a page reads and sets, written back in the order the CSSOM serializes', async () => {
   // CSS Fonts 4, 11.2 (WPT's test_font_feature_values_parsing,
   // font-feature-values-serialization-order and -map-order): a rule that

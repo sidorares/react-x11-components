@@ -294,6 +294,11 @@ import {
   featureValuesText,
 } from '../css/feature-values-rule.js';
 import type { FeatureValuesParts } from '../css/feature-values-rule.js';
+import {
+  paletteValuesName,
+  paletteValuesParts,
+  paletteValuesText,
+} from '../css/palette-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
@@ -9576,6 +9581,32 @@ export class DomHost {
     // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
     // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
     // each serialized, or null where its name is no counter style's
+    // an `@font-palette-values` rule's parts and its text, as JSON, or
+    // null where it names no palette (`palette-values-rule.ts`)
+    [
+      'paletteValues',
+      function (op, a, b, c, d) {
+        const rule = text(a);
+        const open = rule.indexOf('{');
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = paletteValuesParts(
+          rule.slice(0, open).replace(/^@font-palette-values/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null
+          ? null
+          : JSON.stringify({ ...parts, text: paletteValuesText(parts) });
+      },
+    ],
+    [
+      'paletteValuesName',
+      function (op, a, b, c, d) {
+        return paletteValuesName(text(a)) !== null;
+      },
+    ],
     // an `@font-feature-values` rule's parts, as JSON, or null where it
     // is no rule (`feature-values-rule.ts`)
     [

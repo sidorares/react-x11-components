@@ -30643,6 +30643,66 @@ export function installDom(
     }
   }
   idlAttributes(CSSFontFeatureValuesRule);
+  /** What a `CSSFontPaletteValuesRule` reads of its text: its name, its
+   *  descriptors as they serialize, and the rule as it does. */
+  type PaletteValuesParts = {
+    name: string;
+    fontFamily: string;
+    basePalette: string;
+    overrideColors: string;
+    text: string;
+  };
+  /**
+   * An `@font-palette-values` rule (CSS Fonts 4, 11.3): the palette's name
+   * and its descriptors, each the last of its declarations the descriptor's
+   * grammar takes, all read-only.
+   */
+  class CSSFontPaletteValuesRule extends CSSRule {
+    _read?: { text: string; parts: PaletteValuesParts };
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): PaletteValuesParts {
+      if (this._read?.text !== this._text) {
+        const json = call('paletteValues', this._text);
+        this._read = {
+          text: this._text,
+          parts:
+            typeof json === 'string'
+              ? (JSON.parse(json) as PaletteValuesParts)
+              : {
+                  name: '',
+                  fontFamily: '',
+                  basePalette: '',
+                  overrideColors: '',
+                  text: this._text,
+                },
+        };
+      }
+      return this._read.parts;
+    }
+    override get cssText(): string {
+      return this._parts().text;
+    }
+    override set cssText(_v: Any) {}
+    get name(): string {
+      return this._parts().name;
+    }
+    get fontFamily(): string {
+      return this._parts().fontFamily;
+    }
+    get basePalette(): string {
+      return this._parts().basePalette;
+    }
+    get overrideColors(): string {
+      return this._parts().overrideColors;
+    }
+  }
+  idlAttributes(CSSFontPaletteValuesRule);
   /** What only a rule may hand `CSSFontFeatureValuesMap`'s constructor. */
   const FEATURE_VALUES_MAP = {};
   /**
@@ -31193,6 +31253,12 @@ export function installDom(
     // a `@keyframes` names an identifier or a string (CSS Animations 1, 3)
     (/^@(?:-[a-z]+-)?keyframes(?![\w-])/i.test(text) &&
       !keyframesNameValid(conditionOf(text))) ||
+    // an `@font-palette-values` names one dashed ident (CSS Fonts 4, 9.2)
+    (/^@font-palette-values(?![\w-])/i.test(text) &&
+      call(
+        'paletteValuesName',
+        preludeOf(text).slice('@font-palette-values'.length),
+      ) !== true) ||
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
@@ -31346,6 +31412,7 @@ export function installDom(
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
     'font-feature-values': CSSFontFeatureValuesRule,
+    'font-palette-values': CSSFontPaletteValuesRule,
     property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
@@ -64249,6 +64316,7 @@ export function installDom(
     CSSCounterStyleRule,
     CSSFontFeatureValuesRule,
     CSSFontFeatureValuesMap,
+    CSSFontPaletteValuesRule,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
