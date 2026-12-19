@@ -1248,7 +1248,10 @@ test("a rule list is the same object across edits, and a rule taken out is no sh
      var media = c.cssRules[0], inner = media.cssRules[0];
      r.push(list === c.cssRules, media.cssRules === media.cssRules);
      media.cssRules.mark = 'm';
-     media.insertRule('.x {}', 0);
+     // a list read before an insert lists the new rule
+     r.push(media.cssRules[media.insertRule('.x {}', 0)].selectorText);
+     r.push(c.cssRules[c.insertRule('.y {}', 1)].selectorText);
+     c.deleteRule(1);
      r.push(media.cssRules.mark, media.cssRules.length, c.cssRules[0] === media);
      c.replaceSync('div {}');
      r.push(list === c.cssRules, media.parentStyleSheet, inner.parentStyleSheet);
@@ -1272,6 +1275,8 @@ test("a rule list is the same object across edits, and a rule taken out is no sh
   assert.deepEqual(out, [
     true,
     true,
+    '.x',
+    '.y',
     'm',
     2,
     true,

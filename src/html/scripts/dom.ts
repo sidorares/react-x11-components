@@ -29327,6 +29327,9 @@ export function installDom(
       }
       texts.splice(at, 0, text);
       setRules(this, texts);
+      // a list held from before the insert lists the new rule
+      // (`group.cssRules[group.insertRule(…)]` reads the list first)
+      if (this._childList) void this.cssRules;
       return at;
     }
     deleteRule(index?: Any): void {
@@ -29345,6 +29348,7 @@ export function installDom(
       }
       texts.splice(at, 1);
       setRules(this, texts);
+      if (this._childList) void this.cssRules;
     }
   }
   /**
@@ -31893,6 +31897,9 @@ export function installDom(
           one,
           ...this._rules.slice(at),
         ];
+        // a list held from before the insert lists the new rule
+        // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
+        if (this._list) void this.cssRules;
         if (this._constructed) readopt(this);
         return at;
       }
