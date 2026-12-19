@@ -2906,7 +2906,8 @@ const show = (url: string) => setShown(({ n }) => ({ url, n: n + 1 }));
     reload: () => show(shown.url),
     go: (delta) => {
       const to = session.go(delta);
-      if (to) show(to.url);
+      // asked for as from the document that first sent the window there
+      if (to) show(to.url, to.source);
     },
   }}
 />;
@@ -2945,7 +2946,10 @@ is a `popstate`, not a document. The host's own Back and Forward are
 `session.go(delta)`: it answers the entry whose `url` to show, which the
 next document is at, or null where there is none, or where the entry is
 one of the document shown now, which goes there itself, as `history.go`
-would. `session.reload()` and `session.replace()` say the next document is
+would. The entry's `source` is the document that sent the window to the
+entry's document, as `navigate` was handed it (`sentBy`), with no press
+behind it: a host loads a step back as from that document again, so its
+`Sec-Fetch-Site` is what the first request's was, not `none`. `session.reload()` and `session.replace()` say the next document is
 a reload of the current entry, or takes its place, and `session.push()`
 that it is a new entry whatever the page planned and did not go through
 with — an address typed. `entries`, `index` and `current` are the history
@@ -6482,8 +6486,9 @@ at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
 What is not being rendered takes none: a `hidden` button, what is under
 `display: none`, and what a canvas holds where the canvas has no box. What
-a rendered canvas holds does, as relevant canvas fallback content, and so
-does an element of a drawing whose `<svg>` is rendered.
+a rendered canvas holds does, as relevant canvas fallback content, but
+where its styles say `display: none`, on it or between it and the canvas;
+and so does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
@@ -8913,6 +8918,12 @@ with a function in it going over half way.
   frame gives it none.
   A document that goes on to another that did not opt in takes its frame
   back to 300 by 150.
+  Opting in is a `content` of `allow-origins=`, in that case, then a list of
+  the origins that may embed the document, read as CSP's source expressions:
+  `*`, `'self'`, `'none'`, a scheme (`https:`), an origin, and a host with
+  `*.` for its subdomains alone.
+  The origin of the document the `<iframe>` is in has to be one of them; a
+  meta with no `content`, an empty list or any other spelling opts nothing in.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
