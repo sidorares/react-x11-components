@@ -116,6 +116,14 @@ test("a style rule's selectorText takes a selector that parses, and keeps its ow
      r.push(rule.selectorText, rule.cssText);
      rule.selectorText = 'div::before';
      r.push(rule.selectorText);
+     // CSS 2's pseudo-elements serialize with two colons (CSSOM 6.7.2)
+     rule.selectorText = 'p:after, a:First-Line, .x\\\\:before';
+     r.push(rule.selectorText);
+     // a nested rule that starts with a combinator has its \`&\` before it
+     var c = new CSSStyleSheet();
+     c.replaceSync('.foo { > & .bar { color: green } + .bar & { color: red } }');
+     var held = c.cssRules[0].cssRules;
+     r.push(held[0].selectorText, held[1].selectorText);
      return r;`,
   );
   assert.deepEqual(out, [
@@ -129,6 +137,9 @@ test("a style rule's selectorText takes a selector that parses, and keeps its ow
     '[lang]',
     '[lang] { color: rgb(0, 0, 255); }',
     'div::before',
+    'p::after, a::first-line, .x\\:before',
+    '& > & .bar',
+    '& + .bar &',
   ]);
 });
 

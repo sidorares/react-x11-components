@@ -29470,6 +29470,12 @@ export function installDom(
     v = v.replace(/::[\w-]+/g, (name) =>
       name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
     );
+    // the four pseudo-elements CSS 2 wrote with one colon serialize with
+    // two (CSSOM 6.7.2, "serialize a simple selector")
+    v = v.replace(
+      /(^|[^:\\]):(before|after|first-line|first-letter)(?![\w-])/gi,
+      (_, before: string, name: string) => `${before}::${name.toLowerCase()}`,
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -29566,9 +29572,15 @@ export function installDom(
       // a nested rule's selectors are relative, and serialize with the `&`
       // they stand for (CSS Nesting 1, 3.2): `> .bar` is `& > .bar`
       if (!nestedInStyle(this)) return text;
-      return selectorParts(text)
-        .map((part) => (part.includes('&') ? part : `& ${part}`))
-        .join(', ');
+      return (
+        selectorParts(text)
+          // and one that starts with a combinator has it before that
+          // combinator whatever else it holds: `> & .bar` is `& > & .bar`
+          .map((part) =>
+            part.includes('&') && !/^[>+~]/.test(part) ? part : `& ${part}`,
+          )
+          .join(', ')
+      );
     }
     // CSSOM 6.4.2: its selector, and its own declarations on its line where
     // it holds no rule, or on one of their own before the rules it holds,
