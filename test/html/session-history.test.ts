@@ -22,6 +22,7 @@ import { preloadHtmlScripts, useScripts } from '../../src/html/scripts/hook.js';
 import type { ScriptRunner } from '../../src/html/scripts/runner.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { arriveAt } from '../../src/html/scripts/session.js';
 import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -1112,3 +1113,28 @@ test(':navigation-source matches the link or the form that started the navigatio
   ]);
   page.result.unmount();
 });
+
+nodeTest(
+  'a step back to another document is asked for as the navigation that made its entry was, with no user behind it',
+  () => {
+    // WPT's fetch/metadata/generated/window-history: a step back to a page
+    // a window was opened at said Sec-Fetch-Site: none, the host's own
+    const session = new HtmlSessionHistory();
+    const opener = {
+      origin: 'https://opener.test',
+      user: true,
+      prefetched: [1],
+      referrer: 'https://opener.test/page',
+    };
+    arriveAt(session, `${SITE}a.html`, [], opener);
+    arriveAt(session, `${SITE}b.html`);
+    const back = session.go(-1);
+    assert.deepEqual(back?.source, {
+      origin: 'https://opener.test',
+      user: false,
+      referrer: 'https://opener.test/page',
+    });
+    arriveAt(session, `${SITE}a.html`);
+    assert.equal(session.go(1)?.source, undefined, "the host's own has none");
+  },
+);

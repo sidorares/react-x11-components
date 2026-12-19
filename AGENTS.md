@@ -7941,6 +7941,11 @@ closes a way out a DOM binding opens by accident:
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
   stepped by the browser alone, was the bug.
+  A step to another document's entry is asked for as the navigation that
+  made the entry was (HTML 7.4.1.2, its document state's initiator origin):
+  the session keeps what sent each document's window to it (`arriveAt`'s
+  `sentBy`) and `go()` answers it as the entry's `source`, which a host hands
+  its network, or a step back says `Sec-Fetch-Site: none`, the host's own.
 - **What a document had under way as it went into the back-forward cache is
   settled at the freeze** (`__freeze`): the navigation that took it away is
   left pending, never to settle, as `__unload` leaves it, so a `pushState`

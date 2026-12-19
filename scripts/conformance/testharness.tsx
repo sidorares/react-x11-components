@@ -938,7 +938,9 @@ function Tab(props: {
       // as the session tells of it; to another document's, loads it
       go: (delta) => {
         const to = session.go(delta);
-        if (to) load(to.url, to.document);
+        // asked for as the navigation that made the entry was
+        // (`Sec-Fetch-Site`), not as the host's own
+        if (to) load(to.url, to.document, undefined, to.source);
       },
       // `document.cookie` is the jar the network sends with, a jar a test
       cookies: network.cookies ?? undefined,

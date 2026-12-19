@@ -631,7 +631,15 @@ export function useScripts(
     // one shown with no session hears only where
     const session = link ? null : (latest.current.session ?? null);
     const arrival = session
-      ? arriveAt(session, address.current, latest.current.redirects)
+      ? arriveAt(
+          session,
+          address.current,
+          latest.current.redirects,
+          // what sent its window here, where the host says, else a
+          // window's opener
+          latest.current.sentBy ??
+            (latest.current.popup as Popup | null | undefined)?.source,
+        )
       : null;
     release({});
     setAdopted(NO_SHEETS);

@@ -24,6 +24,7 @@
 // kept out of the class, in `STATES`, so the class's declaration is the
 // host's API alone.
 import { withoutFragmentDirective } from '../text-fragments.js';
+import type { HtmlNavigationSource } from '../popups.js';
 import type { UrlClass } from './platform.js';
 
 declare const crypto: { randomUUID?(): string } | undefined;
@@ -43,6 +44,12 @@ export interface HtmlSessionEntry {
   readonly key: string;
   /** Its navigation API id, which no other entry has. */
   readonly id: string;
+  /** The document that sent its window to it, where one did: what a step
+   *  back to it or forward to it is asked for as (`Sec-Fetch-Site`), its
+   *  document state's initiator origin and referrer (HTML 7.4.1.2), with no
+   *  user behind it and nothing prefetched. Absent for the host's own
+   *  navigation, which is no site's. */
+  readonly source?: HtmlNavigationSource;
   /** The document it is an entry of: the entries one document's own
    *  navigations made share a number, and no two documents do. A reload,
    *  or a traversal to an entry whose document has gone, makes the
@@ -240,6 +247,10 @@ interface SessionState {
    *  document writes its entries anew as they change (`writeSession`), and
    *  beside them, which a host may write out, never in them. */
   initiators: Map<number, SessionInitiator>;
+  /** What sent each document's window to it, by its number, where the host
+   *  said (`arriveAt`'s `sentBy`), kept beside the entries as `initiators`
+   *  is, for a step back to it to be asked for as it was. */
+  sources: Map<number, HtmlNavigationSource>;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -261,6 +272,7 @@ function stateOf(session: HtmlSessionHistory): SessionState {
       kept: new Map(),
       inbound: null,
       initiators: new Map(),
+      sources: new Map(),
     };
     STATES.set(session, state);
   }
@@ -322,6 +334,26 @@ function publicOf(record: SessionRecord): HtmlSessionEntry {
     key: record.key,
     id: record.id,
     document: record.doc,
+  };
+}
+
+/** An entry as a step to it is answered: with what sent its window to its
+ *  document, for the host to ask for it as that navigation did. */
+function steppedTo(
+  record: SessionRecord,
+  state: SessionState,
+): HtmlSessionEntry {
+  const sent = state.sources.get(record.doc);
+  return {
+    ...publicOf(record),
+    ...(sent && {
+      source: {
+        origin: sent.origin,
+        user: false,
+        ...(sent.referrer !== undefined && { referrer: sent.referrer }),
+        ...(sent.referrerPolicy && { referrerPolicy: sent.referrerPolicy }),
+      },
+    }),
   };
 }
 
@@ -440,7 +472,7 @@ export class HtmlSessionHistory {
       return null;
     }
     state.plan = { type: 'traverse', key: target.key };
-    return publicOf(target);
+    return steppedTo(target, state);
   }
 
   /** The next document shown with this session is the current entry's
@@ -560,6 +592,9 @@ export function arriveAt(
   /** Where the responses that redirected the document here came from,
    *  first first (`HtmlScripts.redirects`). */
   redirects: readonly { url: string }[] = [],
+  /** The document that sent the window here, where the host said
+   *  (`HtmlScripts.sentBy`): kept for a step back to a new entry. */
+  sentBy?: HtmlNavigationSource,
 ): SessionArrival {
   const state = stateOf(session);
   const plan = state.plan;
@@ -605,6 +640,7 @@ export function arriveAt(
     }
     entry = record;
     if (plan?.initiator) state.initiators.set(record.doc, plan.initiator);
+    if (sentBy) state.sources.set(record.doc, sentBy);
   }
   leave(state, left, from, entry);
   const initiator = state.initiators.get(entry.doc);
