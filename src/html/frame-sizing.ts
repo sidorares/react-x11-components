@@ -62,10 +62,11 @@ export function setFrameContentSize(
   if (doc) WATCHERS.get(doc)?.(frame);
 }
 
-/** Whether a document opted in to give its frame its size: a
+/** What a document says to give its frame its size: the `content` of a
  *  `<meta name=responsive-embedded-sizing>` in its `<head>`, which is where
- *  the parser leaves one met before the `<body>` opened. */
-export function respondsToEmbedding(doc: Document): boolean {
+ *  the parser leaves one met before the `<body>` opened, `''` where it has
+ *  none, and null where there is no such element. */
+export function respondsToEmbedding(doc: Document): string | null {
   for (const top of doc.children) {
     if (top.type !== 'tag' || (top as Element).name !== 'html') continue;
     for (const part of (top as Element).children) {
@@ -77,10 +78,75 @@ export function respondsToEmbedding(doc: Document): boolean {
           ((el as Element).attribs.name ?? '').toLowerCase() ===
             'responsive-embedded-sizing'
         ) {
-          return true;
+          return (el as Element).attribs.content ?? '';
         }
       }
     }
+  }
+  return null;
+}
+
+/** A scheme's port where an origin names none. */
+const DEFAULT_PORTS: Record<string, string> = {
+  'http:': '80',
+  'https:': '443',
+  'ws:': '80',
+  'wss:': '443',
+};
+
+/** An origin source: a scheme, a host with an optional `*.` before it, and
+ *  an optional port, `*` for any. */
+const ORIGIN_SOURCE =
+  /^([a-z][a-z0-9+.-]*:)\/\/(\*\.)?([^\s:/]+)(?::(\d+|\*))?\/?$/i;
+
+/**
+ * Whether the document around a frame may be given the frame's document's
+ * size: the `<meta name=responsive-embedded-sizing>` content says
+ * `allow-origins=` — so, in its case — and then an origin list that names
+ * the embedder's origin, as CSP's source expressions name one: `*` any,
+ * `'self'` the document's own origin, `'none'` none, `https:` any of that
+ * scheme, `https://*.example.com` its subdomains and not it. A meta with no
+ * content, or with an empty list, gives nothing; nor does any other
+ * spelling. With no embedder's origin said, the document's own is taken.
+ */
+export function embeddingAllowed(
+  content: string | null,
+  embedder: string | undefined,
+  self: string,
+): boolean {
+  const PREFIX = 'allow-origins=';
+  if (content === null || !content.startsWith(PREFIX)) return false;
+  const origin = embedder ?? self;
+  let at: URL | null = null;
+  try {
+    if (origin !== 'null') at = new URL(origin);
+  } catch {
+    at = null;
+  }
+  for (const token of content.slice(PREFIX.length).split(/[\t\n\f\r ]+/)) {
+    if (!token) continue;
+    if (token === '*') return true;
+    if (token === "'self'") {
+      if (origin !== 'null' && origin === self) return true;
+      continue;
+    }
+    if (!at) continue;
+    if (/^[a-z][a-z0-9+.-]*:$/i.test(token)) {
+      if (token.toLowerCase() === at.protocol) return true;
+      continue;
+    }
+    const m = ORIGIN_SOURCE.exec(token);
+    if (!m) continue;
+    const [, scheme, wild, host, port] = m;
+    if (scheme.toLowerCase() !== at.protocol) continue;
+    const name = host.toLowerCase();
+    const matchesHost = wild
+      ? at.hostname.endsWith('.' + name)
+      : at.hostname === name;
+    if (!matchesHost) continue;
+    const want = port ?? DEFAULT_PORTS[at.protocol] ?? '';
+    const have = at.port || DEFAULT_PORTS[at.protocol] || '';
+    if (want === '*' || want === have) return true;
   }
   return false;
 }

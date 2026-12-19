@@ -8913,6 +8913,12 @@ with a function in it going over half way.
   frame gives it none.
   A document that goes on to another that did not opt in takes its frame
   back to 300 by 150.
+  Opting in is a `content` of `allow-origins=`, in that case, then a list of
+  the origins that may embed the document, read as CSP's source expressions:
+  `*`, `'self'`, `'none'`, a scheme (`https:`), an origin, and a host with
+  `*.` for its subdomains alone.
+  The origin of the document the `<iframe>` is in has to be one of them; a
+  meta with no `content`, an empty list or any other spelling opts nothing in.
 
 A minimum of one wins over a smaller `max-width`, as a length does: a flex or
 grid item `min-width: max-content; max-width: 20px` is as wide as its content.
