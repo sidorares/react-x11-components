@@ -145,6 +145,9 @@ interface ScriptFace {
   added: boolean;
   /** Told what came of a load no `load()` asked for: text in it did. */
   done: (ok: boolean) => void;
+  /** Told such a load started, before `done`: the face is loading, and
+   *  its set with it (CSS Font Loading 3, 2.5). */
+  started?: () => void;
 }
 
 type Ask = (
@@ -344,6 +347,11 @@ export class WebFonts implements FontFamilies {
   /** What the sheets declare, and what a page's scripts made. */
   private _sheetFaces: DeclaredFace[] = [];
   private _scripted = new Map<number, ScriptFace>();
+  /** Told, by its key, that a face of the sheets' started to load and then
+   *  what came of it, for `document.fonts`'s `loading`, `loadingdone` and
+   *  `loadingerror` (CSS Font Loading 3, 2.5): null as it starts, then
+   *  whether it loaded. A face a page's script made is told its own way. */
+  faceEvents: ((key: string, ok: boolean | null) => void) | null = null;
 
   constructor(app: unknown, ask: Ask, changed: () => void, fallback: string) {
     this._app = app !== null && typeof app === 'object' ? app : null;
@@ -1070,6 +1078,23 @@ export class WebFonts implements FontFamilies {
     return out;
   }
 
+  /** How a face of the sheets' is told to `faceEvents`, by its key; none
+   *  where nothing listens. */
+  private _ruleTold(face: Face): Pick<ScriptFace, 'done' | 'started'> | null {
+    const tell = this.faceEvents;
+    if (!tell) return null;
+    let key: string | null = null;
+    for (const [k, f] of this._keyed()) {
+      if (f === face) {
+        key = k;
+        break;
+      }
+    }
+    if (key === null) return null;
+    const at = key;
+    return { started: () => tell(at, null), done: (ok) => tell(at, ok) };
+  }
+
   /** Whether a page's script has put a face among the document's. */
   get scripted(): boolean {
     for (const face of this._scripted.values()) if (face.added) return true;
@@ -1082,8 +1107,9 @@ export class WebFonts implements FontFamilies {
     rule: FontFaceRule,
     element: Element,
     done: (ok: boolean) => void,
+    started?: () => void,
   ): void {
-    this._scripted.set(id, { rule, element, added: false, done });
+    this._scripted.set(id, { rule, element, added: false, done, started });
   }
 
   /** What a page set on a face after making it, which it is matched by from
@@ -1393,14 +1419,21 @@ export class WebFonts implements FontFamilies {
     }
     const registry = registryOf(app);
     const key = faceKey(face.name, face.rule);
+    const scripted =
+      face.script === undefined
+        ? this._ruleTold(face)
+        : this._scripted.get(face.script);
     if (registry.ready.has(key)) {
       arrive(face, registry);
       this._arrived.push(face);
+      scripted?.started?.();
+      scripted?.done(true);
       return 'ready';
     }
     face.state = 'loading';
     const waiting = registry.pending.get(key);
     if (waiting) {
+      scripted?.started?.();
       void waiting.then((ok) => this._settled(face, ok));
       return 'loading';
     }
@@ -1500,13 +1533,19 @@ export class WebFonts implements FontFamilies {
         this._settled(face, false);
       }
     };
+    // a face a page's script made hears that its load started, and what
+    // came of one that settled before this returns, as one that settles
+    // later hears it from `_settled`
+    scripted?.started?.();
     const outcome = next();
     sync = false;
     if (outcome === 'none') {
       finish(false);
       face.state = 'failed';
+      scripted?.done(false);
       return 'failed';
     }
+    if (outcome === 'ready') scripted?.done(true);
     return outcome === 'ready' ? 'ready' : 'loading';
   }
 
@@ -1607,6 +1646,7 @@ export class WebFonts implements FontFamilies {
     if (ok) this._arrived.push(face);
     else face.family.asked.clear();
     if (face.script !== undefined) this._scripted.get(face.script)?.done(ok);
+    else this._ruleTold(face)?.done(ok);
     this._forget();
     this._changed();
     if (!this.loading) for (const resolve of this._waiting.splice(0)) resolve();

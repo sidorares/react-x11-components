@@ -21561,6 +21561,58 @@ metric(
   },
 );
 
+metric(
+  'document.fonts says loading and loadingdone for a face a style loads, and a face a script made that no source loads rejects',
+  async () => {
+    // WPT's test_datafont_same_origin and font-face-reject waited for good:
+    // nothing told the page of a load no load() asked for
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<style>@font-face { font-family: Brand; src: url(brand.ttf); }</style>
+       <p id=out></p>
+       <script>
+         const out = { heard: [] };
+         const fonts = document.fonts;
+         fonts.onloading = (e) => out.heard.push('loading:' + e.fontfaces.length);
+         fonts.onloadingdone = (e) =>
+           out.heard.push('done:' + e.fontfaces.map((f) => f.family).join());
+         fonts.onloadingerror = (e) =>
+           out.heard.push('error:' + e.fontfaces.map((f) => f.family).join());
+         const none = new FontFace('None', 'local("no-such-font-9a1a9f78")');
+         fonts.add(none);
+         none.loaded.then(
+           () => (out.none = 'loaded'),
+           (e) => (out.none = e.name),
+         );
+         window.go = () => {
+           for (const family of ['Brand', 'None']) {
+             const p = document.createElement('p');
+             p.style.fontFamily = family;
+             p.textContent = 'set in ' + family;
+             document.body.append(p);
+           }
+         };
+         window.done = () => {
+           out.status = none.status;
+           document.getElementById('out').textContent = JSON.stringify(out);
+         };
+       </script>`,
+      { fonts: { 'brand.ttf': sans } },
+    );
+    await settle();
+    doc.run('go()');
+    await settle(40);
+    doc.run('done()');
+    const out = JSON.parse(doc.text('out'));
+    assert.equal(out.none, 'NetworkError');
+    assert.equal(out.status, 'error');
+    assert.ok(out.heard.includes('done:Brand'), JSON.stringify(out.heard));
+    assert.ok(out.heard.includes('error:None'), JSON.stringify(out.heard));
+    assert.equal(out.heard[0], 'loading:0', JSON.stringify(out.heard));
+    doc.result.unmount();
+  },
+);
+
 test("a FontFace's descriptors are read by their grammar and written as a browser writes them", async () => {
   // CSS Font Loading 3, 2.1: each is parsed as its `@font-face` descriptor,
   // and one that is none is a `SyntaxError`; `width` is `stretch`'s other
