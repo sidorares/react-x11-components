@@ -7207,9 +7207,18 @@ export class HtmlViewNode extends Node {
       // — up to an eighth of the document, past which the build of all of
       // it the other way costs less
       const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+      // A marker is no box, and is made with its item as the boxes are
+      // built: one that reads the side that moved, under an item whose own
+      // style may come out as it was, is built again with the item, where
+      // a restyle in place kept the marker of the first width
+      // (css-pseudo/marker-content-014)
+      const markers =
+        cascade.pseudoReadsViewport(sides) &&
+        [...readers].some((el) => !!this._boxOf(tree, el)?.marker);
       const inPlace =
         readers.size > 0 &&
         !rootReads &&
+        !markers &&
         !(rootFont && cascade.pseudoReadsRoot(rootFont));
       // and a `::before` or an `::after` that reads it is made again with
       // its element, which is among the readers (`viewportReaders`): Apple's
