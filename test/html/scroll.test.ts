@@ -179,7 +179,11 @@ metric(
       });
     }
     const result = await renderX11(
-      h('box', { style: { width: 400, height: 400, overflow: 'scroll' } }, h(Doc)),
+      h(
+        'box',
+        { style: { width: 400, height: 400, overflow: 'scroll' } },
+        h(Doc),
+      ),
       { width: 400, height: 400, fonts: FONTS! },
     );
     await act();
