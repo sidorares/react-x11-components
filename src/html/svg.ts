@@ -57,6 +57,7 @@ import {
 import type { UnitContext } from './css/values.js';
 import { mapRect, multiply } from './css/transform.js';
 import { drawImageSized } from './draw-image.js';
+import { pathDataPrefix } from './path-data.js';
 import type { Matrix } from './css/transform.js';
 
 export { isSvgRoot, quotedFamilies };
@@ -1389,6 +1390,8 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether a path in it has an error in its data (`pathsToCut`). */
+  private _badPaths = false;
   /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
    *  which the copy draws through the document (`DrawingFilter`). Null until
    *  asked: a paint asks before the first draw works it out, and a drawing
@@ -2307,6 +2310,7 @@ export class SvgDrawing {
       this._uses = needsExpanding(root);
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
+      this._badPaths = pathsToCut(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
     }
@@ -2347,6 +2351,7 @@ export class SvgDrawing {
         shapes ||
         this._outside ||
         this._colours ||
+        this._badPaths ||
         this._images ||
         this.filteredWith(shapes) ||
         smil ||
@@ -3471,6 +3476,24 @@ const WORKED_COLOUR =
  * later one, unread, painted nothing: tldraw's logo is a mask of such a
  * drawing, and draw.io's grid a `light-dark()`.
  */
+/** Whether a path in the drawing has an error in its data, which the copy
+ *  cuts it at (`pathDataPrefix`): ntk's parser never sees what is past it. */
+function pathsToCut(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    if (localName(el.name) === 'path') {
+      const d = el.attribs.d;
+      if (d !== undefined && pathDataPrefix(d) !== d) return true;
+    }
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const local = localName((child as Element).name);
+      if (local !== 'foreignobject' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
 function coloursToWorkOut(root: Element): boolean {
   const walk = (el: Element): boolean => {
     const attribs = el.attribs;
@@ -4667,6 +4690,11 @@ function copyTree(
     // and so is a rectangle's corner's (SVG 2, 10.3 and 10.4)
     const local = localName(el.name);
     if (local === 'ellipse' || local === 'rect') autoRadii(attribs);
+    // a path is drawn up to its data's first error, and ntk's parser is
+    // handed nothing past it (`pathDataPrefix`)
+    if (local === 'path' && attribs.d !== undefined) {
+      attribs.d = pathDataPrefix(attribs.d);
+    }
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
     // into it (`ForeignPainter`) from the element: the copy holds none of
@@ -5636,7 +5664,7 @@ function reachOf(
       break;
     case 'path': {
       const parse = parseSvgPath();
-      const d = el.attribs.d;
+      const d = pathDataPrefix(el.attribs.d ?? '');
       if (!parse || !d) break;
       const points: number[] = [];
       try {
