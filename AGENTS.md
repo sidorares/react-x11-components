@@ -12120,6 +12120,12 @@ clone — reads what a page left in its content. Made as a copy, it was what the
 template held the first time, and from the second time on Vue moved nothing out
 of the one `<template>` it keeps for its static trees. **Anything new that puts
 a template's children somewhere else takes `content` with it.**
+And once a page has asked for `content`, the children's parent is the
+content, which has none, so **anything that walks up across a template's
+content goes on to its template through `CONTENT_HOSTS`**, as the
+pre-insert check does (DOM's host-including inclusive ancestor): stopping at
+the content, it let a page put a template's ancestor in its content, and
+every walk down that tree went round for good.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
