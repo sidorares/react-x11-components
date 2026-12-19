@@ -645,6 +645,10 @@ export const COLOR_SOURCES: Partial<
  */
 export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   const value = style[key];
+  // a background that paints no colour is transparent black, which runs as
+  // any colour does (CSS Color 4, 12.3): kept as null, its initial value,
+  // it ran to nothing and no transition started from it
+  if (value === null && key === 'backgroundColor') return 'rgba(0, 0, 0, 0)';
   const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
   if (!sourceKey || typeof value !== 'string') return value;
   let text = liveSource(value, style[sourceKey] as string | null);
