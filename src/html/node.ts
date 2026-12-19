@@ -596,6 +596,7 @@ import {
 } from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
+import { unitsPerEmOf, verticalAdvanceOf } from './font-tables.js';
 // Through the inline module rather than a second cache: the offsets table for
 // a layout is built once, on the first selection that needs it.
 import {
@@ -5538,7 +5539,10 @@ export class HtmlViewNode extends Node {
         fonts
           ? (face, of) => xHeightOf(fonts, primary(face), of === 'cap')
           : null,
-        fonts ? (face, text) => zeroWidthOf(fonts, primary(face), text) : null,
+        fonts
+          ? (face, text, vertical) =>
+              zeroWidthOf(fonts, primary(face), text, vertical)
+          : null,
         fonts ? (face) => normalLineOf(fonts, primary(face)) : null,
         faces.length || this._webFonts.scripted ? this._webFonts : null,
         null,
@@ -33471,12 +33475,14 @@ function zeroWidthOf(
   fonts: FontsLike,
   face: MetricFace,
   text = '0',
+  vertical = false,
 ): number | null {
   const { family, size, weight, stretch } = face;
   // a run is upright or slanted, as `inline.ts` sets one
   const style = face.style === 'normal' ? 'normal' : 'italic';
   try {
     const run = { family, size, weight, style, stretch } as const;
+    if (vertical) return downAdvanceOf(fonts, run, text);
     const { width } = fonts.layout([{ text, ...run }], run, {});
     // no width is the glyph's own, or that of the box a face with no such
     // glyph draws for it, which says nothing
@@ -33490,6 +33496,36 @@ function zeroWidthOf(
   } catch {
     return null;
   }
+}
+
+/** How far down a vertical line `text` set upright advances: the vertical
+ *  advances its face's `vmtx` gives the glyphs its `vert` layout came to,
+ *  as an upright cell is laid out (`uprightItems`); null where the face has
+ *  no such table or the engine hands over no glyphs. */
+function downAdvanceOf(
+  fonts: FontsLike,
+  run: Omit<TextRun, 'text'>,
+  text: string,
+): number | null {
+  const layout = fonts.layout([{ text, ...run, features: { vert: 1 } }], run, {});
+  let total = 0;
+  for (const line of layout.lines) {
+    for (const placed of line.runs) {
+      const r = placed.run as unknown as {
+        font?: unknown;
+        size?: number;
+        glyphs?: readonly { id: number }[];
+      };
+      const units = unitsPerEmOf(r.font);
+      if (!r.glyphs || !r.size || !units) return null;
+      for (const g of r.glyphs) {
+        const advance = verticalAdvanceOf(r.font, g.id);
+        if (advance === null) return null;
+        total += (advance * r.size) / units;
+      }
+    }
+  }
+  return total > 0 ? total : null;
 }
 
 /** A face's own line height, as the engine reports it: null where it
