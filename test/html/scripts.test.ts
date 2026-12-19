@@ -32047,3 +32047,24 @@ test("a quirks document's percentage height resolves through the auto blocks aro
     assert.equal(log, want, doctype || 'quirks');
   }
 });
+
+test('a dialog form closes with its submitter’s optional value: none without a value attribute, the empty string from submit(), an image button’s point', async () => {
+  // HTML 4.10.21.3, step 11, as WPT's dialog-form-submission has it
+  const doc = await hosted(
+    '<dialog id="d"><form id="f" method="dialog">' +
+      '<button id="b">b</button>' +
+      '<input id="i" type="image" alt="i" width="40" height="40"></form></dialog>' +
+      '<p id="out"></p><script>' +
+      'var r = [], d = document.getElementById("d"), b = document.getElementById("b");' +
+      'var f = document.getElementById("f");' +
+      'd.returnValue = "initial"; d.showModal(); b.click(); r.push(d.open + ":" + d.returnValue);' +
+      'd.showModal(); b.value = "sushi"; b.click(); r.push(d.returnValue);' +
+      'd.returnValue = "undefined"; d.showModal(); f.submit(); r.push(d.open + ":[" + d.returnValue + "]");' +
+      'd.showModal(); document.getElementById("i").click(); r.push(d.returnValue);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'false:initial|sushi|false:[]|0,0');
+});

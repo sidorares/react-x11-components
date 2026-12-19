@@ -57350,19 +57350,22 @@ export function installDom(
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
-    // submitter's, and sends nothing (HTML 4.10.21.3, step 11). An image
-    // button's is the point it was pressed at, which only the host has,
-    // and leaves the return value as it was here
+    // submitter's, and sends nothing (HTML 4.10.21.3, step 11)
     if (method === 'dialog') {
       let dialog: Any = form.parentNode;
       while (dialog && !(dialog instanceof HTMLDialogElement)) {
         dialog = dialog.parentNode;
       }
       if (!dialog) return;
-      const image =
-        submitter instanceof HTMLInputElement && submitter.type === 'image';
-      const result =
-        submitter && !image ? (submitter.getAttribute('value') ?? '') : null;
+      // the submitter's optional value: an image button's selected point,
+      // or a value attribute, and none where it has none, which leaves the
+      // return value as it was; a `submit()`, with no submitter, closes it
+      // with the empty string, as every engine has it
+      let result: string | null = '';
+      if (submitter instanceof HTMLInputElement && submitter.type === 'image') {
+        const [x, y] = imageCoordinates.get(submitter) ?? [0, 0];
+        result = `${x},${y}`;
+      } else if (submitter) result = submitter.getAttribute('value');
       closeDialog(dialog, result);
       return;
     }
