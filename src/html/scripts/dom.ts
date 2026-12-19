@@ -38778,6 +38778,19 @@ export function installDom(
     call('timer', id, timeout, repeat, urgent);
     return id;
   };
+  /** The window's timers, fetches and animation frame callbacks let go of
+   *  unrun, for a document that takes its window's place (`replaceWith`).
+   *  A promise waiting on one never settles. */
+  const dropDocumentTasks = (): void => {
+    for (const id of [...timers.keys()]) clearTimer(id);
+    for (const id of [...fetches.keys()]) {
+      fetches.delete(id);
+      fetchBodies.delete(id);
+      keepaliveDone(id);
+      call('abortFetch', id);
+    }
+    frameCallbacks.clear();
+  };
   const clearTimer = (id: Any): void => {
     if (!timers.delete(Number(id))) return;
     call('clearTimer', Number(id));
@@ -58286,6 +58299,13 @@ export function installDom(
       // this realm's window stays the window, where a browser makes a new
       // one
       replaceWith: (html) => {
+        // the document it leaves takes its tasks with it, as its realm would
+        // go in a browser: a timer it set, a fetch it made and an animation
+        // frame it asked for are never run, or answered, in the next one.
+        // WPT's dispatcher polls for its messages from a loop of fetches and
+        // timers, and the old document's loop took the messages meant for
+        // the new one's (cross-origin-opener-policy/javascript-url)
+        dropDocumentTasks();
         ownOpen.call(document);
         ownWrite.call(document, html);
         ownClose.call(document);
