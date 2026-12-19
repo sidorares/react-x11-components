@@ -13691,6 +13691,37 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
 });
 
+test('an access key focuses its element as a key does, ringed, and clicks what has an activation behaviour', async () => {
+  // HTML 6.7.3: Alt+Shift, or Ctrl+Option on a Mac, and the key. WPT's
+  // focus-visible-024 and -025
+  const doc = await hosted(
+    `<style>:focus-visible { outline: 3px solid green }</style>
+     <input id="c">
+     <div id="t" tabindex="0" accesskey="x">t</div>
+     <button id="b" accesskey="y z">b</button>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('b').onclick = () => r.push('click');
+       document.getElementById('c').focus();
+       window.show = () => {
+         const a = document.activeElement;
+         document.getElementById('out').textContent =
+           r.concat(a.id, getComputedStyle(a).outlineStyle).join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x78 /* x */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 't solid', doc.logs.join('\n'));
+  await userEvent.key(0x79 /* y */, { modifiers: ['Control', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
