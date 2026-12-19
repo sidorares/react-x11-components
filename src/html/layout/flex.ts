@@ -88,6 +88,7 @@ import {
   dominantBaselineOf,
   firstBaselineIn,
   itemBaselineOf,
+  replacedBaseline,
 } from './inline.js';
 import { TABLE_CONTENT } from './table.js';
 import {
@@ -5241,6 +5242,10 @@ function itemBaseline(item: Box, fonts: FontsLike | null): number {
     const found = fonts
       ? dominantBaselineOf(item, fonts)
       : firstBaselineIn(item);
+    if (found !== null) return found - item.y;
+  } else {
+    // a field's text (`replacedBaseline`)
+    const found = replacedBaseline(item);
     if (found !== null) return found - item.y;
   }
   return item.height;

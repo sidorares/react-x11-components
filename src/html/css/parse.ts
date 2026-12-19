@@ -257,6 +257,9 @@ export interface Stylesheet {
 export interface FeatureValuesRule {
   families: string[];
   values: [type: string, name: string, numbers: number[]][];
+  /** Its cascade layer, as a `@property`'s (`PropertyRule.layer`): a name
+   *  of a later layer's rule goes over one of an earlier layer's. */
+  layer?: readonly number[] | null;
 }
 
 const FEATURE_TYPES = new Set([
@@ -1000,7 +1003,7 @@ export function parseStylesheet(
           if (fn) (sheet.functions ??= []).push({ ...fn, media, layer });
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
-          if (rule) (sheet.featureValues ??= []).push(rule);
+          if (rule) (sheet.featureValues ??= []).push({ ...rule, layer });
         } else if (name === 'counter-style' && at.block !== null) {
           (sheet.counterStyles ??= []).push({
             prelude: at.prelude,
@@ -4749,6 +4752,41 @@ export function faceMatching(
     style: slant === 'normal' ? 'normal' : 'italic',
     ...(/^oblique\b/.test(slant) && { oblique: true as const }),
     stretch,
+  };
+}
+
+/**
+ * A face `new FontFace` made, as a page's setters left it: its family, its
+ * matching descriptors and its `unicode-range`, which a page may change
+ * after making it (CSS Font Loading 3, 2.1), each read as the constructor
+ * reads it. Null where one is no value of its kind, and the face is as it
+ * was.
+ */
+export function faceUpdated(
+  rule: FontFaceRule,
+  name: string,
+  init: FontFaceInit,
+): FontFaceRule | null {
+  const matching = faceMatching(init);
+  if (!matching) return null;
+  const unicodeRange =
+    init.unicodeRange === undefined ? null : unicodeRanges(init.unicodeRange);
+  if (init.unicodeRange !== undefined && !unicodeRange) return null;
+  const { weightUnset: _unset, ...rest } = rule as FontFaceRule & {
+    weightUnset?: true;
+  };
+  return {
+    ...rest,
+    family: faceFamily(name) ?? name,
+    ...matching,
+    // `U+0-10FFFF` is every code point, which no range at all stands for
+    unicodeRange:
+      unicodeRange &&
+      unicodeRange.length === 1 &&
+      unicodeRange[0][0] === 0 &&
+      unicodeRange[0][1] >= 0x10ffff
+        ? null
+        : unicodeRange,
   };
 }
 
