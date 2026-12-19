@@ -173,6 +173,17 @@ function atDecode(frames: Frame[], dts: number): number {
   return low;
 }
 
+/** Where the last of `frames` ends, by `at`: a frame of no duration, as an
+ *  MP4's last sample may say it has (WPT's test-boxes-video.mp4), takes the
+ *  spacing of the frame before it, or the stream's end would be no later
+ *  than where its last segment starts. */
+function tailEnd(frames: Frame[], at: 'dts' | 'pts'): number {
+  const last = frames[frames.length - 1];
+  if (last.duration > 0) return last[at] + last.duration;
+  const before = frames[frames.length - 2];
+  return before ? last[at] + Math.max(0, last[at] - before[at]) : last[at];
+}
+
 /** MSE's track buffer (3.5.8): a track's coded frames in decode order. */
 class TrackBuffer {
   frames: Frame[] = [];
@@ -865,8 +876,10 @@ export class Feed {
         cut = i;
       }
       const taken = frames.slice(first, cut);
-      const last = taken[taken.length - 1];
-      next = cut < frames.length ? frames[cut].dts : last.dts + last.duration;
+      next = cut < frames.length ? frames[cut].dts : tailEnd(taken, 'dts');
+      // a segment that takes the session nowhere would be listed again
+      // at once, for good
+      if (next <= s.videoNext) return false;
       start = head.dts - s.decodeOrigin;
       end = next - s.decodeOrigin;
       videoPart = { config: head.config, frames: taken, next };
@@ -893,8 +906,8 @@ export class Feed {
         cut = i;
       }
       const taken = frames.slice(first, cut);
-      const last = taken[taken.length - 1];
-      next = cut < frames.length ? frames[cut].pts : last.pts + last.duration;
+      next = cut < frames.length ? frames[cut].pts : tailEnd(taken, 'pts');
+      if (next <= s.audioNext) return false;
       start = head.pts - s.origin;
       end = next - s.origin;
       const part = { config: head.config, frames: taken, next };
