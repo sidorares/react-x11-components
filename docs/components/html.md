@@ -7815,8 +7815,8 @@ between rows, is not.
 Some properties are held and read back that nothing here lays out or paints by
 yet (`passive-properties.ts`): `accent-color`, `resize`, `scroll-behavior`,
 `hyphens`, the breaks, the `offset-` properties but `offset` itself,
-`transform-box`, `transform-style`, the overscroll behaviours and the rest of
-the table.
+`transform-box`, `transform-style`, the overscroll behaviours but the root's
+and the rest of the table.
 `el.style` takes each only as its grammar does, an inherited one passes to the
 children, and `getComputedStyle` and Typed OM read each at what was set or its
 initial value; what each would draw, a resize handle or a hyphen, is not
@@ -8648,6 +8648,10 @@ the box's writing mode.
 `overscroll-behavior-inline` and `-block` are `overscroll-behavior-x` and
 `-y` the same way, `chain` is a value of each, and `overscroll-behavior` sets
 both axes and reads back as one where they agree.
+The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
+axis keeps a wheel the viewport has no room for on that axis from scrolling
+what is around the document, a frame's page around a frame among them.
+A scroll container's own is not acted on yet: a wheel goes on past it.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
