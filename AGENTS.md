@@ -2401,7 +2401,9 @@ scripts, a container query of the canvas's size among what can say so
 where it is an `<area>`, and where the outermost `<svg>` around
 it has one, a drawing's element and the HTML in its `<foreignObject>`
 among them. **Anything new that has the focus taken by what has no box of
-the document's says so there.**
+the document's says so there**, and the rendering update's focus fixup asks
+the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
+a frame later what `focus()` took.
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
