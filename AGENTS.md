@@ -3704,7 +3704,10 @@ well**, or a `:has()` keeps what it answered of it. The states a page's
 script or a widget sets — `:modal`, `:popover-open`, `:fullscreen`,
 `:defined`, a `<select>`'s `:open`, the media pseudo-classes, a control's
 state — are told as a change of an attribute nothing has, and that refresh
-moves the clock. A
+moves the clock. `:modal` reads two of them, since the fullscreen element is
+modal too (Selectors 4, 9.5), and is answered beside `isModal`, which a
+dialog's inertness and placement read and a fullscreen element has no part
+in. A
 fragment refreshes nothing, so `Cascade.setTarget` moves it itself, and
 `div:has(:target)` had answered what it first did through every fragment
 after it. The pointer and the focus are the two that do not: a selector

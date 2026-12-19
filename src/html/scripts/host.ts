@@ -17092,7 +17092,8 @@ export class DomHost {
           : isDropDown(el) && !isPickerOpen(el),
       // one that takes an argument has a second parameter, as css-select
       // counts them
-      modal: (el) => isModal(el),
+      // and the fullscreen element (Selectors 4, 9.5)
+      modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),

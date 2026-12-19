@@ -459,6 +459,14 @@ export function installDom(
       ) {
         afterPopoverOp();
       }
+      if (
+        afterFullscreenOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterFullscreenOp();
+      }
     } else if (
       customElementsDefined &&
       !copying &&
@@ -687,6 +695,9 @@ export function installDom(
   /** What an op that changes the tree is followed by while a popover shows
    *  in a stack: a popover taken out takes those above it (`popoversGone`). */
   let afterPopoverOp: (() => void) | null = null;
+  /** What an op that changes the tree owes the document's fullscreen
+   *  elements, while there is one (`fullscreenGone`). */
+  let afterFullscreenOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -37780,6 +37791,21 @@ export function installDom(
     }
     return null;
   };
+  /** A fullscreen element taken out of the document is fullscreen no
+   *  longer, which the host undid as it went (Fullscreen 2, the removing
+   *  steps): the document exits fullscreen where it was the fullscreen
+   *  one, and hears `fullscreenchange` of it as `exitFullscreen()` has it
+   *  told. */
+  const fullscreenGone = (): void => {
+    const top = fullscreenStack[fullscreenStack.length - 1];
+    for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
+      const el = fullscreenStack[i];
+      if (!el.isConnected) fullscreenStack.splice(i, 1);
+    }
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+    if (top && !top.isConnected)
+      fullscreenEvent(top, 'fullscreenchange', () => {});
+  };
   /** `fullscreenchange` or `fullscreenerror`, in a task of its own, at the
    *  element where it is still in the document, and at the document where
    *  it is not (Fullscreen 2, "run the fullscreen steps"). */
@@ -37826,6 +37852,7 @@ export function installDom(
         const at = fullscreenStack.indexOf(el);
         if (at >= 0) fullscreenStack.splice(at, 1);
         fullscreenStack.push(el);
+        afterFullscreenOp = fullscreenGone;
         fullscreenEvent(el, 'fullscreenchange', () => resolve(undefined));
       });
     },
