@@ -23,7 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
-import { embedderPolicyOf } from './coop.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -1268,6 +1268,8 @@ export class PageWorkers implements PageWorkersLike {
         source: string | null;
         policy: string;
         csp?: [string, string][];
+        /** Its embedder policy, its response's (HTML 7.1.4). */
+        embedder?: EmbedderPolicy;
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
