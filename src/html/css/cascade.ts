@@ -6525,20 +6525,32 @@ export class Cascade {
     if (takes) this._takeOver(before);
     else this._makeMatchers(documentElement);
     const breakpoints = new Set<number>();
-    for (const sheet of sheets) {
-      // a family's feature values, a name's last over any before it
-      for (const { families, values } of sheet.featureValues ?? []) {
-        const all = (this.featureValues ??= new Map());
-        for (const family of families) {
-          let types = all.get(family);
-          if (!types) all.set(family, (types = new Map()));
-          for (const [type, name, numbers] of values) {
-            let names = types.get(type);
-            if (!names) types.set(type, (names = new Map()));
-            names.set(name, numbers);
-          }
+    // a family's feature values, a name's last over any before it, in
+    // layer order and then document order: a later layer's rule goes over
+    // an earlier layer's wherever it is (WPT's
+    // font-variant-alternates-layers)
+    const featureRules = sheets
+      .flatMap((sheet) => sheet.featureValues ?? [])
+      .map((rule, order) => ({ rule, order }))
+      .sort(
+        (a, b) =>
+          compareLayers(a.rule.layer ?? null, b.rule.layer ?? null) ||
+          a.order - b.order,
+      );
+    for (const { rule } of featureRules) {
+      const { families, values } = rule;
+      const all = (this.featureValues ??= new Map());
+      for (const family of families) {
+        let types = all.get(family);
+        if (!types) all.set(family, (types = new Map()));
+        for (const [type, name, numbers] of values) {
+          let names = types.get(type);
+          if (!names) types.set(type, (names = new Map()));
+          names.set(name, numbers);
         }
       }
+    }
+    for (const sheet of sheets) {
       // a counter style's rule whole over any before it of its name in
       // its layer or an earlier one (`counterStyles`)
       for (const {
@@ -9411,6 +9423,7 @@ export class Cascade {
         // in the container's CSS pixels (CSS Viewport 1, 5)
         const zoom = style.effectiveZoom;
         const root = this._root;
+        const rootZoom = root ? zoom / root.effectiveZoom : 1;
         const ctx: UnitContext = {
           em: style.fontSize,
           rem: root
@@ -9423,6 +9436,19 @@ export class Cascade {
               ? (this._lineHeightOf(root) * zoom) / root.effectiveZoom
               : this._lineHeightOf(style);
           },
+          // and its font-relative lengths of every kind the container's,
+          // the root's for the root's units, as a style's are
+          ex: () => this._exOf(style),
+          cap: () => this._capOf(style),
+          ch: () => this._chIn(style, style),
+          ic: () => this._icIn(style, style),
+          lh: () => this._lineHeightOf(style),
+          rex: () => this._rootFace(this._exOf(root ?? style) * rootZoom),
+          rcap: () => this._rootFace(this._capOf(root ?? style) * rootZoom),
+          rch: () =>
+            this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
+          ric: () =>
+            this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
           vw: this.viewportWidth * zoom,
           vh: this.viewportHeight * zoom,
           viewport: this._queryViewportRead,

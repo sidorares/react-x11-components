@@ -2176,7 +2176,10 @@ boxes are kept: a change only of ink, or of what nothing draws — under
 `display: none` before and after, which `_restyleInPlace` takes whatever
 the change is, since no box shows it. Node's API pages hold a hidden picker
 `max-width: 75vw`, and every step of a drag built the whole document's
-boxes for it. And since a layout follows, a change of a block's lengths
+boxes for it. A marker that reads the side is not: it is no box, made with
+its item as the boxes are built, so such an item is built again, where its
+own style comes out as it was and a restyle in place kept the marker of the
+first width (`markers` in `_update`). And since a layout follows, a change of a block's lengths
 alone is taken in place too (`lengths`, `lengthChange`): its width and its
 limits, its margins, paddings, offsets and gaps, on a block or a flex or
 grid box that is not replaced, an element's or a `::before`'s or an
@@ -2401,7 +2404,9 @@ scripts, a container query of the canvas's size among what can say so
 where it is an `<area>`, and where the outermost `<svg>` around
 it has one, a drawing's element and the HTML in its `<foreignObject>`
 among them. **Anything new that has the focus taken by what has no box of
-the document's says so there.**
+the document's says so there**, and the rendering update's focus fixup asks
+the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
+a frame later what `focus()` took.
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
@@ -3289,7 +3294,12 @@ script's `fetch` to a server. A style preload's `crossorigin` is its CORS
 mode, kept in the store's key as an image preload's is (`preloadSheetUrl`):
 **anything that looks a style preload up by its URL asks `preloadSheetUrl`**,
 or its `load` is looked for under a key nothing was asked by.
-A resource's destination is its kind's
+A cross-site request that carries its
+cookies, no top-level navigation, says `Sec-Fetch-Storage-Access: none`
+(Storage Access Headers), worked out at each hop beside the rest
+(`_crossSite`): no grant of the `storage-access` permission reaches the
+network, so **a network that learns of one says `inactive` or `active`
+there**, and nowhere else. A resource's destination is its kind's
 (`RESOURCE_DESTINATIONS`) but where its request says another
 (`ResourceRequest.destination`, a worklet's module's), and what an
 `<embed>` or an `<object>` asks for is a navigation of the element, whatever
@@ -5031,6 +5041,14 @@ vertical box a `last baseline` lines its items' last lines up by their
 central baselines, as a first one does (`dominantBaselineOf`); a grid put
 back across after it is laid out (`vertical-lr`) still keeps its fallback,
 the end.
+A replaced item has no baseline but a field's, a select's and an input
+button's, the text it shows, as on a line (`replacedBaseline`, read by
+`childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
+flex or grid item's baseline asks `replacedBaseline` of a replaced one**, or
+an `<input>` in an inline grid stands the grid on its bottom edge. In a
+vertical line it is still the alphabetic one of the field's own face, where
+a line aligns by central baselines: what is left of WPT's
+`grid-item-input-type-*`.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
@@ -5259,8 +5277,12 @@ where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
 navigate"): a timer by the navigable it goes to (`plannedNavigations`), which
 the next submission planned for that navigable, from any form, cancels, and
 so does that navigable's navigation to another document by anything else, a
-`location` set among them. A form's plan for another navigable stands, as in
-every engine: one form aimed at three frames in turn navigates all three.
+`location` set among them — but a link to a fragment of its own document
+aimed at that navigable, which gives way to the plan and goes nowhere
+(`keepsPlannedSubmission`): a link of `href="#"` whose click submits a form
+sends the form, as every engine has it and sites rely on. A form's plan for
+another navigable stands, as in every engine: one form aimed at three
+frames in turn navigates all three.
 And a click on a form's control, or its `requestSubmit()`, holds what the
 form submits until it is over (`holdSubmissions`, by the form's id, since
 what submits holds its wrapper or the proxy over it), the last held going as
@@ -5926,6 +5948,16 @@ each styled all of the page again. Six things are load-bearing:
   `async` script's write, and a module's own, still write nothing. **Anything
   new that runs a script element's code from a file raises it too**, or the
   page that script was written for is replaced by what it writes.
+- **A realm's own document opened again ends again** (`reopenOwn`, from
+  `_frameWrite` as it makes the document a parser of its own): its runner
+  forgets that it was parsed and loaded, so the end of the new parse tells
+  `DOMContentLoaded`, `load` and its frame's `load` once more. Its `open()`
+  runs in its own realm whoever calls it, since a same-origin frame's
+  `contentDocument` is that realm's document. WPT's `html5lib_write` reuses
+  each of its frames, a test at a time, and every second document of a frame
+  whose first had a script never loaded. **Anything new a runner tells once
+  for a document is reset there too**, or a document written a second time
+  waits for it.
 
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
@@ -5977,7 +6009,10 @@ so only the scan ever sees them. Five things are load-bearing.
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
   `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
-  `imageUrlOf`), are asked for by nobody here.
+  `imageUrlOf`), are asked for by nobody here. Its URL is resolved in the
+  document's encoding, as the element's will be (`resolveUrl`'s third
+  argument): a `<meta charset>` the scan meets past the prescan changes
+  none of it, and resolved as UTF-8 a query was another request.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -6568,6 +6603,14 @@ closes a way out a DOM binding opens by accident:
   (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
   `NAVIGATOR_DOCS` whose navigator it is called on**, never
   `this === navigator`, or a frame's navigator throws `Illegal invocation`.
+  Its `Function` is its own too (`frameWindowOf`): the page's constructor,
+  whose functions it notes as the window's (`FUNCTION_WINDOWS`), so that what
+  one throws as a callback — a listener, a handler, a timer, a microtask, an
+  animation frame callback — is reported at that window, as in a realm of its
+  own (Web IDL 3.11; `reportFor`), and `reportError` reports at the window it
+  is called on. **Anything new that runs a page's callback reports what it
+  throws through `reportFor`**, or a frame's function's error reaches the
+  page's `onerror`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,

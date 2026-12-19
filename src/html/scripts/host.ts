@@ -294,6 +294,11 @@ import {
   featureValuesText,
 } from '../css/feature-values-rule.js';
 import type { FeatureValuesParts } from '../css/feature-values-rule.js';
+import {
+  paletteValuesName,
+  paletteValuesParts,
+  paletteValuesText,
+} from '../css/palette-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
@@ -5095,6 +5100,10 @@ export class DomHost {
    *  (`_frameWrite`), has come to its end: set by the runner, which then
    *  takes it as parsed and loaded, as a view would tell it. */
   ownWritten: (() => void) | null = null;
+  /** The realm's own document opened again once its parse ended (HTML
+   *  8.4.2), whose parse and `load` are to come again: set by the runner,
+   *  which forgets that it was parsed and loaded. */
+  reopenOwn: (() => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -7631,8 +7640,21 @@ export class DomHost {
         opacity: false,
         visibility: true,
       }) ?? !!this._handle.elementRect(el);
-    if (!shown) return 0;
+    // what has no box at all is rendered where `focus()` takes it as such:
+    // relevant canvas fallback content and a drawing's element, which the
+    // fixup kept blurring a frame after they took the focus
+    if (!shown && (this._hasBox(el) || !this._renderedForFocus(el))) return 0;
     return isTabbable(el) ? 2 : 1;
+  }
+
+  /** Whether an element has a box, shown or not. */
+  private _hasBox(el: Element): boolean {
+    return (
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      }) ?? !!this._handle.elementRect(el)
+    );
   }
 
   /**
@@ -9640,6 +9662,33 @@ export class DomHost {
     // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
     // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
     // each serialized, or null where its name is no counter style's
+    // an `@font-palette-values` rule's parts and its text, as JSON, or
+    // null where it names no palette (`palette-values-rule.ts`)
+    [
+      'paletteValues',
+      function (op, a, b, c, d) {
+        const rule = text(a);
+        // the block's `{`, past an escaped one in the name (`--\{`)
+        const open = rule.search(/(?<!\\)\{/);
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = paletteValuesParts(
+          rule.slice(0, open).replace(/^@font-palette-values/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null
+          ? null
+          : JSON.stringify({ ...parts, text: paletteValuesText(parts) });
+      },
+    ],
+    [
+      'paletteValuesName',
+      function (op, a, b, c, d) {
+        return paletteValuesName(text(a)) !== null;
+      },
+    ],
     // an `@font-feature-values` rule's parts, as JSON, or null where it
     // is no rule (`feature-values-rule.ts`)
     [
@@ -13241,6 +13290,14 @@ export class DomHost {
         return JSON.stringify(match ?? { keys: [], found: false });
       },
     ],
+    // whether a `font` a worker's `fonts` is asked about is one: it has no
+    // document to match it against (CSS Font Loading 3, 2.6, step 1)
+    [
+      'fontQueryValid',
+      function (op, a, b, c, d) {
+        return fontQuery(text(a)) !== null;
+      },
+    ],
     // faces loaded by key, and the page told whether each did
     // (`__fontsLoaded`)
     [
@@ -13331,9 +13388,12 @@ export class DomHost {
     [
       'fontFaceSet',
       function (op, a, b, c, d) {
+        const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
+          family: string;
+        };
         this._fontsOf(a)
           ?.scriptFonts?.()
-          ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
+          ?.setFace(Number(b), String(family), init);
         return null;
       },
     ],
@@ -19685,6 +19745,9 @@ export class DomHost {
         driving: false,
       };
       this._openParsers.set(doc, parser);
+      // its own, which its runner took as parsed and loaded: what this
+      // parse reaches the end of is told again, its frame's `load` too
+      if (doc === this.document) this.reopenOwn?.();
     }
     const running = parser.running[parser.running.length - 1];
     // from a script of its own as it runs: in at the insertion point after
