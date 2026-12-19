@@ -752,6 +752,10 @@ export interface InternalHtmlProps extends HtmlProps {
   _preferredScheme?: 'light' | 'dark';
   /** The `<iframe>` a frame's document is drawn in (`Cascade.frameElement`). */
   _frameElement?: Element;
+  /** The origin of the document the `<iframe>` is in, which a document's
+   *  `<meta name=responsive-embedded-sizing>` names to give it its size
+   *  (`HtmlViewProps.embedderOrigin`). */
+  _embedderOrigin?: string;
   /** The document owes CSS events (`HtmlViewProps.onCssEventsOwed`). */
   _onCssEventsOwed?: () => void;
   /** Whether the page hears CSS events (`HtmlViewProps.cssEventsHeard`). */

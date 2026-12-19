@@ -36,9 +36,12 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { drawsGapRules } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
+  addressOrigin,
+  embeddingAllowed,
   respondsToEmbedding,
   setFrameContentSize,
   watchFrameSizes,
@@ -944,6 +947,10 @@ export interface HtmlViewProps {
   embedderScheme?: 'light' | 'dark';
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
+  /** The origin of the document that frame is in, which the document's
+   *  `<meta name=responsive-embedded-sizing>` has to allow before it gives
+   *  the frame its size (`embeddingAllowed`). Absent, the document's own. */
+  embedderOrigin?: string;
   /** What a `<canvas>` shows: an image `ctx.drawImage` takes — an ntk
    *  `Image` of the canvas's pixels — or null for nothing, drawn in its
    *  content box as an `<img>` is. `canvasChanged` says it changed. */
@@ -3380,7 +3387,16 @@ export class HtmlViewNode extends Node {
       }
       changed.push(box);
       const shift = drawnAtViewport(box) ? this._fixedShift() : null;
-      for (const bounds of [was.ink, boundsOf(box)]) {
+      const around = box.parent;
+      // where its container draws rules in its gaps, they are drawn by
+      // where it is (`drawsGapRules`), and the container's ink holds them
+      const ruling =
+        around && drawsGapRules(around) ? shapes.boxes.get(around) : undefined;
+      for (const bounds of [
+        was.ink,
+        boundsOf(box),
+        ...(ruling ? [ruling.ink, boundsOf(around!)] : []),
+      ]) {
         if (!bounds) continue;
         const ink = throughTransforms(bounds, box.parent);
         inks.push(
@@ -6594,6 +6610,19 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** The origin of the document's address, the `baseUrl` prop: what a
+   *  `'self'` in its `<meta name=responsive-embedded-sizing>` names. An
+   *  `about:srcdoc` or `about:blank` document is of the document it is
+   *  embedded in, whose origin its address does not say. */
+  private _ownOrigin(): string {
+    const props = this._props();
+    const url = props.baseUrl ?? '';
+    if (/^about:/i.test(url) && props.embedderOrigin) {
+      return props.embedderOrigin;
+    }
+    return addressOrigin(url);
+  }
+
   /**
    * The window's `requestResize()` (CSS Sizing 4, 5.3.2): the document's
    * pending style and layout brought up to date, and its frame given the
@@ -6665,7 +6694,11 @@ export class HtmlViewNode extends Node {
       // its first layout from here on says (CSS Sizing 4, 5.3.1)
       const frame = props.frameElement;
       if (frame) {
-        this._sizesFrame = respondsToEmbedding(doc);
+        this._sizesFrame = embeddingAllowed(
+          respondsToEmbedding(doc),
+          props.embedderOrigin,
+          this._ownOrigin(),
+        );
         this._frameSizeOwed = this._sizesFrame;
         if (!this._sizesFrame) setFrameContentSize(frame, null);
       }
@@ -21716,6 +21749,11 @@ export class HtmlViewNode extends Node {
         at = at.parent;
       }
       if (!at) return false;
+      // a box in a container that draws rules in its gaps moves them
+      // (`drawsGapRules`): the container's ink holds them
+      if (at.parent && drawsGapRules(at.parent) && !claim(at.parent)) {
+        return false;
+      }
       const row = was.rowOf(at);
       if (row >= 0) {
         const old = was.at(row);
