@@ -208,12 +208,17 @@ export function keepingFetchMode(
   };
 }
 
-/** The `Sec-Fetch-Mode` a request's headers carry, whatever its case. */
+/** The `Sec-Fetch-Mode` a request's headers carry, whatever its case: a
+ *  record, or the `[name, value]` pairs a `fetch` is handed where names keep
+ *  the case a page gave them (`casedHeaders`). */
 export function fetchModeOf(
-  headers: Record<string, string>,
+  headers: Record<string, string> | readonly (readonly [string, string])[],
 ): string | undefined {
-  for (const name of Object.keys(headers)) {
-    if (name.toLowerCase() === 'sec-fetch-mode') return headers[name];
+  const entries = Array.isArray(headers)
+    ? (headers as readonly (readonly [string, string])[])
+    : Object.entries(headers);
+  for (const [name, value] of entries) {
+    if (name.toLowerCase() === 'sec-fetch-mode') return value;
   }
   return undefined;
 }
@@ -262,8 +267,8 @@ export function loadHttp2Fetch(): Promise<Http2Fetch | null> {
           dispatcher: keepingFetchMode(
             () => own,
             fetchModeOf(
-              ((init as { headers?: Record<string, string> }).headers ??
-                {}) as Record<string, string>,
+              (init as { headers?: Parameters<typeof fetchModeOf>[0] })
+                .headers ?? {},
             ),
           ),
         });

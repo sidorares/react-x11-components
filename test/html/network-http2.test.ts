@@ -427,3 +427,35 @@ test('over https to a server that speaks HTTP/1.1 alone, a header name goes in t
   const names = new TextDecoder().decode(got.bytes).split(',');
   assert.ok(names.includes('THIS-is-A-test'), names.join(','));
 });
+
+test('over https, a request sends the Sec-Fetch-Mode it says, whichever protocol the server speaks', async (t) => {
+  // WPT's fetch/metadata: the names a page gave go to the fetch that may
+  // speak HTTP/2 as pairs, which `fetchModeOf` read as a record and found no
+  // mode in, so the mode undici writes was taken out and none went
+  const echo = (
+    req: { headers: Record<string, unknown> },
+    res: { end(body: string): void },
+  ) => res.end(String(req.headers['sec-fetch-mode'] ?? ''));
+  const h1 = createHttpsServer(certs!, echo);
+  const h2 = createSecureServer({ ...certs!, allowHTTP1: true }, echo);
+  for (const server of [h1, h2]) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  }
+  const roots = trusting.getCACertificates!('default');
+  trusting.setDefaultCACertificates!([...roots, certs!.cert]);
+  t.after(() => {
+    trusting.setDefaultCACertificates!(roots);
+    h1.close();
+    h2.close();
+  });
+  for (const server of [h1, h2]) {
+    const url = `https://localhost:${(server.address() as AddressInfo).port}/`;
+    const got = await new HtmlNetwork().request(
+      { url, method: 'GET', headers: [], body: null, mode: 'cors' },
+      url,
+      new AbortController().signal,
+    );
+    assert.equal(new TextDecoder().decode(got.bytes), 'cors');
+  }
+});

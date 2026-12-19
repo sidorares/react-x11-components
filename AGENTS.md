@@ -7298,6 +7298,10 @@ closes a way out a DOM binding opens by accident:
   (`User-Agent`). **Anything that copies a page's headers copies `_list`**,
   never the iterator, which lowercases (`fillHeaders` does), and **anything
   new that rebuilds a request's record keeps the symbol** by spreading it.
+  What a `fetch` is handed is the pairs `casedHeaders` makes, and not the
+  record, so **anything that reads a request's headers as it leaves reads
+  either form** (`fetchModeOf`): read as a record, the pairs had no
+  `Sec-Fetch-Mode`, and every https request went with none.
 - **A synchronous request sleeps, and something else has to be awake.** The
   page's thread cannot wait for its own network, since nothing in JavaScript
   waits for a promise, and it cannot run the request while it sleeps either, so
