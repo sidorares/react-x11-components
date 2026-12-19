@@ -14862,7 +14862,12 @@ export function installDom(
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
     get accessKeyLabel(): string {
-      return '';
+      // HTML 6.7.3: the chord that presses it, where it has a key
+      const token = String(this.getAttribute('accesskey') ?? '')
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token) return '';
+      return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${token.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it
      *  says neither, and translated at the root. */
@@ -16738,7 +16743,10 @@ export function installDom(
   const accessKeyed = (e: Any, target: Any): boolean => {
     const chord =
       !e.metaKey &&
-      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+      e.altKey &&
+      // Ctrl+Option on a Mac, Alt+Shift as Firefox has it, and Alt alone
+      // off a Mac, as Chrome has it
+      (e.ctrlKey || e.shiftKey || platform !== 'MacIntel');
     if (!chord) return false;
     // the key's letter, which Option or Shift may have made another
     // character of: read from the key's place first
@@ -16768,7 +16776,27 @@ export function installDom(
             '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
         )
       ) {
-        el.click();
+        // a click as the keyboard makes one: trusted, of no pointer, and so
+        // at no point in its target either (`_unpointed` in ui-events.ts)
+        if (!clicking.has(el)) {
+          clicking.add(el);
+          try {
+            activated(
+              el,
+              trusted(
+                new PointerEvent('click', {
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                  view: G,
+                  pointerId: -1,
+                }),
+              ),
+            );
+          } finally {
+            clicking.delete(el);
+          }
+        }
       }
       return true;
     }
@@ -68620,8 +68648,8 @@ export function installDom(
           if (el) unlockPointer(el);
         }
         // the access key chord the page let be is the access key's action
-        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
-        // engines take it, both here
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt or Alt+Shift elsewhere,
+        // as the engines take it
         if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
