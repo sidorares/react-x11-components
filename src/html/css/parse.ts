@@ -3963,28 +3963,35 @@ export function anPlusBValid(selector: string): boolean {
 
 /** Whether a `:has()` holds another, which no selector may (Selectors 4,
  *  4.5): a `&` for a parent with one, in a nested `:has()`, makes the rule
- *  none. */
+ *  none. Not where an `:is()` or a `:where()` is around the inner one,
+ *  which forgives the entry it is in (`forgivenSelector`):
+ *  `:has(:is(:has(*)))` is a selector, its `:is()` matching nothing. */
 function hasInHas(selector: string): boolean {
   const lower = selector.toLowerCase();
-  let at = lower.indexOf(':has(');
-  if (at < 0) return false;
-  // where each open `:has(` closes, by depth
-  const stack: boolean[] = [];
-  let inside = 0;
+  if (lower.indexOf(':has(') < 0) return false;
+  // what each open bracket is: a `:has(`, an `:is(` or a `:where(`, or other
+  const stack: ('has' | 'forgives' | '')[] = [];
+  let has = 0;
+  let forgiving = 0;
   for (let i = 0; i < lower.length; i += 1) {
     const c = lower[i];
     if (c === '\\') {
       i += 1;
     } else if (c === '(') {
-      const opensHas = lower.endsWith(':has', i) && i === at + 4;
-      if (opensHas) {
-        if (inside > 0) return true;
-        inside += 1;
-        at = lower.indexOf(':has(', i + 1);
+      let kind: 'has' | 'forgives' | '' = '';
+      if (lower.endsWith(':has', i)) kind = 'has';
+      else if (lower.endsWith(':is', i) || lower.endsWith(':where', i)) {
+        kind = 'forgives';
       }
-      stack.push(opensHas);
+      if (kind === 'has') {
+        if (has > 0 && forgiving === 0) return true;
+        has += 1;
+      } else if (kind === 'forgives') forgiving += 1;
+      stack.push(kind);
     } else if (c === ')') {
-      if (stack.pop()) inside -= 1;
+      const kind = stack.pop();
+      if (kind === 'has') has -= 1;
+      else if (kind === 'forgives') forgiving -= 1;
     }
   }
   return false;
