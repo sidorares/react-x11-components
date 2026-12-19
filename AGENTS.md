@@ -7639,6 +7639,17 @@ closes a way out a DOM binding opens by accident:
   origin under `same-origin` opens one in a group of its own instead
   (`opensNoOpener`), which is a window with no opener, and so does every window
   with no opener a sandbox opens (`openApart`, below).
+- **A group switch is reported where the group had more than the window**
+  (`groupSwitchReports`, HTML 7.1.3.4): decided with the switch in `arrives`,
+  each response held to the one before it as enforced and as its report-only
+  value would have it (`reportOnlyRequiresSwitch`), a `navigation-to-response`
+  to the endpoint the response's `report-to` names and a
+  `navigation-from-response` to the endpoint of the document it leaves, sent
+  by the document that comes (`takeReports`). A window's `about:blank` reports
+  as its opener's document, whose policy it has (`startWindow`'s `reporting`).
+  **What a policy reports is on its `PolicyOf`** (`OpenerReporting`), never
+  read again from a document: the document it leaves may be gone by the time
+  the next one comes.
 - **A document's agent cluster is decided once, as its runner is made**
   (`agent-cluster.ts`, HTML 7.1.2.2). Its group is its `DomShared`, and the
   group's history says where each origin went first: by its site, or by its

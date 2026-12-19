@@ -22336,6 +22336,12 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report sent for this document (`_sendReport`), as its window's
+   *  coming reported a group switch (`WindowSlot.arrives`). */
+  sendReport(url: string, body: string, type: string): void {
+    this._sendReport(url, body, type);
+  }
+
   private _sendReport(url: string, body: string, type: string): void {
     if (this._disposed) return;
     const controller = new AbortController();
