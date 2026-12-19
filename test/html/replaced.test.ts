@@ -25,6 +25,7 @@ import {
   inlineDrawing,
 } from '../../src/html/svg.js';
 import { HtmlSource, shadowRootOf } from '../../src/html/dom.js';
+import { pathLines, totalLength } from '../../src/html/scripts/svg-geometry.js';
 import {
   allowsAutoSizes,
   normalize,
@@ -2917,6 +2918,20 @@ metric(
     await expectPixel(ctx, 90, 50, '#00aa00', { message: 'a pathLength of 0' });
   },
 );
+
+test("a path's arcs are cut fine enough for a pathLength to lay its dashes where a circle's lie", () => {
+  // WPT's pathlength-002: a `<path>` of two half circles beside a
+  // `<circle>`, each `pathLength="4"`. Cut at 15°, the path came 1.8 user
+  // units short of the circle's 2πr, and each dash it laid was that much
+  // shorter by the last: the two drew apart
+  const circle = 'm 220,240 a 100,100 0 0 1 -200,0 100,100 0 0 1 200,0 z';
+  const whole = 2 * Math.PI * 100;
+  assert.ok(whole - totalLength(pathLines(circle)) > 1, 'coarse, for a box');
+  assert.ok(
+    Math.abs(totalLength(pathLines(circle, 64)) - whole) < 0.001,
+    'fine, for a length',
+  );
+});
 
 test('a pathLength set on a shape that had none scales its dashes, where the change was taken for none', async () => {
   // WPT's pathlength-004b: a script gives a polygon a `pathLength` after

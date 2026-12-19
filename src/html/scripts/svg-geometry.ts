@@ -321,8 +321,11 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
 }
 
 /** A path's lines, each a flat list of points: curves cut fine enough for
- *  a length and a box, and arcs each 15° (SVG 2, 9.3.8 and B.2.4). */
-export function pathLines(d: string): number[][] {
+ *  a box, and arcs each 15° (SVG 2, 9.3.8 and B.2.4); arcs `fine` times
+ *  finer, and curves up to four. A length a dash pattern is laid along
+ *  needs the finer: a circle's arcs cut at 15° come 0.3% short of its
+ *  `<circle>`'s, and a `pathLength`'s dashes drift round it. */
+export function pathLines(d: string, fine = 1): number[][] {
   const lines: number[][] = [];
   let line: number[] = [];
   let i = 0;
@@ -365,8 +368,9 @@ export function pathLines(d: string): number[][] {
     ey: number,
   ): void => {
     const [x0, y0] = [x, y];
-    for (let s = 1; s <= 24; s += 1) {
-      const t = s / 24;
+    const cuts = 24 * Math.min(fine, 4);
+    for (let s = 1; s <= cuts; s += 1) {
+      const t = s / cuts;
       const u = 1 - t;
       const a = u * u * u;
       const b = 3 * u * u * t;
@@ -377,8 +381,9 @@ export function pathLines(d: string): number[][] {
   };
   const quadratic = (qx: number, qy: number, ex: number, ey: number): void => {
     const [x0, y0] = [x, y];
-    for (let s = 1; s <= 16; s += 1) {
-      const t = s / 16;
+    const cuts = 16 * Math.min(fine, 4);
+    for (let s = 1; s <= cuts; s += 1) {
+      const t = s / cuts;
       const u = 1 - t;
       to(
         u * u * x0 + 2 * u * t * qx + t * t * ex,
@@ -425,7 +430,10 @@ export function pathLines(d: string): number[][] {
     let turn = Math.atan2((-py - cy0) / b, (-px - cx0) / a) - from;
     if (sweep && turn < 0) turn += Math.PI * 2;
     if (!sweep && turn > 0) turn -= Math.PI * 2;
-    const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 12)));
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.abs(turn) / (Math.PI / 12 / fine)),
+    );
     for (let s = 1; s <= steps; s += 1) {
       const t = from + (turn * s) / steps;
       const ux = a * Math.cos(t);
