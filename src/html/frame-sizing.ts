@@ -16,6 +16,13 @@ import type { Document, Element } from './dom.js';
 import type { ComputedStyle } from './css/style.js';
 import { verticalMode } from './css/style.js';
 
+declare const URL: new (url: string) => {
+  readonly origin: string;
+  readonly protocol: string;
+  readonly hostname: string;
+  readonly port: string;
+};
+
 /** The internal layout intrinsic size of each `<iframe>` that has one, in
  *  CSS pixels. */
 const SIZES = new WeakMap<Element, { width: number; height: number }>();
@@ -86,6 +93,15 @@ export function respondsToEmbedding(doc: Document): string | null {
   return null;
 }
 
+/** The origin of an address, or `'null'` where it has none to say. */
+export function addressOrigin(url: string | null | undefined): string {
+  try {
+    return new URL(url ?? '').origin;
+  } catch {
+    return 'null';
+  }
+}
+
 /** A scheme's port where an origin names none. */
 const DEFAULT_PORTS: Record<string, string> = {
   'http:': '80',
@@ -117,7 +133,7 @@ export function embeddingAllowed(
   const PREFIX = 'allow-origins=';
   if (content === null || !content.startsWith(PREFIX)) return false;
   const origin = embedder ?? self;
-  let at: URL | null = null;
+  let at: InstanceType<typeof URL> | null = null;
   try {
     if (origin !== 'null') at = new URL(origin);
   } catch {

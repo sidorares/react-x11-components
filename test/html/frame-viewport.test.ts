@@ -84,7 +84,8 @@ test("frame-sizing takes a frame's size from its document, where the document op
 test("frame-sizing takes a frame's size only where its document allows the embedder's origin", async () => {
   const doc = (content: string | null) =>
     "<meta name='responsive-embedded-sizing'" +
-    (content === null ? '' : ` content='${content}'`) +
+    // in the frame's `srcdoc`, double quotes around what holds single ones
+    (content === null ? '' : ` content=&quot;${content}&quot;`) +
     "><style>body{margin:0}</style><div style='height:400px'></div>";
   const frames: [string, string | null][] = [
     ['self', "allow-origins='self'"],
@@ -108,8 +109,9 @@ test("frame-sizing takes a frame's size only where its document allows the embed
       '  var h = function (id) {' +
       '    return document.getElementById(id).getBoundingClientRect().height;' +
       '  };' +
+      '  var n = 0;' +
       '  var t = setInterval(function () {' +
-      '    if (h("self") !== 400) return;' +
+      '    if (h("self") !== 400 && ++n < 100) return;' +
       '    clearInterval(t);' +
       '    setTimeout(function () {' +
       '      console.log("heights " + ids.map(h).join(" "));' +
@@ -120,10 +122,7 @@ test("frame-sizing takes a frame's size only where its document allows the embed
   // an srcdoc document is of its embedder's origin, which `'self'` and `*`
   // name; any other origin, `'none'`, a list with nothing in it and any
   // other spelling leave the frame HTML's 150
-  assert.equal(
-    await page.until('heights'),
-    '400 400 150 150 150 150 150 150',
-  );
+  assert.equal(await page.until('heights'), '400 400 150 150 150 150 150 150');
 });
 
 test("embeddingAllowed reads an origin list as CSP's source expressions", () => {

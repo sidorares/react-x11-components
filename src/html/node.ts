@@ -39,6 +39,7 @@
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
+  addressOrigin,
   embeddingAllowed,
   respondsToEmbedding,
   setFrameContentSize,
@@ -6533,13 +6534,16 @@ export class HtmlViewNode extends Node {
   }
 
   /** The origin of the document's address, the `baseUrl` prop: what a
-   *  `'self'` in its `<meta name=responsive-embedded-sizing>` names. */
+   *  `'self'` in its `<meta name=responsive-embedded-sizing>` names. An
+   *  `about:srcdoc` or `about:blank` document is of the document it is
+   *  embedded in, whose origin its address does not say. */
   private _ownOrigin(): string {
-    try {
-      return new URL(this._props().baseUrl ?? '').origin;
-    } catch {
-      return 'null';
+    const props = this._props();
+    const url = props.baseUrl ?? '';
+    if (/^about:/i.test(url) && props.embedderOrigin) {
+      return props.embedderOrigin;
     }
+    return addressOrigin(url);
   }
 
   /**
