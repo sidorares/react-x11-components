@@ -534,6 +534,9 @@ function FrameDocument({
         _embedderScheme: scheme,
         _preferredScheme: preferred,
         _frameElement: frame,
+        // what its `<meta name=responsive-embedded-sizing>` has to allow to
+        // give the frame its size: the origin of the document around it
+        _embedderOrigin: context.parent.host.origin,
         // and what the page's observers measure through the frame may
         // have moved with its paint, which the page's runner is told of
         // too: one with no realm has no runner of its own

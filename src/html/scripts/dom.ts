@@ -372,6 +372,7 @@ export function installDom(
       op !== 'optionText' &&
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
+      op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
       op !== 'featureValues' &&
       op !== 'featureValuesText' &&
@@ -457,6 +458,14 @@ export function installDom(
         op !== 'setStyle'
       ) {
         afterPopoverOp();
+      }
+      if (
+        afterFullscreenOp &&
+        op !== 'setAttr' &&
+        op !== 'delAttr' &&
+        op !== 'setStyle'
+      ) {
+        afterFullscreenOp();
       }
     } else if (
       customElementsDefined &&
@@ -686,6 +695,9 @@ export function installDom(
   /** What an op that changes the tree is followed by while a popover shows
    *  in a stack: a popover taken out takes those above it (`popoversGone`). */
   let afterPopoverOp: (() => void) | null = null;
+  /** What an op that changes the tree owes the document's fullscreen
+   *  elements, while there is one (`fullscreenGone`). */
+  let afterFullscreenOp: (() => void) | null = null;
   /** The ops that change the tree, which the host records
    *  (`host.ts`, "what changed"), asked through `Set.prototype.has` as it
    *  was before any page code ran: a page that changes the prototype
@@ -10695,6 +10707,75 @@ export function installDom(
    *  for one that does (Pointer Events 3, 5.2.2). */
   let rawUpdateHeard = false;
 
+  // Pointer Lock 2. Core can neither confine the pointer nor hide it, so a
+  // lock is the page's: the mouse's events go to the element, at the point
+  // it was locked at, with only their movement moving (`pointers.ts`). A
+  // pointer that leaves the window is heard no more, which is where it
+  // differs from a browser's.
+  /** The element the mouse is locked to, let go where it left its
+   *  document (Pointer Lock 2, 4.2). */
+  const pointerLocked = (): Any => {
+    const el = POINTERS.locked();
+    if (el && !el.isConnected) unlockPointer(el);
+    return POINTERS.locked();
+  };
+  /** A lock's change, told at the document as a task. */
+  const pointerLockEvent = (doc: Any, type: string, then?: () => void) =>
+    setTimer(
+      () => {
+        dispatch(doc, trusted(new Event(type, { bubbles: true })));
+        then?.();
+      },
+      0,
+      [],
+      false,
+    );
+  const unlockPointer = (el: Any): void => {
+    if (POINTERS.locked() !== el) return;
+    POINTERS.lock(null);
+    pointerLockEvent(el.ownerDocument, 'pointerlockchange');
+  };
+  /** `pointerLockElement` of a document or a shadow root: the element
+   *  retargeted against it, where it is in its tree. */
+  const pointerLockElementOf = (root: Any): Any => {
+    const el = pointerLocked();
+    if (!el) return null;
+    const doc = root instanceof ShadowRoot ? root.ownerDocument : root;
+    if (el.ownerDocument !== doc) return null;
+    const at = retargetTo(el, root);
+    return at && at.getRootNode() === root ? at : null;
+  };
+  const requestPointerLock = (el: Any, options: Any): Promise<void> => {
+    const fail = (name: string, message: string): Promise<void> => {
+      pointerLockEvent(el.ownerDocument ?? document, 'pointerlockerror');
+      return Promise.reject(new DOMException(message, name));
+    };
+    if (
+      options !== undefined &&
+      options !== null &&
+      typeof options !== 'object'
+    ) {
+      return Promise.reject(new TypeError('options is not an object'));
+    }
+    if (!el.isConnected) {
+      return fail('WrongDocumentError', 'The element is not in a document.');
+    }
+    const was = pointerLocked();
+    // a document holding the lock may move it with no gesture (Pointer
+    // Lock 2, 5.1)
+    if (!hasTransientActivation() && was?.ownerDocument !== el.ownerDocument) {
+      return fail('NotAllowedError', 'Pointer lock needs a user gesture.');
+    }
+    if (was === el) return Promise.resolve();
+    if (was) POINTERS.lock(null);
+    POINTERS.lock(el);
+    return new Promise<void>((resolve) =>
+      pointerLockEvent(el.ownerDocument, 'pointerlockchange', () =>
+        resolve(undefined),
+      ),
+    );
+  };
+
   // --- nodes -------------------------------------------------------------------
 
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -12356,7 +12437,7 @@ export function installDom(
       });
     }
     get pointerLockElement(): Any {
-      return null;
+      return pointerLockElementOf(this);
     }
     get host(): Any {
       return wrap(Number(call('shadowHost', this._id)));
@@ -13215,9 +13296,12 @@ export function installDom(
     get ownerElement(): Any {
       return this._el;
     }
+    // its element's document, and off one the document it was last of
+    // (DOM 4.9): adopting an element adopts its attributes
     get ownerDocument(): Any {
-      return document;
+      return this._el ? this._el.ownerDocument : (this._doc ?? document);
     }
+    declare _doc: Any;
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
@@ -13238,7 +13322,9 @@ export function installDom(
       this.value = v;
     }
     cloneNode(): Any {
-      return new Attr(this._name, null, this.value);
+      const copy = new Attr(this._name, null, this.value);
+      copy._doc = this.ownerDocument;
+      return copy;
     }
   }
   const attrNodes = new WeakMap<object, Map<string, Any>>();
@@ -13259,6 +13345,7 @@ export function installDom(
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
     attr._ns = attr._namespace();
+    attr._doc = el.ownerDocument;
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
@@ -13849,26 +13936,10 @@ export function installDom(
         !!o.contentVisibilityAuto,
       );
     }
-    // Pointer Lock 2: core has nothing to confine or hide a pointer with, so
-    // no lock is ever granted, which is an answer the API has: a failure
-    // told at the document and a rejected promise
+    // Pointer Lock 2, `requestPointerLock()`: core can neither confine the
+    // pointer nor hide it, so a lock is the page's alone (`pointerLock`)
     requestPointerLock(options?: Any): Any {
-      void options;
-      const fail = new DOMException(
-        'Pointer lock is not available.',
-        hasTransientActivation() ? 'NotSupportedError' : 'NotAllowedError',
-      );
-      setTimer(
-        () =>
-          dispatch(
-            document,
-            trusted(new Event('pointerlockerror', { bubbles: true })),
-          ),
-        0,
-        [],
-        false,
-      );
-      return Promise.reject(fail);
+      return requestPointerLock(this, options);
     }
     setPointerCapture(pointerId: Any): void {
       if (Number(pointerId) !== POINTERS.id) {
@@ -13876,6 +13947,10 @@ export function installDom(
           'No active pointer with that id',
           'NotFoundError',
         );
+      }
+      // a locked pointer is captured by nothing (Pointer Events 3, 10.1)
+      if (pointerLocked()) {
+        throw new DOMException('The pointer is locked', 'InvalidStateError');
       }
       if (!this.isConnected) {
         throw new DOMException(
@@ -16653,6 +16728,52 @@ export function installDom(
   };
   /** HTML 6.10.1, the close request steps for an Escape the page let be, in
    *  the document it was typed in: the close watchers of its window. */
+  /**
+   * An access key's action, for a trusted key with the access key chord
+   * (HTML 6.7.3, "the accesskey attribute"): the first element of the
+   * document whose assigned access key, the first one-character token of
+   * its `accesskey`, is the key, is focused as a key focuses, ringed,
+   * and what has an activation behaviour is clicked. Whether it did.
+   */
+  const accessKeyed = (e: Any, target: Any): boolean => {
+    const chord =
+      !e.metaKey &&
+      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+    if (!chord) return false;
+    // the key's letter, which Option or Shift may have made another
+    // character of: read from the key's place first
+    const code = /^(?:Key|Digit)([A-Z0-9])$/.exec(String(e.code ?? ''));
+    const typed = code
+      ? code[1]
+      : [...String(e.key ?? '')].length === 1
+        ? String(e.key)
+        : '';
+    if (!typed) return false;
+    const want = typed.toLowerCase();
+    const doc = target.nodeType === 9 ? target : target.ownerDocument;
+    if (!doc) return false;
+    const all = doc.querySelectorAll('[accesskey]');
+    for (let i = 0; i < all.length; i += 1) {
+      const el = all[i];
+      const token = String(el.getAttribute('accesskey'))
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token || token.toLowerCase() !== want) continue;
+      if (el.closest('[hidden]') || el.disabled) continue;
+      el.focus({ focusVisible: true });
+      if (
+        el.matches(
+          'button, a[href], area[href], summary, label, ' +
+            'input:is([type=button i], [type=submit i], [type=reset i], ' +
+            '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
+        )
+      ) {
+        el.click();
+      }
+      return true;
+    }
+    return false;
+  };
   const closeRequest = (doc: Any): void => {
     if (!documentFullyActive(doc)) return;
     if (doc === document) syncOpenDialogs();
@@ -29212,6 +29333,9 @@ export function installDom(
       }
       texts.splice(at, 0, text);
       setRules(this, texts);
+      // a list held from before the insert lists the new rule
+      // (`group.cssRules[group.insertRule(…)]` reads the list first)
+      if (this._childList) void this.cssRules;
       return at;
     }
     deleteRule(index?: Any): void {
@@ -29230,6 +29354,7 @@ export function installDom(
       }
       texts.splice(at, 1);
       setRules(this, texts);
+      if (this._childList) void this.cssRules;
     }
   }
   /**
@@ -29413,6 +29538,12 @@ export function installDom(
     v = v.replace(/::[\w-]+/g, (name) =>
       name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
     );
+    // the four pseudo-elements CSS 2 wrote with one colon serialize with
+    // two (CSSOM 6.7.2, "serialize a simple selector")
+    v = v.replace(
+      /(^|[^:\\]):(before|after|first-line|first-letter)(?![\w-])/gi,
+      (_, before: string, name: string) => `${before}::${name.toLowerCase()}`,
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -29509,9 +29640,15 @@ export function installDom(
       // a nested rule's selectors are relative, and serialize with the `&`
       // they stand for (CSS Nesting 1, 3.2): `> .bar` is `& > .bar`
       if (!nestedInStyle(this)) return text;
-      return selectorParts(text)
-        .map((part) => (part.includes('&') ? part : `& ${part}`))
-        .join(', ');
+      return (
+        selectorParts(text)
+          // and one that starts with a combinator has it before that
+          // combinator whatever else it holds: `> & .bar` is `& > & .bar`
+          .map((part) =>
+            part.includes('&') && !/^[>+~]/.test(part) ? part : `& ${part}`,
+          )
+          .join(', ')
+      );
     }
     // CSSOM 6.4.2: its selector, and its own declarations on its line where
     // it holds no rule, or on one of their own before the rules it holds,
@@ -31833,6 +31970,9 @@ export function installDom(
           one,
           ...this._rules.slice(at),
         ];
+        // a list held from before the insert lists the new rule
+        // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
+        if (this._list) void this.cssRules;
         if (this._constructed) readopt(this);
         return at;
       }
@@ -33180,6 +33320,47 @@ export function installDom(
       if (args[0] !== FONT_SET) throw new TypeError('Illegal constructor');
       super();
       this._doc = args[1];
+      if (this._doc) call('fontsWatch', this._doc._id);
+    }
+    /** The faces of the sheets' on their way, which the set's events count
+     *  beside a script's (`__fontRuleFace`). */
+    _rulesLoading = new Set<string>();
+    /** A face of the sheets' started to load, or settled, as `<Html>` tells
+     *  it: the set is loading where nothing was, and says what came of it
+     *  once nothing is (2.5). */
+    _ruleFace(key: string, ok: boolean | null): void {
+      if (ok === null) {
+        if (this._rulesLoading.has(key)) return;
+        if (!this._loading && !this._rulesLoading.size) {
+          dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
+        }
+        this._rulesLoading.add(key);
+        return;
+      }
+      if (!this._rulesLoading.delete(key)) return;
+      const desc = this._list().find((d: Any) => d.key === key);
+      if (desc) (ok ? this._came : this._failed).push(this._face(desc));
+      this._settledAll();
+    }
+    /** Nothing is loading: what came of it is said (2.5). */
+    _settledAll(): void {
+      if (this._loading || this._rulesLoading.size) return;
+      const came = this._came;
+      const failed = this._failed;
+      this._came = [];
+      this._failed = [];
+      dispatch(
+        this,
+        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
+      );
+      if (failed.length) {
+        dispatch(
+          this,
+          trusted(
+            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
+          ),
+        );
+      }
     }
     /** Each face's status, by key, as `<Html>` has it now. */
     _statuses(): Map<string, string> {
@@ -33217,7 +33398,7 @@ export function installDom(
      *  says so where nothing here was (2.5, "switch the FontFaceSet to
      *  loading"). */
     _faceLoading(_face: Any): void {
-      if (!this._loading) {
+      if (!this._loading && !this._rulesLoading.size) {
         dispatch(this, trusted(new FontFaceSetLoadEvent('loading')));
       }
       this._loading += 1;
@@ -33227,23 +33408,7 @@ export function installDom(
       (ok ? this._came : this._failed).push(face);
       this._loading -= 1;
       for (const fn of this._afterLoad.splice(0)) fn();
-      if (this._loading) return;
-      const came = this._came;
-      const failed = this._failed;
-      this._came = [];
-      this._failed = [];
-      dispatch(
-        this,
-        trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
-      );
-      if (failed.length) {
-        dispatch(
-          this,
-          trusted(
-            new FontFaceSetLoadEvent('loadingerror', { fontfaces: failed }),
-          ),
-        );
-      }
+      this._settledAll();
     }
     /** The keys of the faces a `font` matches, or null for a `font` that
      *  is none. */
@@ -34229,7 +34394,9 @@ export function installDom(
           'InvalidCharacterError',
         );
       }
-      return new Attr(n, null);
+      const attr = new Attr(n, null);
+      attr._doc = this;
+      return attr;
     }
     createAttributeNS(_ns: Any, name: Any): Any {
       return this.createAttribute(String(name).replace(/^.*:/, ''));
@@ -34286,9 +34453,12 @@ export function installDom(
       return wrap(Number(call('create', 'fragment', '', this._id)));
     }
     get pointerLockElement(): Any {
-      return null;
+      return pointerLockElementOf(this);
     }
-    exitPointerLock(): void {}
+    exitPointerLock(): void {
+      const el = pointerLocked();
+      if (el && el.ownerDocument === this) unlockPointer(el);
+    }
     // DOM 4.5: the names it has for each interface, and nothing else
     createEvent(kind: Any): Any {
       const k = str(kind).toLowerCase();
@@ -37715,6 +37885,21 @@ export function installDom(
     }
     return null;
   };
+  /** A fullscreen element taken out of the document is fullscreen no
+   *  longer, which the host undid as it went (Fullscreen 2, the removing
+   *  steps): the document exits fullscreen where it was the fullscreen
+   *  one, and hears `fullscreenchange` of it as `exitFullscreen()` has it
+   *  told. */
+  const fullscreenGone = (): void => {
+    const top = fullscreenStack[fullscreenStack.length - 1];
+    for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
+      const el = fullscreenStack[i];
+      if (!el.isConnected) fullscreenStack.splice(i, 1);
+    }
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+    if (top && !top.isConnected)
+      fullscreenEvent(top, 'fullscreenchange', () => {});
+  };
   /** `fullscreenchange` or `fullscreenerror`, in a task of its own, at the
    *  element where it is still in the document, and at the document where
    *  it is not (Fullscreen 2, "run the fullscreen steps"). */
@@ -37761,6 +37946,7 @@ export function installDom(
         const at = fullscreenStack.indexOf(el);
         if (at >= 0) fullscreenStack.splice(at, 1);
         fullscreenStack.push(el);
+        afterFullscreenOp = fullscreenGone;
         fullscreenEvent(el, 'fullscreenchange', () => resolve(undefined));
       });
     },
@@ -58550,8 +58736,8 @@ export function installDom(
     return true;
   };
 
-  /** HTML 7.4.2.4, "unload a document": `pagehide` and the visibility
-   *  hidden where it was shown, then `unload`, and it is gone. */
+  /** HTML 7.4.2.4, "unload a document": `pagehide` where it was shown,
+   *  the visibility hidden, then `unload`, and it is gone. */
   const unloadOne = (doc: Any, target: Any): void => {
     if (doc._unloaded) return;
     doc._unloadCounter += 1;
@@ -58568,14 +58754,17 @@ export function installDom(
           }),
         ),
       );
-      if (!doc._hidden) {
-        doc._hidden = true;
-        releaseWakeLocks(doc);
-        dispatch(
-          doc,
-          asTrusted(new Event('visibilitychange', { bubbles: true })),
-        );
-      }
+    }
+    // a document going is hidden, told so where it was visible, whether or
+    // not its page was showing yet: a frame taken out in its own `load` is
+    // told so in every engine, where HTML tells only one that was showing
+    if (!doc._hidden) {
+      doc._hidden = true;
+      releaseWakeLocks(doc);
+      dispatch(
+        doc,
+        asTrusted(new Event('visibilitychange', { bubbles: true })),
+      );
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
@@ -68492,6 +68681,16 @@ export function installDom(
         if (go && key === 'Escape') {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
         }
+        // Escape lets a lock go, whatever the page did with it (Pointer
+        // Lock 2, 5)
+        if (key === 'Escape') {
+          const el = POINTERS.locked();
+          if (el) unlockPointer(el);
+        }
+        // the access key chord the page let be is the access key's action
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
+        // engines take it, both here
+        if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
         if (go && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -69491,6 +69690,25 @@ export function installDom(
     if (!done) return false;
     fontLoads.delete(id);
     done(Array.isArray(loaded) ? loaded : []);
+    return true;
+  });
+  // a face of a document's sheets started to load, or settled
+  entry('__fontRuleFace', () => {
+    const [id, key, ok] = input();
+    const doc = id === undefined || id === null ? document : wrap(id);
+    const set = doc?._fontSet;
+    if (!set) return false;
+    set._ruleFace(String(key), ok === null ? null : ok === true);
+    return true;
+  });
+  // a face a page's script made that a style asked for: it is loading,
+  // and its set with it, before what came of it is told
+  entry('__fontFaceStarted', () => {
+    const [id] = input();
+    const face = scriptFaces.get(id);
+    if (!face || face._status !== 'unloaded') return false;
+    face._status = 'loading';
+    face._set?._faceLoading(face);
     return true;
   });
   entry('__fontFaceDone', () => {
