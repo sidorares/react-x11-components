@@ -338,6 +338,36 @@ metric(
 );
 
 metric(
+  "ideographic spaces at the end of a ruby's base take their room, as they do in the line around the ruby",
+  async () => {
+    // WPT's ruby-overhang-spaces-001 reference: a base of `　　あ　　` is
+    // centred under its annotation with the two trailing spaces in it,
+    // since in a browser they are in the middle of the line, not at its
+    // end; hung as at a line's end, they were left out of its width, and
+    // the base stood half of them right of the middle
+    const { node } = await render(
+      '<style>body{margin:0;font:20px serif}rt{font-size:10px}' +
+        'ruby{ruby-align:center}</style>' +
+        '<div id="a"><ruby>\u3000x<rt>xxxxxxxxxxxxxxxxxxxx</ruby></div>' +
+        '<div id="b"><ruby>\u3000x\u3000<rt>xxxxxxxxxxxxxxxxxxxx</ruby></div>',
+      300,
+    );
+    const el = view(node);
+    const text = el.textContent();
+    // where the caret before each base's x is
+    const xAt = (n: number): number => el.textCaretRect(n)!.x;
+    const first = text.indexOf('\u3000x') + 1;
+    const second = text.indexOf('\u3000x\u3000') + 1;
+    assert.ok(first > 0 && second > first, text);
+    const apart = xAt(first) - xAt(second);
+    assert.ok(
+      apart > 1,
+      `the trailing space is centred with the rest: ${apart}`,
+    );
+  },
+);
+
+metric(
   'a mark is centred on its character, not on its letter spacing',
   async () => {
     // the room `letter-spacing` adds after a character is no part of it

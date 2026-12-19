@@ -1779,6 +1779,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onPaint: props._onPaint,
     embedderScheme: props._embedderScheme,
     frameElement: props._frameElement,
+    embedderOrigin: props._embedderOrigin,
     onCssEventsOwed: props._onCssEventsOwed,
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
