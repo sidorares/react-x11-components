@@ -4,7 +4,6 @@
 // in a palette, since no engine draws a colour glyph's layers yet, so this
 // is all the rule is: what `CSSFontPaletteValuesRule` says of it.
 import { colorPropertySpecified } from './borders-specified.js';
-import { colorValid } from './color-syntax.js';
 import { SYSTEM_COLOR } from './color.js';
 import type { Declaration } from './parse.js';
 import {
@@ -14,7 +13,7 @@ import {
   startsIdent,
 } from './parse.js';
 import { serializeIdent } from './specified.js';
-import { splitCommas } from './values.js';
+import { parseColor, splitCommas } from './values.js';
 
 /** What a rule says: each descriptor as it serializes, `''` where none of
  *  its declarations was taken. */
@@ -39,7 +38,9 @@ function familyText(value: string): string | null {
   const names: string[] = [];
   for (const written of splitCommas(value)) {
     const family = readFamilyName(written.trim());
-    if (!family || !family.name) return null;
+    // an empty string is a family's name like any (WPT's
+    // font-palette-values-invalid keeps `font-family: ""`)
+    if (!family || (!family.quoted && !family.name)) return null;
     if (!family.quoted && GENERIC_KEYWORDS.has(family.name)) return null;
     names.push(
       family.quoted
@@ -62,7 +63,7 @@ function basePaletteText(value: string): string | null {
  *  `currentcolor`, system colour or `light-dark()` is, anywhere in it. */
 function absoluteColorText(value: string): string | null {
   const v = value.trim();
-  if (!v || colorValid(v) !== true) return null;
+  if (!v || parseColor(v) === null) return null;
   if (/currentcolor|light-dark\(/i.test(v) || SYSTEM_COLOR.test(v)) {
     return null;
   }

@@ -9587,7 +9587,8 @@ export class DomHost {
       'paletteValues',
       function (op, a, b, c, d) {
         const rule = text(a);
-        const open = rule.indexOf('{');
+        // the block's `{`, past an escaped one in the name (`--\{`)
+        const open = rule.search(/(?<!\\)\{/);
         const close = rule.lastIndexOf('}');
         if (open < 0) return null;
         const parts = paletteValuesParts(
