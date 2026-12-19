@@ -32796,6 +32796,9 @@ export function installDom(
     /** Whether its font was handed over as bytes, which fail to load as a
      *  `SyntaxError` where a URL's is a `NetworkError` (2.1.1). */
     _fromBytes = false;
+    /** The family as the page last named it, which the host reads as the
+     *  constructor's (`faceUpdated`). */
+    _name = '';
     constructor(family: Any, source: Any, descriptors: Any = {}) {
       if (arguments.length < 2) {
         throw new TypeError(
@@ -32823,6 +32826,7 @@ export function installDom(
       }
       const name = str(family);
       desc.family = familyText(name);
+      this._name = name;
       this._desc = desc;
       this._script = fontSeq += 1;
       this._doc = document;
@@ -32917,7 +32921,9 @@ export function installDom(
       return this._desc.family;
     }
     set family(v: Any) {
-      this._desc.family = familyText(str(v));
+      this._name = str(v);
+      this._desc.family = familyText(this._name);
+      this._matchedBy();
     }
     /** A descriptor set by its grammar, or a `SyntaxError` that leaves it
      *  as it was (2.1). */
@@ -32961,15 +32967,22 @@ export function installDom(
       this._matchedBy();
     }
     /** What it is matched by is the host's, which went by what it was made
-     *  with: a width set after that left it the normal one. */
+     *  with: a width set after that left it the normal one, and a family or
+     *  a range set after it left text set in the face as before. */
     _matchedBy(): void {
-      if (!this._script) return;
-      const { style, weight, stretch } = this._desc;
+      if (!this._script || this._realm) return;
+      const { style, weight, stretch, unicodeRange } = this._desc;
       call(
         'fontFaceSet',
         this._doc._id,
         this._script,
-        JSON.stringify({ style, weight, stretch }),
+        JSON.stringify({
+          family: this._name,
+          style,
+          weight,
+          stretch,
+          unicodeRange,
+        }),
       );
     }
     get unicodeRange(): string {
@@ -32977,6 +32990,7 @@ export function installDom(
     }
     set unicodeRange(v: Any) {
       this._setDescriptor('unicodeRange', 'unicodeRange', v);
+      this._matchedBy();
     }
     get display(): string {
       return this._desc.display;

@@ -4709,6 +4709,41 @@ export function faceMatching(
   };
 }
 
+/**
+ * A face `new FontFace` made, as a page's setters left it: its family, its
+ * matching descriptors and its `unicode-range`, which a page may change
+ * after making it (CSS Font Loading 3, 2.1), each read as the constructor
+ * reads it. Null where one is no value of its kind, and the face is as it
+ * was.
+ */
+export function faceUpdated(
+  rule: FontFaceRule,
+  name: string,
+  init: FontFaceInit,
+): FontFaceRule | null {
+  const matching = faceMatching(init);
+  if (!matching) return null;
+  const unicodeRange =
+    init.unicodeRange === undefined ? null : unicodeRanges(init.unicodeRange);
+  if (init.unicodeRange !== undefined && !unicodeRange) return null;
+  const { weightUnset: _unset, ...rest } = rule as FontFaceRule & {
+    weightUnset?: true;
+  };
+  return {
+    ...rest,
+    family: faceFamily(name) ?? name,
+    ...matching,
+    // `U+0-10FFFF` is every code point, which no range at all stands for
+    unicodeRange:
+      unicodeRange &&
+      unicodeRange.length === 1 &&
+      unicodeRange[0][0] === 0 &&
+      unicodeRange[0][1] >= 0x10ffff
+        ? null
+        : unicodeRange,
+  };
+}
+
 /** The descriptors that say how big a face's glyphs are drawn and how tall
  *  its lines stand (CSS Fonts 5, 4.11 and 4.12), and the rule's fields. */
 const FACE_METRICS: Record<

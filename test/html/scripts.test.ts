@@ -21504,6 +21504,66 @@ metric(
 );
 
 metric(
+  "a FontFace's family and unicode-range a page sets after making it are what text is set in it by",
+  async () => {
+    // WPT's fontface-descriptor-updates: a family or a range set after the
+    // constructor reached the host's face as it was made
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<p id=out></p>
+       <span id=renamed style="font: 40px Renamed, Fallback">MMMM</span>
+       <span id=ranged style="font: 40px Ranged, Fallback">MMMM</span>
+       <span id=plain style="font: 40px Fallback">MMMM</span>
+       <script>
+         window.go = async () => {
+           const bytes = await (await fetch('brand.bin')).arrayBuffer();
+           const a = new FontFace('Original', bytes);
+           const b = new FontFace('Ranged', bytes, { unicodeRange: 'U+0' });
+           document.fonts.add(a);
+           document.fonts.add(b);
+           a.family = 'Renamed';
+           b.unicodeRange = 'U+0-7F';
+           await Promise.all([a.loaded, b.loaded]);
+           document.getElementById('out').textContent = JSON.stringify([
+             document.fonts.check('16px Renamed'),
+             a.family,
+             b.unicodeRange,
+           ]);
+         };
+       </script>`,
+      {
+        answer: (request) =>
+          request.url.endsWith('brand.bin')
+            ? {
+                status: 200,
+                statusText: 'OK',
+                headers: [['content-type', 'font/ttf']],
+                url: request.url,
+                redirected: false,
+                body: '',
+                bytes: sans,
+              }
+            : null,
+      },
+    );
+    await settle();
+    doc.run('go()');
+    await waitFor(() => assert.notEqual(doc.text('out'), ''), {
+      timeout: 3000,
+    });
+    assert.deepEqual(JSON.parse(doc.text('out')), [true, 'Renamed', 'U+0-7F']);
+    await settle(40);
+    const width = (id: string) => doc.view.elementRect(doc.byId(id))!.width;
+    assert.notEqual(
+      width('renamed'),
+      width('plain'),
+      'set in the renamed face',
+    );
+    assert.notEqual(width('ranged'), width('plain'), 'set in the wider range');
+  },
+);
+
+metric(
   'new FontFace loads a font from a URL or from bytes, and sets text once document.fonts has it',
   async () => {
     // tldraw and Excalidraw make every face with `new FontFace`, and threw

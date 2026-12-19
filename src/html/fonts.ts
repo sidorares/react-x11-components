@@ -114,7 +114,7 @@ import { loadFont, openFont } from 'react-x11';
 import { faceDescriptor } from './css/font-face-descriptors.js';
 import type { Element } from 'domhandler';
 
-import { faceMatching } from './css/parse.js';
+import { faceUpdated } from './css/parse.js';
 import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
@@ -1086,13 +1086,15 @@ export class WebFonts implements FontFamilies {
     this._scripted.set(id, { rule, element, added: false, done });
   }
 
-  /** What a page set on a face after making it, which it is matched by from
-   *  then on. A value that is none is left out, as nothing can match it. */
-  setFace(id: number, init: FontFaceInit): void {
+  /** What a page set on a face after making it — its family, how it is
+   *  matched, its `unicode-range` — which it is set by from then on (CSS
+   *  Font Loading 3, 2.1). A value that is none is left out, as nothing can
+   *  match it. */
+  setFace(id: number, family: string, init: FontFaceInit): void {
     const face = this._scripted.get(id);
-    const matching = faceMatching(init);
-    if (!face || !matching) return;
-    face.rule = { ...face.rule, ...matching };
+    const rule = face && faceUpdated(face.rule, family, init);
+    if (!face || !rule) return;
+    face.rule = rule;
     if (face.added) this._takeScripted(id);
   }
 

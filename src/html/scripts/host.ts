@@ -13240,9 +13240,12 @@ export class DomHost {
     [
       'fontFaceSet',
       function (op, a, b, c, d) {
+        const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
+          family: string;
+        };
         this._fontsOf(a)
           ?.scriptFonts?.()
-          ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
+          ?.setFace(Number(b), String(family), init);
         return null;
       },
     ],
