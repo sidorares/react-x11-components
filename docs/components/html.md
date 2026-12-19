@@ -6482,8 +6482,9 @@ at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
 What is not being rendered takes none: a `hidden` button, what is under
 `display: none`, and what a canvas holds where the canvas has no box. What
-a rendered canvas holds does, as relevant canvas fallback content, and so
-does an element of a drawing whose `<svg>` is rendered.
+a rendered canvas holds does, as relevant canvas fallback content, but
+where its styles say `display: none`, on it or between it and the canvas;
+and so does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
