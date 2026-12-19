@@ -11216,6 +11216,10 @@ export class DomHost {
         const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
           .split(',')
           .map(Number);
+        // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
+        if (text(a).startsWith('<filter')) {
+          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+        }
         const list = parseFilter(text(a), {
           em,
           rem: 16,
@@ -24283,6 +24287,57 @@ export class DomHost {
    * has been (CSS Selectors 4, 9.2), and the canvas is no longer
    * origin-clean, as Chromium has it.
    */
+  /**
+   * A layer's filter objects run over its pixels (`beginLayer`): the SVG
+   * `<filter>` markup the page's realm made of them, compiled with the
+   * canvas for its bounding box and user space, and run as an element's
+   * `filter: url()` is. Straight RGBA bytes in and out as base64, or null
+   * where the markup is no filter, which leaves the layer as it is.
+   */
+  private _canvasMarkupFilter(
+    markup: string,
+    pixels: string,
+    width: number,
+    height: number,
+    em: number,
+  ): string | null {
+    const filter = elementsIn(
+      {
+        children: parseFragment(`<svg>${markup}</svg>`),
+      } as unknown as ParentNode,
+      (el) => tagOf(el) === 'filter',
+      true,
+    )[0];
+    if (!filter) return null;
+    const bytes = Buffer.from(pixels, 'base64');
+    const data = new Uint8ClampedArray(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.length,
+    );
+    if (data.length !== width * height * 4) return null;
+    const made = compileFilter(
+      filter,
+      {
+        matrix: [1, 0, 0, 1, 0, 0],
+        bbox: { x: 0, y: 0, width, height },
+        viewport: [width, height],
+        color: 'black',
+        em,
+      },
+      () => null,
+    );
+    if (made === null) return null;
+    if (made === 'none') data.fill(0);
+    else
+      runSteps(data, width, height, [
+        { kind: 'graph', filter: made, key: markup },
+      ]);
+    return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+      'base64',
+    );
+  }
+
   private _canvasFilterSteps(
     steps: readonly FilterStep[],
     canvas: Element | null,

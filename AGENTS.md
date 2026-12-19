@@ -7242,6 +7242,19 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  **A layer (`beginLayer`, Chromium's canvas layers) is `state.data` swapped
+  for a bitmap of its own**, the canvas's own kept as `state.base`, so every
+  draw reaches it with no change of its own, and `markCanvas` shows nothing
+  while one is open; `endLayer` runs the layer's filter, then the context's
+  filter there was, and composites it with the alpha, operator, shadow and
+  clip there were. So **anything that shows or hands out a canvas's pixels
+  reads `state.base ?? state.data`**, as `flushCanvases` does, or refuses
+  while a layer is open (`refuseLayeredSource`, `_refuseLayered`), as
+  `getImageData`, `toDataURL` and a canvas as an image source do. A layer's
+  filter objects come to `<filter>` markup the host runs
+  (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
+  what a filter would draw in from past its edge is not there yet (WPT's
+  shadow-from-outside-canvas).
   **A `float16` canvas keeps what `putImageData` put past its gamut**
   (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
   floats beside it are what `getImageData` reads back there, unclamped and

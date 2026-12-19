@@ -21822,6 +21822,10 @@ export function installDom(
     width: number;
     height: number;
     data: Uint8ClampedArray;
+    /** The canvas's own bitmap while a layer is open (`beginLayer`): `data`
+     *  is then the innermost layer's, which every draw goes to, and what is
+     *  shown, and flushed to the host, is this. */
+    base?: Uint8ClampedArray | null;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -22000,6 +22004,24 @@ export function installDom(
   const is2d = (context: Any): boolean =>
     context instanceof CanvasRenderingContext2D ||
     context instanceof OffscreenCanvasRenderingContext2D;
+  /** A canvas whose 2d context has a layer open is no image source, nor
+   *  anything its pixels are read for, until the layer closes (Chromium's
+   *  canvas layers, WPT's 2d.layer.malformed-operations). */
+  const refuseLayeredSource = (source: Any, where: string): void => {
+    if (
+      !(source instanceof HTMLCanvasElement) &&
+      !(source instanceof OffscreenCanvas)
+    ) {
+      return;
+    }
+    const context = canvases.get(source)?.context;
+    if (is2d(context) && context._layered()) {
+      throw new DOMException(
+        `${where}: Layers opened with beginLayer() must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** A canvas's bitmap made anew at a size, transparent, and its 2d
    *  context's state as it starts: what setting either side does, even to
    *  what it was (HTML 4.12.5.1). */
@@ -22014,6 +22036,7 @@ export function installDom(
     state.width = width;
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
+    state.base = null;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -22335,6 +22358,8 @@ export function installDom(
   ): void => {
     // what was put at float precision is what is there no more
     state.wide = null;
+    // what is drawn in an open layer is shown only as `endLayer` draws it
+    if (state.base) return;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
@@ -22381,7 +22406,10 @@ export function installDom(
       const rows = new Uint8Array(w * h * 4);
       for (let y = 0; y < h; y += 1) {
         const from = ((y0 + y) * state.width + x0) * 4;
-        rows.set(state.data.subarray(from, from + w * 4), y * w * 4);
+        rows.set(
+          (state.base ?? state.data).subarray(from, from + w * 4),
+          y * w * 4,
+        );
       }
       // the host shows sRGB, which a canvas of another space is drawn as
       const space = state.context?._settings?.colorSpace ?? 'srgb';
@@ -22505,6 +22533,214 @@ export function installDom(
   };
 
   /** The state `save` and `restore` keep (HTML 4.12.5.1.2). */
+  /**
+   * A layer's `filter` (`beginLayer`, Chromium's canvas filter objects): a
+   * string is a CSS filter, as the context's `filter` takes one; an object,
+   * or a list of them, each a primitive by its `name`, comes to the markup
+   * of an SVG `<filter>` of those primitives one after another, which the
+   * host runs (`canvasFilterRun`); none, or nothing it knows, is null. What
+   * a member says that no primitive takes throws a `TypeError` here, before
+   * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
+   * exceptions tests): a member there that is `undefined` among it.
+   */
+  const layerFilterOf = (filter: Any): string | null => {
+    if (filter === undefined || filter === null) return null;
+    if (typeof filter !== 'object' && typeof filter !== 'function') {
+      const text = String(filter);
+      return text ? text : null;
+    }
+    const where =
+      "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D'";
+    const fail = (what: string): never => {
+      throw new TypeError(`${where}: ${what}`);
+    };
+    const num = (v: Any, key: string): number => {
+      if (v === undefined) fail(`'${key}' must be a number.`);
+      const n = Number(v);
+      if (!Number.isFinite(n)) fail(`'${key}' must be a finite number.`);
+      return n;
+    };
+    const pair = (v: Any, key: string): number[] => {
+      if (Array.isArray(v) && v.length !== 1) {
+        // none is the number an empty list comes to, 0
+        if (!v.length) return [0, 0];
+        if (v.length !== 2) fail(`'${key}' must be one or two numbers.`);
+        return [num(v[0], key), num(v[1], key)];
+      }
+      const n = num(Array.isArray(v) ? v[0] : v, key);
+      return [n, n];
+    };
+    const has = (o: Any, key: string): boolean => key in o;
+    const attr = (v: number | string): string =>
+      String(v).replace(/[&"<]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const numbers = (v: Any, key: string): number[] => {
+      if (!Array.isArray(v)) fail(`'${key}' must be a sequence of numbers.`);
+      return v.map((x: Any) => num(x, key));
+    };
+    const one = (o: Any): string => {
+      switch (o.name) {
+        case 'gaussianBlur': {
+          if (!has(o, 'stdDeviation')) fail("'stdDeviation' is required.");
+          const [x, y] = pair(o.stdDeviation, 'stdDeviation');
+          return `<feGaussianBlur stdDeviation="${x} ${y}"/>`;
+        }
+        case 'dropShadow': {
+          const dx = has(o, 'dx') ? num(o.dx, 'dx') : 2;
+          const dy = has(o, 'dy') ? num(o.dy, 'dy') : 2;
+          const [sx, sy] = has(o, 'stdDeviation')
+            ? pair(o.stdDeviation, 'stdDeviation')
+            : [2, 2];
+          const opacity = has(o, 'floodOpacity')
+            ? num(o.floodOpacity, 'floodOpacity')
+            : 1;
+          let color = 'black';
+          if (has(o, 'floodColor')) {
+            const value = o.floodColor;
+            if (value === undefined || value === null) {
+              fail("'floodColor' must be a colour.");
+            }
+            color = String(value);
+            if (!colourOf(color)) fail("'floodColor' must be a colour.");
+          }
+          return `<feDropShadow dx="${dx}" dy="${dy}" stdDeviation="${sx} ${sy}" flood-color="${attr(
+            color,
+          )}" flood-opacity="${opacity}"/>`;
+        }
+        case 'colorMatrix': {
+          const type = has(o, 'type') ? String(o.type) : 'matrix';
+          if (type === 'luminanceToAlpha') {
+            return '<feColorMatrix type="luminanceToAlpha"/>';
+          }
+          if (type === 'hueRotate' || type === 'saturate') {
+            const v = has(o, 'values')
+              ? num(o.values, 'values')
+              : type === 'saturate'
+                ? 1
+                : 0;
+            return `<feColorMatrix type="${type}" values="${v}"/>`;
+          }
+          if (type !== 'matrix') fail("'type' is not a colour matrix's.");
+          const values = numbers(o.values, 'values');
+          if (values.length !== 20) fail("'values' must be 20 numbers.");
+          return `<feColorMatrix type="matrix" values="${values.join(' ')}"/>`;
+        }
+        case 'componentTransfer': {
+          let funcs = '';
+          for (const [key, tag] of [
+            ['funcR', 'feFuncR'],
+            ['funcG', 'feFuncG'],
+            ['funcB', 'feFuncB'],
+            ['funcA', 'feFuncA'],
+          ]) {
+            if (!has(o, key)) continue;
+            const f = o[key];
+            if (!f || typeof f !== 'object')
+              fail(`'${key}' must be an object.`);
+            const parts = [`type="${attr(String(f.type ?? 'identity'))}"`];
+            if (has(f, 'tableValues')) {
+              parts.push(
+                `tableValues="${numbers(f.tableValues, 'tableValues').join(' ')}"`,
+              );
+            }
+            for (const n of [
+              'slope',
+              'intercept',
+              'amplitude',
+              'exponent',
+              'offset',
+            ]) {
+              if (has(f, n)) parts.push(`${n}="${num(f[n], n)}"`);
+            }
+            funcs += `<${tag} ${parts.join(' ')}/>`;
+          }
+          return `<feComponentTransfer>${funcs}</feComponentTransfer>`;
+        }
+        case 'convolveMatrix': {
+          const k = o.kernelMatrix;
+          if (!Array.isArray(k) || !k.length) {
+            fail("'kernelMatrix' must be a sequence of sequences of numbers.");
+          }
+          const rows = k.map((row: Any) => numbers(row, 'kernelMatrix'));
+          const cols = rows[0].length;
+          if (rows.some((row: number[]) => row.length !== cols)) {
+            fail("'kernelMatrix' rows must be of one length.");
+          }
+          if (rows.length > 1 && !cols) {
+            fail("'kernelMatrix' rows must not be empty.");
+          }
+          if (!cols) return '';
+          const parts = [
+            `order="${cols} ${rows.length}"`,
+            `kernelMatrix="${rows.flat().join(' ')}"`,
+          ];
+          for (const n of ['divisor', 'bias', 'targetX', 'targetY']) {
+            if (has(o, n)) parts.push(`${n}="${num(o[n], n)}"`);
+          }
+          if (has(o, 'edgeMode')) {
+            parts.push(`edgeMode="${attr(String(o.edgeMode))}"`);
+          }
+          if (has(o, 'preserveAlpha')) {
+            parts.push(`preserveAlpha="${o.preserveAlpha ? 'true' : 'false'}"`);
+          }
+          return `<feConvolveMatrix ${parts.join(' ')}/>`;
+        }
+        case 'turbulence': {
+          const [fx, fy] = has(o, 'baseFrequency')
+            ? pair(o.baseFrequency, 'baseFrequency')
+            : [0, 0];
+          if (fx < 0 || fy < 0) fail("'baseFrequency' must not be negative.");
+          const octaves = has(o, 'numOctaves')
+            ? num(o.numOctaves, 'numOctaves')
+            : 1;
+          if (octaves < 0) fail("'numOctaves' must not be negative.");
+          const seed = has(o, 'seed') ? num(o.seed, 'seed') : 0;
+          const enumOf = (key: string, values: string[], def: string) => {
+            if (!has(o, key)) return def;
+            const v = o[key];
+            if (typeof v !== 'string' || !values.includes(v)) {
+              fail(`'${key}' is not one of ${values.join(', ')}.`);
+            }
+            return v;
+          };
+          const stitch = enumOf(
+            'stitchTiles',
+            ['stitch', 'noStitch'],
+            'noStitch',
+          );
+          const type = enumOf(
+            'type',
+            ['fractalNoise', 'turbulence'],
+            'turbulence',
+          );
+          return `<feTurbulence baseFrequency="${fx} ${fy}" numOctaves="${Math.floor(
+            octaves,
+          )}" seed="${seed}" stitchTiles="${stitch}" type="${type}"/>`;
+        }
+        default:
+          return '';
+      }
+    };
+    const list = Array.isArray(filter) ? filter : [filter];
+    // a lone blur the same both ways is the context's `blur()`, as Chromium
+    // runs one blur for both
+    const known = list.filter(
+      (item: Any) => item && typeof item === 'object' && item.name,
+    );
+    if (known.length === 1 && known[0].name === 'gaussianBlur') {
+      const only = known[0];
+      if (!has(only, 'stdDeviation')) fail("'stdDeviation' is required.");
+      const [x, y] = pair(only.stdDeviation, 'stdDeviation');
+      if (x === y && x >= 0) return x ? `blur(${x}px)` : null;
+    }
+    let markup = '';
+    for (const item of list) {
+      if (item && typeof item === 'object') markup += one(item);
+    }
+    return markup
+      ? `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">${markup}</filter>`
+      : null;
+  };
+
   const CONTEXT_STATE = {
     fillStyle: '#000000',
     strokeStyle: '#000000',
@@ -22846,6 +23082,13 @@ export function installDom(
       });
     }
     restore(): void {
+      // a layer is closed by `endLayer` alone (Canvas layers explainer)
+      if (this._stack[this._stack.length - 1]?.layer) {
+        throw new DOMException(
+          "Failed to execute 'restore' on 'CanvasRenderingContext2D': Called after beginLayer() without a matching endLayer().",
+          'InvalidStateError',
+        );
+      }
       const was = this._stack.pop();
       if (!was) return;
       this._state = was.state;
@@ -22857,6 +23100,11 @@ export function installDom(
     reset(): void {
       this._reset();
       const state = canvasState(this._canvas);
+      // what layers were open go, unshown
+      if (state.base) {
+        state.data = state.base;
+        state.base = null;
+      }
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -22864,6 +23112,175 @@ export function installDom(
       }
       state.data.fill(0);
       markCanvas(this._canvas, state, 0, 0, state.width, state.height);
+    }
+    /** Whether a layer is open (`beginLayer`). */
+    _layered(): boolean {
+      return this._stack.some((entry) => entry.layer);
+    }
+    /** What reads or writes the bitmap's pixels throws while a layer is
+     *  open, as Chromium has it (WPT's 2d.layer.malformed-operations). */
+    _refuseLayered(what: string): void {
+      if (!this._layered()) return;
+      throw new DOMException(
+        `Failed to execute '${what}' on 'CanvasRenderingContext2D': Layers must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+    /**
+     * Opens a layer (the Canvas layers explainer, Chromium's
+     * `beginLayer`): what is drawn until `endLayer` goes on a bitmap of its
+     * own, with the alpha, the operator, the shadow and the filter set back
+     * as a layer starts; `endLayer` runs the layer's `filter` over it, then
+     * the context's filter there was, and draws it with the alpha, the
+     * operator, the shadow and the clip there were. A save of the state,
+     * which `restore` does not undo.
+     */
+    beginLayer(options?: Any): void {
+      if (
+        options !== undefined &&
+        options !== null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D': The provided value is not of type 'BeginLayerOptions'.",
+        );
+      }
+      // read before anything changes, so a filter that throws opens nothing
+      const filter = layerFilterOf(options?.filter);
+      const state = canvasState(this._canvas);
+      if (state.rec) nativeBail(this._canvas, state);
+      const how = this._howOf();
+      const ctxFilter = this._state.filter;
+      this.save();
+      const entry = this._stack[this._stack.length - 1];
+      const [a, b, c, d] = this._matrix;
+      entry.layer = {
+        data: state.data,
+        how,
+        filter,
+        ctxFilter,
+        em: this._state[FONT_SIZE],
+        // a layer opened under a transform with no inverse draws nothing,
+        // whatever transform is set in it (WPT's non-invertible-matrix)
+        drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
+      };
+      if (!state.base) state.base = state.data;
+      state.data = new Uint8ClampedArray(state.width * state.height * 4);
+      // the clip there was cuts the layer as it is drawn, and not what is
+      // drawn in it: a blur reaches past it before it is cut
+      this._clip = null;
+      this._nclip = [];
+      this._state.globalAlpha = 1;
+      this._state.globalCompositeOperation = 'source-over';
+      this._state.shadowBlur = 0;
+      this._state.shadowColor = 'rgba(0, 0, 0, 0)';
+      this._state.shadowOffsetX = 0;
+      this._state.shadowOffsetY = 0;
+      this._state.filter = 'none';
+    }
+    endLayer(): void {
+      const top = this._stack[this._stack.length - 1];
+      if (!top?.layer) {
+        throw new DOMException(
+          "Failed to execute 'endLayer' on 'CanvasRenderingContext2D': No matching call to beginLayer().",
+          'InvalidStateError',
+        );
+      }
+      const state = canvasState(this._canvas);
+      const layer = top.layer;
+      let pixels = state.data;
+      this._stack.pop();
+      this._state = top.state;
+      this._matrix = top.matrix;
+      this._dash = top.dash;
+      this._clip = top.clip;
+      this._nclip = top.nclip ?? [];
+      state.data = layer.data;
+      if (state.data === state.base) state.base = null;
+      const width = state.width;
+      const height = state.height;
+      if (!(width > 0 && height > 0) || !layer.drawn) return;
+      for (const text of [layer.filter, layer.ctxFilter]) {
+        if (!text || text === 'none') continue;
+        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+      }
+      const changed = RASTER.image(
+        state,
+        { width, height, data: pixels },
+        [0, 0, width, height],
+        [0, 0, width, height],
+        IDENTITY,
+        false,
+        layer.how,
+      );
+      if (changed) {
+        markCanvas(
+          this._canvas,
+          state,
+          changed[0],
+          changed[1],
+          changed[2],
+          changed[3],
+        );
+      }
+    }
+    /** A filter, a CSS one or the `<filter>` markup a layer's filter objects
+     *  come to (`layerFilterOf`), run on the host over a whole bitmap. */
+    _runFilter(
+      state: Any,
+      pixels: Uint8ClampedArray,
+      filter: string,
+      em: number,
+    ): Uint8ClampedArray | null {
+      const width = state.width;
+      const height = state.height;
+      // a CSS filter is run with room round the bitmap for as far as it
+      // reaches past what it is run over, nothing being there, as the
+      // context's filter is (`_paintFiltered`): a blur cut at the edge
+      // brings less back in than one with room to spread
+      let pad = 0;
+      if (!filter.startsWith('<')) {
+        const raw = call('canvasFilterOf', filter, em);
+        const reach =
+          typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+        const most = reach ? Math.ceil(Math.max(...reach)) : 0;
+        if (most > 0 && most <= 1024) pad = most;
+      }
+      const w = width + 2 * pad;
+      const h = height + 2 * pad;
+      let input = pixels;
+      if (pad) {
+        input = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < height; y += 1) {
+          input.set(
+            pixels.subarray(y * width * 4, (y + 1) * width * 4),
+            ((y + pad) * w + pad) * 4,
+          );
+        }
+      }
+      const raw = call(
+        'canvasFilterRun',
+        filter,
+        `${w},${h},${em},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${-pad},${-pad},${width},${height}`,
+        base64OfBytes(
+          new Uint8Array(input.buffer, input.byteOffset, input.length),
+        ),
+      );
+      if (typeof raw !== 'string') return null;
+      if (raw.startsWith('!')) state.tainted = true;
+      const b = bytesOfBase64(raw.replace(/^!/, ''));
+      const ran = new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
+      if (ran.length !== input.length) return null;
+      if (!pad) return ran;
+      const out = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y += 1) {
+        const from = ((y + pad) * w + pad) * 4;
+        out.set(ran.subarray(from, from + width * 4), y * width * 4);
+      }
+      return out;
     }
     // the transform
     setTransform(a: Any = 1, b = 0, c = 0, d = 1, e = 0, f = 0): void {
@@ -23148,6 +23565,7 @@ export function installDom(
     }
     getImageData(sx: Any, sy: Any, sw: Any, sh: Any, settings?: Any): Any {
       const where = this._where('getImageData');
+      this._refuseLayered('getImageData');
       if (arguments.length < 4) {
         throw new TypeError(
           `${where}: 4 arguments required, but only ${arguments.length} present.`,
@@ -23213,6 +23631,7 @@ export function installDom(
       dirtyHeight: Any = image?.height,
     ): void {
       const where = this._where('putImageData');
+      this._refuseLayered('putImageData');
       if (arguments.length !== 3 && arguments.length !== 7) {
         throw new TypeError(
           arguments.length < 3
@@ -23345,6 +23764,7 @@ export function installDom(
           `${where}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`,
         );
       }
+      refuseLayeredSource(source, where);
       // each a `unrestricted double`: one that is not finite draws nothing
       const n = args.map(Number);
       // another canvas, an `OffscreenCanvas`, an `ImageBitmap`, an image
@@ -24264,6 +24684,7 @@ export function installDom(
           'SyntaxError',
         );
       }
+      refuseLayeredSource(source, "Failed to execute 'createPattern'");
       if (!patternSource(source, this)) return null;
       const from = drawnPixels(source, this, 'createPattern');
       // an image is drawn as nothing, and a pattern of one is a pattern of
@@ -25266,6 +25687,7 @@ export function installDom(
     transferToImageBitmap(): Any {
       const where =
         "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas'";
+      refuseLayeredSource(this, where);
       if (this._detached) {
         throw new DOMException(
           `${where}: Cannot transfer an ImageBitmap from a detached OffscreenCanvas`,
@@ -25307,6 +25729,7 @@ export function installDom(
     convertToBlob(options: Any = {}): Promise<Any> {
       const where = "Failed to execute 'convertToBlob' on 'OffscreenCanvas'";
       try {
+        refuseLayeredSource(this, where);
         if (options !== null && options !== undefined) {
           if (typeof options !== 'object' && typeof options !== 'function') {
             throw new TypeError(
@@ -25550,6 +25973,7 @@ export function installDom(
           `${where}: Valid arities are: [1, 2, 5, 6], but ${count} arguments provided.`,
         );
       }
+      refuseLayeredSource(image, where);
       // a `long` each: NaN and the infinities are 0 (Web IDL 3.2.4.8)
       const crop =
         count >= 5
@@ -25962,6 +26386,7 @@ export function installDom(
         "Failed to execute 'toDataURL'",
         'Cannot read from a canvas that has transferred its control to offscreen.',
       );
+      refuseLayeredSource(this, "Failed to execute 'toDataURL'");
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
       const bytes = encodedBitmap(
@@ -25986,6 +26411,7 @@ export function installDom(
           `${what} on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function.`,
         );
       }
+      refuseLayeredSource(this, what);
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;

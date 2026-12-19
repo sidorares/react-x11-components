@@ -870,3 +870,77 @@ test("a context's filter runs over what a draw paints, before its alpha, its sha
     [0, 255, 0, 255],
   ]);
 });
+
+test('a layer is drawn as one with the alpha, the operator and the filter there were, which are set back in it', async () => {
+  // Chromium's canvas layers (WPT's 2d.layer.*): what is drawn in it is
+  // composited once, at endLayer, as an image is
+  const out = await inPage(
+    `x.fillStyle = 'rgb(0, 0, 255)'; x.fillRect(0, 0, 100, 50);
+     x.globalAlpha = 0.5; x.filter = 'blur(1px)';
+     x.beginLayer();
+     var inside = [x.globalAlpha, x.filter, x.globalCompositeOperation];
+     x.fillStyle = 'rgb(255, 0, 0)'; x.fillRect(0, 0, 50, 50);
+     x.fillRect(0, 0, 50, 50);
+     x.endLayer();
+     var after = [x.globalAlpha, x.filter];
+     return [inside, after, at(10, 25), at(90, 25)];`,
+  );
+  assert.deepEqual(out, [
+    [1, 'none', 'source-over'],
+    [0.5, 'blur(1px)'],
+    // red over blue at half once, not twice
+    [128, 0, 128, 255],
+    [0, 0, 255, 255],
+  ]);
+});
+
+test('a layer is closed by endLayer alone, and its pixels are no image while it is open', async () => {
+  const out = await inPage(
+    `var r = [];
+     r.push(thrown(function () { x.endLayer(); }));
+     x.beginLayer(); r.push(thrown(function () { x.restore(); }));
+     x.save(); r.push(thrown(function () { x.endLayer(); })); x.restore();
+     r.push(thrown(function () { x.getImageData(0, 0, 1, 1); }));
+     r.push(thrown(function () { c.toDataURL(); }));
+     r.push(thrown(function () { x.createPattern(c, 'repeat'); }));
+     x.endLayer();
+     r.push(thrown(function () { x.getImageData(0, 0, 1, 1); }));
+     x.beginLayer(); x.reset(); r.push(thrown(function () { x.endLayer(); }));
+     r.push(thrown(function () { x.beginLayer(1); }));
+     r.push(thrown(function () {
+       x.beginLayer({filter: {name: 'colorMatrix', values: 'foo'}});
+     }));
+     r.push(thrown(function () { x.endLayer(); }));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'none',
+    'InvalidStateError',
+    'TypeError',
+    'TypeError',
+    'InvalidStateError',
+  ]);
+});
+
+test("a layer's filter objects are run over it, and a clip there was cuts it after them", async () => {
+  const out = await inPage(
+    `x.beginPath(); x.rect(0, 0, 50, 50); x.clip();
+     x.beginLayer({filter: [
+       {name: 'colorMatrix', values: [0,0,0,0,0, 1,1,1,1,0, 0,0,0,0,0, 0,0,0,1,0]},
+     ]});
+     x.fillStyle = 'rgb(255, 0, 0)'; x.fillRect(0, 0, 100, 50);
+     x.endLayer();
+     return [at(10, 25), at(90, 25)];`,
+  );
+  // red made green by the matrix; outside the clip, nothing
+  assert.deepEqual(out, [
+    [0, 255, 0, 255],
+    [0, 0, 0, 0],
+  ]);
+});
