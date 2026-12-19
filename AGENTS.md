@@ -6828,6 +6828,20 @@ closes a way out a DOM binding opens by accident:
   lone `data-` attribute with a value is a lookup of the attribute
   (`QUERY_DATA`), since css-select matches its value with its case; an
   attribute it lists as matched without one is no such lookup.
+  And **what a query is valid as is the sheet's parser's to say wherever
+  css-select takes more** (`TAKES_AN_IDENT`, judged by `selectorList`): a
+  `:has()` and a `:not()` forgive nothing, wherever they are, so
+  `:has(123)` and `:not(::before)` are no selectors, in a sheet as in a
+  query; a `*` after a simple selector in one compound, `.foo*`, is none;
+  and a comment is read as a sheet reads it, a space inside an attribute
+  selector's brackets (`[foo='bar' /**/ i]`). css-select reads a
+  `:host()`'s argument as a list and then knows no such function, so a
+  query has it as a bare `:host`, which matches nothing
+  (`withoutHostArguments`), and a pseudo-element with any pseudo-class
+  after it, a part's state among them, matches nothing once the parser
+  has taken it (`TRAILING_PSEUDO_ELEMENT`). **Anything new css-select
+  takes that a sheet refuses joins `TAKES_AN_IDENT`**: it is asked once a
+  selector, since a query is kept.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
