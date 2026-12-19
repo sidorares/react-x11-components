@@ -366,10 +366,18 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
       }
       return found || null;
     }
+    // a click the keyboard made has no point, and is at none in its target
+    // either (w3c/csswg-drafts#1070): a trusted pointer's event of no
+    // pointer
+    _unpointed(): boolean {
+      return this.isTrusted && (this as Any)._pointerId === -1;
+    }
     get offsetX(): number {
+      if (this._unpointed()) return 0;
       return this._relative()?.[0] ?? this._clientX;
     }
     get offsetY(): number {
+      if (this._unpointed()) return 0;
       return this._relative()?.[1] ?? this._clientY;
     }
     _inLayer(): [number, number] | null {

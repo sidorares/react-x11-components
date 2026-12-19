@@ -14786,8 +14786,11 @@ export function installDom(
       return (this._dataset ??= datasetOf(this));
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
+    // HTML 6.7.3: the chord that presses it, where it has a key
     get accessKeyLabel(): string {
-      return '';
+      const key = assignedAccessKey(this);
+      if (!key) return '';
+      return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${key.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it
      *  says neither, and translated at the root. */
@@ -53572,6 +53575,36 @@ export function installDom(
   }
 
   const [userAgent, language] = String(call('navigator')).split('\u0000');
+  // HTML 6.7.3, access keys. The chord is the platform's, as Chrome has it:
+  // Control and Option on a Mac, Alt (Shift or not) elsewhere.
+  const accessKeyChord = (e: Any): boolean =>
+    platform === 'MacIntel'
+      ? !!e.ctrlKey && !!e.altKey && !e.metaKey
+      : !!e.altKey && !e.ctrlKey && !e.metaKey;
+  /** An element's assigned access key: the first token of its `accesskey`
+   *  that is one character. */
+  const assignedAccessKey = (el: Any): string => {
+    const value = el.getAttribute?.('accesskey');
+    if (!value) return '';
+    for (const token of value.split(/[ \t\n\f\r]+/)) {
+      if ([...token].length === 1) return token;
+    }
+    return '';
+  };
+  /** The element a chord's key is the access key of, the first in tree
+   *  order: the key by its position where it is a letter or a digit, since
+   *  Option and Shift change the character a key types. */
+  const accessKeyElement = (doc: Any, code: string, key: string): Any => {
+    const letter =
+      /^Key([A-Z])$/.exec(code)?.[1].toLowerCase() ??
+      /^Digit(\d)$/.exec(code)?.[1] ??
+      key.toLowerCase();
+    if ([...letter].length !== 1) return null;
+    for (const el of doc.querySelectorAll('[accesskey]') as Any) {
+      if (assignedAccessKey(el).toLowerCase() === letter) return el;
+    }
+    return null;
+  };
   // The platform the user agent names, as a browser's own two always agree:
   // a page that reads one and then the other is told of one machine.
   // Chrome's strings, and Linux's where the agent names none of them.
@@ -68423,6 +68456,37 @@ export function installDom(
         // of the window it was typed in (HTML 6.10.1)
         if (go && key === 'Escape') {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
+        }
+        // the chord of an access key the page let be clicks its element,
+        // as the keyboard does, and is no character
+        if (go && accessKeyChord(e)) {
+          const el = accessKeyElement(
+            target.nodeType === 9 ? target : target.ownerDocument,
+            code,
+            key,
+          );
+          if (el) {
+            if (!isDisabled(el) && !clicking.has(el)) {
+              clicking.add(el);
+              try {
+                activated(
+                  el,
+                  trusted(
+                    new PointerEvent('click', {
+                      bubbles: true,
+                      cancelable: true,
+                      composed: true,
+                      view: G,
+                      pointerId: -1,
+                    }),
+                  ),
+                );
+              } finally {
+                clicking.delete(el);
+              }
+            }
+            return false;
+          }
         }
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
