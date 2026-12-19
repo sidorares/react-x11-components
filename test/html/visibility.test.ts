@@ -143,3 +143,23 @@ test('a view transition under way is skipped as its window is hidden, after the 
   );
   doc.result.unmount();
 });
+
+test('a frame taken out in its own load hears it is hidden, its page never shown', async () => {
+  const win = windowState();
+  const doc = await page(
+    `<script>
+       function go() {
+         var f = document.getElementById('f');
+         var d = f.contentDocument;
+         d.addEventListener('visibilitychange', function () {
+           console.log('gone ' + d.visibilityState);
+         });
+         f.remove();
+       }
+     </script>
+     <iframe id="f" srcdoc="<script>onload = function () { parent.go(); };</script>"></iframe>`,
+    win.visibility,
+  );
+  await doc.until('gone hidden');
+  doc.result.unmount();
+});
