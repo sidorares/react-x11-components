@@ -90,6 +90,7 @@ import {
   firstAlignedBaselineIn,
   itemBaselineOf,
   lastAlignedBaselineIn,
+  replacedBaseline,
 } from './inline.js';
 import { TABLE_CONTENT } from './table.js';
 import {
@@ -5249,6 +5250,10 @@ function itemBaseline(
   if (item.kind !== 'replaced') {
     // a vertical box's lines by their central baselines (`dominantLift`)
     const found = firstAlignedBaselineIn(item, fonts);
+    if (found !== null) return found - item.y;
+  } else {
+    // a field's text (`replacedBaseline`)
+    const found = replacedBaseline(item);
     if (found !== null) return found - item.y;
   }
   return central ? item.height / 2 : item.height;

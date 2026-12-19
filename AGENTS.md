@@ -2176,7 +2176,10 @@ boxes are kept: a change only of ink, or of what nothing draws — under
 `display: none` before and after, which `_restyleInPlace` takes whatever
 the change is, since no box shows it. Node's API pages hold a hidden picker
 `max-width: 75vw`, and every step of a drag built the whole document's
-boxes for it. And since a layout follows, a change of a block's lengths
+boxes for it. A marker that reads the side is not: it is no box, made with
+its item as the boxes are built, so such an item is built again, where its
+own style comes out as it was and a restyle in place kept the marker of the
+first width (`markers` in `_update`). And since a layout follows, a change of a block's lengths
 alone is taken in place too (`lengths`, `lengthChange`): its width and its
 limits, its margins, paddings, offsets and gaps, on a block or a flex or
 grid box that is not replaced, an element's or a `::before`'s or an
@@ -5032,6 +5035,14 @@ box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
 sideways. Made up at its line-under edge, an empty item stood its whole
 width beside a line of text. Anything new that makes up a vertical item's
 baseline asks `centralBaseline` of the alignment context.
+A replaced item has no baseline but a field's, a select's and an input
+button's, the text it shows, as on a line (`replacedBaseline`, read by
+`childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
+flex or grid item's baseline asks `replacedBaseline` of a replaced one**, or
+an `<input>` in an inline grid stands the grid on its bottom edge. In a
+vertical line it is still the alphabetic one of the field's own face, where
+a line aligns by central baselines: what is left of WPT's
+`grid-item-input-type-*`.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
@@ -5260,8 +5271,12 @@ where scripts run is a planned navigation** (HTML 4.10.21.3, "plan to
 navigate"): a timer by the navigable it goes to (`plannedNavigations`), which
 the next submission planned for that navigable, from any form, cancels, and
 so does that navigable's navigation to another document by anything else, a
-`location` set among them. A form's plan for another navigable stands, as in
-every engine: one form aimed at three frames in turn navigates all three.
+`location` set among them — but a link to a fragment of its own document
+aimed at that navigable, which gives way to the plan and goes nowhere
+(`keepsPlannedSubmission`): a link of `href="#"` whose click submits a form
+sends the form, as every engine has it and sites rely on. A form's plan for
+another navigable stands, as in every engine: one form aimed at three
+frames in turn navigates all three.
 And a click on a form's control, or its `requestSubmit()`, holds what the
 form submits until it is over (`holdSubmissions`, by the form's id, since
 what submits holds its wrapper or the proxy over it), the last held going as
@@ -5978,7 +5993,10 @@ so only the scan ever sees them. Five things are load-bearing.
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
   `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
-  `imageUrlOf`), are asked for by nobody here.
+  `imageUrlOf`), are asked for by nobody here. Its URL is resolved in the
+  document's encoding, as the element's will be (`resolveUrl`'s third
+  argument): a `<meta charset>` the scan meets past the prescan changes
+  none of it, and resolved as UTF-8 a query was another request.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
