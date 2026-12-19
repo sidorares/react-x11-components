@@ -5918,7 +5918,10 @@ so only the scan ever sees them. Five things are load-bearing.
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
   `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
-  `imageUrlOf`), are asked for by nobody here.
+  `imageUrlOf`), are asked for by nobody here. Its URL is resolved in the
+  document's encoding, as the element's will be (`resolveUrl`'s third
+  argument): a `<meta charset>` the scan meets past the prescan changes
+  none of it, and resolved as UTF-8 a query was another request.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
