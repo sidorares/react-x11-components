@@ -633,11 +633,14 @@ export function installRaster(
    *  Path2D(text)` takes. Parsing stops at the first error, keeping what
    *  came before it. */
   const parseSvgPath = (text: string, path: Path): void => {
-    const tokens =
-      text.match(
-        /[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g,
-      ) ?? [];
+    // read as it goes, so a character that is no path data ends it (a `#`
+    // was passed over, and what came after it drawn), and a flag is one
+    // character, as `a5 5 0 102 2` writes two flags and a number together
+    const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
     let i = 0;
+    const space = (): void => {
+      while (i < text.length && /[\s,]/.test(text[i])) i += 1;
+    };
     let cmd = '';
     let x = 0;
     let y = 0;
@@ -648,15 +651,25 @@ export function installRaster(
     let qy = 0;
     let last = '';
     const num = (): number => {
-      const t = tokens[i];
-      if (t === undefined || /[a-zA-Z]/.test(t)) throw new Error('end');
-      i += 1;
-      return Number(t);
+      space();
+      NUMBER.lastIndex = i;
+      const m = NUMBER.exec(text);
+      if (!m) throw new Error('end');
+      i += m[0].length;
+      return Number(m[0]);
     };
-    const flag = (): boolean => num() !== 0;
+    const flag = (): boolean => {
+      space();
+      const c = text[i];
+      if (c !== '0' && c !== '1') throw new Error('end');
+      i += 1;
+      return c === '1';
+    };
     try {
-      while (i < tokens.length) {
-        if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
+      for (;;) {
+        space();
+        if (i >= text.length) break;
+        if (/[a-zA-Z]/.test(text[i])) cmd = text[i++];
         // a close takes no numbers: one after it is an error, where
         // reading it as another close would never move on
         else if (!cmd || cmd === 'z' || cmd === 'Z') break;

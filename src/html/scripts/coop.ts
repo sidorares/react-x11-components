@@ -200,6 +200,24 @@ function embedderIsolates(headers: [string, string][]): boolean {
   return token === 'require-corp' || token === 'credentialless';
 }
 
+/** A document's embedder policy value (HTML 7.1.4). */
+export type EmbedderPolicy = 'unsafe-none' | 'require-corp' | 'credentialless';
+
+/** What a response's `Cross-Origin-Embedder-Policy` makes its document's
+ *  embedder policy (HTML, "obtain an embedder policy"): nothing outside a
+ *  secure context, and nothing but its two values. */
+export function embedderPolicyOf(
+  headers: [string, string][],
+  secure: boolean,
+): EmbedderPolicy {
+  if (!secure) return 'unsafe-none';
+  const raw = headerList(headers, 'cross-origin-embedder-policy');
+  const token = raw === null ? null : itemToken(raw);
+  return token === 'require-corp' || token === 'credentialless'
+    ? token
+    : 'unsafe-none';
+}
+
 /**
  * What a response asks of the windows around it (HTML, "obtain an opener
  * policy"). `secure` is whether its address is a secure context, which COOP

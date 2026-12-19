@@ -4422,8 +4422,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // attribute nothing has (`DomHost`'s `ceDefined`)
   defined: ['a:-rx-defined'],
   // a dialog `showModal()` opened, which the script engine tells as a
-  // change of this attribute nothing has (`DomHost`'s `modal`)
-  modal: ['a:-rx-modal'],
+  // change of this attribute nothing has (`DomHost`'s `modal`), and an
+  // element made the fullscreen one, as a change of the other
+  modal: ['a:-rx-modal', 'a:-rx-fullscreen'],
   // and as modal while it leaves, which the UA sheet places it by
   '-rx-modal-placed': ['a:-rx-modal'],
   // a select whose author `appearance` is `base-select`, which its own
@@ -5667,7 +5668,13 @@ export interface MetricFace {
 
 /** What a face measures, where the fonts can say: of a text, for a width,
  *  and `cap` for the height of its capitals where it is asked heights. */
-export type FaceMetric = (face: MetricFace, text?: string) => number | null;
+export type FaceMetric = (
+  face: MetricFace,
+  text?: string,
+  /** The advance down a vertical line, set upright, its face's `vmtx`
+   *  says, where it says one. */
+  vertical?: boolean,
+) => number | null;
 
 /** What a style's face is read from: a computed style, or the part of one
  *  a declaration's font-relative units are measured against. */
@@ -6036,6 +6043,7 @@ export class Cascade {
   private _zeroWidthOf: FaceMetric | null;
   private _zeroWidths = new Map<string, number>();
   private _waterWidths = new Map<string, number>();
+  private _downAdvances = new Map<string, number>();
   /** A face's own line height, for `lh` where `line-height` is `normal`,
    *  likewise. */
   private _normalLineOf: FaceMetric | null;
@@ -11377,6 +11385,7 @@ export class Cascade {
     this._capHeights.clear();
     this._zeroWidths.clear();
     this._waterWidths.clear();
+    this._downAdvances.clear();
     this._normalLines.clear();
   }
 
@@ -11538,7 +11547,7 @@ export class Cascade {
         style.writingMode === 'vertical-lr') &&
       style.textOrientation === 'upright'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '0') * this._adjustFactor(face);
     }
     return this._chOf(face);
   }
@@ -11555,9 +11564,25 @@ export class Cascade {
       style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '\u6c34') * this._adjustFactor(face);
     }
     return this._rawIc(face) * this._adjustFactor(face);
+  }
+
+  /** How far down a vertical line a character set upright advances in a
+   *  style's font: its glyph's vertical advance, which the face's `vmtx`
+   *  says and an upright cell is laid out as long as (`uprightItems`), or
+   *  an em where the face says none (CSS Values 4, 6.1.1). */
+  private _rawDown(face: FaceSource, text: string): number {
+    this._faceRead = true;
+    const key = `${faceKey(face)}|${text}`;
+    let down = this._downAdvances.get(key);
+    if (down === undefined) {
+      down = this._zeroWidthOf?.(faceOf(face), text, true) ?? NaN;
+      if (!(down > 0)) down = face.fontSize;
+      this._downAdvances.set(key, down);
+    }
+    return down;
   }
 
   /** The advance of a style's font's "水" at its `font-size`. */
@@ -15085,8 +15110,8 @@ const PSEUDOS = {
   '-rx-nth-last-of-type': (el: Element, arg: string | null) =>
     nthHolds(arg, el, 'ofTypeFromEnd'),
   // a dialog in its document's top layer, which only a page's scripts put
-  // one in (`isModal`)
-  modal: (el: Element) => isModal(el),
+  // one in (`isModal`), and the fullscreen element (Selectors 4, 9.5)
+  modal: (el: Element) => isModal(el) || isFullscreen(el),
   // one, or one a transition holds in the top layer as it leaves as one:
   // what the UA sheet places as a modal dialog — a cascade's own, which
   // asks what drew it (`Cascade._modalPlaced`), and only `:modal` here

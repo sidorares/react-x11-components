@@ -1109,6 +1109,48 @@ metric(
 );
 
 metric(
+  "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
+  async () => {
+    // CSS Values 4, 6.1.1, as an upright cell is laid out: WPT's
+    // ch-unit-017 and ic-unit-002, whose faces step a glyph a quarter of
+    // an em, where a `ch` and an `ic` were an em
+    const mono = new Uint8Array(readFileSync(FONTS!.monospace));
+    const fonts: Record<string, Uint8Array> = {
+      'short.ttf': withVerticalAdvances(mono, 0.25),
+      'plain.ttf': mono,
+    };
+    const { node } = await render(
+      PAGE +
+        '<style>@font-face{font-family:Short;src:url(short.ttf)}' +
+        '@font-face{font-family:Plain;src:url(plain.ttf)}' +
+        'div{writing-mode:vertical-rl;font-size:40px;height:10px}' +
+        '.up{text-orientation:upright}</style>' +
+        '<div id="ch" class="up" style="font-family:Short;width:4ch"></div>' +
+        '<div id="ic" style="font-family:Short;width:4ic"></div>' +
+        '<div id="plain" class="up" style="font-family:Plain;width:4ch"></div>' +
+        // and a ch on its side is the "0" across
+        '<div id="side" style="font-family:Plain;width:4ch"></div>',
+      400,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ url, kind }: { url: string; kind: string }) => {
+          const bytes = fonts[url.slice(url.lastIndexOf('/') + 1)];
+          return kind === 'font' && bytes ? { kind: 'font', bytes } : null;
+        },
+      },
+    );
+    const el = view(node);
+    const width = (id: string) => rectOf(el, id).width;
+    await waitFor(() =>
+      assert.ok(Math.abs(width('ch') - 40) < 1, `ch: ${width('ch')}`),
+    );
+    assert.ok(Math.abs(width('ic') - 40) < 1, `ic: ${width('ic')}`);
+    assert.ok(Math.abs(width('plain') - 160) < 1, `plain: ${width('plain')}`);
+    assert.ok(width('side') < 159, `side: ${width('side')}`);
+  },
+);
+
+metric(
   'text-combine-upright sets its text in one upright cell of an em, laid out across the page, and breaks no line inside it',
   async () => {
     const { node } = await render(

@@ -1292,6 +1292,10 @@ function withoutComments(text: string, decls = false, cuts?: number[]): string {
   let prelude = 0;
   // whether the rule being read is an at-rule, once its first token says
   let atRule: boolean | null = null;
+  // how deep in an attribute selector's brackets the prelude is, where a
+  // comment still ends the token before it: `[foo=bar/**\/i]` is `bar`
+  // and the `i` flag
+  let brackets = 0;
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
     if (quote) {
@@ -1321,13 +1325,20 @@ function withoutComments(text: string, decls = false, cuts?: number[]): string {
       blocks.push(inDecls || !opensRuleList(text, prelude, i));
       prelude = i + 1;
       atRule = null;
+      brackets = 0;
     } else if (c === '}') {
       blocks.pop();
       prelude = i + 1;
       atRule = null;
+      brackets = 0;
     } else if (c === ';') {
       prelude = i + 1;
       atRule = null;
+      brackets = 0;
+    } else if (c === '[') {
+      brackets += 1;
+    } else if (c === ']') {
+      brackets = Math.max(0, brackets - 1);
     } else if (c === '/' && text[i + 1] === '*') {
       const close = text.indexOf('*/', i + 2);
       const inDecls = blocks.length ? blocks[blocks.length - 1] : decls;
@@ -1336,6 +1347,7 @@ function withoutComments(text: string, decls = false, cuts?: number[]): string {
         text.slice(from, i) +
         (inDecls ||
         atRule ||
+        brackets > 0 ||
         NTH_OF_ENDS.test(text.slice(Math.max(0, i - 64), i))
           ? ' '
           : '');
@@ -1345,6 +1357,13 @@ function withoutComments(text: string, decls = false, cuts?: number[]): string {
     }
   }
   return out + text.slice(from);
+}
+
+/** A selector with its comments taken out, as a sheet's prelude has them
+ *  (`withoutComments`): what a page's query is read as, since css-select
+ *  reads no comment. */
+export function selectorWithoutComments(text: string): string {
+  return withoutComments(text);
 }
 
 /** A place in a sheet's text with its comments out, as a place in the text
@@ -2291,6 +2310,21 @@ function isSelector(s: string, supports = false): boolean {
           if (supports && !listedSelectorsFit(lower, s.slice(i + 1, end - 1))) {
             return false;
           }
+          // and a `:has()`'s and a `:not()`'s are each one wherever they
+          // are, since neither forgives (Selectors 4, 4.5 and 4.3), with no
+          // pseudo-element among them (3.6.1): `:has(123)` and
+          // `:not(::before)` are no selectors, and the rule goes
+          if (
+            !supports &&
+            !element &&
+            (lower === 'has' || lower === 'not') &&
+            (!listedSelectorsFit(lower, s.slice(i + 1, end - 1), false) ||
+              /(?<!\\)::|(?<!\\):(?:before|after|first-line|first-letter)(?![\w-])/i.test(
+                s.slice(i + 1, end - 1),
+              ))
+          ) {
+            return false;
+          }
           // a pseudo-element in a selector list a pseudo-class takes is no
           // selector there (Selectors 4, 3.6.1)
           if (
@@ -2343,7 +2377,14 @@ function isSelector(s: string, supports = false): boolean {
  * depth; an `:nth-child()`'s are what follows its `of`; and a `:host()`'s
  * or a `::slotted()`'s is one compound.
  */
-function listedSelectorsFit(name: string, argument: string): boolean {
+function listedSelectorsFit(
+  name: string,
+  argument: string,
+  /** Read as `selector()` reads it, nothing forgiven anywhere in it; else
+   *  as a sheet does, where an `:is()` inside forgives what it holds and
+   *  a `:has()` in a `:has()` is `hasInHas`' to judge. */
+  strict = true,
+): boolean {
   let list = argument;
   let relative = false;
   let compound = false;
@@ -2354,7 +2395,7 @@ function listedSelectorsFit(name: string, argument: string): boolean {
     case 'matches':
       break;
     case 'has':
-      if (/:has\(/i.test(argument)) return false;
+      if (strict && /:has\(/i.test(argument)) return false;
       relative = true;
       break;
     case 'nth-child':
@@ -2375,7 +2416,9 @@ function listedSelectorsFit(name: string, argument: string): boolean {
   return splitTopLevelCommas(list).every((entry) => {
     let one = entry.trim();
     if (relative && /^[>+~]/.test(one)) one = one.slice(1).trim();
-    return one !== '' && isSelector(one, true) && !(compound && combines(one));
+    return (
+      one !== '' && isSelector(one, strict) && !(compound && combines(one))
+    );
   });
 }
 
