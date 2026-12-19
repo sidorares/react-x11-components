@@ -7622,6 +7622,18 @@ closes a way out a DOM binding opens by accident:
   whatever it says (`ResourceStore._opaque`), so **what decides whether an
   image is the page's reads its response as `_imageClean` does**, in both
   places.
+  **An image is sniffed, but by a raster's signature alone, and CORB comes
+  before the sniff** (`resourceResult`'s `sniffed`, `corbBlocks` in
+  `HtmlNetwork.resources`). An `<img>`'s or a style's image is read whatever
+  its `Content-Type` says, but markup is an image only under
+  `image/svg+xml` (`startsAsMarkup`): a drawing served as `-`, as nothing or
+  as `application/dash+xml` is a broken image, as in every engine. And
+  another origin's response asked for with no CORS that says it is HTML,
+  JSON or XML under `nosniff` is a broken image before anything reads it.
+  Both come out null, a load that failed, never `{ kind: 'document' }`,
+  which an `<img>` takes for no failure and keeps no broken image's room
+  for. **Anything new that answers an image request from `HtmlNetwork`
+  passes through both**, or a page sees what CORB keeps from it.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a

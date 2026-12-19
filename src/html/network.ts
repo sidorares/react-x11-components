@@ -3148,17 +3148,26 @@ export class HtmlNetwork {
         request.cors,
         module,
         request,
-      ).then((fetched) =>
-        fetched
-          ? resourceResult(
-              fetched,
-              kind,
-              request.quirks ? page : null,
-              // only an `<object>` or an `<embed>` holds a document
-              !FRAMES_DOCUMENTS.has(request.element.name),
-            )
-          : null,
-      );
+      ).then((fetched) => {
+        if (!fetched) return null;
+        // only an `<object>` or an `<embed>` holds a document
+        const sniffed = !FRAMES_DOCUMENTS.has(request.element.name);
+        // and a response CORB keeps from a page is no image of it
+        if (
+          sniffed &&
+          kind === 'image' &&
+          corbBlocks(fetched, page, !!request.cors)
+        ) {
+          // a broken image, as one that failed to load
+          return null;
+        }
+        return resourceResult(
+          fetched,
+          kind,
+          request.quirks ? page : null,
+          sniffed,
+        );
+      });
     };
   }
 
@@ -3896,6 +3905,58 @@ const DOCUMENT_TYPES = /^(?:text\/html|text\/plain)$/;
  *  instead (HTML 4.8.7): an `<img>` or a style's image is sniffed. */
 const FRAMES_DOCUMENTS = new Set(['object', 'embed']);
 
+/** The types CORB protects (HTML, JSON and XML but a drawing), which a
+ *  response another origin labels so under `nosniff` is no image of a page
+ *  that did not ask for it by CORS (CORB; ORB's "opaque-response
+ *  safelisted check" for these types). */
+function corbProtected(type: string): boolean {
+  return (
+    type === 'text/html' ||
+    type === 'text/json' ||
+    type === 'application/json' ||
+    /^[^/]+\/[^/]*\+json$/.test(type) ||
+    (isXmlType(type) && type !== 'image/svg+xml' && !DASH.test(type))
+  );
+}
+
+/** A video format's type, which ORB lets through whatever it ends in. */
+const DASH = /^application\/dash\+xml$/;
+
+/**
+ * Whether CORB keeps a response from the page that asked for it with no
+ * CORS (`cors` false): one whose way left the page's origin, served under
+ * `nosniff` as a type it protects. Same-origin responses, and those a CORS
+ * request let through, are the page's to read already.
+ */
+export function corbBlocks(
+  fetched: Fetched,
+  page: string,
+  cors: boolean,
+): boolean {
+  if (cors || !corbProtected(fetched.type)) return false;
+  if (!determineNosniff(fetched.headers ?? [])) return false;
+  const origin = originOf(page);
+  return ![...(fetched.through ?? []), fetched.url].every(
+    (url) => originOf(url) === origin,
+  );
+}
+
+/** Whether a body is markup, which no raster format starts with: a drawing
+ *  is an image only under its own type, since an image is sniffed by its
+ *  raster signatures alone (MIME Sniffing 6.1). */
+function startsAsMarkup(bytes: Uint8Array): boolean {
+  let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (
+    bytes[i] === 0x20 ||
+    bytes[i] === 0x09 ||
+    bytes[i] === 0x0a ||
+    bytes[i] === 0x0d
+  ) {
+    i += 1;
+  }
+  return bytes[i] === 0x3c;
+}
+
 /**
  * A fetched subresource as `<Html>` takes it back from `onResource`: a
  * stylesheet's bytes with the charset the server named, a font's bytes, an
@@ -3948,6 +4009,15 @@ export function resourceResult(
   // a page or text where an image was asked for is a document, which an
   // `<object>` shows as a frame and not its fallback: Acid3's second object
   // holds a page, and its third a picture it must not show
+  // a sniffed image is one only by a raster's signature, or under a
+  // drawing's own type: markup served as anything else is a broken image
+  if (
+    sniffed &&
+    fetched.type !== 'image/svg+xml' &&
+    startsAsMarkup(fetched.bytes)
+  ) {
+    return null;
+  }
   if (
     !sniffed &&
     (DOCUMENT_TYPES.test(fetched.type) ||
