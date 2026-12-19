@@ -14,6 +14,8 @@ import { PASSIVE, passiveValue } from './css/passive-properties.js';
 
 /** The passive properties, in the order a computed style lists them. */
 const PASSIVE_NAMES = Object.keys(PASSIVE);
+/** The passive properties whose value is a colour, which read as one. */
+const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
@@ -3300,9 +3302,19 @@ const COMPOSED: object = Object.create(
             PASSIVE[name].inherited ? style.passiveInherited : style.passive,
             name,
           );
-          return name === 'text-emphasis-style'
-            ? emphasisStyleText(value, style)
-            : value;
+          if (name === 'text-emphasis-style') {
+            return emphasisStyleText(value, style);
+          }
+          // a colour computes to one, which reads as `rgb()` as every
+          // colour field does (`cssomColor`): `accent-color: black` is
+          // `rgb(0, 0, 0)`
+          if (PASSIVE_COLORS.has(name) && value !== 'auto') {
+            const parsed = parseColor(value);
+            if (parsed !== null) {
+              return cssomColor(parsed, value, style.color, style.colorSource);
+            }
+          }
+          return value;
         },
       },
     ]),

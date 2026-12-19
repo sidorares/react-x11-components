@@ -5049,7 +5049,11 @@ inherits and what anything reading the record later parses, so **anything
 that reads a passive record reads the computed form**: a keyword is a
 percentage and an `em` is pixels there. A `<position>` is one value, two,
 or four, and its parts are split at the top level (`topLevel`), since a
-`calc()` holds spaces.
+`calc()` holds spaces. A colour is kept as written, since `currentColor` in
+it is the element's colour as it is read, and `getComputedStyle` reads it
+as every colour field reads (`cssomColor`): **a passive property whose value
+is a colour joins `PASSIVE_COLORS`**, or `accent-color: black` reads
+`black`.
 
 **The offset properties that run, run in the passive record, an entry at a
 time** (`passive-mix.ts`). `offset-distance`, `offset-rotate`,
