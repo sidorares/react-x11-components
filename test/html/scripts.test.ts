@@ -25728,10 +25728,13 @@ test('the fullscreen element matches :modal, and taken out of the document it ex
       '</script>',
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
-  assert.deepEqual(
-    JSON.parse(await settled(doc, 'out', (t) => t !== '')),
-    [true, 'rgb(0, 0, 255)', null, false, 'rgb(0, 0, 0)'],
-  );
+  assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
+    true,
+    'rgb(0, 0, 255)',
+    null,
+    false,
+    'rgb(0, 0, 0)',
+  ]);
 });
 
 test('getHTML() writes the shadow trees it is asked for as declarative templates, and an empty attribute as `=""`', async () => {

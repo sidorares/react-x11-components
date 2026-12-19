@@ -37671,7 +37671,8 @@ export function installDom(
       if (!el.isConnected) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
-    if (top && !top.isConnected) fullscreenEvent(top, 'fullscreenchange', () => {});
+    if (top && !top.isConnected)
+      fullscreenEvent(top, 'fullscreenchange', () => {});
   };
   /** `fullscreenchange` or `fullscreenerror`, in a task of its own, at the
    *  element where it is still in the document, and at the document where
