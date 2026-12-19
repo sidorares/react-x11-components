@@ -13285,9 +13285,12 @@ export function installDom(
     get ownerElement(): Any {
       return this._el;
     }
+    // its element's document, and off one the document it was last of
+    // (DOM 4.9): adopting an element adopts its attributes
     get ownerDocument(): Any {
-      return document;
+      return this._el ? this._el.ownerDocument : (this._doc ?? document);
     }
+    declare _doc: Any;
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
@@ -13308,7 +13311,9 @@ export function installDom(
       this.value = v;
     }
     cloneNode(): Any {
-      return new Attr(this._name, null, this.value);
+      const copy = new Attr(this._name, null, this.value);
+      copy._doc = this.ownerDocument;
+      return copy;
     }
   }
   const attrNodes = new WeakMap<object, Map<string, Any>>();
@@ -13329,6 +13334,7 @@ export function installDom(
     if (!el) return;
     attr._value = el.getAttribute(attr._name) ?? attr._value;
     attr._ns = attr._namespace();
+    attr._doc = el.ownerDocument;
     attr._el = null;
     attrNodes.get(el)?.delete(attr._name);
   };
@@ -34245,7 +34251,9 @@ export function installDom(
           'InvalidCharacterError',
         );
       }
-      return new Attr(n, null);
+      const attr = new Attr(n, null);
+      attr._doc = this;
+      return attr;
     }
     createAttributeNS(_ns: Any, name: Any): Any {
       return this.createAttribute(String(name).replace(/^.*:/, ''));

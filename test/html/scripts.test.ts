@@ -10528,6 +10528,20 @@ test('attribute nodes are the element’s, one each, in a map that is live', asy
   );
 });
 
+test('an attribute node is of its element’s document, and off one of the document it was last of', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var other = document.implementation.createHTMLDocument("o");' +
+      'var d = other.createElement("div"); d.setAttribute("a", "1"); var a = d.getAttributeNode("a");' +
+      'r.push(a.ownerDocument === other); document.adoptNode(d); r.push(a.ownerDocument === document);' +
+      'd.removeAttribute("a"); other.body.appendChild(document.createElement("i")).setAttributeNode(a); r.push(a.ownerDocument === other);' +
+      'r.push(other.createAttribute("b").ownerDocument === other, a.cloneNode().ownerDocument === other);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'true|true|true|true|true');
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
