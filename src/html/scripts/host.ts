@@ -308,6 +308,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  selectorWithoutComments,
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
@@ -3754,9 +3755,68 @@ interface Observer {
  *  everything rather than what they reach. */
 const CHANGES_TOLD = 4000;
 
-/** The pseudo-classes that take an identifier, or a list of them, or a
- *  list of integers (`:heading()`): what css-select takes as any text. */
-const TAKES_AN_IDENT = /:(?:state|dir|lang|heading)\(/i;
+/**
+ * A page's selector with each `:host()` and `:host-context()` made a bare
+ * `:host`, which matches nothing in a query, as a featureless host matches
+ * nothing a query is asked of. css-what reads their argument as a selector
+ * list, and css-select then looks them up among its own functions alone and
+ * throws, where `:not(:host(.a))` is a selector that matches every element
+ * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
+ * asked before.
+ */
+function withoutHostArguments(selector: string): string {
+  if (!/:host(?:-context)?\(/i.test(selector)) return selector;
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < selector.length; i += 1) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') {
+        out += selector.slice(i, i + 2);
+        i += 1;
+        continue;
+      }
+      if (c === quote) quote = '';
+      out += c;
+      continue;
+    }
+    if (c === '\\') {
+      out += selector.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    const host = /^:host(?:-context)?\(/i.exec(selector.slice(i));
+    if (c === ':' && host && !/[\w-]/.test(selector[i - 1] ?? '')) {
+      let depth = 0;
+      let j = i + host[0].length - 1;
+      let inner = '';
+      for (; j < selector.length; j += 1) {
+        const d = selector[j];
+        if (inner) {
+          if (d === '\\') j += 1;
+          else if (d === inner) inner = '';
+        } else if (d === '"' || d === "'") inner = d;
+        else if (d === '\\') j += 1;
+        else if (d === '(') depth += 1;
+        else if (d === ')' && --depth === 0) break;
+      }
+      out += ':host';
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/** What css-select takes and a sheet's parser refuses: a pseudo-class that
+ *  takes an identifier, or a list of them, or a list of integers
+ *  (`:heading()`), which css-select reads as any text; a `:has()` or a
+ *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
+ *  simple selector in one compound (`.foo*`). */
+const TAKES_AN_IDENT =
+  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -16906,7 +16966,9 @@ export class DomHost {
    *  left, and one written as no selector takes it is a syntax error
    *  (`highlightSelectorValid`). */
   private _withoutHighlights(written: string): string | null {
-    const given = closedSelector(written);
+    // with its comments out, as a sheet's parser reads it: css-select
+    // reads none, and `[foo='bar' /**/ i]` was no selector
+    const given = closedSelector(selectorWithoutComments(written));
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
@@ -16914,7 +16976,11 @@ export class DomHost {
     // sheet's parser's to judge: a `::-webkit-` one whatever it names
     // (Compat Standard), and `::-webkit-x::before` none; a `::slotted()`
     // of one compound, and `::slotted(0)` and `::slotted(a):hover` none
-    if (valid === false || (/::/.test(given) && selectorList(given) === null)) {
+    if (
+      valid === false ||
+      (/::|:(?:before|after|first-l)/i.test(given) &&
+        selectorList(given) === null)
+    ) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);
@@ -17127,8 +17193,9 @@ export class DomHost {
     if (!anPlusBValid(selector)) throw new Error('no An+B');
     if (numericHash(selector)) throw new Error('a hash that is no identifier');
     // no namespace is declared for a query, so a prefix makes it none
-    const qualified = qualifiedSelector(selector);
-    if (qualified === null) throw new Error('an undeclared namespace prefix');
+    const namespaced = qualifiedSelector(selector);
+    if (namespaced === null) throw new Error('an undeclared namespace prefix');
+    const qualified = withoutHostArguments(namespaced);
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
