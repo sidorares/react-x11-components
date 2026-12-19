@@ -13108,6 +13108,12 @@ rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
 union across columns; a row gap a break falls in is drawn in no piece.
+And **a child that moves, comes or goes moves the rules its container
+draws** (`drawsGapRules`), which are where the items are and no part of
+the child's ink: both claims, an owed layout's (`_claimLaidOut`) and a
+compared build's (`_claimCompared`), claim the container with a child
+of such a box. Claimed alone, an item moved to another cell left the
+rules `rule-visibility-items: around` drew beside where it had been.
 
 **A view transition's tree is boxes in the top layer, and what it
 captured is a hole** (`src/html/transition.ts`). The page's realm runs
