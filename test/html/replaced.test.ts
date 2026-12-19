@@ -4436,6 +4436,39 @@ test("a quirks document's line of an image alone is the image's height, but a li
   }
 });
 
+test("a quirks document's line of a <br> alone is the <br>'s line height, and a line of text all in spans the spans'", async () => {
+  // Quirks Mode Standard 3.3, as all three engines have it (WPT's
+  // css-inline/br-line-height-*-quirks): the block's strut holds a line
+  // open only where the block holds text on it of its own, a `<br>` alone
+  // on a line is as tall as its own line height, and one beside anything
+  // else takes no room
+  const source = (doctype: string) =>
+    `${doctype}<html><body style="margin:0;font:20px/1 monospace">` +
+    '<div id="z"><br style="line-height:5px"></div>' +
+    '<div id="o"><br style="line-height:0"></div>' +
+    '<div id="s"><br style="line-height:40px">X</div>' +
+    '<div id="i" style="line-height:100px"><span style="line-height:20px">X</span>' +
+    '<br><span style="line-height:40px">X</span></div>' +
+    '<div id="r" style="line-height:30px">X<span style="line-height:10px">Y</span></div>' +
+    '</body></html>';
+  const heights = async (doctype: string) => {
+    const { node } = await render(source(doctype), 400, { scripting: true });
+    const el = view(node);
+    const out = ['z', 'o', 's', 'i', 'r'].map((id) =>
+      Math.round(boxOf(el, id).height),
+    );
+    cleanup();
+    return out;
+  };
+  assert.deepStrictEqual(await heights(''), [5, 0, 60, 60, 30], 'quirks');
+  const standard = await heights('<!DOCTYPE html>');
+  assert.deepStrictEqual(
+    [standard[0], standard[1], standard[3], standard[4]],
+    [20, 20, 200, 30],
+    'standards',
+  );
+});
+
 test("a percentage of a vertical canvas's block size does not compress it at its narrowest", async () => {
   // css-sizing/intrinsic-percent-replaced-029 and -030 (csswg-drafts#12133):
   // its width is its block size, so a percentage of it leaves the canvas

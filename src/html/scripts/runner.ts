@@ -95,7 +95,12 @@ import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
-import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  openerPolicyOf,
+  type DocumentHop,
+  type OpenerPolicy,
+} from './coop.js';
 import {
   agentClusterOf,
   markIsolated,
@@ -630,6 +635,14 @@ export class ScriptRunner {
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
+    // and its embedder policy, the same way (HTML 7.1.4)
+    if (local && _link) {
+      this.host.embedderPolicy = _link.parent.host.embedderPolicy;
+    } else if (local && popup && slot?.auxiliary) {
+      this.host.embedderPolicy = popup.creatorEmbedder;
+    } else {
+      this.host.embedderPolicy = embedderPolicyOf(headers, trustworthy(url));
+    }
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
     if (_link?.frame && _link.parent.host.csp.upgrades) {

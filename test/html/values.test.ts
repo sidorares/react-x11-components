@@ -6613,3 +6613,36 @@ test("a move of the viewport moves what a custom highlight's style is kept by", 
   assert.strictEqual(cascade.viewportWidth, 400);
   assert.strictEqual(cascade.viewportHeight, 300);
 });
+
+test('an inherited transform is the parent’s at the child’s zoom, a matrix’s translation as a length', () => {
+  // CSS Viewport 1, 5: a length a child inherits is rescaled by its own
+  // zoom, `transform: inherit` as much as any (WPT's zoom/transform-matrix-2d)
+  const sheet = parseStylesheet(
+    'p { transform: matrix(1, 0, 0, 1, 10, 20) translate(3px, 4px); translate: 5px 6px; perspective: 30px }' +
+      ' b { zoom: 2; transform: inherit; translate: inherit; perspective: inherit }',
+    0,
+  );
+  const look = {
+    color: '#000000',
+    fontFamily: 'sans-serif',
+    fontSize: 20,
+    monoFamily: 'monospace',
+    linkColor: '#0000ee',
+    borderColor: '#808080',
+    mutedColor: '#666666',
+    background: '#ffffff',
+    colorScheme: 'light',
+    surface: '#ffffff',
+  } as RootLook;
+  const cascade = new Cascade([sheet], look, 800, 600, 1, null, null);
+  const b = createElement('b', {}, []);
+  const p = createElement('p', {}, [b]);
+  const ps = cascade.styleFor(p, cascade.initial, false);
+  const bs = cascade.styleFor(b, ps, false);
+  assert.deepStrictEqual(bs.transform, [
+    { matrix: [1, 0, 0, 1, 20, 40] },
+    { by: [6, 8] },
+  ]);
+  assert.deepStrictEqual(bs.translate, [10, 12, 0]);
+  assert.strictEqual(bs.perspective, 60);
+});
