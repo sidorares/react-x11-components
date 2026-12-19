@@ -9234,6 +9234,19 @@ that copies a style item by item sets every item it finds. `SHORTHAND_ROWS` in
 `test/html/values.test.ts` is Chrome's answers, so a row is changed by asking
 Chrome again.
 
+**`document.fonts` is told of every load, whoever asked for it**
+(`WebFonts.faceEvents`, `ScriptFace.started`, `__fontRuleFace`,
+`__fontFaceStarted`). A style that wants a face loads it in `_load`, which no
+page's `load()` asked for, and the set says `loading`, `loadingdone` and
+`loadingerror` for it all the same (CSS Font Loading 3, 2.5): a face of the
+sheets' is told by its key once the page has made its `document.fonts`
+(`fontsWatch`), and a face a page made by its number. An outcome `_load`
+comes to before it returns — a `local()` nobody has, a face registered
+already — is told as one that settles later is, or a face a page added that
+no source loads stays `unloaded` and its `loaded` never settles (WPT's
+font-face-reject). **Anything new that loads a face goes through `_load`, or
+tells both**.
+
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an
 instance out of it inside `match`, and fontkit cut none out of a WOFF or a
