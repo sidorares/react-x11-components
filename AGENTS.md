@@ -9856,7 +9856,11 @@ drawn at; a rule's lengths are read at the drawing's zoom and come to the
 same (`DrawingUnits`). **The geometry properties are written as the
 attributes they stand for** (`placeBy`): `x`, `width`, `cx`, `r`, `d` and
 their kin, each only on the elements `GEOMETRY_OF` names, over the
-attribute, which is their presentation hint. A percentage among them is
+attribute, which is their presentation hint, from a rule and a `style`
+alike. A nested `<svg>`'s `width` and `height` are none of them
+(svgwg#1059): taken for geometry, a `style="width:50px"` on an inner
+drawing cut it to 50px, where every engine sizes it by its attributes. A
+percentage among them is
 left for the copy's lengths, so a drawing a rule gives one is copied
 with its viewport (`placesByPercent`). A `<foreignObject>`'s place is
 its attribute's, since its HTML is laid out from that. **A rule that gives a
