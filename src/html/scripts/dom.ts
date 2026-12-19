@@ -10695,6 +10695,75 @@ export function installDom(
    *  for one that does (Pointer Events 3, 5.2.2). */
   let rawUpdateHeard = false;
 
+  // Pointer Lock 2. Core can neither confine the pointer nor hide it, so a
+  // lock is the page's: the mouse's events go to the element, at the point
+  // it was locked at, with only their movement moving (`pointers.ts`). A
+  // pointer that leaves the window is heard no more, which is where it
+  // differs from a browser's.
+  /** The element the mouse is locked to, let go where it left its
+   *  document (Pointer Lock 2, 4.2). */
+  const pointerLocked = (): Any => {
+    const el = POINTERS.locked();
+    if (el && !el.isConnected) unlockPointer(el);
+    return POINTERS.locked();
+  };
+  /** A lock's change, told at the document as a task. */
+  const pointerLockEvent = (doc: Any, type: string, then?: () => void) =>
+    setTimer(
+      () => {
+        dispatch(doc, trusted(new Event(type, { bubbles: true })));
+        then?.();
+      },
+      0,
+      [],
+      false,
+    );
+  const unlockPointer = (el: Any): void => {
+    if (POINTERS.locked() !== el) return;
+    POINTERS.lock(null);
+    pointerLockEvent(el.ownerDocument, 'pointerlockchange');
+  };
+  /** `pointerLockElement` of a document or a shadow root: the element
+   *  retargeted against it, where it is in its tree. */
+  const pointerLockElementOf = (root: Any): Any => {
+    const el = pointerLocked();
+    if (!el) return null;
+    const doc = root instanceof ShadowRoot ? root.ownerDocument : root;
+    if (el.ownerDocument !== doc) return null;
+    const at = retargetTo(el, root);
+    return at && at.getRootNode() === root ? at : null;
+  };
+  const requestPointerLock = (el: Any, options: Any): Promise<void> => {
+    const fail = (name: string, message: string): Promise<void> => {
+      pointerLockEvent(el.ownerDocument ?? document, 'pointerlockerror');
+      return Promise.reject(new DOMException(message, name));
+    };
+    if (
+      options !== undefined &&
+      options !== null &&
+      typeof options !== 'object'
+    ) {
+      return Promise.reject(new TypeError('options is not an object'));
+    }
+    if (!el.isConnected) {
+      return fail('WrongDocumentError', 'The element is not in a document.');
+    }
+    const was = pointerLocked();
+    // a document holding the lock may move it with no gesture (Pointer
+    // Lock 2, 5.1)
+    if (!hasTransientActivation() && was?.ownerDocument !== el.ownerDocument) {
+      return fail('NotAllowedError', 'Pointer lock needs a user gesture.');
+    }
+    if (was === el) return Promise.resolve();
+    if (was) POINTERS.lock(null);
+    POINTERS.lock(el);
+    return new Promise<void>((resolve) =>
+      pointerLockEvent(el.ownerDocument, 'pointerlockchange', () =>
+        resolve(undefined),
+      ),
+    );
+  };
+
   // --- nodes -------------------------------------------------------------------
 
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -12356,7 +12425,7 @@ export function installDom(
       });
     }
     get pointerLockElement(): Any {
-      return null;
+      return pointerLockElementOf(this);
     }
     get host(): Any {
       return wrap(Number(call('shadowHost', this._id)));
@@ -13849,26 +13918,10 @@ export function installDom(
         !!o.contentVisibilityAuto,
       );
     }
-    // Pointer Lock 2: core has nothing to confine or hide a pointer with, so
-    // no lock is ever granted, which is an answer the API has: a failure
-    // told at the document and a rejected promise
+    // Pointer Lock 2, `requestPointerLock()`: core can neither confine the
+    // pointer nor hide it, so a lock is the page's alone (`pointerLock`)
     requestPointerLock(options?: Any): Any {
-      void options;
-      const fail = new DOMException(
-        'Pointer lock is not available.',
-        hasTransientActivation() ? 'NotSupportedError' : 'NotAllowedError',
-      );
-      setTimer(
-        () =>
-          dispatch(
-            document,
-            trusted(new Event('pointerlockerror', { bubbles: true })),
-          ),
-        0,
-        [],
-        false,
-      );
-      return Promise.reject(fail);
+      return requestPointerLock(this, options);
     }
     setPointerCapture(pointerId: Any): void {
       if (Number(pointerId) !== POINTERS.id) {
@@ -13876,6 +13929,10 @@ export function installDom(
           'No active pointer with that id',
           'NotFoundError',
         );
+      }
+      // a locked pointer is captured by nothing (Pointer Events 3, 10.1)
+      if (pointerLocked()) {
+        throw new DOMException('The pointer is locked', 'InvalidStateError');
       }
       if (!this.isConnected) {
         throw new DOMException(
@@ -34265,9 +34322,12 @@ export function installDom(
       return wrap(Number(call('create', 'fragment', '', this._id)));
     }
     get pointerLockElement(): Any {
-      return null;
+      return pointerLockElementOf(this);
     }
-    exitPointerLock(): void {}
+    exitPointerLock(): void {
+      const el = pointerLocked();
+      if (el && el.ownerDocument === this) unlockPointer(el);
+    }
     // DOM 4.5: the names it has for each interface, and nothing else
     createEvent(kind: Any): Any {
       const k = str(kind).toLowerCase();
@@ -38823,6 +38883,19 @@ export function installDom(
     });
     call('timer', id, timeout, repeat, urgent);
     return id;
+  };
+  /** The window's timers, fetches and animation frame callbacks let go of
+   *  unrun, for a document that takes its window's place (`replaceWith`).
+   *  A promise waiting on one never settles. */
+  const dropDocumentTasks = (): void => {
+    for (const id of [...timers.keys()]) clearTimer(id);
+    for (const id of [...fetches.keys()]) {
+      fetches.delete(id);
+      fetchBodies.delete(id);
+      keepaliveDone(id);
+      call('abortFetch', id);
+    }
+    frameCallbacks.clear();
   };
   const clearTimer = (id: Any): void => {
     if (!timers.delete(Number(id))) return;
@@ -58332,6 +58405,13 @@ export function installDom(
       // this realm's window stays the window, where a browser makes a new
       // one
       replaceWith: (html) => {
+        // the document it leaves takes its tasks with it, as its realm would
+        // go in a browser: a timer it set, a fetch it made and an animation
+        // frame it asked for are never run, or answered, in the next one.
+        // WPT's dispatcher polls for its messages from a loop of fetches and
+        // timers, and the old document's loop took the messages meant for
+        // the new one's (cross-origin-opener-policy/javascript-url)
+        dropDocumentTasks();
         ownOpen.call(document);
         ownWrite.call(document, html);
         ownClose.call(document);
@@ -68449,6 +68529,12 @@ export function installDom(
         // of the window it was typed in (HTML 6.10.1)
         if (go && key === 'Escape') {
           closeRequest(target.nodeType === 9 ? target : target.ownerDocument);
+        }
+        // Escape lets a lock go, whatever the page did with it (Pointer
+        // Lock 2, 5)
+        if (key === 'Escape') {
+          const el = POINTERS.locked();
+          if (el) unlockPointer(el);
         }
         // the access key chord the page let be is the access key's action
         // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the

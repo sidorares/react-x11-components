@@ -14029,6 +14029,43 @@ test('a caret moved by an edit the frame is to lay out is repainted once it is l
   );
 });
 
+test('focus() of what a canvas holds goes by its display, scripts on or off', async () => {
+  // relevant canvas fallback content is rendered where its styles say: a
+  // `hidden` one, and one a container query on the canvas hides, keep the
+  // focus where it was, where scripts run as much as where they do not
+  // (WPT's canvas-descendants-focusability-003, canvas-as-container-005)
+  const doc = await hosted(
+    `<style>
+       canvas { display: block; width: 100px; height: 100px; container-type: size; }
+       #queried { display: none; }
+       @container (width = 200px) { #queried { display: block; } }
+     </style>
+     <p id="out"></p><button id="shown">s</button>
+     <canvas><button id="gone" hidden>g</button>
+       <section hidden><span id="deep" tabindex="-1">d</span></section>
+       <button id="contents" style="display: contents">c</button></canvas>
+     <canvas id="sized"><div id="queried" tabindex="1"></div></canvas>
+     <script>
+       const r = [];
+       const at = (id) => {
+         document.getElementById('shown').focus();
+         document.getElementById(id).focus();
+         r.push(id + ':' + document.activeElement.id);
+       };
+       for (const id of ['gone', 'deep', 'contents', 'queried']) at(id);
+       document.getElementById('sized').style.width = '200px';
+       at('queried');
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'gone:shown deep:shown contents:contents queried:shown queried:queried',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's time starts with it, after its page's, where both read the process's clock", async () => {
   const doc = await hosted(
     `<p id="out"></p><script>

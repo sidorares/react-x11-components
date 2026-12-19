@@ -2394,9 +2394,11 @@ nor does one of an element that is not being rendered (`_renderedForFocus`),
 which a `focus()` had put the focus on, owed, to wait for a widget that
 never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
-that has one, in the flat tree, with `display: none` between counting only
-where the canvas's document runs no scripts and the canvas shows its
-fallback — where it is an `<area>`, and where the outermost `<svg>` around
+that has one, in the flat tree, but where `display: none` on it or between
+it and the canvas keeps it from the focus, whether or not the document runs
+scripts, a container query of the canvas's size among what can say so
+(WPT's canvas-descendants-focusability-003, canvas-as-container-005) —
+where it is an `<area>`, and where the outermost `<svg>` around
 it has one, a drawing's element and the HTML in its `<foreignObject>`
 among them. **Anything new that has the focus taken by what has no box of
 the document's says so there.**
@@ -4886,8 +4888,8 @@ answers a page in CSS pixels from a style divides by both, as
 `cssomStyle` does. And **a length a child inherits is rescaled by its own
 zoom**: one added to `INHERITED` that holds a length joins `zoomedBy`, or a
 zoomed child inherits it at its parent's size. That holds for what only an `inherit` takes as
-much — a corner, a scroll margin, a shape, a rule's width, which `zoomedBy`
-scales too — and for an initial value that is a length: a `medium` width a
+much — a corner, a scroll margin, a shape, a rule's width, a transform and
+a `matrix()`'s translation, which `zoomedBy` scales too — and for an initial value that is a length: a `medium` width a
 zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 (`initialAtZoom`), where the initial style is at the display's scale alone.
 **Anything new that keeps a length in a field that does not inherit joins
@@ -5355,6 +5357,17 @@ carry the page point they were told at (`_pageX`), since a scroll between the
 event and a read does not move it. `MouseEvent.offsetX` is worked out as it is
 asked (`pointIn`), since nearly no event is.
 
+**A pointer lock is the page's** (`requestPointerLock`, `lock` in
+`pointers.ts`, Pointer Lock 2). Core can neither confine the pointer nor hide
+it, so a lock is granted behind a gesture and kept in the realm: every mouse's
+event goes to the element, at the point the mouse was last told at before the
+lock, with only `movementX` and `movementY` moving, and no boundary events. A
+lock lets a capture go before it is had, and a capture is refused while it
+holds. A pointer that leaves the window is heard no more, which is where it
+differs from a browser's. So **anything new that tells the page where the
+mouse is goes through `locate`, and anything that picks the mouse's target
+through `lockedOr`**, or a locked page hears the pointer wander.
+
 **A user's wheel is cancelable only where a listener on its way may cancel
 it** (`cancelableOnWay`), and **the listeners it counts are those `invoke`
 would run**: a target with no listener of the type is heard by its legacy
@@ -5534,6 +5547,11 @@ new one's `load` never shows the page under neither. It cannot be the
 host's, from `onResource`: the store asks for a URL once, so a `<link>` put
 in for a sheet already in — a switcher going back to a theme it showed —
 asks for nothing, and was never told. Each is told once an `href`.
+**But a `<style>` in a document no realm runs and no view draws is the
+host's to tell** (`_contextlessStyle`): `createHTMLDocument`'s and
+`DOMParser`'s have no `<Html>` to read their sheets, so the host fetches
+what one imports, from the page's base where its own `about:blank` resolves
+nothing, and tells `load` or `error` once each is in.
 
 **What blocks a page's rendering is a set the host keeps, not a scan**
 (`scripts/render-blocking.ts`, HTML's render-blocking element set). An
@@ -5853,8 +5871,14 @@ each styled all of the page again. Six things are load-bearing:
   scripts run as the realm's own (`runOwnScript`), a written external one
   holding the parse until it is here; `fillOwn` takes the markup whole only
   where that parser is not had. A `javascript:` URL whose script comes to a
-  string is such a document too (`replaceWith`), the window kept. What
-  holds it off is HTML's
+  string is such a document too (`replaceWith`), the window kept. Kept,
+  the window still holds what the document before it had under way, where a
+  browser's new window holds none of it, so **the old document's timers,
+  fetches and animation frame callbacks are let go of unrun as the new one
+  comes in** (`dropDocumentTasks`): WPT's dispatcher polls from a loop of
+  both, and the old document's loop took the new one's messages. Anything
+  new that a window keeps waiting for a document is let go of there too.
+  What holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
   a module graph's synchronous evaluation (`EngineOptions.evaluating`), so an
@@ -6020,6 +6044,14 @@ Two things it changed elsewhere, both extractions rather than copies:
 - **`src/internal/text.ts`** is `src/richtext/internal.ts` promoted, now that
   two directories need the code-point/code-unit conversions. Exactly the
   promotion path "Layout" describes for `src/internal/`.
+
+**A rule a negative `text-decoration-inset` draws past its text is the
+block's ink** (`insetReach`, in `boundsOf`): as far past the text as the
+inset says, a percentage taken of all the paragraph's lines together, so
+the reach is never short of the paint's (`ruleInsets`). The rule is past
+the block's border box where the text starts at it, and with ink no wider
+than the box a class taken off left a stub of the rule. **Anything new a
+text draws past its glyphs across the line is reached for there too.**
 
 **A text's shadow is its glyphs and its decorations together, one shadow
 at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
@@ -7926,7 +7958,11 @@ closes a way out a DOM binding opens by accident:
   calls `changed`**, or the host draws the history as it was; and the
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
-  stepped by the browser alone, was the bug.
+  stepped by the browser alone, was the bug. **A step back is asked for as
+  from the document that first sent the window there**: a new entry keeps
+  its document's `sentBy` (`HtmlSessionEntry.source`, by the document
+  beside `initiators`, `user` false), and a host's `go` and `reload` hand
+  it to the navigation, or a traversal says `Sec-Fetch-Site: none`.
 - **What a document had under way as it went into the back-forward cache is
   settled at the freeze** (`__freeze`): the navigation that took it away is
   left pending, never to settle, as `__unload` leaves it, so a `pushState`

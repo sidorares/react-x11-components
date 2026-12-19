@@ -300,6 +300,7 @@ import {
   anPlusBValid,
   blockParts,
   cssInput,
+  importHead,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -7571,11 +7572,11 @@ export class DomHost {
    * Whether an element `focus()` asks of is rendered enough to be a
    * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
    * image is what is drawn, or it is relevant canvas fallback content
-   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
-   * represents its fallback content where its document's scripts are off,
-   * and what it holds is then rendered as anything is, so `display: none`
-   * on it or between it and the canvas keeps it from the focus; nothing
-   * here draws that content, so the styles say.
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box, where
+   * `display: none` on it or between it and the canvas keeps it from the
+   * focus whether or not scripts run, as in every engine (WPT's
+   * canvas-descendants-focusability-003); nothing here draws that content,
+   * so the styles say, a container query of the canvas's among them.
    */
   private _renderedForFocus(el: Element): boolean {
     const visible = this._handle.checkVisibility;
@@ -7597,10 +7598,6 @@ export class DomHost {
     }
     if (drawing) return visible(drawing, asks);
     if (!canvas || !visible(canvas, asks)) return false;
-    const scripted = !(
-      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
-    );
-    if (scripted) return true;
     return between.every(
       (at) => this._handle.computedStyle(at)?.display !== 'none',
     );
@@ -20138,7 +20135,10 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
-        if (el.name === 'style') continue;
+        if (el.name === 'style') {
+          this._contextlessStyle(el);
+          continue;
+        }
         // a `content-language` pragma sets the document's language as it
         // goes in, which its going leaves set (HTML 4.2.5.3), and a
         // referrer policy is the document's from here, the last one put in
@@ -20464,6 +20464,66 @@ export class DomHost {
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
     }
+  }
+
+  /**
+   * A `<style>` put into a document no realm runs and no view draws — one
+   * `createHTMLDocument` or `DOMParser` made (whatwg/html#4547): it styles
+   * nothing, but its imports are fetched all the same, and it hears `load`
+   * once they are in, or `error` where one failed, as a connected `<style>`
+   * does in every engine. No `<Html>` ever reads such a document's sheets,
+   * so nobody else would tell it. One with nothing to import is told
+   * nothing, as before.
+   */
+  private _contextlessStyle(el: Element): void {
+    if (isForeign(el)) return;
+    const doc = treeRootOf(el);
+    if (!(doc instanceof Document) || doc === this.document) return;
+    if (this._realmOf(doc) || this._s.drawn.has(doc)) return;
+    const urls: string[] = [];
+    for (const step of importHead(DomUtils.textContent(el), null)) {
+      if (!('url' in step) || !step.url) continue;
+      // against its own document's base, which for one a script made is
+      // `about:blank`, and a path of the page's origin resolves against
+      // nothing there: every engine fetches it from the page's
+      const url =
+        this._resolve(step.url, el, true) ||
+        this._resolve(step.url, null, true);
+      if (url) urls.push(url);
+    }
+    if (!urls.length) return;
+    const id = this.idOf(el);
+    const fetched = urls.map((url) =>
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'no-cors',
+        credentials: 'include',
+        destination: 'style',
+        initiator: 'css',
+      }).then(
+        (response) => {
+          release(response);
+          const type = (
+            response.headers.find(
+              ([n]) => n.toLowerCase() === 'content-type',
+            )?.[1] ?? ''
+          ).toLowerCase();
+          return (
+            response.status >= 200 &&
+            response.status < 300 &&
+            /^\s*text\/css\b/.test(type)
+          );
+        },
+        () => false,
+      ),
+    );
+    void Promise.all(fetched).then((all) => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [id, all.every(Boolean) ? 'load' : 'error']);
+    });
   }
 
   /**

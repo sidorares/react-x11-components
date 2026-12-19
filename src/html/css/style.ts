@@ -3096,6 +3096,35 @@ function zoomClip(c: ClipPath, r: number): ClipPath {
 }
 
 /** A length scaled by `r`, its percentage left as it is. */
+/** A function of a `transform` list at another zoom: its lengths, a
+ *  matrix's translation and a perspective's distance by `r`, as `matrix()`
+ *  takes its translation in CSS pixels (`parseTransformFunction`). */
+function zoomFn(f: TransformFunction, r: number): TransformFunction {
+  const fn =
+    'fn' in f && f.fn?.kind === 'perspective' && f.fn.depth !== null
+      ? { ...f.fn, depth: f.fn.depth * r }
+      : 'fn' in f
+        ? f.fn
+        : undefined;
+  if ('by' in f) {
+    const by: [Len, Len] = [zoomLen(f.by[0], r), zoomLen(f.by[1], r)];
+    return f.z === undefined ? { by } : { by, z: f.z * r };
+  }
+  if ('matrix' in f) {
+    const [a, b, c, d, e, g] = f.matrix;
+    const matrix = [a, b, c, d, e * r, g * r] as const;
+    return fn ? { matrix, fn } : { matrix };
+  }
+  const solid = f.solid.map((x, i) =>
+    i === 12 || i === 13 || i === 14
+      ? x * r
+      : i === 3 || i === 7 || i === 11
+        ? x / r
+        : x,
+  ) as unknown as typeof f.solid;
+  return fn ? { solid, fn } : { solid };
+}
+
 function zoomLen<T extends Len | 'none'>(v: T, r: number): T {
   if (typeof v === 'number') return (v * r) as T;
   if (typeof v !== 'object' || v.px === undefined) return v;
@@ -3230,6 +3259,23 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   if (style.shapeOutside && typeof style.shapeOutside === 'object') {
     out.shapeOutside = zoomClip(style.shapeOutside, r);
   }
+  // and the transforms, whose lengths a child takes by an `inherit` as
+  // well, a matrix's translation among them
+  if (style.transform) out.transform = style.transform.map((f) => zoomFn(f, r));
+  if (style.translate) {
+    const [x, y, z] = style.translate;
+    out.translate = [zoomLen(x, r), zoomLen(y, r), z * r];
+  }
+  out.transformOrigin = [
+    zoomLen(style.transformOrigin[0], r),
+    zoomLen(style.transformOrigin[1], r),
+  ];
+  out.transformOriginZ = style.transformOriginZ * r;
+  if (style.perspective !== null) out.perspective = style.perspective * r;
+  out.perspectiveOrigin = [
+    zoomLen(style.perspectiveOrigin[0], r),
+    zoomLen(style.perspectiveOrigin[1], r),
+  ];
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }
