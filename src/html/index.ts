@@ -1058,7 +1058,8 @@ export interface HtmlHandle {
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
    * root element, for one of a view transition's pseudo-elements, written
    * without its colons — `view-transition-group(name)`. A file input's
-   * `file-selector-button` is its button's, and any other element's its own.
+   * `file-selector-button` is its button's, a select's `picker(select)` its
+   * picker's, and any other element's its own.
    */
   computedStyle(
     element: Element,
@@ -1070,6 +1071,7 @@ export interface HtmlHandle {
       | 'first-line'
       | 'first-letter'
       | 'file-selector-button'
+      | 'picker(select)'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
