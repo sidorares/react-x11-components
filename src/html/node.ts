@@ -4001,7 +4001,7 @@ export class HtmlViewNode extends Node {
         preload === 'image'
           ? this._preloadImageUrl(el)
           : tag === 'link'
-            ? attr(el, 'href')
+            ? preloadSheetUrl(el)
             : imageUrlOf(el);
       if (!url) continue;
       if (preload === 'script' || preload === 'font') {
@@ -6756,7 +6756,7 @@ export class HtmlViewNode extends Node {
       const preload = held ? null : preloadKind(el);
       if (!held && !preload) continue;
       const href =
-        preload === 'image' ? this._preloadImageUrl(el) : attr(el, 'href');
+        preload === 'image' ? this._preloadImageUrl(el) : preloadSheetUrl(el);
       if (!href) continue;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
@@ -34061,4 +34061,15 @@ function sameDisplay(
           .join(' ')}`
       : 'continuous ';
   return key(a) === key(b);
+}
+
+/** What a `<link>`'s `href` is asked for as: a style preload's by CORS where
+ *  its `crossorigin` says, as an image's preload is (HTML 4.6.7.12,
+ *  "preload": its CORS settings), and kept by that mode (`corsKeyed`). */
+function preloadSheetUrl(el: Element): string | null {
+  const href = attr(el, 'href');
+  if (!href) return null;
+  return preloadKind(el) === 'stylesheet'
+    ? corsKeyed(href, preloadCors(el))
+    : href;
 }
