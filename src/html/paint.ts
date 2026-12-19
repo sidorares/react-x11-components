@@ -1240,6 +1240,20 @@ function boundsOf(
           const ascent = span.overlineAscent ?? natural.ascent ?? 0;
           top = Math.min(top, baseline - ascent - 2 * thick - 1);
         }
+        // and a rule a negative `text-decoration-inset` draws past the text
+        // at either end (`ruleInsets`), which is ink as the text is: a
+        // change that takes such a rule away or adds one repainted only as
+        // far as the text, and left a stub of the old rule beside it or cut
+        // the new one there (css-text-decor/invalidation/text-decoration-
+        // inset-invalidation)
+        if (decorationInsetsSeen()) {
+          const past = insetReach(text, natural.runs, lines);
+          if (past > 0) {
+            const left = text.drawX + natural.x;
+            x1 = Math.min(x1, left - past);
+            x2 = Math.max(x2, left + natural.width + past);
+          }
+        }
       }
       if (top < line.y) {
         y1 = Math.min(y1, top);
@@ -23683,6 +23697,45 @@ function skippingSpaces(
     runs = next;
   }
   return { ...line, runs };
+}
+
+/**
+ * How far past its text at the most a negative `text-decoration-inset`
+ * draws a text's rules, for its ink (`boundsOf`): each decorating box's
+ * inset that is less than nothing, a percentage of it taken of every line
+ * of the paragraph together, which is as long as its element can be in
+ * it, so the reach is never short of where the paint draws the rule
+ * (`ruleInsets`). Nothing where no inset is negative.
+ */
+function insetReach(
+  text: LineText,
+  runs: readonly { start: number }[],
+  lines: readonly LineBox[],
+): number {
+  let reach = 0;
+  let base = -1;
+  const seen = new Set<Box>();
+  for (const run of runs) {
+    const at = text.spans.boxAt?.(run.start) ?? null;
+    if (!at) continue;
+    for (const word of ['underline', 'overline', 'line-through']) {
+      const box = decoratingBox(at, word);
+      if (!box || seen.has(box)) continue;
+      seen.add(box);
+      const value = box.style.textDecorationInset;
+      if (!value || value === NO_DECORATION_INSET || isAutoInset(value)) {
+        continue;
+      }
+      if (base < 0) {
+        base = box.padLeft + box.padRight + box.borderLeft + box.borderRight;
+        for (const line of lines) base += line.width;
+      }
+      for (const side of value) {
+        reach = Math.max(reach, -resolve(side, base), -resolve(side, 0));
+      }
+    }
+  }
+  return reach;
 }
 
 /**
