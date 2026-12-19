@@ -3136,6 +3136,19 @@ font or a `vertical-align` inside the element moves it no more than
 the document's text with an overline outside `collect` sets
 `overlineAscent` too**, or it is overlined on its own face's ascent.
 
+**An underline `from-font` is the decorating box's face's file's**
+(`underlineFromFont` in `collect`, CSS Text Decoration 4, 2.4 and 2.7):
+`text-underline-position: from-font` and `text-decoration-thickness:
+from-font` read the `post` table of the face the element that set the line
+comes to, off the fontkit font an ntk face carries, since neither engine
+reports a face's underline; a face with no file keeps `auto`'s. A
+`from-font` thickness is held as a null thickness beside
+`THICKNESS_FROM_FONT` in its percentage, which no percentage can be, so a
+page reads it back and it runs to nothing. **Anything new that makes a run
+of the document's text with an underline outside `collect` calls
+`underlineFromFont` too**, or a `from-font` underline is drawn where
+`auto`'s is.
+
 **A justified paragraph is the text engine's to space, where it says it
 can.** An engine that takes `justify` (`fonts.justifies`: ntk's, and
 react-x11's macOS engine's over @windowkit/appkit) spaces the lines after
