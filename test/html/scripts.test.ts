@@ -60,7 +60,10 @@ import {
   watchdogsStarted,
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
-import { PageWorkers } from '../../src/html/scripts/workers.js';
+import {
+  PageWorkers,
+  useSpareThreads,
+} from '../../src/html/scripts/workers.js';
 import {
   closeChannel,
   openChannel,
@@ -3418,8 +3421,12 @@ test('a worker runs in a thread of its own, started from a blob URL as Parcel st
 /** A page's workers with nothing behind them, to hold what becomes of their
  *  threads: what their scripts post and what is warned of is counted, and
  *  each wait ends with its test. */
-function bareWorkers(t: TestContext, limit?: number) {
-  const said = { posted: 0, warned: 0 };
+function bareWorkers(t: TestContext, limit?: number, spares = false) {
+  // what a thread does as it starts is held here, which a thread started
+  // ahead of its worker has done already
+  const spareGone = useSpareThreads(spares);
+  t.after(() => void useSpareThreads(true));
+  const said = { posted: 0, warned: 0, data: [] as string[] };
   const workers = new PageWorkers(
     {
       fetch: async () => {
@@ -3430,8 +3437,9 @@ function bareWorkers(t: TestContext, limit?: number) {
       },
       error: () => {},
       letGo: () => {},
-      message: () => {
+      message: (_id: number, data: string) => {
         said.posted += 1;
+        said.data.push(data);
       },
       userAgent: 'test',
       language: 'en-US',
@@ -3455,7 +3463,7 @@ function bareWorkers(t: TestContext, limit?: number) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  return { workers, said, start, until };
+  return { workers, said, start, until, spareGone };
 }
 
 test(
@@ -3466,8 +3474,9 @@ test(
     // middle of its CommonJS lexer (nodejs/node#63323), and CI runs none of
     // them, so this holds the order instead: nothing is terminated until the
     // thread has said it is up
+    const { workers, said, start, until, spareGone } = bareWorkers(t);
+    await spareGone;
     const terminate = t.mock.method(Worker.prototype, 'terminate');
-    const { workers, said, start, until } = bareWorkers(t);
     workers.end(start(''));
     assert.equal(terminate.mock.callCount(), 0);
     await until(() => terminate.mock.callCount() === 1);
@@ -3479,13 +3488,37 @@ test(
 );
 
 test(
+  'a worker after the first takes a thread started ahead of it, with its modules in, and runs as one started for it',
+  { timeout: 120_000 },
+  async (t) => {
+    // loading a thread's modules is most of what starting a worker costs, and
+    // WPT's dedicated-worker-import-csp opens eleven module workers one after
+    // another under a ten-second budget
+    const { workers, said, start, until } = bareWorkers(t, undefined, true);
+    const running = (
+      workers as unknown as { _running: Map<number, { thread: unknown }> }
+    )._running;
+    const first = start('postMessage("first " + self.name);');
+    assert.ok(running.get(first)!.thread instanceof Worker);
+    await until(() => said.posted === 1);
+    const second = start('postMessage("second " + typeof importScripts);');
+    // the spare, handed what the worker is: no thread of its own
+    assert.ok(!(running.get(second)!.thread instanceof Worker));
+    await until(() => said.posted === 2);
+    assert.match(said.data[1], /second function/);
+    workers.end(second);
+  },
+);
+
+test(
   'a thread still loading after its worker ended counts against the workers a page may have, until it has gone',
   { timeout: 120_000 },
   async (t) => {
     // a page that starts and ends workers in a loop would otherwise have as
     // many threads loading as its loop goes round
+    const { workers, said, start, until, spareGone } = bareWorkers(t, 1);
+    await spareGone;
     const terminate = t.mock.method(Worker.prototype, 'terminate');
-    const { workers, said, start, until } = bareWorkers(t, 1);
     workers.end(start(''));
     start('postMessage("up");');
     assert.equal(said.warned, 1);
