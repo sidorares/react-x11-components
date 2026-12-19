@@ -121,6 +121,27 @@ metric(
 );
 
 metric(
+  'a font-size a math function brings below zero is 0, and a negative length is dropped',
+  async () => {
+    // WPT's font-size-relative-across-calc-ff-bug-001: a calculation is
+    // held to the range rather than refused by it
+    const doc = await renderWithBytes(
+      '<div style="font-size: 30px"><p id="a" style="font-size: calc(-100em + 1px)">x</p>' +
+        '<p id="b" style="font-size: calc(1em - 100px)">x</p>' +
+        '<p id="c" style="font-size: max(-5px, -1em)">x</p>' +
+        '<p id="d" style="font-size: -5px">x</p></div>',
+      {},
+    );
+    const size = (id: string) =>
+      (boxOf(doc.el, id) as unknown as { style: ComputedStyle }).style.fontSize;
+    assert.strictEqual(size('a'), 0);
+    assert.strictEqual(size('b'), 0);
+    assert.strictEqual(size('c'), 0);
+    assert.strictEqual(size('d'), 30);
+  },
+);
+
+metric(
   ':root is the html element, not every element at the top of a fragment',
   async () => {
     const { el } = await renderWithBytes(

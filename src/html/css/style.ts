@@ -5626,12 +5626,16 @@ export function applyDeclaration(
       // inline-blocks sets to lose the spaces between them — and a negative
       // one is no size at all, so the declaration goes
       const len = parseLength(value, { ...ctx, em: parent.fontSize });
-      const size =
+      let size =
         typeof len === 'number'
           ? len
           : len && typeof len === 'object'
             ? resolve(len, parent.fontSize)
             : -1;
+      // what a math function comes to is held to the range, not refused by
+      // it (CSS Values 4, 10.12): `calc(1em - 100px)` is a size of 0
+      if (size < 0 && len !== null && MATH_FUNCTION.test(value.trim()))
+        size = 0;
       if (size >= 0) {
         style.fontSize = Math.min(size, most);
         style.fontSizeBasis = fontSizeBasis(value, parent.fontSizeBasis);
