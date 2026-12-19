@@ -10163,6 +10163,11 @@ export class DomHost {
           ) &&
           this._inShownDocument(el)
         ) {
+          // an auto popover shown hides a control's picker, which is one
+          // (HTML 6.12, "hide all popovers until")
+          if (b && /^(?:|auto)$/i.test((el.attribs.popover ?? 'x').trim())) {
+            this._hidePickers(el);
+          }
           this._tell(el, {
             type: 'attributes',
             target: el,
@@ -16291,6 +16296,18 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a dialog shown, modal or not, hides a control's picker (HTML
+      // 4.11.4.1, "hide all popovers until" the document)
+      if (
+        name === 'open' &&
+        oldValue === null &&
+        target instanceof Element &&
+        target.name === 'dialog' &&
+        target.attribs.open !== undefined &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._hidePickers(target);
+      }
       // a radio button's group changed under it (HTML 4.10.5.1.18): its
       // name, its form owner or its type, which made it a radio. Checked
       // still, it unchecks the others of the group it is in now
@@ -16392,6 +16409,13 @@ export class DomHost {
         oldValue,
       });
     }
+  }
+
+  /** Shut a control's picker in the view that draws `el`'s document. */
+  private _hidePickers(el: Element): void {
+    const view = this._drawing(el) as
+      (HtmlHandle & { hidePickers?(): void }) | null;
+    view?.hidePickers?.();
   }
 
   /** The `toggle` each details owes, by the state it started from: one a

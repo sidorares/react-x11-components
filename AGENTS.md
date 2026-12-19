@@ -2824,6 +2824,11 @@ shuts a control's picker goes through `pickerChanged`**, or the menu and
 `:open` come apart. A core before `open` hands both props to the trigger's
 box, which is how `holdsOpen` tells, so they go on the `<Select>` itself
 and never on a box around it.
+**An auto popover or a dialog a page shows shuts the picker that is down**
+(HTML's "hide all popovers until", which a customizable select's picker is
+one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
+from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
+leaves it.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside

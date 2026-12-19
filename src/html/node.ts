@@ -1128,6 +1128,8 @@ export interface DocumentInteraction {
   ): FieldRangeRects | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
+  /** Shut whatever control's picker is down (`Forms.hidePickers`). */
+  hidePickers?(): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;
