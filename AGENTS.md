@@ -2909,6 +2909,10 @@ starting `shift` down with its own border: drawn from `borderTop`, the border
 is the legend's height. And **anything new that decides a fieldset has no
 rendered legend after a layout placed one goes through `legendToPlace`**,
 which takes the room back, or `resolveEdges` keeps giving it.
+A height of its own is not grown for the legend, which takes its room from
+the content box, and the border box is at least the room and the padding;
+under size containment the legend counts for nothing and there is no such
+least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
