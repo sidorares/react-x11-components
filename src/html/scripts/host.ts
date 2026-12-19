@@ -238,6 +238,11 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  BACKGROUND_LONGHANDS,
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -818,6 +823,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
+   *  is a blob or `data:` URL takes, and which a dedicated worker's own
+   *  response has to answer with a policy of its own. */
+  embedder?: EmbedderPolicy;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -2781,7 +2790,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2822,6 +2833,19 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    if (d.prop === 'background') {
+      const specified = specifiedValue('background', value);
+      if (specified === null) return [];
+      const background =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : backgroundLonghands(specified ?? value);
+      if (background) {
+        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
@@ -2871,9 +2895,40 @@ function declarationsIn(block: string | null | undefined) {
     }
     stands.set(out[i].prop, i);
   }
-  return stands.size === out.length
-    ? out
-    : out.filter((d, i) => stands.get(d.prop) === i);
+  const once =
+    stands.size === out.length
+      ? out
+      : out.filter((d, i) => stands.get(d.prop) === i);
+  return supersededBackgrounds(once);
+}
+
+/** A block's declarations with what a later one of `background` takes the
+ *  place of left out: a shorthand kept as written — one with a `var()` in
+ *  it, which no longhand says yet — gives way to a longhand after it, and
+ *  a longhand to such a shorthand after it, as one property's declarations
+ *  do (`collapseBackgrounds` writes the longhands back as the shorthand). */
+function supersededBackgrounds<D extends { prop: string; important: boolean }>(
+  decls: D[],
+): D[] {
+  const longhand = (prop: string) =>
+    (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
+  if (!decls.some((d) => d.prop === 'background')) return decls;
+  const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
+  return decls.filter((d, i) => {
+    if (!covers(d)) return true;
+    for (let j = i + 1; j < decls.length; j += 1) {
+      const later = decls[j];
+      if (
+        !covers(later) ||
+        (later.prop !== 'background') === (d.prop !== 'background')
+      ) {
+        continue;
+      }
+      if (d.important && !later.important) continue;
+      return false;
+    }
+    return true;
+  });
 }
 
 const CSS_WIDE_VALUE =
@@ -11008,6 +11063,7 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          embedder: this.embedderPolicy,
           ...(!init.shared && {
             refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
           }),
@@ -11886,7 +11942,14 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
-        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+        // and a document it was answered with: its initial `about:blank`
+        // is no child navigable of an `<object>` or an `<embed>`, which
+        // has none until a document comes, and none where its load failed
+        return (
+          !!doc &&
+          !this._initialBlank.has(doc) &&
+          !this._s.mediaTypes.get(doc)?.startsWith('image/')
+        );
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -22403,6 +22466,12 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report sent for this document (`_sendReport`), as its window's
+   *  coming reported a group switch (`WindowSlot.arrives`). */
+  sendReport(url: string, body: string, type: string): void {
+    this._sendReport(url, body, type);
+  }
+
   private _sendReport(url: string, body: string, type: string): void {
     if (this._disposed) return;
     const controller = new AbortController();

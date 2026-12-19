@@ -3290,7 +3290,11 @@ URL, and a hop that is not potentially trustworthy carries none. So
 destination and its origin**, the browser's own navigation with no origin
 at all (`Sec-Fetch-Site: none`), and anything new that makes a request the
 host sends (`FetchRequest`) says its `mode` and `destination`, or it is a
-script's `fetch` to a server. A cross-site request that carries its
+script's `fetch` to a server. A style preload's `crossorigin` is its CORS
+mode, kept in the store's key as an image preload's is (`preloadSheetUrl`):
+**anything that looks a style preload up by its URL asks `preloadSheetUrl`**,
+or its `load` is looked for under a key nothing was asked by.
+A cross-site request that carries its
 cookies, no top-level navigation, says `Sec-Fetch-Storage-Access: none`
 (Storage Access Headers), worked out at each hop beside the rest
 (`_crossSite`): no grant of the `storage-access` permission reaches the
@@ -5036,7 +5040,12 @@ in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
 central baselines, as a first one does (`dominantBaselineOf`); a grid put
 back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end.
+the end. And **an item with no baseline makes one up in its middle where the
+box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
+`itemBaseline`, `centralBaseline`): a vertical box whose text is not set
+sideways. Made up at its line-under edge, an empty item stood its whole
+width beside a line of text. Anything new that makes up a vertical item's
+baseline asks `centralBaseline` of the alignment context.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
@@ -7695,6 +7704,17 @@ closes a way out a DOM binding opens by accident:
   origin under `same-origin` opens one in a group of its own instead
   (`opensNoOpener`), which is a window with no opener, and so does every window
   with no opener a sandbox opens (`openApart`, below).
+- **A group switch is reported where the group had more than the window**
+  (`groupSwitchReports`, HTML 7.1.3.4): decided with the switch in `arrives`,
+  each response held to the one before it as enforced and as its report-only
+  value would have it (`reportOnlyRequiresSwitch`), a `navigation-to-response`
+  to the endpoint the response's `report-to` names and a
+  `navigation-from-response` to the endpoint of the document it leaves, sent
+  by the document that comes (`takeReports`). A window's `about:blank` reports
+  as its opener's document, whose policy it has (`startWindow`'s `reporting`).
+  **What a policy reports is on its `PolicyOf`** (`OpenerReporting`), never
+  read again from a document: the document it leaves may be gone by the time
+  the next one comes.
 - **A document's agent cluster is decided once, as its runner is made**
   (`agent-cluster.ts`, HTML 7.1.2.2). Its group is its `DomShared`, and the
   group's history says where each origin went first: by its site, or by its
@@ -7756,6 +7776,11 @@ closes a way out a DOM binding opens by accident:
   refused frame shows. **Anything new that makes a document of no response of
   its own sets its embedder policy where it inherits its CSP**, or a `srcdoc`
   frame of a `require-corp` page loads what the page may not.
+  A worker's is its own script's response's, handed back with it
+  (`embedder` beside `csp`), and its owner's for a blob or `data:` script
+  (`WorkerInit.embedder`); a dedicated worker whose owner is under a policy
+  and whose response sets none fails to load (HTML 10.2.4, "check a global
+  object's embedder policy"), where a shared one starts.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -9189,6 +9214,11 @@ not before. Three things are load-bearing:
   only where it is answered one** (`_loadFrame`), and lists no blank one in
   `frames()`: it has no `contentDocument`, so nothing could write in one, and
   a mount there is a box over the page that takes its presses.
+  One that holds a document is a child navigable of the window as a frame
+  is, which `length` and an index count in tree order (`childFrameList`):
+  **anything that lists a document's child navigables goes through
+  `childFrameList`**, and reaches each window by `childWindowOfFrame`, since
+  an `<embed>` has no `contentWindow`.
   **What the two ask for is one request** (`_objectFetches`): the store's
   image and the host's frame both ask, and the first's response is read
   whole and handed to the second, once, within a few seconds, as a browser
@@ -9357,6 +9387,17 @@ font sets every longhand to a marker that reads back as ''. The cascade's
 **anything new `font` takes is read in both**, or a page reads back a value
 the text is not set in. A family is written unquoted where its words read
 back as it (`familyNameText`), which `getComputedStyle` reads too.
+
+**What `el.style` keeps of `background` is its longhands, where the layers'
+grammar reads it** (`background-shorthand.ts`: `backgroundLonghands`,
+`backgroundComposed`, `collapseBackgrounds`). Each layer's image, position,
+size, repeat, attachment and boxes, the colour the last layer's, a component
+left out at its initial value; and the shorthand composed back as Chromium
+writes it, which is also what the block's text, and so the cascade, reads.
+A value the grammar does not read is kept as written, as every `background`
+was before, and the cascade judges it. So **anything new a layer takes is
+read by `readLayer` before the cascade sees it**, or a value the cascade draws
+reads back from `el.style` as nothing.
 
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
@@ -10580,7 +10621,10 @@ element, so a document built again finds them — and the cascade asks it
 for each animation's progress as it styles the element, interpolates the
 computed values between the frames around it (`css/interpolate.ts`) and
 applies them at the animation origin, as declarations that carry their
-computed fields (`Declaration.computed`). Three things are load-bearing. A
+computed fields (`Declaration.computed`). A name no `@keyframes` answers,
+in the tree whose rule named it, makes no run at all (CSS Animations 1, 3):
+`getAnimations()` lists the runs, and one for a missing name was a shadow
+tree's keyframes seeming to leak to the page. Three things are load-bearing. A
 style an animation runs in is that element's alone, since its animations
 started when it did, so `sharedStyleFor` shares none. A frame restyles
 the animated elements through the hover's path (`_restyleInPlace`) — which
