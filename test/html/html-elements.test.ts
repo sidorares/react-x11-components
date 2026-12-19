@@ -241,6 +241,32 @@ test("a fieldset's rendered legend is in the room its block-start border takes, 
   assert.strictEqual(at('m1').x - mid.x, 2 + 80, 'centred by its margins');
 });
 
+test('a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one', async () => {
+  // WPT's contain-size-fieldset-002/-003: under size containment the
+  // legend counts for nothing, as what else the fieldset holds does; and
+  // its room comes out of a height the fieldset sets, at least the room
+  // and the padding (Chromium's fieldset layout). Since the legend went
+  // in the border (#2698) a contained fieldset added its legend's room
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{margin:0;padding:0;border:2px solid}' +
+      'legend{padding:0;height:20px}</style>' +
+      '<fieldset id="auto" style="contain:size"><legend></legend><div style="height:50px"></div></fieldset>' +
+      '<fieldset id="min" style="contain:size;min-height:30px"><legend></legend></fieldset>' +
+      '<fieldset id="set" style="contain:size;height:30px"><legend></legend></fieldset>' +
+      '<fieldset id="free" style="height:30px"><legend></legend></fieldset>' +
+      '<fieldset id="short" style="height:5px"><legend></legend></fieldset>' +
+      '<fieldset id="grown"><legend></legend><div style="height:50px"></div></fieldset>',
+  );
+  const el = view(node);
+  const height = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(height('auto'), 4, 'its borders alone');
+  assert.strictEqual(height('min'), 34, 'its least height and borders');
+  assert.strictEqual(height('set'), 34, 'its height and borders');
+  assert.strictEqual(height('free'), 34, 'the legend eats from its height');
+  assert.strictEqual(height('short'), 22, 'and no shorter than its room');
+  assert.strictEqual(height('grown'), 20 + 50 + 2, 'its room and its flow');
+});
+
 metric(
   "a fieldset's border is drawn through the middle of its legend, and none of it behind the legend",
   async () => {
