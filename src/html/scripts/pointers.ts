@@ -108,6 +108,12 @@ export interface PointerInternals {
   seed(target: unknown): void;
   /** The element the pointer is over, or null. */
   over(): unknown;
+  /** Pointer Lock 2: the mouse's events go to `el`, at the point it was
+   *  last told at, with only how far it moved changing; a capture is let
+   *  go. Null lets it go. */
+  lock(el: unknown): void;
+  /** The element the mouse is locked to, or null. */
+  locked(): unknown;
 }
 
 export function installPointers(deps: PointerDeps): PointerInternals {
@@ -154,6 +160,13 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the finger's move now under way was told as a `touchmove`
      *  already (`touchMoved`). */
     touchMoveTold: boolean;
+    /** The element the mouse is locked to (Pointer Lock 2), or null. */
+    lock: Any;
+    /** Where the mouse was last told to be, before any lock. */
+    lastAt: At | null;
+    /** Where it was as it was locked, which every event under the lock
+     *  says. */
+    lockAt: At | null;
   } = {
     held: 0,
     pending: null,
@@ -168,6 +181,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     touchTarget: null,
     tapCancelled: false,
     touchMoveTold: false,
+    lock: null,
+    lastAt: null,
+    lockAt: null,
   };
 
   /** What the pointer is over, once a kind: the element, and it and every
@@ -364,6 +380,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
    *  other, entered from the top. What was taken out hears none of it, and
    *  the elements around it that stayed were never left. */
   const setOver = (kind: number, now: Any, at: At): void => {
+    // a locked mouse is over nothing new: no boundary events (Pointer
+    // Lock 2, 5.2)
+    if (state.lock && !state.touch) return;
     follow();
     const s = overs[kind];
     const was = s.over;
@@ -430,6 +449,33 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     return true;
   };
 
+  /** Where a locked mouse's event says it is: the point it was locked at,
+   *  whatever it moved since (Pointer Lock 2, 5.2). Unlocked, the point as
+   *  it is, kept for a lock to come. */
+  const locate = (at: At): At => {
+    if (!state.lock || state.touch) {
+      if (!state.touch) state.lastAt = at;
+      return at;
+    }
+    const was = state.lockAt;
+    if (!was) return at;
+    return {
+      pageX: was.pageX,
+      pageY: was.pageY,
+      init: {
+        ...at.init,
+        clientX: was.init.clientX,
+        clientY: was.init.clientY,
+        screenX: was.init.screenX,
+        screenY: was.init.screenY,
+      },
+    };
+  };
+  /** What a mouse's event goes to: the lock's element where it is locked,
+   *  and else what was hit. */
+  const lockedOr = (target: Any): Any =>
+    state.lock && !state.touch ? state.lock : target;
+
   /** A press's or a release's mask bit, by the DOM's button. */
   const bitOf = (button: number): number => [1, 4, 2, 8, 16][button] ?? 0;
 
@@ -461,8 +507,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     }
     const wasHeld = state.held;
     state.held = down ? wasHeld | bit : wasHeld & ~bit;
+    target = lockedOr(target);
     // the buttons of the release's mask are those left, not those told
-    const at = pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1);
+    const at = locate(pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1));
     // a release of a button the document never saw pressed is a mouse's
     // alone
     if (!down && !(wasHeld & bit)) {
@@ -660,8 +707,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     const touch = e.pointerType === 'touch';
     if (touch && !state.held) return true;
     state.touch = touch;
-    const at = pointAt({ ...e, button: 0 }, mods);
-    const by = movement(at.init.screenX, at.init.screenY);
+    const real = pointAt({ ...e, button: 0 }, mods);
+    const by = movement(real.init.screenX, real.init.screenY);
+    const at = locate(real);
+    target = lockedOr(target);
     takeCapture(at);
     // a captured pointer is over the element that took it, for its moves
     // and its boundary events alike (10.1)
@@ -698,13 +747,14 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   };
 
   const under = (e: Any, target: Any): void => {
-    if (state.target) return;
+    if (state.target || state.lock) return;
     inDocumentOf(target);
     const at = pointAt({ ...e, button: 0 }, state.mods);
     setOver(POINTER, target, at);
     setOver(MOUSE, target, at);
   };
   const left = (e: Any, target: Any, mods: Any): void => {
+    if (state.lock) return;
     inDocumentOf(target);
     const at = pointAt({ ...e, button: 0 }, mods);
     setOver(POINTER, null, at);
@@ -738,6 +788,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       return kept;
     },
     clicked: (target) => {
+      if (state.lock && !state.touch) return state.lock;
       const at = state.clickAt;
       state.clickAt = null;
       return at?.isConnected ? at : target;
@@ -798,5 +849,13 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       overs[MOUSE].chain = chainOf(MOUSE, target);
     },
     over: () => overs[POINTER].over,
+    lock: (el) => {
+      state.lock = el ?? null;
+      state.lockAt = el ? state.lastAt : null;
+      // a lock lets a capture go, which is told at the pointer's next event
+      // (Pointer Events 3, 10.1)
+      if (el) state.pending = null;
+    },
+    locked: () => state.lock,
   };
 }
