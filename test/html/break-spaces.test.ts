@@ -104,18 +104,15 @@ metric(
         '<div id="a">XX    YY</div>',
     );
     const el = view(node);
-    const box = boxOf(el, 'a') as unknown as Lined & {
-      lines: { height: number }[];
-      height: number;
-    };
+    const box = boxOf(el, 'a') as unknown as Lined & { height: number };
     assert.deepEqual(linesOf(box), [
       [0, 4],
       [4, 8],
     ]);
-    assert.deepEqual(
-      box.lines.map((l) => l.height),
-      [10, 10],
+    const heights = (box.lines as unknown as { height: number }[]).map(
+      (l) => l.height,
     );
+    assert.deepEqual(heights, [10, 10]);
     assert.equal(box.height, 20);
   },
 );
