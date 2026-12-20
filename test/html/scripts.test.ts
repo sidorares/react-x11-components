@@ -32021,6 +32021,28 @@ test("a <style>'s disabled is its sheet's, so a page turns the style off through
   assert.equal(again, at);
 });
 
+test('a <link> given disabled has no sheet, and the sheet it had is owned by nothing', async () => {
+  // HTML 4.6.7.12, the `disabled` attribute: WPT's
+  // HTMLLinkElement-disabled-001 and -002 hold a sheet and read its
+  // ownerNode straight after setting `disabled`
+  const doc = await hosted(
+    '<link id="l" rel="stylesheet" href="data:text/css,p{color:green}"><p id="out">-</p><script>' +
+      'var l = document.getElementById("l"), r = [], s = l.sheet;' +
+      'r.push(s.ownerNode === l); l.disabled = true;' +
+      'r.push(s.ownerNode, l.sheet, l.hasAttribute("disabled"));' +
+      'l.disabled = false; r.push(l.sheet !== null && l.sheet !== s, s.ownerNode);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    true,
+    null,
+    null,
+    true,
+    true,
+    null,
+  ]);
+});
+
 test('a document’s activeElement is the frame the focus is in, however deep, and hasFocus() holds of the focused document and those around it', async () => {
   const { text, logs } = await hostedFrames(
     '<input id="top"><iframe id="outer" srcdoc="<iframe srcdoc=\'<input>\'></iframe>"></iframe>' +
