@@ -1055,6 +1055,34 @@ test("a frame behind a parent of another origin has the page for its top: its ow
   assert.equal(await s.until(`${other} other heard`), 'back other');
 });
 
+test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
+  // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
+  // a frame of another origin than its top reads the window that opened the
+  // top, and a message to it comes from no window that one can name
+  const s = await scene(
+    pressed(`
+      window.open('${APP}popup');
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin, e.source);
+      });
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}framed';
+        document.body.append(f);
+      `),
+      [`${PROVIDER}framed`]: page(`
+        console.log('opener', top.opener !== null, top.opener === top.opener);
+        top.opener.postMessage('hi', '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
+  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
+});
+
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
   // HTML 7.2.3.3: a window of another origin is still indexed, an index
   // past its frames is a SecurityError, and what it holds crosses origins

@@ -2690,9 +2690,16 @@ test('a @keyframes rule is a CSSKeyframesRule of CSSKeyframeRules, with a name i
       'k.deleteRule("from"); r.push(k.cssRules.length, at());' +
       'k.appendRule("0% { margin-left: 50px }"); r.push(k.length, k.findRule("from").style.marginLeft, at());' +
       'try { k.appendRule("120% { color: red }"); r.push("no throw"); } catch (x) { r.push(x.name); }' +
+      // anything but one keyframe is ignored, as every engine ignores it
+      'k.appendRule("to { opacity: 0 } garbage"); k.appendRule("to { opacity: 0 } to { opacity: 1 }");' +
+      'r.push(k.length, k[1] === k.cssRules[1], k[2], 1 in k, 2 in k);' +
       'k.cssRules[1].keyText = "from"; r.push(k.cssRules[1].keyText);' +
       'try { k.cssRules[0].keyText = "nope"; r.push("no throw"); } catch (x) { r.push(x.name); }' +
       'k.name = "j"; r.push(k.name, sheet.cssRules[0] === k, at());' +
+      // a percentage read as CSS writes a number, and a keyframe taken
+      // out let go of at once
+      'k.appendRule(".5% { color: red }"); var g = k.cssRules[k.cssRules.length - 1];' +
+      'r.push(g.keyText, g.parentRule === k); k.deleteRule("0.5%"); r.push(g.parentRule, g.parentStyleSheet);' +
       'document.getElementById("out").textContent = JSON.stringify(r);</script>',
   );
   assert.deepEqual(JSON.parse(doc.text('out')), [
@@ -2716,13 +2723,22 @@ test('a @keyframes rule is a CSSKeyframesRule of CSSKeyframeRules, with a name i
     2,
     '50px',
     '50px',
-    'SyntaxError',
+    'no throw',
+    2,
+    true,
+    null,
+    true,
+    false,
     '0%',
     'SyntaxError',
     'j',
     true,
     // named otherwise, it is no rule of the element's animation
     '0px',
+    '0.5%',
+    true,
+    null,
+    null,
   ]);
 });
 
@@ -32409,4 +32425,25 @@ test("a quirks document's percentage height resolves through the auto blocks aro
     );
     assert.equal(log, want, doctype || 'quirks');
   }
+});
+
+test('a dialog form closes with its submitter’s optional value: none without a value attribute, the empty string from submit(), an image button’s point', async () => {
+  // HTML 4.10.21.3, step 11, as WPT's dialog-form-submission has it
+  const doc = await hosted(
+    '<dialog id="d"><form id="f" method="dialog">' +
+      '<button id="b">b</button>' +
+      '<input id="i" type="image" alt="i" width="40" height="40"></form></dialog>' +
+      '<p id="out"></p><script>' +
+      'var r = [], d = document.getElementById("d"), b = document.getElementById("b");' +
+      'var f = document.getElementById("f");' +
+      'd.returnValue = "initial"; d.showModal(); b.click(); r.push(d.open + ":" + d.returnValue);' +
+      'd.showModal(); b.value = "sushi"; b.click(); r.push(d.returnValue);' +
+      'd.returnValue = "undefined"; d.showModal(); f.submit(); r.push(d.open + ":[" + d.returnValue + "]");' +
+      'd.showModal(); document.getElementById("i").click(); r.push(d.returnValue);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { pane: 300 },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'false:initial|sushi|false:[]|0,0');
 });
