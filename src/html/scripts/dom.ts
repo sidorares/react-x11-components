@@ -32361,6 +32361,11 @@ export function installDom(
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
       if (this._gone || !this._owner?.isConnected) return null;
+      // a `<link>` given `disabled` has no sheet, and the one it had is
+      // let go of (HTML 4.6.7.12, the `disabled` attribute)
+      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
+        return null;
+      }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
       if (this._instruction === undefined) {
@@ -32852,6 +32857,18 @@ export function installDom(
     }
     return sheet;
   };
+  /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
+   *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
+   *  one a load after the attribute goes brings in is another. */
+  const linkDisabled = (el: Any): boolean => {
+    if (!el.hasAttribute('disabled')) return false;
+    const sheet = ownedSheets.get(el);
+    if (sheet) {
+      sheet._gone = true;
+      ownedSheets.delete(el);
+    }
+    return true;
+  };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
   const linkLoaded = (el: Any): void => {
@@ -33054,6 +33071,7 @@ export function installDom(
   );
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
+      if (linkDisabled(this)) return null;
       return this.isConnected &&
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
