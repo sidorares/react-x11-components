@@ -2021,6 +2021,39 @@ metric(
   },
 );
 
+metric(
+  'a character a vertical line sets upright is under a box positioned over it',
+  async () => {
+    // the upright cells are drawn level with the page after their frame,
+    // and drawn over a positioned box the frame paints after their line
+    // they showed through it (WPT's css-values/ch-unit-002, ic-unit-002)
+    const { result, node } = await render(
+      '<style>body{margin:0;font:20px monospace}' +
+        '#v{writing-mode:vertical-rl;text-orientation:upright;' +
+        'position:relative;width:10ch;color:#ff0000;background:#ff0000}' +
+        'span{position:absolute;left:0;right:0;height:5ch;' +
+        'background:#00ff00}</style>' +
+        '<div id="v"><span></span>00000</div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const r = rectOf(el, 'v');
+    let red = 0;
+    for (let y = 1; y < r.height - 1; y += 2) {
+      for (let x = 1; x < r.width - 1; x += 2) {
+        const [cr, cg] = await pixelAt(
+          result.ctx,
+          abs.x + r.x + x,
+          abs.y + r.y + y,
+        );
+        if (cr > 128 && cg < 128) red += 1;
+      }
+    }
+    assert.strictEqual(red, 0, 'no red pixel of the zeros shows');
+  },
+);
+
 test('a frame draws its edges the same whether or not it holds text', async () => {
   // X RENDER samples a pixel 17 across and 15 down: a frame that holds a
   // word is drawn on a surface in its own axes and turned, and one of paths

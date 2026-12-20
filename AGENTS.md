@@ -13662,6 +13662,10 @@ things are load-bearing.
   ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+  Drawn after the frame, a cell is drawn over the positioned boxes the
+  frame paints after its line, so what those fill opaquely is cut out of
+  it (`opaqueAfter`): **anything new a frame paints after its lines that
+  covers them joins what `opaqueAfter` asks**, or a cell shows through it.
   An em is a cell's length where its face says none: one with a `vmtx` is
   as long as the vertical advances of the glyphs its `vert` layout came to
   (`cellLengthOf`), as Blink and Gecko step an upright glyph. fontkit reads
