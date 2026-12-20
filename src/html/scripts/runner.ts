@@ -1588,8 +1588,13 @@ export class ScriptRunner {
     if (!module && request.element.attribs.nomodule !== undefined) return;
     if (!module && scriptForOther(request.element)) return;
     // a `src` that names nothing is the element's `error`, a task later
-    // (step 31.2)
-    if (scriptUrlOf(request.element) !== null && !request.src) {
+    // (step 31.2), and so is one that is no URL, which the host hands on
+    // as written where it does not parse: no fetch fails for it, and what
+    // its `error` handler writes has no insertion point
+    if (
+      scriptUrlOf(request.element) !== null &&
+      (!request.src || unparseable(request.src))
+    ) {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
@@ -2411,9 +2416,31 @@ export class ScriptRunner {
     // says nothing (HTML's "execute the script element", step 2)
     if (this.host.nodeDocument(request.element) !== queued.prepared) return;
     const element = this.host.idOf(request.element);
+    // where what it writes goes: after it, as the parser would have read it
+    // there, for a script the parser met and that is not `async` or `defer`
+    const { attribs } = request.element;
+    const writes =
+      parser &&
+      !(
+        request.src &&
+        (attribs.async !== undefined || attribs.defer !== undefined)
+      );
+    // its `load`, and the `error` of a fetch that failed, are fired as it
+    // is executed, while the parser's insertion point is where the script
+    // is (HTML's "execute the script element"): what a handler writes goes
+    // there
+    const fire = (type: 'load' | 'error'): void => {
+      const was = this.host.writing;
+      if (writes) this.host.writing = request.element;
+      try {
+        this.engine.call('__fire', [element, type]);
+      } finally {
+        this.host.writing = was;
+      }
+    };
     if (code === null) {
       this._options.log('error', `Failed to load the script ${request.src}.`);
-      this.engine.call('__fire', [element, 'error']);
+      fire('error');
       return;
     }
     if (queued.module) {
@@ -2451,15 +2478,6 @@ export class ScriptRunner {
     // an inline script's file is its document, as a browser names it in a
     // stack and an error event's `filename`
     const url = request.src ?? this.host.url;
-    // where what it writes goes: after it, as the parser would have read it
-    // there, for a script the parser met and that is not `async` or `defer`
-    const { attribs } = request.element;
-    const writes =
-      parser &&
-      !(
-        request.src &&
-        (attribs.async !== undefined || attribs.defer !== undefined)
-      );
     // a script whose errors are the page's to read no more than the script
     // is may not run where a name it looks up is the page's to read either
     if (queued.muted && this.engine.namesWatched()) {
@@ -2497,7 +2515,7 @@ export class ScriptRunner {
       this._executing = outer;
     }
     // a loader waits for a script it put in on its `load`
-    if (request.src) this.engine.call('__fire', [element, 'load']);
+    if (request.src) fire('load');
   }
 
   /** A script's source from the host, and what this document may have of
@@ -2693,4 +2711,16 @@ function laterHops(asked: string, loaded: LoadedScript | null): string[] {
   const final = loaded.url ?? asked;
   if (loaded.redirects?.length) return [...loaded.redirects.slice(1), final];
   return final === asked ? [] : [final];
+}
+
+/** Whether a script's `src`, as the host resolved it, is no URL at all: an
+ *  absolute URL is what the host hands on where it parses. */
+function unparseable(src: string): boolean {
+  try {
+    new URL(src);
+    return false;
+  } catch {
+    // relative where the document had no base to resolve it against
+    return /^[a-z][a-z0-9+.-]*:/i.test(src);
+  }
 }
