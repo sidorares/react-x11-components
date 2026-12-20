@@ -71392,6 +71392,9 @@ export function installDom(
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
+    /** Its `opener`, where it is the window this realm's frames are in;
+     *  null else. */
+    opener?: () => Any;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -71414,7 +71417,9 @@ export function installDom(
       get length() {
         return opts.length();
       },
-      opener: null,
+      get opener() {
+        return opts.opener?.() ?? null;
+      },
       close() {},
       focus() {},
       blur() {},
@@ -71484,6 +71489,13 @@ export function installDom(
     proxiedFrames.set(window, null);
     return window;
   };
+  /** The window that opened the window this realm's frames are in, as a
+   *  `top` of another origin answers `opener` (HTML 7.2.3.1): the host
+   *  names its slot (`topOpener`). */
+  const topOpener = (): Any => {
+    const id = Number(call('topOpener'));
+    return id && WINDOWS ? WINDOWS.proxyOf(id) : null;
+  };
   /** The window above a parent of another origin's, where the host has said
    *  it is the top (`__linkTop`): null where the parent is the top, or what
    *  is above it is not known here. */
@@ -71506,6 +71518,8 @@ export function installDom(
         length: () => Number(call('parentFrames')),
         at: siblingAt,
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+        // where it is the top, the window that opened it
+        opener: () => (topWindow === window ? topOpener() : null),
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -71604,6 +71618,7 @@ export function installDom(
         go: (v: Any) => void call('navigateTop', str(v)),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
+        opener: topOpener,
       });
     }
     topWindow = window;
