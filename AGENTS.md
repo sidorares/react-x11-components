@@ -6841,7 +6841,10 @@ closes a way out a DOM binding opens by accident:
   for the imports, so an `async` module whose import was slow held up every
   graph after it. What fails to come is kept while any graph is being
   fetched and linked (`_failedHeld`), so the link that finds it asks no
-  second time.
+  second time. Only where a module lists its imports with their attributes
+  (`moduleRequests`): Node 20's name their specifiers alone, which would ask
+  for a JSON or a text module as a script, so there a graph is still
+  fetched as it is linked.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its

@@ -1398,16 +1398,18 @@ export class ScriptEngine {
   ): Promise<void> {
     if (seen.has(module) || module.status !== 'unlinked') return;
     seen.add(module);
-    const own = module as {
-      moduleRequests?: { specifier: string; attributes?: ImportAttributes }[];
-      dependencySpecifiers?: string[];
-    };
-    const requests =
-      own.moduleRequests ??
-      (own.dependencySpecifiers ?? []).map((specifier) => ({
-        specifier,
-        attributes: undefined,
-      }));
+    // only where the runtime says what each import is: Node 20's modules
+    // name their specifiers alone, which would ask for a JSON or a text
+    // module as a script, so there the graph is fetched as it is linked
+    const requests = (
+      module as {
+        moduleRequests?: {
+          specifier: string;
+          attributes?: ImportAttributes;
+        }[];
+      }
+    ).moduleRequests;
+    if (!requests) return;
     await Promise.all(
       requests.map(async ({ specifier, attributes }) => {
         let child: PageModule;
