@@ -520,7 +520,7 @@ metric('text-overflow cuts a line that turns where it is drawn', async () => {
   const { node } = await render(
     `<style>body{margin:0} div{${box};text-overflow:ellipsis}</style>` +
       '<div id="d" style="width:12.3ch">Test ‮deliafdessap‬</div>' +
-      '<div id="r" dir="rtl" style="width:10ch">‮FEDCBA‬ 123456</div>',
+      '<div id="r" dir="rtl" style="width:10.3ch">‮FEDCBA‬ 123456</div>',
   );
   const el = view(node);
   const ch = el.textRangeRects(0, 1)[0].width;
