@@ -494,6 +494,43 @@ metric(
 );
 
 metric(
+  "a paint server's transform is its CSS transform, an empty one is its template's, and one undone by none paints the fallback",
+  async () => {
+    // WPT's svg/pservers: `SvgView` read the attribute alone, took an empty
+    // one for the server's own transform, and drew through a matrix of no
+    // inverse, where SVG 2, 14.2 disables the server and paints the fallback
+    const { result } = await renderWithBytes(
+      '<!doctype html><body style="margin:0;background:#fff">' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="z" gradientTransform="scale(0)">' +
+        '<stop offset="0" stop-color="#ffff00"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><rect width="20" height="20" fill="url(#z) #008000"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="base" gradientTransform="translate(1,0)">' +
+        '<stop offset="0" stop-color="#008000"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><linearGradient id="e" href="#base" gradientTransform=""/>' +
+        '<rect width="20" height="20" fill="url(#e)"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" style="transform:scale(2)">' +
+        '<rect width="10" height="10" fill="#008000"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ff0000"/>' +
+        '</pattern><rect width="20" height="20" fill="url(#p)"/></svg>',
+      {},
+      100,
+    );
+    await act();
+    const at = async (x: number, y: number): Promise<number[]> =>
+      [...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))].slice(
+        0,
+        3,
+      );
+    assert.deepEqual(await at(10, 10), [0, 128, 0], 'the fallback');
+    assert.deepEqual(await at(10, 30), [0, 128, 0], "the template's transform");
+    assert.deepEqual(await at(15, 55), [0, 128, 0], 'the CSS transform');
+  },
+);
+
+metric(
   'a colour only the cascade reads paints a drawing, as an attribute, in a style and in an image',
   async () => {
     // Figma writes the sRGB colour and then the P3 one, and `SvgView` hands a
