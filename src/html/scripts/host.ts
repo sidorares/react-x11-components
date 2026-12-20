@@ -2859,6 +2859,16 @@ function declarationsIn(block: string | null | undefined) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
+    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+    // and a `style` attribute read back as Chrome and WebKit have them
+    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
+      }
+    }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
     // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
