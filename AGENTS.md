@@ -13307,6 +13307,30 @@ picture its own suppressed rendering holds included, and nothing of what
 the window's paint keeps. Only the document's own transition veils its
 frames; one started on an element leaves them as they are.
 
+**A frame under a filter is drawn the same way, through the filter**
+(`embeddedRectsOf`'s `filtered`, `_picturedFrames`): a filter is run over
+the pixels the document draws, which a mount is not, so a frame its filters
+alone keep from being mounted is mounted veiled and the document draws its
+picture in its box (`_filteredFramePicture`), where it drew nothing at all.
+A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+or holding a frame of another origin anywhere in it (`_frameForeign`), is
+left off it, as browsers leave it, and the frame is mounted as though it
+were not there. Four things are load-bearing. **A picture's view tells the
+document drawing it when it changes** (`_picturedBy`, from `invalidate`),
+and the frames a picture draws inside it tell it in turn (`_linkInner`),
+since a picture draws its own frames as pictures. **A frame's view is the
+host's**, mounted after the frame is reported and made again for each
+document the frame shows, which tells the document around it nothing, so
+while a frame is drawn as a picture its view is looked for again every
+`PICTURE_LOOK_MS` (`_linkPictured`), which asks again whether it is of
+another origin. **A filter's read of the box is made stale when the picture
+changes** (`_picturesStale`), and **given up when the frame stops being a
+picture** (`FilterStore.forget`): drawn from a stale read while the next was
+on its way, the blurred picture stayed round the frame's mount. And
+**`_framePicture` itself is ungated**: a view transition captures its old
+state through it before it has a `_vt`, so the gate is the paint's
+(`_filteredFramePicture`).
+
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
 `renderOpportunitiesBlocked`), and the element draws the picture of the

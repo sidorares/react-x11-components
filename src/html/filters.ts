@@ -912,6 +912,19 @@ export class FilterStore {
     if (hit) this._stale(hit, coloursOnly);
   }
 
+  /** What was read for an element, or its pseudo-element, given up: the
+   *  next paint draws nothing of it until a new read arrives, where a stale
+   *  one is drawn until then. A frame's picture that is no longer drawn
+   *  under a filter leaves nothing of it there (`HtmlViewNode`). */
+  forget(owner: object, pseudo: string): void {
+    const slots = this.kept.get(owner);
+    const hit = slots?.get(pseudo);
+    if (!hit) return;
+    this._drop(hit);
+    slots!.delete(pseudo);
+    if (!slots!.size) this.kept.delete(owner);
+  }
+
   /**
    * `stale` for the elements of `made`, and those around them: a box the
    * subtrees of a build apart did not reach, and holds none of, is the box
