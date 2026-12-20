@@ -6654,6 +6654,22 @@ export function mirroredBaselineIn(
   }
 }
 
+/** `lastAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
+ *  (`mirroredBaselineIn`): where its last line's baseline will be, as far
+ *  from the box's bottom as the answer is from its top here. */
+export function mirroredLastBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  const was = mirroredLines;
+  mirroredLines = true;
+  try {
+    return lastAlignedBaselineIn(box, fonts);
+  } finally {
+    mirroredLines = was;
+  }
+}
+
 /** A flex item's baseline as a vertical flex box's line lines it up by (CSS
  *  Box Alignment 3, 9.1): `itemBaselineOf`, each line's baseline its
  *  dominant one, a vertical line's central baseline. Read off the frame,

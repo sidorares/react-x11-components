@@ -639,6 +639,42 @@ test('an item with no baseline across the columns of a vertical grid has one hal
   assert.deepStrictEqual(['a', 'b', 'c'].map(top), [40, 20, 75]);
 });
 
+test('a vertical-lr grid lines its items up by their last baselines, its rows put back across', async () => {
+  // CSS Box Alignment 3, 9.1: a vertical-lr grid is laid out as
+  // vertical-rl and put back across (`reflectFrame`), and its items aligned
+  // by their last baselines were set at their rows' ends, their fallback.
+  // Their lines are moved whole, as a first baseline's are
+  // (`mirroredLastBaselineIn`): WPT's grid-align-baseline-grid-003
+  const span =
+    '<span style="display:inline-block;width:1em;height:1em"></span>';
+  const inner = (items: string) =>
+    '<div class="inner" style="display:grid;gap:10px;' +
+    'grid-template:50px 50px / 50px 50px 50px;border:solid 5px;' +
+    `padding:10px;align-items:${items}">` +
+    [20, 10, 30, 15, 35, 25]
+      .map(
+        (size, i) =>
+          `<div style="font-size:${size}px${i === 0 || i === 5 ? ';align-self:start' : ''}">${span}</div>`,
+      )
+      .join('') +
+    '</div>';
+  const target = (id: string, items: string) =>
+    '<div style="display:grid;grid-auto-flow:column;position:relative;' +
+    'line-height:0;font-size:20px;inline-size:300px;margin-block:10px;' +
+    'padding:10px;border:solid 3px;writing-mode:vertical-lr;' +
+    'align-items:last baseline">' +
+    `<div id="${id}">${span}</div>${inner(items)}</div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      target('a', 'first baseline') +
+      target('b', 'last baseline'),
+  );
+  const el = view(node);
+  const left = (id: string) =>
+    Math.round(el.offsetRect(findById(el.document, id)!)!.x);
+  assert.deepStrictEqual(['a', 'b'].map(left), [93, 108]);
+});
+
 test("a repetition's count may pass a thousand, and the explicit grid is cut at its limit", async () => {
   // CSS Grid 2, 7.10: a UA clamps an overlarge grid rather than refusing
   // it. A count over 1000 was no track list, and a list of ten thousand

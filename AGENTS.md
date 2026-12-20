@@ -5065,14 +5065,22 @@ a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
-central baselines, as a first one does (`dominantBaselineOf`); a grid put
-back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end. And **an item with no baseline makes one up in its middle where the
+central baselines, as a first one does (`dominantBaselineOf`). A grid put
+back across after it is laid out (`vertical-lr`) reads them as its first
+ones are read there (`mirroredLastBaselineIn`), each line moved whole, so
+**anything new that reads a baseline of a box `reflectFrame` puts back goes
+through `mirroredLines`**, or it reads the line that was put back across.
+And **an item with no baseline makes one up in its middle where the
 box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
 `itemBaseline`, `centralBaseline`): a vertical box whose text is not set
 sideways. Made up at its line-under edge, an empty item stood its whole
 width beside a line of text. Anything new that makes up a vertical item's
 baseline asks `centralBaseline` of the alignment context.
+An item of a vertical flex row whose lines stack the other way from the
+box's, `vertical-lr` in `vertical-rl` or the other way round, has its first
+baseline in the last baseline group and its last in the first
+(`baselineGroup`), as all three engines pair them: **anything new that groups
+a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
@@ -6621,6 +6629,12 @@ closes a way out a DOM binding opens by accident:
   `about:blank`, which `useScriptedHtml` turns into the document `window.open`
   made. **Nothing but the seam says a window may open**: no `popups`, and
   `window.open` is null, as "Nothing is fetched, by construction" has it.
+  **A frame's realm has no slot of its own, and still reaches the windows of
+  its group**: its `top` of another origin answers `opener` from the top's
+  slot (`topOpener`), and a message it posts to a window goes there as from
+  no window (`realmAt`'s `from` 0), since that window has no name for a
+  frame of another window. Anything new that sends to a window by its
+  number asks `runner.slot` only for what the receiver calls the sender.
 
 - **A frame's window holds the page's realm.** `contentWindow` is a
   WindowProxy over the window of the frame's current document, with the
@@ -7625,7 +7639,10 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone.
+  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
+  same (`_blobResponse`): the realms up its frames first, then any realm of
+  the page tree of the URL's origin, a window's or a frame's, whichever
+  realm puts the frame in.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which

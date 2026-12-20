@@ -6086,6 +6086,10 @@ export class DomHost {
     // module or a preload of the page's own (`_preloadLink`), as a link a
     // script put in is: the first time, all of them before the scripts
     this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
+    // and the details it made open, which tell `toggle` (`_parsedDetails`)
+    this._parsedDetails(
+      this._linksSwept ? (made ?? []) : this.document.children,
+    );
     this._linksSwept = true;
     // and the frames it made with nothing to load hear their `load` as they
     // go in, before the script after them (`_parsedBlankFrames`)
@@ -6208,6 +6212,29 @@ export class DomHost {
       ) {
         this._frameIn(node);
       }
+    }
+  }
+
+  /** Each details the parser made open, which tells `toggle` as its
+   *  attribute's being set does (HTML 4.11.1, "the details element's
+   *  attribute changed steps", run as the parser gives an element its
+   *  attributes): in the page's own document as its parse goes on, and in a
+   *  document `DOMParser` made, which no view draws. Once an element
+   *  (`_detailsSeen`), so a later insertion tells nothing more. */
+  private _parsedDetails(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (n) => n.name === 'details' && n.attribs.open !== undefined,
+      nodes as AnyNode[],
+    )) {
+      if (namespaceOf(el) !== XHTML_NS || this._detailsSeen.has(el)) continue;
+      // a template's content is in no document
+      let inert = false;
+      for (let at = el.parent; at; at = at.parent) {
+        if (at instanceof Element && tagOf(at) === 'template') inert = true;
+      }
+      if (inert) continue;
+      this._detailsSeen.add(el);
+      this._detailsToggle(el, 'closed');
     }
   }
 
@@ -12371,6 +12398,8 @@ export class DomHost {
             kid.next = kept[i + 1] ?? null;
           });
         }
+        // what it made open tells `toggle` (`_parsedDetails`)
+        this._parsedDetails(doc.children);
         return this.idOf(doc);
       },
     ],
@@ -14965,6 +14994,12 @@ export class DomHost {
       'windowOpener',
       function (op, a, b, c, d) {
         return this.windows?.openerOf(Number(a)) ?? 0;
+      },
+    ],
+    [
+      'topOpener',
+      function (op, a, b, c, d) {
+        return this.windows?.topOpener() ?? 0;
       },
     ],
     [
@@ -19417,10 +19452,9 @@ export class DomHost {
    */
   private _blobResponse(src: string): FetchResponse | null {
     const url = src.split('#')[0];
-    for (let host: DomHost | null = this; host; host = host.frameParent) {
-      if (host !== this && !this._sameOrigin(src)) break;
+    const found = (host: DomHost): FetchResponse | null => {
       const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') continue;
+      if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
       return {
         url: src,
@@ -19431,6 +19465,37 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+    };
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      if (host !== this && !this._sameOrigin(src)) break;
+      const answer = found(host);
+      if (answer) return answer;
+    }
+    // the blob URL store is the agent's (File API 8.3), not a realm's: a
+    // realm of the page of the URL's origin made it, a window's or a
+    // frame's, whichever realm sends a frame there — WPT's
+    // RemoteContextHelper makes its blob in the test's page and has another
+    // window open it, or put it in a frame
+    let origin: string;
+    try {
+      origin = new URL(url.slice(5)).origin;
+    } catch {
+      return null;
+    }
+    if (origin === 'null') return null;
+    const others = new Set<DomHost>();
+    for (const slot of this._s.windows?.slots ?? []) {
+      if (slot.runner?.host) others.add(slot.runner.host);
+    }
+    for (const frame of this._s.frameList) {
+      const shown = this._s.frames.get(frame);
+      const host = shown && this._realmOf(shown);
+      if (host) others.add(host);
+    }
+    for (const host of others) {
+      if (host === this || host.origin !== origin) continue;
+      const answer = found(host);
+      if (answer) return answer;
     }
     return null;
   }
