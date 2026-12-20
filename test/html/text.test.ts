@@ -3105,7 +3105,12 @@ metric(
     const el = view(node);
     const [a] = linesOf(el, 'a');
     for (const text of a.texts) {
-      const [from, to] = extentOf(text);
+      // what is drawn of it, where the cut is made where it is drawn
+      const [from, to] = text.shown
+        ? text.shown.map(
+            (x) => text.drawX + text.layout.lines[text.layoutLine].x + x,
+          )
+        : extentOf(text);
       assert.ok(from >= -0.01 && to <= 111.01, `in the box: ${from}, ${to}`);
     }
   },
