@@ -3549,6 +3549,25 @@ test(
 );
 
 test(
+  'the thread started ahead of the next worker is started once the first worker is up, never beside it',
+  { timeout: 120_000 },
+  async (t) => {
+    // two threads loading their modules at once on a CI runner of two cores
+    // took a worker's first message past the five seconds a test gives it
+    // (canvas-text's and cross-origin-reads' workers, after #3522); the spare
+    // is unref'd as it is made, which is how its making shows here
+    await useSpareThreads(false);
+    const { workers, said, start, until } = bareWorkers(t, undefined, true);
+    const unref = t.mock.method(Worker.prototype, 'unref');
+    const first = start('postMessage("first");');
+    assert.equal(unref.mock.callCount(), 0, 'no spare beside a worker loading');
+    await until(() => said.posted === 1);
+    await until(() => unref.mock.callCount() > 0);
+    workers.end(first);
+  },
+);
+
+test(
   'a thread still loading after its worker ended counts against the workers a page may have, until it has gone',
   { timeout: 120_000 },
   async (t) => {
