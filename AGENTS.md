@@ -3229,6 +3229,14 @@ from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
 
+**A field's and a text area's lines are cut by their widget, not here**
+(`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
+the text, so `<Html>` hands its `text-overflow` over, and core cuts a line
+only while nobody edits it and only where it does not wrap, which a text
+area says with `textWrap: 'nowrap'` (`ControlRect.noWrap`, from `white-space:
+pre` or `nowrap`, as `wrap="off"` sets it). Handed no wrap, core wrapped
+every line of a text area whatever its white space, and cut none.
+
 **Nothing is fetched, by construction, and nothing is executed unless the
 application turns it on.** `onResource` is the only way anything loads —
 the same call the desktop calendar makes about credentials: the host
