@@ -336,7 +336,13 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
-import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
+import {
+  ANIMATED,
+  animatedMoved,
+  drawnWithin,
+  svgAnswer,
+  unitSize,
+} from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
@@ -13626,7 +13632,18 @@ export class DomHost {
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // and the drawing it is in is drawn again with it, as a change
+          // of an attribute nothing has, which reaches the drawing and
+          // those that name it (`inlineDrawing`)
+          if (this._isDocument(shadowIncludingRoot(el))) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: '-rx-smil',
+            });
+          }
         }
+        animatedMoved();
         return null;
       },
     ],
