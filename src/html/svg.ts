@@ -56,6 +56,7 @@ import {
 } from './css/values.js';
 import type { UnitContext } from './css/values.js';
 import { mapRect, multiply } from './css/transform.js';
+import { svgTransformMatrix } from './css/shape-animations.js';
 import { drawImageSized } from './draw-image.js';
 import { pathDataPrefix } from './path-data.js';
 import type { Matrix } from './css/transform.js';
@@ -1037,6 +1038,164 @@ function blendDeclared(attribs: Record<string, string>): string | null {
   return mode && mode !== 'normal' ? mode : null;
 }
 
+/** The attribute each paint server's transform is written in. */
+const SERVER_TRANSFORM: Record<string, string> = {
+  lineargradient: 'gradientTransform',
+  radialgradient: 'gradientTransform',
+  pattern: 'patternTransform',
+};
+
+/**
+ * A paint server's transform as `SvgView` is to read it (SVG 2, 14.2,
+ * 14.3): its `transform` property, which a `style` sets over the
+ * attribute, written as the attribute; and the attribute taken away where
+ * it is empty or no transform list, which leaves the property at `none`
+ * and unspecified, so the template its `href` names gives it. `SvgView`
+ * reads the attribute alone, and takes any value of it, an empty one
+ * among them, for the server's own.
+ */
+function serverTransform(el: Element, attribs: Record<string, string>): void {
+  const name = SERVER_TRANSFORM[localName(el.name)];
+  const css = declared(attribs, 'transform');
+  const fromCss = css === undefined ? null : cssToSvgTransform(css);
+  if (fromCss !== null) {
+    attribs[name] = fromCss;
+    return;
+  }
+  const own = attribs[name] ?? attribs[name.toLowerCase()];
+  if (own !== undefined && svgTransformMatrix(own) === null) {
+    delete attribs[name];
+    delete attribs[name.toLowerCase()];
+  }
+}
+
+/**
+ * A CSS `transform` of the functions SVG's attribute has, in the
+ * attribute's syntax: its pixels and degrees as plain numbers. Null for
+ * `none`, and for what holds anything else, which is left to the attribute.
+ */
+function cssToSvgTransform(value: string): string | null {
+  const text = value.trim();
+  if (!text || text.toLowerCase() === 'none') return null;
+  const out: string[] = [];
+  const FN = /([a-zA-Z]+)\(([^)]*)\)\s*/y;
+  FN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while (FN.lastIndex < text.length && (m = FN.exec(text))) {
+    const name = m[1].toLowerCase();
+    const args = m[2].split(/\s*,\s*|\s+/).filter(Boolean);
+    const nums: number[] = [];
+    for (const a of args) {
+      const n = /^([-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?)(px|deg)?$/i.exec(a);
+      if (!n) return null;
+      nums.push(+n[1]);
+    }
+    switch (name) {
+      case 'matrix':
+        if (nums.length !== 6) return null;
+        out.push(`matrix(${nums.join(' ')})`);
+        break;
+      case 'translate':
+        if (nums.length < 1 || nums.length > 2) return null;
+        out.push(`translate(${nums[0]} ${nums[1] ?? 0})`);
+        break;
+      case 'translatex':
+        out.push(`translate(${nums[0]} 0)`);
+        break;
+      case 'translatey':
+        out.push(`translate(0 ${nums[0]})`);
+        break;
+      case 'scale':
+        if (nums.length < 1 || nums.length > 2) return null;
+        out.push(`scale(${nums[0]} ${nums[1] ?? nums[0]})`);
+        break;
+      case 'scalex':
+        out.push(`scale(${nums[0]} 1)`);
+        break;
+      case 'scaley':
+        out.push(`scale(1 ${nums[0]})`);
+        break;
+      case 'rotate':
+        if (nums.length !== 1) return null;
+        out.push(`rotate(${nums[0]})`);
+        break;
+      case 'skewx':
+        out.push(`skewX(${nums[0]})`);
+        break;
+      case 'skewy':
+        out.push(`skewY(${nums[0]})`);
+        break;
+      default:
+        return null;
+    }
+  }
+  return FN.lastIndex === text.length && out.length ? out.join(' ') : null;
+}
+
+/**
+ * A `fill` or a `stroke` through a paint server whose transform can be
+ * undone by none (SVG 2, 14.2: a non-invertible `gradientTransform`
+ * disables it), as its fallback, or `none` where it has none. The server's
+ * transform is its own where it has one, and its templates' where not.
+ */
+function throughSingular(
+  attribs: Record<string, string>,
+  find: (id: string) => Element | null | undefined,
+): void {
+  const swap = (value: string): string | null => {
+    const m = /^\s*url\(\s*['"]?#([^'")\s]+)['"]?\s*\)\s*(.*)$/i.exec(value);
+    if (!m) return null;
+    const server = find(m[1]);
+    if (!server || !singularServer(server, find)) return null;
+    return m[2].trim() || 'none';
+  };
+  for (const name of ['fill', 'stroke']) {
+    const v = attribs[name];
+    if (v === undefined) continue;
+    const out = swap(v);
+    if (out !== null) attribs[name] = out;
+  }
+  const style = attribs.style;
+  if (style && /url\(/i.test(style)) {
+    attribs.style = style
+      .split(';')
+      .map((d) => {
+        const colon = d.indexOf(':');
+        if (colon < 0) return d;
+        const prop = d.slice(0, colon).trim().toLowerCase();
+        if (prop !== 'fill' && prop !== 'stroke') return d;
+        const out = swap(d.slice(colon + 1));
+        return out === null ? d : `${d.slice(0, colon)}:${out}`;
+      })
+      .join(';');
+  }
+}
+
+/** Whether a paint server's transform, its own or its templates', can be
+ *  undone by no transform. */
+function singularServer(
+  server: Element,
+  find: (id: string) => Element | null | undefined,
+): boolean {
+  const seen = new Set<Element>();
+  for (let at: Element | null | undefined = server; at && !seen.has(at);) {
+    seen.add(at);
+    const local = localName(at.name);
+    const name = SERVER_TRANSFORM[local];
+    if (!name) return false;
+    const css = declared(at.attribs, 'transform');
+    const text =
+      (css !== undefined ? cssToSvgTransform(css) : null) ??
+      at.attribs[name] ??
+      at.attribs[name.toLowerCase()];
+    const m = text === undefined ? null : svgTransformMatrix(text);
+    if (m) return !(Math.abs(m[0] * m[3] - m[1] * m[2]) > 0);
+    const href = (at.attribs.href ?? at.attribs['xlink:href'] ?? '').trim();
+    at = href.startsWith('#') ? find(href.slice(1)) : null;
+  }
+  return false;
+}
+
 /** Whether something under an element blends, by its `style` or by what
  *  the rules give it. */
 function blendsUnder(
@@ -1390,6 +1549,9 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether a paint server in it has a transform `SvgView` would read
+   *  otherwise than the copy says (`serversToRead`). */
+  private _servers = false;
   /** Whether a path in it has an error in its data (`pathsToCut`). */
   private _badPaths = false;
   /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
@@ -2311,6 +2473,7 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._servers = serversToRead(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
     }
@@ -2352,6 +2515,7 @@ export class SvgDrawing {
         this._outside ||
         this._colours ||
         this._badPaths ||
+        this._servers ||
         this._images ||
         this.filteredWith(shapes) ||
         smil ||
@@ -3476,6 +3640,31 @@ const WORKED_COLOUR =
  * later one, unread, painted nothing: tldraw's logo is a mask of such a
  * drawing, and draw.io's grid a `light-dark()`.
  */
+/** Whether a paint server in the drawing has a transform that the copy
+ *  writes otherwise (`serverTransform`, `throughSingular`): a CSS
+ *  `transform`, an attribute that is empty or no transform list, or one
+ *  that can be undone by none. */
+function serversToRead(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    const name = SERVER_TRANSFORM[localName(el.name)];
+    if (name) {
+      if (declared(el.attribs, 'transform') !== undefined) return true;
+      const own = el.attribs[name] ?? el.attribs[name.toLowerCase()];
+      if (own !== undefined) {
+        const m = svgTransformMatrix(own);
+        if (!m || !(Math.abs(m[0] * m[3] - m[1] * m[2]) > 0)) return true;
+      }
+    }
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const local = localName((child as Element).name);
+      if (local !== 'foreignobject' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
 /** Whether a path in the drawing has an error in its data, which the copy
  *  cuts it at (`pathDataPrefix`): ntk's parser never sees what is past it. */
 function pathsToCut(root: Element): boolean {
@@ -4625,6 +4814,19 @@ function copyTree(
     }
     // its own font size, which an `em` in its lengths is of, written out
     // where `SvgView` would read it otherwise
+    // a paint server's transform as `SvgView` is to read it, and a paint
+    // through one that is none as its fallback (`serverTransform`)
+    if (SERVER_TRANSFORM[localName(el.name)]) serverTransform(el, attribs);
+    if (
+      attribs.fill !== undefined ||
+      attribs.stroke !== undefined ||
+      attribs.style
+    ) {
+      throughSingular(attribs, (id) => {
+        ids ??= idsUnder(root);
+        return ids.get(id) ?? elementById(documentOf(root), id);
+      });
+    }
     const size = fontSizeOf(attribs, inherited, lengths, (px) => {
       attribs.style = `${attribs.style ? `${attribs.style};` : ''}font-size:${px}`;
     });

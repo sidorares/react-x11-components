@@ -30494,6 +30494,12 @@ export function installDom(
    *  rewriting the rule's text in its sheet, as the cascade reads it. */
   class CSSKeyframesRule extends CSSRule {
     override _type = 7;
+    // rest arguments, so its interface object's `length` stays 0
+    constructor(...args: Any[]) {
+      super(args[0], args[1]);
+      // reached through its indexed getter, and only through it
+      return new Proxy(this, KEYFRAMES_INDEXED);
+    }
     /** Its keyframes' texts, as its block holds them. */
     _frames(): string[] {
       return (
@@ -30554,17 +30560,18 @@ export function installDom(
       }
       return null;
     }
+    /** A keyframe parsed from `text`, appended; anything but one keyframe
+     *  and nothing after it is ignored, as "parse a rule" fails on it (CSS
+     *  Animations 1, 6.2, and every engine: no exception). */
     appendRule(text: Any): void {
+      const written = String(text);
+      if (!onlyOneBlock(written)) return;
       const frames = JSON.parse(
-        String(call('cssRules', String(text), true)),
+        String(call('cssRules', written, true)),
       ) as string[];
-      if (frames.length !== 1 || droppedKeyframe(frames[0])) {
-        throw new DOMException(
-          `Failed to execute 'appendRule' on 'CSSKeyframesRule': Failed to parse the keyframe rule '${text}'.`,
-          'SyntaxError',
-        );
-      }
+      if (frames.length !== 1 || droppedKeyframe(frames[0])) return;
       this._write([...this._frames(), frames[0]]);
+      this._syncChildren();
     }
     deleteRule(key: Any): void {
       const want = keyframeKeyText(String(key));
@@ -30574,10 +30581,82 @@ export function installDom(
         if (keyframeKeyText(preludeOf(frames[i])) !== want) continue;
         frames.splice(i, 1);
         this._write(frames);
+        // the keyframe taken out is let go of now, its `parentRule` and
+        // `parentStyleSheet` null, and not at the next read of `cssRules`
+        this._syncChildren();
         return;
       }
     }
+    /** Its list of keyframes brought up to its text, where one was made. */
+    _syncChildren(): void {
+      if (this._childList) void this.cssRules;
+    }
   }
+  /** Whether a rule's text is one block and nothing after it but white
+   *  space and comments: `from {} to {}` and `from {} garbage` are no
+   *  rule to "parse a rule". */
+  const onlyOneBlock = (text: string): boolean => {
+    let depth = 0;
+    let closed = -1;
+    for (let i = 0; i < text.length && closed < 0; i += 1) {
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        for (i += 1; i < text.length && text[i] !== c; i += 1) {
+          if (text[i] === '\\') i += 1;
+        }
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end < 0 ? text.length : end + 1;
+      } else if (c === '\\') i += 1;
+      else if (c === '{') depth += 1;
+      else if (c === '}' && depth > 0 && --depth === 0) closed = i;
+    }
+    if (closed < 0) return true;
+    return /^\s*$/.test(
+      text.slice(closed + 1).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ''),
+    );
+  };
+  /** A `@keyframes` rule's keyframes by index, a legacy platform object's
+   *  indexed getter (CSS Animations 1, 6.2). */
+  const KEYFRAMES_INDEXED: ProxyHandler<Any> = {
+    get(target: Any, key: string | symbol, receiver: Any): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return REFLECT.get(target, 'cssRules', receiver)[index];
+      }
+      return REFLECT.get(target, key, receiver);
+    },
+    has(target: Any, key: string | symbol): boolean {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return index < target._frames().length;
+      }
+      return REFLECT.has(target, key);
+    },
+    getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) {
+          const rules = target.cssRules;
+          return index < rules.length
+            ? {
+                value: rules[index],
+                writable: false,
+                enumerable: true,
+                configurable: true,
+              }
+            : undefined;
+        }
+      }
+      return REFLECT.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target: Any): (string | symbol)[] {
+      const n = target._frames().length;
+      const keys: (string | symbol)[] = [];
+      for (let i = 0; i < n; i += 1) keys.push(String(i));
+      return [...keys, ...REFLECT.ownKeys(target)];
+    },
+  };
   /** A keyframe in a `@keyframes` rule (CSS Animations 1, 6.1): its
    *  selector and its declarations, an edit to either rewriting the rule
    *  it is in. */
@@ -30678,7 +30757,10 @@ export function installDom(
           const n = parseFloat(pct);
           if (!m[1] && (n < 0 || n > 100)) return null;
         }
-        out.push(m[1] ? `${m[1].toLowerCase()} ${pct}` : pct);
+        // a percentage as CSS serializes a number: `.5%` is `0.5%`,
+        // `1e1%` is `10%` and `100.0%` is `100%`
+        const value = /^calc\(/i.test(pct) ? pct : `${+pct.slice(0, -1)}%`;
+        out.push(m[1] ? `${m[1].toLowerCase()} ${value}` : value);
       }
     }
     return out.length ? out.join(', ') : null;
@@ -32361,6 +32443,11 @@ export function installDom(
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
       if (this._gone || !this._owner?.isConnected) return null;
+      // a `<link>` given `disabled` has no sheet, and the one it had is
+      // let go of (HTML 4.6.7.12, the `disabled` attribute)
+      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
+        return null;
+      }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
       if (this._instruction === undefined) {
@@ -32852,6 +32939,18 @@ export function installDom(
     }
     return sheet;
   };
+  /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
+   *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
+   *  one a load after the attribute goes brings in is another. */
+  const linkDisabled = (el: Any): boolean => {
+    if (!el.hasAttribute('disabled')) return false;
+    const sheet = ownedSheets.get(el);
+    if (sheet) {
+      sheet._gone = true;
+      ownedSheets.delete(el);
+    }
+    return true;
+  };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
   const linkLoaded = (el: Any): void => {
@@ -33054,6 +33153,7 @@ export function installDom(
   );
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
+      if (linkDisabled(this)) return null;
       return this.isConnected &&
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
@@ -58207,19 +58307,22 @@ export function installDom(
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
-    // submitter's, and sends nothing (HTML 4.10.21.3, step 11). An image
-    // button's is the point it was pressed at, which only the host has,
-    // and leaves the return value as it was here
+    // submitter's, and sends nothing (HTML 4.10.21.3, step 11)
     if (method === 'dialog') {
       let dialog: Any = form.parentNode;
       while (dialog && !(dialog instanceof HTMLDialogElement)) {
         dialog = dialog.parentNode;
       }
       if (!dialog) return;
-      const image =
-        submitter instanceof HTMLInputElement && submitter.type === 'image';
-      const result =
-        submitter && !image ? (submitter.getAttribute('value') ?? '') : null;
+      // the submitter's optional value: an image button's selected point,
+      // or a value attribute, and none where it has none, which leaves the
+      // return value as it was; a `submit()`, with no submitter, closes it
+      // with the empty string, as every engine has it
+      let result: string | null = '';
+      if (submitter instanceof HTMLInputElement && submitter.type === 'image') {
+        const [x, y] = imageCoordinates.get(submitter) ?? [0, 0];
+        result = `${x},${y}`;
+      } else if (submitter) result = submitter.getAttribute('value');
       closeDialog(dialog, result);
       return;
     }
@@ -71394,6 +71497,9 @@ export function installDom(
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
+    /** Its `opener`, where it is the window this realm's frames are in;
+     *  null else. */
+    opener?: () => Any;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -71416,7 +71522,9 @@ export function installDom(
       get length() {
         return opts.length();
       },
-      opener: null,
+      get opener() {
+        return opts.opener?.() ?? null;
+      },
       close() {},
       focus() {},
       blur() {},
@@ -71486,6 +71594,13 @@ export function installDom(
     proxiedFrames.set(window, null);
     return window;
   };
+  /** The window that opened the window this realm's frames are in, as a
+   *  `top` of another origin answers `opener` (HTML 7.2.3.1): the host
+   *  names its slot (`topOpener`). */
+  const topOpener = (): Any => {
+    const id = Number(call('topOpener'));
+    return id && WINDOWS ? WINDOWS.proxyOf(id) : null;
+  };
   /** The window above a parent of another origin's, where the host has said
    *  it is the top (`__linkTop`): null where the parent is the top, or what
    *  is above it is not known here. */
@@ -71508,6 +71623,8 @@ export function installDom(
         length: () => Number(call('parentFrames')),
         at: siblingAt,
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+        // where it is the top, the window that opened it
+        opener: () => (topWindow === window ? topOpener() : null),
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -71606,6 +71723,7 @@ export function installDom(
         go: (v: Any) => void call('navigateTop', str(v)),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
+        opener: topOpener,
       });
     }
     topWindow = window;

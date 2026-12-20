@@ -109,6 +109,31 @@ test('a set and a colour animation are what a computed style reads, inherited to
   ]);
 });
 
+test('a paint in currentColor reads the colour an animation of color has come to', async () => {
+  const out = await atLoad(
+    `<rect id="r" width="10" height="10" fill="currentColor" color="red">
+       <animate attributeName="color" from="red" to="green" dur="3s" fill="freeze"/>
+     </rect>
+     <rect id="s" width="10" height="10" style="stroke: currentcolor" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>
+     <rect id="b" width="10" height="10" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>`,
+    `var out = [];
+     at(1.5);
+     out.push(getComputedStyle($('r')).fill);
+     at(1);
+     out.push(getComputedStyle($('s')).stroke, getComputedStyle($('b')).fill);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(128, 64, 0)',
+    'rgb(128, 128, 128)',
+    'rgb(0, 0, 0)',
+  ]);
+});
+
 test('animateMotion moves what getBBox and getCTM read', async () => {
   const out = await atLoad(
     `<rect id="r" width="10" height="10">
@@ -121,6 +146,63 @@ test('animateMotion moves what getBBox and getCTM read', async () => {
      return out;`,
   );
   assert.deepEqual(out, [0, 0, 50, 50, 100, 100]);
+});
+
+test("a discrete animateMotion jumps between a path's own points, and a repeat adds where it ends", async () => {
+  const out = await atLoad(
+    `<rect id="p" width="10" height="10">
+       <animateMotion calcMode="discrete" dur="4s" fill="freeze"
+         path="M0,0 L100,0 L100,100 L0,100"/>
+     </rect>
+     <rect id="k" width="10" height="10">
+       <animateMotion calcMode="discrete" dur="4s" fill="freeze"
+         path="M0,0 L100,0 L100,100" keyTimes="0;0.25;1"/>
+     </rect>
+     <rect id="a" width="10" height="10">
+       <animateMotion path="M 100 100 L 100 100" dur="2s"
+         repeatCount="2" accumulate="sum" fill="freeze"/>
+     </rect>
+     <rect id="j" width="10" height="10">
+       <animateMotion calcMode="discrete" dur="4s" fill="freeze"
+         from="0,0" to="200,100 junk"/>
+     </rect>`,
+    `var out = [];
+     var xy = function (id) { var m = $(id).getCTM(); return m.e + ',' + m.f; };
+     [0.5, 1.5, 2.5, 3.5].forEach(function (t) { at(t); out.push(xy('p')); });
+     [0.5, 1, 3, 4].forEach(function (t) { at(t); out.push(xy('k')); });
+     [1, 2, 4].forEach(function (t) { at(t); out.push(xy('a')); });
+     at(3); out.push(xy('j'));
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    '0,0',
+    '100,0',
+    '100,100',
+    '0,100',
+    '0,0',
+    '100,0',
+    '100,0',
+    '100,100',
+    '100,100',
+    '200,200',
+    '200,200',
+    '0,0',
+  ]);
+});
+
+test('an mpath follows the animated geometry of what it names', async () => {
+  const out = await atLoad(
+    `<line id="l" x2="500" display="none">
+       <set attributeName="x2" to="100" begin="1s" fill="freeze"/>
+     </line>
+     <rect id="r" width="10" height="10">
+       <animateMotion dur="4s" fill="freeze"><mpath href="#l"/></animateMotion>
+     </rect>`,
+    `var out = [];
+     [0.5, 2].forEach(function (t) { at(t); out.push($('r').getCTM().e); });
+     return out;`,
+  );
+  assert.deepEqual(out, [62.5, 50]);
 });
 
 test('seeking tells what began and ended, and nothing it passed over', async () => {
