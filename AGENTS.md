@@ -6036,7 +6036,9 @@ so only the scan ever sees them. Five things are load-bearing.
   speculative fetch of a script is untimed (`scripted.ts`), since the
   engine's is the one a page's resource timing tells of, and is not made
   where a service worker controls the document (`ScriptProps.controlled`),
-  which would hear of it twice.
+  which would hear of it twice. Nor is any speculative fetch that came to
+  nothing timed (`timedResource`): the store forgets it and the element
+  asks again, and that fetch is the page's one entry for it.
 - **Nothing is read ahead where the document is under a policy of its
   own**, its response's or a `<meta>` the parse has met (`documentPolicies`
   in the node, `speculationRefused` in the scripts layer, which knows the
