@@ -16259,24 +16259,35 @@ export function installDom(
     }
   }
 
+  /** HTML's rules for parsing non-negative integers (2.3.4.2): the digits
+   *  after white space and a sign, and null for none or a negative. */
+  const nonNegativeInteger = (value: string | null): number | null => {
+    const m = /^[\t\n\f\r ]*([+-]?)(\d+)/.exec(value ?? '');
+    if (!m) return null;
+    const n = Number(m[2]);
+    if (m[1] === '-' && n !== 0) return null;
+    return n > 4294967295 ? null : n;
+  };
   /** An image's width or height: as it is drawn, in the document; as its
    *  style says, in a frame's, which nothing here draws; and its
    *  attribute's elsewhere (HTML 4.8.4.3.15, the `width` IDL attribute). */
   const imageSize = (img: Any, side: 'width' | 'height'): number => {
     const doc = img.ownerDocument;
-    if (doc === document && img.isConnected) {
-      return side === 'width' ? img.offsetWidth : img.offsetHeight;
-    }
-    if (doc && doc !== document && img.getRootNode() === doc) {
+    // being rendered: its content box as it is drawn (one that is not has
+    // no box, and goes on to what its attribute or its image says)
+    const drawn =
+      doc === document
+        ? img.isConnected && img.getClientRects().length > 0
+        : !!doc && img.getRootNode() === doc;
+    if (drawn) {
       const style = getComputedStyle(img);
       const px = /^([\d.]+)px$/.exec(style?.[side] ?? '');
       if (px) return Math.round(Number(px[1]));
     }
-    // rendered nowhere: the attribute, else the image's own size
-    return (
-      Number(attrValue(img, side)) >>> 0 ||
-      (call('image', img._id, side) as number)
-    );
+    // rendered nowhere: the attribute, read as a non-negative integer, else
+    // the image's own size
+    const given = nonNegativeInteger(img.getAttribute(side));
+    return given ?? (call('image', img._id, side) as number);
   };
   class HTMLImageElement extends HTMLElement {
     // its first box's border edge from the document's corner, where layout
@@ -54356,7 +54367,9 @@ export function installDom(
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
-        report(e);
+        // in the callback's realm, which a frame's function may make
+        // another window's (`reportFor`)
+        reportFor(this._fn, e);
       }
       return shallowest;
     }
@@ -54424,7 +54437,7 @@ export function installDom(
         try {
           observer._fn.call(observer, records, observer);
         } catch (e) {
-          report(e);
+          reportFor(observer._fn, e);
         }
       }
       // a slot nobody listens for hears nothing, and costs no path

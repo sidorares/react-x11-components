@@ -165,3 +165,21 @@ test("what a frame's window made reports what it throws as a callback in that wi
     'frame1',
   ]);
 });
+
+test("an observer's callback a frame's window made reports what it throws in that window", async () => {
+  // Web IDL 3.11, "invoke a callback function": a `MutationObserver`'s and
+  // a `ResizeObserver`'s callback, made by a frame's own `Function`, throws
+  // into that frame's `onerror` and not the page's (WPT's
+  // resize-observer/callback-cross-realm-report-exception)
+  const logs = await errors(
+    '<iframe></iframe><iframe></iframe><div id="d" style="height: 10px"></div><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[1].onerror = function () { console.log("frame1"); return true; };' +
+      'new MutationObserver(new frames[1].Function("throw 1")).observe(document.body, { childList: true });' +
+      'document.body.append(document.createElement("i"));' +
+      'new ResizeObserver(new frames[1].Function("throw 2")).observe(document.getElementById("d"));' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, ['frame1', 'frame1']);
+});
