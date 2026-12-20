@@ -6843,6 +6843,16 @@ closes a way out a DOM binding opens by accident:
   (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
   HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
   anything new that fetches for a media element reads those two first.
+- **A graph is fetched whole before it is linked** (`_graph`,
+  `_descendants`): each module's imports asked for at once, and only then
+  the graph joins the queue that links one graph at a time. Linking asked
+  for the imports, so an `async` module whose import was slow held up every
+  graph after it. What fails to come is kept while any graph is being
+  fetched and linked (`_failedHeld`), so the link that finds it asks no
+  second time. Only where a module lists its imports with their attributes
+  (`moduleRequests`): Node 20's name their specifiers alone, which would ask
+  for a JSON or a text module as a script, so there a graph is still
+  fetched as it is linked.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
