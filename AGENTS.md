@@ -3229,6 +3229,25 @@ from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
 
+**A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
+CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the
+line's end edge as it is drawn, so in a line with runs of the other
+direction — an override, Hebrew in a left-to-right block, Latin in a
+right-to-left one — what it keeps is no one piece of the text, and the
+engine's own ellipsis and `clipText`, which cut in the text's order, hid the
+wrong letters. Such a block's lines are cut a piece at a time (`mayTurn`, in
+`cutApart`), and a text whose runs turn keeps its layout whole and is drawn
+clipped to what it keeps. Three things are load-bearing. **`shown` is from
+the left of the text's line of its layout** (`drawX` and the line's `x`),
+never document coordinates: every pass that moves a line moves `drawX`, and
+`detachUncut` lays the line out again on its own, at another `drawX`.
+**`clipText`'s fit takes `CUT_SLACK`** as the rest of the cut does: an
+ellipsis a hair wider than an `ch` left a monospace line a letter short with
+a gap. And **the clip's edges go to the nearest pixel**: rounded outward, two
+texts a hundredth of a pixel apart kept a descender's pixel in one and not
+the other. What is hidden is still in the layout, so a selection and a hit
+test still reach it.
+
 **A field's and a text area's lines are cut by their widget, not here**
 (`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
 the text, so `<Html>` hands its `text-overflow` over, and core cuts a line
