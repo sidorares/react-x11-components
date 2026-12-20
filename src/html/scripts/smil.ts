@@ -627,6 +627,8 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     text,
   });
   const NUM_IN_TEXT = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
+  const COORDINATE_PAIR =
+    /^[ \t\n\r\f]*([-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?)(?:[ \t\n\r\f]*,[ \t\n\r\f]*|[ \t\n\r\f]+)([-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?)[ \t\n\r\f]*$/;
   const numsVal = (text: string): Val => {
     const nums: number[] = [];
     const template: string[] = [];
@@ -1555,8 +1557,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   interface Track {
     pts: number[][];
     lens: number[];
-    /** Where each of the path's own points falls along it, for
-     *  `keyPoints` and a `values` list. */
+    /** The length along it of each of the path's own points, the end of
+     *  each command, which a `discrete` motion jumps between. */
+    marks: number[];
   }
   const PATH_TOKEN =
     /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
@@ -1572,6 +1575,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     let cx = 0;
     let cy = 0;
     let prev = '';
+    const ends: number[] = [];
     const num = (): number => +tokens[i++];
     const add = (px: number, py: number): void => {
       pts.push([px, py]);
@@ -1606,6 +1610,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
         i++;
         if (cmd === 'Z' || cmd === 'z') {
           add(sx, sy);
+          ends.push(pts.length - 1);
           x = sx;
           y = sy;
           prev = cmd;
@@ -1705,6 +1710,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (tokens[i - 1] === undefined || Number.isNaN(x) || Number.isNaN(y)) {
         return null;
       }
+      ends.push(pts.length - 1);
       prev = cmd;
     }
     if (!pts.length) return null;
@@ -1715,7 +1721,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
           Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]),
       );
     }
-    return { pts, lens };
+    return { pts, lens, marks: ends.map((k) => lens[k]) };
   };
   /** An elliptical arc as points (SVG 2, B.2.4). */
   const arcTo = (
@@ -1771,9 +1777,16 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       add(cos * ex - sin * ey + ccx, sin * ex + cos * ey + ccy);
     }
   };
+  /** What a sample has animated so far, by target and attribute, while it
+   *  is being taken. */
+  let animatedNow: Map<Any, Map<string, { attr: string }>> | null = null;
+  /** An attribute as the sample being taken has animated it. */
+  const attrNow = (el: Any, name: string): string | null =>
+    animatedNow?.get(el)?.get(name)?.attr ?? getAttr(el, name);
   /** A basic shape's equivalent path (SVG 2, 10.x), or null for what is
    *  none. */
   const shapePath = (el: Any): string | null => {
+    const getAttr = attrNow;
     const n = (name: string, initial = 0): number => {
       const v = parseFloat(getAttr(el, name) ?? '');
       return Number.isFinite(v) ? v : initial;
@@ -1863,10 +1876,12 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       track = trackOf(getAttr(el, 'path')!);
       if (!track) return null;
     } else {
+      // a coordinate pair and nothing after it but white space: what
+      // follows a point otherwise makes the value none
       const pair = (t: string | null): number[] | null => {
         if (t === null) return null;
-        const n = (t.match(NUM_IN_TEXT) ?? []).map(Number);
-        return n.length === 2 ? n : null;
+        const m = COORDINATE_PAIR.exec(t);
+        return m ? [+m[1], +m[2]] : null;
       };
       const values = getAttr(el, 'values');
       if (values !== null) {
@@ -1912,7 +1927,19 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     if (track) {
       const total = track.lens[track.lens.length - 1];
       let frac = f;
-      if (keyPoints && keyPoints.length) {
+      if (mode === 'discrete' && !(keyPoints && keyPoints.length)) {
+        // a discrete motion along a path jumps from one of the path's own
+        // points to the next (SVG Animations 2, 3.7.1, as Blink has it)
+        const marks = track.marks;
+        const n = marks.length;
+        let i = min(n - 1, floor(f * n));
+        if (keyTimes) {
+          if (keyTimes.length !== n) return null;
+          i = 0;
+          for (let k = 0; k < n; k++) if (keyTimes[k] <= f) i = k;
+        }
+        frac = total > 0 ? marks[i] / total : 0;
+      } else if (keyPoints && keyPoints.length) {
         if (!keyTimes || keyTimes.length !== keyPoints.length) return null;
         const n = keyPoints.length;
         if (mode === 'discrete') {
@@ -1995,6 +2022,24 @@ export function installSmil(deps: SmilDeps): SmilInstall {
             pts[i + 1][0] - pts[i][0],
           );
         }
+      }
+    }
+    // a repeat adds where the motion ends, as many times as it has
+    // repeated, but for a to animation (SMIL 3, 3.5.3)
+    if (
+      where.iteration > 0 &&
+      getAttr(el, 'accumulate') === 'sum' &&
+      !(
+        points &&
+        getAttr(el, 'values') === null &&
+        getAttr(el, 'from') === null &&
+        getAttr(el, 'to') !== null
+      )
+    ) {
+      const end = motionAt(plan, { ...where, f: 1, iteration: 0 });
+      if (end) {
+        x += end[4] * where.iteration;
+        y += end[5] * where.iteration;
       }
     }
     const rotate = (getAttr(el, 'rotate') ?? '0').trim();
@@ -2239,60 +2284,67 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       list.push([plan, where]);
     }
     const values = new Map<Any, Map<string, { attr: string; css: string }>>();
-    for (const [target, byAttr] of sandwiches) {
-      const out = new Map<string, { attr: string; css: string }>();
-      for (const [attr, list] of byAttr) {
-        // the later an interval began the higher it is, and the later in
-        // the document among those that began together (SMIL 3, 3.5.4)
-        list.sort(
-          (a, b) =>
-            a[1].iv.b - b[1].iv.b ||
-            pass.order.get(a[0].el)! - pass.order.get(b[0].el)!,
-        );
-        if (attr === MOTION) {
-          let m: number[] | null = null;
+    // motion last, since an `<mpath>` follows its path's animated geometry
+    // (`attrNow`)
+    animatedNow = values;
+    for (const motion of [false, true])
+      for (const [target, byAttr] of sandwiches) {
+        let out = values.get(target);
+        if (!out) out = new Map<string, { attr: string; css: string }>();
+        for (const [attr, list] of byAttr) {
+          if ((attr === MOTION) !== motion) continue;
+          // the later an interval began the higher it is, and the later in
+          // the document among those that began together (SMIL 3, 3.5.4)
+          list.sort(
+            (a, b) =>
+              a[1].iv.b - b[1].iv.b ||
+              pass.order.get(a[0].el)! - pass.order.get(b[0].el)!,
+          );
+          if (attr === MOTION) {
+            let m: number[] | null = null;
+            for (const [plan, where] of list) {
+              const own = motionAt(plan, where);
+              if (!own) continue;
+              m =
+                getAttr(plan.el, 'additive') === 'sum' && m
+                  ? multiply(m, own)
+                  : own;
+            }
+            if (m) {
+              const text = `matrix(${m.map(fmt).join(' ')})`;
+              out.set(attr, { attr: text, css: text });
+            }
+            continue;
+          }
+          const plan0 = list[0][0];
+          const baseRaw = baseText(target, attr, plan0);
+          let under: Val | null =
+            plan0.type === 'transform'
+              ? {
+                  kind: 'transform',
+                  nums: [],
+                  template: [],
+                  text: baseRaw ?? '',
+                  type: '',
+                }
+              : parse(baseRaw, plan0.type, target, attr);
+          let any = false;
           for (const [plan, where] of list) {
-            const own = motionAt(plan, where);
-            if (!own) continue;
-            m =
-              getAttr(plan.el, 'additive') === 'sum' && m
-                ? multiply(m, own)
-                : own;
+            const v = valueAt(plan, where, under);
+            if (!v) continue;
+            under = v;
+            any = true;
           }
-          if (m) {
-            const text = `matrix(${m.map(fmt).join(' ')})`;
-            out.set(attr, { attr: text, css: text });
+          if (any && under) {
+            out.set(attr, {
+              attr: serialize(under, false, plan0.type),
+              css: serialize(under, true, plan0.type),
+            });
           }
-          continue;
         }
-        const plan0 = list[0][0];
-        const baseRaw = baseText(target, attr, plan0);
-        let under: Val | null =
-          plan0.type === 'transform'
-            ? {
-                kind: 'transform',
-                nums: [],
-                template: [],
-                text: baseRaw ?? '',
-                type: '',
-              }
-            : parse(baseRaw, plan0.type, target, attr);
-        let any = false;
-        for (const [plan, where] of list) {
-          const v = valueAt(plan, where, under);
-          if (!v) continue;
-          under = v;
-          any = true;
-        }
-        if (any && under) {
-          out.set(attr, {
-            attr: serialize(under, false, plan0.type),
-            css: serialize(under, true, plan0.type),
-          });
-        }
+        if (out.size) values.set(target, out);
       }
-      if (out.size) values.set(target, out);
-    }
+    animatedNow = null;
     last = { sig, times, epoch, wave, pass, plans, values, wheres };
     generation++;
     return last;
