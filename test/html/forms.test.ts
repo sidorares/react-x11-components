@@ -1150,6 +1150,36 @@ test("a text field's widget cuts its line in its element's text-overflow mark", 
   assert.strictEqual(clip.style.textOverflow, undefined);
 });
 
+test("a text area's widget keeps its lines unwrapped where its white space says, and cuts them in its text-overflow mark", async () => {
+  // A text area's widget wrapped every line whatever `white-space` said,
+  // and core cuts a line in its mark only where it does not wrap (WPT's
+  // text-overflow-string-in-textarea-*, text-overflow-in-textarea)
+  await render(
+    '<textarea style=\'text-overflow:"[..]"\' wrap="off">a b c d</textarea>' +
+      '<textarea style="white-space:nowrap;text-overflow:ellipsis">a b</textarea>' +
+      '<textarea>a b c d</textarea>',
+  );
+  await waitFor(() =>
+    assert.strictEqual(screen.all((n) => n.kind === 'textarea').length, 3),
+  );
+  type Styled = { style: { textOverflow?: string; textWrap?: string } };
+  const [off, nowrap, plain] = screen.all(
+    (n) => n.kind === 'textarea',
+  ) as unknown as Styled[];
+  assert.deepStrictEqual(
+    [off.style.textWrap, off.style.textOverflow],
+    ['nowrap', '"[..]"'],
+  );
+  assert.deepStrictEqual(
+    [nowrap.style.textWrap, nowrap.style.textOverflow],
+    ['nowrap', 'ellipsis'],
+  );
+  assert.deepStrictEqual(
+    [plain.style.textWrap, plain.style.textOverflow],
+    [undefined, undefined],
+  );
+});
+
 metric(
   "a field the page only rounded or recoloured takes Chrome's edges",
   async () => {

@@ -38,9 +38,11 @@ import type {
   HtmlScripts,
 } from '../../src/html/index.js';
 import {
+  groupSwitchReports,
   itemToken,
   leavesGroup,
   openerPolicyOf,
+  openerReportingOf,
   requiresGroupSwitch,
 } from '../../src/html/scripts/coop.js';
 import type { OpenerPolicy, PolicyOf } from '../../src/html/scripts/coop.js';
@@ -1073,6 +1075,34 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   );
   await s.press();
   assert.equal(await s.until('framed'), 'from the opener');
+});
+
+test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
+  // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
+  // a frame of another origin than its top reads the window that opened the
+  // top, and a message to it comes from no window that one can name
+  const s = await scene(
+    pressed(`
+      window.open('${APP}popup');
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin, e.source);
+      });
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}framed';
+        document.body.append(f);
+      `),
+      [`${PROVIDER}framed`]: page(`
+        console.log('opener', top.opener !== null, top.opener === top.opener);
+        top.opener.postMessage('hi', '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
+  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
 });
 
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
@@ -3554,6 +3584,80 @@ test('a policy is read from a response as HTML reads one', () => {
       ['cross-origin-embedder-policy', 'require-corp'],
     ]),
     'same-origin-allow-popups',
+  );
+});
+
+test('a group switch, and one a report-only policy would make, is reported to the endpoints both documents name', () => {
+  // HTML 7.1.3.4: WPT's cross-origin-opener-policy/reporting/navigation-reporting
+  const endpoints = new Map([
+    ['e', '/report?e'],
+    ['ro', '/report?ro'],
+  ]);
+  const doc = (
+    url: string,
+    headers: [string, string][],
+    origin = new URL(url).origin,
+  ): PolicyOf => ({
+    value: openerPolicyOf(headers, true),
+    origin,
+    reporting: openerReportingOf(headers, url, true, endpoints),
+  });
+  const opener = doc(`${APP}page`, [
+    ['cross-origin-opener-policy', 'same-origin; report-to="e"'],
+  ]);
+  const popup = doc('https://other.test/popup', [
+    ['cross-origin-opener-policy', 'same-origin; report-to="e"'],
+  ]);
+  const reports = groupSwitchReports(
+    true,
+    opener,
+    [popup],
+    APP.slice(0, -1),
+    '',
+  );
+  assert.deepEqual(
+    reports.map((r) => [r.endpoint, JSON.parse(r.body)[0].body]),
+    [
+      [
+        'https://other.test/report?e',
+        {
+          disposition: 'enforce',
+          effectivePolicy: 'same-origin',
+          previousResponseURL: '',
+          referrer: '',
+          type: 'navigation-to-response',
+        },
+      ],
+      [
+        `${APP}report?e`,
+        {
+          disposition: 'enforce',
+          effectivePolicy: 'same-origin',
+          nextResponseURL: 'https://other.test/popup',
+          type: 'navigation-from-response',
+        },
+      ],
+    ],
+  );
+  // a token is no endpoint, and a report-only policy reports as `reporting`
+  assert.equal(
+    openerReportingOf(
+      [['cross-origin-opener-policy', 'same-origin; report-to=e']],
+      `${APP}page`,
+      true,
+      endpoints,
+    ).endpoint,
+    null,
+  );
+  const watched = doc(`${APP}next`, [
+    ['cross-origin-opener-policy-report-only', 'same-origin; report-to="ro"'],
+  ]);
+  const plain = doc(`${APP}page`, []);
+  assert.deepEqual(
+    groupSwitchReports(false, plain, [watched], APP.slice(0, -1), APP).map(
+      (r) => JSON.parse(r.body)[0].body.disposition,
+    ),
+    ['reporting'],
   );
 });
 

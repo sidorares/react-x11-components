@@ -175,12 +175,15 @@ export interface ControlRect {
    *  from the window it would be the application's. */
   direction?: 'ltr' | 'rtl';
   /**
-   * A text field's `text-overflow`, where it cuts its line in a mark: core's
+   * A text field's or a text area's `text-overflow`, where it cuts a line in
+   * a mark: core's
    * `textOverflow`, `ellipsis` or the mark's string in quotes, which the
    * widget draws at the end of a value or a placeholder wider than it while
    * it is not being edited, as a browser's field does.
    */
   textOverflow?: 'ellipsis' | `"${string}"`;
+  /** A text area's whose lines do not wrap: core's `textWrap: 'nowrap'`. */
+  noWrap?: boolean;
   /** A text area's that draws no scrollbar: one whose `overflow-y` is
    *  `hidden` or `clip`, or whose `scrollbar-width` is `none`. Core's
    *  `<textarea>` draws its thumb wherever its text is taller than it is. */
@@ -426,13 +429,19 @@ export function controlRectsOf(
           box.style.unicodeBidi !== 'plaintext')) && {
         direction: box.style.direction,
       }),
-      ...(box.replaced === 'input' &&
+      ...((box.replaced === 'input' || box.replaced === 'textarea') &&
         box.style.textOverflow === 'ellipsis' && {
           textOverflow:
             box.style.textOverflowMark === '\u2026'
               ? 'ellipsis'
               : (JSON.stringify(box.style.textOverflowMark) as `"${string}"`),
         }),
+      // a text area whose lines do not wrap (`white-space: pre` or
+      // `nowrap`, as `wrap="off"` sets it), which the widget otherwise
+      // wraps at its width
+      ...(box.replaced === 'textarea' &&
+        (box.style.whiteSpace === 'pre' ||
+          box.style.whiteSpace === 'nowrap') && { noWrap: true }),
       ...(box.replaced === 'textarea' &&
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
