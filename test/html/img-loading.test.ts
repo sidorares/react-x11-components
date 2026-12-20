@@ -292,6 +292,19 @@ test('an empty src is an error, and no src at all is nothing to hear of', async 
   assert.equal(page.log().length, 2);
 });
 
+test('an <img src=""> in the markup is an error a script after it hears, and an empty srcset or a bare <picture> is told nothing', async () => {
+  const page = await show(
+    '<img id="a" src=""><img id="b" srcset=""><picture><img id="c"></picture>' +
+      '<script>for (const id of ["a", "b", "c"]) {' +
+      '  const img = document.getElementById(id);' +
+      '  img.onerror = img.onload = function (e) { log(id, e.type); };' +
+      '}</script>',
+  );
+  assert.deepEqual(await logged(page, 1), ['a error']);
+  await turns();
+  assert.deepEqual(page.log(), ['a error']);
+});
+
 test('of two sources set in one task, only the last is told', async () => {
   const page = await show(
     '<script>var i = new Image();' +
@@ -580,6 +593,31 @@ test('an SVG image with no size of its own is 300 by 150 to a page, or as its ra
     },
   );
   assert.deepEqual(await logged(page, 1), ['300x150 300x75 75x150 90x180']);
+});
+
+test("an image an <img> goes on from before it came holds the window's load no more", async () => {
+  const late = held<Uint8Array | null>();
+  const page = await show(
+    '<img id="a" src="a.png">' +
+      '<script>var a = document.getElementById("a");' +
+      'window.addEventListener("load", function () { log("load", a.complete); });' +
+      'a.src = "";</script>',
+    { 'a.png': late.promise },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
+  late.answer(RED_PNG);
+});
+
+test("an <img> adopted from a parser's document loads its image there and is told so", async () => {
+  const page = await show(
+    '<script>var d = new DOMParser().parseFromString(' +
+      '"<img src=a.png>", "text/html");' +
+      'var i = d.querySelector("img");' +
+      'i.onload = function () { log("load", i.complete); };' +
+      'document.adoptNode(i);</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
 });
 
 test('a srcset out of the document is chosen for the display, and is its density across', async () => {

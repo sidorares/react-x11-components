@@ -6733,6 +6733,15 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+  **What an image comes to while the parse waits at a script is told a task
+  after the script is handed over** (`_blockedSent`, `imageHeld` in
+  `parsed.ts`), as a browser queues it once the parser has run the script:
+  an `<img src="">` above an inline script is settled before the script
+  runs here, and told at once, its `error` reached no `onerror` the script
+  set. An image an `<img>` goes on from before it came holds the window's
+  `load` no more (`ResourceStore.abandon`, HTML's "abort the image
+  request"), and one adopted into another document is asked for there
+  (`_adopt` through `_imagesMade`).
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer

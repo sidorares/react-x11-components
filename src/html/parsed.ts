@@ -56,6 +56,9 @@ interface Told<S> {
  * element has a width to lay it out at. A script the parse waits at
  * (`onParserBlocked`) is held the same way, and for the same reason: the
  * host runs it from there, and it measures the document as far as it goes.
+ * What the document's images come to while such a script is held is told
+ * a task after it is handed over (`imageHeld`), since a browser runs an
+ * inline script before the `error` of an `<img src="">` above it.
  */
 export function useParsedOnceLaidOut<S>(
   props: Told<S>,
@@ -65,8 +68,15 @@ export function useParsedOnceLaidOut<S>(
   onLoaded?: () => void;
   onParserBlocked?: (script: S) => void;
   onLayout?: () => void;
+  imageHeld: <E>(
+    told: (element: E, outcome: 'load' | 'error') => void,
+    element: E,
+    outcome: 'load' | 'error',
+  ) => void;
 } {
   const latest = React.useRef(props);
+  /** What images came to while a script the parse waits at was held */
+  const images = React.useRef<Array<() => void>>([]);
   latest.current = props;
   const state = React.useRef({
     laidOut: false,
@@ -81,7 +91,13 @@ export function useParsedOnceLaidOut<S>(
      *  not wait a second for each */
     waited: false,
     timer: null as DelayTick,
+    /** a script was handed over, and the task after it has not come */
+    handing: false,
   });
+  const flushImages = React.useCallback(() => {
+    state.current.handing = false;
+    for (const told of images.current.splice(0)) told();
+  }, []);
   const tell = React.useCallback(() => {
     const s = state.current;
     cancelLater(s.timer);
@@ -90,9 +106,20 @@ export function useParsedOnceLaidOut<S>(
       const script = s.blocked;
       s.blocked = null;
       latest.current._onParserBlocked?.(script);
+      // what the document's images came to meanwhile, and until a task
+      // after the script is handed over, is told then: in a browser their
+      // `load` and `error` are queued once the parser has run it, so a
+      // handler it sets hears them
+      if (!s.handing) {
+        s.handing = true;
+        later(flushImages, 0);
+      }
     }
     if (!s.parsed) return;
     s.parsed = false;
+    // the parse is over, so the scripts it waited at have run: what images
+    // came to goes before what the end of the parse tells
+    flushImages();
     latest.current.onParsed?.();
     if (!s.loaded) return;
     s.loaded = false;
@@ -125,8 +152,23 @@ export function useParsedOnceLaidOut<S>(
   const loaded = React.useCallback(() => {
     const s = state.current;
     if (s.parsed) s.loaded = true;
-    else latest.current.onLoaded?.();
+    else {
+      flushImages();
+      latest.current.onLoaded?.();
+    }
   }, []);
+  const imageHeld = React.useCallback(
+    <E>(
+      told: (element: E, outcome: 'load' | 'error') => void,
+      element: E,
+      outcome: 'load' | 'error',
+    ) => {
+      if (state.current.blocked !== null || state.current.handing) {
+        images.current.push(() => told(element, outcome));
+      } else told(element, outcome);
+    },
+    [],
+  );
   React.useEffect(() => () => cancelLater(state.current.timer), []);
   return {
     onParsed: props.onParsed ? parsed : undefined,
@@ -134,5 +176,6 @@ export function useParsedOnceLaidOut<S>(
     onParserBlocked: props._onParserBlocked ? blocked : undefined,
     // until the first layout: core reports every one that moves the node
     onLayout: state.current.laidOut ? undefined : onLayout,
+    imageHeld,
   };
 }
