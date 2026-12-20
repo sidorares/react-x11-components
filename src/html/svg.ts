@@ -1037,9 +1037,32 @@ function blendDeclared(attribs: Record<string, string>): string | null {
   return mode && mode !== 'normal' ? mode : null;
 }
 
+/** What `will-change` makes a group of a drawing's element, as though the
+ *  property had a value other than its initial one (CSS Will Change 1, 3). */
+const GROUPING = new Set([
+  'opacity',
+  'filter',
+  'mask',
+  'mix-blend-mode',
+  'isolation',
+]);
+
+/** Whether a drawing's element keeps what blends in it to itself: by
+ *  `isolation: isolate`, or a `will-change` that names a property that
+ *  would make it a group (CSS Compositing 1, 3.2). */
+function isolates(attribs: Record<string, string>): boolean {
+  if (declared(attribs, 'isolation') === 'isolate') return true;
+  const will = declared(attribs, 'will-change');
+  if (!will) return false;
+  return will
+    .toLowerCase()
+    .split(',')
+    .some((name) => GROUPING.has(name.trim()));
+}
+
 /** Whether something under an element blends, by its `style` or by what
  *  the rules give it. */
-function blendsUnder(
+export function blendsUnder(
   el: Element,
   styles: ReadonlyMap<Element, ShapeStyle> | null,
 ): boolean {
@@ -4156,7 +4179,18 @@ function copyTree(
     // one of the root's own that `SvgView` draws as it is: with no
     // viewport to make, no paint of a symbol's own, no rule's styles and no
     // percentage to work out where it is used
-    if (inside && !viewported && !resized && !kept && !shapes && !placesHere) {
+    // and nothing in it that blends, which `SvgView` draws as `normal`
+    // where it draws the `<use>` itself (`DrawingFilter`'s `blend`)
+    if (
+      inside &&
+      !viewported &&
+      !resized &&
+      !kept &&
+      !shapes &&
+      !placesHere &&
+      !blendDeclared(target.attribs) &&
+      !blendsUnder(target, null)
+    ) {
       return null;
     }
     // what the rules give the copy, element by element
@@ -4712,10 +4746,7 @@ function copyTree(
     // 3.3): `SvgView` composites each thing as it draws it, over everything
     let blend = el !== root ? blendDeclared(attribs) : null;
     let isolate =
-      el !== root &&
-      !blend &&
-      declared(attribs, 'isolation') === 'isolate' &&
-      blendsUnder(el, styles);
+      el !== root && !blend && isolates(attribs) && blendsUnder(el, styles);
     if ((blend || isolate) && !(filtering ??= drawsForeignObjects())) {
       blend = null;
       isolate = false;
