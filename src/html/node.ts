@@ -12944,7 +12944,11 @@ export class HtmlViewNode extends Node {
     for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
       const tag = tagOf(at);
       if (tag === 'video' || tag === 'audio') return false;
-      if (tag === 'object' && this._boxOf(tree, at)?.replaced) return false;
+      // an `<object>` drawn as what it names, and not its fallback: a box
+      // that is replaced by nothing is `'none'`
+      const replaced =
+        tag === 'object' ? this._boxOf(tree, at)?.replaced : null;
+      if (replaced && replaced !== 'none') return false;
     }
     return true;
   }

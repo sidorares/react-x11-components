@@ -9277,6 +9277,21 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  A box that is replaced by nothing has `replaced` `'none'`, a string, so
+  **anything that asks whether an `<object>` shows what it names asks
+  `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s
+  fallback waited for good.
+- **An `<object>` or an `<embed>` inside a media element, or inside an
+  `<object>` that shows what it names, loads nothing** (`_plugInLoads`, HTML
+  4.8.6 and 4.8.7), and one inside an `<object>` still loading waits for it
+  (`_insideDeciding`), loaded once it falls back. What an `<object>` came to
+  is noted as it is decided (`_objectShown`): its fallback where it has no
+  `data`, a `javascript:` one, a response of 400 or more, or a type nothing
+  here shows (`objectShowsType`: a plugin's), and what it names otherwise.
+  One whose `data` is no URL, or that nothing fetches for, or whose fetch
+  failed, also hears `error` and no `load` (`_objectFailed`).
+  **Anything new that decides what an `<object>` represents calls
+  `_objectShown`**, or what waits inside it never loads.
 - **An `<iframe>` whose document has no realm hears `load` from the view over
   it** (`followFrame`, `frameViewLoaded`): only a view asks for a document's
   images, and HTML's frame `load` waits for them, so told as the document
