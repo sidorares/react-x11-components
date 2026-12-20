@@ -7776,11 +7776,9 @@ export class DomHost {
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
   private _adopt(node: AnyNode, doc: Document): void {
-    if (this._custom) {
-      const old = this._ownerOf(node);
-      if (old !== doc) {
-        this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
-      }
+    const old = this._ownerOf(node);
+    if (this._custom && old !== doc) {
+      this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
     // what it holds follows it, shadow trees and all (shadow-including)
     const forget = (at: AnyNode): void => {
@@ -7797,6 +7795,9 @@ export class DomHost {
     forget(node);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
+    // an `<img>` whose node document changed updates its image data again
+    // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
+    if (old !== doc) this._imagesMade([node]);
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */

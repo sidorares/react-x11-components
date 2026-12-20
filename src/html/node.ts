@@ -3742,9 +3742,16 @@ export class HtmlViewNode extends Node {
         !this.destroyed
       ) {
         this._props().onParserBlocked?.(held);
+        this._blockedSent = held;
+        // what images came to before it is told after it, which the host
+        // holds behind the script (`useParsedOnceLaidOut`)
+        if (this._imageTells.size) this._sendImageTells(doc);
       }
     });
   }
+
+  /** The script `onParserBlocked` was last called with. */
+  private _blockedSent: Element | null = null;
 
   /**
    * `document.write` from the script the parse waits at (`HtmlSource.write`):
@@ -3780,6 +3787,10 @@ export class HtmlViewNode extends Node {
     if (this.destroyed || this._source.held !== script) return;
     if (this._source.resume(script)) this._parsedOnTo();
     this._parsedOn();
+    // any image told while the script waited unheard goes now
+    if (this._imageTells.size && this._source.held !== this._blockedSent) {
+      this._sendImageTells(this._source.document);
+    }
   }
 
   /** What the parse read on to past a script, or what a script wrote,
@@ -4025,7 +4036,13 @@ export class HtmlViewNode extends Node {
           : tag === 'link'
             ? preloadSheetUrl(el)
             : imageUrlOf(el);
-      if (!url) continue;
+      if (!url) {
+        // an `<img src="">` is told its `error` all the same (HTML 4.8.4.3.4)
+        if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+          this._watchImage(el);
+        }
+        continue;
+      }
       if (preload === 'script' || preload === 'font') {
         this._askPreload(el, url, preload);
         continue;
@@ -4552,18 +4569,26 @@ export class HtmlViewNode extends Node {
       const waiting = this._imagesWaiting.get(was);
       if (waiting?.delete(el) && !waiting.size) {
         this._imagesWaiting.delete(was);
+        // what it went on from holds the document's `load` no more
+        if (was !== key) {
+          this._resources.abandon(was);
+          void Promise.resolve().then(() => {
+            if (!this.destroyed) this._lifecycle();
+          });
+        }
       }
     }
     this._imageTells.delete(el);
     this._imageKeys.set(el, key);
     this._imageShown.delete(el);
     if (!url) {
-      // nothing to show is news only where something was named
+      // nothing to show is news only where a source was named, as in every
+      // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
+      // is told nothing, which HTML's "uses srcset or picture" would tell
       if (
-        chooses ||
-        (isSvgImage(el)
+        isSvgImage(el)
           ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-          : attr(el, 'src') !== undefined)
+          : attr(el, 'src') !== undefined
       ) {
         this._tellImage(el, 'error');
       }
@@ -4625,13 +4650,24 @@ export class HtmlViewNode extends Node {
     if (owed) return;
     const doc = this._source.document;
     void Promise.resolve().then(() => {
-      const tells = [...this._imageTells];
-      this._imageTells.clear();
-      if (this._source.document !== doc || this.destroyed) return;
-      for (const [element, told] of tells) {
-        this._props().onImage?.(element, told);
+      // a script the parse waits at is told first, whose handlers hear
+      // what the images above it came to
+      const held = this._source.held;
+      if (held && held !== this._blockedSent && this._props().onParserBlocked) {
+        return;
       }
+      this._sendImageTells(doc);
     });
+  }
+
+  /** What images came to, told to the host. */
+  private _sendImageTells(doc: Document): void {
+    const tells = [...this._imageTells];
+    this._imageTells.clear();
+    if (this._source.document !== doc || this.destroyed) return;
+    for (const [element, told] of tells) {
+      this._props().onImage?.(element, told);
+    }
   }
 
   /** Where a `<link>`'s stylesheet came from, once it has come
