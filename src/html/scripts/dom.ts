@@ -26618,7 +26618,13 @@ export function installDom(
       setTimer(
         () => {
           const bytes = encodedBitmap(width, height, data, space);
-          callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          // what it throws is reported at the callback's window (Web IDL
+          // 3.11, `reportFor`), a frame's own `Function`'s at the frame's
+          try {
+            callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          } catch (error) {
+            reportFor(callback, error);
+          }
         },
         0,
         [],

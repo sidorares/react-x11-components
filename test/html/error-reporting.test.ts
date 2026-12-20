@@ -165,3 +165,15 @@ test("what a frame's window made reports what it throws as a callback in that wi
     'frame1',
   ]);
 });
+
+test("what a canvas's toBlob callback throws is reported at the callback's window", async () => {
+  const logs = await errors(
+    '<canvas></canvas><iframe></iframe><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[0].onerror = function () { console.log("frame0"); return true; };' +
+      'document.querySelector("canvas").toBlob(new frames[0].Function("throw new Error(\'blob\')"));' +
+      '</script>',
+    1,
+  );
+  assert.deepEqual(logs, ['frame0']);
+});
