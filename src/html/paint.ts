@@ -157,7 +157,7 @@ import {
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
-import { gapSegments } from './gap-rules.js';
+import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
 import {
@@ -8313,13 +8313,6 @@ function paintShapedBorder(
     traceOutline(ctx, strokeBands(outer.polys, stroke));
     ctx.fill();
   }
-}
-
-/** Whether a gap's rule draws anything: a style that is drawn, and a
- *  width. */
-function ruled(rule: GapRule): boolean {
-  if (rule.styles || rule.widths) return true;
-  return rule.style !== 'none' && rule.style !== 'hidden' && rule.width > 0;
 }
 
 /**
@@ -20366,6 +20359,27 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
     }
     ctx.restore();
   };
+}
+
+/**
+ * What draws an SVG image's filtered elements where it is made a raster of
+ * for a page's canvas (`HtmlViewNode._svgRasterFor`), as a paint draws them
+ * (`drawingFilterPainter`), over a store and surfaces of its own: the first
+ * draw reads each element back, and one after the reads land draws them
+ * filtered.
+ */
+export function rasterFilterPainter(
+  store: FilterStore,
+  surface: (width: number, height: number) => Offscreen | null,
+  /** An element's bounding box, a filter's region is of (`svgBox`). */
+  svgBox: PaintOptions['svgBox'],
+): FilterPainter {
+  const owner = { style: { color: '#000000' } } as unknown as Box;
+  return drawingFilterPainter(
+    owner,
+    { filters: store, surface, svgBox, scale: 1 } as unknown as PaintOptions,
+    true,
+  );
 }
 
 /**

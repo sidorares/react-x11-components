@@ -95,7 +95,14 @@ import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
-import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  openerPolicyOf,
+  openerReportingOf,
+  type DocumentHop,
+  type OpenerPolicy,
+  type OpenerReporting,
+} from './coop.js';
 import {
   agentClusterOf,
   markIsolated,
@@ -447,6 +454,9 @@ export class ScriptRunner {
   /** What this document asks of the windows around it (`./coop.ts`): a
    *  top-level document's, and nothing in a frame. */
   openerPolicy: OpenerPolicy = 'unsafe-none';
+  /** What its opener policy reports of a group switch, and where: a
+   *  top-level document's, which a popup it opens reports as (`./coop.ts`). */
+  openerReporting: OpenerReporting | null = null;
   private _seatsWatched: (() => void) | null = null;
   private _viewListeners = new Set<() => void>();
   private _viewsTold = false;
@@ -488,7 +498,16 @@ export class ScriptRunner {
     if (!_link) {
       this.openerPolicy =
         slot?.active?.value ?? openerPolicyOf(headers, trustworthy(url));
+      this.openerReporting = /^https?:/i.test(url)
+        ? openerReportingOf(
+            headers,
+            url,
+            trustworthy(url),
+            reportEndpointsOf(headers),
+          )
+        : (slot?.active?.reporting ?? null);
     }
+    const coopReports = found?.takeReports() ?? [];
     this.host = new DomHost(
       document,
       _options,
@@ -541,6 +560,13 @@ export class ScriptRunner {
     // as HTML's "the end" queues what it tells, since a `close` reaches it
     // from inside the page's op, and a frame's `onload` set after it heard
     // nothing
+    this.host.reopenOwn = () => {
+      this._parsed = false;
+      this._loaded = false;
+      this._ready = 'loading';
+      this._aborted = false;
+      this._queue = [];
+    };
     this.host.ownWritten = () => {
       this.engine.call('__writing', [false]);
       setTimeout(() => {
@@ -623,12 +649,28 @@ export class ScriptRunner {
     } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
+    // and its embedder policy, the same way (HTML 7.1.4)
+    if (local && _link) {
+      this.host.embedderPolicy = _link.parent.host.embedderPolicy;
+    } else if (local && popup && slot?.auxiliary) {
+      this.host.embedderPolicy = popup.creatorEmbedder;
+    } else {
+      this.host.embedderPolicy = embedderPolicyOf(headers, trustworthy(url));
+    }
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
     if (_link?.frame && _link.parent.host.csp.upgrades) {
       this.host.csp.upgradeInherited = true;
     }
     this.host.reportEndpoints = reportEndpointsOf(headers);
+    // and what its coming reported of a group switch (`WindowSlot.arrives`)
+    for (const report of coopReports) {
+      this.host.sendReport(
+        report.endpoint,
+        report.body,
+        'application/reports+json',
+      );
+    }
     // a document laid out before its realm came has its sheets scanned
     // again, now that its policies say what of them may style it
     const styled = [

@@ -36,9 +36,12 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { drawsGapRules } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
   frameSizingIntrinsic,
+  addressOrigin,
+  embeddingAllowed,
   respondsToEmbedding,
   setFrameContentSize,
   watchFrameSizes,
@@ -596,6 +599,7 @@ import {
 } from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
+import { unitsPerEmOf, verticalAdvanceOf } from './font-tables.js';
 // Through the inline module rather than a second cache: the offsets table for
 // a layout is built once, on the first selection that needs it.
 import {
@@ -658,6 +662,7 @@ import {
   OUT_OF_FLOW_REACH,
   pathClips,
   queryChildIndex,
+  rasterFilterPainter,
   selectedPieces,
   selectionRows,
   stackLayers,
@@ -942,6 +947,10 @@ export interface HtmlViewProps {
   embedderScheme?: 'light' | 'dark';
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
+  /** The origin of the document that frame is in, which the document's
+   *  `<meta name=responsive-embedded-sizing>` has to allow before it gives
+   *  the frame its size (`embeddingAllowed`). Absent, the document's own. */
+  embedderOrigin?: string;
   /** What a `<canvas>` shows: an image `ctx.drawImage` takes — an ntk
    *  `Image` of the canvas's pixels — or null for nothing, drawn in its
    *  content box as an `<img>` is. `canvasChanged` says it changed. */
@@ -3378,7 +3387,16 @@ export class HtmlViewNode extends Node {
       }
       changed.push(box);
       const shift = drawnAtViewport(box) ? this._fixedShift() : null;
-      for (const bounds of [was.ink, boundsOf(box)]) {
+      const around = box.parent;
+      // where its container draws rules in its gaps, they are drawn by
+      // where it is (`drawsGapRules`), and the container's ink holds them
+      const ruling =
+        around && drawsGapRules(around) ? shapes.boxes.get(around) : undefined;
+      for (const bounds of [
+        was.ink,
+        boundsOf(box),
+        ...(ruling ? [ruling.ink, boundsOf(around!)] : []),
+      ]) {
         if (!bounds) continue;
         const ink = throughTransforms(bounds, box.parent);
         inks.push(
@@ -3645,7 +3663,11 @@ export class HtmlViewNode extends Node {
     const base = this._speculativeBase(found);
     // the URL as the store keys it, by CORS where an image asks so
     const { url: written, mode } = corsOfKey(url);
-    const absolute = base ? resolveUrl(written, base) : written;
+    // a query in the document's encoding, as the element's will be: a
+    // `<meta charset>` the scan meets is no part of it (HTML 13.2.7)
+    const absolute = base
+      ? resolveUrl(written, base, this._urls.encoding)
+      : written;
     const self = this._urls.base ? originOf(this._urls.base) : '';
     const csp = {
       url: absolute,
@@ -4001,7 +4023,7 @@ export class HtmlViewNode extends Node {
         preload === 'image'
           ? this._preloadImageUrl(el)
           : tag === 'link'
-            ? attr(el, 'href')
+            ? preloadSheetUrl(el)
             : imageUrlOf(el);
       if (!url) continue;
       if (preload === 'script' || preload === 'font') {
@@ -4775,7 +4797,38 @@ export class HtmlViewNode extends Node {
       this._svgRasters.set(url, null);
       return null;
     }
-    const ctx = surface.getContext('2d') as {
+    // an element a `filter` reaches is drawn as a paint draws it, read
+    // back and filtered (`rasterFilterPainter`): a first draw asks for the
+    // reads, and the raster is drawn once they are in
+    const filtered = drawing.filteredAsImage(width, height, 1, 'light')
+      ? (() => {
+          let idle: (() => void) | null = null;
+          const store = new FilterStore(
+            null,
+            () => {
+              if (!store.busy) idle?.();
+            },
+            SVG_RASTER_MOST,
+            (w, h) => this._surface(w, h),
+          );
+          const painter = rasterFilterPainter(
+            store,
+            (w, h) => this._surface(w, h),
+            (el) => bboxOf(el, this._svgMeasureNow()),
+          );
+          return {
+            store,
+            painter,
+            settled: (): Promise<void> | null =>
+              store.busy
+                ? new Promise<void>((done) => {
+                    idle = done;
+                  })
+                : null,
+          };
+        })()
+      : null;
+    type Readable2d = {
       getImageData?(
         x: number,
         y: number,
@@ -4783,16 +4836,32 @@ export class HtmlViewNode extends Node {
         h: number,
       ): Promise<RasterPixels> | RasterPixels;
       destroy?(): void;
-    } | null;
-    let answer: Promise<RasterPixels> | RasterPixels | undefined;
-    try {
-      drawing.drawImage(ctx as ClipContext, 0, 0, width, height, 1);
-      answer = ctx?.getImageData?.(0, 0, width, height);
-    } catch {
-      answer = undefined;
-    } finally {
-      ctx?.destroy?.();
-    }
+    };
+    const drawOn = (
+      on: SurfaceLike,
+      read: boolean,
+    ): Promise<RasterPixels> | RasterPixels | undefined => {
+      const ctx = on.getContext('2d') as Readable2d | null;
+      try {
+        drawing.drawImage(
+          ctx as ClipContext,
+          0,
+          0,
+          width,
+          height,
+          1,
+          'light',
+          null,
+          null,
+          filtered?.painter ?? null,
+        );
+        return read ? ctx?.getImageData?.(0, 0, width, height) : undefined;
+      } catch {
+        return undefined;
+      } finally {
+        ctx?.destroy?.();
+      }
+    };
     const land = (pixels: RasterPixels | undefined): void => {
       surface.destroy?.();
       const data = pixels?.data;
@@ -4810,6 +4879,21 @@ export class HtmlViewNode extends Node {
           : null,
       );
     };
+    let answer: Promise<RasterPixels> | RasterPixels | undefined;
+    if (filtered) {
+      // on a surface of its own, since what it draws is drawn again
+      const first = this._surface(width, height);
+      if (first) {
+        drawOn(first, false);
+        first.destroy?.();
+      }
+      const waiting = filtered.settled();
+      answer = waiting
+        ? waiting.then(() => drawOn(surface, true) ?? Promise.reject())
+        : drawOn(surface, true);
+    } else {
+      answer = drawOn(surface, true);
+    }
     if (
       answer &&
       typeof (answer as Promise<RasterPixels>).then === 'function'
@@ -5538,7 +5622,10 @@ export class HtmlViewNode extends Node {
         fonts
           ? (face, of) => xHeightOf(fonts, primary(face), of === 'cap')
           : null,
-        fonts ? (face, text) => zeroWidthOf(fonts, primary(face), text) : null,
+        fonts
+          ? (face, text, vertical) =>
+              zeroWidthOf(fonts, primary(face), text, vertical)
+          : null,
         fonts ? (face) => normalLineOf(fonts, primary(face)) : null,
         faces.length || this._webFonts.scripted ? this._webFonts : null,
         null,
@@ -6527,6 +6614,19 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** The origin of the document's address, the `baseUrl` prop: what a
+   *  `'self'` in its `<meta name=responsive-embedded-sizing>` names. An
+   *  `about:srcdoc` or `about:blank` document is of the document it is
+   *  embedded in, whose origin its address does not say. */
+  private _ownOrigin(): string {
+    const props = this._props();
+    const url = props.baseUrl ?? '';
+    if (/^about:/i.test(url) && props.embedderOrigin) {
+      return props.embedderOrigin;
+    }
+    return addressOrigin(url);
+  }
+
   /**
    * The window's `requestResize()` (CSS Sizing 4, 5.3.2): the document's
    * pending style and layout brought up to date, and its frame given the
@@ -6598,7 +6698,11 @@ export class HtmlViewNode extends Node {
       // its first layout from here on says (CSS Sizing 4, 5.3.1)
       const frame = props.frameElement;
       if (frame) {
-        this._sizesFrame = respondsToEmbedding(doc);
+        this._sizesFrame = embeddingAllowed(
+          respondsToEmbedding(doc),
+          props.embedderOrigin,
+          this._ownOrigin(),
+        );
         this._frameSizeOwed = this._sizesFrame;
         if (!this._sizesFrame) setFrameContentSize(frame, null);
       }
@@ -6756,7 +6860,7 @@ export class HtmlViewNode extends Node {
       const preload = held ? null : preloadKind(el);
       if (!held && !preload) continue;
       const href =
-        preload === 'image' ? this._preloadImageUrl(el) : attr(el, 'href');
+        preload === 'image' ? this._preloadImageUrl(el) : preloadSheetUrl(el);
       if (!href) continue;
       const toldOf = held ? this._sheetTold : this._preloadTold;
       if (toldOf.get(el) === href) continue;
@@ -7207,9 +7311,18 @@ export class HtmlViewNode extends Node {
       // — up to an eighth of the document, past which the build of all of
       // it the other way costs less
       const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+      // A marker is no box, and is made with its item as the boxes are
+      // built: one that reads the side that moved, under an item whose own
+      // style may come out as it was, is built again with the item, where
+      // a restyle in place kept the marker of the first width
+      // (css-pseudo/marker-content-014)
+      const markers =
+        cascade.pseudoReadsViewport(sides) &&
+        [...readers].some((el) => !!this._boxOf(tree, el)?.marker);
       const inPlace =
         readers.size > 0 &&
         !rootReads &&
+        !markers &&
         !(rootFont && cascade.pseudoReadsRoot(rootFont));
       // and a `::before` or an `::after` that reads it is made again with
       // its element, which is among the readers (`viewportReaders`): Apple's
@@ -21649,6 +21762,11 @@ export class HtmlViewNode extends Node {
         at = at.parent;
       }
       if (!at) return false;
+      // a box in a container that draws rules in its gaps moves them
+      // (`drawsGapRules`): the container's ink holds them
+      if (at.parent && drawsGapRules(at.parent) && !claim(at.parent)) {
+        return false;
+      }
       const row = was.rowOf(at);
       if (row >= 0) {
         const old = was.at(row);
@@ -33471,12 +33589,14 @@ function zeroWidthOf(
   fonts: FontsLike,
   face: MetricFace,
   text = '0',
+  vertical = false,
 ): number | null {
   const { family, size, weight, stretch } = face;
   // a run is upright or slanted, as `inline.ts` sets one
   const style = face.style === 'normal' ? 'normal' : 'italic';
   try {
     const run = { family, size, weight, style, stretch } as const;
+    if (vertical) return downAdvanceOf(fonts, run, text);
     const { width } = fonts.layout([{ text, ...run }], run, {});
     // no width is the glyph's own, or that of the box a face with no such
     // glyph draws for it, which says nothing
@@ -33490,6 +33610,40 @@ function zeroWidthOf(
   } catch {
     return null;
   }
+}
+
+/** How far down a vertical line `text` set upright advances: the vertical
+ *  advances its face's `vmtx` gives the glyphs its `vert` layout came to,
+ *  as an upright cell is laid out (`uprightItems`); null where the face has
+ *  no such table or the engine hands over no glyphs. */
+function downAdvanceOf(
+  fonts: FontsLike,
+  run: Omit<TextRun, 'text'>,
+  text: string,
+): number | null {
+  const layout = fonts.layout(
+    [{ text, ...run, features: { vert: 1 } }],
+    run,
+    {},
+  );
+  let total = 0;
+  for (const line of layout.lines) {
+    for (const placed of line.runs) {
+      const r = placed.run as unknown as {
+        font?: unknown;
+        size?: number;
+        glyphs?: readonly { id: number }[];
+      };
+      const units = unitsPerEmOf(r.font);
+      if (!r.glyphs || !r.size || !units) return null;
+      for (const g of r.glyphs) {
+        const advance = verticalAdvanceOf(r.font, g.id);
+        if (advance === null) return null;
+        total += (advance * r.size) / units;
+      }
+    }
+  }
+  return total > 0 ? total : null;
 }
 
 /** A face's own line height, as the engine reports it: null where it
@@ -34061,4 +34215,15 @@ function sameDisplay(
           .join(' ')}`
       : 'continuous ';
   return key(a) === key(b);
+}
+
+/** What a `<link>`'s `href` is asked for as: a style preload's by CORS where
+ *  its `crossorigin` says, as an image's preload is (HTML 4.6.7.12,
+ *  "preload": its CORS settings), and kept by that mode (`corsKeyed`). */
+function preloadSheetUrl(el: Element): string | null {
+  const href = attr(el, 'href');
+  if (!href) return null;
+  return preloadKind(el) === 'stylesheet'
+    ? corsKeyed(href, preloadCors(el))
+    : href;
 }

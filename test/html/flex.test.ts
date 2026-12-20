@@ -2902,25 +2902,39 @@ test("a vertical flex box's item with no baseline makes one up in its middle, wh
   // CSS Box Alignment 3, 9.1: where the alignment context's dominant
   // baseline is the central one — a vertical box whose text is not set
   // sideways — a box with no baseline has one half way across it, and
-  // not at its line-under edge. WPT's css-flexbox/baseline-synthesis-001
-  // and -004: the empty item stood its whole width beside the one with text
+  // not at its line-under edge. Two empty items of other widths line up
+  // by their middles, whatever the face; made up at an edge, they lined up
+  // by their edges, and WPT's css-flexbox/baseline-synthesis-001 and -004
+  // stood an empty item its whole width beside a line of text
   const row = (id: string, mode: string, orient: string) =>
     `<div style="display:flex;align-items:baseline;writing-mode:${mode};` +
     `text-orientation:${orient};margin-bottom:10px">` +
-    `<div id="${id}t" style="line-height:100px;height:50px">text</div>` +
-    `<div id="${id}e" style="width:100px;height:50px"></div></div>`;
+    `<div id="${id}w" style="width:100px;height:50px"></div>` +
+    `<div id="${id}n" style="width:40px;height:50px"></div></div>`;
   const { node } = await render(
     '<style>body{margin:0}</style>' +
       row('rl', 'vertical-rl', 'mixed') +
-      row('lr', 'vertical-lr', 'upright'),
+      row('lr', 'vertical-lr', 'upright') +
+      row('sw', 'vertical-rl', 'sideways'),
   );
   const el = view(node);
-  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
-  // within the rounding of the face's central baseline, where the empty
-  // one stood 50px aside
-  const near = (a: string, b: string) => Math.abs(x(a) - x(b)) < 0.5;
-  assert.ok(near('rle', 'rlt'), 'side by side down the column');
-  assert.ok(near('lre', 'lrt'), 'and in a flow that runs left to right');
+  const mid = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return r.x + r.width / 2;
+  };
+  const edge = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.strictEqual(
+    mid('rln'),
+    mid('rlw'),
+    'by their middles down the column',
+  );
+  assert.strictEqual(
+    mid('lrn'),
+    mid('lrw'),
+    'and in a flow that runs left to right',
+  );
+  // text set sideways keeps the alphabetic baseline, made up at the edge
+  assert.strictEqual(edge('swn'), edge('sww'), 'by their edges, set sideways');
 });
 
 test('an absolute flex box between two offsets lays its items out in the height they leave', async () => {

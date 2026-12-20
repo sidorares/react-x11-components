@@ -90,6 +90,8 @@ async function tab(
     load?: ScriptsOptions['load'];
     /** The page's requests, a frame's documents among them. */
     fetch?: ScriptsOptions['fetch'];
+    /** The document that sent the window to each address. */
+    sentBy?: Record<string, ScriptsOptions['sentBy']>;
   } = {},
 ): Promise<Tab> {
   const session =
@@ -137,6 +139,7 @@ async function tab(
     onTimeout: () => {},
     session: options.session === false ? null : session,
     visibility: options.visibility,
+    sentBy: options.sentBy?.[first],
   };
   function Page(props: { url: string; n: number }) {
     const handle = useHtmlHandle();
@@ -161,6 +164,7 @@ async function tab(
     const [at, setAt] = useState({ url: first, n: 0 });
     load = (url) => {
       shownUrl = url;
+      seams.sentBy = options.sentBy?.[url];
       seams.redirects = options.redirects?.[url]?.map((hop) => ({
         url: hop,
         headers: [],
@@ -657,6 +661,44 @@ test('the host steps the session itself: among the document’s own entries the 
     (await logged(doc, 'view ', 4))[3],
     'a.html 3 a.html*,a.html#x*,b.html 0 reload a.html null',
   );
+});
+
+test('an entry keeps the document that sent the window to it, for a step back to it to be asked for as from that one, with no press behind it', async () => {
+  const other = 'https://other.test';
+  const doc = await tab(
+    { 'a.html': `<p>a</p>${VIEW}`, 'b.html': `<p>b</p>${VIEW}` },
+    `${SITE}a.html`,
+    {
+      sentBy: {
+        [`${SITE}a.html`]: {
+          origin: other,
+          user: true,
+          referrer: `${other}/`,
+          prefetched: [3],
+        },
+        [`${SITE}b.html`]: { origin: 'https://example.test', user: false },
+      },
+    },
+  );
+  await logged(doc, 'view ', 1);
+  doc.run('history.pushState(null, "", "#x")');
+  await settle();
+  await doc.show(`${SITE}b.html`);
+  await logged(doc, 'view ', 2);
+  assert.deepEqual(
+    doc.session.entries.map((e) => [e.url.slice(SITE.length), e.source]),
+    [
+      ['a.html', { origin: other, user: false, referrer: `${other}/` }],
+      ['a.html#x', { origin: other, user: false, referrer: `${other}/` }],
+      ['b.html', { origin: 'https://example.test', user: false }],
+    ],
+  );
+  // a step back answers it, and the document shown again keeps the first
+  const to = doc.session.go(-1);
+  assert.equal(to?.source?.origin, other);
+  await doc.show(to!.url);
+  await logged(doc, 'view ', 3);
+  assert.equal(doc.session.current?.source?.origin, other);
 });
 
 test('the host hears each change of the history a microtask after it, once for the changes in between', async () => {

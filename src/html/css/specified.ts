@@ -5,6 +5,11 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import {
+  backgroundComposed,
+  backgroundLonghands,
+  backgroundTakes,
+} from './background-shorthand.js';
 import { parseWhiteSpace, whiteSpaceText } from './white-space.js';
 import {
   gapRuleComposed,
@@ -952,6 +957,17 @@ export function specifiedValue(
   ) {
     return null;
   }
+  // the shorthand that the layers' grammar reads is kept as its longhands
+  // (`background-shorthand.ts`); one it does not read is the cascade's to
+  // judge, as before
+  // and a layer is no value where its longhand refuses what it says of it,
+  // an image a gradient whose angle is a percentage among them
+  if (name === 'background' && backgroundTakes(value)) {
+    const refused = backgroundLonghands(value)!.some(
+      ([longhand, v]) => specifiedValue(longhand, v) === null,
+    );
+    return refused ? null : value.trim();
+  }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
   if (name === 'background-image' || name === 'border-image-source') {
@@ -1349,13 +1365,15 @@ export function withoutHighlights(selector: string): string[] {
     .filter((complex) => complex && !highlightsIn(complex)?.length);
 }
 
-/** A pseudo-element at the end of a complex selector, after which only a
- *  user action's pseudo-class may come (Selectors 4, 3.6.3): the ones
+/** A pseudo-element at the end of a complex selector, and the
+ *  pseudo-classes after it, which the sheet's parser has judged (a user
+ *  action's, Selectors 4, 3.6.3, and a part's state, CSS Shadow Parts 1,
+ *  4.2): the ones
  *  css-select refuses, which a query is valid with and matches nothing by,
  *  since what it names is no element. A function's argument may hold two
  *  levels of brackets, as `::slotted(:not(:nth-last-of-type(2)))` does. */
 const TRAILING_PSEUDO_ELEMENT =
-  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|picker\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|part\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|slotted\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|cue\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))|:(?:before|after|first-line|first-letter))(?::(?:hover|focus|focus-visible|focus-within|active))*\s*$/i;
+  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|picker\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|part\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|slotted\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|cue\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))|:(?:before|after|first-line|first-letter))(?::[\w-]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?)*\s*$/i;
 
 /** A selector list's complex selectors that end in no pseudo-element, or
  *  null where none is left, which matches nothing. */
@@ -1795,6 +1813,7 @@ export function expandShorthand(
       [`${name}-y`, axes[1]],
     ];
   }
+  if (name === 'background') return backgroundLonghands(value);
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1948,6 +1967,7 @@ export function composeShorthand(
     if (CSS_WIDE.test(x) || CSS_WIDE.test(y)) return x === y ? x : '';
     return x === y ? x : `${x} ${y}`;
   }
+  if (name === 'background') return backgroundComposed(longhand);
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);

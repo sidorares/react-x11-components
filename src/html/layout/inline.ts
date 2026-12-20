@@ -42,6 +42,7 @@ import {
   INLINE_BEFORE_ABSOLUTE,
   masked,
   scrolls,
+  THICKNESS_FROM_FONT,
 } from '../css/style.js';
 import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
@@ -1846,8 +1847,10 @@ function linesOf(
   const vertical =
     framed.any && block.style.writingMode !== 'horizontal-tb' && inFrame(block);
   if (vertical) uprightItems(items, fonts, block.style.writingMode);
-  // and across, the ideographic spaces a line may end on, as spaces
-  else hangIdeographic(items, fonts);
+  // and across, the ideographic spaces a line may end on, as spaces; but
+  // not in a ruby column's base or annotation, whose text is in the line
+  // around the column, where it ends nothing (`inRubyColumn`)
+  else if (!inRubyColumn(block)) hangIdeographic(items, fonts);
   // a vertical line's dominant baseline is the central one, where its text
   // is not set sideways (CSS Writing Modes 4, 4.2): what is on it in
   // another font is lined up by its middle
@@ -2106,9 +2109,9 @@ function linesOf(
       align,
       fonts,
     );
-    if (laid && !shortOfStrut(laid.lines, strut, firstStrut, boxed))
-      return laid;
-    if (laid) strutted = true;
+    // each line as tall as `finishLine` makes it, which is all the loop
+    // would do with these breaks (`restrutLines`)
+    if (laid) return restrutLines(laid, strut, firstStrut, boxed);
   }
 
   // Spaces kept as `break-spaces` keeps them, which take room at a line's
@@ -2142,8 +2145,7 @@ function linesOf(
       align,
       fonts,
     );
-    if (!shortOfStrut(laid.lines, strut, firstStrut, boxed)) return laid;
-    strutted = true;
+    return restrutLines(laid, strut, firstStrut, boxed);
   }
 
   // The text-only, float-free, unindented case: one call, every line — or
@@ -4923,6 +4925,55 @@ export const quirkLines = { any: false };
  */
 const QUIRK_STRUTS = new WeakSet<InlineDecoration>();
 
+/**
+ * What a quirks-mode line's text says of its strut (Quirks Mode Standard
+ * 3.3, the line height calculation quirk): whether the block's own inline
+ * box holds text on it, outside every inline box, without which its strut
+ * takes no room; and which of the texts are a `<br>` alone, by their place
+ * on the line, with the break. Text all in a `<span>` of a smaller line
+ * height is as tall as the span makes it, and a line holding a `<br>` and
+ * nothing else is as tall as the `<br>`'s own line height, as all three
+ * engines have it (WPT's br-line-height-*-quirks); on a line with
+ * anything else a `<br>` takes no room at all.
+ */
+function quirkLine(texts: readonly LineText[]): {
+  root: boolean;
+  breaks: Map<number, Box>;
+} {
+  let root = false;
+  const breaks = new Map<number, Box>();
+  for (let i = 0; i < texts.length; i += 1) {
+    const text = texts[i];
+    const natural = text.layout.lines[text.layoutLine];
+    let brk: Box | null = null;
+    let other = false;
+    for (const run of natural?.runs ?? []) {
+      const at = text.spans.boxAt?.(run.start);
+      if (!at) {
+        if (!controlsAlone(run)) {
+          other = true;
+          root = true;
+        }
+        continue;
+      }
+      if (at.kind === 'break') {
+        brk = at;
+        continue;
+      }
+      other = true;
+      if (at.parent?.kind !== 'inline') root = true;
+    }
+    // a line of a `<br>` alone, whose line feed its engine lays out as no
+    // run at all
+    if (!brk && !other && natural) {
+      const at = text.spans.boxAt?.(natural.start);
+      if (at?.kind === 'break') brk = at;
+    }
+    if (brk && !other) breaks.set(i, brk);
+  }
+  return { root, breaks };
+}
+
 function quirkStrut(
   strut: InlineDecoration,
   quirks: boolean,
@@ -4989,9 +5040,10 @@ function finishLine(
   // empty inline box does not: an empty `<rb>` made one, and what is
   // positioned in it stood on its baseline (WPT's contain-paint-005)
   const quirky = strut !== null && QUIRK_STRUTS.has(strut);
+  const quirk = quirky ? quirkLine(open.texts) : null;
   const held =
     strut &&
-    (open.texts.length > 0 ||
+    ((quirk ? quirk.root : open.texts.length > 0) ||
       open.atomics.some(
         (placed) =>
           placed.box.style.display.startsWith('inline') &&
@@ -5037,18 +5089,38 @@ function finishLine(
       continue;
     }
     const natural = open.texts[i].layout.lines[open.texts[i].layoutLine];
+    // A `<br>` on a quirks-mode line takes its own line height where it is
+    // all the line holds, and none where it holds anything else (`quirkLine`)
+    if (quirk && boxed && quirk.breaks.has(i)) {
+      if (
+        open.texts.length > 1 ||
+        open.atomics.length > 0 ||
+        open.edges.length > 0
+      ) {
+        continue;
+      }
+      // its room whole, a descent below nothing and all: a line height
+      // under its face's leaves an ascent past the line's top
+      const room = strutOf(boxed.fonts, quirk.breaks.get(i)!.style);
+      ascent = room.ascent;
+      descent = room.descent;
+      continue;
+    }
     // with its leading shared as the strut's is: it is drawn on the line's
     // baseline, wherever its engine put its own
     let own = lineAscent(natural);
     let under = natural.height - own;
     // and no taller than its boxes are, where their line heights say how
-    // tall that is: asked only of a text that reaches past the strut
+    // tall that is: asked only of a text that reaches past the strut, or of
+    // any on a quirks-mode line the strut does not hold
     if (
       boxed &&
       strut &&
-      (own > strut.ascent + ROOM_EPS || under > strut.descent + ROOM_EPS)
+      ((quirk !== null && !held) ||
+        own > strut.ascent + ROOM_EPS ||
+        under > strut.descent + ROOM_EPS)
     ) {
-      const room = boxRoom(boxed, open.texts[i], natural);
+      const room = boxRoom(boxed, open.texts[i], natural, quirk !== null);
       if (room) {
         own = Math.min(own, room.ascent);
         under = Math.min(under, room.descent);
@@ -6229,17 +6301,7 @@ function ownBaseline(box: Box): number | null {
   const control =
     box.style.contain & CONTAIN_LAYOUT ? undefined : CONTROL_BASELINES.get(box);
   if (control === 'border') return box.marginTop + box.height;
-  if (control) {
-    const content = box.height - box.verticalExtra;
-    const text = control.ascent + control.descent;
-    return (
-      box.marginTop +
-      box.borderTop +
-      box.padTop +
-      (content - text) / 2 +
-      control.ascent
-    );
-  }
+  if (control) return box.marginTop + controlTextBaseline(box, control);
   const button = isButton(box);
   // `baseline-source` names the first or the last (CSS Inline 3, 4.1), and
   // the legacy rule for a box that clips is `auto`'s alone
@@ -6772,13 +6834,35 @@ function heldIn(box: Box, found: number | null): number | null {
   return Math.min(Math.max(found, box.y), box.y + box.height);
 }
 
+/** Where the text a control shows has its baseline, down from its border
+ *  edge: its line in its face centred in its content box (`CONTROL_BASELINES`). */
+function controlTextBaseline(box: Box, control: InlineDecoration): number {
+  const content = box.height - box.verticalExtra;
+  const text = control.ascent + control.descent;
+  return box.borderTop + box.padTop + (content - text) / 2 + control.ascent;
+}
+
+/**
+ * A replaced box's baseline in document coordinates, as a flex or a grid
+ * item gives it: a field's, a select's or an input button's is the text
+ * it shows, as on a line (`ownBaseline`), and anything else replaced has
+ * none, and has one made up from its border box. Taken for one with none,
+ * an `<input>` in an inline grid stood the grid on its bottom edge, where
+ * every engine stands it on the field's text.
+ */
+export function replacedBaseline(box: Box): number | null {
+  if (box.style.contain & CONTAIN_LAYOUT) return null;
+  const control = CONTROL_BASELINES.get(box);
+  if (!control || control === 'border') return null;
+  return box.y + controlTextBaseline(box, control);
+}
+
 function childBaseline(
   child: Box,
   inside: (box: Box) => number | null,
 ): number | null {
-  if (child.outOfFlow || child.isFloat || child.kind === 'replaced') {
-    return null;
-  }
+  if (child.outOfFlow || child.isFloat) return null;
+  if (child.kind === 'replaced') return replacedBaseline(child);
   // An inline box gives a baseline only through the lines it is on, which
   // are its block's, and holds no line of its own, clipped or not: no
   // overflow applies to it, and its rectangle is never laid out — it is
@@ -7127,6 +7211,7 @@ function collect(
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
+          if (run.underline && fonts) underlineFromFont(run, child, fonts);
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -7788,6 +7873,21 @@ function hangIdeographic(items: Item[], fonts: FontsLike): void {
     items.splice(i, 1, ...pieces);
     i += pieces.length - 1;
   }
+}
+
+/** Whether a block is a ruby column's base or one of its annotations
+ *  (`RUBY_COLUMNS`). A column is an atomic inline here, its base and its
+ *  annotations each a line of their own, where a browser lays the ruby out
+ *  in the line around it: ideographic spaces at the end of a base are in
+ *  the middle of that line, and hang no more than any there do. Hung, they
+ *  were left out of the base's width as it was centred, and a base of
+ *  `　　あ　　` set its あ two spaces right of the middle (WPT's
+ *  ruby-overhang-spaces-001's reference). */
+function inRubyColumn(block: Box): boolean {
+  const column = block.parent ? RUBY_COLUMNS.get(block.parent) : undefined;
+  return (
+    !!column && (column.base === block || column.annotations.includes(block))
+  );
 }
 
 /** Ideographic spaces and the spaces between them (`hangIdeographic`). */
@@ -9018,6 +9118,24 @@ function shortOfStrut(
     const line = lines[i];
     const holds = i === 0 && first ? first : strut;
     if (!holds) continue;
+    // a quirks-mode line the quirk makes another height (`quirkLine`)
+    if (strut && QUIRK_STRUTS.has(strut) && line.texts.length) {
+      const quirk = quirkLine(line.texts);
+      if (quirk.breaks.size > 0) return true;
+      if (!quirk.root && boxed) {
+        for (const text of line.texts) {
+          const natural = text.layout.lines[text.layoutLine];
+          const room = natural && boxRoom(boxed, text, natural, true);
+          if (
+            room &&
+            (room.ascent < holds.ascent - 0.5 ||
+              room.descent < holds.descent - 0.5)
+          ) {
+            return true;
+          }
+        }
+      }
+    }
     // its room as the strut's is worked out, whichever baseline the layout
     // it is drawn with could keep (`layoutLift`)
     const text = line.texts.length === 1 ? line.texts[0] : null;
@@ -9048,6 +9166,69 @@ function shortOfStrut(
     }
   }
   return liftsApart(lines);
+}
+
+/**
+ * The lines a paragraph broke its own way (`layoutOwnBreaks`,
+ * `layoutBreakSpaces`), each one text's layout of its own, made as tall as
+ * `finishLine` makes a line of that text: the strut, and the text's own
+ * room about its baseline, no taller than its boxes where their line
+ * heights say so and no shorter than its fonts where they are `normal`.
+ * Those paths take no atomic, edge, float, indent, raise or emphasis, so
+ * that is all `finishLine` would do with their breaks. They had handed
+ * their lines to `shortOfStrut` and given them up where a fallback face
+ * made one taller than its boxes, and the loop that took them knows
+ * nothing of their breaks: Japanese ideographic spaces under
+ * `break-spaces`, and `break-all` and dictionary words in a script the
+ * first font lacks, broke where UAX #14 says.
+ */
+function restrutLines(
+  laid: InlineResult,
+  strut: InlineDecoration | null,
+  first: InlineDecoration | null,
+  boxed: BoxRooms | null,
+): InlineResult {
+  let y = 0;
+  for (let i = 0; i < laid.lines.length; i += 1) {
+    const line = laid.lines[i];
+    const holds = i === 0 && first ? first : strut;
+    const text = line.texts.length === 1 ? line.texts[0] : null;
+    const natural = text?.layout.lines[text.layoutLine];
+    if (!text || !natural) {
+      line.y = y;
+      y += line.height;
+      continue;
+    }
+    let own = lineAscent(natural);
+    let under = natural.height - own;
+    if (
+      boxed &&
+      holds &&
+      (own > holds.ascent + ROOM_EPS || under > holds.descent + ROOM_EPS)
+    ) {
+      const room = boxRoom(boxed, text, natural);
+      if (room) {
+        own = Math.min(own, room.ascent);
+        under = Math.min(under, room.descent);
+      }
+    }
+    if (boxed && reachesPastLine(natural)) {
+      const reach = reachOfFonts(boxed, text, natural);
+      if (reach) {
+        own = Math.max(own, reach.ascent);
+        under = Math.max(under, reach.descent);
+      }
+    }
+    const ascent = holds ? Math.max(holds.ascent, own) : own;
+    const descent = holds ? Math.max(holds.descent, under) : under;
+    line.y = y;
+    line.height = ascent + descent;
+    line.baseline = ascent;
+    text.drawY = y + ascent - natural.baseline;
+    y += line.height;
+  }
+  laid.height = y;
+  return laid;
 }
 
 /** Whether the fonts a line's glyphs are in reach further above and below
@@ -9138,6 +9319,9 @@ function boxRoom(
   boxed: BoxRooms,
   text: LineText,
   natural: TextLayoutLike['lines'][number],
+  /** Leaving out a `<br>`'s, as a quirks-mode line does where it holds
+   *  anything else (`quirkLine`). */
+  breaksOut = false,
 ): InlineDecoration | null {
   let ascent = -Infinity;
   let descent = -Infinity;
@@ -9148,6 +9332,7 @@ function boxRoom(
       if (controlsAlone(run)) continue;
       return null;
     }
+    if (breaksOut && at.kind === 'break') continue;
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
@@ -10038,6 +10223,85 @@ function overlineOn(run: TextRun, text: Box, fonts: FontsLike): void {
   }
 }
 
+/** A run's underline in the band `band` thick, its top `top` under the
+ *  baseline (`ruleRun`). */
+function placeUnderline(run: TextRun, band: number, top: number): void {
+  if (run.underlineStyle === 'dotted' || run.underlineStyle === 'dashed') {
+    // dots and dashes are a stroke along the band's middle, its width the
+    // nearest whole pixel to the band's: 1.6 is two, where a solid rule's
+    // is the one pixel it fills
+    const width = Math.round(band);
+    run.underlineThickness = width;
+    run.underlineOffset =
+      top + Math.floor(Math.max(band / 2, 0.5)) - Math.floor(width / 2);
+  } else {
+    run.underlineThickness = Math.floor(band);
+    run.underlineOffset = top;
+  }
+}
+
+/**
+ * A run's underline where the element that set it takes it from its font
+ * (CSS Text Decoration 4, 2.7 and 2.4): `text-underline-position:
+ * from-font` puts the band's top where the face's `post` table says, as
+ * far under the baseline, `text-underline-offset` after it, and
+ * `text-decoration-thickness: from-font` makes it as thick as the table
+ * says, on whole pixels as a length is. Neither engine reports a face's
+ * underline, so it is read off the file an ntk face carries (fontkit's),
+ * of the face the element's own first family comes to; a face that reads
+ * out no file keeps `ruleRun`'s place and thickness (WPT's
+ * text-decoration-thickness-fixed and its kin).
+ */
+function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
+  let at: Box | null = text.parent;
+  while (at && !at.style.textDecorationLine.split(' ').includes('underline')) {
+    at = at.parent;
+  }
+  if (!at) return;
+  const style = at.style;
+  const position = passiveValue(
+    style.passiveInherited,
+    'text-underline-position',
+  ).includes('from-font');
+  const thick =
+    style.textDecorationThickness === null &&
+    style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
+  if (!position && !thick) return;
+  let file: { unitsPerEm?: number; post?: Record<string, unknown> } | undefined;
+  try {
+    file = (
+      fonts.match(style.fontFamily, {
+        size: style.textSize,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      }) as { fk?: typeof file }
+    ).fk;
+  } catch {
+    return;
+  }
+  const em = file?.unitsPerEm;
+  const said = file?.post;
+  if (!(typeof em === 'number' && em > 0) || !said) return;
+  const scale = style.textSize / em;
+  const fromPosition = said.underlinePosition;
+  const fromThickness = said.underlineThickness;
+  const band = thick
+    ? typeof fromThickness === 'number'
+      ? Math.max(1, Math.round(fromThickness * scale))
+      : (style.underlineThickness ?? 1)
+    : (style.underlineThickness ?? 1);
+  let top: number;
+  if (position && typeof fromPosition === 'number') {
+    top = Math.round(-fromPosition * scale + (style.underlineOffset ?? 0));
+  } else {
+    top =
+      style.underlineOffset === null
+        ? Math.max(1, Math.ceil(band / 2))
+        : Math.round(style.underlineOffset);
+  }
+  placeUnderline(run, band, top);
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -10058,18 +10322,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
       style.underlineOffset === null
         ? Math.max(1, Math.ceil(band / 2))
         : Math.round(style.underlineOffset);
-    if (run.underlineStyle === 'dotted' || run.underlineStyle === 'dashed') {
-      // dots and dashes are a stroke along the band's middle, its width the
-      // nearest whole pixel to the band's: 1.6 is two, where a solid rule's
-      // is the one pixel it fills
-      const width = Math.round(band);
-      run.underlineThickness = width;
-      run.underlineOffset =
-        top + Math.floor(Math.max(band / 2, 0.5)) - Math.floor(width / 2);
-    } else {
-      run.underlineThickness = Math.floor(band);
-      run.underlineOffset = top;
-    }
+    placeUnderline(run, band, top);
   }
   if (style.lineThrough) {
     run.strike = style.lineThrough;

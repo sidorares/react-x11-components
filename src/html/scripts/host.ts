@@ -238,6 +238,11 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  BACKGROUND_LONGHANDS,
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -294,12 +299,18 @@ import {
   featureValuesText,
 } from '../css/feature-values-rule.js';
 import type { FeatureValuesParts } from '../css/feature-values-rule.js';
+import {
+  paletteValuesName,
+  paletteValuesParts,
+  paletteValuesText,
+} from '../css/palette-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
   anPlusBValid,
   blockParts,
   cssInput,
+  importHead,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -308,6 +319,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  selectorWithoutComments,
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
@@ -432,6 +444,7 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
@@ -810,6 +823,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
+   *  is a blob or `data:` URL takes, and which a dedicated worker's own
+   *  response has to answer with a policy of its own. */
+  embedder?: EmbedderPolicy;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -934,6 +951,10 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** That it answered a request with a `Range` header (Fetch 2.2.6, a
+   *  response's range-requested flag): an opaque one is no answer
+   *  to a request with none, which a worker can hand it to. */
+  rangeRequested?: boolean;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -2632,6 +2653,14 @@ function corsSafelisted(name: string, value: string): boolean {
 }
 
 /** Whether a `no-cors` request may have a header (Fetch 2.2.2). */
+/** A `Range` of one simple range, which a `no-cors` request carries where
+ *  the user agent set it (Fetch 2.2.2, a privileged no-CORS request-header):
+ *  a media element's, handed on by a worker that fetches `event.request`.
+ *  What it is answered with is held to its range (`rangeRequested`). */
+function privilegedRange(name: string, value: string): boolean {
+  return name.toLowerCase() === 'range' && /^bytes=\d+-\d*$/.test(value);
+}
+
 function noCorsSafelisted(name: string, value: string): boolean {
   return (
     /^(accept|accept-language|content-language|content-type)$/i.test(name) &&
@@ -2773,7 +2802,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2814,6 +2845,19 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    if (d.prop === 'background') {
+      const specified = specifiedValue('background', value);
+      if (specified === null) return [];
+      const background =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : backgroundLonghands(specified ?? value);
+      if (background) {
+        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
@@ -2863,9 +2907,40 @@ function declarationsIn(block: string | null | undefined) {
     }
     stands.set(out[i].prop, i);
   }
-  return stands.size === out.length
-    ? out
-    : out.filter((d, i) => stands.get(d.prop) === i);
+  const once =
+    stands.size === out.length
+      ? out
+      : out.filter((d, i) => stands.get(d.prop) === i);
+  return supersededBackgrounds(once);
+}
+
+/** A block's declarations with what a later one of `background` takes the
+ *  place of left out: a shorthand kept as written — one with a `var()` in
+ *  it, which no longhand says yet — gives way to a longhand after it, and
+ *  a longhand to such a shorthand after it, as one property's declarations
+ *  do (`collapseBackgrounds` writes the longhands back as the shorthand). */
+function supersededBackgrounds<D extends { prop: string; important: boolean }>(
+  decls: D[],
+): D[] {
+  const longhand = (prop: string) =>
+    (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
+  if (!decls.some((d) => d.prop === 'background')) return decls;
+  const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
+  return decls.filter((d, i) => {
+    if (!covers(d)) return true;
+    for (let j = i + 1; j < decls.length; j += 1) {
+      const later = decls[j];
+      if (
+        !covers(later) ||
+        (later.prop !== 'background') === (d.prop !== 'background')
+      ) {
+        continue;
+      }
+      if (d.important && !later.important) continue;
+      return false;
+    }
+    return true;
+  });
 }
 
 const CSS_WIDE_VALUE =
@@ -3754,9 +3829,68 @@ interface Observer {
  *  everything rather than what they reach. */
 const CHANGES_TOLD = 4000;
 
-/** The pseudo-classes that take an identifier, or a list of them, or a
- *  list of integers (`:heading()`): what css-select takes as any text. */
-const TAKES_AN_IDENT = /:(?:state|dir|lang|heading)\(/i;
+/**
+ * A page's selector with each `:host()` and `:host-context()` made a bare
+ * `:host`, which matches nothing in a query, as a featureless host matches
+ * nothing a query is asked of. css-what reads their argument as a selector
+ * list, and css-select then looks them up among its own functions alone and
+ * throws, where `:not(:host(.a))` is a selector that matches every element
+ * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
+ * asked before.
+ */
+function withoutHostArguments(selector: string): string {
+  if (!/:host(?:-context)?\(/i.test(selector)) return selector;
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < selector.length; i += 1) {
+    const c = selector[i];
+    if (quote) {
+      if (c === '\\') {
+        out += selector.slice(i, i + 2);
+        i += 1;
+        continue;
+      }
+      if (c === quote) quote = '';
+      out += c;
+      continue;
+    }
+    if (c === '\\') {
+      out += selector.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    const host = /^:host(?:-context)?\(/i.exec(selector.slice(i));
+    if (c === ':' && host && !/[\w-]/.test(selector[i - 1] ?? '')) {
+      let depth = 0;
+      let j = i + host[0].length - 1;
+      let inner = '';
+      for (; j < selector.length; j += 1) {
+        const d = selector[j];
+        if (inner) {
+          if (d === '\\') j += 1;
+          else if (d === inner) inner = '';
+        } else if (d === '"' || d === "'") inner = d;
+        else if (d === '\\') j += 1;
+        else if (d === '(') depth += 1;
+        else if (d === ')' && --depth === 0) break;
+      }
+      out += ':host';
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/** What css-select takes and a sheet's parser refuses: a pseudo-class that
+ *  takes an identifier, or a list of them, or a list of integers
+ *  (`:heading()`), which css-select reads as any text; a `:has()` or a
+ *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
+ *  simple selector in one compound (`.foo*`). */
+const TAKES_AN_IDENT =
+  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -5033,6 +5167,10 @@ export class DomHost {
    *  (`_frameWrite`), has come to its end: set by the runner, which then
    *  takes it as parsed and loaded, as a view would tell it. */
   ownWritten: (() => void) | null = null;
+  /** The realm's own document opened again once its parse ended (HTML
+   *  8.4.2), whose parse and `load` are to come again: set by the runner,
+   *  which forgets that it was parsed and loaded. */
+  reopenOwn: (() => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -5113,6 +5251,12 @@ export class DomHost {
   /** The headers of the response this document came in, which its
    *  declared Permissions Policy is read from (`_declaredPolicy`). */
   documentHeaders: [string, string][] = [];
+  /** The document's embedder policy (HTML 7.1.4): its response's
+   *  `Cross-Origin-Embedder-Policy` over a secure context, or, for a
+   *  document of no response of its own, that of the one that made it. A
+   *  page's `no-cors` responses of another origin are its to refuse
+   *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
+  embedderPolicy: EmbedderPolicy = 'unsafe-none';
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -7563,8 +7707,21 @@ export class DomHost {
         opacity: false,
         visibility: true,
       }) ?? !!this._handle.elementRect(el);
-    if (!shown) return 0;
+    // what has no box at all is rendered where `focus()` takes it as such:
+    // relevant canvas fallback content and a drawing's element, which the
+    // fixup kept blurring a frame after they took the focus
+    if (!shown && (this._hasBox(el) || !this._renderedForFocus(el))) return 0;
     return isTabbable(el) ? 2 : 1;
+  }
+
+  /** Whether an element has a box, shown or not. */
+  private _hasBox(el: Element): boolean {
+    return (
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      }) ?? !!this._handle.elementRect(el)
+    );
   }
 
   /**
@@ -9572,6 +9729,33 @@ export class DomHost {
     // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
     // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
     // each serialized, or null where its name is no counter style's
+    // an `@font-palette-values` rule's parts and its text, as JSON, or
+    // null where it names no palette (`palette-values-rule.ts`)
+    [
+      'paletteValues',
+      function (op, a, b, c, d) {
+        const rule = text(a);
+        // the block's `{`, past an escaped one in the name (`--\{`)
+        const open = rule.search(/(?<!\\)\{/);
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = paletteValuesParts(
+          rule.slice(0, open).replace(/^@font-palette-values/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null
+          ? null
+          : JSON.stringify({ ...parts, text: paletteValuesText(parts) });
+      },
+    ],
+    [
+      'paletteValuesName',
+      function (op, a, b, c, d) {
+        return paletteValuesName(text(a)) !== null;
+      },
+    ],
     // an `@font-feature-values` rule's parts, as JSON, or null where it
     // is no rule (`feature-values-rule.ts`)
     [
@@ -10891,6 +11075,7 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          embedder: this.embedderPolicy,
           ...(!init.shared && {
             refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
           }),
@@ -11212,6 +11397,10 @@ export class DomHost {
         const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
           .split(',')
           .map(Number);
+        // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
+        if (text(a).startsWith('<filter')) {
+          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+        }
         const list = parseFilter(text(a), {
           em,
           rem: 16,
@@ -11765,7 +11954,14 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
-        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+        // and a document it was answered with: its initial `about:blank`
+        // is no child navigable of an `<object>` or an `<embed>`, which
+        // has none until a document comes, and none where its load failed
+        return (
+          !!doc &&
+          !this._initialBlank.has(doc) &&
+          !this._s.mediaTypes.get(doc)?.startsWith('image/')
+        );
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -13173,6 +13369,14 @@ export class DomHost {
         return JSON.stringify(match ?? { keys: [], found: false });
       },
     ],
+    // whether a `font` a worker's `fonts` is asked about is one: it has no
+    // document to match it against (CSS Font Loading 3, 2.6, step 1)
+    [
+      'fontQueryValid',
+      function (op, a, b, c, d) {
+        return fontQuery(text(a)) !== null;
+      },
+    ],
     // faces loaded by key, and the page told whether each did
     // (`__fontsLoaded`)
     [
@@ -13231,18 +13435,44 @@ export class DomHost {
           this._handle.base ?? this.url,
         );
         if (!rule) return false;
-        fonts.makeFace(id, rule, root as Element, (ok) =>
-          this._faceDone(id, ok),
+        fonts.makeFace(
+          id,
+          rule,
+          root as Element,
+          (ok) => this._faceDone(id, ok),
+          () => this._faceStarted(id),
         );
         return true;
+      },
+    ],
+    // a document's `document.fonts` was made: it hears from here on that a
+    // face of the sheets' started to load, and what came of it
+    // (`__fontRuleFace`), as a face a script made is told its own
+    [
+      'fontsWatch',
+      function (op, a, b, c, d) {
+        const fonts = this._fontsOf(a)?.scriptFonts?.();
+        if (!fonts) return null;
+        const doc = a;
+        fonts.faceEvents = (key, ok) => {
+          void Promise.resolve().then(() => {
+            if (!this._disposed) {
+              this.entries?.call('__fontRuleFace', [doc, key, ok]);
+            }
+          });
+        };
+        return null;
       },
     ],
     [
       'fontFaceSet',
       function (op, a, b, c, d) {
+        const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
+          family: string;
+        };
         this._fontsOf(a)
           ?.scriptFonts?.()
-          ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
+          ?.setFace(Number(b), String(family), init);
         return null;
       },
     ],
@@ -16902,7 +17132,9 @@ export class DomHost {
    *  left, and one written as no selector takes it is a syntax error
    *  (`highlightSelectorValid`). */
   private _withoutHighlights(written: string): string | null {
-    const given = closedSelector(written);
+    // with its comments out, as a sheet's parser reads it: css-select
+    // reads none, and `[foo='bar' /**/ i]` was no selector
+    const given = closedSelector(selectorWithoutComments(written));
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
@@ -16910,7 +17142,11 @@ export class DomHost {
     // sheet's parser's to judge: a `::-webkit-` one whatever it names
     // (Compat Standard), and `::-webkit-x::before` none; a `::slotted()`
     // of one compound, and `::slotted(0)` and `::slotted(a):hover` none
-    if (valid === false || (/::/.test(given) && selectorList(given) === null)) {
+    if (
+      valid === false ||
+      (/::|:(?:before|after|first-l)/i.test(given) &&
+        selectorList(given) === null)
+    ) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);
@@ -16995,7 +17231,8 @@ export class DomHost {
           : isDropDown(el) && !isPickerOpen(el),
       // one that takes an argument has a second parameter, as css-select
       // counts them
-      modal: (el) => isModal(el),
+      // and the fullscreen element (Selectors 4, 9.5)
+      modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
       // what started the navigation going on, as the cascade answers it
       'navigation-source': (el) => isNavigationSource(el),
@@ -17123,8 +17360,9 @@ export class DomHost {
     if (!anPlusBValid(selector)) throw new Error('no An+B');
     if (numericHash(selector)) throw new Error('a hash that is no identifier');
     // no namespace is declared for a query, so a prefix makes it none
-    const qualified = qualifiedSelector(selector);
-    if (qualified === null) throw new Error('an undeclared namespace prefix');
+    const namespaced = qualifiedSelector(selector);
+    if (namespaced === null) throw new Error('an undeclared namespace prefix');
+    const qualified = withoutHostArguments(namespaced);
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
@@ -17198,6 +17436,11 @@ export class DomHost {
    *  by the document's id. */
   /** What came of a load of a face a page's script made, told a microtask
    *  later: a source already here settles inside the op that asked. */
+  private _faceStarted(id: number): void {
+    void Promise.resolve().then(() => {
+      if (!this._disposed) this.entries?.call('__fontFaceStarted', [id]);
+    });
+  }
   private _faceDone(id: number, ok: boolean): void {
     void Promise.resolve().then(() => {
       if (!this._disposed) this.entries?.call('__fontFaceDone', [id, ok]);
@@ -19225,6 +19468,57 @@ export class DomHost {
     };
   }
 
+  /** The embedder policy of a document this realm holds (HTML 7.1.4): its
+   *  own response's, or, for a document of no response of its own, that of
+   *  the one around its frame; the realm's own document's is the host's. */
+  private _embedderPolicyOfDoc(doc: Document | undefined): EmbedderPolicy {
+    for (let at = doc; at && at !== this.document;) {
+      const holder = this._frameOf.get(at);
+      if (!holder) break;
+      const address = this._frameAt.get(holder) ?? 'about:blank';
+      if (!/^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address)) {
+        return embedderPolicyOf(
+          this.responseHeadersOf(at),
+          trustworthy(address),
+        );
+      }
+      at = this._ownerOf(holder);
+    }
+    return this.embedderPolicy;
+  }
+
+  /**
+   * Whether the embedder policy of the document a frame is in keeps a
+   * response from it (HTML, "check a navigation response's adherence to its
+   * embedder policy"; Fetch 3.7 for a navigation): under any policy but
+   * `unsafe-none`, a document that sets none of its own, and one of another
+   * origin with no `Cross-Origin-Resource-Policy` that lets it in.
+   */
+  private _embedderRefuses(
+    frame: Element,
+    response: FetchResponse,
+    url: string,
+  ): boolean {
+    const doc = this._ownerOf(frame);
+    const parent = this._embedderPolicyOfDoc(doc);
+    if (parent === 'unsafe-none') return false;
+    // a document of no response of its own takes the parent's
+    if (!/^https?:/i.test(url)) return false;
+    if (
+      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
+    ) {
+      return true;
+    }
+    const origin = doc ? this._docOrigin(doc) : this._origin();
+    return corpBlocked(
+      origin,
+      url,
+      response.headers,
+      registrableSite,
+      'require-corp',
+    );
+  }
+
   /** Why a response may not be shown in a frame, or null: read from its
    *  headers, of every document around the frame, before any of it is. */
   private _refusedFraming(
@@ -19232,7 +19526,8 @@ export class DomHost {
     response: FetchResponse,
     url: string,
     sandbox: number,
-  ): 'frame-ancestors' | 'x-frame-options' | null {
+  ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
+    if (this._embedderRefuses(frame, response, url)) return 'embedder policy';
     const ancestors = this._ancestorOrigins(frame);
     const refused = framingRefused(
       response.headers,
@@ -19529,6 +19824,9 @@ export class DomHost {
         driving: false,
       };
       this._openParsers.set(doc, parser);
+      // its own, which its runner took as parsed and loaded: what this
+      // parse reaches the end of is told again, its frame's `load` too
+      if (doc === this.document) this.reopenOwn?.();
     }
     const running = parser.running[parser.running.length - 1];
     // from a script of its own as it runs: in at the insertion point after
@@ -20134,7 +20432,10 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
-        if (el.name === 'style') continue;
+        if (el.name === 'style') {
+          this._contextlessStyle(el);
+          continue;
+        }
         // a `content-language` pragma sets the document's language as it
         // goes in, which its going leaves set (HTML 4.2.5.3), and a
         // referrer policy is the document's from here, the last one put in
@@ -20460,6 +20761,66 @@ export class DomHost {
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
     }
+  }
+
+  /**
+   * A `<style>` put into a document no realm runs and no view draws — one
+   * `createHTMLDocument` or `DOMParser` made (whatwg/html#4547): it styles
+   * nothing, but its imports are fetched all the same, and it hears `load`
+   * once they are in, or `error` where one failed, as a connected `<style>`
+   * does in every engine. No `<Html>` ever reads such a document's sheets,
+   * so nobody else would tell it. One with nothing to import is told
+   * nothing, as before.
+   */
+  private _contextlessStyle(el: Element): void {
+    if (isForeign(el)) return;
+    const doc = treeRootOf(el);
+    if (!(doc instanceof Document) || doc === this.document) return;
+    if (this._realmOf(doc) || this._s.drawn.has(doc)) return;
+    const urls: string[] = [];
+    for (const step of importHead(DomUtils.textContent(el), null)) {
+      if (!('url' in step) || !step.url) continue;
+      // against its own document's base, which for one a script made is
+      // `about:blank`, and a path of the page's origin resolves against
+      // nothing there: every engine fetches it from the page's
+      const url =
+        this._resolve(step.url, el, true) ||
+        this._resolve(step.url, null, true);
+      if (url) urls.push(url);
+    }
+    if (!urls.length) return;
+    const id = this.idOf(el);
+    const fetched = urls.map((url) =>
+      this._timedFetch({
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'no-cors',
+        credentials: 'include',
+        destination: 'style',
+        initiator: 'css',
+      }).then(
+        (response) => {
+          release(response);
+          const type = (
+            response.headers.find(
+              ([n]) => n.toLowerCase() === 'content-type',
+            )?.[1] ?? ''
+          ).toLowerCase();
+          return (
+            response.status >= 200 &&
+            response.status < 300 &&
+            /^\s*text\/css\b/.test(type)
+          );
+        },
+        () => false,
+      ),
+    );
+    void Promise.all(fetched).then((all) => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [id, all.every(Boolean) ? 'load' : 'error']);
+    });
   }
 
   /**
@@ -22117,6 +22478,12 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report sent for this document (`_sendReport`), as its window's
+   *  coming reported a group switch (`WindowSlot.arrives`). */
+  sendReport(url: string, body: string, type: string): void {
+    this._sendReport(url, body, type);
+  }
+
   private _sendReport(url: string, body: string, type: string): void {
     if (this._disposed) return;
     const controller = new AbortController();
@@ -24279,6 +24646,57 @@ export class DomHost {
    * has been (CSS Selectors 4, 9.2), and the canvas is no longer
    * origin-clean, as Chromium has it.
    */
+  /**
+   * A layer's filter objects run over its pixels (`beginLayer`): the SVG
+   * `<filter>` markup the page's realm made of them, compiled with the
+   * canvas for its bounding box and user space, and run as an element's
+   * `filter: url()` is. Straight RGBA bytes in and out as base64, or null
+   * where the markup is no filter, which leaves the layer as it is.
+   */
+  private _canvasMarkupFilter(
+    markup: string,
+    pixels: string,
+    width: number,
+    height: number,
+    em: number,
+  ): string | null {
+    const filter = elementsIn(
+      {
+        children: parseFragment(`<svg>${markup}</svg>`),
+      } as unknown as ParentNode,
+      (el) => tagOf(el) === 'filter',
+      true,
+    )[0];
+    if (!filter) return null;
+    const bytes = Buffer.from(pixels, 'base64');
+    const data = new Uint8ClampedArray(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.length,
+    );
+    if (data.length !== width * height * 4) return null;
+    const made = compileFilter(
+      filter,
+      {
+        matrix: [1, 0, 0, 1, 0, 0],
+        bbox: { x: 0, y: 0, width, height },
+        viewport: [width, height],
+        color: 'black',
+        em,
+      },
+      () => null,
+    );
+    if (made === null) return null;
+    if (made === 'none') data.fill(0);
+    else
+      runSteps(data, width, height, [
+        { kind: 'graph', filter: made, key: markup },
+      ]);
+    return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+      'base64',
+    );
+  }
+
   private _canvasFilterSteps(
     steps: readonly FilterStep[],
     canvas: Element | null,
@@ -24321,6 +24739,40 @@ export class DomHost {
       }
     }
     return { steps: out, tainted };
+  }
+
+  /** A media element's request as the document's worker answers it, or
+   *  null where none controls the document, or the worker lets it go to
+   *  the network. */
+  private async _mediaFromWorker(
+    url: string,
+    destination: string,
+    signal: AbortSignalLike,
+  ): Promise<FetchResponse | null> {
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
+    const request: PageRequest = {
+      url,
+      method: 'GET',
+      headers: [
+        ['accept', '*/*'],
+        ['range', 'bytes=0-'],
+      ],
+      body: null,
+      mode: 'no-cors',
+      credentials: 'include',
+      destination,
+      uaHeaders: ['range'],
+    };
+    const answered = await this.serviceClient.fetch(
+      this._forWorker(request),
+      signal,
+    );
+    if (!answered) return null;
+    if (answered.type === 'opaqueredirect') {
+      release(answered);
+      throw new TypeError('Failed to fetch');
+    }
+    return answered;
   }
 
   private _mediaFetch(el: Element, load: number, url: string): void {
@@ -24411,23 +24863,36 @@ export class DomHost {
         response = local;
       } else {
         try {
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response = await this._fetchSeam(
-            {
-              url,
-              method: 'GET',
-              headers: [['range', 'bytes=0-']],
-              body: null,
-              stream: true,
-              // a media element's request is `no-cors`, with its cookies
-              credentials: 'include',
-              mode: 'no-cors',
-              destination: tagOf(el) === 'audio' ? 'audio' : 'video',
-              nextHop,
-            },
+          // a controlled client's request goes to its worker first, as a
+          // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
+          // the media's, opaque or not, since only this host reads it
+          const worker = await this._mediaFromWorker(
+            url,
+            destination,
             controller.signal,
           );
+          // from its start, as a browser asks for a media resource, so the
+          // server answers a range it can go on with (HTML 4.8.11.5)
+          response =
+            worker ??
+            (await this._fetchSeam(
+              {
+                url,
+                method: 'GET',
+                headers: [
+                  ['accept', '*/*'],
+                  ['range', 'bytes=0-'],
+                ],
+                body: null,
+                stream: true,
+                // a media element's request is `no-cors`, with its cookies
+                credentials: 'include',
+                mode: 'no-cors',
+                destination,
+                nextHop,
+              },
+              controller.signal,
+            ));
         } catch {
           timeIt(true);
           tell('failed');
@@ -24753,7 +25218,9 @@ export class DomHost {
           (!SIMPLE_METHODS.has(hop.method) ||
             !hop.headers.every(
               ([k, v]) =>
-                request.uaHeaders?.includes(k) || noCorsSafelisted(k, v),
+                request.uaHeaders?.includes(k) ||
+                noCorsSafelisted(k, v) ||
+                privilegedRange(k, v),
             ))
         ) {
           throw new TypeError(
@@ -24784,9 +25251,17 @@ export class DomHost {
       }
       // whether it carries credentials: `same-origin`'s are a request's
       // while it has not left its origin (Fetch 4.5)
+      // and none under `credentialless` where a `no-cors` request has left
+      // the page's origin (Fetch, "Cross-Origin-Embedder-Policy allows
+      // credentials")
+      const embedderAllows =
+        request.mode !== 'no-cors' ||
+        this.embedderPolicy !== 'credentialless' ||
+        (!opaqueOrigin && originOf(hop.url) === page);
       const include =
-        request.credentials === 'include' ||
-        (request.credentials === 'same-origin' && tainting === 'basic');
+        embedderAllows &&
+        (request.credentials === 'include' ||
+          (request.credentials === 'same-origin' && tainting === 'basic'));
       // a Basic authentication the user agent keeps for where it goes, sent
       // from the start where the page set no `Authorization` and its URL
       // had no credentials (Fetch 4.5, "HTTP-network-or-cache fetch")
@@ -24861,6 +25336,8 @@ export class DomHost {
           response.url || hop.url,
           response.headers,
           registrableSite,
+          this.embedderPolicy,
+          include,
         )
       ) {
         release(response);
@@ -24878,6 +25355,11 @@ export class DomHost {
           url: response.url || hop.url,
           redirected: urls.length > 0 || response.redirected,
         };
+        // a response to a request with a `Range` says so (Fetch 4.6, the
+        // range-requested flag), which the opaque one a worker holds keeps
+        if (request.headers.some(([n]) => n.toLowerCase() === 'range')) {
+          answer.rangeRequested = true;
+        }
         if (tainting === 'opaque') return this._opaque(answer);
         // a network that followed the redirect itself: where it landed says
         // whether the page's own origin answered
@@ -25155,6 +25637,11 @@ export class DomHost {
     const type = response.type ?? 'default';
     if (
       (type === 'opaque' && request.mode !== 'no-cors') ||
+      // an opaque answer a ranged request had is no answer to a request with
+      // no `Range` (Fetch 4.3, "HTTP fetch", step 5.5): a 206, or a 416
+      (type === 'opaque' &&
+        response.rangeRequested &&
+        !request.headers.some(([n]) => n.toLowerCase() === 'range')) ||
       // a redirect is a request's to see only where it asked to see one
       (type === 'opaqueredirect' && request.redirect !== 'manual') ||
       (type === 'cors' && request.mode === 'same-origin') ||
@@ -25252,9 +25739,15 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
-    if (kept?.type !== 'opaqueredirect') return OPAQUE_HEAD;
+    if (kept?.type !== 'opaqueredirect') {
+      // a ranged answer says so, and nothing else of itself
+      return kept?.rangeRequested
+        ? { ...OPAQUE_HEAD, rangeRequested: true }
+        : OPAQUE_HEAD;
+    }
     return {
       ...OPAQUE_HEAD,
       type: 'opaqueredirect',
@@ -25404,9 +25897,12 @@ export class DomHost {
             redirectStatus?: number;
           };
           const redirect = head.type === 'opaqueredirect';
+          const ranged = !redirect && head.rangeRequested === true;
           const held = this._hold({
             url: redirect ? head.url : '',
             status: 0,
+            // a ranged answer keeps what makes it one (`_heldHead`)
+            ...(ranged ? { rangeRequested: true } : {}),
             statusText: '',
             redirected: false,
             headers: [],
@@ -25420,7 +25916,8 @@ export class DomHost {
                 }
               : {}),
           });
-          return { ...told, held };
+          const { rangeRequested: _ranged, ...said } = told;
+          return { ...said, held };
         }),
       };
     };

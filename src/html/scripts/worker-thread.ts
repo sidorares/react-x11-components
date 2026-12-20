@@ -38,6 +38,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { EmbedderPolicy } from './coop.js';
 import type { HtmlPermissions, HtmlPermissionState } from '../permissions.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
 import { gpuWebGL, useGpuLock } from '../webgl.js';
@@ -684,6 +685,9 @@ host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 if (/^(blob|data):/i.test(init.url) || init.service) {
   host.csp.addHeaders(init.csp ?? []);
 }
+// and its owner's embedder policy, which one fetched has from its response
+// instead (`importScript`)
+host.embedderPolicy = init.embedder ?? 'unsafe-none';
 // and its owner's insecure requests policy, whatever its own says
 host.csp.upgradeInherited = !!init.upgrades;
 // and Mixed Content where its owner is held to it, whatever its address
@@ -733,6 +737,7 @@ const importScript = (
       source: string | null;
       policy?: string;
       csp?: [string, string][];
+      embedder?: EmbedderPolicy;
       url?: string;
       status?: number;
       headers?: [string, string][];
@@ -768,6 +773,21 @@ const importScript = (
   if (own) {
     host.referrerPolicy = referrerPolicyOf(answer?.policy);
     if (!/^(blob|data):/i.test(url)) host.csp.addHeaders(answer?.csp ?? []);
+    // and its embedder policy, its response's, where a dedicated worker's
+    // owner under a policy refuses one that sets none (HTML 10.2.4, "run a
+    // worker": "check a global object's embedder policy")
+    if (answer?.source != null && !/^(blob|data):/i.test(answer.url || url)) {
+      const own = answer.embedder ?? 'unsafe-none';
+      if (
+        !init.shared &&
+        !init.service &&
+        own === 'unsafe-none' &&
+        (init.embedder ?? 'unsafe-none') !== 'unsafe-none'
+      ) {
+        return null;
+      }
+      host.embedderPolicy = own;
+    }
   }
   return answer?.source ?? null;
 };

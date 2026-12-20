@@ -4422,8 +4422,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // attribute nothing has (`DomHost`'s `ceDefined`)
   defined: ['a:-rx-defined'],
   // a dialog `showModal()` opened, which the script engine tells as a
-  // change of this attribute nothing has (`DomHost`'s `modal`)
-  modal: ['a:-rx-modal'],
+  // change of this attribute nothing has (`DomHost`'s `modal`), and an
+  // element made the fullscreen one, as a change of the other
+  modal: ['a:-rx-modal', 'a:-rx-fullscreen'],
   // and as modal while it leaves, which the UA sheet places it by
   '-rx-modal-placed': ['a:-rx-modal'],
   // a select whose author `appearance` is `base-select`, which its own
@@ -4441,6 +4442,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-rx-top': [],
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
+  '-rx-html-document': [],
   'has-slotted': [],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
@@ -5667,7 +5669,13 @@ export interface MetricFace {
 
 /** What a face measures, where the fonts can say: of a text, for a width,
  *  and `cap` for the height of its capitals where it is asked heights. */
-export type FaceMetric = (face: MetricFace, text?: string) => number | null;
+export type FaceMetric = (
+  face: MetricFace,
+  text?: string,
+  /** The advance down a vertical line, set upright, its face's `vmtx`
+   *  says, where it says one. */
+  vertical?: boolean,
+) => number | null;
 
 /** What a style's face is read from: a computed style, or the part of one
  *  a declaration's font-relative units are measured against. */
@@ -6036,6 +6044,7 @@ export class Cascade {
   private _zeroWidthOf: FaceMetric | null;
   private _zeroWidths = new Map<string, number>();
   private _waterWidths = new Map<string, number>();
+  private _downAdvances = new Map<string, number>();
   /** A face's own line height, for `lh` where `line-height` is `normal`,
    *  likewise. */
   private _normalLineOf: FaceMetric | null;
@@ -6517,20 +6526,32 @@ export class Cascade {
     if (takes) this._takeOver(before);
     else this._makeMatchers(documentElement);
     const breakpoints = new Set<number>();
-    for (const sheet of sheets) {
-      // a family's feature values, a name's last over any before it
-      for (const { families, values } of sheet.featureValues ?? []) {
-        const all = (this.featureValues ??= new Map());
-        for (const family of families) {
-          let types = all.get(family);
-          if (!types) all.set(family, (types = new Map()));
-          for (const [type, name, numbers] of values) {
-            let names = types.get(type);
-            if (!names) types.set(type, (names = new Map()));
-            names.set(name, numbers);
-          }
+    // a family's feature values, a name's last over any before it, in
+    // layer order and then document order: a later layer's rule goes over
+    // an earlier layer's wherever it is (WPT's
+    // font-variant-alternates-layers)
+    const featureRules = sheets
+      .flatMap((sheet) => sheet.featureValues ?? [])
+      .map((rule, order) => ({ rule, order }))
+      .sort(
+        (a, b) =>
+          compareLayers(a.rule.layer ?? null, b.rule.layer ?? null) ||
+          a.order - b.order,
+      );
+    for (const { rule } of featureRules) {
+      const { families, values } = rule;
+      const all = (this.featureValues ??= new Map());
+      for (const family of families) {
+        let types = all.get(family);
+        if (!types) all.set(family, (types = new Map()));
+        for (const [type, name, numbers] of values) {
+          let names = types.get(type);
+          if (!names) types.set(type, (names = new Map()));
+          names.set(name, numbers);
         }
       }
+    }
+    for (const sheet of sheets) {
       // a counter style's rule whole over any before it of its name in
       // its layer or an earlier one (`counterStyles`)
       for (const {
@@ -9403,6 +9424,7 @@ export class Cascade {
         // in the container's CSS pixels (CSS Viewport 1, 5)
         const zoom = style.effectiveZoom;
         const root = this._root;
+        const rootZoom = root ? zoom / root.effectiveZoom : 1;
         const ctx: UnitContext = {
           em: style.fontSize,
           rem: root
@@ -9415,6 +9437,19 @@ export class Cascade {
               ? (this._lineHeightOf(root) * zoom) / root.effectiveZoom
               : this._lineHeightOf(style);
           },
+          // and its font-relative lengths of every kind the container's,
+          // the root's for the root's units, as a style's are
+          ex: () => this._exOf(style),
+          cap: () => this._capOf(style),
+          ch: () => this._chIn(style, style),
+          ic: () => this._icIn(style, style),
+          lh: () => this._lineHeightOf(style),
+          rex: () => this._rootFace(this._exOf(root ?? style) * rootZoom),
+          rcap: () => this._rootFace(this._capOf(root ?? style) * rootZoom),
+          rch: () =>
+            this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
+          ric: () =>
+            this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
           vw: this.viewportWidth * zoom,
           vh: this.viewportHeight * zoom,
           viewport: this._queryViewportRead,
@@ -11365,6 +11400,7 @@ export class Cascade {
     this._capHeights.clear();
     this._zeroWidths.clear();
     this._waterWidths.clear();
+    this._downAdvances.clear();
     this._normalLines.clear();
   }
 
@@ -11526,7 +11562,7 @@ export class Cascade {
         style.writingMode === 'vertical-lr') &&
       style.textOrientation === 'upright'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '0') * this._adjustFactor(face);
     }
     return this._chOf(face);
   }
@@ -11543,9 +11579,25 @@ export class Cascade {
       style.writingMode === 'vertical-rl' ||
       style.writingMode === 'vertical-lr'
     ) {
-      return face.fontSize * this._adjustFactor(face);
+      return this._rawDown(face, '\u6c34') * this._adjustFactor(face);
     }
     return this._rawIc(face) * this._adjustFactor(face);
+  }
+
+  /** How far down a vertical line a character set upright advances in a
+   *  style's font: its glyph's vertical advance, which the face's `vmtx`
+   *  says and an upright cell is laid out as long as (`uprightItems`), or
+   *  an em where the face says none (CSS Values 4, 6.1.1). */
+  private _rawDown(face: FaceSource, text: string): number {
+    this._faceRead = true;
+    const key = `${faceKey(face)}|${text}`;
+    let down = this._downAdvances.get(key);
+    if (down === undefined) {
+      down = this._zeroWidthOf?.(faceOf(face), text, true) ?? NaN;
+      if (!(down > 0)) down = face.fontSize;
+      this._downAdvances.set(key, down);
+    }
+    return down;
   }
 
   /** The advance of a style's font's "水" at its `font-size`. */
@@ -14976,13 +15028,19 @@ export const NAMESPACE_PSEUDOS = {
 /** Whether an element is in a document in quirks mode: what its tree is
  *  in, through the shadow trees it is in, is one. */
 function inQuirksDocument(el: Element): boolean {
+  const at = topThroughHosts(el);
+  return isDocument(at) && isQuirksDocument(at);
+}
+
+/** The top of the tree an element is in, through the hosts of the shadow
+ *  trees it is in: its document, where it is in one. */
+function topThroughHosts(el: Element): AnyNode {
   let at: AnyNode = el;
   for (;;) {
     while (at.parent) at = at.parent;
-    if (!(at instanceof ShadowRoot)) break;
+    if (!(at instanceof ShadowRoot)) return at;
     at = at.host;
   }
-  return isDocument(at) && isQuirksDocument(at);
 }
 
 /** `:root` is the `<html>` element: the one a browser implies around a
@@ -15009,6 +15067,10 @@ const PSEUDOS = {
   // an element of a document in quirks mode, which the UA sheet's quirks
   // rules ask for (HTML 15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3)
   '-rx-quirks': (el: Element) => inQuirksDocument(el),
+  // an element of no XML document: what the HTML parser can have made,
+  // which the UA sheet's rules for a form in a table are about (HTML
+  // 15.3.8, WPT's form-in-tables-xhtml)
+  '-rx-html-document': (el: Element) => !isXmlDocument(topThroughHosts(el)),
   ...NAMESPACE_PSEUDOS,
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
@@ -15073,8 +15135,8 @@ const PSEUDOS = {
   '-rx-nth-last-of-type': (el: Element, arg: string | null) =>
     nthHolds(arg, el, 'ofTypeFromEnd'),
   // a dialog in its document's top layer, which only a page's scripts put
-  // one in (`isModal`)
-  modal: (el: Element) => isModal(el),
+  // one in (`isModal`), and the fullscreen element (Selectors 4, 9.5)
+  modal: (el: Element) => isModal(el) || isFullscreen(el),
   // one, or one a transition holds in the top layer as it leaves as one:
   // what the UA sheet places as a modal dialog — a cascade's own, which
   // asks what drew it (`Cascade._modalPlaced`), and only `:modal` here

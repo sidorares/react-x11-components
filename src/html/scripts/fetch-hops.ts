@@ -33,7 +33,8 @@ export function originOf(url: string): string {
  * from `origin` (Fetch 3.7, "cross-origin resource policy internal check"):
  * `same-origin` from any other origin, and `same-site` from another site,
  * or from an insecure origin over https. Any other value, or none, keeps it
- * from nothing; a response of the request's own origin is never kept.
+ * from nothing but where the document's `embedder` policy stands in for
+ * one; a response of the request's own origin is never kept.
  * `site` is a host's registrable domain (`registrableSite`), passed in so
  * this stays pure.
  */
@@ -42,11 +43,26 @@ export function corpBlocked(
   url: string,
   headers: [string, string][],
   site: (host: string) => string,
+  embedder: 'unsafe-none' | 'require-corp' | 'credentialless' = 'unsafe-none',
+  withCredentials = false,
 ): boolean {
-  const field = headerOf(headers, 'cross-origin-resource-policy');
-  if (field === null) return false;
-  const policy = field.replace(/^[ \t]+|[ \t]+$/g, '');
-  if (policy !== 'same-origin' && policy !== 'same-site') return false;
+  const raw = headerOf(headers, 'cross-origin-resource-policy');
+  const value = raw === null ? null : raw.replace(/^[ \t]+|[ \t]+$/g, '');
+  const field =
+    value === 'same-origin' || value === 'same-site' || value === 'cross-origin'
+      ? value
+      : null;
+  // with no policy of its own, the embedder's stands in for one: under
+  // `require-corp` every response, and under `credentialless` one sent with
+  // credentials, is `same-origin` (Fetch 3.7, step 4)
+  const policy =
+    field === null
+      ? embedder === 'require-corp' ||
+        (embedder === 'credentialless' && withCredentials)
+        ? 'same-origin'
+        : null
+      : field;
+  if (policy === null || policy === 'cross-origin') return false;
   const target = originOf(url);
   if (origin !== 'null' && origin === target) return false;
   if (policy === 'same-origin') return true;

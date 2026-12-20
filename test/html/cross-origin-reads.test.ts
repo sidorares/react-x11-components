@@ -80,6 +80,8 @@ async function scene(
     sources?: Record<string, string | Source>;
     follows?: boolean;
     head?: string;
+    /** The document's own response's headers (`HtmlScripts.headers`). */
+    headers?: [string, string][];
   } = {},
 ): Promise<{ logs: string[]; asked: FetchRequest[] }> {
   const logs: string[] = [];
@@ -120,6 +122,7 @@ async function scene(
   const scripts: HtmlScripts = {
     log: (level, text) => void logs.push(`${level}: ${text}`),
     fetch,
+    ...(options.headers ? { headers: options.headers } : {}),
   };
   await renderX11(
     h(Html, {
@@ -448,6 +451,68 @@ test('Cross-Origin-Resource-Policy keeps a no-cors response from the origins and
     logs.filter((l) => /^log: (no-cors|cors)/.test(l)),
     ['log: no-cors TypeError', 'log: cors answered cors'],
   );
+});
+
+test("a document's embedder policy refuses another origin's no-cors response that names no policy of its own", async () => {
+  // Fetch 3.7, step 4: under `require-corp` a response with no policy, or
+  // one it does not know, is `same-origin`; `credentialless` sends a
+  // no-cors request to another origin with no credentials, and lets it in
+  const corp = (
+    value: string | null,
+    embedder: 'unsafe-none' | 'require-corp' | 'credentialless',
+    credentials = false,
+  ) =>
+    corpBlocked(
+      APP.slice(0, -1),
+      `${OTHER}x`,
+      value === null ? [] : [['cross-origin-resource-policy', value]],
+      registrableSite,
+      embedder,
+      credentials,
+    );
+  assert.equal(corp(null, 'unsafe-none'), false);
+  assert.equal(corp(null, 'require-corp'), true);
+  assert.equal(corp('junk', 'require-corp'), true);
+  assert.equal(corp('cross-origin', 'require-corp'), false);
+  assert.equal(corp(null, 'credentialless'), false);
+  assert.equal(corp(null, 'credentialless', true), true);
+  assert.equal(
+    corpBlocked(
+      APP.slice(0, -1),
+      `${APP}x`,
+      [],
+      registrableSite,
+      'require-corp',
+    ),
+    false,
+  );
+
+  for (const [policy, want] of [
+    ['require-corp', 'TypeError'],
+    ['credentialless', 'answered'],
+    ['unsafe-none', 'answered'],
+  ] as const) {
+    const { logs, asked } = await scene(
+      `
+      fetch('${OTHER}none', { mode: 'no-cors', credentials: 'include' }).then(
+        () => console.log('got answered'),
+        (e) => console.log('got', e.name),
+      );
+      `,
+      {
+        headers: [['cross-origin-embedder-policy', policy]],
+        pages: { [`${OTHER}none`]: { body: 'x' } },
+      },
+    );
+    assert.equal(await seen(logs, 'got'), want, policy);
+    const sent = asked.find((r) => r.url === `${OTHER}none`);
+    assert.equal(
+      sent?.credentials,
+      policy === 'credentialless' ? 'omit' : 'include',
+      policy,
+    );
+    cleanup();
+  }
 });
 
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
@@ -1101,6 +1166,36 @@ test('a worker runs only from its own origin, whatever the page tells the host',
   assert.equal(await seen(logs, 'refused'), 'error');
   assert.ok(!logs.some((l) => l.includes('started')), logs.join('\n'));
   assert.ok(!asked.some((r) => r.url.startsWith(OTHER)));
+});
+
+test("a worker's embedder policy is its own script's response's, its owner's for a blob, and a dedicated one that sets none under its owner's fails", async () => {
+  // HTML 7.1.4 and 10.2.4: WPT's dedicated-worker and worker-inheritance
+  const fetchFrom = `fetch('${OTHER}none', { mode: 'no-cors' }).then(() => postMessage('answered'), (e) => postMessage(e.name));`;
+  const { logs } = await scene(
+    `
+    const none = new Worker('${APP}none.js');
+    none.onerror = () => console.log('none', 'error');
+    none.onmessage = () => console.log('none', 'started');
+    const corp = new Worker('${APP}corp.js');
+    corp.onmessage = (e) => console.log('corp', e.data);
+    const blob = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(fetchFrom)}], { type: 'text/javascript' })));
+    blob.onmessage = (e) => console.log('blob', e.data);
+    `,
+    {
+      headers: [['cross-origin-embedder-policy', 'require-corp']],
+      pages: {
+        [`${APP}none.js`]: { headers: JS, body: "postMessage('hi');" },
+        [`${APP}corp.js`]: {
+          headers: [...JS, ['cross-origin-embedder-policy', 'require-corp']],
+          body: fetchFrom,
+        },
+        [`${OTHER}none`]: { body: 'x' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'none'), 'error');
+  assert.equal(await seen(logs, 'corp'), 'TypeError');
+  assert.equal(await seen(logs, 'blob'), 'TypeError');
 });
 
 const IMAGE =

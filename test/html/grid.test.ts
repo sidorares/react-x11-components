@@ -9,14 +9,17 @@ import {
   RED_PNG,
   SVG_NS,
   boxOf,
+  bytesApart,
   fillsOf,
   findById,
   linesOf,
   metric,
+  rebuilt,
   render,
   renderScrolled,
   renderWithBytes,
   rulesIn,
+  snapshot,
   svgBytes,
   view,
 } from './harness.js';
@@ -251,6 +254,36 @@ test('an absolute box of a vertical grid nothing positions is at its static posi
     const r = el.offsetRect(findById(el.document, 'a')!)!;
     assert.deepStrictEqual([r.x, r.y], at, style || 'nothing positions it');
   }
+});
+
+test("an inline grid holding a text field stands on the field's text, as a line holding it does", async () => {
+  // WPT's css-align/baseline-rules/grid-item-input-type-text: a grid's
+  // baseline is its first item's, and a field's is the text it shows
+  // (`replacedBaseline`), as an inline block with nothing but the field
+  // on its line has it. Taken for a box with none, the grid stood on the
+  // field's bottom edge, its text a few pixels above the B beside it
+  const { node } = await render(
+    '<style>body{margin:0;font-size:16px}' +
+      'span{font-size:4em}.w{border:5px solid;padding:1px 0 3px}</style>' +
+      '<div id="o1"><span>B</span><div class="w" style="display:inline-grid">' +
+      '<input id="g" value="9"></div></div>' +
+      '<div id="o2"><span>B</span><div class="w" style="display:inline-block;' +
+      'line-height:0"><input id="b" value="9"></div></div>' +
+      '<div id="o3"><span>B</span><div class="w" style="display:inline-flex">' +
+      '<input id="f" value="9"></div></div>',
+  );
+  const el = view(node);
+  const top = (id: string) => el.offsetRect(findById(el.document, id)!)!.y;
+  assert.strictEqual(
+    top('g') - top('o1'),
+    top('b') - top('o2'),
+    'the field as far down its line in both',
+  );
+  assert.strictEqual(
+    top('f') - top('o3'),
+    top('b') - top('o2'),
+    'and in an inline flex box',
+  );
 });
 
 test('a checkbox, a radio button and a range stretch across a grid area and down it under `normal`, and a text field keeps its width', async () => {
@@ -3396,3 +3429,30 @@ test('a subgrid lines its items up by their baselines in the rows its parent siz
   assert.ok(own > 0, `the small one is moved down: ${own}`);
   assert.strictEqual(boxOf(el, 'small').y - boxOf(el, 'big').y, own);
 });
+
+metric(
+  'an item that moves to another cell repaints the gap rules its container draws by where items are',
+  async () => {
+    // css-gaps/grid-gap-decorations-repaint-on-item-position-change: with
+    // `rule-visibility-items: around` the rules drawn are the gaps beside
+    // an item, so an item's move changes them, though the container's box
+    // is where it was; only the item was claimed, and the rules beside
+    // where it had been stayed drawn
+    const { result, node } = await render(
+      '<style>body{margin:0}#g{display:grid;grid-template:repeat(2,50px)/repeat(2,50px);' +
+        'gap:20px;column-rule:20px solid green;row-rule:20px solid green;' +
+        'rule-visibility-items:around}#i{background:green;grid-row:1;grid-column:1}' +
+        '</style><div id="g"><div id="i"></div></div>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const item = findById(el.document, 'i')!;
+    item.attribs.style = 'grid-row:2;grid-column:2';
+    el.touchDocument([
+      { type: 'attributes', target: item, attributeName: 'style' },
+    ]);
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
