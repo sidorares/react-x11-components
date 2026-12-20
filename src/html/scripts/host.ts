@@ -238,6 +238,11 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  BACKGROUND_LONGHANDS,
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -294,6 +299,11 @@ import {
   featureValuesText,
 } from '../css/feature-values-rule.js';
 import type { FeatureValuesParts } from '../css/feature-values-rule.js';
+import {
+  paletteValuesName,
+  paletteValuesParts,
+  paletteValuesText,
+} from '../css/palette-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
@@ -813,6 +823,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
+   *  is a blob or `data:` URL takes, and which a dedicated worker's own
+   *  response has to answer with a policy of its own. */
+  embedder?: EmbedderPolicy;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -2788,7 +2802,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2829,6 +2845,19 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    if (d.prop === 'background') {
+      const specified = specifiedValue('background', value);
+      if (specified === null) return [];
+      const background =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : backgroundLonghands(specified ?? value);
+      if (background) {
+        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
@@ -2878,9 +2907,40 @@ function declarationsIn(block: string | null | undefined) {
     }
     stands.set(out[i].prop, i);
   }
-  return stands.size === out.length
-    ? out
-    : out.filter((d, i) => stands.get(d.prop) === i);
+  const once =
+    stands.size === out.length
+      ? out
+      : out.filter((d, i) => stands.get(d.prop) === i);
+  return supersededBackgrounds(once);
+}
+
+/** A block's declarations with what a later one of `background` takes the
+ *  place of left out: a shorthand kept as written — one with a `var()` in
+ *  it, which no longhand says yet — gives way to a longhand after it, and
+ *  a longhand to such a shorthand after it, as one property's declarations
+ *  do (`collapseBackgrounds` writes the longhands back as the shorthand). */
+function supersededBackgrounds<D extends { prop: string; important: boolean }>(
+  decls: D[],
+): D[] {
+  const longhand = (prop: string) =>
+    (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
+  if (!decls.some((d) => d.prop === 'background')) return decls;
+  const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
+  return decls.filter((d, i) => {
+    if (!covers(d)) return true;
+    for (let j = i + 1; j < decls.length; j += 1) {
+      const later = decls[j];
+      if (
+        !covers(later) ||
+        (later.prop !== 'background') === (d.prop !== 'background')
+      ) {
+        continue;
+      }
+      if (d.important && !later.important) continue;
+      return false;
+    }
+    return true;
+  });
 }
 
 const CSS_WIDE_VALUE =
@@ -5107,6 +5167,10 @@ export class DomHost {
    *  (`_frameWrite`), has come to its end: set by the runner, which then
    *  takes it as parsed and loaded, as a view would tell it. */
   ownWritten: (() => void) | null = null;
+  /** The realm's own document opened again once its parse ended (HTML
+   *  8.4.2), whose parse and `load` are to come again: set by the runner,
+   *  which forgets that it was parsed and loaded. */
+  reopenOwn: (() => void) | null = null;
   /** The host of a realm of its own made now for a frame's document a
    *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
    *  set by the runner. Null where none can be made. */
@@ -7643,8 +7707,21 @@ export class DomHost {
         opacity: false,
         visibility: true,
       }) ?? !!this._handle.elementRect(el);
-    if (!shown) return 0;
+    // what has no box at all is rendered where `focus()` takes it as such:
+    // relevant canvas fallback content and a drawing's element, which the
+    // fixup kept blurring a frame after they took the focus
+    if (!shown && (this._hasBox(el) || !this._renderedForFocus(el))) return 0;
     return isTabbable(el) ? 2 : 1;
+  }
+
+  /** Whether an element has a box, shown or not. */
+  private _hasBox(el: Element): boolean {
+    return (
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: false,
+      }) ?? !!this._handle.elementRect(el)
+    );
   }
 
   /**
@@ -9652,6 +9729,33 @@ export class DomHost {
     // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
     // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
     // each serialized, or null where its name is no counter style's
+    // an `@font-palette-values` rule's parts and its text, as JSON, or
+    // null where it names no palette (`palette-values-rule.ts`)
+    [
+      'paletteValues',
+      function (op, a, b, c, d) {
+        const rule = text(a);
+        // the block's `{`, past an escaped one in the name (`--\{`)
+        const open = rule.search(/(?<!\\)\{/);
+        const close = rule.lastIndexOf('}');
+        if (open < 0) return null;
+        const parts = paletteValuesParts(
+          rule.slice(0, open).replace(/^@font-palette-values/i, ''),
+          parseDeclarations(
+            rule.slice(open + 1, close > open ? close : undefined),
+          ),
+        );
+        return parts === null
+          ? null
+          : JSON.stringify({ ...parts, text: paletteValuesText(parts) });
+      },
+    ],
+    [
+      'paletteValuesName',
+      function (op, a, b, c, d) {
+        return paletteValuesName(text(a)) !== null;
+      },
+    ],
     // an `@font-feature-values` rule's parts, as JSON, or null where it
     // is no rule (`feature-values-rule.ts`)
     [
@@ -10971,6 +11075,7 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          embedder: this.embedderPolicy,
           ...(!init.shared && {
             refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
           }),
@@ -11292,6 +11397,10 @@ export class DomHost {
         const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
           .split(',')
           .map(Number);
+        // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
+        if (text(a).startsWith('<filter')) {
+          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+        }
         const list = parseFilter(text(a), {
           em,
           rem: 16,
@@ -11845,7 +11954,14 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
-        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+        // and a document it was answered with: its initial `about:blank`
+        // is no child navigable of an `<object>` or an `<embed>`, which
+        // has none until a document comes, and none where its load failed
+        return (
+          !!doc &&
+          !this._initialBlank.has(doc) &&
+          !this._s.mediaTypes.get(doc)?.startsWith('image/')
+        );
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -13253,6 +13369,14 @@ export class DomHost {
         return JSON.stringify(match ?? { keys: [], found: false });
       },
     ],
+    // whether a `font` a worker's `fonts` is asked about is one: it has no
+    // document to match it against (CSS Font Loading 3, 2.6, step 1)
+    [
+      'fontQueryValid',
+      function (op, a, b, c, d) {
+        return fontQuery(text(a)) !== null;
+      },
+    ],
     // faces loaded by key, and the page told whether each did
     // (`__fontsLoaded`)
     [
@@ -13343,9 +13467,12 @@ export class DomHost {
     [
       'fontFaceSet',
       function (op, a, b, c, d) {
+        const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
+          family: string;
+        };
         this._fontsOf(a)
           ?.scriptFonts?.()
-          ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
+          ?.setFace(Number(b), String(family), init);
         return null;
       },
     ],
@@ -19697,6 +19824,9 @@ export class DomHost {
         driving: false,
       };
       this._openParsers.set(doc, parser);
+      // its own, which its runner took as parsed and loaded: what this
+      // parse reaches the end of is told again, its frame's `load` too
+      if (doc === this.document) this.reopenOwn?.();
     }
     const running = parser.running[parser.running.length - 1];
     // from a script of its own as it runs: in at the insertion point after
@@ -22348,6 +22478,12 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report sent for this document (`_sendReport`), as its window's
+   *  coming reported a group switch (`WindowSlot.arrives`). */
+  sendReport(url: string, body: string, type: string): void {
+    this._sendReport(url, body, type);
+  }
+
   private _sendReport(url: string, body: string, type: string): void {
     if (this._disposed) return;
     const controller = new AbortController();
@@ -24510,6 +24646,57 @@ export class DomHost {
    * has been (CSS Selectors 4, 9.2), and the canvas is no longer
    * origin-clean, as Chromium has it.
    */
+  /**
+   * A layer's filter objects run over its pixels (`beginLayer`): the SVG
+   * `<filter>` markup the page's realm made of them, compiled with the
+   * canvas for its bounding box and user space, and run as an element's
+   * `filter: url()` is. Straight RGBA bytes in and out as base64, or null
+   * where the markup is no filter, which leaves the layer as it is.
+   */
+  private _canvasMarkupFilter(
+    markup: string,
+    pixels: string,
+    width: number,
+    height: number,
+    em: number,
+  ): string | null {
+    const filter = elementsIn(
+      {
+        children: parseFragment(`<svg>${markup}</svg>`),
+      } as unknown as ParentNode,
+      (el) => tagOf(el) === 'filter',
+      true,
+    )[0];
+    if (!filter) return null;
+    const bytes = Buffer.from(pixels, 'base64');
+    const data = new Uint8ClampedArray(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.length,
+    );
+    if (data.length !== width * height * 4) return null;
+    const made = compileFilter(
+      filter,
+      {
+        matrix: [1, 0, 0, 1, 0, 0],
+        bbox: { x: 0, y: 0, width, height },
+        viewport: [width, height],
+        color: 'black',
+        em,
+      },
+      () => null,
+    );
+    if (made === null) return null;
+    if (made === 'none') data.fill(0);
+    else
+      runSteps(data, width, height, [
+        { kind: 'graph', filter: made, key: markup },
+      ]);
+    return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+      'base64',
+    );
+  }
+
   private _canvasFilterSteps(
     steps: readonly FilterStep[],
     canvas: Element | null,

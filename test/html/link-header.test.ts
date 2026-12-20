@@ -128,3 +128,35 @@ test('a preload of an imagesrcset chooses for the viewport the document is laid 
     ['dir/w300.png'],
   );
 });
+
+test('a style preload with crossorigin is asked for by CORS', async () => {
+  // WPT's fetch/metadata/preload: `<link rel=preload as=style crossorigin>`
+  // said Sec-Fetch-Mode: no-cors, where an image's preload said cors
+  const asked: ResourceRequest[] = [];
+  await renderX11(
+    React.createElement(
+      'box',
+      { style: { width: 400, height: 300 } },
+      React.createElement(Html, {
+        source:
+          '<!doctype html><head>' +
+          '<link rel="preload" as="style" crossorigin href="c.css">' +
+          '<link rel="preload" as="style" href="p.css"></head><body>',
+        partial: false,
+        baseUrl: 'https://example.test/dir/page.html',
+        onResource: (request: ResourceRequest): ResourceResult | null => {
+          asked.push(request);
+          return { kind: 'stylesheet', text: '' };
+        },
+      }),
+    ),
+    { backend: 'mock', width: 440, height: 340 },
+  );
+  for (let i = 0; i < 4; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const corsOf = (file: string) =>
+    asked.find((r) => r.url.endsWith(file))?.cors?.mode ?? null;
+  assert.equal(corsOf('c.css'), 'anonymous');
+  assert.equal(corsOf('p.css'), null);
+});
