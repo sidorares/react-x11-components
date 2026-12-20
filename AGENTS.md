@@ -10916,7 +10916,12 @@ in Oklab only where an end is an `oklab()`, which no field holds of itself:
 an additive animation's sum is a `color(srgb …)`, and taken for a modern
 colour it ran every composition in Oklab. Two legacy colours run in sRGB as
 before. A `background-color` kept as null, its initial value, is transparent
-black to `colorEnd`, or nothing runs from it. **Anything new that runs
+black to `colorEnd`, or nothing runs from it, and a border's
+`currentColor` is the element's colour, or it goes over at the half-way
+point. Past either end, as an overshooting easing takes it, two legacy
+colours are clipped and never gamut mapped (`blend`): mapped, white run to
+orange at 1.5 came to rgb(200, 154, 0) where it is rgb(255, 120, 0).
+**Anything new that runs
 a colour field reads its ends through `colorEnd` and writes it through
 `colorFieldsOf`**, or a `color-mix()` runs as the `rgb()` it draws as and
 reads back as one. A transition a page sought with its effect filling

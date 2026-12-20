@@ -96,12 +96,17 @@ export function blend(a: string, b: string, t: number): string | null {
   const x = readRgba(a);
   const y = readRgba(b);
   if (!x || !y) return null;
-  const alpha = x.a + (y.a - x.a) * t;
+  // past either end, as an easing that overshoots takes it, the alpha is
+  // clamped before the premultiplied channels are divided by it, and the
+  // channels clipped and not gamut mapped (CSS Color 4, 12.3): from
+  // `transparent` to `green` at 1.5 is rgb(0, 192, 0), and from `white` to
+  // `orange` rgb(255, 120, 0) (WPT's background-color-interpolation)
+  const alpha = Math.min(1, x.a + (y.a - x.a) * t);
   if (!(alpha > 0)) return 'transparent';
   const rgb = [0, 1, 2].map(
     (i) => (x.rgb[i] * x.a + (y.rgb[i] * y.a - x.rgb[i] * x.a) * t) / alpha,
   ) as Triple;
-  return serialize(rgb, alpha);
+  return serialize(rgb, alpha, false);
 }
 
 /**

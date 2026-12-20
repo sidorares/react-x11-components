@@ -649,6 +649,13 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // any colour does (CSS Color 4, 12.3): kept as null, its initial value,
   // it ran to nothing and no transition started from it
   if (value === null && key === 'backgroundColor') return 'rgba(0, 0, 0, 0)';
+  // `currentColor` runs as the colour it is on the element, the initial
+  // value of a border's colour among it: kept as the keyword it ran to
+  // nothing, and went over at the half-way point (WPT's
+  // border-color-interpolation)
+  if (value === 'currentColor' && key !== 'color') {
+    return colorEnd(style, 'color');
+  }
   const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
   if (!sourceKey || typeof value !== 'string') return value;
   let text = liveSource(value, style[sourceKey] as string | null);
