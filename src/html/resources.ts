@@ -38,7 +38,9 @@ import {
 } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
 import type { DecodeStill } from './webp.js';
-import { p3ToSrgb, pngColourSpace } from './png-colour.js';
+import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from './png-colour.js';
+import { jpegProfile, profileTransform } from './icc.js';
+import type { ColourTransform } from './icc.js';
 import {
   densityCorrected,
   exifResolution,
@@ -718,7 +720,7 @@ export class ResourceStore {
     }
     // and the space its samples are in, which a PNG's `cICP` names
     const space = pngColourSpace(result.bytes);
-    const decoded = decodeImage(result.bytes);
+    const decoded = profiled(decodeImage(result.bytes), result.bytes, space);
     if (isPromise(decoded)) {
       const take = (image: ImageLike): void => {
         const turned = turnedBy(inSrgb(image, space), unturned);
@@ -1510,6 +1512,47 @@ function asStored(image: unknown, orientation: number): unknown {
   }
   AS_STORED.set(raster, out);
   return out;
+}
+
+/**
+ * A decoded image whose samples are made sRGB's by the ICC profile its file
+ * embeds (`icc.ts`), in place, as it lands: a JPEG's at once, and a PNG's
+ * once its `iCCP` is inflated, which makes the decode a promise. The image
+ * as decoded where its file has no profile, names a `cICP` (`inSrgb`), or
+ * has one that comes to sRGB.
+ */
+function profiled(
+  decoded: ImageLike | Promise<ImageLike> | null,
+  bytes: Uint8Array,
+  space: 'display-p3' | null,
+): ImageLike | Promise<ImageLike> | null {
+  if (!decoded || space) return decoded;
+  const apply = (image: ImageLike, t: ColourTransform | null): ImageLike => {
+    const raster = t ? rasterOf(image) : null;
+    if (raster) toSrgb(raster.data, t!);
+    return image;
+  };
+  const jpeg = jpegProfile(bytes);
+  if (jpeg) {
+    const t = profileTransform(jpeg);
+    if (!t) return decoded;
+    return isPromise(decoded)
+      ? decoded.then((i) => apply(i, t))
+      : apply(decoded, t);
+  }
+  const compressed = pngProfile(bytes);
+  if (!compressed) return decoded;
+  return (async () => {
+    const image = await decoded;
+    const inflate = await partialInflate();
+    let t: ColourTransform | null = null;
+    try {
+      t = inflate ? profileTransform(inflate(compressed)) : null;
+    } catch {
+      t = null;
+    }
+    return apply(image, t);
+  })();
 }
 
 /** A decoded image's samples made sRGB's where its file names another
