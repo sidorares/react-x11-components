@@ -10273,6 +10273,21 @@ nothing. Anything new that reads a length-taking presentation attribute as a
 declaration goes through it, as the `clip-path` attribute and
 `SVG_LENGTH_HINTS` do, and never one whose numbers are numbers.
 
+**A paint server's transform is put right in the drawing's copy**
+(`serverTransform`, `throughSingular`, `serversToRead`). `SvgView` reads a
+gradient's `gradientTransform` and a pattern's `patternTransform` alone, and
+any value of either as the server's own, so a CSS `transform` on the server,
+which stands for it, was nothing, and an empty or invalid attribute kept the
+template its `href` names from giving one (SVG 2, 14.2, 14.3). The copy
+writes the CSS transform as the attribute, in the attribute's syntax
+(`cssToSvgTransform`), and takes away an attribute that is no transform
+list. A transform no matrix undoes disables the server (14.2), which
+`SvgView` drew through all the same: a `fill` or a `stroke` through one,
+the server's own transform or its templates', is its fallback in the copy,
+or `none`. **Anything new `SvgView` reads of a paint server that the cascade
+decides is written into the copy the same way**, and joins `serversToRead`,
+or the drawing is drawn from the tree as it stands.
+
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
 it is written, and a context reads what `rgb()`, `hsl()` and a hex say, so
