@@ -7587,7 +7587,10 @@ closes a way out a DOM binding opens by accident:
   thread reads at module scope may say what worker it is**: that is
   `threadData`, after the await. A test that holds what a thread does as it
   starts turns the spare off first (`useSpareThreads(false)`, and awaits
-  it).
+  it). **The spare is started once the worker that asked for a thread is up,
+  never beside it**: two threads loading their modules at once on a CI
+  runner of two cores took a worker's first message past the five seconds a
+  test gives it.
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from

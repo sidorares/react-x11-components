@@ -612,7 +612,19 @@ function threadFor(
       up: false,
     };
   }
-  primeSpare();
+  // the next spare is started once this worker's thread is up, never beside
+  // it: two threads loading their modules at once on a runner of two cores
+  // took a worker's first message past the five seconds a test gives it
+  // (canvas-text's and cross-origin-reads' workers, after #3522)
+  if (got.up) primeSpare();
+  else {
+    let primed = false;
+    got.thread.on('message', (m: never) => {
+      if (primed || (m as FromWorker).kind !== 'up') return;
+      primed = true;
+      primeSpare();
+    });
+  }
   armSpareTimer();
   return got;
 }
