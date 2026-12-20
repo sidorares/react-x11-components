@@ -7732,7 +7732,10 @@ closes a way out a DOM binding opens by accident:
   track (`T`) cross a string with the sender's key in it, and the receiver makes
   them again only under its own, else a `messageerror`. A module crosses as the
   bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate` and
-  the streaming forms; one from the constructor has none, and is no clone's.
+  the streaming forms; one from the constructor has none, and crosses all the
+  same, since a module's serialization never fails: where it lands it is a
+  `messageerror`, whatever cluster that is. Within a realm (`structuredClone`)
+  it is still a `DataCloneError`.
   **An origin-keyed document's `document.domain` relaxes nothing**
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that

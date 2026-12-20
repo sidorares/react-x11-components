@@ -46513,14 +46513,22 @@ export function installDom(
       // from, which only one of that cluster makes it again in. No store
       // keeps one (WebAssembly JS API, serialization steps)
       if (tag === 'WebAssembly.Module') {
-        const bytes = transfer ? wasmBytes.get(v) : undefined;
-        if (!bytes) {
+        if (!transfer) {
           throw new DOMException(
             'A WebAssembly.Module could not be cloned.',
             'DataCloneError',
           );
         }
-        return { i: index, t: 'J', b: bytesOf(bytes), c: agentCluster() };
+        // its serialization never fails (WebAssembly JS API, 4.2): one made
+        // by the constructor, whose bytes nothing kept, crosses with none,
+        // and where it lands is a `messageerror` as another cluster's is
+        const bytes = wasmBytes.get(v);
+        return {
+          i: index,
+          t: 'J',
+          ...(bytes && { b: bytesOf(bytes) }),
+          c: agentCluster(),
+        };
       }
       if (tag === 'Date') return { i: index, t: 'D', v: v.getTime() };
       if (tag === 'RegExp') {
@@ -46865,7 +46873,7 @@ export function installDom(
               'DataCloneError',
             );
           }
-          out = moduleOf(bytesOfBase64(str(v.b)));
+          out = moduleOf(typeof v.b === 'string' ? bytesOfBase64(v.b) : null);
           break;
         }
         case 'H':
