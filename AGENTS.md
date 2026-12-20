@@ -3236,6 +3236,25 @@ from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
 
+**A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
+CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the
+line's end edge as it is drawn, so in a line with runs of the other
+direction — an override, Hebrew in a left-to-right block, Latin in a
+right-to-left one — what it keeps is no one piece of the text, and the
+engine's own ellipsis and `clipText`, which cut in the text's order, hid the
+wrong letters. Such a block's lines are cut a piece at a time (`mayTurn`, in
+`cutApart`), and a text whose runs turn keeps its layout whole and is drawn
+clipped to what it keeps. Three things are load-bearing. **`shown` is from
+the left of the text's line of its layout** (`drawX` and the line's `x`),
+never document coordinates: every pass that moves a line moves `drawX`, and
+`detachUncut` lays the line out again on its own, at another `drawX`.
+**`clipText`'s fit takes `CUT_SLACK`** as the rest of the cut does: an
+ellipsis a hair wider than an `ch` left a monospace line a letter short with
+a gap. And **the clip's edges go to the nearest pixel**: rounded outward, two
+texts a hundredth of a pixel apart kept a descender's pixel in one and not
+the other. What is hidden is still in the layout, so a selection and a hit
+test still reach it.
+
 **A field's and a text area's lines are cut by their widget, not here**
 (`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
 the text, so `<Html>` hands its `text-overflow` over, and core cuts a line
@@ -7633,10 +7652,11 @@ closes a way out a DOM binding opens by accident:
   thread reads at module scope may say what worker it is**: that is
   `threadData`, after the await. A test that holds what a thread does as it
   starts turns the spare off first (`useSpareThreads(false)`, and awaits
-  it). **The spare is started once the worker that asked for a thread is up,
-  never beside it**: two threads loading their modules at once on a CI
+  it). **The spare is started once no worker's thread is loading, never beside
+  one** (`threadsLoading`): threads loading their modules at once on a CI
   runner of two cores took a worker's first message past the five seconds a
-  test gives it.
+  test gives it, and a page that starts several workers in one task has
+  them all loading when the first is up.
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from
@@ -9304,6 +9324,21 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  A box that is replaced by nothing has `replaced` `'none'`, a string, so
+  **anything that asks whether an `<object>` shows what it names asks
+  `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s
+  fallback waited for good.
+- **An `<object>` or an `<embed>` inside a media element, or inside an
+  `<object>` that shows what it names, loads nothing** (`_plugInLoads`, HTML
+  4.8.6 and 4.8.7), and one inside an `<object>` still loading waits for it
+  (`_insideDeciding`), loaded once it falls back. What an `<object>` came to
+  is noted as it is decided (`_objectShown`): its fallback where it has no
+  `data`, a `javascript:` one, a response of 400 or more, or a type nothing
+  here shows (`objectShowsType`: a plugin's), and what it names otherwise.
+  One whose `data` is no URL, or that nothing fetches for, or whose fetch
+  failed, also hears `error` and no `load` (`_objectFailed`).
+  **Anything new that decides what an `<object>` represents calls
+  `_objectShown`**, or what waits inside it never loads.
 - **An `<iframe>` whose document has no realm hears `load` from the view over
   it** (`followFrame`, `frameViewLoaded`): only a view asks for a document's
   images, and HTML's frame `load` waits for them, so told as the document
@@ -10289,6 +10324,21 @@ goes: read as CSS, `clip-path="inset(0 50 0 0)"` was no value and clipped
 nothing. Anything new that reads a length-taking presentation attribute as a
 declaration goes through it, as the `clip-path` attribute and
 `SVG_LENGTH_HINTS` do, and never one whose numbers are numbers.
+
+**A paint server's transform is put right in the drawing's copy**
+(`serverTransform`, `throughSingular`, `serversToRead`). `SvgView` reads a
+gradient's `gradientTransform` and a pattern's `patternTransform` alone, and
+any value of either as the server's own, so a CSS `transform` on the server,
+which stands for it, was nothing, and an empty or invalid attribute kept the
+template its `href` names from giving one (SVG 2, 14.2, 14.3). The copy
+writes the CSS transform as the attribute, in the attribute's syntax
+(`cssToSvgTransform`), and takes away an attribute that is no transform
+list. A transform no matrix undoes disables the server (14.2), which
+`SvgView` drew through all the same: a `fill` or a `stroke` through one,
+the server's own transform or its templates', is its fallback in the copy,
+or `none`. **Anything new `SvgView` reads of a paint server that the cascade
+decides is written into the copy the same way**, and joins `serversToRead`,
+or the drawing is drawn from the tree as it stands.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
@@ -13347,6 +13397,30 @@ transition's tree. **A frame's picture is what its view's paint draws**:
 picture its own suppressed rendering holds included, and nothing of what
 the window's paint keeps. Only the document's own transition veils its
 frames; one started on an element leaves them as they are.
+
+**A frame under a filter is drawn the same way, through the filter**
+(`embeddedRectsOf`'s `filtered`, `_picturedFrames`): a filter is run over
+the pixels the document draws, which a mount is not, so a frame its filters
+alone keep from being mounted is mounted veiled and the document draws its
+picture in its box (`_filteredFramePicture`), where it drew nothing at all.
+A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+or holding a frame of another origin anywhere in it (`_frameForeign`), is
+left off it, as browsers leave it, and the frame is mounted as though it
+were not there. Four things are load-bearing. **A picture's view tells the
+document drawing it when it changes** (`_picturedBy`, from `invalidate`),
+and the frames a picture draws inside it tell it in turn (`_linkInner`),
+since a picture draws its own frames as pictures. **A frame's view is the
+host's**, mounted after the frame is reported and made again for each
+document the frame shows, which tells the document around it nothing, so
+while a frame is drawn as a picture its view is looked for again every
+`PICTURE_LOOK_MS` (`_linkPictured`), which asks again whether it is of
+another origin. **A filter's read of the box is made stale when the picture
+changes** (`_picturesStale`), and **given up when the frame stops being a
+picture** (`FilterStore.forget`): drawn from a stale read while the next was
+on its way, the blurred picture stayed round the frame's mount. And
+**`_framePicture` itself is ungated**: a view transition captures its old
+state through it before it has a `_vt`, so the gate is the paint's
+(`_filteredFramePicture`).
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
