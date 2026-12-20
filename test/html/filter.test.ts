@@ -2217,6 +2217,42 @@ test("a drawing's element blends with what the drawing drew under it, and in a g
   });
 });
 
+test('a drawing that is a stacking context keeps what blends in it to itself, a will-change group too, and a use of a blending element blends', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's svg/render/reftests/blending-svg-*: a root under `contain: paint`
+  // isolated nothing, so a black `difference` over a green page left the
+  // page green; a group a `will-change: opacity` made a group isolated
+  // nothing; and a `<use>` of a blending rect was drawn by `SvgView`, which
+  // blends nothing
+  const result = await drawn(
+    '<div style="background:#008000;width:300px">' +
+      '<svg width="40" height="40" style="display:block;contain:paint">' +
+      '<rect width="40" height="40" fill="#000000" style="mix-blend-mode: difference"/>' +
+      '</svg>' +
+      '<svg width="40" height="40" style="display:block">' +
+      '<g style="will-change: opacity">' +
+      '<rect width="40" height="40" fill="#000000" style="mix-blend-mode: difference"/>' +
+      '</g></svg>' +
+      '<svg width="40" height="40" style="display:block">' +
+      '<defs><rect id="r" width="40" height="40" fill="#ff0000" style="mix-blend-mode: multiply"/></defs>' +
+      '<use href="#r"/></svg>' +
+      '</div>',
+  );
+  await waitForPixel(result.ctx, 20, 20, '#000000', {
+    message: 'a root that is a stacking context, isolated',
+    tolerance: 2,
+  });
+  await waitForPixel(result.ctx, 20, 60, '#000000', {
+    message: 'a will-change group, isolated',
+    tolerance: 2,
+  });
+  // red times the page's green
+  await waitForPixel(result.ctx, 20, 100, '#000000', {
+    message: 'the use of a blending rect, multiplied',
+    tolerance: 2,
+  });
+});
+
 test("an feTurbulence's plane is made once and kept, and a run that cuts it to its subregion leaves what is kept whole", () => {
   // a page's hand-drawn strokes are a group under feTurbulence whose paths a
   // script moves at every frame of a scroll: the noise is the same at every
