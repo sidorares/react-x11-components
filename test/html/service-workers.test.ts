@@ -1518,3 +1518,40 @@ test('a second process finds what the first registered, in the same profile, and
   });
   assert.equal(await page.text('out'), 'kept by the first');
 });
+
+test("a media element's request is its worker's, its Range kept as the request is copied and dropped as its headers change", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        var a = document.createElement('audio');
+        a.src = '/sound.wav';
+        document.body.appendChild(a);
+      </script>`,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        var r = e.request;
+        if (new URL(r.url).pathname !== '/sound.wav') return;
+        var copied = new Request(r).headers;
+        var changed = new Request(r).headers;
+        changed.append('Accept', 'x');
+        var told = [r.mode, r.destination, r.headers.get('Range'),
+          copied.get('Range'), new Request(r, { mode: 'no-cors' }).headers.get('Range'),
+          changed.get('Range')].join(',');
+        e.waitUntil(clients.matchAll().then(function (all) {
+          all.forEach(function (c) { c.postMessage(told); });
+        }));
+        e.respondWith(new Response(''));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'no-cors,audio,bytes=0-,bytes=0-,,');
+  assert.ok(!site.asked.includes('/sound.wav'), 'the network never heard');
+});

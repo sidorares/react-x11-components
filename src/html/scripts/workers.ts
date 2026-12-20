@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -611,7 +612,19 @@ function threadFor(
       up: false,
     };
   }
-  primeSpare();
+  // the next spare is started once this worker's thread is up, never beside
+  // it: two threads loading their modules at once on a runner of two cores
+  // took a worker's first message past the five seconds a test gives it
+  // (canvas-text's and cross-origin-reads' workers, after #3522)
+  if (got.up) primeSpare();
+  else {
+    let primed = false;
+    got.thread.on('message', (m: never) => {
+      if (primed || (m as FromWorker).kind !== 'up') return;
+      primed = true;
+      primeSpare();
+    });
+  }
   armSpareTimer();
   return got;
 }
@@ -1267,6 +1280,8 @@ export class PageWorkers implements PageWorkersLike {
         source: string | null;
         policy: string;
         csp?: [string, string][];
+        /** Its embedder policy, its response's (HTML 7.1.4). */
+        embedder?: EmbedderPolicy;
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
@@ -1341,6 +1356,11 @@ export class PageWorkers implements PageWorkersLike {
             policy: referrerPolicyOfHeaders(response.headers),
             csp: response.headers.filter(([k]) =>
               /^content-security-policy(-report-only)?$/i.test(k),
+            ),
+            // and its embedder policy, a worker's own (HTML 7.1.4)
+            embedder: embedderPolicyOf(
+              response.headers,
+              trustworthy(response.url || url),
             ),
           }
         : // an import's, with where it came from, which says whose its

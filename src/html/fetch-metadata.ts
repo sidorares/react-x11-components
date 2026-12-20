@@ -148,5 +148,5 @@ function siteFor(
 /** Whether a header field is one of these, which a request made again takes
  *  afresh. */
 export function isMetadataHeader(name: string): boolean {
-  return /^sec-fetch-(dest|mode|site|user)$/i.test(name);
+  return /^sec-fetch-(dest|mode|site|user|storage-access)$/i.test(name);
 }

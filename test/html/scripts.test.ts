@@ -2578,6 +2578,44 @@ test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page r
   ]);
 });
 
+test('a @font-palette-values rule is a CSSFontPaletteValuesRule, each descriptor the last its grammar takes, and a rule that names no dashed ident is none', async () => {
+  // CSS Fonts 4, 9.2 and 11.3 (WPT's font-palette-values-valid and -invalid)
+  const doc = await hosted(
+    '<style>@font-palette-values A {} @font-palette-values --A --B {}' +
+      '@font-palette-values --C { font-family: foo; font-family: bar; base-palette: 1;' +
+      ' base-palette: "baz"; base-palette: 2; override-colors: "a" #123;' +
+      ' override-colors: 3 #123, 4 green; font-weight: 400 }' +
+      '@font-palette-values --D { font-family: a, serif; base-palette: -1;' +
+      ' override-colors: 0 currentcolor; override-colors: 0 canvas }' +
+      '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue) }' +
+      '</style><p id="out">-</p><script>' +
+      'var r = [], rules = document.styleSheets[0].cssRules, c = rules[0];' +
+      'r.push(rules.length, c instanceof CSSFontPaletteValuesRule, c.name, c.fontFamily,' +
+      '  c.basePalette, c.overrideColors, c.cssText);' +
+      'c.fontFamily = "x"; r.push(c.fontFamily, typeof c.clear);' +
+      'var d = rules[1]; r.push(d.fontFamily, d.basePalette, d.overrideColors);' +
+      'var e = rules[2]; r.push(e.name, e.overrideColors, e.cssText);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    3,
+    true,
+    '--C',
+    'bar',
+    '2',
+    '3 rgb(17, 34, 51), 4 green',
+    '@font-palette-values --C { font-family: bar; base-palette: 2; override-colors: 3 rgb(17, 34, 51), 4 green; }',
+    'bar',
+    'undefined',
+    '',
+    '',
+    '',
+    '--{',
+    '0 color-mix(in lch, red, blue)',
+    '@font-palette-values --\\{ { override-colors: 0 color-mix(in lch, red, blue); }',
+  ]);
+});
+
 test('a @font-feature-values rule is a CSSFontFeatureValuesRule, whose maps a page reads and sets, written back in the order the CSSOM serializes', async () => {
   // CSS Fonts 4, 11.2 (WPT's test_font_feature_values_parsing,
   // font-feature-values-serialization-order and -map-order): a rule that
@@ -3507,6 +3545,25 @@ test(
     await until(() => said.posted === 2);
     assert.match(said.data[1], /second function/);
     workers.end(second);
+  },
+);
+
+test(
+  'the thread started ahead of the next worker is started once the first worker is up, never beside it',
+  { timeout: 120_000 },
+  async (t) => {
+    // two threads loading their modules at once on a CI runner of two cores
+    // took a worker's first message past the five seconds a test gives it
+    // (canvas-text's and cross-origin-reads' workers, after #3522); the spare
+    // is unref'd as it is made, which is how its making shows here
+    await useSpareThreads(false);
+    const { workers, said, start, until } = bareWorkers(t, undefined, true);
+    const unref = t.mock.method(Worker.prototype, 'unref');
+    const first = start('postMessage("first");');
+    assert.equal(unref.mock.callCount(), 0, 'no spare beside a worker loading');
+    await until(() => said.posted === 1);
+    await until(() => unref.mock.callCount() > 0);
+    workers.end(first);
   },
 );
 
@@ -14043,6 +14100,29 @@ test('a caret moved by an edit the frame is to lay out is repainted once it is l
   );
 });
 
+test('what a canvas holds keeps the focus it took through the frames after, and a canvas around it is :focus-within', async () => {
+  // the rendering update's focus fixup asked for a box, which relevant
+  // canvas fallback content has none of, and blurred it a frame later
+  // (WPT's css-conditional/container-queries/canvas-as-container-001)
+  const doc = await hosted(
+    `<style>canvas:focus-within { border: 10px solid green }</style>
+     <p id="out"></p>
+     <canvas id="c"><div id="t" tabindex="1"></div></canvas>
+     <script>
+       document.getElementById('t').focus();
+       requestAnimationFrame(() => requestAnimationFrame(() => {
+         const c = document.getElementById('c');
+         document.getElementById('out').textContent =
+           (document.activeElement.id || 'none') + ' ' +
+           c.matches(':focus-within') + ' ' +
+           getComputedStyle(c).borderTopWidth;
+       }));
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 't true 10px', doc.logs.join('\n'));
+});
+
 test('focus() of what a canvas holds goes by its display, scripts on or off', async () => {
   // relevant canvas fallback content is rendered where its styles say: a
   // `hidden` one, and one a container query on the canvas hides, keep the
@@ -17010,7 +17090,10 @@ test('a media element loads its source where there is a network: its events, its
   ]);
   // asked for from its start, as a browser asks for media
   const asked = doc.fetched.find((r) => r.url.endsWith('/clip.mp4'));
-  assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
+  assert.deepEqual(asked?.headers, [
+    ['accept', '*/*'],
+    ['range', 'bytes=0-'],
+  ]);
 });
 
 test('a media element loads a data: or a blob: source, which no network has, and makes no resource timing entry of it', async () => {
@@ -21400,6 +21483,30 @@ test('a dataset is a DOMStringMap, whose names hide its prototype’s members', 
 });
 
 metric(
+  'a face of another width supplies no character its range holds, and is not asked for',
+  async () => {
+    // WPT's font-face-unicode-range-stretch-isolation: the width, slant and
+    // weight are matched over all of a family's faces before their ranges
+    const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
+    const doc = await hosted(
+      '<style>' +
+        '@font-face { font-family: Iso; src: url(a.ttf); unicode-range: U+61; }' +
+        '@font-face { font-family: Iso; src: url(b.ttf); font-stretch: 200%; unicode-range: U+62; }' +
+        'p { font-family: Iso, sans-serif; }' +
+        '</style><p id="t">ab</p><p id="out"></p><script>' +
+        'document.fonts.ready.then(function () {' +
+        '  document.getElementById("out").textContent = Array.from(document.fonts)' +
+        '    .map(function (f) { return f.stretch + ":" + f.status; }).join(",");' +
+        '});' +
+        '</script>',
+      { fonts: { 'a.ttf': sans, 'b.ttf': sans } },
+    );
+    const out = await settled(doc, 'out', (t) => t.length > 0);
+    assert.equal(out, 'normal:loaded,200%:unloaded');
+  },
+);
+
+metric(
   "document.fonts loads the document's own faces a font names, and says which have",
   async () => {
     const sans = new Uint8Array(readFileSync(FONTS!['sans-serif']));
@@ -21576,6 +21683,66 @@ metric(
       }
       doc.result.unmount();
     }
+  },
+);
+
+metric(
+  "a FontFace's family and unicode-range a page sets after making it are what text is set in it by",
+  async () => {
+    // WPT's fontface-descriptor-updates: a family or a range set after the
+    // constructor reached the host's face as it was made
+    const sans = new Uint8Array(readFileSync(FONTS!.monospace));
+    const doc = await hosted(
+      `<p id=out></p>
+       <span id=renamed style="font: 40px Renamed, Fallback">MMMM</span>
+       <span id=ranged style="font: 40px Ranged, Fallback">MMMM</span>
+       <span id=plain style="font: 40px Fallback">MMMM</span>
+       <script>
+         window.go = async () => {
+           const bytes = await (await fetch('brand.bin')).arrayBuffer();
+           const a = new FontFace('Original', bytes);
+           const b = new FontFace('Ranged', bytes, { unicodeRange: 'U+0' });
+           document.fonts.add(a);
+           document.fonts.add(b);
+           a.family = 'Renamed';
+           b.unicodeRange = 'U+0-7F';
+           await Promise.all([a.loaded, b.loaded]);
+           document.getElementById('out').textContent = JSON.stringify([
+             document.fonts.check('16px Renamed'),
+             a.family,
+             b.unicodeRange,
+           ]);
+         };
+       </script>`,
+      {
+        answer: (request) =>
+          request.url.endsWith('brand.bin')
+            ? {
+                status: 200,
+                statusText: 'OK',
+                headers: [['content-type', 'font/ttf']],
+                url: request.url,
+                redirected: false,
+                body: '',
+                bytes: sans,
+              }
+            : null,
+      },
+    );
+    await settle();
+    doc.run('go()');
+    await waitFor(() => assert.notEqual(doc.text('out'), ''), {
+      timeout: 3000,
+    });
+    assert.deepEqual(JSON.parse(doc.text('out')), [true, 'Renamed', 'U+0-7F']);
+    await settle(40);
+    const width = (id: string) => doc.view.elementRect(doc.byId(id))!.width;
+    assert.notEqual(
+      width('renamed'),
+      width('plain'),
+      'set in the renamed face',
+    );
+    assert.notEqual(width('ranged'), width('plain'), 'set in the wider range');
   },
 );
 

@@ -39,6 +39,9 @@ export interface HtmlCacheResponse {
   type: string;
   url: string;
   redirected: boolean;
+  /** An opaque answer a ranged request had, which says nothing else of itself
+   *  and is no answer to a request with no `Range` (Fetch 2.2.6). */
+  rangeRequested?: boolean;
 }
 
 /** One request and its response, as a store lists them. */
