@@ -846,8 +846,8 @@ export function layoutGrid(
       },
       putBackAcross(box),
       // a grid laid out in a frame lines its items' last baselines up as
-      // it has them where the frame is its own, a vertical grid's, and
-      // not where it is put back across after (`reflectFrame`) or is
+      // it has them where the frame is its own, a vertical grid's, put
+      // back across after (`reflectFrame`) or not, and not where it is
       // another flow's, its baselines across the page being no line's
       box.style.writingMode === 'horizontal-tb'
         ? !(framed.any && inFrame(box))

@@ -5034,9 +5034,11 @@ a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
-central baselines, as a first one does (`dominantBaselineOf`); a grid put
-back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end.
+central baselines, as a first one does (`dominantBaselineOf`). A grid put
+back across after it is laid out (`vertical-lr`) reads them as its first
+ones are read there (`mirroredLastBaselineIn`), each line moved whole, so
+**anything new that reads a baseline of a box `reflectFrame` puts back goes
+through `mirroredLines`**, or it reads the line that was put back across.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a

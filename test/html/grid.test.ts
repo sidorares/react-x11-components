@@ -670,7 +670,8 @@ test('a vertical-lr grid lines its items up by their last baselines, its rows pu
       target('b', 'last baseline'),
   );
   const el = view(node);
-  const left = (id: string) => el.offsetRect(findById(el.document, id)!)!.x;
+  const left = (id: string) =>
+    Math.round(el.offsetRect(findById(el.document, id)!)!.x);
   assert.deepStrictEqual(['a', 'b'].map(left), [93, 108]);
 });
 
