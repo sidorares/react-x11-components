@@ -358,6 +358,63 @@ test("a worklet's module says it is the worklet's, and what an <embed> or an <ob
   }
 });
 
+test("an <object>'s request is made once, for the image the store asks for and the frame a host loads", async () => {
+  // WPT's fetch/metadata/object: the store's request and the frame's were
+  // two, and record-header.py answers a key it has recorded with a 500
+  const sent: string[] = [];
+  const network = new HtmlNetwork({
+    fetch: async (url) => {
+      sent.push(url);
+      return new Response('<p>hi', {
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+  const url = 'https://b.example/doc';
+  const image = await network.resource(
+    url,
+    'image',
+    PAGE,
+    undefined,
+    undefined,
+    undefined,
+    {
+      element: new Element('object', {}),
+    },
+  );
+  const frame = await network.request(
+    {
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.deepEqual(sent, [url]);
+  assert.equal(image?.type, 'text/html');
+  assert.equal(new TextDecoder().decode(frame.bytes), '<p>hi');
+  // and only once: a third asks again
+  await network.request(
+    {
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.equal(sent.length, 2);
+});
+
 test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Access: none, and nothing else does', async () => {
   // WPT's fetch/metadata/generated: an image of another site's, a fetch of
   // one with credentials included, a frame's document
