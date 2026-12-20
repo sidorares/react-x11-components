@@ -19452,10 +19452,9 @@ export class DomHost {
    */
   private _blobResponse(src: string): FetchResponse | null {
     const url = src.split('#')[0];
-    for (let host: DomHost | null = this; host; host = host.frameParent) {
-      if (host !== this && !this._sameOrigin(src)) break;
+    const found = (host: DomHost): FetchResponse | null => {
       const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') continue;
+      if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
       return {
         url: src,
@@ -19466,6 +19465,37 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+    };
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      if (host !== this && !this._sameOrigin(src)) break;
+      const answer = found(host);
+      if (answer) return answer;
+    }
+    // the blob URL store is the agent's (File API 8.3), not a realm's: a
+    // realm of the page of the URL's origin made it, a window's or a
+    // frame's, whichever realm sends a frame there — WPT's
+    // RemoteContextHelper makes its blob in the test's page and has another
+    // window open it, or put it in a frame
+    let origin: string;
+    try {
+      origin = new URL(url.slice(5)).origin;
+    } catch {
+      return null;
+    }
+    if (origin === 'null') return null;
+    const others = new Set<DomHost>();
+    for (const slot of this._s.windows?.slots ?? []) {
+      if (slot.runner?.host) others.add(slot.runner.host);
+    }
+    for (const frame of this._s.frameList) {
+      const shown = this._s.frames.get(frame);
+      const host = shown && this._realmOf(shown);
+      if (host) others.add(host);
+    }
+    for (const host of others) {
+      if (host === this || host.origin !== origin) continue;
+      const answer = found(host);
+      if (answer) return answer;
     }
     return null;
   }

@@ -7620,7 +7620,10 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone.
+  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
+  same (`_blobResponse`): the realms up its frames first, then any realm of
+  the page tree of the URL's origin, a window's or a frame's, whichever
+  realm puts the frame in.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
