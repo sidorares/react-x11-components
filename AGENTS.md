@@ -5213,6 +5213,9 @@ its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
 canonical form of stays as written** (undefined from `colorLonghand`): a
 mix, a relative colour, `light-dark()`, a calculation only the cascade works
 out (`sign(1em - 10px)`).
+A declaration block a page reads is held to the same (`declarationsIn`): a
+rule's colours and a `style` attribute's read back in that form, as a CSS
+module's `cssText` does in Chrome, where they were kept as written.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -6761,6 +6764,14 @@ closes a way out a DOM binding opens by accident:
   `load` no more (`ResourceStore.abandon`, HTML's "abort the image
   request"), and one adopted into another document is asked for there
   (`_adopt` through `_imagesMade`).
+- **What a page reads of an `<img>`'s size is its content box where it is
+  drawn, and else its attribute or its natural size** (`imageSize` in the
+  facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
+  (`nonNegativeInteger`), and a natural size that an SVG image with none of
+  its own takes from a default object of 300 by 150 through its ratio
+  (`defaultSized`, in `imageState`). **Anything new that answers a page an
+  image's size goes through those two**: `offsetWidth` counts the border,
+  and an image in the document under `display: none` is drawn nowhere.
 - **`currentSrc` is what "update the image data" selected, a microtask
   after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
   `imageSelected`). The host tells the page's realm of each relevant
@@ -7644,10 +7655,11 @@ closes a way out a DOM binding opens by accident:
   thread reads at module scope may say what worker it is**: that is
   `threadData`, after the await. A test that holds what a thread does as it
   starts turns the spare off first (`useSpareThreads(false)`, and awaits
-  it). **The spare is started once the worker that asked for a thread is up,
-  never beside it**: two threads loading their modules at once on a CI
+  it). **The spare is started once no worker's thread is loading, never beside
+  one** (`threadsLoading`): threads loading their modules at once on a CI
   runner of two cores took a worker's first message past the five seconds a
-  test gives it.
+  test gives it, and a page that starts several workers in one task has
+  them all loading when the first is up.
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from
@@ -9315,6 +9327,21 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  A box that is replaced by nothing has `replaced` `'none'`, a string, so
+  **anything that asks whether an `<object>` shows what it names asks
+  `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s
+  fallback waited for good.
+- **An `<object>` or an `<embed>` inside a media element, or inside an
+  `<object>` that shows what it names, loads nothing** (`_plugInLoads`, HTML
+  4.8.6 and 4.8.7), and one inside an `<object>` still loading waits for it
+  (`_insideDeciding`), loaded once it falls back. What an `<object>` came to
+  is noted as it is decided (`_objectShown`): its fallback where it has no
+  `data`, a `javascript:` one, a response of 400 or more, or a type nothing
+  here shows (`objectShowsType`: a plugin's), and what it names otherwise.
+  One whose `data` is no URL, or that nothing fetches for, or whose fetch
+  failed, also hears `error` and no `load` (`_objectFailed`).
+  **Anything new that decides what an `<object>` represents calls
+  `_objectShown`**, or what waits inside it never loads.
 - **An `<iframe>` whose document has no realm hears `load` from the view over
   it** (`followFrame`, `frameViewLoaded`): only a view asks for a document's
   images, and HTML's frame `load` waits for them, so told as the document
