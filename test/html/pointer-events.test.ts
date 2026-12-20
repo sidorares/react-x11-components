@@ -762,3 +762,33 @@ test('a press on a button whose commandfor shows a popover is a press on that po
   await p.release();
   assert.deepEqual(p.log, ['open', 'closed']);
 });
+
+test('an access key’s chord clicks its element as the keyboard does, at no point, and types nothing', async () => {
+  // HTML 6.7.3; WPT's uievents/interface/keyboard-accesskey-click-event:
+  // a click the keyboard makes is trusted, of pointer -1, and its offsets
+  // are 0 (w3c/csswg-drafts#1070)
+  const p = await page(
+    `<button id="b" accesskey="g">go</button>
+    <input id="i">
+    <script>
+    console.log(navigator.platform);
+    const b = document.getElementById('b');
+    console.log(b.accessKeyLabel.length > 0);
+    for (const n of ['pointerdown', 'mousedown', 'click'])
+      b.addEventListener(n, (e) =>
+        console.log(n, e.isTrusted, e.pointerId, e.clientX, e.screenY, e.offsetX));
+    document.getElementById('i').focus();
+  </script>`,
+  );
+  await p.step();
+  const mac = p.log[0] === 'MacIntel';
+  assert.equal(p.log[1], 'true');
+  p.log.length = 0;
+  const hold = mac ? [0xffe3, 0xffe9] : [0xffe9];
+  const codes = hold.map((s) => p.server.keymap.keycodeForKeysym(s));
+  for (const c of codes) p.server.injectKey(c, true);
+  await p.key(0x67);
+  for (const c of codes.reverse()) p.server.injectKey(c, false);
+  await p.step();
+  assert.deepEqual(p.log, ['click true -1 0 0 0']);
+});

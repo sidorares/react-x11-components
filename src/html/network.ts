@@ -1240,7 +1240,92 @@ export class HtmlNetwork {
    * but where the caller asks for the responses on the way in `hops`, which
    * it cannot see.
    */
-  private async _exchange(
+  /**
+   * An `<object>`'s or an `<embed>`'s request, shared once between the two
+   * that make it: the resource store asks for what it holds as an image,
+   * and a host that runs its document's scripts loads it as a frame, where
+   * a browser fetches it once. The first is buffered and kept, and the
+   * second asker of the same URL takes a copy of it rather than the server
+   * hearing the request twice, which a server that records it, as WPT's
+   * `record-header.py` does, answers with an error. Kept a few seconds at
+   * most (`OBJECT_SHARED_MS`), and only for a GET.
+   */
+  private _objectFetches = new Map<
+    string,
+    { held: Promise<HeldObject | null>; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  private _exchange(
+    url: string,
+    init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
+      clock?: ResourceClock;
+    },
+    cookies: CookieRequest | null,
+    manual = false,
+    hops: HtmlDocumentHop[] | null = null,
+    cors: { origin: string; credentials: string } | null = null,
+    metadata: FetchMetadata | null = null,
+    nextHop: ((url: string) => string | null) | null = null,
+    authenticate = false,
+  ): Promise<ResponseLike> {
+    const once = () =>
+      this._exchangeOnce(
+        url,
+        init,
+        cookies,
+        manual,
+        hops,
+        cors,
+        metadata,
+        nextHop,
+        authenticate,
+      );
+    if (
+      !metadata ||
+      !OBJECT_DESTINATIONS.has(metadata.destination) ||
+      manual ||
+      init.body !== undefined ||
+      (init.method ?? 'GET').toUpperCase() !== 'GET'
+    ) {
+      return once();
+    }
+    const kept = this._objectFetches.get(url);
+    if (kept) {
+      this._objectFetches.delete(url);
+      clearTimeout(kept.timer);
+      return kept.held.then((held) => {
+        if (!held) return once();
+        if (hops) hops.push(...held.hops);
+        return held.copy();
+      });
+    }
+    const own: HtmlDocumentHop[] = hops ?? [];
+    const made = this._exchangeOnce(
+      url,
+      init,
+      cookies,
+      manual,
+      hops ? own : null,
+      cors,
+      metadata,
+      nextHop,
+      authenticate,
+    );
+    const held = made.then(
+      (response) => holdObject(response, own),
+      () => null,
+    );
+    const timer = setTimeout(() => {
+      if (this._objectFetches.get(url)?.held === held) {
+        this._objectFetches.delete(url);
+      }
+    }, OBJECT_SHARED_MS);
+    (timer as { unref?(): void }).unref?.();
+    this._objectFetches.set(url, { held, timer });
+    return held.then((h) => (h ? h.copy() : made));
+  }
+
+  private async _exchangeOnce(
     url: string,
     init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
       clock?: ResourceClock;
@@ -1325,6 +1410,19 @@ export class HtmlNetwork {
           headers,
           metadataHeaders(at, metadata, before, this._siteOf),
         );
+        // and whether a cross-site request that carries its cookies may use
+        // unpartitioned storage (Storage Access Headers, "set the
+        // `Sec-Fetch-Storage-Access` header"): `none`, since no grant of
+        // the `storage-access` permission reaches the network. Not for a
+        // top-level navigation, whose cookies are its own site's
+        if (
+          cookies?.credentials === 'include' &&
+          !cookies.topLevel &&
+          trustworthy(at) &&
+          this._crossSite(at, cookies.site, before)
+        ) {
+          headers['sec-fetch-storage-access'] = 'none';
+        }
       }
       if (referrer !== undefined) {
         delete headers.referer;
@@ -1501,6 +1599,20 @@ export class HtmlNetwork {
    *  (`Sec-Fetch-Site`). */
   private readonly _siteOf = (url: string): string | null =>
     this._cookies ? this._cookies.site(url) : plainSite(url);
+
+  /** Whether a request to `url`, which came through `before`, is
+   *  cross-site with the top-level document at `site` (Storage Access
+   *  Headers): any URL on its way of another site, or a document of no
+   *  origin, which is same-site with nothing. */
+  private _crossSite(
+    url: string,
+    site: string | null,
+    before: readonly string[],
+  ): boolean {
+    const top = site === null ? null : this._siteOf(site);
+    if (top === null) return true;
+    return [...before, url].some((at) => this._siteOf(at) !== top);
+  }
 
   /** Whether a request to `url` is same-site for its cookies (6265bis
    *  5.2): with its top-level document, or for a navigation with the
@@ -4910,4 +5022,60 @@ export function useHtmlNetwork(
 /** A body read whole, as the chunks a relay passes on. */
 async function* single(bytes: Uint8Array): AsyncIterable<Uint8Array> {
   if (bytes.length) yield bytes;
+}
+
+/** The destinations whose request a frame load and the resource store
+ *  share (`HtmlNetwork._objectFetches`). */
+const OBJECT_DESTINATIONS = new Set(['object', 'embed']);
+/** How long an `<object>`'s response is kept for the second asker. */
+const OBJECT_SHARED_MS = 5000;
+
+/** A response read whole, which hands out copies of itself. */
+interface HeldObject {
+  hops: HtmlDocumentHop[];
+  copy(): ResponseLike;
+}
+
+async function holdObject(
+  response: ResponseLike,
+  hops: HtmlDocumentHop[],
+): Promise<HeldObject> {
+  const parts: Uint8Array[] = [];
+  const reader = response.body?.getReader();
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) parts.push(value);
+    }
+  }
+  const bytes = concat(parts);
+  const at = [...hops];
+  return {
+    hops: at,
+    copy: () => ({
+      url: response.url,
+      status: response.status,
+      statusText: response.statusText,
+      redirected: response.redirected,
+      headers: response.headers,
+      body: response.body
+        ? {
+            getReader() {
+              let read = false;
+              return {
+                read: async () => {
+                  if (read || !bytes.length) return { done: true };
+                  read = true;
+                  return { done: false, value: bytes };
+                },
+                cancel: async () => {
+                  read = true;
+                },
+              };
+            },
+          }
+        : null,
+    }),
+  };
 }

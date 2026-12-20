@@ -308,9 +308,10 @@ thead { display: table-header-group; }
 tbody { display: table-row-group; }
 tfoot { display: table-footer-group; }
 tr { display: table-row; }
-/* a form the parser put straight in a table, where it holds nothing
-   (HTML 15.3.8), is no box, whatever the page says */
-table > form, thead > form, tbody > form, tfoot > form, tr > form {
+/* a form the HTML parser put straight in a table, where it holds nothing
+   (HTML 15.3.8), is no box, whatever the page says; an XML document's is
+   a block, as in every engine (\`:-rx-html-document\`) */
+:is(table, thead, tbody, tfoot, tr) > form:where(:-rx-html-document) {
   display: none !important;
 }
 /* HTML's rendering rules: the rows are middle, and a cell takes its row's,

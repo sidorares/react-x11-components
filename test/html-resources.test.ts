@@ -3522,10 +3522,15 @@ withFonts(
     assert.ok(width('p4') < width('p5'), '500 is 500');
     assert.strictEqual(width('p9'), width('p5'), 'and 900 is 500');
     assert.ok(width('p9') < width('d9'), 'not the file’s 900');
-    // a face declared at one weight is the engine's to set, and so is a
-    // family that is not the document's
+    // a rule that names no weight is `auto`, every weight the file has
+    // (CSS Fonts 4, 4.3); a family that is not the document's is the
+    // engine's to set
     assert.match(boxOf(node, 'o7').style.fontFamily, /^html webfont/);
-    assert.strictEqual(axis('o7', 700), undefined, 'a rule with no range');
+    assert.deepStrictEqual(
+      axis('o7', 700),
+      { wght: 700 },
+      'a rule with no weight',
+    );
     assert.strictEqual(axis('m7', 700), undefined, 'a family of the system’s');
     assert.ok(handed.has('monospace 700'), 'which the engine was handed');
   },

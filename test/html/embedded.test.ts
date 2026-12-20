@@ -2696,3 +2696,34 @@ for (const scale of [1, 2]) {
     },
   );
 }
+
+scripted(
+  'an object and an embed that hold a document are child navigables of the window, counted and indexed as frames, and one that shows an image is not',
+  async () => {
+    // WPT's fetch/metadata/embed: `window.frames[window.length - 1]` was no
+    // window, as `length` and an index counted iframes and frames alone
+    const { until } = await framing(
+      `<iframe src="child.html"></iframe><object data="still.png"></object>${HEARS}<script>
+      addEventListener('load', () => {
+        const e = document.createElement('embed');
+        e.src = 'child.html';
+        e.onload = () => {
+          console.log('length ' + window.length);
+          console.log('embed ' + (window[1] && window[1].document.body.textContent.trim()));
+          window[1].location = 'other.html';
+          e.onload = () => console.log('navigated ' + window[1].document.body.textContent.trim());
+        };
+        document.body.appendChild(e);
+      });
+    </script>`,
+      {
+        'child.html': { type: 'text/html', body: '<body>Child</body>' },
+        'other.html': { type: 'text/html', body: '<body>Other</body>' },
+        'still.png': { type: 'image/png', body: '' },
+      },
+    );
+    await until('length 2');
+    await until('embed Child');
+    await until('navigated Other');
+  },
+);

@@ -257,6 +257,9 @@ export interface Stylesheet {
 export interface FeatureValuesRule {
   families: string[];
   values: [type: string, name: string, numbers: number[]][];
+  /** Its cascade layer, as a `@property`'s (`PropertyRule.layer`): a name
+   *  of a later layer's rule goes over one of an earlier layer's. */
+  layer?: readonly number[] | null;
 }
 
 const FEATURE_TYPES = new Set([
@@ -362,6 +365,11 @@ export interface FontFaceRule {
   /** The weights the face covers: `[400, 400]` for a static regular, a
    *  range for a variable face. */
   weight: [number, number];
+  /** Whether the rule named no weight: the descriptor is then `auto`, the
+   *  weights its file has (CSS Fonts 4, 4.3), which a variable face is set
+   *  across while it is matched as the `normal` it was always matched as
+   *  (`ranged` in `fonts.ts`). */
+  weightUnset?: true;
   style: 'normal' | 'italic';
   /** Whether the face was declared `oblique` rather than `italic`: both are
    *  a slanted face to an engine, and CSS matches them apart (CSS Fonts 4,
@@ -1000,7 +1008,7 @@ export function parseStylesheet(
           if (fn) (sheet.functions ??= []).push({ ...fn, media, layer });
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
-          if (rule) (sheet.featureValues ??= []).push(rule);
+          if (rule) (sheet.featureValues ??= []).push({ ...rule, layer });
         } else if (name === 'counter-style' && at.block !== null) {
           (sheet.counterStyles ??= []).push({
             prelude: at.prelude,
@@ -4483,6 +4491,7 @@ function parseFontFace(
   let family: string | null = null;
   let src: string | null = null;
   let weight: [number, number] = [400, 400];
+  let weightUnset = true;
   let style: 'normal' | 'italic' = 'normal';
   let oblique = false;
   let stretch: [number, number] | null = null;
@@ -4518,6 +4527,7 @@ function parseFontFace(
       const read = faceWeight(d.value);
       if (read) {
         weight = read;
+        weightUnset = false;
         written.weight = d.value;
       }
     } else if (d.prop === 'font-style') {
@@ -4556,6 +4566,7 @@ function parseFontFace(
     family,
     sources,
     weight,
+    ...(weightUnset && { weightUnset: true as const }),
     style,
     ...(oblique && { oblique: true as const }),
     stretch,
@@ -4736,7 +4747,10 @@ export function scriptFontFace(
  *  them is no value of its descriptor. */
 export function faceMatching(
   init: FontFaceInit,
-): Pick<FontFaceRule, 'weight' | 'style' | 'oblique' | 'stretch'> | null {
+): Pick<
+  FontFaceRule,
+  'weight' | 'weightUnset' | 'style' | 'oblique' | 'stretch'
+> | null {
   const weight = faceWeight(init.weight ?? 'normal');
   const stretch = init.stretch === undefined ? null : faceStretch(init.stretch);
   const slant = (init.style ?? 'normal').trim().toLowerCase();
@@ -4746,9 +4760,43 @@ export function faceMatching(
   }
   return {
     weight,
+    ...(init.weight === undefined && { weightUnset: true as const }),
     style: slant === 'normal' ? 'normal' : 'italic',
     ...(/^oblique\b/.test(slant) && { oblique: true as const }),
     stretch,
+  };
+}
+
+/**
+ * A face `new FontFace` made, as a page's setters left it: its family, its
+ * matching descriptors and its `unicode-range`, which a page may change
+ * after making it (CSS Font Loading 3, 2.1), each read as the constructor
+ * reads it. Null where one is no value of its kind, and the face is as it
+ * was.
+ */
+export function faceUpdated(
+  rule: FontFaceRule,
+  name: string,
+  init: FontFaceInit,
+): FontFaceRule | null {
+  const matching = faceMatching(init);
+  if (!matching) return null;
+  const unicodeRange =
+    init.unicodeRange === undefined ? null : unicodeRanges(init.unicodeRange);
+  if (init.unicodeRange !== undefined && !unicodeRange) return null;
+  const { weightUnset: _unset, ...rest } = rule;
+  return {
+    ...rest,
+    family: faceFamily(name) ?? name,
+    ...matching,
+    // `U+0-10FFFF` is every code point, which no range at all stands for
+    unicodeRange:
+      unicodeRange &&
+      unicodeRange.length === 1 &&
+      unicodeRange[0][0] === 0 &&
+      unicodeRange[0][1] >= 0x10ffff
+        ? null
+        : unicodeRange,
   };
 }
 
