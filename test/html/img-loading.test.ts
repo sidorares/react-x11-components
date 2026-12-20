@@ -542,6 +542,46 @@ test('the window is loaded after the images, in the document and out of it', asy
   assert.deepEqual(await logged(page, 3), ['in', 'out', 'window']);
 });
 
+test("an <img>'s width is its content box where it is drawn, and else its attribute, read as a non-negative integer, or its natural size", async () => {
+  const page = await show(
+    '<img id="a" src="a.png" style="border: 5px solid; padding: 3px">' +
+      '<div style="display: none"><img id="b" src="a.png"></div>' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var a = document.getElementById("a"), b = document.getElementById("b");' +
+      '  var c = new Image(); c.src = "a.png";' +
+      '  var out = [a.width, b.width];' +
+      '  ["0", "10px", "50%", "0.5", "-0", "-10", "x"].forEach(function (v) {' +
+      '    c.setAttribute("width", v); out.push(c.width); });' +
+      '  log(out.join(" "));' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['10 10 0 10 50 0 0 10 10']);
+});
+
+test('an SVG image with no size of its own is 300 by 150 to a page, or as its ratio makes it', async () => {
+  const svg = (attrs: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}><rect width="10" height="10"/></svg>`,
+    );
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var out = [];' +
+      '  document.querySelectorAll("img").forEach(function (i) {' +
+      '    out.push(i.naturalWidth + "x" + i.naturalHeight); });' +
+      '  log(out.join(" "));' +
+      '});</script>' +
+      '<img src="none.svg"><img src="wide.svg"><img src="tall.svg"><img src="w.svg">',
+    {
+      'none.svg': svg(''),
+      'wide.svg': svg('viewBox="0 0 400 100"'),
+      'tall.svg': svg('viewBox="0 0 100 200"'),
+      'w.svg': svg('width="90" viewBox="0 0 100 200"'),
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['300x150 300x75 75x150 90x180']);
+});
+
 test('a srcset out of the document is chosen for the display, and is its density across', async () => {
   const page = await show(
     '<script>var i = new Image();' +

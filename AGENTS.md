@@ -6733,6 +6733,14 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+- **What a page reads of an `<img>`'s size is its content box where it is
+  drawn, and else its attribute or its natural size** (`imageSize` in the
+  facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
+  (`nonNegativeInteger`), and a natural size that an SVG image with none of
+  its own takes from a default object of 300 by 150 through its ratio
+  (`defaultSized`, in `imageState`). **Anything new that answers a page an
+  image's size goes through those two**: `offsetWidth` counts the border,
+  and an image in the document under `display: none` is drawn nowhere.
 - **`currentSrc` is what "update the image data" selected, a microtask
   after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
   `imageSelected`). The host tells the page's realm of each relevant
