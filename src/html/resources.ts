@@ -331,6 +331,10 @@ interface Entry {
   /** Whether only a lazy image has asked for it, which holds no `load`
    *  (`request`'s `lazily`). */
   lazily?: boolean;
+  /** An image whose element went on to another source before it came,
+   *  which holds no `load` any more (HTML's "abort the image request")
+   *  until something asks for it again (`abandon`). */
+  abandoned?: boolean;
   /** Whether a paint asked for it as an image, a background's or a mask's:
    *  that it came to nothing is told, since a mask of an image that fails
    *  is drawn otherwise than one still on its way (`_fail`). */
@@ -449,9 +453,21 @@ export class ResourceStore {
   get pending(): number {
     let n = 0;
     for (const entry of this._entries.values()) {
-      if (entry.state === 'pending' && !entry.lazily) n += 1;
+      if (entry.state === 'pending' && !entry.lazily && !entry.abandoned) {
+        n += 1;
+      }
     }
     return n;
+  }
+
+  /** An image an `<img>` asked for that it no longer shows, and nothing
+   *  else waits on: still on its way, it holds the document's `load` no
+   *  more. Whatever else asked for it asks again, and holds it again. */
+  abandon(key: string): void {
+    const entry = this._entries.get(key);
+    if (entry?.state === 'pending' && entry.asked === 'image') {
+      entry.abandoned = true;
+    }
   }
 
   private _done(key: string): void {
@@ -495,6 +511,7 @@ export class ResourceStore {
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
+      known.abandoned = false;
       if (!request.speculative) known.quiet = false;
       if (paintOnly && request.kind === 'image') known.paints = true;
       if (!request.speculative) notePainter(known, request.element);

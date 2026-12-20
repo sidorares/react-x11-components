@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, test as nodeTest } from 'node:test';
 import type { TestContext } from 'node:test';
+import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
 import {
@@ -1397,6 +1398,53 @@ test('a doctype with no name is named the empty string', async () => {
   );
   assert.equal(doc.text('out'), '""');
 });
+
+/** Whether the runtime's modules say what each of their imports is
+ *  (`moduleRequests`), which the engine fetches a graph whole by: Node 20's
+ *  name their specifiers alone, and link a graph as they fetch it. */
+const LISTS_REQUESTS = (() => {
+  const Module = (
+    vm as unknown as { SourceTextModule?: new (s: string) => object }
+  ).SourceTextModule;
+  try {
+    return !!Module && 'moduleRequests' in new Module('');
+  } catch {
+    return false;
+  }
+})();
+
+test(
+  'async module scripts run as each is here, in no order, inline or not',
+  {
+    skip: !LISTS_REQUESTS && "the runtime's modules name no import's type",
+  },
+  async () => {
+    let release!: () => void;
+    const slow = new Promise<string>((done) => {
+      release = () => done('window.order.push("slow-dep");');
+    });
+    const doc = await hosted(
+      '<p id="out">-</p><script>window.order = [];</script>' +
+        '<script type="module" async src="slow.js"></script>' +
+        '<script type="module" async>import "./slow2.js"; order.push("slow");</script>' +
+        '<script type="module" async src="fast.js"></script>' +
+        '<script type="module" async>import "./fast2.js"; order.push("fast");' +
+        'setTimeout(function () { document.getElementById("out").textContent = order.join(","); }, 0);</script>',
+      {
+        scripts: {
+          'https://example.test/dir/slow.js': slow,
+          'https://example.test/dir/slow2.js': slow,
+          'https://example.test/dir/fast.js': 'window.order.push("fast-dep");',
+          'https://example.test/dir/fast2.js': 'window.order.push("fast-dep");',
+        },
+      },
+    );
+    const end = Date.now() + 3000;
+    while (doc.text('out') === '-' && Date.now() < end) await settle(20);
+    release();
+    assert.equal(doc.text('out'), 'fast-dep,fast-dep,fast');
+  },
+);
 
 test('document.write once the parse is over opens the document and replaces it, but not from a module or a script from a file as they run', async () => {
   const doc = await hosted(
@@ -3580,6 +3628,41 @@ test(
     await until(() => said.posted === 1);
     await until(() => unref.mock.callCount() > 0);
     workers.end(first);
+  },
+);
+
+test(
+  'the thread started ahead waits for every worker loading, where a page starts several in one task',
+  { timeout: 120_000 },
+  async (t) => {
+    // cross-origin-reads' embedder policy test starts three workers at once,
+    // and a spare started once the first was up loaded beside the other two
+    await useSpareThreads(false);
+    const { said, start, until } = bareWorkers(t, undefined, true);
+    // each thread's 'up' is counted as it is emitted, before any listener
+    let up = 0;
+    const emit = Worker.prototype.emit;
+    t.mock.method(
+      Worker.prototype,
+      'emit',
+      function (this: Worker, event: string, ...rest: unknown[]) {
+        if (
+          event === 'message' &&
+          (rest[0] as { kind?: string })?.kind === 'up'
+        ) {
+          up += 1;
+        }
+        return emit.call(this, event, ...rest);
+      },
+    );
+    const upAtSpare: number[] = [];
+    t.mock.method(Worker.prototype, 'unref', function () {
+      upAtSpare.push(up);
+    });
+    for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
+    await until(() => said.posted === 3);
+    await until(() => upAtSpare.length > 0);
+    assert.ok(upAtSpare[0] >= 3, `spare made with ${upAtSpare[0]} of 3 up`);
   },
 );
 
@@ -20933,6 +21016,46 @@ test('an <object> a drawing or a <math> holds loads nothing, as one a <foreignOb
   assert.deepEqual(asked, ['c.html']);
 });
 
+test('an <object> or <embed> in a media element, or in an <object> that shows what it names, loads nothing; one in an <object> that falls back loads', async () => {
+  const asked: string[] = [];
+  const files = new Proxy<Record<string, string>>(
+    {},
+    {
+      get(_, name) {
+        asked.push(String(name));
+        return `<p>${String(name)}</p>`;
+      },
+    },
+  );
+  await hostedFrames(
+    '<video><object data="in-video.html"></object></video>' +
+      '<object data="shown.html" style="width:50px;height:50px">' +
+      '<object data="in-shown.html"></object>' +
+      '<embed type="text/html" src="embed-in-shown.html"></object>' +
+      '<object data="data:application/x-does-not-exist,x" style="width:50px;height:50px">' +
+      '<object data="in-fallback.html"></object>' +
+      '<embed type="text/html" src="embed-in-fallback.html"></object>',
+    files,
+  );
+  const wanted = ['embed-in-fallback.html', 'in-fallback.html', 'shown.html'];
+  await waitFor(() => assert.deepEqual([...asked].sort(), wanted));
+  await settle(30);
+  assert.deepEqual([...asked].sort(), wanted);
+});
+
+test('an <object> whose data is no URL hears error and no load', async () => {
+  const doc = await hostedFrames(
+    '<p id="out">-</p><script>var o = document.createElement("object");' +
+      'o.onerror = function () { document.getElementById("out").textContent += "error"; };' +
+      'o.onload = function () { document.getElementById("out").textContent += "load"; };' +
+      'o.data = "http://test:test"; document.body.appendChild(o);</script>',
+    {},
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), '-error'));
+  await settle(30);
+  assert.equal(doc.text('page', 'out'), '-error');
+});
+
 test('a frame’s document reads no sheet from a <style> a <math> holds', async () => {
   // what Chromium, Firefox and WebKit each answer
   assert.deepEqual(
@@ -32019,6 +32142,28 @@ test("a <style>'s disabled is its sheet's, so a page turns the style off through
   );
   assert.equal(at - after, 30, `${at} then ${after}`);
   assert.equal(again, at);
+});
+
+test('a <link> given disabled has no sheet, and the sheet it had is owned by nothing', async () => {
+  // HTML 4.6.7.12, the `disabled` attribute: WPT's
+  // HTMLLinkElement-disabled-001 and -002 hold a sheet and read its
+  // ownerNode straight after setting `disabled`
+  const doc = await hosted(
+    '<link id="l" rel="stylesheet" href="data:text/css,p{color:green}"><p id="out">-</p><script>' +
+      'var l = document.getElementById("l"), r = [], s = l.sheet;' +
+      'r.push(s.ownerNode === l); l.disabled = true;' +
+      'r.push(s.ownerNode, l.sheet, l.hasAttribute("disabled"));' +
+      'l.disabled = false; r.push(l.sheet !== null && l.sheet !== s, s.ownerNode);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    true,
+    null,
+    null,
+    true,
+    true,
+    null,
+  ]);
 });
 
 test('a document’s activeElement is the frame the focus is in, however deep, and hasFocus() holds of the focused document and those around it', async () => {
