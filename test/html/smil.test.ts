@@ -6,11 +6,11 @@
 // rest; what each case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitForPixel } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -271,4 +271,33 @@ test("an event named `end` runs no `onend`, which is `endEvent`'s", async () => 
      }).then(function () { seen.push(window.ran || 0); return seen; });`,
   );
   assert.deepEqual(out, [0, 'function', 'idl', 0]);
+});
+
+test("an inline drawing is drawn with what the page's SMIL sets, a use of an animated symbol in another drawing too", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's svg/animations reftests: what a page's SMIL set was read back
+  // through animVal, getComputedStyle and getCTM, and the drawing was drawn
+  // at rest
+  const page = await scriptedPage(
+    `<svg width="20" height="20" style="display:block">
+       <rect width="20" height="20" fill="#ff0000">
+         <set attributeName="fill" to="#008000" begin="0s" fill="freeze"/>
+       </rect>
+     </svg>
+     <svg width="20" height="20" style="display:block"><use href="#s"/></svg>
+     <svg style="display:none"><symbol id="s">
+       <rect width="20" height="20" fill="#ff0000">
+         <set attributeName="fill" to="#008000" begin="0s" fill="freeze"/>
+       </rect>
+     </symbol></svg>`,
+  );
+  await waitForPixel(page.result.ctx, 10, 10, '#008000', {
+    message: 'the set fill',
+    tolerance: 2,
+  });
+  await waitForPixel(page.result.ctx, 10, 30, '#008000', {
+    message: "the symbol's set fill, through the use",
+    tolerance: 2,
+  });
+  page.result.unmount();
 });

@@ -11594,9 +11594,18 @@ it shows the frame its clock has come to.
 GIF): `scripts/smil.ts`, which closes over nothing, runs over a stand-in of
 the image's tree, and what it sets goes in `ANIMATED`, which the image's copy
 writes over its attributes (`animatedAttribs`). An inline drawing's SMIL is
-the page's scripts', and is still drawn at rest. **Anything new that hands
-an SVG image to paint passes it through `_svgFrameOf`**, or it is drawn as
-written; and a drawing that animates keeps no raster.
+the page's scripts', which write what it sets into the same `ANIMATED`
+(the host's `smil` op), and the drawing's copy writes it over its attributes
+as an image's does (`_pageSmil`): a drawing that holds an animation, or
+whose `<use>` names an element of the document that does (`usesAnimated`).
+Each element the page's SMIL sets something new on is told to the view as a
+change of `-rx-smil`, an attribute no element has, which draws the drawing
+it is in again and those that name it (`inlineDrawing`, `Named`), and
+`animatedGeneration` moves, which the copy is made again for. It had been
+read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
+rest. **Anything new that hands an SVG image to paint passes it through
+`_svgFrameOf`**, or it is drawn as written; and a drawing that animates
+keeps no raster, an inline one as much as an image (`keptAs`).
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -11862,10 +11871,16 @@ learns about taint, `filterGraphOf` learns too.**
 the document draws it alone on a surface around its box and lays the surface
 over what the drawing drew under it with the mode, at the opacity of the
 group around the object.
-A `<g>` with `isolation: isolate` and something in it that blends is a job
-too, drawn alone over nothing, so what blends in it meets only the group.
+A `<g>` with `isolation: isolate`, or a `will-change` that names a property
+that would make it a group (`isolates`), and something in it that blends is
+a job too, drawn alone over nothing, so what blends in it meets only the
+group.
 The drawing's root isolates nothing of its own, and blends meet the page
-under it, as a non-isolated group does, unless the root's box is grouped.
+under it, as a non-isolated group does, unless the root's box is a stacking
+context, which paints it as an isolated group (`drawingBlends`, in
+`isolatesBlending`): `contain: paint`, a flex item's `z-index`, a sticky box.
+And **a `<use>` of what blends is copied** (`expandTo`), whatever else it
+needs: left to `SvgView`, which draws it as `normal`, it blended nothing.
 Two things are load-bearing.
 **Where no painter is handed, a job with no list draws its element as it
 is** (`handed` in `draw`), where a filter job without one draws nothing. An
