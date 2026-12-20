@@ -1417,6 +1417,38 @@ test('a secure page’s image redirected to an insecure URL is asked for securel
   assert.deepEqual(asked, [`${site}/hop1`, `${site}/landed1`, `${site}/hop2`]);
 });
 
+test('an image a server answers with an error status is its body where that is a picture, and nothing where it is not', async (t) => {
+  const site = 'https://site.example';
+  const png = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0,
+  ]);
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) =>
+    String(input).includes('/picture')
+      ? new Response(png, {
+          status: 404,
+          headers: { 'content-type': 'image/png' },
+        })
+      : new Response('<p>not found</p>', {
+          status: 404,
+          headers: { 'content-type': 'text/html' },
+        }),
+  );
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const resources = network.resources(`${site}/page`);
+  const picture = await resources({
+    url: `${site}/picture`,
+    kind: 'image',
+    element: new Element('img', {}),
+  });
+  assert.equal(picture?.kind, 'image');
+  const page = await resources({
+    url: `${site}/page404`,
+    kind: 'image',
+    element: new Element('img', {}),
+  });
+  assert.equal(page, null);
+});
+
 test('an image redirected lands at the fragment it carried, or at the one its Location names', async (t) => {
   // Fetch 4.4, "HTTP-redirect fetch", step 13: a `Location` with no
   // fragment takes the request's, and an SVG image's `:target` is where it
