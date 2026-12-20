@@ -357,3 +357,98 @@ test("a worklet's module says it is the worklet's, and what an <embed> or an <ob
     );
   }
 });
+
+test("an <object>'s request is made once, for the image the store asks for and the frame a host loads", async () => {
+  // WPT's fetch/metadata/object: the store's request and the frame's were
+  // two, and record-header.py answers a key it has recorded with a 500
+  const sent: string[] = [];
+  const network = new HtmlNetwork({
+    fetch: async (url) => {
+      sent.push(url);
+      return new Response('<p>hi', {
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+  const url = 'https://b.example/doc';
+  const image = await network.resource(
+    url,
+    'image',
+    PAGE,
+    undefined,
+    undefined,
+    undefined,
+    {
+      element: new Element('object', {}),
+    },
+  );
+  const frame = await network.request(
+    {
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.deepEqual(sent, [url]);
+  assert.equal(image?.type, 'text/html');
+  assert.equal(new TextDecoder().decode(frame.bytes), '<p>hi');
+  // and only once: a third asks again
+  await network.request(
+    {
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.equal(sent.length, 2);
+});
+
+test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Access: none, and nothing else does', async () => {
+  // WPT's fetch/metadata/generated: an image of another site's, a fetch of
+  // one with credentials included, a frame's document
+  const { network, seen } = recording({
+    'https://www.a.example/hop': 'https://b.example/hop',
+  });
+  const access = (url: string) => seen.get(url)!['sec-fetch-storage-access'];
+  await network.resource('https://b.example/img', 'image', PAGE);
+  assert.equal(access('https://b.example/img'), 'none');
+  await network.resource('https://www.a.example/img', 'image', PAGE);
+  assert.equal(access('https://www.a.example/img'), undefined, 'same-site');
+  // a hop that left the site says so from there on
+  await network.resource('https://www.a.example/hop', 'image', PAGE);
+  assert.equal(access('https://www.a.example/hop'), undefined);
+  assert.equal(access('https://b.example/hop'), 'none');
+  // CORS without credentials carries no cookies of another origin's
+  await network.resource('https://b.example/f.woff2', 'font', PAGE, undefined, {
+    origin: 'https://a.example',
+    mode: 'anonymous',
+  });
+  assert.equal(access('https://b.example/f.woff2'), undefined);
+  const ask = (url: string, credentials: 'include' | 'same-origin') =>
+    network.request(
+      { url, method: 'GET', headers: [], body: null, credentials },
+      PAGE,
+      new AbortController().signal,
+    );
+  await ask('https://b.example/included', 'include');
+  assert.equal(access('https://b.example/included'), 'none');
+  await ask('https://b.example/own', 'same-origin');
+  assert.equal(access('https://b.example/own'), undefined);
+  // a top-level navigation's cookies are its own site's
+  await network.html('https://b.example/top', {
+    source: { origin: 'https://a.example', user: false },
+  });
+  assert.equal(access('https://b.example/top'), undefined);
+});

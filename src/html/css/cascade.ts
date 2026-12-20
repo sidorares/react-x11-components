@@ -4442,6 +4442,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-rx-top': [],
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
+  '-rx-html-document': [],
   'has-slotted': [],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
@@ -9423,6 +9424,7 @@ export class Cascade {
         // in the container's CSS pixels (CSS Viewport 1, 5)
         const zoom = style.effectiveZoom;
         const root = this._root;
+        const rootZoom = root ? zoom / root.effectiveZoom : 1;
         const ctx: UnitContext = {
           em: style.fontSize,
           rem: root
@@ -9435,6 +9437,19 @@ export class Cascade {
               ? (this._lineHeightOf(root) * zoom) / root.effectiveZoom
               : this._lineHeightOf(style);
           },
+          // and its font-relative lengths of every kind the container's,
+          // the root's for the root's units, as a style's are
+          ex: () => this._exOf(style),
+          cap: () => this._capOf(style),
+          ch: () => this._chIn(style, style),
+          ic: () => this._icIn(style, style),
+          lh: () => this._lineHeightOf(style),
+          rex: () => this._rootFace(this._exOf(root ?? style) * rootZoom),
+          rcap: () => this._rootFace(this._capOf(root ?? style) * rootZoom),
+          rch: () =>
+            this._rootFace(this._chIn(root ?? style, root ?? style) * rootZoom),
+          ric: () =>
+            this._rootFace(this._icIn(root ?? style, root ?? style) * rootZoom),
           vw: this.viewportWidth * zoom,
           vh: this.viewportHeight * zoom,
           viewport: this._queryViewportRead,
@@ -15013,13 +15028,19 @@ export const NAMESPACE_PSEUDOS = {
 /** Whether an element is in a document in quirks mode: what its tree is
  *  in, through the shadow trees it is in, is one. */
 function inQuirksDocument(el: Element): boolean {
+  const at = topThroughHosts(el);
+  return isDocument(at) && isQuirksDocument(at);
+}
+
+/** The top of the tree an element is in, through the hosts of the shadow
+ *  trees it is in: its document, where it is in one. */
+function topThroughHosts(el: Element): AnyNode {
   let at: AnyNode = el;
   for (;;) {
     while (at.parent) at = at.parent;
-    if (!(at instanceof ShadowRoot)) break;
+    if (!(at instanceof ShadowRoot)) return at;
     at = at.host;
   }
-  return isDocument(at) && isQuirksDocument(at);
 }
 
 /** `:root` is the `<html>` element: the one a browser implies around a
@@ -15046,6 +15067,10 @@ const PSEUDOS = {
   // an element of a document in quirks mode, which the UA sheet's quirks
   // rules ask for (HTML 15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3)
   '-rx-quirks': (el: Element) => inQuirksDocument(el),
+  // an element of no XML document: what the HTML parser can have made,
+  // which the UA sheet's rules for a form in a table are about (HTML
+  // 15.3.8, WPT's form-in-tables-xhtml)
+  '-rx-html-document': (el: Element) => !isXmlDocument(topThroughHosts(el)),
   ...NAMESPACE_PSEUDOS,
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
