@@ -5059,6 +5059,9 @@ box's, `vertical-lr` in `vertical-rl` or the other way round, has its first
 baseline in the last baseline group and its last in the first
 (`baselineGroup`), as all three engines pair them: **anything new that groups
 a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
+Such an item's lines are put back across it after the row is laid out
+(`reflectFrame`), so the baseline it is aligned by is read mirrored across
+its content box (`alignedBaseline`).
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
