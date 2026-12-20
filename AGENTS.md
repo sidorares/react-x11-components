@@ -11871,10 +11871,16 @@ learns about taint, `filterGraphOf` learns too.**
 the document draws it alone on a surface around its box and lays the surface
 over what the drawing drew under it with the mode, at the opacity of the
 group around the object.
-A `<g>` with `isolation: isolate` and something in it that blends is a job
-too, drawn alone over nothing, so what blends in it meets only the group.
+A `<g>` with `isolation: isolate`, or a `will-change` that names a property
+that would make it a group (`isolates`), and something in it that blends is
+a job too, drawn alone over nothing, so what blends in it meets only the
+group.
 The drawing's root isolates nothing of its own, and blends meet the page
-under it, as a non-isolated group does, unless the root's box is grouped.
+under it, as a non-isolated group does, unless the root's box is a stacking
+context, which paints it as an isolated group (`drawingBlends`, in
+`isolatesBlending`): `contain: paint`, a flex item's `z-index`, a sticky box.
+And **a `<use>` of what blends is copied** (`expandTo`), whatever else it
+needs: left to `SvgView`, which draws it as `normal`, it blended nothing.
 Two things are load-bearing.
 **Where no painter is handed, a job with no list draws its element as it
 is** (`handed` in `draw`), where a filter job without one draws nothing. An
