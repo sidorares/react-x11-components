@@ -1055,6 +1055,56 @@ test("a frame behind a parent of another origin has the page for its top: its ow
   assert.equal(await s.until(`${other} other heard`), 'back other');
 });
 
+test("a blob URL one realm made loads in a frame another realm of the page puts in, of the URL's origin", async () => {
+  // File API 8.3: the blob URL store is the agent's, not a realm's, so a
+  // window's frame finds the opener's blob, as WPT's RemoteContextHelper
+  // has another window frame a blob its test page made
+  const s = await scene(
+    pressed(`
+      window.u = URL.createObjectURL(new Blob(['<p>from the opener</p>'], { type: 'text/html' }));
+      window.open('${APP}popup');
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.onload = () => console.log('framed', f.contentDocument.body.textContent);
+        f.src = opener.u;
+        document.body.append(f);
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('framed'), 'from the opener');
+});
+
+test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
+  // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
+  // a frame of another origin than its top reads the window that opened the
+  // top, and a message to it comes from no window that one can name
+  const s = await scene(
+    pressed(`
+      window.open('${APP}popup');
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin, e.source);
+      });
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}framed';
+        document.body.append(f);
+      `),
+      [`${PROVIDER}framed`]: page(`
+        console.log('opener', top.opener !== null, top.opener === top.opener);
+        top.opener.postMessage('hi', '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
+  assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
+});
+
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
   // HTML 7.2.3.3: a window of another origin is still indexed, an index
   // past its frames is a SecurityError, and what it holds crosses origins
