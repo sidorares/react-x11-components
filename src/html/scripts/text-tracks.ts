@@ -1451,11 +1451,13 @@ export function installTextTracks(D: TextTrackDeps): {
     for (const [cue] of entering)
       events.push([cue, 'enter', cueState(cue).start]);
     for (const [cue] of exiting) events.push([cue, 'exit', exitAt(cue)]);
+    // by time, then by the cues' order, and of one cue at one time its
+    // enter before its exit (4.8.11.8, "time marches on", step 13)
     events.sort(
       (a, b) =>
         a[2] - b[2] ||
-        (a[1] === b[1] ? 0 : a[1] === 'exit' ? -1 : 1) ||
-        byTime([a[0], null], [b[0], null]),
+        byTime([a[0], null], [b[0], null]) ||
+        (a[1] === b[1] ? 0 : a[1] === 'enter' ? -1 : 1),
     );
     D.later(() => {
       for (const [cue, type] of events) D.fire(cue, new Event(type));

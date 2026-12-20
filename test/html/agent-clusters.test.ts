@@ -257,3 +257,22 @@ test('a top-level document with COOP and COEP keeps the constructor for its grou
   assert.equal(await s.until('page'), 'function true false');
   assert.equal(await s.until('frame'), 'function true false');
 });
+
+test("a module the constructor made, whose bytes nothing kept, still posts: another cluster's frame hears a messageerror, and the sender throws nothing", async () => {
+  const s = await page(
+    `<iframe src="${SUB}"></iframe><script>
+      const f = document.querySelector('iframe');
+      addEventListener('message', (e) => console.log('heard ' + e.data));
+      f.onload = () => {
+        let thrown = 'none';
+        try {
+          f.contentWindow.postMessage(new WebAssembly.Module(new Uint8Array(${WASM})), '*');
+        } catch (e) { thrown = e.name; }
+        console.log('thrown ' + thrown);
+      };
+    </script>`,
+    { [SUB]: [['origin-agent-cluster', '?1']] },
+  );
+  assert.equal(await s.until('thrown'), 'none');
+  assert.equal(await s.until('heard'), 'messageerror');
+});

@@ -1640,6 +1640,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onDomEvent,
     sandbox,
     topLayer,
+    // owed until its stop is mounted, which an option of a picker just
+    // opened has none of yet
+    focus: (el) => {
+      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
       else setDomRevision((n) => n + 1);
@@ -1746,6 +1751,19 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [onDomEvent],
   );
 
+  // what an image came to, held behind a script the parse waits at
+  // (`useParsedOnceLaidOut`)
+  const imageTold = props._onImage ?? (onDomEvent ? handleSheet : undefined);
+  const imageToldRef = React.useRef(imageTold);
+  imageToldRef.current = imageTold;
+  const handleImage = React.useCallback(
+    (element: Element, outcome: 'load' | 'error') => {
+      const told = imageToldRef.current;
+      if (told) lifecycle.imageHeld(told, element, outcome);
+    },
+    [lifecycle.imageHeld],
+  );
+
   const selectionColor =
     props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
 
@@ -1785,7 +1803,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onCssEventsOwed: props._onCssEventsOwed,
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
-    onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
+    onImage: imageTold ? handleImage : undefined,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,

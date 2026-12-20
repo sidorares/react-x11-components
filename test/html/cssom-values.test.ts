@@ -29,6 +29,18 @@ async function inPage(markup: string, code: string): Promise<unknown> {
   return out;
 }
 
+test("a rule's colours, and a style attribute's, read back in their canonical form", async () => {
+  const out = await inPage(
+    '<style id="s">#e { background-color: #FF0000; color: RED; border-color: hsl(120 100% 50%) }</style><div id="e" style="outline-color: #00f"></div>',
+    `var rule = document.querySelector('style#s').sheet.cssRules[0];
+     return [rule.cssText, document.getElementById('e').style.cssText];`,
+  );
+  assert.deepEqual(out, [
+    '#e { background-color: rgb(255, 0, 0); color: red; border-color: rgb(0, 255, 0); }',
+    'outline-color: rgb(0, 0, 255);',
+  ]);
+});
+
 test('a value kept as written serializes its numbers, strings and urls as CSSOM does', async () => {
   const cases = [
     ['background-position', '.5% -.5%'],
@@ -64,7 +76,8 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     'url("http://localhost/b.png")',
     'url("http://localhost/c.png")',
     'translate3d(1.5px, 2px, 0)',
-    '#0f0',
+    // a colour in its canonical form, as `el.style` keeps one it is set to
+    'rgb(0, 255, 0)',
     'col-1 / 2',
     'var(--x, .5px)',
   ]);

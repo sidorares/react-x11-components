@@ -2826,6 +2826,13 @@ shuts a control's picker goes through `pickerChanged`**, or the menu and
 `:open` come apart. A core before `open` hands both props to the trigger's
 box, which is how `holdsOpen` tells, so they go on the `<Select>` itself
 and never on a box around it.
+**A customizable drop-down's picker holds the focus while it is open**: its
+options are focusable areas then (`focusableElement`), the selected one, or
+the first enabled, takes the focus as `pickerChanged` opens it, the keys on
+an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
+picker that shuts with the focus in it gives it back to its select. The
+option has no stop yet as the picker opens, so the focus is owed to it
+(`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
@@ -3228,6 +3235,33 @@ item. **Anything that reads `text-overflow` for a block's lines reads it
 from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
+
+**A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
+CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the
+line's end edge as it is drawn, so in a line with runs of the other
+direction — an override, Hebrew in a left-to-right block, Latin in a
+right-to-left one — what it keeps is no one piece of the text, and the
+engine's own ellipsis and `clipText`, which cut in the text's order, hid the
+wrong letters. Such a block's lines are cut a piece at a time (`mayTurn`, in
+`cutApart`), and a text whose runs turn keeps its layout whole and is drawn
+clipped to what it keeps. Three things are load-bearing. **`shown` is from
+the left of the text's line of its layout** (`drawX` and the line's `x`),
+never document coordinates: every pass that moves a line moves `drawX`, and
+`detachUncut` lays the line out again on its own, at another `drawX`.
+**`clipText`'s fit takes `CUT_SLACK`** as the rest of the cut does: an
+ellipsis a hair wider than an `ch` left a monospace line a letter short with
+a gap. And **the clip's edges go to the nearest pixel**: rounded outward, two
+texts a hundredth of a pixel apart kept a descender's pixel in one and not
+the other. What is hidden is still in the layout, so a selection and a hit
+test still reach it.
+
+**A field's and a text area's lines are cut by their widget, not here**
+(`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
+the text, so `<Html>` hands its `text-overflow` over, and core cuts a line
+only while nobody edits it and only where it does not wrap, which a text
+area says with `textWrap: 'nowrap'` (`ControlRect.noWrap`, from `white-space:
+pre` or `nowrap`, as `wrap="off"` sets it). Handed no wrap, core wrapped
+every line of a text area whatever its white space, and cut none.
 
 **Nothing is fetched, by construction, and nothing is executed unless the
 application turns it on.** `onResource` is the only way anything loads —
@@ -5038,14 +5072,22 @@ a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
-central baselines, as a first one does (`dominantBaselineOf`); a grid put
-back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end. And **an item with no baseline makes one up in its middle where the
+central baselines, as a first one does (`dominantBaselineOf`). A grid put
+back across after it is laid out (`vertical-lr`) reads them as its first
+ones are read there (`mirroredLastBaselineIn`), each line moved whole, so
+**anything new that reads a baseline of a box `reflectFrame` puts back goes
+through `mirroredLines`**, or it reads the line that was put back across.
+And **an item with no baseline makes one up in its middle where the
 box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
 `itemBaseline`, `centralBaseline`): a vertical box whose text is not set
 sideways. Made up at its line-under edge, an empty item stood its whole
 width beside a line of text. Anything new that makes up a vertical item's
 baseline asks `centralBaseline` of the alignment context.
+An item of a vertical flex row whose lines stack the other way from the
+box's, `vertical-lr` in `vertical-rl` or the other way round, has its first
+baseline in the last baseline group and its last in the first
+(`baselineGroup`), as all three engines pair them: **anything new that groups
+a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
@@ -5171,6 +5213,9 @@ its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
 canonical form of stays as written** (undefined from `colorLonghand`): a
 mix, a relative colour, `light-dark()`, a calculation only the cascade works
 out (`sign(1em - 10px)`).
+A declaration block a page reads is held to the same (`declarationsIn`): a
+rule's colours and a `style` attribute's read back in that form, as a CSS
+module's `cssText` does in Chrome, where they were kept as written.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -6594,6 +6639,12 @@ closes a way out a DOM binding opens by accident:
   `about:blank`, which `useScriptedHtml` turns into the document `window.open`
   made. **Nothing but the seam says a window may open**: no `popups`, and
   `window.open` is null, as "Nothing is fetched, by construction" has it.
+  **A frame's realm has no slot of its own, and still reaches the windows of
+  its group**: its `top` of another origin answers `opener` from the top's
+  slot (`topOpener`), and a message it posts to a window goes there as from
+  no window (`realmAt`'s `from` 0), since that window has no name for a
+  frame of another window. Anything new that sends to a window by its
+  number asks `runner.slot` only for what the receiver calls the sender.
 
 - **A frame's window holds the page's realm.** `contentWindow` is a
   WindowProxy over the window of the frame's current document, with the
@@ -6704,6 +6755,23 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+  **What an image comes to while the parse waits at a script is told a task
+  after the script is handed over** (`_blockedSent`, `imageHeld` in
+  `parsed.ts`), as a browser queues it once the parser has run the script:
+  an `<img src="">` above an inline script is settled before the script
+  runs here, and told at once, its `error` reached no `onerror` the script
+  set. An image an `<img>` goes on from before it came holds the window's
+  `load` no more (`ResourceStore.abandon`, HTML's "abort the image
+  request"), and one adopted into another document is asked for there
+  (`_adopt` through `_imagesMade`).
+- **What a page reads of an `<img>`'s size is its content box where it is
+  drawn, and else its attribute or its natural size** (`imageSize` in the
+  facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
+  (`nonNegativeInteger`), and a natural size that an SVG image with none of
+  its own takes from a default object of 300 by 150 through its ratio
+  (`defaultSized`, in `imageState`). **Anything new that answers a page an
+  image's size goes through those two**: `offsetWidth` counts the border,
+  and an image in the document under `display: none` is drawn nowhere.
 - **`currentSrc` is what "update the image data" selected, a microtask
   after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
   `imageSelected`). The host tells the page's realm of each relevant
@@ -6775,6 +6843,16 @@ closes a way out a DOM binding opens by accident:
   (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
   HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
   anything new that fetches for a media element reads those two first.
+- **A graph is fetched whole before it is linked** (`_graph`,
+  `_descendants`): each module's imports asked for at once, and only then
+  the graph joins the queue that links one graph at a time. Linking asked
+  for the imports, so an `async` module whose import was slow held up every
+  graph after it. What fails to come is kept while any graph is being
+  fetched and linked (`_failedHeld`), so the link that finds it asks no
+  second time. Only where a module lists its imports with their attributes
+  (`moduleRequests`): Node 20's name their specifiers alone, which would ask
+  for a JSON or a text module as a script, so there a graph is still
+  fetched as it is linked.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -7587,10 +7665,11 @@ closes a way out a DOM binding opens by accident:
   thread reads at module scope may say what worker it is**: that is
   `threadData`, after the await. A test that holds what a thread does as it
   starts turns the spare off first (`useSpareThreads(false)`, and awaits
-  it). **The spare is started once the worker that asked for a thread is up,
-  never beside it**: two threads loading their modules at once on a CI
+  it). **The spare is started once no worker's thread is loading, never beside
+  one** (`threadsLoading`): threads loading their modules at once on a CI
   runner of two cores took a worker's first message past the five seconds a
-  test gives it.
+  test gives it, and a page that starts several workers in one task has
+  them all loading when the first is up.
   **A worker reads its page's blob URLs as its own** (`blobAt`): the store
   is the agent's (File API 8.3), and one its realm did not make is asked of
   the page process on the synchronous port (`ownerBlob`), which answers from
@@ -7598,7 +7677,10 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone.
+  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
+  same (`_blobResponse`): the realms up its frames first, then any realm of
+  the page tree of the URL's origin, a window's or a frame's, whichever
+  realm puts the frame in.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -7732,7 +7814,10 @@ closes a way out a DOM binding opens by accident:
   track (`T`) cross a string with the sender's key in it, and the receiver makes
   them again only under its own, else a `messageerror`. A module crosses as the
   bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate` and
-  the streaming forms; one from the constructor has none, and is no clone's.
+  the streaming forms; one from the constructor has none, and crosses all the
+  same, since a module's serialization never fails: where it lands it is a
+  `messageerror`, whatever cluster that is. Within a realm (`structuredClone`)
+  it is still a `DataCloneError`.
   **An origin-keyed document's `document.domain` relaxes nothing**
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that
@@ -9252,6 +9337,21 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  A box that is replaced by nothing has `replaced` `'none'`, a string, so
+  **anything that asks whether an `<object>` shows what it names asks
+  `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s
+  fallback waited for good.
+- **An `<object>` or an `<embed>` inside a media element, or inside an
+  `<object>` that shows what it names, loads nothing** (`_plugInLoads`, HTML
+  4.8.6 and 4.8.7), and one inside an `<object>` still loading waits for it
+  (`_insideDeciding`), loaded once it falls back. What an `<object>` came to
+  is noted as it is decided (`_objectShown`): its fallback where it has no
+  `data`, a `javascript:` one, a response of 400 or more, or a type nothing
+  here shows (`objectShowsType`: a plugin's), and what it names otherwise.
+  One whose `data` is no URL, or that nothing fetches for, or whose fetch
+  failed, also hears `error` and no `load` (`_objectFailed`).
+  **Anything new that decides what an `<object>` represents calls
+  `_objectShown`**, or what waits inside it never loads.
 - **An `<iframe>` whose document has no realm hears `load` from the view over
   it** (`followFrame`, `frameViewLoaded`): only a view asks for a document's
   images, and HTML's frame `load` waits for them, so told as the document
@@ -10237,6 +10337,21 @@ goes: read as CSS, `clip-path="inset(0 50 0 0)"` was no value and clipped
 nothing. Anything new that reads a length-taking presentation attribute as a
 declaration goes through it, as the `clip-path` attribute and
 `SVG_LENGTH_HINTS` do, and never one whose numbers are numbers.
+
+**A paint server's transform is put right in the drawing's copy**
+(`serverTransform`, `throughSingular`, `serversToRead`). `SvgView` reads a
+gradient's `gradientTransform` and a pattern's `patternTransform` alone, and
+any value of either as the server's own, so a CSS `transform` on the server,
+which stands for it, was nothing, and an empty or invalid attribute kept the
+template its `href` names from giving one (SVG 2, 14.2, 14.3). The copy
+writes the CSS transform as the attribute, in the attribute's syntax
+(`cssToSvgTransform`), and takes away an attribute that is no transform
+list. A transform no matrix undoes disables the server (14.2), which
+`SvgView` drew through all the same: a `fill` or a `stroke` through one,
+the server's own transform or its templates', is its fallback in the copy,
+or `none`. **Anything new `SvgView` reads of a paint server that the cascade
+decides is written into the copy the same way**, and joins `serversToRead`,
+or the drawing is drawn from the tree as it stands.
 
 **A colour no context reads is worked out in the drawing's copy**
 (`coloursToWorkOut`, `workOutColours`). `SvgView` hands a paint to the context as
@@ -11489,9 +11604,18 @@ it shows the frame its clock has come to.
 GIF): `scripts/smil.ts`, which closes over nothing, runs over a stand-in of
 the image's tree, and what it sets goes in `ANIMATED`, which the image's copy
 writes over its attributes (`animatedAttribs`). An inline drawing's SMIL is
-the page's scripts', and is still drawn at rest. **Anything new that hands
-an SVG image to paint passes it through `_svgFrameOf`**, or it is drawn as
-written; and a drawing that animates keeps no raster.
+the page's scripts', which write what it sets into the same `ANIMATED`
+(the host's `smil` op), and the drawing's copy writes it over its attributes
+as an image's does (`_pageSmil`): a drawing that holds an animation, or
+whose `<use>` names an element of the document that does (`usesAnimated`).
+Each element the page's SMIL sets something new on is told to the view as a
+change of `-rx-smil`, an attribute no element has, which draws the drawing
+it is in again and those that name it (`inlineDrawing`, `Named`), and
+`animatedGeneration` moves, which the copy is made again for. It had been
+read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
+rest. **Anything new that hands an SVG image to paint passes it through
+`_svgFrameOf`**, or it is drawn as written; and a drawing that animates
+keeps no raster, an inline one as much as an image (`keptAs`).
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -11757,10 +11881,16 @@ learns about taint, `filterGraphOf` learns too.**
 the document draws it alone on a surface around its box and lays the surface
 over what the drawing drew under it with the mode, at the opacity of the
 group around the object.
-A `<g>` with `isolation: isolate` and something in it that blends is a job
-too, drawn alone over nothing, so what blends in it meets only the group.
+A `<g>` with `isolation: isolate`, or a `will-change` that names a property
+that would make it a group (`isolates`), and something in it that blends is
+a job too, drawn alone over nothing, so what blends in it meets only the
+group.
 The drawing's root isolates nothing of its own, and blends meet the page
-under it, as a non-isolated group does, unless the root's box is grouped.
+under it, as a non-isolated group does, unless the root's box is a stacking
+context, which paints it as an isolated group (`drawingBlends`, in
+`isolatesBlending`): `contain: paint`, a flex item's `z-index`, a sticky box.
+And **a `<use>` of what blends is copied** (`expandTo`), whatever else it
+needs: left to `SvgView`, which draws it as `normal`, it blended nothing.
 Two things are load-bearing.
 **Where no painter is handed, a job with no list draws its element as it
 is** (`handed` in `draw`), where a filter job without one draws nothing. An
@@ -13295,6 +13425,30 @@ transition's tree. **A frame's picture is what its view's paint draws**:
 picture its own suppressed rendering holds included, and nothing of what
 the window's paint keeps. Only the document's own transition veils its
 frames; one started on an element leaves them as they are.
+
+**A frame under a filter is drawn the same way, through the filter**
+(`embeddedRectsOf`'s `filtered`, `_picturedFrames`): a filter is run over
+the pixels the document draws, which a mount is not, so a frame its filters
+alone keep from being mounted is mounted veiled and the document draws its
+picture in its box (`_filteredFramePicture`), where it drew nothing at all.
+A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+or holding a frame of another origin anywhere in it (`_frameForeign`), is
+left off it, as browsers leave it, and the frame is mounted as though it
+were not there. Four things are load-bearing. **A picture's view tells the
+document drawing it when it changes** (`_picturedBy`, from `invalidate`),
+and the frames a picture draws inside it tell it in turn (`_linkInner`),
+since a picture draws its own frames as pictures. **A frame's view is the
+host's**, mounted after the frame is reported and made again for each
+document the frame shows, which tells the document around it nothing, so
+while a frame is drawn as a picture its view is looked for again every
+`PICTURE_LOOK_MS` (`_linkPictured`), which asks again whether it is of
+another origin. **A filter's read of the box is made stale when the picture
+changes** (`_picturesStale`), and **given up when the frame stops being a
+picture** (`FilterStore.forget`): drawn from a stale read while the next was
+on its way, the blurred picture stayed round the frame's mount. And
+**`_framePicture` itself is ungated**: a view transition captures its old
+state through it before it has a `_vt`, so the gate is the paint's
+(`_filteredFramePicture`).
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside

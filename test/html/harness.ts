@@ -522,6 +522,9 @@ interface PlacedText {
   layoutLine: number;
   textStart: number;
   textEnd: number;
+  /** What of it is drawn, where `text-overflow` cut it where it is drawn:
+   *  from the left of its line of the layout. */
+  shown?: [number, number];
 }
 
 export interface PlacedLine {
