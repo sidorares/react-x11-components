@@ -510,3 +510,42 @@ test('a character of the supplementary planes has the level its bidi class gives
   assert.strictEqual(bidiText(plain), plain);
   assert.strictEqual(bidiText(`x${cypriot}`).length, 5);
 });
+
+metric('text-overflow cuts a line that turns where it is drawn', async () => {
+  // CSS Overflow 3, 5.1: the ellipsis hides what is at the line's end as
+  // it is drawn, so the letters an override reverses lose their first,
+  // which is drawn last (WPT's text-overflow-027 and -029). Cut where it
+  // is in the text, "Test passedfailed" kept "Test ailed".
+  const box = 'font:20px monospace;white-space:nowrap;overflow:hidden';
+  const { node } = await render(
+    `<style>body{margin:0} div{${box};text-overflow:ellipsis}</style>` +
+      '<div id="d" style="width:12.3ch">Test ‮deliafdessap‬</div>' +
+      '<div id="r" dir="rtl" style="width:10.3ch">‮FEDCBA‬ 123456</div>',
+  );
+  const el = view(node);
+  const ch = el.textRangeRects(0, 1)[0].width;
+  const [line] = linesOf(el, 'd');
+  const cut = line.texts.find((t) => t.shown);
+  assert.ok(cut, 'the reversed text is drawn clipped');
+  const [left, right] = cut.shown!;
+  // "passed" kept, at the line's visual start of that text
+  assert.ok(
+    Math.abs(right - left - 6 * ch) < 1,
+    `six letters: ${right - left}`,
+  );
+  const mark = line.texts[line.texts.length - 1];
+  const markLeft = mark.drawX + mark.layout.lines[0].x;
+  assert.ok(
+    Math.abs(markLeft - 11 * ch) < 1,
+    `the ellipsis after them: ${markLeft / ch}ch`,
+  );
+  // and in a right-to-left line, at its left: "…56 FEDCBA"
+  const [rtl] = linesOf(el, 'r');
+  const kept = rtl.texts.find((t) => t.shown);
+  assert.ok(kept, 'the turned text in a right-to-left line too');
+  const shown = kept.shown!;
+  assert.ok(
+    Math.abs(shown[1] - shown[0] - 2 * ch) < 1,
+    `two digits: ${(shown[1] - shown[0]) / ch}ch`,
+  );
+});
