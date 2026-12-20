@@ -59,9 +59,9 @@ interface Source {
   headers?: [string, string][];
 }
 
-const seen = (logs: string[], prefix: string): Promise<string> =>
+const seen = (logs: string[], prefix: string, ms = 5000): Promise<string> =>
   (async () => {
-    const end = Date.now() + 5000;
+    const end = Date.now() + ms;
     for (;;) {
       const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
       if (line) return line.slice(`log: ${prefix}`.length).trim();
@@ -1193,9 +1193,11 @@ test("a worker's embedder policy is its own script's response's, its owner's for
       },
     },
   );
-  assert.equal(await seen(logs, 'none'), 'error');
-  assert.equal(await seen(logs, 'corp'), 'TypeError');
-  assert.equal(await seen(logs, 'blob'), 'TypeError');
+  // three worker threads, each loading its modules from source, which on
+  // Node 20 in CI took past the five seconds a page's log is waited for
+  assert.equal(await seen(logs, 'none', 30000), 'error');
+  assert.equal(await seen(logs, 'corp', 30000), 'TypeError');
+  assert.equal(await seen(logs, 'blob', 30000), 'TypeError');
 });
 
 const IMAGE =
