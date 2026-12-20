@@ -5046,6 +5046,11 @@ box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
 sideways. Made up at its line-under edge, an empty item stood its whole
 width beside a line of text. Anything new that makes up a vertical item's
 baseline asks `centralBaseline` of the alignment context.
+An item of a vertical flex row whose lines stack the other way from the
+box's, `vertical-lr` in `vertical-rl` or the other way round, has its first
+baseline in the last baseline group and its last in the first
+(`baselineGroup`), as all three engines pair them: **anything new that groups
+a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
