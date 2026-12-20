@@ -20933,6 +20933,46 @@ test('an <object> a drawing or a <math> holds loads nothing, as one a <foreignOb
   assert.deepEqual(asked, ['c.html']);
 });
 
+test('an <object> or <embed> in a media element, or in an <object> that shows what it names, loads nothing; one in an <object> that falls back loads', async () => {
+  const asked: string[] = [];
+  const files = new Proxy<Record<string, string>>(
+    {},
+    {
+      get(_, name) {
+        asked.push(String(name));
+        return `<p>${String(name)}</p>`;
+      },
+    },
+  );
+  await hostedFrames(
+    '<video><object data="in-video.html"></object></video>' +
+      '<object data="shown.html" style="width:50px;height:50px">' +
+      '<object data="in-shown.html"></object>' +
+      '<embed type="text/html" src="embed-in-shown.html"></object>' +
+      '<object data="data:application/x-does-not-exist,x" style="width:50px;height:50px">' +
+      '<object data="in-fallback.html"></object>' +
+      '<embed type="text/html" src="embed-in-fallback.html"></object>',
+    files,
+  );
+  const wanted = ['embed-in-fallback.html', 'in-fallback.html', 'shown.html'];
+  await waitFor(() => assert.deepEqual([...asked].sort(), wanted));
+  await settle(30);
+  assert.deepEqual([...asked].sort(), wanted);
+});
+
+test('an <object> whose data is no URL hears error and no load', async () => {
+  const doc = await hostedFrames(
+    '<p id="out">-</p><script>var o = document.createElement("object");' +
+      'o.onerror = function () { document.getElementById("out").textContent += "error"; };' +
+      'o.onload = function () { document.getElementById("out").textContent += "load"; };' +
+      'o.data = "http://test:test"; document.body.appendChild(o);</script>',
+    {},
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), '-error'));
+  await settle(30);
+  assert.equal(doc.text('page', 'out'), '-error');
+});
+
 test('a frame’s document reads no sheet from a <style> a <math> holds', async () => {
   // what Chromium, Firefox and WebKit each answer
   assert.deepEqual(
