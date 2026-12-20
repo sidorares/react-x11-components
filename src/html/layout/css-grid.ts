@@ -97,6 +97,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
 import {
+  centralBaseline,
   dominantBaselineOf,
   dominantLift,
   firstAlignedBaselineIn,
@@ -483,8 +484,10 @@ export function alignColumnBaselines(
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
   // the grid's own dominant baseline is a vertical one's central baseline
-  // where its columns run down the page (CSS Inline 3, 4.3.1)
-  const central = /^vertical/.test(style.writingMode);
+  // where its columns run down the page (CSS Inline 3, 4.3.1), but where
+  // its text is set sideways, which keeps the alphabetic one
+  const central =
+    /^vertical/.test(style.writingMode) && centralBaseline(style);
   for (const item of items) {
     const child = item.box;
     const own = child.style;

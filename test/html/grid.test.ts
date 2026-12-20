@@ -639,6 +639,28 @@ test('an item with no baseline across the columns of a vertical grid has one hal
   assert.deepStrictEqual(['a', 'b', 'c'].map(top), [40, 20, 75]);
 });
 
+test('a vertical grid whose text is set sideways has its items synthesize their baselines at their under edges', async () => {
+  // CSS Box Alignment 3, 9.1: `text-orientation: sideways` keeps a
+  // vertical grid's dominant baseline the alphabetic one, so an item with
+  // no baseline across its columns synthesizes one at its line-under edge,
+  // its bottom on the page, and not half way across it, which is for the
+  // central one (WPT's grid-row-axis-self-baseline-synthesized-001)
+  const span =
+    '<span style="display:inline-block;width:50px;height:40px"></span>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:100px 200px / 200px 100px;' +
+      'justify-items:baseline;position:relative;line-height:0;' +
+      'writing-mode:vertical-lr;text-orientation:sideways">' +
+      '<div id="a" style="grid-area:1 / 1;height:200px"></div>' +
+      `<div id="b" style="grid-area:2 / 1;writing-mode:horizontal-tb">${span}</div>` +
+      '</div>',
+  );
+  const el = view(node);
+  const top = (id: string) => el.offsetRect(findById(el.document, id)!)!.y;
+  assert.deepStrictEqual(['a', 'b'].map(top), [0, 160]);
+});
+
 test("a repetition's count may pass a thousand, and the explicit grid is cut at its limit", async () => {
   // CSS Grid 2, 7.10: a UA clamps an overlarge grid rather than refusing
   // it. A count over 1000 was no track list, and a list of ten thousand
