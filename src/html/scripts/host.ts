@@ -2859,6 +2859,16 @@ function declarationsIn(block: string | null | undefined) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
     }
+    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+    // and a `style` attribute read back as Chrome and WebKit have them
+    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
+      }
+    }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
     // (CSS Syntax 3, 5.4.6; CSSOM 6.7.1, "parse a CSS declaration block")
@@ -6411,6 +6421,71 @@ export class DomHost {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
   }
+
+  /** What each `<object>` came to represent (HTML 4.8.7): its fallback
+   *  content, or what it names. One with neither is still deciding. */
+  private _objectShows = new WeakMap<Element, 'fallback' | 'content'>();
+  /** The `<object>`s and `<embed>`s inside an `<object>` still deciding,
+   *  by that `<object>`, loaded once it shows its fallback. */
+  private _insideDeciding = new Map<Element, Set<Element>>();
+
+  /** An `<object>` came to represent its fallback or what it names: what
+   *  waits inside it loads, or never will. */
+  private _objectShown(object: Element, shows: 'fallback' | 'content'): void {
+    this._objectShows.set(object, shows);
+    const inside = this._insideDeciding.get(object);
+    if (!inside) return;
+    this._insideDeciding.delete(object);
+    if (shows === 'content') return;
+    for (const frame of inside) this._frameIn(frame);
+  }
+
+  /**
+   * Whether an `<object>` or an `<embed>` loads where it is: not inside a
+   * media element, nor inside an `<object>` that represents what it names
+   * rather than its fallback (HTML 4.8.6 and 4.8.7). One inside an
+   * `<object>` still deciding waits for it.
+   */
+  private _plugInLoads(frame: Element): boolean {
+    for (let at = frame.parent; at instanceof Element; at = at.parent) {
+      if (isForeign(at)) continue;
+      const tag = at.name;
+      if (tag === 'video' || tag === 'audio') return false;
+      if (tag !== 'object') continue;
+      const shows = this._objectShows.get(at) ?? this._objectDeciding(at);
+      if (shows === 'content') return false;
+      if (shows === 'deciding') {
+        let inside = this._insideDeciding.get(at);
+        if (!inside) this._insideDeciding.set(at, (inside = new Set()));
+        inside.add(frame);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** An `<object>` whose `data` could not be had: it shows its fallback,
+   *  and hears `error` in a task, as HTML's fetch failing tells it. */
+  private _objectFailed(object: Element): void {
+    this._objectShown(object, 'fallback');
+    setTimeout(() => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [this.idOf(object), 'error']);
+      this._frameDone(object);
+    }, 0);
+  }
+
+  /** What an `<object>` no outcome was noted for represents now: one that
+   *  is loading is deciding, one that holds a document what it names, and
+   *  any other its fallback. */
+  private _objectDeciding(
+    object: Element,
+  ): 'fallback' | 'content' | 'deciding' {
+    if (this._frameFetches.has(object) || this._framesLoading.has(object)) {
+      return 'deciding';
+    }
+    return this._frames.has(object) ? 'content' : 'fallback';
+  }
   /** The media elements whose "delaying-the-load-event flag" is set (HTML
    *  4.8.11.5), as the page's realm says (`mediaDelay`). */
   private _mediaDelaying = new Set<Element>();
@@ -7803,11 +7878,9 @@ export class DomHost {
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
   private _adopt(node: AnyNode, doc: Document): void {
-    if (this._custom) {
-      const old = this._ownerOf(node);
-      if (old !== doc) {
-        this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
-      }
+    const old = this._ownerOf(node);
+    if (this._custom && old !== doc) {
+      this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
     // what it holds follows it, shadow trees and all (shadow-including)
     const forget = (at: AnyNode): void => {
@@ -7824,6 +7897,9 @@ export class DomHost {
     forget(node);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
+    // an `<img>` whose node document changed updates its image data again
+    // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
+    if (old !== doc) this._imagesMade([node]);
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
@@ -19025,6 +19101,11 @@ export class DomHost {
       return;
     }
     let src = resumed ? resumed.src : this._frameSrc(frame);
+    // and so does one whose `data` is no URL, before anything asks of it
+    if (frame.name === 'object' && src && !resumed && !parsesAsUrl(src)) {
+      this._objectFailed(frame);
+      return;
+    }
     // a frame is never its own document's address again, which would hold
     // the page in itself without end (HTML 7.8.1, the iframe's "process the
     // iframe attributes", an ancestor's URL)
@@ -19073,6 +19154,18 @@ export class DomHost {
     // its own rather than pushing past the gap
     if (foreign && navigated && this.entries) {
       this.entries.call('__forgetFrameWindow', [this.idOf(frame), src]);
+    }
+    // an `<object>` nothing fetches for fires `error` and shows its
+    // fallback (HTML 4.8.7, "determine what the object element represents")
+    if (
+      frame.name === 'object' &&
+      src &&
+      !blob &&
+      foreign &&
+      !this._framed(src)
+    ) {
+      this._objectFailed(frame);
+      return;
     }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
@@ -19282,6 +19375,14 @@ export class DomHost {
         // one: an image is its picture, and anything else a plugin's, which
         // nothing here is
         const failed = frame.name === 'object' && response.status >= 400;
+        // nor what no document or picture of ours shows: a plugin's type
+        // (HTML 4.8.7, "fallback")
+        if (frame.name === 'object' && !failed && !objectShowsType(type)) {
+          release(response);
+          this._objectShown(frame, 'fallback');
+          this._frameDone(frame);
+          return;
+        }
         if (
           failed ||
           (frame.name === 'embed' &&
@@ -19292,11 +19393,13 @@ export class DomHost {
           release(response);
           if (!failed) loaded();
           else if (this.entries) {
+            this._objectShown(frame, 'fallback');
             this.entries.call('__fire', [this.idOf(frame), 'error']);
             this._frameDone(frame);
           }
           return;
         }
+        if (frame.name === 'object') this._objectShown(frame, 'content');
         let doc: Document;
         let scripts = true;
         /** The type a document made to show what is no HTML says it is. */
@@ -19412,6 +19515,11 @@ export class DomHost {
         // document is no longer the page's to reach (WPT's
         // fetch/h1-parsing, a response no parser reads)
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // an `<object>`'s is its `error`, and its fallback (HTML 4.8.7)
+        if (frame.name === 'object') {
+          this._objectFailed(frame);
+          return;
+        }
         const why = String((error as Error)?.message ?? error);
         this._seams.log(
           'error',
@@ -20357,10 +20465,17 @@ export class DomHost {
     }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
+    if (isForeign(frame)) return;
     if (
-      isForeign(frame) ||
-      (frame.name === 'object' &&
-        (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data)))
+      frame.name === 'object' &&
+      (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data))
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
+    if (
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !this._plugInLoads(frame)
     ) {
       return;
     }
@@ -26255,5 +26370,31 @@ function endpointUrl(
     return new URL(endpoint, base).href;
   } catch {
     return null;
+  }
+}
+
+/** Whether an `<object>` shows a response of a type as a document or a
+ *  picture of its own: HTML, XML, text, an image, a media file, and the
+ *  types a browser shows as text. Any other is a plugin's, which nothing
+ *  here is, and the element shows its fallback. */
+function objectShowsType(type: string): boolean {
+  return (
+    type === 'text/html' ||
+    isXmlType(type) ||
+    type.startsWith('text/') ||
+    type.startsWith('image/') ||
+    MEDIA_DOCUMENT.test(type) ||
+    /^application\/(?:json|javascript|ecmascript|x-javascript)$/.test(type)
+  );
+}
+
+/** Whether an address parses as a URL on its own: the host hands one that
+ *  does not on as written. */
+function parsesAsUrl(src: string): boolean {
+  try {
+    new URL(src);
+    return true;
+  } catch {
+    return false;
   }
 }

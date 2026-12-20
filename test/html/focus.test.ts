@@ -1372,6 +1372,68 @@ metric(
   },
 );
 
+metric(
+  'a customizable drop-down’s picker takes the focus to its selected option, the arrows walk it, and Enter chooses and gives the focus back',
+  async () => {
+    // HTML 4.10.7, customizable select, as Chrome's keys have it: the
+    // option selected takes the focus as the picker opens, past what is
+    // disabled the arrows, Home and End move it, Enter chooses the option
+    // and shuts the picker, and the select has the focus again
+    const { el, focused } = await renderBetween(
+      '<style>.b,.b::picker(select){appearance:base-select}</style>' +
+        '<select class="b" id="d"><option id="oa">Apple</option>' +
+        '<option id="ob" selected>Banana</option>' +
+        '<option id="oc" disabled>Cherry</option>' +
+        '<option id="od">Damson</option></select>',
+    );
+    const open = () => {
+      try {
+        return !!boxOf(el, 'oa');
+      } catch {
+        return false;
+      }
+    };
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await act();
+    };
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 'd');
+    await userEvent.key(XK_RETURN);
+    await settle();
+    assert.ok(open(), 'Enter opens it');
+    assert.strictEqual(focused(), 'ob', 'the selected option has the focus');
+    await userEvent.key(XK_DOWN);
+    await settle();
+    assert.strictEqual(focused(), 'od', 'past the disabled one');
+    await userEvent.key(XK_HOME);
+    await settle();
+    assert.strictEqual(focused(), 'oa');
+    await userEvent.key(XK_RETURN);
+    await settle();
+    assert.ok(!open(), 'Enter shuts it');
+    assert.strictEqual(focused(), 'd', 'and the select has the focus');
+    const chosen = el.document?.children
+      ? JSON.stringify(
+          ['oa', 'ob'].map((id) => {
+            const find = (n: {
+              attribs?: Record<string, string>;
+              children?: unknown[];
+            }): boolean | null => {
+              if (n.attribs?.id === id) return n.attribs.selected !== undefined;
+              for (const c of (n.children ?? []) as (typeof n)[]) {
+                const r = find(c);
+                if (r !== null) return r;
+              }
+              return null;
+            };
+            return find(el.document as never);
+          }),
+        )
+      : '';
+    assert.strictEqual(chosen, '[true,false]', 'Apple is chosen');
+  },
+);
+
 /** A carousel of three slides between two links, its markers in a group
  *  after it, or before it, in a mode. */
 function markerCarousel(group: string): string {

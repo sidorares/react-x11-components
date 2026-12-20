@@ -8909,6 +8909,35 @@ function clipToRows(
   return true;
 }
 
+/** A text a `text-overflow` cut where it is drawn (`LineText.shown`),
+ *  clipped across to what it keeps. */
+function clipToShown(
+  ctx: PaintContext,
+  text: LineText,
+  dx: number,
+  top: number,
+): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
+    return false;
+  const from = text.drawX + (text.layout.lines[text.layoutLine]?.x ?? 0);
+  const left = from + text.shown![0];
+  const right = from + text.shown![1];
+  const height = text.layout.height;
+  ctx.save();
+  ctx.beginPath();
+  // to the nearest pixel either side: a cluster's edge a hair off one
+  // takes no column more or less
+  const x1 = Math.round(left + dx);
+  ctx.rect(
+    x1,
+    Math.floor(top) - height,
+    Math.round(right + dx) - x1,
+    3 * Math.ceil(height),
+  );
+  ctx.clip();
+  return true;
+}
+
 /** How far to either side of its layout a column's text may draw. */
 const ROW_REACH = 2048;
 
@@ -22079,7 +22108,7 @@ function paintLinePart(
       if (skip?.has(text)) continue;
       // once for each column its lines are in, where they are in several
       const rows = columned.any ? COLUMN_ROWS.get(text) : undefined;
-      const key = rows ?? text.layout;
+      const key = rows ?? (text.shown ? text : text.layout);
       const at = drawn.get(key);
       if (
         at &&
@@ -22119,9 +22148,11 @@ function paintLinePart(
       const bands = recolored?.get(text.layout);
       const clipped =
         rows !== undefined && clipToRows(ctx, text, rows, text.drawX + dx, top);
+      const shown = !!text.shown && clipToShown(ctx, text, dx, top);
       if (bands) {
         drawRecolored(ctx, options, text.layout, text.drawX + dx, top, bands);
       } else text.layout.draw(ctx, text.drawX + dx, top);
+      if (shown) ctx.restore();
       if (clipped) ctx.restore();
     }
   }
