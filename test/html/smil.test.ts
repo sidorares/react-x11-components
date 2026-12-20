@@ -109,6 +109,31 @@ test('a set and a colour animation are what a computed style reads, inherited to
   ]);
 });
 
+test('a paint in currentColor reads the colour an animation of color has come to', async () => {
+  const out = await atLoad(
+    `<rect id="r" width="10" height="10" fill="currentColor" color="red">
+       <animate attributeName="color" from="red" to="green" dur="3s" fill="freeze"/>
+     </rect>
+     <rect id="s" width="10" height="10" style="stroke: currentcolor" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>
+     <rect id="b" width="10" height="10" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>`,
+    `var out = [];
+     at(1.5);
+     out.push(getComputedStyle($('r')).fill);
+     at(1);
+     out.push(getComputedStyle($('s')).stroke, getComputedStyle($('b')).fill);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(128, 64, 0)',
+    'rgb(128, 128, 128)',
+    'rgb(0, 0, 0)',
+  ]);
+});
+
 test('animateMotion moves what getBBox and getCTM read', async () => {
   const out = await atLoad(
     `<rect id="r" width="10" height="10">

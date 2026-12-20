@@ -2826,6 +2826,13 @@ shuts a control's picker goes through `pickerChanged`**, or the menu and
 `:open` come apart. A core before `open` hands both props to the trigger's
 box, which is how `holdsOpen` tells, so they go on the `<Select>` itself
 and never on a box around it.
+**A customizable drop-down's picker holds the focus while it is open**: its
+options are focusable areas then (`focusableElement`), the selected one, or
+the first enabled, takes the focus as `pickerChanged` opens it, the keys on
+an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
+picker that shuts with the focus in it gives it back to its select. The
+option has no stop yet as the picker opens, so the focus is owed to it
+(`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
@@ -7620,7 +7627,10 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone.
+  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
+  same (`_blobResponse`): the realms up its frames first, then any realm of
+  the page tree of the URL's origin, a window's or a frame's, whichever
+  realm puts the frame in.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
