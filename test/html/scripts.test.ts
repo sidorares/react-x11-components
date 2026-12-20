@@ -1398,6 +1398,33 @@ test('a doctype with no name is named the empty string', async () => {
   assert.equal(doc.text('out'), '""');
 });
 
+test('async module scripts run as each is here, in no order, inline or not', async () => {
+  let release!: () => void;
+  const slow = new Promise<string>((done) => {
+    release = () => done('window.order.push("slow-dep");');
+  });
+  const doc = await hosted(
+    '<p id="out">-</p><script>window.order = [];</script>' +
+      '<script type="module" async src="slow.js"></script>' +
+      '<script type="module" async>import "./slow2.js"; order.push("slow");</script>' +
+      '<script type="module" async src="fast.js"></script>' +
+      '<script type="module" async>import "./fast2.js"; order.push("fast");' +
+      'setTimeout(function () { document.getElementById("out").textContent = order.join(","); }, 0);</script>',
+    {
+      scripts: {
+        'https://example.test/dir/slow.js': slow,
+        'https://example.test/dir/slow2.js': slow,
+        'https://example.test/dir/fast.js': 'window.order.push("fast-dep");',
+        'https://example.test/dir/fast2.js': 'window.order.push("fast-dep");',
+      },
+    },
+  );
+  const end = Date.now() + 3000;
+  while (doc.text('out') === '-' && Date.now() < end) await settle(20);
+  release();
+  assert.equal(doc.text('out'), 'fast-dep,fast-dep,fast');
+});
+
 test('document.write once the parse is over opens the document and replaces it, but not from a module or a script from a file as they run', async () => {
   const doc = await hosted(
     '<!doctype html><html><body><p id="a">a</p>' +
