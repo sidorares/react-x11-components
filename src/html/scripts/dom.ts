@@ -30494,6 +30494,12 @@ export function installDom(
    *  rewriting the rule's text in its sheet, as the cascade reads it. */
   class CSSKeyframesRule extends CSSRule {
     override _type = 7;
+    // rest arguments, so its interface object's `length` stays 0
+    constructor(...args: Any[]) {
+      super(args[0], args[1]);
+      // reached through its indexed getter, and only through it
+      return new Proxy(this, KEYFRAMES_INDEXED);
+    }
     /** Its keyframes' texts, as its block holds them. */
     _frames(): string[] {
       return (
@@ -30554,17 +30560,18 @@ export function installDom(
       }
       return null;
     }
+    /** A keyframe parsed from `text`, appended; anything but one keyframe
+     *  and nothing after it is ignored, as "parse a rule" fails on it (CSS
+     *  Animations 1, 6.2, and every engine: no exception). */
     appendRule(text: Any): void {
+      const written = String(text);
+      if (!onlyOneBlock(written)) return;
       const frames = JSON.parse(
-        String(call('cssRules', String(text), true)),
+        String(call('cssRules', written, true)),
       ) as string[];
-      if (frames.length !== 1 || droppedKeyframe(frames[0])) {
-        throw new DOMException(
-          `Failed to execute 'appendRule' on 'CSSKeyframesRule': Failed to parse the keyframe rule '${text}'.`,
-          'SyntaxError',
-        );
-      }
+      if (frames.length !== 1 || droppedKeyframe(frames[0])) return;
       this._write([...this._frames(), frames[0]]);
+      this._syncChildren();
     }
     deleteRule(key: Any): void {
       const want = keyframeKeyText(String(key));
@@ -30574,10 +30581,82 @@ export function installDom(
         if (keyframeKeyText(preludeOf(frames[i])) !== want) continue;
         frames.splice(i, 1);
         this._write(frames);
+        // the keyframe taken out is let go of now, its `parentRule` and
+        // `parentStyleSheet` null, and not at the next read of `cssRules`
+        this._syncChildren();
         return;
       }
     }
+    /** Its list of keyframes brought up to its text, where one was made. */
+    _syncChildren(): void {
+      if (this._childList) void this.cssRules;
+    }
   }
+  /** Whether a rule's text is one block and nothing after it but white
+   *  space and comments: `from {} to {}` and `from {} garbage` are no
+   *  rule to "parse a rule". */
+  const onlyOneBlock = (text: string): boolean => {
+    let depth = 0;
+    let closed = -1;
+    for (let i = 0; i < text.length && closed < 0; i += 1) {
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        for (i += 1; i < text.length && text[i] !== c; i += 1) {
+          if (text[i] === '\\') i += 1;
+        }
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end < 0 ? text.length : end + 1;
+      } else if (c === '\\') i += 1;
+      else if (c === '{') depth += 1;
+      else if (c === '}' && depth > 0 && --depth === 0) closed = i;
+    }
+    if (closed < 0) return true;
+    return /^\s*$/.test(
+      text.slice(closed + 1).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ''),
+    );
+  };
+  /** A `@keyframes` rule's keyframes by index, a legacy platform object's
+   *  indexed getter (CSS Animations 1, 6.2). */
+  const KEYFRAMES_INDEXED: ProxyHandler<Any> = {
+    get(target: Any, key: string | symbol, receiver: Any): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return REFLECT.get(target, 'cssRules', receiver)[index];
+      }
+      return REFLECT.get(target, key, receiver);
+    },
+    has(target: Any, key: string | symbol): boolean {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return index < target._frames().length;
+      }
+      return REFLECT.has(target, key);
+    },
+    getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) {
+          const rules = target.cssRules;
+          return index < rules.length
+            ? {
+                value: rules[index],
+                writable: false,
+                enumerable: true,
+                configurable: true,
+              }
+            : undefined;
+        }
+      }
+      return REFLECT.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target: Any): (string | symbol)[] {
+      const n = target._frames().length;
+      const keys: (string | symbol)[] = [];
+      for (let i = 0; i < n; i += 1) keys.push(String(i));
+      return [...keys, ...REFLECT.ownKeys(target)];
+    },
+  };
   /** A keyframe in a `@keyframes` rule (CSS Animations 1, 6.1): its
    *  selector and its declarations, an edit to either rewriting the rule
    *  it is in. */
@@ -30678,7 +30757,10 @@ export function installDom(
           const n = parseFloat(pct);
           if (!m[1] && (n < 0 || n > 100)) return null;
         }
-        out.push(m[1] ? `${m[1].toLowerCase()} ${pct}` : pct);
+        // a percentage as CSS serializes a number: `.5%` is `0.5%`,
+        // `1e1%` is `10%` and `100.0%` is `100%`
+        const value = /^calc\(/i.test(pct) ? pct : `${+pct.slice(0, -1)}%`;
+        out.push(m[1] ? `${m[1].toLowerCase()} ${value}` : value);
       }
     }
     return out.length ? out.join(', ') : null;
