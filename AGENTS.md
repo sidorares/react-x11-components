@@ -3229,6 +3229,14 @@ from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
 
+**A field's and a text area's lines are cut by their widget, not here**
+(`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
+the text, so `<Html>` hands its `text-overflow` over, and core cuts a line
+only while nobody edits it and only where it does not wrap, which a text
+area says with `textWrap: 'nowrap'` (`ControlRect.noWrap`, from `white-space:
+pre` or `nowrap`, as `wrap="off"` sets it). Handed no wrap, core wrapped
+every line of a text area whatever its white space, and cut none.
+
 **Nothing is fetched, by construction, and nothing is executed unless the
 application turns it on.** `onResource` is the only way anything loads —
 the same call the desktop calendar makes about credentials: the host
@@ -7738,7 +7746,10 @@ closes a way out a DOM binding opens by accident:
   track (`T`) cross a string with the sender's key in it, and the receiver makes
   them again only under its own, else a `messageerror`. A module crosses as the
   bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate` and
-  the streaming forms; one from the constructor has none, and is no clone's.
+  the streaming forms; one from the constructor has none, and crosses all the
+  same, since a module's serialization never fails: where it lands it is a
+  `messageerror`, whatever cluster that is. Within a realm (`structuredClone`)
+  it is still a `DataCloneError`.
   **An origin-keyed document's `document.domain` relaxes nothing**
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that
