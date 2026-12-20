@@ -3378,7 +3378,13 @@ function scanElements(
       (tag === 'input' &&
         (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
     ) {
-      if (imageUrlOf(el) && (!isForeign(el) || isSvgImage(el))) {
+      if (
+        (imageUrlOf(el) ||
+          // an `<img src="">` names a source that is none, which the
+          // element is told of as an `error` (`_sweep`)
+          (tag === 'img' && attr(el, 'src') === '')) &&
+        (!isForeign(el) || isSvgImage(el))
+      ) {
         facts.resources.push(el);
       }
     } else if (tag === 'svg') {

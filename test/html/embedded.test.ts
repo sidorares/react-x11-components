@@ -700,6 +700,65 @@ metric(
   },
 );
 
+/** A document whose host mounts a document of its own in its frame: a
+ *  black square at its corner, on nothing. What it was asked, and the
+ *  pixels at points of the window. */
+async function framedUnder(frameStyle: string, attributes = '') {
+  const asked: EmbeddedRect[] = [];
+  const frame =
+    '<style>body{margin:0}</style>' +
+    '<div style="width:20px;height:20px;background:black"></div>';
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 300, height: 200 } },
+      h(Html, {
+        source:
+          '<style>body{margin:0}iframe{border:0;display:block;' +
+          frameStyle +
+          '}</style><iframe id="f" width="100" height="100"' +
+          attributes +
+          '></iframe>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        renderEmbedded: (rect: EmbeddedRect) => {
+          asked.push(rect);
+          return h(Html, { source: frame, partial: false });
+        },
+      }),
+    ),
+    { width: 320, height: 220 },
+  );
+  const at = async (x: number, y: number) => pixelAt(result.ctx, x, y);
+  // the frame's view is looked for a frame after it is reported, and the
+  // filter's read of its picture lands after that
+  for (let i = 0; i < 40 && !isNear(await at(5, 5), [128, 128, 128], 8); i++) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  return { asked, at };
+}
+
+test('a frame under a filter is drawn by the document, through the filter, its mount veiled', async () => {
+  // a filter is run over the pixels the document draws, which a mount over
+  // them is not: the frame was refused its mount, and drew nothing
+  const { asked, at } = await framedUnder('filter:opacity(0.5)');
+  const rect = asked.at(-1);
+  assert.ok(rect, 'the frame was asked about');
+  assert.strictEqual(rect.veiled, true);
+  assert.ok(isNear(await at(5, 5), [128, 128, 128], 8), 'the square, faded');
+  assert.ok(isNear(await at(50, 50), [255, 255, 255], 8), 'the page');
+});
+
+test('a filter naming an SVG filter is left off a frame sandboxed into an origin of its own', async () => {
+  // browsers leave such a filter off a frame of another origin, whose
+  // pixels it would read: the frame is mounted as though it were not there
+  const { asked, at } = await framedUnder('filter:url(#b)', ' sandbox=""');
+  const rect = asked.at(-1);
+  assert.ok(rect, 'the frame was asked about');
+  assert.strictEqual(rect.veiled, undefined);
+  assert.ok(isNear(await at(5, 5), [0, 0, 0], 8), 'the square, as it is');
+});
+
 test('a frameborder that says none takes away the border every frame has, and a style wins over it', async () => {
   const { asked } = await renderEmbedded(
     '<style>body{margin:0}iframe{display:block;width:40px;height:10px}</style>' +

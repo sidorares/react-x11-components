@@ -2937,6 +2937,32 @@ test("a vertical flex box's item with no baseline makes one up in its middle, wh
   assert.strictEqual(edge('swn'), edge('sww'), 'by their edges, set sideways');
 });
 
+test("a vertical flex box's item whose lines stack the other way is in the other baseline group", async () => {
+  // CSS Box Alignment 3, 9.1: a vertical-lr item in a vertical-rl box
+  // stacks its lines the other way across the row, so its first baseline
+  // is in the last baseline group, as Chrome, Firefox and Safari pair them.
+  // Alone in that group it falls back to the line's end, the box's left;
+  // in the first group it stood by the other item's baseline
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="box" style="display:flex;align-items:baseline;writing-mode:vertical-rl">' +
+      '<div id="a" style="width:100px;height:50px">text</div>' +
+      '<div id="b" style="writing-mode:vertical-lr;width:30px;height:50px">text</div></div>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+  assert.strictEqual(
+    rect('b').x,
+    rect('box').x,
+    'at the left, the end of its line',
+  );
+  assert.strictEqual(
+    rect('a').x + rect('a').width,
+    rect('box').x + rect('box').width,
+    'the first group at the right',
+  );
+});
+
 test('an absolute flex box between two offsets lays its items out in the height they leave', async () => {
   // CSS 2.1 10.6.4: with `top` and `bottom` and no height, the box is as
   // tall as they leave of its containing block, and that height is

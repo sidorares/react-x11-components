@@ -339,6 +339,12 @@ export function useFocusStops(options: StopsOptions): Stops {
     }
     const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
     const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    // an option of an open customizable drop-down: the arrows, Home and
+    // End walk the picker, Enter and Space choose it, Escape shuts it
+    if (el && forms.pickerKey(el, ev.keysym ?? 0, enter || space)) {
+      ev.preventDefault();
+      return;
+    }
     // a customizable drop-down: Escape shuts its picker, an arrow opens
     // it, and Enter and Space turn it over, as Chrome's keys do
     if (el && isBaseDropDown(el)) {

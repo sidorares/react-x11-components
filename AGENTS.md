@@ -2826,6 +2826,13 @@ shuts a control's picker goes through `pickerChanged`**, or the menu and
 `:open` come apart. A core before `open` hands both props to the trigger's
 box, which is how `holdsOpen` tells, so they go on the `<Select>` itself
 and never on a box around it.
+**A customizable drop-down's picker holds the focus while it is open**: its
+options are focusable areas then (`focusableElement`), the selected one, or
+the first enabled, takes the focus as `pickerChanged` opens it, the keys on
+an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
+picker that shuts with the focus in it gives it back to its select. The
+option has no stop yet as the picker opens, so the focus is owed to it
+(`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
@@ -3228,6 +3235,25 @@ item. **Anything that reads `text-overflow` for a block's lines reads it
 from `overflowStyleOf`**, `cutOf` and the probe's `seen.cut` as much as
 `ellipsizeLines`, or a webmail list's snippet, behind a floated separator,
 is clipped mid-letter with no ellipsis.
+
+**A line that turns is cut where it is drawn** (`visualCut`, `LineText.shown`,
+CSS Overflow 3, 5.1). `text-overflow` hides the grapheme clusters at the
+line's end edge as it is drawn, so in a line with runs of the other
+direction — an override, Hebrew in a left-to-right block, Latin in a
+right-to-left one — what it keeps is no one piece of the text, and the
+engine's own ellipsis and `clipText`, which cut in the text's order, hid the
+wrong letters. Such a block's lines are cut a piece at a time (`mayTurn`, in
+`cutApart`), and a text whose runs turn keeps its layout whole and is drawn
+clipped to what it keeps. Three things are load-bearing. **`shown` is from
+the left of the text's line of its layout** (`drawX` and the line's `x`),
+never document coordinates: every pass that moves a line moves `drawX`, and
+`detachUncut` lays the line out again on its own, at another `drawX`.
+**`clipText`'s fit takes `CUT_SLACK`** as the rest of the cut does: an
+ellipsis a hair wider than an `ch` left a monospace line a letter short with
+a gap. And **the clip's edges go to the nearest pixel**: rounded outward, two
+texts a hundredth of a pixel apart kept a descender's pixel in one and not
+the other. What is hidden is still in the layout, so a selection and a hit
+test still reach it.
 
 **A field's and a text area's lines are cut by their widget, not here**
 (`ControlRect.textOverflow`, core's `fieldoverflow.js`): the widget owns
@@ -5046,14 +5072,22 @@ a reversed row, as Chromium takes them, and not the first in `order`. And
 **an item aligned by its last baseline is in the group of the row it ends
 in**, which a grid's first baseline does not read and its last does. In a
 vertical box a `last baseline` lines its items' last lines up by their
-central baselines, as a first one does (`dominantBaselineOf`); a grid put
-back across after it is laid out (`vertical-lr`) still keeps its fallback,
-the end. And **an item with no baseline makes one up in its middle where the
+central baselines, as a first one does (`dominantBaselineOf`). A grid put
+back across after it is laid out (`vertical-lr`) reads them as its first
+ones are read there (`mirroredLastBaselineIn`), each line moved whole, so
+**anything new that reads a baseline of a box `reflectFrame` puts back goes
+through `mirroredLines`**, or it reads the line that was put back across.
+And **an item with no baseline makes one up in its middle where the
 box's is the central one** (CSS Box Alignment 3, 9.1; flex.ts's
 `itemBaseline`, `centralBaseline`): a vertical box whose text is not set
 sideways. Made up at its line-under edge, an empty item stood its whole
 width beside a line of text. Anything new that makes up a vertical item's
 baseline asks `centralBaseline` of the alignment context.
+An item of a vertical flex row whose lines stack the other way from the
+box's, `vertical-lr` in `vertical-rl` or the other way round, has its first
+baseline in the last baseline group and its last in the first
+(`baselineGroup`), as all three engines pair them: **anything new that groups
+a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
@@ -6602,6 +6636,12 @@ closes a way out a DOM binding opens by accident:
   `about:blank`, which `useScriptedHtml` turns into the document `window.open`
   made. **Nothing but the seam says a window may open**: no `popups`, and
   `window.open` is null, as "Nothing is fetched, by construction" has it.
+  **A frame's realm has no slot of its own, and still reaches the windows of
+  its group**: its `top` of another origin answers `opener` from the top's
+  slot (`topOpener`), and a message it posts to a window goes there as from
+  no window (`realmAt`'s `from` 0), since that window has no name for a
+  frame of another window. Anything new that sends to a window by its
+  number asks `runner.slot` only for what the receiver calls the sender.
 
 - **A frame's window holds the page's realm.** `contentWindow` is a
   WindowProxy over the window of the frame's current document, with the
@@ -6712,6 +6752,15 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+  **What an image comes to while the parse waits at a script is told a task
+  after the script is handed over** (`_blockedSent`, `imageHeld` in
+  `parsed.ts`), as a browser queues it once the parser has run the script:
+  an `<img src="">` above an inline script is settled before the script
+  runs here, and told at once, its `error` reached no `onerror` the script
+  set. An image an `<img>` goes on from before it came holds the window's
+  `load` no more (`ResourceStore.abandon`, HTML's "abort the image
+  request"), and one adopted into another document is asked for there
+  (`_adopt` through `_imagesMade`).
 - **`currentSrc` is what "update the image data" selected, a microtask
   after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
   `imageSelected`). The host tells the page's realm of each relevant
@@ -7607,7 +7656,10 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone.
+  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
+  same (`_blobResponse`): the realms up its frames first, then any realm of
+  the page tree of the URL's origin, a window's or a frame's, whichever
+  realm puts the frame in.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -13307,6 +13359,30 @@ transition's tree. **A frame's picture is what its view's paint draws**:
 picture its own suppressed rendering holds included, and nothing of what
 the window's paint keeps. Only the document's own transition veils its
 frames; one started on an element leaves them as they are.
+
+**A frame under a filter is drawn the same way, through the filter**
+(`embeddedRectsOf`'s `filtered`, `_picturedFrames`): a filter is run over
+the pixels the document draws, which a mount is not, so a frame its filters
+alone keep from being mounted is mounted veiled and the document draws its
+picture in its box (`_filteredFramePicture`), where it drew nothing at all.
+A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+or holding a frame of another origin anywhere in it (`_frameForeign`), is
+left off it, as browsers leave it, and the frame is mounted as though it
+were not there. Four things are load-bearing. **A picture's view tells the
+document drawing it when it changes** (`_picturedBy`, from `invalidate`),
+and the frames a picture draws inside it tell it in turn (`_linkInner`),
+since a picture draws its own frames as pictures. **A frame's view is the
+host's**, mounted after the frame is reported and made again for each
+document the frame shows, which tells the document around it nothing, so
+while a frame is drawn as a picture its view is looked for again every
+`PICTURE_LOOK_MS` (`_linkPictured`), which asks again whether it is of
+another origin. **A filter's read of the box is made stale when the picture
+changes** (`_picturesStale`), and **given up when the frame stops being a
+picture** (`FilterStore.forget`): drawn from a stale read while the next was
+on its way, the blurred picture stayed round the frame's mount. And
+**`_framePicture` itself is ungated**: a view transition captures its old
+state through it before it has a `_vt`, so the gate is the paint's
+(`_filteredFramePicture`).
 
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside

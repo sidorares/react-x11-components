@@ -2375,6 +2375,14 @@ export class HtmlViewNode extends Node {
   /** The same of what a host mounts over the embedded elements. */
   private _embeddedLaid: EmbeddedRect[] = [];
   private _embedded: EmbeddedRect[] = [];
+  /** The frames under a filter whose documents this one draws in their
+   *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
+  private _picturedFrames = new Set<Element>();
+  /** The document whose picture of this one's is drawn in a frame's box
+   *  under a filter, told when this one changes (`_framePictureChanged`). */
+  private _picturedBy: HtmlViewNode | null = null;
+  private _picturedOwed = false;
+  private _linkArmed = false;
   private _embeddedCovers = new Map<Element, Cover[]>();
   private _mounted: ReadonlySet<Element> = new Set();
   /** Each video's size once its player knows it, in CSS pixels: its
@@ -3742,9 +3750,16 @@ export class HtmlViewNode extends Node {
         !this.destroyed
       ) {
         this._props().onParserBlocked?.(held);
+        this._blockedSent = held;
+        // what images came to before it is told after it, which the host
+        // holds behind the script (`useParsedOnceLaidOut`)
+        if (this._imageTells.size) this._sendImageTells(doc);
       }
     });
   }
+
+  /** The script `onParserBlocked` was last called with. */
+  private _blockedSent: Element | null = null;
 
   /**
    * `document.write` from the script the parse waits at (`HtmlSource.write`):
@@ -3780,6 +3795,10 @@ export class HtmlViewNode extends Node {
     if (this.destroyed || this._source.held !== script) return;
     if (this._source.resume(script)) this._parsedOnTo();
     this._parsedOn();
+    // any image told while the script waited unheard goes now
+    if (this._imageTells.size && this._source.held !== this._blockedSent) {
+      this._sendImageTells(this._source.document);
+    }
   }
 
   /** What the parse read on to past a script, or what a script wrote,
@@ -4025,7 +4044,13 @@ export class HtmlViewNode extends Node {
           : tag === 'link'
             ? preloadSheetUrl(el)
             : imageUrlOf(el);
-      if (!url) continue;
+      if (!url) {
+        // an `<img src="">` is told its `error` all the same (HTML 4.8.4.3.4)
+        if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+          this._watchImage(el);
+        }
+        continue;
+      }
       if (preload === 'script' || preload === 'font') {
         this._askPreload(el, url, preload);
         continue;
@@ -4552,18 +4577,26 @@ export class HtmlViewNode extends Node {
       const waiting = this._imagesWaiting.get(was);
       if (waiting?.delete(el) && !waiting.size) {
         this._imagesWaiting.delete(was);
+        // what it went on from holds the document's `load` no more
+        if (was !== key) {
+          this._resources.abandon(was);
+          void Promise.resolve().then(() => {
+            if (!this.destroyed) this._lifecycle();
+          });
+        }
       }
     }
     this._imageTells.delete(el);
     this._imageKeys.set(el, key);
     this._imageShown.delete(el);
     if (!url) {
-      // nothing to show is news only where something was named
+      // nothing to show is news only where a source was named, as in every
+      // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
+      // is told nothing, which HTML's "uses srcset or picture" would tell
       if (
-        chooses ||
-        (isSvgImage(el)
+        isSvgImage(el)
           ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-          : attr(el, 'src') !== undefined)
+          : attr(el, 'src') !== undefined
       ) {
         this._tellImage(el, 'error');
       }
@@ -4625,13 +4658,24 @@ export class HtmlViewNode extends Node {
     if (owed) return;
     const doc = this._source.document;
     void Promise.resolve().then(() => {
-      const tells = [...this._imageTells];
-      this._imageTells.clear();
-      if (this._source.document !== doc || this.destroyed) return;
-      for (const [element, told] of tells) {
-        this._props().onImage?.(element, told);
+      // a script the parse waits at is told first, whose handlers hear
+      // what the images above it came to
+      const held = this._source.held;
+      if (held && held !== this._blockedSent && this._props().onParserBlocked) {
+        return;
       }
+      this._sendImageTells(doc);
     });
+  }
+
+  /** What images came to, told to the host. */
+  private _sendImageTells(doc: Document): void {
+    const tells = [...this._imageTells];
+    this._imageTells.clear();
+    if (this._source.document !== doc || this.destroyed) return;
+    for (const [element, told] of tells) {
+      this._props().onImage?.(element, told);
+    }
   }
 
   /** Where a `<link>`'s stylesheet came from, once it has come
@@ -9625,12 +9669,165 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._props().onEmbedded) return;
     this._embeddedCovers = new Map();
+    const pictured = new Set<Element>();
     this._embeddedLaid = tree.embedded.length
-      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers, (style) =>
-          this._frameScheme(style),
+      ? embeddedRectsOf(
+          tree,
+          this._scale,
+          this._embeddedCovers,
+          (style) => this._frameScheme(style),
+          this._props().embeddedView
+            ? (box) =>
+                box.el && this._frameForeign(box.el) ? 'mount' : 'picture'
+            : undefined,
+          pictured,
         )
       : [];
+    let unpictured = false;
+    for (const el of this._picturedFrames) {
+      if (pictured.has(el)) continue;
+      const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+      if (view && view._picturedBy === this) view._picturedBy = null;
+      // what a filter read of its picture is given up, which drawn while a
+      // new read was on its way left the picture round its mount
+      for (let at = this._boxOf(tree, el); at; at = at.parent) {
+        this._sprites?.drop(at);
+        this._filtered?.forget(at.el ?? at, at.pseudo ?? '');
+      }
+      unpictured = true;
+    }
+
+    this._picturedFrames = pictured;
     this._publishEmbedded();
+    if (unpictured) this.invalidate(false, this);
+    if (pictured.size) this._linkPictured();
+  }
+
+  /**
+   * Whether a frame's document is of another origin than this one's, or
+   * holds a frame that is, or is sandboxed into an origin of its own: what
+   * browsers leave a filter naming an SVG `<filter>` off, since the frame's
+   * pixels would be read through it.
+   */
+  private _frameForeign(el: Element, depth = 0): boolean {
+    const sandbox = el.attribs?.sandbox;
+    if (
+      sandbox !== undefined &&
+      !sandbox
+        .toLowerCase()
+        .split(/[ \t\n\f\r]+/)
+        .includes('allow-same-origin')
+    ) {
+      return true;
+    }
+    const own = originOfUrl(this._props().baseUrl ?? null);
+    const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+    let url: string | null = null;
+    if (view && (view as unknown) !== this && !view.destroyed) {
+      url = view._props().baseUrl ?? null;
+    } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
+      url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
+    }
+    if (url !== null && !/^about:/i.test(url) && originOfUrl(url) !== own) {
+      return true;
+    }
+    if (!view || depth > 8) return false;
+    // a frame of another origin anywhere in it
+    for (const inner of view._embedded) {
+      if (view._frameForeign(inner.element, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Tells each frame drawn as a picture which document draws it, which is
+   * then drawn again. A frame's view is the host's, mounted after this one
+   * reports the frame, and made again for each document the frame shows,
+   * which tells nothing to the document around it: so while a frame is
+   * drawn as a picture its view is looked for again a frame later.
+   */
+  private _linkPictured(): void {
+    if (this._linkArmed) return;
+    let changed = false;
+    for (const el of this._picturedFrames) {
+      const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+      if (!view || view.destroyed || (view as unknown) === this) continue;
+      if (view._picturedBy !== this) {
+        view._picturedBy = this;
+        changed = true;
+      }
+      // or one that has come to hold a frame of another origin
+      else if (this._frameForeign(el)) changed = true;
+      // and the frames in it, which its picture draws, tell it in turn
+      if (view._linkInner()) changed = true;
+    }
+    if (changed) {
+      // a view of another document, which may be of another origin: the
+      // frame is asked about again (`_frameForeign`), which looks again
+      this._picturesStale();
+      this._reportEmbedded();
+      return;
+    }
+    if (this.destroyed || !this._picturedFrames.size) return;
+    this._linkArmed = true;
+    const timer = timers.setTimeout?.(() => {
+      this._linkArmed = false;
+      if (!this.destroyed && this._picturedFrames.size) this._linkPictured();
+    }, PICTURE_LOOK_MS) as { unref?(): void } | undefined;
+    timer?.unref?.();
+  }
+
+  /** Tells the views of this document's frames that it draws them in its
+   *  picture (`paintPicture`), as far down as they go: whether any was told
+   *  anew. */
+  private _linkInner(depth = 0): boolean {
+    let changed = false;
+    if (depth > 8) return false;
+    for (const inner of this._embedded) {
+      const view = this._props().embeddedView?.(inner.element) as
+        HtmlViewNode | undefined;
+      if (!view || view.destroyed || (view as unknown) === this) continue;
+      if (view._picturedBy !== this) {
+        view._picturedBy = this;
+        changed = true;
+      }
+      if (view._linkInner(depth + 1)) changed = true;
+    }
+    return changed;
+  }
+
+  /** A frame this one draws the picture of changed: what is drawn of it
+   *  is drawn again, once for what changed in a turn. */
+  private _framePictureChanged(): void {
+    if (this._picturedOwed || this.destroyed) return;
+    this._picturedOwed = true;
+    const later = (fn: () => void) =>
+      timers.queueMicrotask
+        ? timers.queueMicrotask(fn)
+        : void Promise.resolve().then(fn);
+    later(() => {
+      this._picturedOwed = false;
+      if (this.destroyed) return;
+      // a frame in one this one's picture draws: this one draws again,
+      // which tells the document drawing it
+      if (!this._picturedFrames.size) {
+        if (this._picturedBy) this._picturedBy._framePictureChanged();
+        return;
+      }
+      this._reportEmbedded();
+      this._picturesStale();
+    });
+  }
+
+  /** The frames drawn as pictures are drawn again: what is kept of the
+   *  boxes around them, a filter's read among it, goes first. */
+  private _picturesStale(): void {
+    const tree = this._tree;
+    for (const el of this._picturedFrames) {
+      const box = tree ? this._boxOf(tree, el) : null;
+      if (box) this._dropSprites(box, true);
+    }
+    this.invalidate(false, this);
   }
 
   /** The embedded elements' rects as they are now, cut by the boxes fixed
@@ -9669,10 +9866,18 @@ export class HtmlViewNode extends Node {
     box: Box,
   ): ((ctx: PaintContext, x: number, y: number) => void) | null => {
     const el = box.el;
-    const view = el ? this._props().embeddedView?.(el) : null;
+    if (!el) return null;
+    const view = this._props().embeddedView?.(el);
     if (!view || (view as unknown) === this || view.destroyed) return null;
     return (ctx, x, y) => view.paintPicture(ctx, x, y);
   };
+
+  /** What a paint draws of the frames under a filter (`_picturedFrames`):
+   *  their documents, where the rest are their mounts. */
+  private readonly _filteredFramePicture = (
+    box: Box,
+  ): ((ctx: PaintContext, x: number, y: number) => void) | null =>
+    box.el && this._picturedFrames.has(box.el) ? this._framePicture(box) : null;
 
   /**
    * The document as it is drawn, with its viewport's corner at (`x`, `y`)
@@ -9694,7 +9899,22 @@ export class HtmlViewNode extends Node {
     // window's paint keeps of a box, are no part of a picture
     const vt = this._vt?.phase === 'live' ? this._vt : null;
     const live = this._anyLive();
-    const base = this._paintOptions(null, null);
+    // and what its own frames show, each drawn as a picture in it
+    this._paintPictureNow(ctx, x, y, vt, live);
+  }
+
+  private _paintPictureNow(
+    ctx: PaintContext,
+    x: number,
+    y: number,
+    vt: ViewTransitionRun | null,
+    live: boolean,
+  ): void {
+    const tree = this._tree!;
+    const base = {
+      ...this._paintOptions(null, null),
+      ...(this._props().embeddedView && { framePicture: this._framePicture }),
+    };
     const viewport = this._viewport() ?? this.abs;
     const dx = x - viewport.x;
     const dy = y - viewport.y;
@@ -19805,6 +20025,8 @@ export class HtmlViewNode extends Node {
     reason?: InvalidateReason,
   ): void {
     this._claims += 1;
+    // a document drawn in a frame's box under a filter is drawn again there
+    if (this._picturedBy) this._picturedBy._framePictureChanged();
     // a change anywhere under a view transition's tree may be drawn in any
     // image of it, wherever its group puts it
     if (damage && damage !== this && this._anyLive()) damage = this;
@@ -26853,8 +27075,13 @@ export class HtmlViewNode extends Node {
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       reframe: AnimatedImage.reframe,
-      framePicture:
-        this._vt && this._props().embeddedView ? this._framePicture : undefined,
+      framePicture: !this._props().embeddedView
+        ? undefined
+        : this._vt
+          ? this._framePicture
+          : this._picturedFrames.size
+            ? this._filteredFramePicture
+            : undefined,
       imageFor: (box) => {
         if (box.replaced === 'frame') {
           if (box.el && tagOf(box.el) === 'canvas') setNativeApp(this.app);
@@ -31591,6 +31818,10 @@ const PAINT_LATE_MS = 32;
  *  made anyway (`_frame`). */
 const PAINT_WAIT_MS = 250;
 
+/** How often a document that draws a frame as a picture looks for the
+ *  frame's view (`_linkPictured`). */
+const PICTURE_LOOK_MS = 16;
+
 const timers = globalThis as {
   setTimeout?(fn: () => void, ms: number): unknown;
   clearTimeout?(id: unknown): void;
@@ -34227,4 +34458,19 @@ function preloadSheetUrl(el: Element): string | null {
   return preloadKind(el) === 'stylesheet'
     ? corsKeyed(href, preloadCors(el))
     : href;
+}
+
+/** The origin of a URL as it is serialized, `'null'` for none or an
+ *  opaque one (`HtmlViewNode._frameForeign`). Through `globalThis`, since
+ *  `src/` compiles with `types: []`. */
+function originOfUrl(url: string | null): string {
+  const URLClass = (
+    globalThis as { URL?: new (url: string) => { origin: string } }
+  ).URL;
+  if (!url || !URLClass) return 'null';
+  try {
+    return new URLClass(url).origin;
+  } catch {
+    return 'null';
+  }
 }
