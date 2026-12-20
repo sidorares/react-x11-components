@@ -862,6 +862,16 @@ test('a lazy image far from the viewport waits, and a page reads an image that h
   assert.deepEqual(page.asked, []);
 });
 
+test('a lazy image in view is asked for whatever its own clip-path cuts, though it has no size to clip yet', async () => {
+  const page = await show(
+    '<img id="a" loading="lazy" src="a.png"' +
+      ' style="clip-path: polygon(0 0, 110% 0, 110% 110%, 0 110%)"' +
+      ' onload="log(\'load\', this.complete)">',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
+});
+
 test('loading reads as the keyword it comes to, whatever is written', async () => {
   const page = await show(
     '<script>var i = new Image(); log("[" + i.getAttribute("loading") + "]", i.loading);' +
