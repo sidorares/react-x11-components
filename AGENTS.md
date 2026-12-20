@@ -5213,6 +5213,9 @@ its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
 canonical form of stays as written** (undefined from `colorLonghand`): a
 mix, a relative colour, `light-dark()`, a calculation only the cascade works
 out (`sign(1em - 10px)`).
+A declaration block a page reads is held to the same (`declarationsIn`): a
+rule's colours and a `style` attribute's read back in that form, as a CSS
+module's `cssText` does in Chrome, where they were kept as written.
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
