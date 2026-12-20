@@ -6724,10 +6724,13 @@ function alignmentLast(box: Box): number | null {
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
  * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's lowest cell: the bottom of its padding box,
+ * synthesized from the row's first cell: the bottom of its padding box,
  * its padding below an empty cell's content taken in, as Chromium and
  * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. Not the table's bottom: a table of
+ * named the bottom of its content edge. The first and not the lowest, as
+ * Chromium takes it: a row of empty cells of other borders, stretched to
+ * the row, stood on the cell with the thinnest (WPT's
+ * flex-align-baseline-table-001). Not the table's bottom: a table of
  * empty rows stands on its first one, and the rest hang below the line.
  */
 function tableBaseline(table: Box, last = false): number | null {
@@ -6735,16 +6738,16 @@ function tableBaseline(table: Box, last = false): number | null {
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
-  let lowest = -Infinity;
+  let first: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
     const found = firstBaselineIn(cell.box);
     if (found !== null) return found;
     const b = cell.box;
-    lowest = Math.max(lowest, b.y + b.height - b.borderBottom);
+    first ??= b.y + b.height - b.borderBottom;
   }
-  return lowest === -Infinity ? null : lowest;
+  return first;
 }
 
 /**
