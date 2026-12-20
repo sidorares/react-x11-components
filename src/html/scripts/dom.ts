@@ -1045,7 +1045,11 @@ export function installDom(
   // into as a matter of course; told on the console regardless, Photos'
   // updates page printed one for each update. An exception thrown while
   // one is being reported is told on the console alone.
-  const report = (error: Any, madeOfString = false): void => {
+  const report = (
+    error: Any,
+    madeOfString = false,
+    at: Any = windowTarget,
+  ): void => {
     const init = errorInit(error, 'Uncaught ', madeOfString);
     if (!reporting) {
       reporting = true;
@@ -1054,7 +1058,7 @@ export function installDom(
         const ev = new ErrorEvent('error', { ...init, cancelable: true });
         // the user agent's, as every event it reports an exception with is
         ev.isTrusted = true;
-        handled = !dispatch(windowTarget, ev);
+        handled = !dispatch(at, ev);
       } catch {
       } finally {
         reporting = false;
@@ -1071,6 +1075,13 @@ export function installDom(
    *  (Web IDL 3.11, "invoke a callback function"): found by the callback's
    *  own `Function`, and this realm where it cannot be. */
   const reportFor = (fn: Any, error: Any): void => {
+    // one a frame's window with no realm of its own made, by its own
+    // `Function` (`frameWindowOf`): that window's
+    const made = fn && FUNCTION_WINDOWS.get(fn);
+    if (made) {
+      report(error, false, made);
+      return;
+    }
     let here: Any = null;
     try {
       const F = Object.getPrototypeOf(fn)?.constructor;
@@ -1081,6 +1092,10 @@ export function installDom(
     if (typeof here === 'function') here(error);
     else report(error);
   };
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Function` made a function (`frameWindowOf`): where what it throws as a
+   *  callback is reported, as it would be in its realm (`reportFor`). */
+  const FUNCTION_WINDOWS = new WeakMap<object, Any>();
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -2816,7 +2831,7 @@ export function installDom(
       }
     } catch (error) {
       event._threw = true;
-      report(error);
+      reportFor(handler, error);
     }
   };
 
@@ -2885,7 +2900,7 @@ export function installDom(
           // DOM's "legacy-output did throw", which IndexedDB aborts a
           // transaction on (`fireAtRequest`)
           event._threw = true;
-          report(error);
+          reportFor(l.fn, error);
         }
         event._passive = false;
       }
@@ -8575,7 +8590,7 @@ export function installDom(
               try {
                 fn(time);
               } catch (error) {
-                report(error);
+                reportFor(fn, error);
               }
             }
             updateResizeObservers();
@@ -14862,7 +14877,12 @@ export function installDom(
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
     get accessKeyLabel(): string {
-      return '';
+      // HTML 6.7.3: the chord that presses it, where it has a key
+      const token = String(this.getAttribute('accesskey') ?? '')
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token) return '';
+      return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${token.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it
      *  says neither, and translated at the root. */
@@ -16738,7 +16758,10 @@ export function installDom(
   const accessKeyed = (e: Any, target: Any): boolean => {
     const chord =
       !e.metaKey &&
-      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+      e.altKey &&
+      // Ctrl+Option on a Mac, Alt+Shift as Firefox has it, and Alt alone
+      // off a Mac, as Chrome has it
+      (e.ctrlKey || e.shiftKey || platform !== 'MacIntel');
     if (!chord) return false;
     // the key's letter, which Option or Shift may have made another
     // character of: read from the key's place first
@@ -16768,7 +16791,27 @@ export function installDom(
             '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
         )
       ) {
-        el.click();
+        // a click as the keyboard makes one: trusted, of no pointer, and so
+        // at no point in its target either (`_unpointed` in ui-events.ts)
+        if (!clicking.has(el)) {
+          clicking.add(el);
+          try {
+            activated(
+              el,
+              trusted(
+                new PointerEvent('click', {
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                  view: G,
+                  pointerId: -1,
+                }),
+              ),
+            );
+          } finally {
+            clicking.delete(el);
+          }
+        }
       }
       return true;
     }
@@ -20451,6 +20494,29 @@ export function installDom(
         enumerable: true,
       });
     }
+    // and a `Function` of its own, which makes the page's functions but
+    // notes them as this window's: what one throws as a callback is
+    // reported here, as it would be in a realm of the window's own (Web IDL
+    // 3.11, "invoke a callback function"; `reportFor`)
+    const PageFunction = win.Function;
+    const OwnFunction = function Function(...args: Any[]): Any {
+      const made = reflectApply(PageFunction, undefined, args);
+      FUNCTION_WINDOWS.set(made, target);
+      return made;
+    };
+    Object.defineProperty(OwnFunction, 'prototype', {
+      value: PageFunction.prototype,
+      writable: false,
+    });
+    Object.defineProperty(OwnFunction, 'length', { value: 1 });
+    if (typeof PageFunction === 'function') {
+      Object.defineProperty(win, 'Function', {
+        value: OwnFunction,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     const size = (): number[] =>
       String(call('frameSize', current._id)).split(' ').map(Number);
     const own: Record<string, () => Any> = {
@@ -20704,6 +20770,16 @@ export function installDom(
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
       getSelection: () => selectionOf(current),
+      // an `error` event at this window, whosever `reportError` it is
+      // (HTML 8.1.4.7: `this`'s relevant global object)
+      reportError: (...args: Any[]) => {
+        if (args.length < 1) {
+          throw new TypeError(
+            "Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.",
+          );
+        }
+        report(args[0], false, target);
+      },
     };
     for (const [key, value] of Object.entries(methods)) {
       Object.defineProperty(win, key, {
@@ -21185,6 +21261,7 @@ export function installDom(
       addEventListener: forward('addEventListener'),
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
+      reportError: forward('reportError'),
     });
     windowProxies.add(proxy);
     return proxy;
@@ -21943,6 +22020,10 @@ export function installDom(
     width: number;
     height: number;
     data: Uint8ClampedArray;
+    /** The canvas's own bitmap while a layer is open (`beginLayer`): `data`
+     *  is then the innermost layer's, which every draw goes to, and what is
+     *  shown, and flushed to the host, is this. */
+    base?: Uint8ClampedArray | null;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -22121,6 +22202,24 @@ export function installDom(
   const is2d = (context: Any): boolean =>
     context instanceof CanvasRenderingContext2D ||
     context instanceof OffscreenCanvasRenderingContext2D;
+  /** A canvas whose 2d context has a layer open is no image source, nor
+   *  anything its pixels are read for, until the layer closes (Chromium's
+   *  canvas layers, WPT's 2d.layer.malformed-operations). */
+  const refuseLayeredSource = (source: Any, where: string): void => {
+    if (
+      !(source instanceof HTMLCanvasElement) &&
+      !(source instanceof OffscreenCanvas)
+    ) {
+      return;
+    }
+    const context = canvases.get(source)?.context;
+    if (is2d(context) && context._layered()) {
+      throw new DOMException(
+        `${where}: Layers opened with beginLayer() must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** A canvas's bitmap made anew at a size, transparent, and its 2d
    *  context's state as it starts: what setting either side does, even to
    *  what it was (HTML 4.12.5.1). */
@@ -22135,6 +22234,7 @@ export function installDom(
     state.width = width;
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
+    state.base = null;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -22456,6 +22556,8 @@ export function installDom(
   ): void => {
     // what was put at float precision is what is there no more
     state.wide = null;
+    // what is drawn in an open layer is shown only as `endLayer` draws it
+    if (state.base) return;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
@@ -22502,7 +22604,10 @@ export function installDom(
       const rows = new Uint8Array(w * h * 4);
       for (let y = 0; y < h; y += 1) {
         const from = ((y0 + y) * state.width + x0) * 4;
-        rows.set(state.data.subarray(from, from + w * 4), y * w * 4);
+        rows.set(
+          (state.base ?? state.data).subarray(from, from + w * 4),
+          y * w * 4,
+        );
       }
       // the host shows sRGB, which a canvas of another space is drawn as
       const space = state.context?._settings?.colorSpace ?? 'srgb';
@@ -22626,6 +22731,214 @@ export function installDom(
   };
 
   /** The state `save` and `restore` keep (HTML 4.12.5.1.2). */
+  /**
+   * A layer's `filter` (`beginLayer`, Chromium's canvas filter objects): a
+   * string is a CSS filter, as the context's `filter` takes one; an object,
+   * or a list of them, each a primitive by its `name`, comes to the markup
+   * of an SVG `<filter>` of those primitives one after another, which the
+   * host runs (`canvasFilterRun`); none, or nothing it knows, is null. What
+   * a member says that no primitive takes throws a `TypeError` here, before
+   * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
+   * exceptions tests): a member there that is `undefined` among it.
+   */
+  const layerFilterOf = (filter: Any): string | null => {
+    if (filter === undefined || filter === null) return null;
+    if (typeof filter !== 'object' && typeof filter !== 'function') {
+      const text = String(filter);
+      return text ? text : null;
+    }
+    const where =
+      "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D'";
+    const fail = (what: string): never => {
+      throw new TypeError(`${where}: ${what}`);
+    };
+    const num = (v: Any, key: string): number => {
+      if (v === undefined) fail(`'${key}' must be a number.`);
+      const n = Number(v);
+      if (!Number.isFinite(n)) fail(`'${key}' must be a finite number.`);
+      return n;
+    };
+    const pair = (v: Any, key: string): number[] => {
+      if (Array.isArray(v) && v.length !== 1) {
+        // none is the number an empty list comes to, 0
+        if (!v.length) return [0, 0];
+        if (v.length !== 2) fail(`'${key}' must be one or two numbers.`);
+        return [num(v[0], key), num(v[1], key)];
+      }
+      const n = num(Array.isArray(v) ? v[0] : v, key);
+      return [n, n];
+    };
+    const has = (o: Any, key: string): boolean => key in o;
+    const attr = (v: number | string): string =>
+      String(v).replace(/[&"<]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const numbers = (v: Any, key: string): number[] => {
+      if (!Array.isArray(v)) fail(`'${key}' must be a sequence of numbers.`);
+      return v.map((x: Any) => num(x, key));
+    };
+    const one = (o: Any): string => {
+      switch (o.name) {
+        case 'gaussianBlur': {
+          if (!has(o, 'stdDeviation')) fail("'stdDeviation' is required.");
+          const [x, y] = pair(o.stdDeviation, 'stdDeviation');
+          return `<feGaussianBlur stdDeviation="${x} ${y}"/>`;
+        }
+        case 'dropShadow': {
+          const dx = has(o, 'dx') ? num(o.dx, 'dx') : 2;
+          const dy = has(o, 'dy') ? num(o.dy, 'dy') : 2;
+          const [sx, sy] = has(o, 'stdDeviation')
+            ? pair(o.stdDeviation, 'stdDeviation')
+            : [2, 2];
+          const opacity = has(o, 'floodOpacity')
+            ? num(o.floodOpacity, 'floodOpacity')
+            : 1;
+          let color = 'black';
+          if (has(o, 'floodColor')) {
+            const value = o.floodColor;
+            if (value === undefined || value === null) {
+              fail("'floodColor' must be a colour.");
+            }
+            color = String(value);
+            if (!colourOf(color)) fail("'floodColor' must be a colour.");
+          }
+          return `<feDropShadow dx="${dx}" dy="${dy}" stdDeviation="${sx} ${sy}" flood-color="${attr(
+            color,
+          )}" flood-opacity="${opacity}"/>`;
+        }
+        case 'colorMatrix': {
+          const type = has(o, 'type') ? String(o.type) : 'matrix';
+          if (type === 'luminanceToAlpha') {
+            return '<feColorMatrix type="luminanceToAlpha"/>';
+          }
+          if (type === 'hueRotate' || type === 'saturate') {
+            const v = has(o, 'values')
+              ? num(o.values, 'values')
+              : type === 'saturate'
+                ? 1
+                : 0;
+            return `<feColorMatrix type="${type}" values="${v}"/>`;
+          }
+          if (type !== 'matrix') fail("'type' is not a colour matrix's.");
+          const values = numbers(o.values, 'values');
+          if (values.length !== 20) fail("'values' must be 20 numbers.");
+          return `<feColorMatrix type="matrix" values="${values.join(' ')}"/>`;
+        }
+        case 'componentTransfer': {
+          let funcs = '';
+          for (const [key, tag] of [
+            ['funcR', 'feFuncR'],
+            ['funcG', 'feFuncG'],
+            ['funcB', 'feFuncB'],
+            ['funcA', 'feFuncA'],
+          ]) {
+            if (!has(o, key)) continue;
+            const f = o[key];
+            if (!f || typeof f !== 'object')
+              fail(`'${key}' must be an object.`);
+            const parts = [`type="${attr(String(f.type ?? 'identity'))}"`];
+            if (has(f, 'tableValues')) {
+              parts.push(
+                `tableValues="${numbers(f.tableValues, 'tableValues').join(' ')}"`,
+              );
+            }
+            for (const n of [
+              'slope',
+              'intercept',
+              'amplitude',
+              'exponent',
+              'offset',
+            ]) {
+              if (has(f, n)) parts.push(`${n}="${num(f[n], n)}"`);
+            }
+            funcs += `<${tag} ${parts.join(' ')}/>`;
+          }
+          return `<feComponentTransfer>${funcs}</feComponentTransfer>`;
+        }
+        case 'convolveMatrix': {
+          const k = o.kernelMatrix;
+          if (!Array.isArray(k) || !k.length) {
+            fail("'kernelMatrix' must be a sequence of sequences of numbers.");
+          }
+          const rows = k.map((row: Any) => numbers(row, 'kernelMatrix'));
+          const cols = rows[0].length;
+          if (rows.some((row: number[]) => row.length !== cols)) {
+            fail("'kernelMatrix' rows must be of one length.");
+          }
+          if (rows.length > 1 && !cols) {
+            fail("'kernelMatrix' rows must not be empty.");
+          }
+          if (!cols) return '';
+          const parts = [
+            `order="${cols} ${rows.length}"`,
+            `kernelMatrix="${rows.flat().join(' ')}"`,
+          ];
+          for (const n of ['divisor', 'bias', 'targetX', 'targetY']) {
+            if (has(o, n)) parts.push(`${n}="${num(o[n], n)}"`);
+          }
+          if (has(o, 'edgeMode')) {
+            parts.push(`edgeMode="${attr(String(o.edgeMode))}"`);
+          }
+          if (has(o, 'preserveAlpha')) {
+            parts.push(`preserveAlpha="${o.preserveAlpha ? 'true' : 'false'}"`);
+          }
+          return `<feConvolveMatrix ${parts.join(' ')}/>`;
+        }
+        case 'turbulence': {
+          const [fx, fy] = has(o, 'baseFrequency')
+            ? pair(o.baseFrequency, 'baseFrequency')
+            : [0, 0];
+          if (fx < 0 || fy < 0) fail("'baseFrequency' must not be negative.");
+          const octaves = has(o, 'numOctaves')
+            ? num(o.numOctaves, 'numOctaves')
+            : 1;
+          if (octaves < 0) fail("'numOctaves' must not be negative.");
+          const seed = has(o, 'seed') ? num(o.seed, 'seed') : 0;
+          const enumOf = (key: string, values: string[], def: string) => {
+            if (!has(o, key)) return def;
+            const v = o[key];
+            if (typeof v !== 'string' || !values.includes(v)) {
+              fail(`'${key}' is not one of ${values.join(', ')}.`);
+            }
+            return v;
+          };
+          const stitch = enumOf(
+            'stitchTiles',
+            ['stitch', 'noStitch'],
+            'noStitch',
+          );
+          const type = enumOf(
+            'type',
+            ['fractalNoise', 'turbulence'],
+            'turbulence',
+          );
+          return `<feTurbulence baseFrequency="${fx} ${fy}" numOctaves="${Math.floor(
+            octaves,
+          )}" seed="${seed}" stitchTiles="${stitch}" type="${type}"/>`;
+        }
+        default:
+          return '';
+      }
+    };
+    const list = Array.isArray(filter) ? filter : [filter];
+    // a lone blur the same both ways is the context's `blur()`, as Chromium
+    // runs one blur for both
+    const known = list.filter(
+      (item: Any) => item && typeof item === 'object' && item.name,
+    );
+    if (known.length === 1 && known[0].name === 'gaussianBlur') {
+      const only = known[0];
+      if (!has(only, 'stdDeviation')) fail("'stdDeviation' is required.");
+      const [x, y] = pair(only.stdDeviation, 'stdDeviation');
+      if (x === y && x >= 0) return x ? `blur(${x}px)` : null;
+    }
+    let markup = '';
+    for (const item of list) {
+      if (item && typeof item === 'object') markup += one(item);
+    }
+    return markup
+      ? `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">${markup}</filter>`
+      : null;
+  };
+
   const CONTEXT_STATE = {
     fillStyle: '#000000',
     strokeStyle: '#000000',
@@ -22967,6 +23280,13 @@ export function installDom(
       });
     }
     restore(): void {
+      // a layer is closed by `endLayer` alone (Canvas layers explainer)
+      if (this._stack[this._stack.length - 1]?.layer) {
+        throw new DOMException(
+          "Failed to execute 'restore' on 'CanvasRenderingContext2D': Called after beginLayer() without a matching endLayer().",
+          'InvalidStateError',
+        );
+      }
       const was = this._stack.pop();
       if (!was) return;
       this._state = was.state;
@@ -22978,6 +23298,11 @@ export function installDom(
     reset(): void {
       this._reset();
       const state = canvasState(this._canvas);
+      // what layers were open go, unshown
+      if (state.base) {
+        state.data = state.base;
+        state.base = null;
+      }
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -22985,6 +23310,175 @@ export function installDom(
       }
       state.data.fill(0);
       markCanvas(this._canvas, state, 0, 0, state.width, state.height);
+    }
+    /** Whether a layer is open (`beginLayer`). */
+    _layered(): boolean {
+      return this._stack.some((entry) => entry.layer);
+    }
+    /** What reads or writes the bitmap's pixels throws while a layer is
+     *  open, as Chromium has it (WPT's 2d.layer.malformed-operations). */
+    _refuseLayered(what: string): void {
+      if (!this._layered()) return;
+      throw new DOMException(
+        `Failed to execute '${what}' on 'CanvasRenderingContext2D': Layers must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+    /**
+     * Opens a layer (the Canvas layers explainer, Chromium's
+     * `beginLayer`): what is drawn until `endLayer` goes on a bitmap of its
+     * own, with the alpha, the operator, the shadow and the filter set back
+     * as a layer starts; `endLayer` runs the layer's `filter` over it, then
+     * the context's filter there was, and draws it with the alpha, the
+     * operator, the shadow and the clip there were. A save of the state,
+     * which `restore` does not undo.
+     */
+    beginLayer(options?: Any): void {
+      if (
+        options !== undefined &&
+        options !== null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D': The provided value is not of type 'BeginLayerOptions'.",
+        );
+      }
+      // read before anything changes, so a filter that throws opens nothing
+      const filter = layerFilterOf(options?.filter);
+      const state = canvasState(this._canvas);
+      if (state.rec) nativeBail(this._canvas, state);
+      const how = this._howOf();
+      const ctxFilter = this._state.filter;
+      this.save();
+      const entry = this._stack[this._stack.length - 1];
+      const [a, b, c, d] = this._matrix;
+      entry.layer = {
+        data: state.data,
+        how,
+        filter,
+        ctxFilter,
+        em: this._state[FONT_SIZE],
+        // a layer opened under a transform with no inverse draws nothing,
+        // whatever transform is set in it (WPT's non-invertible-matrix)
+        drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
+      };
+      if (!state.base) state.base = state.data;
+      state.data = new Uint8ClampedArray(state.width * state.height * 4);
+      // the clip there was cuts the layer as it is drawn, and not what is
+      // drawn in it: a blur reaches past it before it is cut
+      this._clip = null;
+      this._nclip = [];
+      this._state.globalAlpha = 1;
+      this._state.globalCompositeOperation = 'source-over';
+      this._state.shadowBlur = 0;
+      this._state.shadowColor = 'rgba(0, 0, 0, 0)';
+      this._state.shadowOffsetX = 0;
+      this._state.shadowOffsetY = 0;
+      this._state.filter = 'none';
+    }
+    endLayer(): void {
+      const top = this._stack[this._stack.length - 1];
+      if (!top?.layer) {
+        throw new DOMException(
+          "Failed to execute 'endLayer' on 'CanvasRenderingContext2D': No matching call to beginLayer().",
+          'InvalidStateError',
+        );
+      }
+      const state = canvasState(this._canvas);
+      const layer = top.layer;
+      let pixels = state.data;
+      this._stack.pop();
+      this._state = top.state;
+      this._matrix = top.matrix;
+      this._dash = top.dash;
+      this._clip = top.clip;
+      this._nclip = top.nclip ?? [];
+      state.data = layer.data;
+      if (state.data === state.base) state.base = null;
+      const width = state.width;
+      const height = state.height;
+      if (!(width > 0 && height > 0) || !layer.drawn) return;
+      for (const text of [layer.filter, layer.ctxFilter]) {
+        if (!text || text === 'none') continue;
+        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+      }
+      const changed = RASTER.image(
+        state,
+        { width, height, data: pixels },
+        [0, 0, width, height],
+        [0, 0, width, height],
+        IDENTITY,
+        false,
+        layer.how,
+      );
+      if (changed) {
+        markCanvas(
+          this._canvas,
+          state,
+          changed[0],
+          changed[1],
+          changed[2],
+          changed[3],
+        );
+      }
+    }
+    /** A filter, a CSS one or the `<filter>` markup a layer's filter objects
+     *  come to (`layerFilterOf`), run on the host over a whole bitmap. */
+    _runFilter(
+      state: Any,
+      pixels: Uint8ClampedArray,
+      filter: string,
+      em: number,
+    ): Uint8ClampedArray | null {
+      const width = state.width;
+      const height = state.height;
+      // a CSS filter is run with room round the bitmap for as far as it
+      // reaches past what it is run over, nothing being there, as the
+      // context's filter is (`_paintFiltered`): a blur cut at the edge
+      // brings less back in than one with room to spread
+      let pad = 0;
+      if (!filter.startsWith('<')) {
+        const raw = call('canvasFilterOf', filter, em);
+        const reach =
+          typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+        const most = reach ? Math.ceil(Math.max(...reach)) : 0;
+        if (most > 0 && most <= 1024) pad = most;
+      }
+      const w = width + 2 * pad;
+      const h = height + 2 * pad;
+      let input = pixels;
+      if (pad) {
+        input = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < height; y += 1) {
+          input.set(
+            pixels.subarray(y * width * 4, (y + 1) * width * 4),
+            ((y + pad) * w + pad) * 4,
+          );
+        }
+      }
+      const raw = call(
+        'canvasFilterRun',
+        filter,
+        `${w},${h},${em},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${-pad},${-pad},${width},${height}`,
+        base64OfBytes(
+          new Uint8Array(input.buffer, input.byteOffset, input.length),
+        ),
+      );
+      if (typeof raw !== 'string') return null;
+      if (raw.startsWith('!')) state.tainted = true;
+      const b = bytesOfBase64(raw.replace(/^!/, ''));
+      const ran = new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
+      if (ran.length !== input.length) return null;
+      if (!pad) return ran;
+      const out = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y += 1) {
+        const from = ((y + pad) * w + pad) * 4;
+        out.set(ran.subarray(from, from + width * 4), y * width * 4);
+      }
+      return out;
     }
     // the transform
     setTransform(a: Any = 1, b = 0, c = 0, d = 1, e = 0, f = 0): void {
@@ -23269,6 +23763,7 @@ export function installDom(
     }
     getImageData(sx: Any, sy: Any, sw: Any, sh: Any, settings?: Any): Any {
       const where = this._where('getImageData');
+      this._refuseLayered('getImageData');
       if (arguments.length < 4) {
         throw new TypeError(
           `${where}: 4 arguments required, but only ${arguments.length} present.`,
@@ -23334,6 +23829,7 @@ export function installDom(
       dirtyHeight: Any = image?.height,
     ): void {
       const where = this._where('putImageData');
+      this._refuseLayered('putImageData');
       if (arguments.length !== 3 && arguments.length !== 7) {
         throw new TypeError(
           arguments.length < 3
@@ -23466,6 +23962,7 @@ export function installDom(
           `${where}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`,
         );
       }
+      refuseLayeredSource(source, where);
       // each a `unrestricted double`: one that is not finite draws nothing
       const n = args.map(Number);
       // another canvas, an `OffscreenCanvas`, an `ImageBitmap`, an image
@@ -24385,6 +24882,7 @@ export function installDom(
           'SyntaxError',
         );
       }
+      refuseLayeredSource(source, "Failed to execute 'createPattern'");
       if (!patternSource(source, this)) return null;
       const from = drawnPixels(source, this, 'createPattern');
       // an image is drawn as nothing, and a pattern of one is a pattern of
@@ -25387,6 +25885,7 @@ export function installDom(
     transferToImageBitmap(): Any {
       const where =
         "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas'";
+      refuseLayeredSource(this, where);
       if (this._detached) {
         throw new DOMException(
           `${where}: Cannot transfer an ImageBitmap from a detached OffscreenCanvas`,
@@ -25428,6 +25927,7 @@ export function installDom(
     convertToBlob(options: Any = {}): Promise<Any> {
       const where = "Failed to execute 'convertToBlob' on 'OffscreenCanvas'";
       try {
+        refuseLayeredSource(this, where);
         if (options !== null && options !== undefined) {
           if (typeof options !== 'object' && typeof options !== 'function') {
             throw new TypeError(
@@ -25671,6 +26171,7 @@ export function installDom(
           `${where}: Valid arities are: [1, 2, 5, 6], but ${count} arguments provided.`,
         );
       }
+      refuseLayeredSource(image, where);
       // a `long` each: NaN and the infinities are 0 (Web IDL 3.2.4.8)
       const crop =
         count >= 5
@@ -26083,6 +26584,7 @@ export function installDom(
         "Failed to execute 'toDataURL'",
         'Cannot read from a canvas that has transferred its control to offscreen.',
       );
+      refuseLayeredSource(this, "Failed to execute 'toDataURL'");
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
       const bytes = encodedBitmap(
@@ -26107,6 +26609,7 @@ export function installDom(
           `${what} on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function.`,
         );
       }
+      refuseLayeredSource(this, what);
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
@@ -30780,6 +31283,66 @@ export function installDom(
     }
   }
   idlAttributes(CSSFontFeatureValuesRule);
+  /** What a `CSSFontPaletteValuesRule` reads of its text: its name, its
+   *  descriptors as they serialize, and the rule as it does. */
+  type PaletteValuesParts = {
+    name: string;
+    fontFamily: string;
+    basePalette: string;
+    overrideColors: string;
+    text: string;
+  };
+  /**
+   * An `@font-palette-values` rule (CSS Fonts 4, 11.3): the palette's name
+   * and its descriptors, each the last of its declarations the descriptor's
+   * grammar takes, all read-only.
+   */
+  class CSSFontPaletteValuesRule extends CSSRule {
+    _read?: { text: string; parts: PaletteValuesParts };
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): PaletteValuesParts {
+      if (this._read?.text !== this._text) {
+        const json = call('paletteValues', this._text);
+        this._read = {
+          text: this._text,
+          parts:
+            typeof json === 'string'
+              ? (JSON.parse(json) as PaletteValuesParts)
+              : {
+                  name: '',
+                  fontFamily: '',
+                  basePalette: '',
+                  overrideColors: '',
+                  text: this._text,
+                },
+        };
+      }
+      return this._read.parts;
+    }
+    override get cssText(): string {
+      return this._parts().text;
+    }
+    override set cssText(_v: Any) {}
+    get name(): string {
+      return this._parts().name;
+    }
+    get fontFamily(): string {
+      return this._parts().fontFamily;
+    }
+    get basePalette(): string {
+      return this._parts().basePalette;
+    }
+    get overrideColors(): string {
+      return this._parts().overrideColors;
+    }
+  }
+  idlAttributes(CSSFontPaletteValuesRule);
   /** What only a rule may hand `CSSFontFeatureValuesMap`'s constructor. */
   const FEATURE_VALUES_MAP = {};
   /**
@@ -31330,6 +31893,12 @@ export function installDom(
     // a `@keyframes` names an identifier or a string (CSS Animations 1, 3)
     (/^@(?:-[a-z]+-)?keyframes(?![\w-])/i.test(text) &&
       !keyframesNameValid(conditionOf(text))) ||
+    // an `@font-palette-values` names one dashed ident (CSS Fonts 4, 9.2)
+    (/^@font-palette-values(?![\w-])/i.test(text) &&
+      call(
+        'paletteValuesName',
+        preludeOf(text).slice('@font-palette-values'.length),
+      ) !== true) ||
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
@@ -31483,6 +32052,7 @@ export function installDom(
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
     'font-feature-values': CSSFontFeatureValuesRule,
+    'font-palette-values': CSSFontPaletteValuesRule,
     property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
@@ -32879,6 +33449,9 @@ export function installDom(
     /** Whether its font was handed over as bytes, which fail to load as a
      *  `SyntaxError` where a URL's is a `NetworkError` (2.1.1). */
     _fromBytes = false;
+    /** The family as the page last named it, which the host reads as the
+     *  constructor's (`faceUpdated`). */
+    _name = '';
     constructor(family: Any, source: Any, descriptors: Any = {}) {
       if (arguments.length < 2) {
         throw new TypeError(
@@ -32906,6 +33479,7 @@ export function installDom(
       }
       const name = str(family);
       desc.family = familyText(name);
+      this._name = name;
       this._desc = desc;
       this._script = fontSeq += 1;
       this._doc = document;
@@ -33000,7 +33574,9 @@ export function installDom(
       return this._desc.family;
     }
     set family(v: Any) {
-      this._desc.family = familyText(str(v));
+      this._name = str(v);
+      this._desc.family = familyText(this._name);
+      this._matchedBy();
     }
     /** A descriptor set by its grammar, or a `SyntaxError` that leaves it
      *  as it was (2.1). */
@@ -33044,15 +33620,22 @@ export function installDom(
       this._matchedBy();
     }
     /** What it is matched by is the host's, which went by what it was made
-     *  with: a width set after that left it the normal one. */
+     *  with: a width set after that left it the normal one, and a family or
+     *  a range set after it left text set in the face as before. */
     _matchedBy(): void {
-      if (!this._script) return;
-      const { style, weight, stretch } = this._desc;
+      if (!this._script || this._realm) return;
+      const { style, weight, stretch, unicodeRange } = this._desc;
       call(
         'fontFaceSet',
         this._doc._id,
         this._script,
-        JSON.stringify({ style, weight, stretch }),
+        JSON.stringify({
+          family: this._name,
+          style,
+          weight,
+          stretch,
+          unicodeRange,
+        }),
       );
     }
     get unicodeRange(): string {
@@ -33060,6 +33643,7 @@ export function installDom(
     }
     set unicodeRange(v: Any) {
       this._setDescriptor('unicodeRange', 'unicodeRange', v);
+      this._matchedBy();
     }
     get display(): string {
       return this._desc.display;
@@ -37291,9 +37875,25 @@ export function installDom(
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
   const childFramesOf = (doc: Any): Any[] =>
-    doc && activeToTheTop(doc)
-      ? navigableFrames(doc.querySelectorAll('iframe, frame'))
-      : [];
+    doc && activeToTheTop(doc) ? navigableFrames(childFrameList(doc)) : [];
+  /** A document's frame elements that hold a child navigable, in tree
+   *  order: every `<iframe>` and `<frame>`, and an `<object>` or an
+   *  `<embed>` where it holds a document (HTML 7.3.3, "create a new child
+   *  navigable"), which `length` and an index count as a frame (HTML
+   *  7.2.3.3, "document-tree child navigables"). */
+  const childFrameList = (doc: Any): Any[] =>
+    (
+      Array.from(doc.querySelectorAll('iframe, frame, object, embed')) as Any[]
+    ).filter(
+      (el) =>
+        el.localName === 'iframe' ||
+        el.localName === 'frame' ||
+        call('holdsDocument', el._id) === true,
+    );
+  /** A child navigable's window, by its frame element: an `<embed>` has no
+   *  `contentWindow`, and its window is its document's all the same. */
+  const childWindowOfFrame = (frame: Any): Any =>
+    frame.localName === 'embed' ? frameProxyOf(frame) : frame.contentWindow;
   /** The frames of a list that hold a navigable: all of them, but those
    *  whose post-connection steps have yet to run (`holdsNavigable`). */
   const navigableFrames = (list: Any): Any[] => {
@@ -37312,9 +37912,14 @@ export function installDom(
     const index = first >= 48 && first <= 57 && `${+key}` === key;
     if (!index && !doc) return undefined;
     const frames = childFramesOf(doc);
-    if (index) return frames[+key]?.contentWindow ?? undefined;
+    if (index) {
+      const frame = frames[+key];
+      return frame ? (childWindowOfFrame(frame) ?? undefined) : undefined;
+    }
     for (const f of frames) {
-      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+      if (f.getAttribute('name') === key) {
+        return childWindowOfFrame(f) ?? undefined;
+      }
     }
     return undefined;
   };
@@ -40286,6 +40891,14 @@ export function installDom(
       const first = this._list.find(([n]) => n.toLowerCase() === key);
       if (first) name = first[0];
       this._list.push([name, value]);
+      this._dropPrivileged();
+    }
+    /** A request-no-cors list a mutation got through drops its privileged
+     *  no-CORS request-headers (Fetch 5.2, "append", "delete", "set"):
+     *  `Range`, which only the user agent sets on one. */
+    _dropPrivileged(): void {
+      if (this._guard !== 'request-no-cors') return;
+      this._list = this._list.filter(([n]) => n.toLowerCase() !== 'range');
     }
     set(k: Any, v: Any): void {
       headersOf(this, 'set');
@@ -40297,12 +40910,14 @@ export function installDom(
       const at = this._list.findIndex(([n]) => n.toLowerCase() === key);
       if (at < 0) {
         this._list.push([name, value]);
+        this._dropPrivileged();
         return;
       }
       this._list[at] = [this._list[at][0], value];
       this._list = this._list.filter(
         ([n], i) => i <= at || n.toLowerCase() !== key,
       );
+      this._dropPrivileged();
     }
     get(k: Any): string | null {
       headersOf(this, 'get');
@@ -40342,7 +40957,10 @@ export function installDom(
         return;
       }
       if (this._guard === 'response' && /^set-cookie2?$/.test(key)) return;
+      // nothing there is nothing removed, and no mutation
+      if (!this._list.some(([n]) => n.toLowerCase() === key)) return;
       this._list = this._list.filter(([n]) => n.toLowerCase() !== key);
+      this._dropPrivileged();
     }
     /** The list as a page iterates it (Fetch 2.2, "sort and combine"):
      *  names lowercased and sorted, each name's values combined but
@@ -41529,10 +42147,16 @@ export function installDom(
       // encoding (Fetch 5.4, the Request constructor, step 5.1)
       const url = str(probe.url);
       const mode = str(init.mode ?? request?.mode ?? 'cors');
-      const headers = guardedHeaders(
-        init.headers ?? input?.headers ?? {},
-        mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request fetched with nothing in its init goes with its header
+      // list as it is, a privileged `Range` among them, as the `Request`
+      // `fetch` makes of it has it (Fetch 5.4, step 32)
+      const headers =
+        request && REQUEST_MEMBERS.every((k) => init[k] === undefined)
+          ? guardedHeaders(request._headers._list, 'request')
+          : guardedHeaders(
+              init.headers ?? input?.headers ?? {},
+              mode === 'no-cors' ? 'request-no-cors' : 'request',
+            );
       const duplex = init.duplex;
       const signal = init.signal ?? request?.signal;
       const aborted = () =>
@@ -41958,10 +42582,23 @@ export function installDom(
           `${on}: '${this._method}' is unsupported in no-cors mode.`,
         );
       }
-      this._headers = guardedHeaders(
-        given.headers ?? from?._headers ?? {},
-        this._mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request copied with nothing in its init keeps its header list as
+      // it is, a privileged `Range` among them, and only an init that is
+      // not empty fills them again under the guard (Fetch 5.4, the Request
+      // constructor, step 32)
+      if (from && initEmpty) {
+        this._headers = new Headers();
+        this._headers._list = from._headers._list.map(
+          ([n, v]: [string, string]) => [n, v],
+        );
+        this._headers._guard =
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request';
+      } else {
+        this._headers = guardedHeaders(
+          given.headers ?? from?._headers ?? {},
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request',
+        );
+      }
       const hasInit = given.body !== undefined && given.body !== null;
       const fromHas = !!from && hasBody(from);
       // a request whose body was read, or is being read, gives none, but
@@ -57206,8 +57843,7 @@ export function installDom(
    * frame here has.
    */
   /** The frames a window's `length` and its indices count, in tree order. */
-  const windowFrames = (): Any[] =>
-    navigableFrames(document.querySelectorAll('iframe, frame'));
+  const windowFrames = (): Any[] => navigableFrames(childFrameList(document));
   const namedFrame = (name: string): { frame: Any; session: Any } | null => {
     if (!name || name.startsWith('_')) return null;
     for (const frame of Array.from(
@@ -64463,6 +65099,7 @@ export function installDom(
     CSSCounterStyleRule,
     CSSFontFeatureValuesRule,
     CSSFontFeatureValuesMap,
+    CSSFontPaletteValuesRule,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
@@ -65723,7 +66360,7 @@ export function installDom(
       try {
         fn();
       } catch (e) {
-        report(e);
+        reportFor(fn, e);
       }
     });
   });
@@ -65736,13 +66373,16 @@ export function installDom(
     giveUp(list);
     return data;
   });
-  define('reportError', function reportError(error: Any) {
+  define('reportError', function reportError(this: Any, error: Any) {
     if (arguments.length < 1) {
       throw new TypeError(
         `Failed to execute 'reportError' on '${inWorker ? 'WorkerGlobalScope' : 'Window'}': 1 argument required, but only 0 present.`,
       );
     }
-    report(error);
+    // a frame's window's, called on it from here (`windowMethods`)
+    const own = this && this !== G ? windowMethods.get(this) : undefined;
+    if (own?.reportError) own.reportError(error);
+    else report(error);
   });
   define('alert', (message?: Any) =>
     bridge(
@@ -66062,7 +66702,7 @@ export function installDom(
         `${+key}` === key
       ) {
         const frame = framesOf()[+key];
-        if (frame) return frame.contentWindow;
+        if (frame) return childWindowOfFrame(frame);
       }
       const doc = docOf();
       if (!doc) return undefined;
@@ -68645,8 +69285,8 @@ export function installDom(
           if (el) unlockPointer(el);
         }
         // the access key chord the page let be is the access key's action
-        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
-        // engines take it, both here
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt or Alt+Shift elsewhere,
+        // as the engines take it
         if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
@@ -68910,7 +69550,15 @@ export function installDom(
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
     if (typeof timer.fn === 'function') {
-      reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+      // what a frame's window made throws in that window, where it would be
+      // reported in its realm (`reportFor`)
+      if (FUNCTION_WINDOWS.has(timer.fn)) {
+        try {
+          reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+        } catch (error) {
+          reportFor(timer.fn, error);
+        }
+      } else reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
     }
     // asked of the policies as it was set (`stringRefused`); one that does
     // not parse is reported at the document's address, as its script is
@@ -69485,7 +70133,7 @@ export function installDom(
           try {
             fn(t);
           } catch (error) {
-            report(error);
+            reportFor(fn, error);
           }
         }
         dueFrameCallbacks = null;
