@@ -5097,6 +5097,34 @@ metric(
 );
 
 metric(
+  'a hidden foreignObject draws what in it is visible, and nothing that inherits it hidden',
+  async (t) => {
+    withForeignObjects(t);
+    // WPT's foreign-object-visibility-hidden-visible-content: `SvgView`
+    // draws nothing hidden and handed no hidden object over, so a
+    // `visibility: visible` inside it was not drawn
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="40">' +
+        '<foreignObject width="40" height="40" visibility="hidden">' +
+        '<div style="width:20px;height:20px;background:#ff0000"></div>' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject>' +
+        '<g visibility="hidden"><foreignObject x="80" width="40" height="40">' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject></g></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#ffffff', { message: 'what is hidden' });
+    await expectPixel(ctx, 10, 30, '#00aa00', { message: 'what is visible' });
+    await expectPixel(ctx, 90, 10, '#00aa00', {
+      message: 'in an object in a hidden group',
+    });
+  },
+);
+
+metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",
   async (t) => {
     withForeignObjects(t);

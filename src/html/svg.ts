@@ -1390,6 +1390,8 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether a `<foreignObject>` in it is hidden (`hiddenObjects`). */
+  private _hiddenObjects = false;
   /** Whether a path in it has an error in its data (`pathsToCut`). */
   private _badPaths = false;
   /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
@@ -2311,6 +2313,7 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._hiddenObjects = hiddenObjects(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
     }
@@ -2352,6 +2355,7 @@ export class SvgDrawing {
         this._outside ||
         this._colours ||
         this._badPaths ||
+        this._hiddenObjects ||
         this._images ||
         this.filteredWith(shapes) ||
         smil ||
@@ -3476,6 +3480,25 @@ const WORKED_COLOUR =
  * later one, unread, painted nothing: tldraw's logo is a mask of such a
  * drawing, and draw.io's grid a `light-dark()`.
  */
+/** Whether a `<foreignObject>` in the drawing is hidden by a `visibility`
+ *  its own or an element's around it says, which the copy hands over all
+ *  the same (`copyTree`): what is in it may be `visible`. */
+function hiddenObjects(root: Element): boolean {
+  const walk = (el: Element, hidden: boolean): boolean => {
+    const v = (declared(el.attribs, 'visibility') ?? el.attribs.visibility)
+      ?.trim()
+      .toLowerCase();
+    if (v === 'hidden' || v === 'collapse') hidden = true;
+    else if (v === 'visible') hidden = false;
+    if (localName(el.name) === 'foreignobject') return hidden;
+    for (const child of el.children) {
+      if (child.type === 'tag' && walk(child as Element, hidden)) return true;
+    }
+    return false;
+  };
+  return walk(root, false);
+}
+
 /** Whether a path in the drawing has an error in its data, which the copy
  *  cuts it at (`pathDataPrefix`): ntk's parser never sees what is past it. */
 function pathsToCut(root: Element): boolean {
@@ -4700,6 +4723,19 @@ function copyTree(
     // into it (`ForeignPainter`) from the element: the copy holds none of
     // it, and is mapped to the element
     const object = localName(el.name) === 'foreignobject';
+    // and it is handed over however hidden it is: it draws nothing of its
+    // own, and what in it the document draws takes its `visibility` from
+    // it, where `visible` in it overrides it (SVG 2, 13.5.2), but
+    // `SvgView` draws nothing hidden and hands no hidden object over
+    if (object) {
+      attribs.visibility = 'visible';
+      if (attribs.style && /visibility/i.test(attribs.style)) {
+        attribs.style = attribs.style
+          .split(';')
+          .filter((d) => !/^\s*visibility\s*:/i.test(d))
+          .join(';');
+      }
+    }
     // a `<filter>` the element names: it is drawn as an object in a group
     // that does what comes after the filter (`DrawingFilter`)
     let list = el !== root ? filterListOf(attribs, size, viewport) : null;
