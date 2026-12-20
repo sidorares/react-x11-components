@@ -17090,7 +17090,10 @@ test('a media element loads its source where there is a network: its events, its
   ]);
   // asked for from its start, as a browser asks for media
   const asked = doc.fetched.find((r) => r.url.endsWith('/clip.mp4'));
-  assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
+  assert.deepEqual(asked?.headers, [
+    ['accept', '*/*'],
+    ['range', 'bytes=0-'],
+  ]);
 });
 
 test('a media element loads a data: or a blob: source, which no network has, and makes no resource timing entry of it', async () => {

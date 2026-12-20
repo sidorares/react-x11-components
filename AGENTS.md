@@ -8310,7 +8310,20 @@ closes a way out a DOM binding opens by accident:
   a worker answered, so **anything new that follows a navigation's redirects
   asks `controls` of each hop**. A tab's own navigation (`HtmlNetwork.document`)
   does not yet. A worker's own requests and scripts go straight to the
-  network (`_network`), or a worker hears itself.
+  network (`_network`), or a worker hears itself. A media element's is the
+  worker's too (`_mediaFromWorker`), with its `Range`.
+- **A `Range` the user agent set goes where its request goes, and what it
+  brought back says so.** A media element's `no-cors` request carries a
+  privileged `Range`: `new Request(r)` and `fetch(r)` with nothing in the init
+  keep the header list as it is, and a mutation that gets through a
+  `request-no-cors` list drops it (`_dropPrivileged`, Fetch 5.2). The host
+  lets a single simple range through its `no-cors` check
+  (`privilegedRange`). A response to a request with a `Range` is marked
+  (`FetchResponse.rangeRequested`), kept with what holds an opaque one
+  (`_heldHead`, the cache's head), and an opaque one so marked is no answer to
+  a request without a `Range` (`_fromWorker`, `ServiceClient.resource`), or a
+  page reads another origin's resource a range at a time through its worker.
+  **Anything new that hands an opaque response on keeps the mark.**
 - **What a worker ran it can run again with the network off.** Its main script
   and each it imported are `Version.scripts`, kept with the registration, and a
   thread is started from them (`_importScript`, `load` in the thread), so **a
