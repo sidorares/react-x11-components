@@ -2727,6 +2727,35 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const n = name === 'xlink:href' ? 'href' : name;
     return vals.get(n)?.attr;
   };
+  /** What may be painted in `currentColor`. */
+  const CURRENT_COLOR_PAINTS = new Set([
+    'fill',
+    'stroke',
+    'stop-color',
+    'flood-color',
+    'lighting-color',
+  ]);
+  /** Whether a paint is specified as `currentColor`, by the element's
+   *  `style` attribute or its presentation attribute, or its parent's where
+   *  the paint inherits. */
+  const paintsCurrent = (el: Any, property: string): boolean => {
+    for (let at = el; at; at = at.parentElement) {
+      const style = getAttr(at, 'style') ?? '';
+      let v: string | null = null;
+      for (const part of style.split(';')) {
+        const colon = part.indexOf(':');
+        if (colon < 0) continue;
+        if (part.slice(0, colon).trim().toLowerCase() === property)
+          v = part.slice(colon + 1).replace(/!important\s*$/i, '');
+      }
+      v ??= getAttr(at, property);
+      if (v !== null && v.trim()) {
+        return v.trim().toLowerCase() === 'currentcolor';
+      }
+      if (!INHERITED.has(property)) return false;
+    }
+    return false;
+  };
   const styleOf = (
     el: Any,
     property: string,
@@ -2736,6 +2765,16 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const s = sample();
     const own = s.values.get(el)?.get(property);
     if (own && isStyle(el, property)) return own.css;
+    // a paint in `currentColor` is the colour an animation of `color` has
+    // come to, where nothing animates the paint itself
+    if (
+      !own &&
+      CURRENT_COLOR_PAINTS.has(property) &&
+      paintsCurrent(el, property)
+    ) {
+      const animated = styleOf(el, 'color', deps.computed(el, 'color'));
+      if (animated !== undefined) return animated;
+    }
     if (!INHERITED.has(property)) return undefined;
     for (let at = el?.parentElement; at; at = at.parentElement) {
       const v = s.values.get(at)?.get(property);
