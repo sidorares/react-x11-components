@@ -266,6 +266,7 @@ import {
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
+  blendsUnder,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -3097,7 +3098,23 @@ function compositeOp(ctx: PaintContext, mode: string): string | null {
  */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
   if (!box.parent) return false;
-  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+  return (
+    blendsIn(ctx, STACKED.get(box)) ||
+    blendsIn(ctx, NEGATIVE.get(box)) ||
+    drawingBlends(box)
+  );
+}
+
+/**
+ * Whether an inline drawing that is a stacking context has something in it
+ * that blends: its root is then an isolated group, and what blends in it
+ * meets the drawing and not the page behind it (CSS Compositing 1, 3.2).
+ * One that is no stacking context isolates nothing of its own, and what
+ * blends in it meets the page (`DrawingFilter`'s `blend`).
+ */
+function drawingBlends(box: Box): boolean {
+  if (box.replaced !== 'svg' || !box.el || !stacksLayers(box)) return false;
+  return blendsUnder(box.el, SHAPE_STYLES.get(box)?.of ?? null);
 }
 
 /** Whether a stacking context's list holds a box that blends. */
@@ -12446,6 +12463,9 @@ export function intersectionClips(
   root: Box | null,
   scale: number,
   margin: readonly MarginLength[] | null,
+  /** Whether the box's own clip path counts: not for a lazy image, which
+   *  has no size, and so a clip path of no area, until it has loaded */
+  own = true,
 ): { rect: Rect; at: Box }[] | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
   const clips: { rect: Rect; at: Box }[] = [];
@@ -12485,7 +12505,7 @@ export function intersectionClips(
   if (!reached) return null;
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at && at !== root;) {
-    if (pathClips(at)) {
+    if (pathClips(at) && (own || at !== box)) {
       // a clip path that encloses no area shows nothing, though an edge
       // that only meets the root would count (WPT's clip-path: an inset
       // of 1000px is a box's centre)

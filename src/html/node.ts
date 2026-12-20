@@ -4511,11 +4511,14 @@ export class HtmlViewNode extends Node {
     const loaded = this._loadedOf === this._source.document;
     const near = loaded ? LAZY_NEAR_PX : LAZY_LOADING_PX;
     if (across > near || down > near) return null;
+    // what the element's own clip path cuts is no part of it being near,
+    // as Chromium has it: an image with no size yet has one of no area
     const clips = intersectionClips(
       box,
       null,
       this._scale,
       loaded ? LAZY_MARGINS : LAZY_LOADING_MARGINS,
+      false,
     );
     return clips && this._cutBy(rect, clips, shift)
       ? Math.max(across, down)
@@ -4713,13 +4716,17 @@ export class HtmlViewNode extends Node {
     const chosen = chooses ? this._images.chosen(el) : null;
     const url = chooses ? chosen?.url : imageUrlOf(el);
     const state = url ? this._resources.state(url) : null;
-    const size = this._imageSize(el);
+    const available =
+      !!url && state === 'ready' && !!this._resources.image(url);
+    const size = available
+      ? defaultSized(this._imageSize(el))
+      : this._imageSize(el);
     return {
       complete:
         !this._imagesOwed.has(el) &&
         chosen !== undefined &&
         (!url || state === 'ready' || state === 'failed'),
-      available: !!url && state === 'ready' && !!this._resources.image(url),
+      available,
       width: Math.floor(size?.width ?? 0),
       height: Math.floor(size?.height ?? 0),
       // where it is kept, less the CORS mode it was asked in (`corsKeyed`)
@@ -13164,7 +13171,11 @@ export class HtmlViewNode extends Node {
     for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
       const tag = tagOf(at);
       if (tag === 'video' || tag === 'audio') return false;
-      if (tag === 'object' && this._boxOf(tree, at)?.replaced) return false;
+      // an `<object>` drawn as what it names, and not its fallback: a box
+      // that is replaced by nothing is `'none'`
+      const replaced =
+        tag === 'object' ? this._boxOf(tree, at)?.replaced : null;
+      if (replaced && replaced !== 'none') return false;
     }
     return true;
   }
@@ -34458,6 +34469,30 @@ function preloadSheetUrl(el: Element): string | null {
   return preloadKind(el) === 'stylesheet'
     ? corsKeyed(href, preloadCors(el))
     : href;
+}
+
+/**
+ * An image's natural size as a page reads it (HTML 4.8.4.3.15,
+ * `naturalWidth`): what it has, and what it lacks of it from CSS's default
+ * sizing algorithm against a default object size of 300 by 150 — through
+ * its ratio where it has one — as an SVG image with no width or height of
+ * its own has, in every engine.
+ */
+function defaultSized(
+  size: { width: number | null; height: number | null; ratio: number } | null,
+): { width: number; height: number } | null {
+  if (!size) return null;
+  let { width, height } = size;
+  const ratio = size.ratio || 0;
+  if (width === null && height === null) {
+    if (!ratio) return { width: 300, height: 150 };
+    return ratio > 2
+      ? { width: 300, height: 300 / ratio }
+      : { width: 150 * ratio, height: 150 };
+  }
+  if (width === null) width = ratio ? height! * ratio : 300;
+  if (height === null) height = ratio ? width / ratio : 150;
+  return { width, height };
 }
 
 /** The origin of a URL as it is serialized, `'null'` for none or an
