@@ -54256,7 +54256,9 @@ export function installDom(
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
-        report(e);
+        // in the callback's realm, which a frame's function may make
+        // another window's (`reportFor`)
+        reportFor(this._fn, e);
       }
       return shallowest;
     }
@@ -54324,7 +54326,7 @@ export function installDom(
         try {
           observer._fn.call(observer, records, observer);
         } catch (e) {
-          report(e);
+          reportFor(observer._fn, e);
         }
       }
       // a slot nobody listens for hears nothing, and costs no path
