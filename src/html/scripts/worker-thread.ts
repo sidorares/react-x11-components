@@ -944,6 +944,7 @@ engine.call('__becomeWorker', {
   shared: !!init.shared,
   service: init.service ?? null,
   born,
+  module: init.type === 'module',
 });
 
 /** The worker's script, where it has yet to run. */

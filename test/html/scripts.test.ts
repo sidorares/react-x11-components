@@ -4365,6 +4365,26 @@ test("importScripts parses every URL before it runs any, resolving its own blob 
   );
 });
 
+test('importScripts in a module worker is a TypeError, and in a classic one is not', async () => {
+  // HTML 10.3.4, step 1 (WPT's update-registration-with-type)
+  const src =
+    'var r; try { importScripts("data:text/javascript,void 0"); r = "ran"; } catch (e) { r = e.name; } postMessage(r);';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var u = URL.createObjectURL(new Blob([${JSON.stringify(src)}], { type: "text/javascript" }));` +
+      'var seen = [];' +
+      'function heard(e) { seen.push(e.data); if (seen.length === 2) document.getElementById("out").textContent = seen.sort().join(","); }' +
+      'new Worker(u, { type: "module" }).onmessage = heard;' +
+      'new Worker(u).onmessage = heard;' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    'TypeError,ran',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
