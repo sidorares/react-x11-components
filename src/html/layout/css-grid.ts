@@ -486,8 +486,7 @@ export function alignColumnBaselines(
   // the grid's own dominant baseline is a vertical one's central baseline
   // where its columns run down the page (CSS Inline 3, 4.3.1), but where
   // its text is set sideways, which keeps the alphabetic one
-  const central =
-    /^vertical/.test(style.writingMode) && centralBaseline(style);
+  const central = /^vertical/.test(style.writingMode) && centralBaseline(style);
   for (const item of items) {
     const child = item.box;
     const own = child.style;
