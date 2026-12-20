@@ -15057,6 +15057,19 @@ export class DomHost {
         return null;
       },
     ],
+    // where a frame of the parent's document is among the parent's frames,
+    // by its id there, for a realm linked to its parent to name it as the
+    // parent's own window does (`siblingOf`), else -1
+    [
+      'siblingIndex',
+      function (op, a, b, c, d) {
+        const parent = this.frameParent;
+        const frame = parent?._nodes.get(Number(a));
+        return frame instanceof Element
+          ? this._parentFrames().indexOf(frame)
+          : -1;
+      },
+    ],
     [
       'parentFrame',
       function (op, a, b, c, d) {

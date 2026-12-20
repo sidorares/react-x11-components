@@ -61,6 +61,7 @@ import {
 import { DomShared, blankDocument, trustworthy } from './host.js';
 import type { FramePost } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
+import { ScriptEngine } from './engine.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import type { SetTimeout, UrlClass } from './platform.js';
 import type { HtmlStorageArea } from '../storage.js';
@@ -88,6 +89,44 @@ function realmNumbered(top: ScriptRunner, number: number): ScriptRunner | null {
     const found = realmNumbered(child, number);
     if (found) return found;
   }
+  return null;
+}
+
+/** The realm of the page whose code is running (`ScriptEngine.incumbent`),
+ *  among the realms `runner` shares a tree or a group with, else null. */
+function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
+  const engine = ScriptEngine.incumbent;
+  if (!engine || engine === runner.engine) return null;
+  const tops = new Set<ScriptRunner>([runner.topmost]);
+  for (const slot of runner.host.shared.windows?.slots ?? []) {
+    if (slot.runner) tops.add(slot.runner.topmost);
+  }
+  const under = (at: ScriptRunner): ScriptRunner | null => {
+    if (at.engine === engine) return at;
+    for (const child of at.frameRealms()) {
+      const found = under(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const top of tops) {
+    const found = under(top);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** What `viewer` calls `target` (the facade's numbers, `tellMessage`), or
+ *  null where it has no name for it. */
+function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
+  const up = viewer.parentRealm;
+  const theirs = target.parentRealm;
+  if (up?.runner === target) return 0;
+  if (theirs?.runner === viewer) return theirs.from;
+  if (up && theirs && up.runner === theirs.runner) return SIBLING + theirs.from;
+  if (viewer.topmost === target) return TOP_REALM;
+  if (target.topmost === viewer) return DEEP_REALM + target.realmNumber;
+  if (!theirs && !up && target.slot && viewer.slot) return -target.slot.id;
   return null;
 }
 
@@ -1188,18 +1227,25 @@ export function windowOps(
       const to = realmAt(name);
       if (!to) return;
       const origin = to.runner.host.origin;
+      // the message is from the realm whose code posts it (HTML 9.3.3, the
+      // incumbent settings object), which may be another realm of this one's
+      // origin-domain that reached this one's window for the target
+      const there = incumbentRunner(runner);
+      const named = there && nameFor(to.runner, there);
+      const by = named === null || !there ? runner : there;
+      const from = by === runner ? to.from : named!;
       // `/` is this realm's own origin, which that one is not, or this would
       // have its global; a message for another origin goes nowhere
       if (targetOrigin !== '*') {
         const meant =
-          targetOrigin === '/' ? runner.host.origin : originOfUrl(targetOrigin);
+          targetOrigin === '/' ? by.host.origin : originOfUrl(targetOrigin);
         if (meant === 'null' || meant !== origin) return;
       }
       to.runner.engine.call('__messageAcross', [
         text,
-        runner.host.origin,
-        to.from,
-        runner.host.opaqueKey ?? '',
+        by.host.origin,
+        from,
+        by.host.opaqueKey ?? '',
       ]);
     },
     wire(name, text) {

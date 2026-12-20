@@ -7628,7 +7628,13 @@ closes a way out a DOM binding opens by accident:
   set, and `postMessage` and a port's messages as strings (`postAcross`,
   `realmPost`, `realmWire`), delivered by entering the other realm
   (`__messageAcross`, `__wireAcross`). Who sent a message and whether it is
-  meant for that origin are the host's to say (`post`). Three things are
+  meant for that origin are the host's to say (`post`), and the sender is the
+  realm whose code posts (`incumbentRunner`, HTML's incumbent settings object),
+  not the realm whose window it went by: a frame linked to its page by
+  `document.domain` reaches a sibling through the page's `frames`, and its
+  message is from the frame, named back to it as the page names it
+  (`siblingOf`, by `siblingIndex`). So **anything new that says who sent
+  something across realms asks `incumbentRunner`**. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
   `frameElement` (`foreignParent`) and `takeNode` (by origin-domain), whatever

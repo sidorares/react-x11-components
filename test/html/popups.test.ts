@@ -1855,6 +1855,45 @@ test('document.domain: a page and a frame of its site that both set it reach eac
   );
 });
 
+test("a message a frame posts through its page's window for another frame is from that frame, and the reply comes back to the window it posted to", async () => {
+  // the page and the frame of its site set the same domain, so the frame
+  // holds the page's own window and reaches the other frame through it: the
+  // message is from the frame's realm, whose code posts it (HTML 9.3.3, the
+  // incumbent settings object), not from the page's, whose window it went by
+  const s = await scene(
+    page(`
+      document.domain = 'app.test';
+      for (const src of ['${SUB}side', 'https://third.test/b']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+      addEventListener('message', (e) => console.log('page heard', e.data));
+    `),
+    {
+      [`${SUB}side`]: page(`
+        document.domain = 'app.test';
+        addEventListener('message', (e) => {
+          console.log('reply', e.data, e.source === parent.frames[1]);
+        });
+        setTimeout(() => parent.frames[1].postMessage('go', '*'), 50);
+      `),
+      ['https://third.test/b']: page(`
+        addEventListener('message', (e) => {
+          console.log('heard', e.data, e.origin);
+          e.source.postMessage('back', '*');
+        });
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until('[frame https://third.test/b] heard'),
+    'go https://www.app.test',
+  );
+  assert.equal(await s.until(`[frame ${SUB}side] reply`), 'back true');
+});
+
 test('document.domain set by the page alone leaves its frame of the site a number, whatever the page replaces', async () => {
   // set before the frame's realm starts, and again once it is in: the link
   // made as it starts and the one made again as the page sets it
