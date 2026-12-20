@@ -364,6 +364,12 @@ export class ServiceClient {
       return null;
     }
     if (!response) return undefined;
+    // an opaque answer a ranged request had is no answer to an element's
+    // request, which has no `Range` (Fetch 4.3, "HTTP fetch", step 5.5)
+    if (response.type === 'opaque' && response.rangeRequested) {
+      void response.chunks?.[Symbol.asyncIterator]().return?.();
+      return null;
+    }
     // an opaque response has no status to read, and is drawn as it is
     const opaque = response.type === 'opaque';
     if (!opaque && (response.status < 200 || response.status > 299)) {
@@ -1797,8 +1803,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       signal.addEventListener(
         'abort',
         () => {
-          this._post(version, JSON.stringify({ abort: f }));
           const pending = this._fetches.get(f);
+          // a fetch the worker has answered, body and all, is over: its
+          // request's signal is not aborted after it (Fetch 4.1, a fetch
+          // controller aborts only a fetch under way), and a worker that
+          // fetches `event.request` again once it responded goes on
+          if (!pending) return;
+          this._post(version, JSON.stringify({ abort: f }));
           if (pending?.body) {
             this._fetches.delete(f);
             pending.body.end('The fetch was aborted.');
@@ -2342,6 +2353,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           ...(head.location !== undefined
             ? { location: head.location, redirectStatus: head.redirectStatus }
             : {}),
+          // an opaque answer a ranged request had (`DomHost._heldHead`)
+          ...(head.type === 'opaque' && head.rangeRequested
+            ? { rangeRequested: true }
+            : {}),
         };
         if (m.streaming) {
           const body = new BodyQueue(() => {
@@ -2455,6 +2470,7 @@ type FetchSaid =
         type: string;
         location?: string | null;
         redirectStatus?: number;
+        rangeRequested?: boolean;
       };
       base64?: string;
       streaming?: boolean;

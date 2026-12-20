@@ -751,6 +751,32 @@ metric(
 );
 
 metric(
+  "a later layer's @font-feature-values goes over an earlier layer's, wherever it is in the sheet",
+  async () => {
+    // WPT's font-variant-alternates-layers: the names were joined in
+    // document order, so the first layer's, written last, won
+    const { node } = await render(
+      '<style>@layer one, two, three;' +
+        ' @layer three { @font-feature-values f { @styleset { foo: 1; bar: 1 } } }' +
+        ' @layer one { @font-feature-values f { @styleset { foo: 2; bar: 2; baz: 2 } } }' +
+        ' @layer two { @font-feature-values f { @styleset { baz: 3 } } }' +
+        ' @font-feature-values f { @styleset { qux: 5 } }' +
+        ' @layer three { @font-feature-values f { @styleset { qux: 6 } } }' +
+        ' p { font-family: f, sans-serif }</style>' +
+        '<p id="p" style="font-variant-alternates:styleset(foo, bar, baz, qux)">1</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { features?: unknown } }[] }[] };
+    const [line] = linesOf(el, 'p');
+    const layout = line.texts[0].layout as unknown as Spans;
+    assert.deepStrictEqual(
+      layout.lines[line.texts[0].layoutLine].runs[0].span?.features,
+      { ss01: 1, ss03: 1, ss05: 1 },
+    );
+  },
+);
+
+metric(
   "text is shaped in its element's language's OpenType system, or the one font-language-override names",
   async () => {
     // CSS Fonts 4, 6.13 (WPT's lang-attribute-affects-rendering-001 and
@@ -1041,6 +1067,34 @@ test('letters spaced apart take no optional ligature a face or a variant asks fo
   assert.deepStrictEqual(seen[1], { liga: 0, ss01: 1 });
   assert.strictEqual(seen[1], seen[2], 'one object a face');
   assert.deepStrictEqual(seen[3], { liga: 1, ss01: 1 });
+});
+
+test("a variable face whose rule names no weight is set across its file's weights, and matched as the normal it is", async () => {
+  // css-fonts/font-face-weight-default-variable: `font-weight` is `auto`
+  // where a rule says none (CSS Fonts 4, 4.3), and text at 100 in such a
+  // face was set at 400
+  const { variationsOf } = await import('../../src/html/fonts.js');
+  const rule = (css: string) =>
+    parseStylesheet(`@font-face { font-family: f; src: url(f.ttf); ${css} }`)
+      .fontFaces![0];
+  const face = (css: string) =>
+    ({
+      rule: rule(css),
+      state: 'ready',
+      local: null,
+      wght: [100, 1000],
+      wdth: null,
+      slnt: null,
+      ital: false,
+    }) as never;
+  assert.deepStrictEqual(rule('').weight, [400, 400], 'matched as normal');
+  assert.deepStrictEqual(variationsOf(face(''), 100, 100), { wght: 100 });
+  assert.deepStrictEqual(variationsOf(face(''), 900, 100), { wght: 900 });
+  assert.deepStrictEqual(
+    variationsOf(face('font-weight: 400'), 100, 100),
+    { wght: 400 },
+    'a weight the rule names holds it',
+  );
 });
 
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
