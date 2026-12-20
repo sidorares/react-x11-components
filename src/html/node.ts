@@ -4486,11 +4486,14 @@ export class HtmlViewNode extends Node {
     const loaded = this._loadedOf === this._source.document;
     const near = loaded ? LAZY_NEAR_PX : LAZY_LOADING_PX;
     if (across > near || down > near) return null;
+    // what the element's own clip path cuts is no part of it being near,
+    // as Chromium has it: an image with no size yet has one of no area
     const clips = intersectionClips(
       box,
       null,
       this._scale,
       loaded ? LAZY_MARGINS : LAZY_LOADING_MARGINS,
+      false,
     );
     return clips && this._cutBy(rect, clips, shift)
       ? Math.max(across, down)
