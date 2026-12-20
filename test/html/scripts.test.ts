@@ -3584,6 +3584,41 @@ test(
 );
 
 test(
+  'the thread started ahead waits for every worker loading, where a page starts several in one task',
+  { timeout: 120_000 },
+  async (t) => {
+    // cross-origin-reads' embedder policy test starts three workers at once,
+    // and a spare started once the first was up loaded beside the other two
+    await useSpareThreads(false);
+    const { said, start, until } = bareWorkers(t, undefined, true);
+    // each thread's 'up' is counted as it is emitted, before any listener
+    let up = 0;
+    const emit = Worker.prototype.emit;
+    t.mock.method(
+      Worker.prototype,
+      'emit',
+      function (this: Worker, event: string, ...rest: unknown[]) {
+        if (
+          event === 'message' &&
+          (rest[0] as { kind?: string })?.kind === 'up'
+        ) {
+          up += 1;
+        }
+        return emit.call(this, event, ...rest);
+      },
+    );
+    const upAtSpare: number[] = [];
+    t.mock.method(Worker.prototype, 'unref', function () {
+      upAtSpare.push(up);
+    });
+    for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
+    await until(() => said.posted === 3);
+    await until(() => upAtSpare.length > 0);
+    assert.ok(upAtSpare[0] >= 3, `spare made with ${upAtSpare[0]} of 3 up`);
+  },
+);
+
+test(
   'a thread still loading after its worker ended counts against the workers a page may have, until it has gone',
   { timeout: 120_000 },
   async (t) => {
@@ -20933,6 +20968,46 @@ test('an <object> a drawing or a <math> holds loads nothing, as one a <foreignOb
   assert.deepEqual(asked, ['c.html']);
 });
 
+test('an <object> or <embed> in a media element, or in an <object> that shows what it names, loads nothing; one in an <object> that falls back loads', async () => {
+  const asked: string[] = [];
+  const files = new Proxy<Record<string, string>>(
+    {},
+    {
+      get(_, name) {
+        asked.push(String(name));
+        return `<p>${String(name)}</p>`;
+      },
+    },
+  );
+  await hostedFrames(
+    '<video><object data="in-video.html"></object></video>' +
+      '<object data="shown.html" style="width:50px;height:50px">' +
+      '<object data="in-shown.html"></object>' +
+      '<embed type="text/html" src="embed-in-shown.html"></object>' +
+      '<object data="data:application/x-does-not-exist,x" style="width:50px;height:50px">' +
+      '<object data="in-fallback.html"></object>' +
+      '<embed type="text/html" src="embed-in-fallback.html"></object>',
+    files,
+  );
+  const wanted = ['embed-in-fallback.html', 'in-fallback.html', 'shown.html'];
+  await waitFor(() => assert.deepEqual([...asked].sort(), wanted));
+  await settle(30);
+  assert.deepEqual([...asked].sort(), wanted);
+});
+
+test('an <object> whose data is no URL hears error and no load', async () => {
+  const doc = await hostedFrames(
+    '<p id="out">-</p><script>var o = document.createElement("object");' +
+      'o.onerror = function () { document.getElementById("out").textContent += "error"; };' +
+      'o.onload = function () { document.getElementById("out").textContent += "load"; };' +
+      'o.data = "http://test:test"; document.body.appendChild(o);</script>',
+    {},
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), '-error'));
+  await settle(30);
+  assert.equal(doc.text('page', 'out'), '-error');
+});
+
 test('a frame’s document reads no sheet from a <style> a <math> holds', async () => {
   // what Chromium, Firefox and WebKit each answer
   assert.deepEqual(
@@ -32019,6 +32094,28 @@ test("a <style>'s disabled is its sheet's, so a page turns the style off through
   );
   assert.equal(at - after, 30, `${at} then ${after}`);
   assert.equal(again, at);
+});
+
+test('a <link> given disabled has no sheet, and the sheet it had is owned by nothing', async () => {
+  // HTML 4.6.7.12, the `disabled` attribute: WPT's
+  // HTMLLinkElement-disabled-001 and -002 hold a sheet and read its
+  // ownerNode straight after setting `disabled`
+  const doc = await hosted(
+    '<link id="l" rel="stylesheet" href="data:text/css,p{color:green}"><p id="out">-</p><script>' +
+      'var l = document.getElementById("l"), r = [], s = l.sheet;' +
+      'r.push(s.ownerNode === l); l.disabled = true;' +
+      'r.push(s.ownerNode, l.sheet, l.hasAttribute("disabled"));' +
+      'l.disabled = false; r.push(l.sheet !== null && l.sheet !== s, s.ownerNode);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    true,
+    null,
+    null,
+    true,
+    true,
+    null,
+  ]);
 });
 
 test('a document’s activeElement is the frame the focus is in, however deep, and hasFocus() holds of the focused document and those around it', async () => {
