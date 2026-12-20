@@ -3568,6 +3568,41 @@ test(
 );
 
 test(
+  'the thread started ahead waits for every worker loading, where a page starts several in one task',
+  { timeout: 120_000 },
+  async (t) => {
+    // cross-origin-reads' embedder policy test starts three workers at once,
+    // and a spare started once the first was up loaded beside the other two
+    await useSpareThreads(false);
+    const { said, start, until } = bareWorkers(t, undefined, true);
+    // each thread's 'up' is counted as it is emitted, before any listener
+    let up = 0;
+    const emit = Worker.prototype.emit;
+    t.mock.method(
+      Worker.prototype,
+      'emit',
+      function (this: Worker, event: string, ...rest: unknown[]) {
+        if (
+          event === 'message' &&
+          (rest[0] as { kind?: string })?.kind === 'up'
+        ) {
+          up += 1;
+        }
+        return emit.call(this, event, ...rest);
+      },
+    );
+    const upAtSpare: number[] = [];
+    t.mock.method(Worker.prototype, 'unref', function () {
+      upAtSpare.push(up);
+    });
+    for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
+    await until(() => said.posted === 3);
+    await until(() => upAtSpare.length > 0);
+    assert.ok(upAtSpare[0] >= 3, `spare made with ${upAtSpare[0]} of 3 up`);
+  },
+);
+
+test(
   'a thread still loading after its worker ended counts against the workers a page may have, until it has gone',
   { timeout: 120_000 },
   async (t) => {
