@@ -13733,6 +13733,12 @@ things are load-bearing.
   (`layoutSerial`). A float is put back across its formatting context
   (`floatsPutBack`), as the lines that went round it are: moved with its
   block alone, it stood at the frame's other end, over them.
+  A `vertical-rl` frame is walked the same way, its own flow left as it is
+  (`reflectFrame`'s `frameLeftToRight`), so a `vertical-lr` block in it has
+  its lines and blocks put back across its own content box: **anything new
+  that lays a frame out calls `reflectFrame` whichever way the frame runs**,
+  or a block that runs the other way from it sets its first line at the
+  wrong end.
   A box columns broke is put back a piece at a time, each piece and the
   whole box it is cut from (`wholeY`) in its own column, since each column
   is put back across on its own: moved whole, a piece in a column it fills
