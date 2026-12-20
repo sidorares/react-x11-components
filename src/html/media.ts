@@ -468,7 +468,9 @@ export interface EmbeddedRect {
    * Set while a view transition of the document holds the frame in its
    * pictures, which the transition draws over everything: what is mounted
    * shows nothing, and still takes the input that reaches the element, as
-   * a browser's frames do under a transition's pseudo-elements.
+   * a browser's frames do under a transition's pseudo-elements. And on a
+   * frame under a filter, which the document draws the picture of in its
+   * box, through the filter (`embeddedRectsOf`'s `filtered`).
    */
   veiled?: true;
   /**
@@ -512,17 +514,39 @@ export function embeddedRectsOf(
   /** The scheme the document in an element of that style is told the
    *  reader prefers (`EmbeddedRect.preferredScheme`). */
   preferred: (style: ComputedStyle) => 'light' | 'dark',
+  /**
+   * Where given, a frame its filters alone keep from being mounted is asked
+   * about: `'picture'` mounts it veiled and has the document draw the
+   * frame's document in its box, through the filters (`framePicture`), and
+   * `'mount'` mounts it as though they were not there: a filter naming an
+   * SVG `<filter>` on a frame whose document is of another origin, which
+   * browsers leave off it. Each frame pictured is put in `pictured`.
+   */
+  filtered?: (box: Box) => 'picture' | 'mount' | null,
+  pictured?: Set<Element>,
 ): EmbeddedRect[] {
   const out: EmbeddedRect[] = [];
   for (const box of tree.embedded) {
     if (skipsPicture(box)) continue;
     const over: Cover[] = [];
-    const placed = placementOf(tree, box, scale, null, true, null, over);
+    let placed = placementOf(tree, box, scale, null, true, null, over);
+    let veiled = false;
+    if (!placed && filtered && box.replaced === 'frame' && filteredOnly(box)) {
+      let how = filtered(box);
+      if (how === 'mount' && !ownReferenceFilters(box)) how = 'picture';
+      if (how) {
+        over.length = 0;
+        placed = placementOf(tree, box, scale, null, true, null, over, true);
+        veiled = !!placed && how === 'picture';
+      }
+    }
     if (!placed) continue;
+    if (veiled) pictured?.add(placed.element);
     const { heldBy, ...at } = placed;
     if (over.length) covers.set(placed.element, over);
     const rect: EmbeddedRect = {
       ...at,
+      ...(veiled && { veiled: true as const }),
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
       kind: tagOf(placed.element) as EmbeddedKind,
       preferredScheme: preferred(box.style),
@@ -640,6 +664,9 @@ function placementOf(
    *  shows there, where a video has a poster to fall back on: JSFiddle's ad
    *  in the corner of its result pane left the pane blank. */
   covering: Cover[] | null = null,
+  /** Whether the filters around it are left out of what keeps it from
+   *  being mounted (`embeddedRectsOf`'s `filtered`). */
+  filtersAside = false,
 ): {
   element: Element;
   colorScheme: 'light' | 'dark';
@@ -664,7 +691,7 @@ function placementOf(
   if (box.style.visibility !== 'visible') return null;
   const atViewport = drawnAtViewport(box);
   if (atViewport && !fixed) return null;
-  if (!mountable(box)) return null;
+  if (!mountable(box, !filtersAside)) return null;
   // what it is drawn through: a scale and a move, or nothing
   const zoom = zoomBetween(box);
   if (!zoom) return null;
@@ -1246,7 +1273,7 @@ function inset(rect: Rect, by: number): Rect {
  * document draws. (Fixed to the viewport, it is mounted where the viewport
  * is, `placementOf`'s `fixed`.)
  */
-function mountable(box: Box): boolean {
+function mountable(box: Box, filters = true): boolean {
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     // but a scale the same both ways, which a rectangle still follows
     const matrix = placedMatrix(at);
@@ -1254,7 +1281,26 @@ function mountable(box: Box): boolean {
     if (at.style.clipPath || masked(at.style)) return false;
     // a filter is run over the pixels the document draws, which a player
     // over them is not
-    if (at.style.filter !== null) return false;
+    if (filters && at.style.filter !== null) return false;
+  }
+  return true;
+}
+
+/** Whether the boxes around a frame keep it from being mounted by their
+ *  filters alone, which the document can run over its picture instead
+ *  (`EmbeddedRect.veiled`, `embeddedRectsOf`'s `filtered`). */
+function filteredOnly(box: Box): boolean {
+  return !mountable(box) && mountable(box, false);
+}
+
+/** Of the filters a frame is under, whether all are its own and each names
+ *  an SVG `<filter>`: what a browser leaves off a frame whose document is
+ *  of another origin (`embeddedRectsOf`'s `filtered`). */
+function ownReferenceFilters(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    const filter = at.style.filter;
+    if (filter === null) continue;
+    if (at !== box || !filter.some((step) => step.fn === 'url')) return false;
   }
   return true;
 }
