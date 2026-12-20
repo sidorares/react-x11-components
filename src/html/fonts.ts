@@ -114,7 +114,7 @@ import { loadFont, openFont } from 'react-x11';
 import { faceDescriptor } from './css/font-face-descriptors.js';
 import type { Element } from 'domhandler';
 
-import { faceMatching } from './css/parse.js';
+import { faceUpdated } from './css/parse.js';
 import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
@@ -1007,6 +1007,20 @@ export class WebFonts implements FontFamilies {
         if (family.asked.has(want)) continue;
         family.asked.add(want);
         const [weight, italic, stretch, angle] = want.split('|');
+        // CSS matches the width, the slant and the weight over all of a
+        // family's faces before it looks at their ranges (CSS Fonts 4, 5.2):
+        // a face of another width supplies no character, whatever its range
+        // holds, so only the faces described as the best one is are asked for
+        const best = bestFace(
+          family.groups.flatMap((g) =>
+            g.faces.filter((f) => f.state !== 'failed'),
+          ),
+          Number(weight),
+          italic as Slant,
+          Number(stretch),
+          angle ? Number(angle) : null,
+        );
+        const matched = best ? matchedAs(best.rule) : null;
         for (const group of family.groups) {
           if (group.coverage <= 0) continue;
           if (
@@ -1016,6 +1030,7 @@ export class WebFonts implements FontFamilies {
               italic as Slant,
               Number(stretch),
               angle ? Number(angle) : null,
+              matched,
             )
           ) {
             stale = true;
@@ -1112,13 +1127,15 @@ export class WebFonts implements FontFamilies {
     this._scripted.set(id, { rule, element, added: false, done, started });
   }
 
-  /** What a page set on a face after making it, which it is matched by from
-   *  then on. A value that is none is left out, as nothing can match it. */
-  setFace(id: number, init: FontFaceInit): void {
+  /** What a page set on a face after making it — its family, how it is
+   *  matched, its `unicode-range` — which it is set by from then on (CSS
+   *  Font Loading 3, 2.1). A value that is none is left out, as nothing can
+   *  match it. */
+  setFace(id: number, family: string, init: FontFaceInit): void {
     const face = this._scripted.get(id);
-    const matching = faceMatching(init);
-    if (!face || !matching) return;
-    face.rule = { ...face.rule, ...matching };
+    const rule = face && faceUpdated(face.rule, family, init);
+    if (!face || !rule) return;
+    face.rule = rule;
     if (face.added) this._takeScripted(id);
   }
 
@@ -1333,10 +1350,15 @@ export class WebFonts implements FontFamilies {
     italic: Slant,
     stretch: number,
     angle: number | null = null,
+    matched: string | null = null,
   ): boolean {
     for (;;) {
       const face = bestFace(
-        group.faces.filter((f) => f.state !== 'failed'),
+        group.faces.filter(
+          (f) =>
+            f.state !== 'failed' &&
+            (matched === null || matchedAs(f.rule) === matched),
+        ),
         weight,
         italic,
         stretch,
@@ -1957,6 +1979,8 @@ function widthKey(rule: FontFaceRule): string {
  *  has. Null for a face with no axis, or none of it in that range. */
 function ranged(face: Face): [number, number] | null {
   if (face.state !== 'ready' || !face.wght) return null;
+  // a rule that names no weight is `auto`: every weight its file has
+  if (face.rule.weightUnset) return face.wght;
   const lo = Math.max(face.rule.weight[0], face.wght[0]);
   const hi = Math.min(face.rule.weight[1], face.wght[1]);
   return lo <= hi ? [lo, hi] : null;
@@ -1974,6 +1998,8 @@ const BOLD = 600;
  * so the weight is left to the engine there.
  */
 function emboldened(face: Face, weight: number): boolean {
+  // a face of `auto` weight has every weight its file has
+  if (face.rule.weightUnset && face.wght) return false;
   const [lo, hi] = face.rule.weight;
   return lo === hi && hi < BOLD && weight >= BOLD;
 }
@@ -2315,6 +2341,13 @@ function orderedGroups(family: Family): Group[] {
  * 400, heavier above 500, and between them up to 500 before down. A face
  * whose width is `auto` is matched as a normal one (4.4).
  */
+/** What CSS matches a face by: its widths, its slant and its weights. */
+function matchedAs(rule: FontFaceRule): string {
+  return `${rule.stretch?.join('-') ?? 'auto'}|${rule.style}|${
+    rule.oblique ? 'oblique' : ''
+  }|${rule.weight.join('-')}`;
+}
+
 export function bestFace<T extends { rule: FontFaceRule }>(
   faces: T[],
   weight: number,
