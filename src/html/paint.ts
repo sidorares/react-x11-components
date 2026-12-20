@@ -266,6 +266,7 @@ import {
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
+  blendsUnder,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -3097,7 +3098,23 @@ function compositeOp(ctx: PaintContext, mode: string): string | null {
  */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
   if (!box.parent) return false;
-  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+  return (
+    blendsIn(ctx, STACKED.get(box)) ||
+    blendsIn(ctx, NEGATIVE.get(box)) ||
+    drawingBlends(box)
+  );
+}
+
+/**
+ * Whether an inline drawing that is a stacking context has something in it
+ * that blends: its root is then an isolated group, and what blends in it
+ * meets the drawing and not the page behind it (CSS Compositing 1, 3.2).
+ * One that is no stacking context isolates nothing of its own, and what
+ * blends in it meets the page (`DrawingFilter`'s `blend`).
+ */
+function drawingBlends(box: Box): boolean {
+  if (box.replaced !== 'svg' || !box.el || !stacksLayers(box)) return false;
+  return blendsUnder(box.el, SHAPE_STYLES.get(box)?.of ?? null);
 }
 
 /** Whether a stacking context's list holds a box that blends. */
@@ -8892,6 +8909,35 @@ function clipToRows(
   return true;
 }
 
+/** A text a `text-overflow` cut where it is drawn (`LineText.shown`),
+ *  clipped across to what it keeps. */
+function clipToShown(
+  ctx: PaintContext,
+  text: LineText,
+  dx: number,
+  top: number,
+): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
+    return false;
+  const from = text.drawX + (text.layout.lines[text.layoutLine]?.x ?? 0);
+  const left = from + text.shown![0];
+  const right = from + text.shown![1];
+  const height = text.layout.height;
+  ctx.save();
+  ctx.beginPath();
+  // to the nearest pixel either side: a cluster's edge a hair off one
+  // takes no column more or less
+  const x1 = Math.round(left + dx);
+  ctx.rect(
+    x1,
+    Math.floor(top) - height,
+    Math.round(right + dx) - x1,
+    3 * Math.ceil(height),
+  );
+  ctx.clip();
+  return true;
+}
+
 /** How far to either side of its layout a column's text may draw. */
 const ROW_REACH = 2048;
 
@@ -12417,6 +12463,9 @@ export function intersectionClips(
   root: Box | null,
   scale: number,
   margin: readonly MarginLength[] | null,
+  /** Whether the box's own clip path counts: not for a lazy image, which
+   *  has no size, and so a clip path of no area, until it has loaded */
+  own = true,
 ): { rect: Rect; at: Box }[] | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
   const clips: { rect: Rect; at: Box }[] = [];
@@ -12456,7 +12505,7 @@ export function intersectionClips(
   if (!reached) return null;
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at && at !== root;) {
-    if (pathClips(at)) {
+    if (pathClips(at) && (own || at !== box)) {
       // a clip path that encloses no area shows nothing, though an edge
       // that only meets the root would count (WPT's clip-path: an inset
       // of 1000px is a box's centre)
@@ -22062,7 +22111,7 @@ function paintLinePart(
       if (skip?.has(text)) continue;
       // once for each column its lines are in, where they are in several
       const rows = columned.any ? COLUMN_ROWS.get(text) : undefined;
-      const key = rows ?? text.layout;
+      const key = rows ?? (text.shown ? text : text.layout);
       const at = drawn.get(key);
       if (
         at &&
@@ -22102,9 +22151,11 @@ function paintLinePart(
       const bands = recolored?.get(text.layout);
       const clipped =
         rows !== undefined && clipToRows(ctx, text, rows, text.drawX + dx, top);
+      const shown = !!text.shown && clipToShown(ctx, text, dx, top);
       if (bands) {
         drawRecolored(ctx, options, text.layout, text.drawX + dx, top, bands);
       } else text.layout.draw(ctx, text.drawX + dx, top);
+      if (shown) ctx.restore();
       if (clipped) ctx.restore();
     }
   }

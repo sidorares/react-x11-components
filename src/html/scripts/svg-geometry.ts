@@ -88,6 +88,13 @@ const tag = (el: Element): string => el.name.toLowerCase();
  *  attribute's name: what the attributes are read as here. `\u0000motion`
  *  is `<animateMotion>`'s matrix, applied after the element's transform. */
 export const ANIMATED = new WeakMap<Element, Map<string, string>>();
+/** A number that moves whenever a page's SMIL sets something new in
+ *  `ANIMATED`: what an inline drawing's copy is made again for. */
+export let animatedGeneration = 0;
+/** `ANIMATED` was written to by a page's SMIL (`smil` op). */
+export function animatedMoved(): void {
+  animatedGeneration += 1;
+}
 const attr = (el: Element, name: string): string | undefined =>
   ANIMATED.get(el)?.get(name) ??
   el.attribs[name] ??
