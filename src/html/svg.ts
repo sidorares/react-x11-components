@@ -14,7 +14,12 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
-import { ANIMATED, pathLines, totalLength } from './scripts/svg-geometry.js';
+import {
+  ANIMATED,
+  animatedGeneration,
+  pathLines,
+  totalLength,
+} from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
@@ -1549,6 +1554,9 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether it is the document's and holds an animation of a page's
+   *  SMIL, whose values it is drawn with (`ANIMATED`). */
+  private _pageSmil = false;
   /** Whether a paint server in it has a transform `SvgView` would read
    *  otherwise than the copy says (`serversToRead`). */
   private _servers = false;
@@ -2162,6 +2170,8 @@ export class SvgDrawing {
     const from = this._from;
     // a rule may name what is outside the drawing, which no key here holds
     if (!from.source || shapes?.key.includes('url(')) return null;
+    // and what the page's SMIL set is in none of what it says
+    if (this._pageSmil) return null;
     let key =
       `inline|${from.source}|${w}x${h}|${scale}|${color}|${fill}|${stroke}` +
       `|${em}|${inherited}|${scheme}|${shapes?.key ?? ''}`;
@@ -2473,6 +2483,9 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._pageSmil =
+        !this._standalone &&
+        (holdsAnimations(root) || (this._uses && usesAnimated(root)));
       this._servers = serversToRead(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
@@ -2492,7 +2505,9 @@ export class SvgDrawing {
     const scheme = this._colours ? this._scheme : null;
     // what its animations set now, where an image's run (`SmilImage`)
     const smil = this._smil ?? null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}`;
+    // or, in the document, what the page's SMIL set (`ANIMATED`)
+    const pageSmil = this._pageSmil ? animatedGeneration : null;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}`;
     if (
       this._view &&
       !grown &&
@@ -2519,6 +2534,7 @@ export class SvgDrawing {
         this._images ||
         this.filteredWith(shapes) ||
         smil ||
+        pageSmil !== null ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -2528,7 +2544,7 @@ export class SvgDrawing {
               lengths,
               scheme,
               failed.length ? new Set(failed) : null,
-              !!smil,
+              !!smil || pageSmil !== null,
             )
           : root;
       noteNamed(root, named);
@@ -3640,6 +3656,34 @@ const WORKED_COLOUR =
  * later one, unread, painted nothing: tldraw's logo is a mask of such a
  * drawing, and draw.io's grid a `light-dark()`.
  */
+/** Whether a `<use>` in a drawing names an element of the document that
+ *  holds an animation of a page's SMIL: a sprite's symbol in an `<svg>`
+ *  of its own, which the copy draws with what it sets (`_pageSmil`). */
+function usesAnimated(root: Element): boolean {
+  const doc = documentOf(root);
+  const stack: Element[] = [root];
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    if (isUse(el)) {
+      const id = useHref(el);
+      const target = id === null ? null : elementById(doc, id);
+      if (target && !holds(root, target) && holdsAnimations(target))
+        return true;
+    }
+    for (const child of el.children) {
+      if (child.type === 'tag') stack.push(child as Element);
+    }
+  }
+  return false;
+}
+
+/** Whether `outer` is `el` or holds it. */
+function holds(outer: Element, el: Element): boolean {
+  for (let at: Element | null = el; at; at = at.parent as Element | null) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
 /** Whether a paint server in the drawing has a transform that the copy
  *  writes otherwise (`serverTransform`, `throughSingular`): a CSS
  *  `transform`, an attribute that is empty or no transform list, or one
@@ -4194,7 +4238,8 @@ function copyTree(
    *  (`MaskImagePainter.failed`), which `maskCopied` leaves out. */
   failedImages: ReadonlySet<string> | null = null,
   /** Whether what SMIL sets on its elements is drawn (`ANIMATED`): an SVG
-   *  image's, whose animations its own clock runs (`SmilImage`). */
+   *  image's, whose animations its own clock runs (`SmilImage`), or an
+   *  inline drawing's, whose the page's scripts run. */
   animated = false,
 ): Element {
   const colon = root.name.indexOf(':');

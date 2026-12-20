@@ -11594,9 +11594,18 @@ it shows the frame its clock has come to.
 GIF): `scripts/smil.ts`, which closes over nothing, runs over a stand-in of
 the image's tree, and what it sets goes in `ANIMATED`, which the image's copy
 writes over its attributes (`animatedAttribs`). An inline drawing's SMIL is
-the page's scripts', and is still drawn at rest. **Anything new that hands
-an SVG image to paint passes it through `_svgFrameOf`**, or it is drawn as
-written; and a drawing that animates keeps no raster.
+the page's scripts', which write what it sets into the same `ANIMATED`
+(the host's `smil` op), and the drawing's copy writes it over its attributes
+as an image's does (`_pageSmil`): a drawing that holds an animation, or
+whose `<use>` names an element of the document that does (`usesAnimated`).
+Each element the page's SMIL sets something new on is told to the view as a
+change of `-rx-smil`, an attribute no element has, which draws the drawing
+it is in again and those that name it (`inlineDrawing`, `Named`), and
+`animatedGeneration` moves, which the copy is made again for. It had been
+read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
+rest. **Anything new that hands an SVG image to paint passes it through
+`_svgFrameOf`**, or it is drawn as written; and a drawing that animates
+keeps no raster, an inline one as much as an image (`keptAs`).
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
