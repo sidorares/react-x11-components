@@ -343,6 +343,11 @@ export class WindowSlot {
       ) || this.name;
     if (this.popup && this._shown) {
       runner.host.referrer = this.popup.takeReferrer();
+    } else if (this.popup && this.popup.referrer) {
+      // its initial `about:blank`, whose referrer is its creator's URL,
+      // unredacted by any policy (HTML 7.3.1.2, "create a new browsing
+      // context", step 13), and leaves the first document it goes to its own
+      runner.host.referrer = this.popup.referrer;
     }
     this._shown = true;
     // and what it reports, which an `about:blank` has of its opener

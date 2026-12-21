@@ -2146,6 +2146,27 @@ test("document.domain set by an opener is its about:blank popup's too, which it 
   assert.equal(await s.until('blank'), 'app.test printed');
 });
 
+test("a window's and a frame's initial about:blank are referred by their creator's URL, whatever its policy", async () => {
+  // HTML 7.3.1.2, "create a new browsing context", step 13: WPT's
+  // referrer-policy/generic/inheritance/{iframe,popup}-inheritance-about-blank,
+  // which both read ''
+  const s = await scene(
+    `<!doctype html><html><head><meta name="referrer" content="origin"></head><body style="margin:0"><div style="height:100px">page</div><script>
+      history.replaceState(null, '', '/deep/page.html?q=1');
+      addEventListener('mousedown', () => {
+        const w = window.open();
+        const f = document.createElement('iframe');
+        document.body.append(f);
+        console.log('referred', w.document.referrer + ' ' + f.contentDocument.referrer);
+      });
+    </script></body></html>`,
+    {},
+  );
+  await s.press();
+  const at = `${APP}deep/page.html?q=1`;
+  assert.equal(await s.until('referred'), `${at} ${at}`);
+});
+
 test('document.domain set by an opener and its popup of the site hands each the other', async () => {
   const s = await scene(
     pressed(`
