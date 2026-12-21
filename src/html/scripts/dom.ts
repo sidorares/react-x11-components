@@ -7439,15 +7439,33 @@ export function installDom(
   }
   class DocumentTimeline extends AnimationTimeline {
     _origin: number;
+    /** The document it is the default timeline of, where that is not the
+     *  realm's own (`timelineOf`): inactive while it has no window. */
+    _doc: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
     }
     override _time(): number | null {
+      if (this._doc && !windowOfDocument(this._doc)) return null;
       return taskNow() - this._origin;
     }
   }
   const documentTimeline = new DocumentTimeline();
+  /** Each other document's default timeline (Web Animations 1, 4.5): a
+   *  frame's document the realm runs, and one with no browsing context, an
+   *  `XMLHttpRequest`'s or a `DOMParser`'s, whose timeline is inactive. */
+  const otherTimelines = new WeakMap<Any, Any>();
+  const timelineOf = (doc: Any): Any => {
+    if (!doc || doc === document) return documentTimeline;
+    let found = otherTimelines.get(doc);
+    if (!found) {
+      found = new DocumentTimeline();
+      found._doc = doc;
+      otherTimelines.set(doc, found);
+    }
+    return found;
+  };
 
   const SCROLL_AXES = ['block', 'inline', 'x', 'y'];
   const holdTimeline = (timeline: Any): void => {
@@ -14564,7 +14582,7 @@ export function installDom(
         effect,
         given && given.timeline !== undefined
           ? given.timeline
-          : documentTimeline,
+          : timelineOf(this.ownerDocument),
       );
       if (given?.id) animation.id = String(given.id);
       if (given?.rangeStart !== undefined) {
@@ -34690,7 +34708,7 @@ export function installDom(
       return this._hidden;
     }
     get timeline(): Any {
-      return documentTimeline;
+      return timelineOf(this);
     }
     get fragmentDirective(): Any {
       let found = fragmentDirectives.get(this);
