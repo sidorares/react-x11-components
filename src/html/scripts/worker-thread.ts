@@ -5,7 +5,7 @@
 // it fetches, goes to the page process, whose network the browser's policy
 // is kept by.
 import { trustworthy } from '../fetch-metadata.js';
-import { referrerPolicyOf } from '../referrer.js';
+import { determineReferrer, referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
 import type { HtmlPressure, HtmlPressureState } from '../devices.js';
@@ -675,6 +675,25 @@ function waitFor<T>(
   }
 }
 
+/** What an import a module of the worker's makes is referred by: the
+ *  module that imports it, under the policy of the document that made the
+ *  worker for its own graph's static imports, and under the worker's own,
+ *  its script's `Referrer-Policy`, for a graph an `import()` started (WPT's
+ *  workers/modules/*-import-referrer). Where only the root is asked for,
+ *  its referrer is its owner's, which the network's client says. */
+const importReferrer = (
+  url: string,
+  importer: string,
+  dynamic: boolean,
+): { referrer: string | null; referrerPolicy: string } => {
+  const policy = dynamic
+    ? host.referrerPolicy
+    : referrerPolicyOf(init.referrerPolicy);
+  return {
+    referrer: determineReferrer(importer, url, policy),
+    referrerPolicy: policy,
+  };
+};
 const host = new DomHost(new Document([]), seams, init.url);
 // a blob URL's script has no response to say a policy, and has its owner's
 host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
@@ -839,7 +858,7 @@ const engine = new ScriptEngine(host.bridge, {
     log('error', 'A script in a worker ran too long, and was stopped.'),
   log,
   settled: () => host.flush(),
-  load: async (url, type, dynamic) => {
+  load: async (url, type, dynamic, from) => {
     // a service worker's modules are those it was installed with, as its
     // `importScripts` are
     if (init.service) {
@@ -884,6 +903,7 @@ const engine = new ScriptEngine(host.bridge, {
           // a script, which Mixed Content blocks at each hop a redirect
           // makes from a worker of a secure context (Mixed Content 2, 4.3)
           ...(mixed && { blockInsecureHops: true }),
+          ...(from && importReferrer(asked, from.url, dynamic)),
         },
         new AbortController().signal,
       );
