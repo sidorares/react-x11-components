@@ -2065,7 +2065,7 @@ const MATH = /^(?:calc|min|max|clamp)\(/i;
  *  the tree-counting ones among them. */
 /** A gradient function's name and its bracket. */
 const GRADIENT_NAMES =
-  /(?<![\w-])(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+  /(?<![\w-])(?:-webkit-)?(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
 
 /** Each gradient a value holds, its function whole. */
 function gradientsIn(value: string): string[] {

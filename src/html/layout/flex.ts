@@ -4528,11 +4528,7 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
     const lengths = line.map(({ box }) => {
       // a last baseline in the first group, as an item whose lines stack
       // the other way has it (`baselineGroup`)
-      const at =
-        baselineKind(style, box.style) === 'last'
-          ? (lastAlignedBaselineIn(box, fonts) ??
-              box.y + (central ? box.height / 2 : box.height)) - box.y
-          : itemBaseline(box, fonts, central);
+      const at = alignedBaseline(style, box, fonts, central);
       const length = reverse
         ? box.height + box.marginBottom - at
         : box.marginTop + at;
@@ -4667,11 +4663,7 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
       // a first baseline in the last group (`baselineGroup`)
-      const at =
-        baselineKind(style, box.style) === 'first'
-          ? itemBaseline(box, fonts, central)
-          : (lastAlignedBaselineIn(box, fonts) ??
-              box.y + (central ? box.height / 2 : box.height)) - box.y;
+      const at = alignedBaseline(style, box, fonts, central);
       const length = reverse
         ? box.marginTop + at
         : box.height + box.marginBottom - at;
@@ -4722,6 +4714,38 @@ function itemLines<T extends { node: FlexNode }>(
   }
   lines.push(line);
   return lines;
+}
+
+/**
+ * Where, from its top, an item of a row aligned by a baseline has the one
+ * it is aligned by (`baselineKind`). An item whose lines stack the other
+ * way from the frame's (`stacksAgainst`) has them put back across its own
+ * content box after the row is laid out (`reflectFrame`), so the baseline
+ * it ends at is the mirror of the one its lines have now.
+ */
+function alignedBaseline(
+  style: ComputedStyle,
+  box: Box,
+  fonts: FontsLike | null,
+  central: boolean,
+): number {
+  const last = baselineKind(style, box.style) === 'last';
+  const found = last
+    ? lastAlignedBaselineIn(box, fonts)
+    : box.kind === 'replaced'
+      ? null
+      : firstAlignedBaselineIn(box, fonts);
+  if (found === null) {
+    return last
+      ? central
+        ? box.height / 2
+        : box.height
+      : itemBaseline(box, fonts, central);
+  }
+  if (fonts !== null && stacksAgainst(style, box.style)) {
+    return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
+  }
+  return found - box.y;
 }
 
 /**

@@ -56,6 +56,7 @@ import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
   parseModifiedUrl,
@@ -3804,6 +3805,9 @@ export function applyDeclaration(
   // shorthand, a shadow, a gradient or a mix, and most often arrives
   // through a `var()` from a theme on `:root`
   if (LIGHT_DARK.test(value)) {
+    // where an image goes, a branch of `none` is an image of transparency,
+    // `image(transparent)` (CSS Color 5, 6.1): no marker, no background
+    if (TAKES_IMAGE.test(name)) value = noneAsTransparent(value);
     const picked = lightDark(value, style.colorScheme);
     if (picked === null) return;
     value = picked;
@@ -6383,7 +6387,13 @@ export function applyDeclaration(
     case 'list-style-image': {
       const v = value.trim();
       if (v.toLowerCase() === 'none') style.listStyleImage = null;
-      else if (IMAGE_SET.test(v)) {
+      else if (/^image\(/i.test(v)) {
+        // a colour's image, which has no size of its own, as a gradient's
+        const image = imageFunctionOf(v);
+        if (image && typeof image === 'object' && 'kind' in image) {
+          style.listStyleImage = { gradient: image, text: v };
+        }
+      } else if (IMAGE_SET.test(v)) {
         const set = imageSetOf(v, ctx);
         if (set !== undefined) style.listStyleImage = urlImageOf(set);
       } else if (IMAGE_FUNCTION.test(v.toLowerCase())) {
@@ -8822,6 +8832,22 @@ function imageFunctionOf(text: string): BackgroundImage | undefined {
   return quoted && !quoted[2].trim() ? parseUrl(quoted[1]) : undefined;
 }
 
+/** The properties a `light-dark()` of `none` is an image in. */
+const TAKES_IMAGE =
+  /^(?:background|background-image|list-style|list-style-image|border-image|border-image-source|mask|mask-image|-webkit-mask|-webkit-mask-image|content)$/;
+
+/** A value with each `light-dark()` branch that is `none` an image of
+ *  transparency. */
+function noneAsTransparent(value: string): string {
+  return value.replace(
+    /(light-dark\(\s*)none(\s*,)|(,\s*)none(\s*\))/gi,
+    (_, a, b, c, d) =>
+      a !== undefined
+        ? `${a}image(transparent)${b}`
+        : `${c}image(transparent)${d}`,
+  );
+}
+
 /** `image-set()`, and `-webkit-image-set()`, which every engine reads as
  *  the same function. */
 const IMAGE_SET = /^(?:-webkit-)?image-set\(/i;
@@ -9579,6 +9605,10 @@ function expandStops(
 
 /** A gradient function's image, where it is one this draws. */
 function parseGradient(text: string, ctx: UnitContext): Gradient | null {
+  // a prefixed one draws as the unprefixed gradient it is written again as
+  const plain = unprefixedGradient(text);
+  if (plain === null) return null;
+  if (plain !== undefined) text = plain;
   return (
     parseLinearGradient(text, ctx) ??
     parseRadialGradient(text, ctx) ??

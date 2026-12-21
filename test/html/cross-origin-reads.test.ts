@@ -59,9 +59,12 @@ interface Source {
   headers?: [string, string][];
 }
 
+// a deadline only to fail what is stuck, never a measure: workers started
+// three at once from source on a two-core CI runner, the file's shard busy,
+// took past five seconds to say anything
 const seen = (logs: string[], prefix: string): Promise<string> =>
   (async () => {
-    const end = Date.now() + 5000;
+    const end = Date.now() + 20_000;
     for (;;) {
       const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
       if (line) return line.slice(`log: ${prefix}`.length).trim();
