@@ -68,51 +68,105 @@ function encode(x: number): number {
   );
 }
 
+/** Linear sRGB to linear Display P3: `P3_TO_SRGB`'s inverse. */
+const SRGB_TO_P3 = [
+  0.8224621208803329, 0.17753787911966717, 0, 0.033194198850176386,
+  0.9668058011498235, 0, 0.017082630655418535, 0.07239744066396332,
+  0.9105199286806182,
+];
+
+/** How far past sRGB's gamut a linear sample has to be for its clipping to
+ *  move it: half a level at the bottom of the curve, less at its top. */
+const PAST = 0.5 / 255 / 12.92;
+
 /**
  * Straight RGBA whose colours are Display P3's made sRGB's, in place, each
- * clipped to sRGB. Its alpha is left as it is.
+ * clipped to sRGB. Its alpha is left as it is. With `wide`, the colours as
+ * they were where clipping moved one (what `toSrgb` answers).
  */
-export function p3ToSrgb(data: Uint8Array | Uint8ClampedArray): void {
+export function p3ToSrgb(
+  data: Uint8Array | Uint8ClampedArray,
+  wide = false,
+): Uint8ClampedArray | null {
+  const kept = wide ? new Uint8ClampedArray(data) : null;
   const lin = srgbLinear();
   p3 ??= { curves: [lin, lin, lin], matrix: P3_TO_SRGB };
-  toSrgb(data, p3);
+  return toSrgb(data, p3, wide) ? kept : null;
 }
 
 /**
  * Straight RGBA made sRGB's by a transform, in place, each colour clipped
  * to sRGB. Its alpha is left as it is. A colour is worked out once however
  * many pixels have it, which is most of an image's pixels.
+ *
+ * With `wide`, the same colours in Display P3 (each clipped to it) where
+ * clipping to sRGB moved one, which a display-p3 canvas draws the image
+ * from (HTML 4.12.5.1.14 converts an image to the canvas's space, and
+ * through sRGB that is the clipped colour); null where none was moved, as
+ * the sRGB pixels then come to the same.
  */
 export function toSrgb(
   data: Uint8Array | Uint8ClampedArray,
   transform: ColourTransform,
-): void {
+  wide = false,
+): Uint8ClampedArray | null {
   const [lr, lg, lb] = transform.curves;
   const m = transform.matrix;
+  const n = SRGB_TO_P3;
   const seen = new Map<number, number>();
+  const seenWide = wide ? new Map<number, number>() : null;
+  const p3 = wide ? new Uint8ClampedArray(data.length) : null;
+  let clipped = false;
   let lastKey = -1;
   let last = 0;
+  let lastWide = 0;
   for (let i = 0; i + 3 < data.length; i += 4) {
     const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
     if (key !== lastKey) {
       let out = seen.get(key);
-      if (out === undefined) {
+      let outWide = seenWide?.get(key);
+      if (out === undefined || (seenWide && outWide === undefined)) {
         const r = lr[data[i]];
         const g = lg[data[i + 1]];
         const b = lb[data[i + 2]];
-        out =
-          (encode(m[0] * r + m[1] * g + m[2] * b) << 16) |
-          (encode(m[3] * r + m[4] * g + m[5] * b) << 8) |
-          encode(m[6] * r + m[7] * g + m[8] * b);
+        const sr = m[0] * r + m[1] * g + m[2] * b;
+        const sg = m[3] * r + m[4] * g + m[5] * b;
+        const sb = m[6] * r + m[7] * g + m[8] * b;
+        out = (encode(sr) << 16) | (encode(sg) << 8) | encode(sb);
         if (seen.size < 1 << 16) seen.set(key, out);
+        if (seenWide) {
+          if (
+            sr < -PAST ||
+            sg < -PAST ||
+            sb < -PAST ||
+            sr > 1 + PAST ||
+            sg > 1 + PAST ||
+            sb > 1 + PAST
+          ) {
+            clipped = true;
+          }
+          outWide =
+            (encode(n[0] * sr + n[1] * sg + n[2] * sb) << 16) |
+            (encode(n[3] * sr + n[4] * sg + n[5] * sb) << 8) |
+            encode(n[6] * sr + n[7] * sg + n[8] * sb);
+          if (seenWide.size < 1 << 16) seenWide.set(key, outWide);
+        }
       }
       lastKey = key;
       last = out;
+      lastWide = outWide ?? 0;
+    }
+    if (p3) {
+      p3[i] = lastWide >> 16;
+      p3[i + 1] = (lastWide >> 8) & 0xff;
+      p3[i + 2] = lastWide & 0xff;
+      p3[i + 3] = data[i + 3];
     }
     data[i] = last >> 16;
     data[i + 1] = (last >> 8) & 0xff;
     data[i + 2] = last & 0xff;
   }
+  return clipped ? p3 : null;
 }
 
 /**

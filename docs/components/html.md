@@ -11525,6 +11525,12 @@ deltaEOK), so its lightness and hue stand.
 comes to the same, to the level.
 A canvas maps a colour into its own colour space, so a `display-p3` canvas
 keeps what is in P3's gamut and maps the rest into it.
+An image tagged with a space wider than sRGB keeps its colours past sRGB for
+a `display-p3` canvas: `drawImage`, a pattern and an `ImageBitmap` of the
+image draw them there as the file has them, where an sRGB canvas, and the
+document, draw them clipped to sRGB.
+A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
+and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
 What a page reads back is not mapped: `getComputedStyle` reads the colour as
 its computed value keeps it, and `rgb()`'s channels are clamped as they are
 parsed, as is a sum of colours an animation adds past the gamut.

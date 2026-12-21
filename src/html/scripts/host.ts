@@ -585,7 +585,7 @@ import {
   basicAuthorization,
   keepAuthEntry,
 } from '../auth-entries.js';
-import { encodePng } from './png.js';
+import { encodePng, taggedColours } from './png.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -1348,7 +1348,13 @@ export interface HandleInternals {
    *  raster in (`HtmlViewNode.imagePixels`). */
   imagePixels?(
     element: Element,
-  ): { width: number; height: number; data: Uint8Array } | null;
+    wide?: boolean,
+  ): {
+    width: number;
+    height: number;
+    data: Uint8Array | Uint8ClampedArray;
+    space?: 'display-p3';
+  } | null;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -11563,7 +11569,7 @@ export class DomHost {
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
         if (rgba.length !== width * height * 4) return '';
-        const png = encodePng(width, height, rgba);
+        const png = encodePng(width, height, rgba, c === 'display-p3');
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',
         );
@@ -11577,11 +11583,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const id = Number(a);
         const bytes = Buffer.from(text(b), 'base64');
-        const tell = (size: string, data: string) => {
+        const tell = (size: string, data: string, wide = '') => {
           if (!this._disposed) {
-            this.entries?.call('__imageDecoded', [id, size, data]);
+            this.entries?.call('__imageDecoded', [id, size, data, wide]);
           }
         };
+        const base64 = (data: Uint8Array | Uint8ClampedArray) =>
+          Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+            'base64',
+          );
         void Promise.resolve()
           .then(
             () =>
@@ -11589,15 +11599,17 @@ export class DomHost {
               ntk.decodeImageBytes(bytes, { offThread: true }),
           )
           .then(
-            (image) =>
+            (image) => {
+              // in the colour space its file tags it with, as a document's
+              // images are, with its colours past sRGB beside it
+              const data = new Uint8Array(image.data);
+              const wide = taggedColours(data, bytes);
               tell(
                 `${image.width},${image.height}`,
-                Buffer.from(
-                  image.data.buffer,
-                  image.data.byteOffset,
-                  image.data.length,
-                ).toString('base64'),
-              ),
+                base64(data),
+                wide ? base64(wide) : '',
+              );
+            },
             () => tell('', ''),
           );
         return null;
@@ -14848,8 +14860,14 @@ export class DomHost {
           // nothing from a page, and those pixels are drawn as nothing
           if (!this._imageDrawn(el)?.imageState?.(el)?.response) return '';
           if (!this._imageClean(el)) return '';
-          const px = this._imageDrawn(el)?.imagePixels?.(el);
-          return px ? `${px.width},${px.height}|${base64Of(px.data)}` : '';
+          // its colours in Display P3 where `c` asks and the image has
+          // colours past sRGB, as `w,h,display-p3|base64`
+          const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
+          if (!px) return '';
+          const space = px.space ? `,${px.space}` : '';
+          const { buffer, byteOffset, length } = px.data;
+          const bytes = new Uint8Array(buffer, byteOffset, length);
+          return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for

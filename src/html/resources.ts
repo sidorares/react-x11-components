@@ -1429,6 +1429,46 @@ export const imageDecoder = {
  *  orientation turned it: made once an image. */
 const AS_STORED = new WeakMap<object, unknown>();
 
+/** A decoded image's pixels in Display P3, on the image, where its file
+ *  tagged colours past sRGB that making them sRGB's clipped (`toSrgb`):
+ *  what a display-p3 canvas draws it from. None for any other image, which
+ *  the sRGB pixels say all of. A registered symbol and not a `WeakMap`:
+ *  this module is evaluated twice in a process that runs a page's scripts,
+ *  and the image one copy decodes is read through the other. */
+const WIDE = Symbol.for('@react-x11/components/html wide pixels');
+
+function setWide(image: unknown, wide: Uint8ClampedArray): void {
+  try {
+    Object.defineProperty(image as object, WIDE, {
+      value: wide,
+      configurable: true,
+    });
+  } catch {}
+}
+
+/** What `setWide` put on an image, by the image as decoded. */
+export function wideOf(image: unknown): Uint8ClampedArray | null {
+  return image && typeof image === 'object'
+    ? ((image as { [WIDE]?: Uint8ClampedArray })[WIDE] ?? null)
+    : null;
+}
+
+/** RGBA moved pixel by pixel to `places`, or to the places they come from
+ *  where `back`. */
+function placed(
+  from: Uint8Array | Uint8ClampedArray,
+  places: Uint32Array,
+  back: boolean,
+): Uint8ClampedArray {
+  const stored = new Uint32Array(from.buffer, from.byteOffset, places.length);
+  const data = new Uint8ClampedArray(from.length);
+  const pixels = new Uint32Array(data.buffer);
+  if (back)
+    for (let i = 0; i < places.length; i += 1) pixels[i] = stored[places[i]];
+  else for (let i = 0; i < places.length; i += 1) pixels[places[i]] = stored[i];
+  return data;
+}
+
 /** An image's pixels, where they are ours to read: a native image's are
  *  not. */
 interface Raster {
@@ -1516,17 +1556,15 @@ function asStored(image: unknown, orientation: number): unknown {
   const side = orientation >= 5;
   const width = side ? raster.height : raster.width;
   const height = side ? raster.width : raster.height;
-  const from = raster.data;
-  const turned = new Uint32Array(from.buffer, from.byteOffset, width * height);
-  const data = new Uint8ClampedArray(from.length);
-  const pixels = new Uint32Array(data.buffer);
   const places = turnedPlaces(orientation, width, height);
-  for (let i = 0; i < places.length; i += 1) pixels[i] = turned[places[i]];
+  const data = placed(raster.data, places, true);
   try {
     out = new raster.constructor({ width, height, data });
   } catch {
     out = image;
   }
+  const wide = wideOf(raster);
+  if (wide && out !== image) setWide(out, placed(wide, places, true));
   AS_STORED.set(raster, out);
   return out;
 }
@@ -1546,7 +1584,8 @@ function profiled(
   if (!decoded || space) return decoded;
   const apply = (image: ImageLike, t: ColourTransform | null): ImageLike => {
     const raster = t ? rasterOf(image) : null;
-    if (raster) toSrgb(raster.data, t!);
+    const wide = raster ? toSrgb(raster.data, t!, true) : null;
+    if (wide) setWide(image, wide);
     return image;
   };
   const jpeg = jpegProfile(bytes);
@@ -1576,7 +1615,8 @@ function profiled(
  *  space (`png-colour.ts`), in place: the image was made for this. */
 function inSrgb(image: ImageLike, space: 'display-p3' | null): ImageLike {
   const raster = space ? rasterOf(image) : null;
-  if (raster) p3ToSrgb(raster.data);
+  const wide = raster ? p3ToSrgb(raster.data, true) : null;
+  if (wide) setWide(image, wide);
   return image;
 }
 
@@ -1590,12 +1630,8 @@ function turnedBy(image: ImageLike, orientation: number): ImageLike {
   const raster = rasterOf(image);
   if (!raster || !(orientation > 1)) return image;
   const { width, height } = raster;
-  const from = raster.data;
-  const stored = new Uint32Array(from.buffer, from.byteOffset, width * height);
-  const data = new Uint8ClampedArray(from.length);
-  const pixels = new Uint32Array(data.buffer);
   const places = turnedPlaces(orientation, width, height);
-  for (let i = 0; i < places.length; i += 1) pixels[places[i]] = stored[i];
+  const data = placed(raster.data, places, false);
   const side = orientation >= 5;
   try {
     const out = new raster.constructor({
@@ -1603,6 +1639,8 @@ function turnedBy(image: ImageLike, orientation: number): ImageLike {
       height: side ? width : height,
       data,
     }) as ImageLike;
+    const wide = wideOf(raster);
+    if (wide) setWide(out, placed(wide, places, false));
     AS_STORED.set(out as object, image);
     return out;
   } catch {
