@@ -6755,6 +6755,13 @@ closes a way out a DOM binding opens by accident:
   is called on. **Anything new that runs a page's callback reports what it
   throws through `reportFor`**, or a frame's function's error reaches the
   page's `onerror`.
+  An `on…` attribute of one of its document's elements is compiled with
+  that window outside its scope (`HANDLER_WINDOWS`), and is the incumbent
+  while it runs (`incumbentWindow`, which `postTo` reads for a message's
+  `source`): with the page for its global, a srcdoc's `onerror` posted as
+  the page, and a listener that checks `e.source` never heard it.
+  **Anything new that answers who is calling reads `incumbentWindow`**
+  before `G`.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,

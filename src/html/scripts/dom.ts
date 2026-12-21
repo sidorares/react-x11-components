@@ -1102,6 +1102,13 @@ export function installDom(
    *  `Function` made a function (`frameWindowOf`): where what it throws as a
    *  callback is reported, as it would be in its realm (`reportFor`). */
   const FUNCTION_WINDOWS = new WeakMap<object, Any>();
+  /** The window of a frame's document, of no realm of its own, that an
+   *  `on…` attribute of one of its elements was compiled for, which is the
+   *  incumbent while it runs (`runHandler`). */
+  const HANDLER_WINDOWS = new WeakMap<object, Any>();
+  /** The window a message posted now is from: this realm's, but where a
+   *  frame's handler runs (`HANDLER_WINDOWS`). */
+  let incumbentWindow: Any = null;
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -2635,6 +2642,13 @@ export function installDom(
     const cacheKey = windows ? `${globalError ? '!' : '*'}${key}` : key;
     let fn = cache.get(cacheKey);
     if (!fn) {
+      // an element of a frame's document this realm runs, with no realm of
+      // its own, has that document's window for its global
+      // (`frameWindowOf`), outside the rest: `window`, `parent` and a
+      // `postMessage` are the frame's, as in a realm of its own
+      const doc = windows ? null : target.ownerDocument;
+      const frameWindow =
+        doc && doc !== document ? windowOfDocument(doc) : null;
       const params = globalError
         ? 'event, source, lineno, colno, error'
         : 'event';
@@ -2665,14 +2679,16 @@ export function installDom(
             : null;
         fn = new NativeFunction(
           'eval',
+          '\u0275window',
           '\u0275document',
           '\u0275form',
           '\u0275element',
-          `with (\u0275document) with (\u0275form) with (\u0275element) ` +
+          `with (\u0275window) with (\u0275document) with (\u0275form) with (\u0275element) ` +
             `eval(${JSON.stringify(`function ${name}(${params}) {\n${text}\n}`)});` +
             `try { return ${name}; } finally { delete ${name}; }`,
         )(
           NativeEval,
+          frameWindow ?? none,
           windows ? none : (target.ownerDocument ?? none),
           windows ? none : (owner ?? none),
           windows ? none : target,
@@ -2681,6 +2697,7 @@ export function installDom(
         report(error);
         return NOT_COMPILED;
       }
+      if (frameWindow) HANDLER_WINDOWS.set(fn, frameWindow);
       cache.set(cacheKey, fn);
     }
     return fn;
@@ -2804,6 +2821,11 @@ export function installDom(
   const runHandler = (target: Any, self: Any, event: Any): void => {
     const handler = handlerOf(target, event._type);
     if (typeof handler !== 'function') return;
+    // the incumbent while it runs is its window, which a message it posts
+    // is from (HTML 9.4.3): a frame's, for one of its document's elements
+    const was = incumbentWindow;
+    const own = HANDLER_WINDOWS.get(handler);
+    if (own) incumbentWindow = own;
     try {
       // a global's `onerror` is handed an `error` event's five fields
       // rather than the event, and `true` cancels it (HTML 8.1.8.1,
@@ -2838,6 +2860,8 @@ export function installDom(
     } catch (error) {
       event._threw = true;
       reportFor(handler, error);
+    } finally {
+      incumbentWindow = was;
     }
   };
 
@@ -67019,12 +67043,13 @@ export function installDom(
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
     if (!allowed) return;
+    const source = incumbentWindow ?? G;
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
           data,
           origin: location.origin,
-          source: G,
+          source,
           ports,
         });
         ev.isTrusted = true;
