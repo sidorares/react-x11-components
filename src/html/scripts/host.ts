@@ -4340,6 +4340,17 @@ function opTable(
  *  takes from its owner's document. */
 const WORKER_FEATURES = ['compute-pressure'];
 
+/** Whether a node is a template or in one's content, which is the
+ *  template's children here: an inert document's, which runs nothing. */
+function inTemplate(node: AnyNode): boolean {
+  for (let at: AnyNode | null = node; at; at = at.parent) {
+    if (at instanceof Element && !isForeign(at) && at.name === 'template') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -22094,6 +22105,11 @@ export class DomHost {
       markup,
       declarative,
       context instanceof Element ? context : null,
+      // the realm's own document runs scripts, and one a page made has no
+      // browsing context to run them in, nor a template's content's (HTML
+      // 13.4), which here is the template's children
+      !context ||
+        (this._ownerOf(context) === this.document && !inTemplate(context)),
     );
   }
 
@@ -22300,8 +22316,9 @@ export class DomHost {
     html: string,
     declarative = false,
     context: Element | null = null,
+    scripting = false,
   ): ChildNode[] {
-    const kids = parseFragment(html, declarative, context);
+    const kids = parseFragment(html, declarative, context, scripting);
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
     }
