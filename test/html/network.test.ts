@@ -1066,6 +1066,50 @@ test("a page's request is answered from a response kept for another query where 
   assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
 });
 
+test('a response\'s Clear-Site-Data "cache" has what its origin kept before it asked for again, and what another origin kept stays', async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.headers.host?.split(':')[0]}${req.url}`);
+    res.writeHead(200, {
+      'cache-control': 'max-age=3600',
+      ...(req.url === '/clear' ? { 'clear-site-data': '"cache"' } : {}),
+    });
+    res.end(`body ${seen.length}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const here = `http://127.0.0.1:${port}`;
+  const there = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${here}/page`);
+  const get = async (url: string) =>
+    (
+      await fetch(
+        { url, method: 'GET', headers: [], body: null, mode: 'cors' },
+        signal,
+      )
+    ).body;
+  assert.equal(await get(`${here}/r`), 'body 1');
+  assert.equal(await get(`${there}/r`), 'body 2');
+  assert.equal(await get(`${here}/r`), 'body 1', 'kept');
+  await get(`${here}/clear`);
+  assert.equal(await get(`${here}/r`), 'body 4', 'asked for again');
+  assert.equal(await get(`${there}/r`), 'body 2', "another origin's stays");
+  assert.equal(await get(`${here}/clear`), 'body 5', 'nor is it kept');
+  assert.deepEqual(seen, [
+    '127.0.0.1/r',
+    'localhost/r',
+    '127.0.0.1/clear',
+    '127.0.0.1/r',
+    '127.0.0.1/clear',
+  ]);
+});
+
 test('a header value is read with no space or tab after it, as HTTP parses a field, which the runtime keeps', async (t) => {
   // RFC 9110, 5.5; WPT's cors/remote-origin: `Access-Control-Allow-Origin:
   // *` with spaces and a tab after it came through as no `*`
