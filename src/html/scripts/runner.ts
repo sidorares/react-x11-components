@@ -1294,7 +1294,7 @@ export class ScriptRunner {
       ),
       handle: idle,
       headers: this.host.responseHeadersOf(document),
-      navigationTiming: undefined,
+      navigationTiming: this.host.frameClockOf(document),
       prefetched: false,
       viewport: () => {
         const { zoom, dpr } = page.viewport();

@@ -5747,6 +5747,12 @@ the document's origin. Asked again as the parse and the load get where they
 go (`fetchTimed`), since a body may still be arriving as the realm starts.
 **A frame's realm is handed none of the page's** (`frames.ts`), as it is
 handed none of the page's `headers`, or its entry tells of the page's fetch.
+It is handed its own: the clock `_loadFrame` stamps a hop at a time is kept by
+the document it brings (`frameClockOf`), whoever sent the frame there, and the
+`navigationTiming` op answers a frame's document of the realm's from it, so
+**anything new that brings a frame a document by a fetch keeps its clock
+there**, or that document's entry says 0 of its fetch. Only the container's
+resource entry is gated on what sent it (`told`).
 
 **A preload the host fetches is the document's preloaded resource, taken
 once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
