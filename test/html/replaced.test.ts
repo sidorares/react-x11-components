@@ -3606,6 +3606,27 @@ metric(
 );
 
 metric(
+  "a custom property a rule sets on a drawing's element is what a var() in its attributes and its children's reads",
+  async () => {
+    // WPT's svg/styling/css-var-on-length-attributes: `rect { --length:
+    // 100px }` set a custom property no element of the drawing read, since
+    // the drawing's cascade asked only the rules of its shapes' properties,
+    // so `width="var(--length)"` was no length and nothing was drawn
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} rect{--w:20px} g.k{--c:#00aa00}</style>' +
+        '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<svg width="40" height="10"><g class="k"><rect width="40" height="10" fill="var(--c)"/></g></svg>',
+      {},
+    );
+    await expectPixel(result.ctx, 10, 5, '#00aa00', { message: 'its width' });
+    await expectPixel(result.ctx, 30, 5, '#ffffff', { message: 'no wider' });
+    await expectPixel(result.ctx, 30, 15, '#00aa00', {
+      message: "its group's colour",
+    });
+  },
+);
+
+metric(
   "a shape in an inline SVG is painted as the document's rules say",
   async () => {
     // A rule's subject may be an element inside a drawing: `fill`, `stroke`

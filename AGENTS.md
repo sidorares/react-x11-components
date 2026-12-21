@@ -10284,6 +10284,19 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A custom property a rule sets on a drawing's element is the element's**
+(`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
+shapes' properties alone, so `rect { --length: 100px }` set nothing any
+element of it read, and `width="var(--length)"` was no length. The rules
+that set a custom property are kept apart, filed the first time a drawing
+asks, and an element's are its rules' in cascade order, then its `style`'s,
+then its rules' `!important` ones. They are asked only where the drawing
+reads a `var()`, in an attribute or a `style` (`drawingVars`), or a rule of
+its shapes' properties does (`_shapesReadVars`): a page that sets custom
+properties on `*`, as Tailwind does, asks them of no icon that reads none.
+**Anything new kept from a sheet's rules for drawings is taken over in
+`_takeOver`**, as these are.
+
 **A drawing's elements run their CSS animations on a clock of their own**
 (`css/shape-animations.ts`, `ShapeAnimations`). The document's timeline
 restyles boxes, and an element in a drawing has none, so an `.fx {
