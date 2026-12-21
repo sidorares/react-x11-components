@@ -3297,7 +3297,12 @@ every response for the process's life, `no-store` and all, and never asked.
 So **anything new that hands a page a body it may use again goes through
 `load`**, and anything new a response's use depends on — a request header a
 `Vary` can name — is in `_headers`, which the cache compares, or a kept
-response answers a request it was not chosen for. **A page's own GET goes
+response answers a request it was not chosen for. **A response's `Clear-Site-Data`
+of `"cache"` clears its origin's partition by a time, never by a walk of
+the store** (`_clearsCache`, `_cacheCleared`): what was kept of the origin
+under the site its request was made under, before then, is used no more.
+So anything new that decides whether a kept response answers compares its
+`requestTime` with `_clearedBefore(key)`, never `_clearedAt` alone. **A page's own GET goes
 through the same rules in `request()`**, with its cache mode (Fetch 4.6),
 in the network's store or, with none, a memory of its own (`_pageCache`),
 since `load`'s memory keeps a resource's promise and a page's request is
