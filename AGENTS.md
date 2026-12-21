@@ -8568,8 +8568,14 @@ what its first-party pages made. A worker is handed its owner's
 out, and its caches, which shared worker thread it joins, its
 `localStorage`, `sessionStorage` and IndexedDB go by it. **What
 a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
-third party reads the first party's. The service worker registry still keys
-by origin.
+third party reads the first party's. **The service worker registry keys a
+registration by its key and its scope** (`Registration.key`, `slot`): a
+client, a job and a navigation say their key (`ServiceClient.key`,
+`Job.key`, `HtmlServiceWorkerRequest.storageKey`, worked out for a frame as
+its document's would be, `storageKeyOfFrame`), and every comparison that
+was by origin is by key, the store's and a script's own origin aside. A
+third party's registration is this process's alone: the store keeps a scope
+once, so it is never saved, and `controls` asks the registry for it.
 
 **What a worker's module imports is referred by the module that imports
 it** (`importReferrer` in `worker-thread.ts`): a static import under the

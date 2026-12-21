@@ -994,6 +994,51 @@ test("a frame the scope of a worker holds is that worker's client", async (t) =>
   assert.equal(await page.text('out'), site.url('/sw.js'));
 });
 
+test("a frame of another site's page finds none of its origin's first-party registrations, and what it registers is its own", async (t) => {
+  // WPT's service-workers/service-worker/partitioned*: a third party's frame
+  // was controlled by, found and claimed by the worker its first-party pages
+  // had registered, and registering the same scope made no worker of its own
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/top': `<!doctype html><p id="out"></p><script>
+        var said = [];
+        addEventListener('message', function (e) {
+          said.push(e.data);
+          document.getElementById('out').textContent = said.join(' | ');
+        });
+        var f = document.createElement('iframe');
+        f.src = 'http://localhost:' + location.port + '/third';
+        document.body.appendChild(f);
+        </script>`,
+      '/third': `<!doctype html><script>
+        var sw = navigator.serviceWorker;
+        sw.getRegistrations().then(function (all) {
+          parent.postMessage(all.length + ' ' + (sw.controller ? 'controlled' : 'free'), '*');
+          return sw.register('/sw.js');
+        }).then(function () {
+          return sw.getRegistrations();
+        }).then(function (all) {
+          parent.postMessage(all.length + ' registered', '*');
+        });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const top = site.url('/top').replace('//localhost:', '//127.0.0.1:');
+  const page = await show(top, network, keeper);
+  assert.equal(
+    await page.text('out', (text) => text.includes('registered')),
+    '0 free | 1 registered',
+  );
+  // and the store keeps the first party's alone
+  assert.equal(keeper.store.scopes(new URL(site.url('/')).origin).length, 1);
+});
+
 test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {
   const site = await serve(
     {
