@@ -705,6 +705,10 @@ export interface PaintOptions {
   /** @internal What a box with a `backdrop-filter` paints what is behind
    *  it from (`paintBackdrop`). */
   backdrop?: BackdropPaint;
+  /** Set where a filter's group is painted to be read (`filteredFor`): a
+   *  backdrop in it whose own read is still on its way says so, and the
+   *  group takes no read without it (`backdropPending`). */
+  groupRead?: { pending: boolean };
   /** A box whose picture changes at every frame and the state that keeps
    *  what is painted over it from one paint to the next
    *  (`RetainedForeground`): once a paint has found that nothing but the
@@ -4874,14 +4878,17 @@ function filteredFor(
     const surface = options.surface(w, h);
     if (!surface) return null;
     const on = surface.getContext('2d') as PaintContext;
-    paintGroupOf(
-      on,
-      box,
-      through
+    const groupRead = { pending: false };
+    paintGroupOf(on, box, {
+      ...(through
         ? onSurface(options, x0, y0, w, h)
-        : inGroup(options, x0, y0, w, h),
-    );
-    if (!store.read(kept, surface, on, fx, fy)) return null;
+        : inGroup(options, x0, y0, w, h)),
+      groupRead,
+    });
+    // a backdrop in it is still on its way: read once it has come, at the
+    // paint its arrival asks for, and draw what was read before till then
+    if (groupRead.pending) surface.destroy?.();
+    else if (!store.read(kept, surface, on, fx, fy)) return null;
   }
   // the newest pixels read for it, through the filter it has now: a read
   // under way lags what is drawn, and never the filter. One read with the
@@ -5812,17 +5819,10 @@ function makeBackdrop(
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
-      return readBackdrop(
-        store!,
+      return backdropPending(
+        readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
         kept,
-        box,
-        x,
-        y,
-        k,
-        pad,
-        outW,
-        outH,
-        filter.blur,
+        at,
       );
     }
   }
@@ -5886,17 +5886,10 @@ function makeBackdrop(
     // the store destroys what it reads
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
-    return readBackdrop(
-      store!,
+    return backdropPending(
+      readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
       kept,
-      box,
-      x,
-      y,
-      k,
-      pad,
-      outW,
-      outH,
-      filter.blur,
+      at,
     );
   }
   to.drawImage(padded, -pad, -pad);
@@ -5920,6 +5913,19 @@ function makeBackdrop(
  * `blurPixels`). Null until a read has arrived, whose arrival paints the
  * box again.
  */
+/** A backdrop read back, or none yet: where its pixels are still on their
+ *  way inside a filter's group painted to be read, the group is told, so
+ *  that it reads nothing without it (`groupRead`), as a browser's group
+ *  holds the backdrop it filters. */
+function backdropPending(
+  made: Backdrop | null,
+  kept: Filtered,
+  at: PaintOptions,
+): Backdrop | null {
+  if (!made && !kept.raw && at.groupRead) at.groupRead.pending = true;
+  return made;
+}
+
 function readBackdrop(
   store: FilterStore,
   kept: Filtered,
