@@ -69927,7 +69927,7 @@ export function installDom(
    * its location and its name.
    */
   entry('__becomeWorker', () => {
-    const { url, name, shared, service, born } = input();
+    const { url, name, shared, service, born, module } = input();
     workerGlobal = true;
     // a worker's time starts with it (HR Time 3, the time origin), where one
     // read off the process's clock came to its page's, and which of the two
@@ -70429,6 +70429,14 @@ export function installDom(
     // 10.3.4): the host waits for it, the thread it is in being the
     // worker's own
     define('importScripts', function importScripts(...urls: Any[]): void {
+      // a module worker imports by `import`, and has none of this (HTML
+      // 10.3.4, step 1): its script's evaluation fails, and a service
+      // worker's registration with it (WPT's update-registration-with-type)
+      if (module) {
+        throw new TypeError(
+          "Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().",
+        );
+      }
       // each URL is first what Trusted Types make of it, all of them before
       // any is fetched (HTML 10.3.4, "import scripts into worker global
       // scope", step 2)
