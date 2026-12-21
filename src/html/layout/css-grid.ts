@@ -485,6 +485,9 @@ export function alignColumnBaselines(
   /** The text engine, which a vertical item's central baseline is worked
    *  out with (`dominantLift`); none lines it up by its alphabetic one. */
   fonts: FontsLike | null = null,
+  /** Whether an item's width turns on a column its content sizes, which its
+   *  baseline would size in turn: it takes no part (CSS Grid 1, 11.5). */
+  cyclic: (item: Item) => boolean = () => false,
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
   // the grid's own dominant baseline is a vertical one's central baseline
@@ -497,7 +500,11 @@ export function alignColumnBaselines(
     const text =
       own.justifySelf === 'auto' ? style.justifyItemsText : own.justifySelfText;
     if (!/(^|\s)baseline$/.test(text ?? '')) continue;
-    if (SUBGRIDS.get(child)?.cols || autoMargins(child, 'x').some(Boolean)) {
+    if (
+      SUBGRIDS.get(child)?.cols ||
+      autoMargins(child, 'x').some(Boolean) ||
+      cyclic(item)
+    ) {
       continue;
     }
     const last = text.startsWith('last');
@@ -525,15 +532,18 @@ export function alignColumnBaselines(
       : last
         ? lastAlignedBaselineIn(frame, fonts)
         : firstBaselineIn(frame);
-    if (frame && found !== null) {
+    if (frame) {
       const turn = frameTurn(frame);
-      const lift = fonts && !last ? dominantLift(fonts, own) : 0;
-      at = pageRectOf(
-        frame,
-        { x: frame.x, y: found - lift, width: 0, height: 0 },
-        turn,
-      ).x;
-      // its lines stack along the columns' start to end, or the other way
+      if (found !== null) {
+        const lift = fonts && !last ? dominantLift(fonts, own) : 0;
+        at = pageRectOf(
+          frame,
+          { x: frame.x, y: found - lift, width: 0, height: 0 },
+          turn,
+        ).x;
+      }
+      // its lines stack along the columns' start to end, or the other way,
+      // whether it has a line or synthesizes its baseline for want of one
       const forward = turnsUp(turn) || reflects(turn);
       against = rtl ? forward : !forward;
     }
@@ -805,7 +815,28 @@ export function layoutGrid(
   // has its edge for its baseline
   if (
     !givenCols &&
-    alignColumnBaselines(items, style, rtl, undefined, ctx.engine)
+    alignColumnBaselines(items, style, rtl, undefined, ctx.engine, (item) => {
+      // an item whose width turns on a column its content sizes, which its
+      // baseline would size in turn, takes no part (CSS Grid 1, 11.5)
+      const own = item.box.style;
+      if (
+        !isPct(own.width) &&
+        !isPct(own.minWidth) &&
+        !(own.maxWidth !== 'none' && isPct(own.maxWidth))
+      ) {
+        return false;
+      }
+      for (let c = item.col; c < item.col + item.cols; c += 1) {
+        const track = colTracks[c];
+        if (
+          track &&
+          (typeof track.min !== 'number' || typeof track.max !== 'number')
+        ) {
+          return true;
+        }
+      }
+      return false;
+    })
   ) {
     const before = widths;
     ({ widths, lefts } = sizeCols());

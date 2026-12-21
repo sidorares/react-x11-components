@@ -5101,6 +5101,14 @@ a flex row's items by baseline asks `baselineGroup`**, never `baselineKind`.
 Such an item's lines are put back across it after the row is laid out
 (`reflectFrame`), so the baseline it is aligned by is read mirrored across
 its content box (`alignedBaseline`).
+Across a grid's columns, **an orthogonal item's group is the way its lines
+would stack, whether it has a line or not** (`alignColumnBaselines`): an
+empty `vertical-rl` box in a left-to-right grid synthesizes its baseline and
+is in the group set at the column's end, as Chromium groups it. And an item
+whose width is a percentage of a column its content sizes takes no part, as
+one whose height is a percentage of such a row takes none (CSS Grid 1,
+11.5): in the end group its width is a shim, which sizes the column it is a
+share of.
 A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a

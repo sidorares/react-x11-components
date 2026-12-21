@@ -639,6 +639,39 @@ test('an item with no baseline across the columns of a vertical grid has one hal
   assert.deepStrictEqual(['a', 'b', 'c'].map(top), [40, 20, 75]);
 });
 
+test("an orthogonal item with no line takes part in its column's baselines by the way its lines would stack", async () => {
+  // CSS Box Alignment 3, 9.1: an empty `vertical-rl` box in a left-to-right
+  // grid has no line to give a baseline across the columns, and synthesizes
+  // one, but its lines would stack the other way, so it is in the column's
+  // group set at its end, as one with lines is. Set at the start, the three
+  // stood at the column's start (WPT's grid-alignment-style-changes-003). An
+  // item whose width is a percentage of a column its content sizes takes
+  // no part (CSS Grid 1, 11.5), or its baseline sizes the column it is a
+  // share of (grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001)
+  const { node } = await render(
+    '<style>body{margin:0}.g>div{writing-mode:vertical-rl}</style>' +
+      '<div class="g" style="display:inline-grid;position:relative;' +
+      'grid:50px 50px 50px / 100px;justify-items:baseline">' +
+      '<div id="a" style="width:20px"></div>' +
+      '<div id="b" style="width:50px;margin:0 10px"></div>' +
+      '<div id="c" style="width:30px"></div>' +
+      '</div><br>' +
+      '<div class="g" id="g" style="display:inline-grid;position:relative;' +
+      'grid-template-rows:100px 100px;justify-items:baseline">' +
+      '<div style="grid-area:1 / 1;width:50px"></div>' +
+      '<div style="grid-area:2 / 1;width:200%"></div>' +
+      '<div style="grid-row:1 / span 2;width:25px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.offsetRect(findById(el.document, id)!)!;
+  assert.deepStrictEqual(
+    ['a', 'b', 'c'].map((id) => rect(id).x),
+    [40, 40, 40],
+  );
+  assert.strictEqual(rect('g').width, 75);
+});
+
 test('a vertical grid whose text is set sideways has its items synthesize their baselines at their under edges', async () => {
   // CSS Box Alignment 3, 9.1: `text-orientation: sideways` keeps a
   // vertical grid's dominant baseline the alphabetic one, so an item with
