@@ -24037,6 +24037,25 @@ export class DomHost {
     return area;
   }
 
+  /**
+   * The key the document's storage is kept by (Storage Partitioning,
+   * HTML 7.1.3's storage key): its origin, and where the top-level
+   * document is of another site, that site too, so another site's frame
+   * shares no `localStorage`, `sessionStorage` or IndexedDB with its own
+   * site's top-level documents, nor with the frames of its origin under a
+   * third site. A storage keeps an area by this string as it would by an
+   * origin.
+   */
+  storageKey(): string {
+    const origin = this._origin();
+    let root: DomHost = this;
+    while (root.frameParent) root = root.frameParent;
+    const top = originOf(root.top);
+    if (origin === 'null' || top === 'null') return origin;
+    const site = originSite(top);
+    return originSite(origin) === site ? origin : `${origin} ^${site}`;
+  }
+
   /** A copy of this window's `sessionStorage`, for a window it opens with
    *  an opener (HTML 7.2.2.1, "window open steps": the new top-level
    *  traversable's session storage is a copy of its opener's): every area
@@ -24051,8 +24070,8 @@ export class DomHost {
     if (shed) {
       for (const [origin, area] of shed) out.set(origin, copy(area));
     } else if (!this.originless) {
-      const origin = this._origin();
-      out.set(origin, copy(this._storageOf().session(origin)));
+      const key = this.storageKey();
+      out.set(key, copy(this._storageOf().session(key)));
     }
     return out;
   }
@@ -24065,7 +24084,7 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this._origin();
+    const origin = this.storageKey();
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -24139,7 +24158,7 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this._origin()) return;
+    if (change.origin !== this.storageKey()) return;
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -24242,7 +24261,7 @@ export class DomHost {
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
-        () => this._origin(),
+        () => this.storageKey(),
       );
     }
     return this._idbEngine;
@@ -24258,7 +24277,7 @@ export class DomHost {
   private _idb(op: string, a: string, b: string, c: string): Primitive {
     const engine = this._idbOf();
     const store = engine.store;
-    const origin = this._origin();
+    const origin = this.storageKey();
     switch (op) {
       case 'on':
         return true;

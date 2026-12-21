@@ -103,6 +103,7 @@ import {
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
 import type {
   HtmlDocumentHop,
   FakeMediaDevices,
@@ -359,15 +360,18 @@ function testStorage(): HtmlStorage {
 }
 
 /** A storage with `sessionStorage` of its own over `base`: a top-level
- *  window's, which a tab a page opened with no opener is too. */
+ *  window's, which a tab a page opened with no opener is too. Its IndexedDB
+ *  is the test's, every document's of an origin as a browser's is, where
+ *  `base` keeps none past a document. */
 function ownSession(base: HtmlStorage): HtmlStorage {
   const session = memoryStorage();
+  const indexedDB = base.indexedDB ?? new MemoryIndexedDB();
   return {
     local: (origin) => base.local(origin),
     session: (origin) => session.session(origin),
     ...(base.tell && { tell: (change) => base.tell!(change) }),
     ...(base.watch && { watch: (listener) => base.watch!(listener) }),
-    ...(base.indexedDB && { indexedDB: base.indexedDB }),
+    indexedDB,
     ...(base.caches && { caches: base.caches }),
   };
 }

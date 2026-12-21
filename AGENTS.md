@@ -9078,7 +9078,15 @@ connection meets that first.
   opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
   and a change to it is told only in that window (`HtmlStorageChange.shed`):
   **anything new that reads or writes a session area asks
-  `_sessionArea`**, never `storage.session()`. `document.cookie`
+  `_sessionArea`**, never `storage.session()`. **An area, and a database,
+  is kept by the document's storage key, never its origin**
+  (`DomHost.storageKey`): the origin, and where the top-level document is
+  of another site, that site after a ` ^`, so another site's frame shares
+  no `localStorage`, `sessionStorage` or IndexedDB with its own site's
+  documents, as every browser partitions it. A change is told by the key
+  too, so anything new a document keeps by origin in a storage — caches,
+  locks, a file system — asks `storageKey()` before it is partitioned.
+  `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A navigation request carries the
