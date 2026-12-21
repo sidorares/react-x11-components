@@ -1630,8 +1630,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const registration = this._match(request.url, request.storageKey);
     const version = registration?.active;
     if (!registration || !version) return null;
-    const resulting = uuid();
-    this._reserved.set(request.url.split('#')[0], resulting);
+    // a prefetch makes no client, and says none (WICG/nav-speculation#346)
+    const resulting = request.prefetch ? '' : uuid();
+    if (resulting) this._reserved.set(request.url.split('#')[0], resulting);
     const answered = await this._dispatch(
       version,
       // a navigation follows its redirects itself, so its request's mode is

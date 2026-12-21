@@ -148,6 +148,10 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
   clientId?: string;
   /** Whether a reload made it. */
   reload?: boolean;
+  /** It is a navigation's prefetch (Speculation Rules), whose resulting
+   *  client is not made yet: its `fetch` event's `resultingClientId` is ''
+   *  (WICG/nav-speculation#346). */
+  prefetch?: boolean;
   /** The storage key of the document a navigation makes, where that is a
    *  third party's (`DomHost.storageKey`): only that key's registrations
    *  answer it. Absent, its URL's origin. */

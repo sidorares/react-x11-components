@@ -48546,6 +48546,19 @@ export function installDom(
     request._integrity = wire.integrity ?? '';
     request._destination = wire.destination ?? '';
     request._isReloadNavigation = !!wire.reload;
+    // a prefetch's `Sec-Purpose`, which the user agent puts in the
+    // request's header list before a worker hears it (Speculation Rules)
+    // and no page may set, is the request's all the same: the guard is a
+    // page's. What else it adds, it adds after the worker (Fetch 4.6)
+    const list = request._headers._list as [string, string][];
+    for (const [name, value] of (wire.headers ?? []) as [string, string][]) {
+      if (
+        name.toLowerCase() === 'sec-purpose' &&
+        !list.some(([had]) => had.toLowerCase() === 'sec-purpose')
+      ) {
+        list.push([name, value]);
+      }
+    }
     request._headers._guard = 'immutable';
     return request;
   };
