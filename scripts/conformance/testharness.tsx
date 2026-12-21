@@ -130,6 +130,7 @@ import './wpt-hosts.js';
 import { mkdtempSync } from 'node:fs';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
+import { isCrashtestName } from './test-kind.js';
 import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
@@ -2426,8 +2427,10 @@ for (const test of tests) {
   try {
     const head = await new HtmlNetwork().html(urlFor(test));
     const source = head.source;
-    if (referencesOf(source).length) outcome = await runReftest(test, source);
-    else if (/testharness\.js/.test(source)) {
+    if (isCrashtestName(test)) outcome = await runCrashtest(test);
+    else if (referencesOf(source).length) {
+      outcome = await runReftest(test, source);
+    } else if (/testharness\.js/.test(source)) {
       outcome = await runTestharness(test, source);
     } else outcome = await runCrashtest(test);
   } catch (error) {
