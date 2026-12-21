@@ -16,7 +16,7 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
-import { referrerPolicyOfHeaders } from '../referrer.js';
+import { determineReferrer, referrerPolicyOfHeaders } from '../referrer.js';
 import type {
   AbortSignalLike,
   AbortControllerClass,
@@ -196,6 +196,11 @@ interface Job {
   script: string;
   type: 'classic' | 'module';
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
+  /** The address of the client that asked for it, which its script's
+   *  `Referer` is made from (Service Workers 1, "Register" and `update()`:
+   *  the job's referrer). Absent for a soft update, which no client asked
+   *  for. */
+  referrer?: string;
   /** Those waiting on it: an equivalent job joins the one queued. */
   answers: {
     resolve(registration: Registration | boolean): void;
@@ -1240,7 +1245,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       csp?: [string, string][];
     };
     try {
-      main = await this._fetchScript(job.script, registration, true);
+      main = await this._fetchScript(
+        job.script,
+        registration,
+        true,
+        undefined,
+        job.referrer,
+      );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
       throw error;
@@ -1306,6 +1317,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     registration: Registration,
     main: boolean,
     module?: ValueModule,
+    /** The job's referrer, for its main script. */
+    referrer?: string,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1331,6 +1344,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           // a worker's script, and what it imports a script's
           mode: main ? 'same-origin' : 'no-cors',
           destination: main ? 'serviceworker' : (module ?? 'script'),
+          ...(referrer !== undefined && {
+            referrer: determineReferrer(
+              referrer,
+              url,
+              'strict-origin-when-cross-origin',
+            ),
+          }),
         },
         new AbortController().signal,
       );
@@ -1909,6 +1929,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script: m.script,
           type: m.type === 'module' ? 'module' : 'classic',
           updateViaCache: m.updateViaCache ?? 'imports',
+          referrer: client.url,
           answers: [this._answers(answer)],
         });
         return null;
@@ -1938,7 +1959,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._postTo(m.to, m.text, this._clientView(client), client.origin);
         return null;
       default:
-        return this._common(m, answer, client.origin);
+        return this._common(m, answer, client.origin, client.url);
     }
   }
 
@@ -2019,7 +2040,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._fetchSaid(version, m, bytes);
         return;
       default:
-        void this._common(m, answer, version.registration.origin);
+        void this._common(m, answer, version.registration.origin, version.url);
     }
   }
 
@@ -2028,6 +2049,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     m: CommonAsk,
     answer: (fields: Record<string, unknown>) => void,
     origin: string,
+    /** The address of what asked, which an `update()`'s script is referred
+     *  by: a client's, or a worker's script's. */
+    referrer: string,
   ): null {
     switch (m.op) {
       case 'update': {
@@ -2053,6 +2077,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script: newest.url,
           type: newest.type,
           updateViaCache: registration.updateViaCache,
+          referrer,
           answers: [this._answers(answer)],
         });
         return null;

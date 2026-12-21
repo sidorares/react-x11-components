@@ -25965,9 +25965,23 @@ export class DomHost {
     // the URL's credentials are the network's to send, and no worker's to
     // read
     const { userinfo: _userinfo, ...rest } = request;
+    // its referrer as main fetch determined it before the worker heard it,
+    // under its own policy or its client's, which its `referrerPolicy` then
+    // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
+    // was, a worker read the page's whole URL under `origin` and over a
+    // downgrade (WPT's fetch-event-referrer-policy)
+    const policy =
+      referrerPolicyOf(request.referrerPolicy) ||
+      this.documentReferrerPolicy() ||
+      'strict-origin-when-cross-origin';
+    const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
-      referrer: this._referrerSource(request.referrerSource) ?? '',
+      referrer:
+        source === null
+          ? ''
+          : (determineReferrer(source, request.url, policy) ?? ''),
+      referrerPolicy: policy,
       destination: request.destination ?? '',
     };
   }
