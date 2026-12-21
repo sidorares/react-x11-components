@@ -10712,12 +10712,16 @@ function readFontShorthand(
     lineText = slash || parts[next++];
   }
   const family = parts.slice(next).join(' ');
+  // `math` is a size too (CSS Fonts 4, 2.5), the parent's until
+  // `math-depth` says otherwise, as `font-size` reads it
   const size =
-    keywordFontSize(
-      sizeText ?? '',
-      parentSize,
-      ctx.initial?.fontSize ?? ctx.rem,
-    ) ?? parseLength(sizeText ?? '', { ...ctx, em: parentSize });
+    (sizeText ?? '').trim().toLowerCase() === 'math'
+      ? parentSize
+      : (keywordFontSize(
+          sizeText ?? '',
+          parentSize,
+          ctx.initial?.fontSize ?? ctx.rem,
+        ) ?? parseLength(sizeText ?? '', { ...ctx, em: parentSize }));
   if (!family || size === null || size === AUTO) return null;
   if (lineText && negativeLength(lineText, ctx)) return null;
   const names = readFamilies(family);

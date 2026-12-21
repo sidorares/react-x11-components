@@ -385,6 +385,36 @@ test('a string set right to left starts past the spaces it ends on, which are on
   near(right[2], end[2], 1, 'and it ends where it would with none');
 });
 
+test("a font's size may be math: the canvas's, and medium for a canvas with no style to go by", async () => {
+  // WPT's canvas.2d.disconnected-font-size-math: `math serif` was no font,
+  // and the context kept its 10px sans-serif
+  const p = await scriptedPage(
+    '<canvas id="k" style="font-size: 30px"></canvas><script>' +
+      'var widths = function (x) { return [x.font, x.measureText("HHHH").width]; };' +
+      'var y = document.getElementById("k").getContext("2d");' +
+      'y.font = "math serif"; var inPage = widths(y); y.font = "30px serif"; var thirty = widths(y);' +
+      'var z = new Document().createElementNS("http://www.w3.org/1999/xhtml", "canvas").getContext("2d");' +
+      'z.font = "math serif"; var apart = widths(z); z.font = "medium serif"; var medium = widths(z);' +
+      'var d = document.createElement("div"); d.style.font = "math serif"; d.style.fontSize; document.body.appendChild(d);' +
+      'd.style.cssText = "font-size: 20px"; var e = document.createElement("span"); e.style.font = "math serif"; d.appendChild(e);' +
+      'console.log("out " + JSON.stringify([inPage, thirty, apart, medium, getComputedStyle(e).fontSize]));' +
+      '</script>',
+  );
+  const [inPage, thirty, apart, medium, span] = JSON.parse(
+    await p.until('out'),
+  ) as [
+    [string, number],
+    [string, number],
+    [string, number],
+    [string, number],
+    string,
+  ];
+  near(inPage[1], thirty[1], 0.5, "math is the canvas's 30px");
+  assert.notEqual(apart[0], '10px sans-serif', 'math serif is a font');
+  near(apart[1], medium[1], 0.5, 'and medium where the canvas has no style');
+  assert.equal(span, '20px', "in a document's style it is the parent's size");
+});
+
 test("a display's scale is no part of a canvas's units", async () => {
   const run = async (scale: number) => {
     const p = await scriptedPage(
