@@ -306,6 +306,22 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
   );
 });
 
+test("a handler in a frame's document of no realm has the frame's window for its global, which a message it posts is from", async () => {
+  // WPT's content-security-policy/inheritance/iframe-all-local-schemes: a
+  // srcdoc with no script is run by the page's realm, and its `onerror` was
+  // compiled with the page for its global, so `window` was the page's and
+  // what it posted came from the page, which the test's listener ignored
+  const s = await scene(
+    `<iframe id=f srcdoc="<img src='data:,nope' onerror='window.parent.postMessage(String(window === parent), &quot;*&quot;)'>"></iframe>${script(`
+      const f = document.getElementById('f');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data, e.source === f.contentWindow);
+      });
+    `)}`,
+  );
+  assert.equal(await until(s, 'heard'), 'false true');
+});
+
 test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
   // HTML 8.4.3: the parser a write feeds runs what it closes there and
   // then. The realm was made as the writing ended, and its scripts ran a
