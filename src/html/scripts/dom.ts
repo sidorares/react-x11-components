@@ -71532,6 +71532,14 @@ export function installDom(
     return id ? siblingOf(id) : undefined;
   };
   const siblingOf = (id: number): Any => {
+    // a realm linked to its parent names its siblings as the parent does,
+    // by the parent's `frames`, so a message from one is from the window
+    // this one reached it by
+    if (parentLink?.global) {
+      const at = Number(call('siblingIndex', id));
+      const there = at >= 0 ? parentLink.window.frames[at] : null;
+      if (there) return there;
+    }
     let made = siblings.get(id);
     if (made) return made;
     const blocked = (): Any =>
