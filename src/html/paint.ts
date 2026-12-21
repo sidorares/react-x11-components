@@ -442,6 +442,9 @@ export interface PaintContext extends FillContext {
 export interface Offscreen {
   getContext(kind: '2d'): unknown;
   destroy?(): void;
+  /** Its size, where the surface says it (ntk's do). */
+  readonly width?: number;
+  readonly height?: number;
 }
 
 /**
@@ -6760,6 +6763,32 @@ function drawThrough(
 ): void {
   ctx.save();
   if (blend !== null) ctx.globalCompositeOperation = blend;
+  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
+    ctx.globalAlpha *= opacity;
+  }
+  // A scale and a move are drawn as the surface at its scaled size, which a
+  // context samples clamped to the surface's edge, as a browser samples a
+  // layer it scales: drawn through the matrix, the surface's outer pixels
+  // were blended with the nothing past it, and an image under
+  // `scale3d(2, 2, 2)` came out with a pale rim (WPT's css-transforms
+  // transform3d-image-scale-001)
+  const w = surface.width;
+  const h = surface.height;
+  if (
+    through &&
+    through[1] === 0 &&
+    through[2] === 0 &&
+    through[0] > 0 &&
+    through[3] > 0 &&
+    (through[0] !== 1 || through[3] !== 1) &&
+    w &&
+    h
+  ) {
+    const [a, , , d, e, f] = through;
+    ctx.drawImage!(surface, 0, 0, w, h, a * x0 + e, d * y0 + f, a * w, d * h);
+    ctx.restore();
+    return;
+  }
   if (through) {
     ctx.transform!(
       through[0],
@@ -6769,9 +6798,6 @@ function drawThrough(
       through[4],
       through[5],
     );
-  }
-  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
-    ctx.globalAlpha *= opacity;
   }
   ctx.drawImage!(surface, x0, y0);
   ctx.restore();
