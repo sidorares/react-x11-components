@@ -104,7 +104,9 @@ import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import {
+  PLACEHOLDER_SIZE,
   attachShadow,
+  placeholderSize,
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
@@ -6156,6 +6158,28 @@ export class DomHost {
     return !!document && this._s.live.has(document);
   }
 
+  /** A placeholder canvas's bitmap is `width` by `height` now
+   *  (`PLACEHOLDER_SIZE`): told, where it moved, as a change of an attribute
+   *  nothing has, which builds the canvas's box at that size. */
+  private _placeholderSized(
+    canvas: Element,
+    width: number,
+    height: number,
+  ): void {
+    if (!(width >= 0 && height >= 0)) return;
+    const was = placeholderSize(canvas);
+    if (was && was.width === width && was.height === height) return;
+    Object.defineProperty(canvas, PLACEHOLDER_SIZE, {
+      value: { width, height },
+      configurable: true,
+    });
+    this._tell(canvas, {
+      type: 'attributes',
+      target: canvas,
+      attributeName: '-rx-placeholder',
+    });
+  }
+
   /** An `<object>`'s or an `<embed>`'s document has come to need showing as
    *  it stands: told as a change of an attribute nothing has, which builds
    *  the element's box, a frame now where it was an image. */
@@ -11468,12 +11492,24 @@ export class DomHost {
     ],
     // a canvas's pixels, the rectangle a task changed: its bitmap's
     // size, where the rectangle is in it, and its rows as base64
+    // a canvas handed its control to an `OffscreenCanvas`: the size of the
+    // bitmap it shows, which a frame of another size moves (`canvasPut`)
+    [
+      'canvasPlaceholder',
+      function (op, a, b, c, d) {
+        this._placeholderSized(this._element(a), Number(b), Number(c));
+        return null;
+      },
+    ],
     [
       'canvasPut',
       function (op, a, b, c, d) {
         const canvas = this._element(a);
         const [width, height, x, y, w, h] = text(b).split(',').map(Number);
         if (![width, height, x, y, w, h].every(Number.isInteger)) return null;
+        if (placeholderSize(canvas)) {
+          this._placeholderSized(canvas, width, height);
+        }
         let pixels = this._s.canvases.get(canvas);
         if (!pixels || pixels.width !== width || pixels.height !== height) {
           pixels = {

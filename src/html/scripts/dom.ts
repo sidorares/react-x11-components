@@ -26737,6 +26737,8 @@ export function installDom(
       const offscreen = new OffscreenCanvas(this.width, this.height);
       offscreen._placeholder = this;
       placeholders.add(this);
+      // its box is the bitmap's size from now on, whatever its attributes
+      call('canvasPlaceholder', idOf(this), this.width, this.height);
       PLACEHOLDER_OF.set(this, offscreen);
       dirtyCanvases.delete(this);
       return offscreen;
