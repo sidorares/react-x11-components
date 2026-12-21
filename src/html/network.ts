@@ -746,6 +746,9 @@ interface Prefetch {
   done: boolean;
   until: number;
   response: Promise<{ response: DocumentResponse; bytes: Uint8Array } | null>;
+  /** It went through the service worker that controls its URL, so a
+   *  navigation there, which that worker would have heard, may take it. */
+  throughWorker: boolean;
 }
 
 /** What a form sends with a POST: its body as `<Html>` encoded it, the type
@@ -2551,12 +2554,13 @@ export class HtmlNetwork {
   ): Promise<DocumentResponse> {
     // not where a service worker would hear the navigation now, which the
     // prefetch went past (`serviceWorkers: false`)
-    if (
-      !post &&
-      options.prefetched?.length &&
-      !this._serviceWorkers?.controls(url)
-    ) {
-      const kept = await this._takePrefetched(url, options.prefetched);
+    if (!post && options.prefetched?.length) {
+      // under a worker, only what went through it (`Prefetch.throughWorker`)
+      const kept = await this._takePrefetched(
+        url,
+        options.prefetched,
+        !!this._serviceWorkers?.controls(url),
+      );
       if (kept) return kept;
     }
     const scheme = schemeOf(url);
@@ -2612,7 +2616,11 @@ export class HtmlNetwork {
           {
             url,
             method: post ? 'POST' : 'GET',
-            headers: post ? [['content-type', post.contentType]] : [],
+            headers: post
+              ? [['content-type', post.contentType]]
+              : options.prefetch
+                ? [['sec-purpose', 'prefetch']]
+                : [],
             body: typeof post?.body === 'string' ? post.body : null,
             ...(post && typeof post.body !== 'string'
               ? { bytes: post.body }
@@ -2622,6 +2630,7 @@ export class HtmlNetwork {
             credentials: 'include',
             referrer: options.initiator ?? post?.from ?? '',
             reload: !!options.reload,
+            ...(options.prefetch && { prefetch: true }),
           },
           signal,
         );
@@ -2756,17 +2765,32 @@ export class HtmlNetwork {
   prefetch(request: HtmlPrefetchRequest): number {
     const key = ++this._prefetchCount;
     const controller = new AbortController();
+    // where a service worker controls the URL, a prefetch of the
+    // initiator's own origin goes through it, `Sec-Purpose` and all, and
+    // one of another is not made, as Chromium has it (WPT's tentative
+    // speculation-rules/prefetch/tentative/service-worker/)
+    const controlled = !!this._serviceWorkers?.controls(request.url);
+    const own =
+      request.initiator !== null &&
+      originOf(request.initiator) === originOf(request.url);
     const record: Prefetch = {
       url: request.url.split('#')[0],
       hint: parseNoVarySearch(request.noVarySearchHint ?? null),
       variance: null,
       done: false,
       until: Date.now() + PREFETCH_KEPT_MS,
-      response: this.document(request.url, controller.signal, null, {
-        initiator: request.initiator,
-        serviceWorkers: false,
-        prefetch: { referrer: request.referrer, tags: request.tags ?? null },
-      })
+      throughWorker: controlled,
+      response: (controlled && !own
+        ? Promise.reject(new NetworkError('A worker holds it.', 'ERR_FAILED'))
+        : this.document(request.url, controller.signal, null, {
+            initiator: request.initiator,
+            serviceWorkers: controlled,
+            prefetch: {
+              referrer: request.referrer,
+              tags: request.tags ?? null,
+            },
+          })
+      )
         .then(async (response) => {
           if (response.status < 200 || response.status > 299) return null;
           const chunks: Uint8Array[] = [];
@@ -2807,13 +2831,15 @@ export class HtmlNetwork {
   private async _takePrefetched(
     url: string,
     keys: readonly number[],
+    /** A worker controls the URL: a prefetch that went past it is none. */
+    controlled = false,
   ): Promise<DocumentResponse | null> {
     const at = url.split('#')[0];
     const now = Date.now();
     const live: [number, Prefetch][] = [];
     for (const key of keys) {
       const record = this._prefetches.get(key);
-      if (!record) continue;
+      if (!record || (controlled && !record.throughWorker)) continue;
       if (record.until < now) {
         this._prefetches.delete(key);
         continue;

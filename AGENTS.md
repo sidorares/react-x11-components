@@ -8727,6 +8727,14 @@ a `DataCloneError`.
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
   never reach its network.
+  Under a service worker that controls its URL a prefetch is Chromium's
+  (WPT's tentative `prefetch/tentative/service-worker/`): one from another
+  origin is not made, and one from the URL's own goes through the worker as a
+  navigation that says `Sec-Purpose: prefetch` and makes no client
+  (`HtmlServiceWorkerRequest.prefetch`, `resultingClientId` ''). Only such a
+  prefetch answers a navigation the worker controls (`Prefetch.throughWorker`):
+  **anything new that answers a navigation from a prefetch asks that**, or the
+  worker never hears a navigation it would have answered.
 
 **A page's WebSocket is the standard's state over a seam that opens
 nothing by default** (`websocket.ts` in the page, `sockets.ts` on the

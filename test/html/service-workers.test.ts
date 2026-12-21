@@ -295,6 +295,41 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/next') return;
+        e.respondWith(new Response(
+          'purpose=' + e.request.headers.get('sec-purpose') +
+            ' resulting=' + JSON.stringify(e.resultingClientId),
+          { headers: { 'content-type': 'text/plain' } }));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const key = network.prefetch({
+    url: site.url('/next'),
+    referrer: site.url('/register'),
+    initiator: site.url('/register'),
+  });
+  assert.equal(await network.prefetchStatus(key), 'ready');
+  const page = await network.html(site.url('/next'), {
+    source: {
+      origin: new URL(site.url('/')).origin,
+      user: false,
+      prefetched: [key],
+    },
+  });
+  assert.equal(page.source, 'purpose=prefetch resulting=""');
+  assert.equal(page.prefetched, true);
+  assert.ok(!site.asked.includes('/next'), 'the network never heard');
+});
+
 test("a service worker's global is its own interface's, with no XMLHttpRequest or blob URL, and its serviceWorker and registration are only read", async (t) => {
   // WPT's interface-requirements-sw, global-serviceworker and
   // immutable-prototype-serviceworker
