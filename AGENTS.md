@@ -10838,9 +10838,13 @@ where they stand (`PaintOptions.hoisted`), so **anything new that paints a
 stacking context's layers honours `hoisted`**. A box of the context with no
 transform out of the plane and a back it shows is in its parent's plane, and is
 painted where it stands, in its parent's order (`sortsApart`), while what it
-holds is sorted still. A back hidden is hidden by the paint alone: bounds and
-hit tests take the box as drawn, its back or not, as a browser's hit test
-does. `placedMatrix` answers such a
+holds is sorted still. A back hidden is no target of a hit test, but for
+what the box holds, as Chrome has it, and bounds take the box as drawn, its
+back or not. **A hit test in a context goes by depth at the point first**
+(`depthAt`): of two boxes of one context under it, the plane nearer the
+viewer there wins whatever their layers, and the layer key only breaks a
+tie; anything new that finds what a point is on in a context hands `take`
+the box whose plane it is on. `placedMatrix` answers such a
 box relative to its parent through where both are drawn (`placedIn3d`), so
 bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they

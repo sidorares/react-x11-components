@@ -439,6 +439,11 @@ import {
   forgetSizesIn,
   isInlineLevel,
   anchorsFoundIn,
+  threeDParent,
+  threeDRoot,
+  threeDRootOf,
+  accumulated4,
+  backHidden,
 } from './layout/block.js';
 import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
@@ -30141,6 +30146,46 @@ const HIT_POSITIONED = 3;
 /** And the top layer's boxes over all of those, in its order. */
 const HIT_TOP_LAYER = 4;
 
+/** How much nearer one plane of a 3D rendering context has to be than
+ *  another at a point to be over it, whatever their layers (`depthAt`). */
+const DEPTH_TIE = 1e-6;
+
+/** `depthAt`'s answer for a plane that shows the back it hides. */
+const HIDDEN_BACK = { root: null as unknown as Box, z: NaN };
+
+/**
+ * How near the viewer the plane a box is drawn in is at a point in the
+ * coordinates it was laid out in, through its 3D rendering context's
+ * accumulated transform (`accumulated4`), with the context's root: the
+ * plane is the box's own where the context sorts it, or the nearest box
+ * around it the context sorts. Null for a box in no 3D rendering context,
+ * or one drawn through a transform of its own that the context does not
+ * sort, inside the plane, whose point is in other coordinates; and
+ * `HIDDEN_BACK` for a box the context sorts that shows the back it hides.
+ */
+function depthAt(
+  box: Box,
+  x: number,
+  y: number,
+): { root: Box; z: number } | null {
+  let plane: Box | null = null;
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (threeDParent(at) || threeDRoot(at)) {
+      plane = at;
+      break;
+    }
+    if (placedMatrix(at)) return null;
+  }
+  if (!plane) return null;
+  // only the box's own: what it holds is drawn, as Chrome has it (WPT's
+  // css-transforms preserve3d-backface-hit-test-2)
+  if (plane === box && backHidden(plane)) return HIDDEN_BACK;
+  const m = accumulated4(plane);
+  const z = m[2] * x + m[6] * y + m[14];
+  const w = m[3] * x + m[7] * y + m[15];
+  return { root: threeDRootOf(plane), z: w ? z / w : z };
+}
+
 /** The table parts a point is never on (`deepestAt`). */
 const TABLE_PARTS_UNHIT = new Set([
   'table-row',
@@ -30181,6 +30226,7 @@ function deepestAt(
   const box = tree.root;
   let found: Element | null = box.el;
   let foundKey: readonly number[] = [];
+  let foundDepth: { root: Box; z: number } | null = null;
   let viaText = false;
   // What is under a point is what was painted there last (CSS 2.1 Appendix
   // E): within a context, an in-flow block's own box, then a float over it,
@@ -30216,6 +30262,8 @@ function deepestAt(
     line: LineText | null,
     hitBox: Box | null,
     run = -1,
+    /** The box whose plane the point is on, where it is no `hitBox`. */
+    on: Box | null = hitBox,
   ) => {
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
@@ -30231,9 +30279,22 @@ function deepestAt(
       key,
       pseudo: !!hitBox && !hitBox.el && GENERATED_FROM.has(hitBox),
     });
-    if (compareKeys(key, foundKey) < 0) return;
+    // in a 3D rendering context what is nearer the viewer at the point is
+    // over what is further, whatever its layer (CSS Transforms 2, 5): a
+    // child pushed back behind its preserve-3d parent's plane is under the
+    // parent's own box there (WPT's css-transforms hittest-preserve-3d)
+    const deep = on ? depthAt(on, x, y) : null;
+    // and what shows a back it hides is not there at all
+    if (deep === HIDDEN_BACK) return;
+    const nearer =
+      deep && foundDepth && deep.root === foundDepth.root
+        ? deep.z - foundDepth.z
+        : 0;
+    if (nearer < -DEPTH_TIE) return;
+    if (nearer <= DEPTH_TIE && compareKeys(key, foundKey) < 0) return;
     found = el;
     foundKey = key;
+    foundDepth = deep;
     viaText = text;
     if (select) {
       select.text = line;
@@ -30648,7 +30709,7 @@ function deepestAt(
         const owner = box?.el;
         if (owner && tree.styles.has(owner)) {
           const key = [...context, HIT_INLINE, at];
-          take(owner, box.style, key, true, text, null, offset);
+          take(owner, box.style, key, true, text, null, offset, box);
         }
       }
     }
