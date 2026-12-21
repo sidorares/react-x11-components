@@ -2677,3 +2677,24 @@ test("a frame's document written and never closed goes where its window's locati
   assert.equal(await until(s, 'timer', 3000), 'ran');
   assert.deepEqual(s.navigated, [], 'the page went nowhere');
 });
+
+test("a document's locks and broadcast channels are kept by its storage key, so a third party's are not its first-party pages'", () => {
+  // WPT's web-locks/partitioned-web-locks and
+  // webmessaging/broadcastchannel/cross-partition: both were by origin, and
+  // a page's frame under another site's window held its first-party page's
+  // locks and heard its channels
+  const top = hostOf('https://www.example.com/page', {});
+  const frame = (url: string, parent: DomHost): DomHost => {
+    const host = hostOf(url, {});
+    host.frameParent = parent;
+    return host;
+  };
+  const again = frame('https://www.example.com/again', top);
+  const widget = frame('https://widgets.example.org/frame', top);
+  const back = frame('https://www.example.com/back', widget);
+  top.bridge('lockRequest', 1, 'kept', true, '');
+  const names = (host: DomHost) =>
+    JSON.stringify(host.bridge('lockQuery', 0, 0, 0, 0));
+  assert.ok(names(again).includes('kept'), 'first-party, the same lock');
+  assert.ok(!names(back).includes('kept'), 'third-party, another');
+});

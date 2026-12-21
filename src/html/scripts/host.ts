@@ -15755,19 +15755,21 @@ export class DomHost {
         );
       },
     ],
-    // a page's `BroadcastChannel`s, by origin and name
+    // a page's `BroadcastChannel`s, by storage key and name: a third party's
+    // channel is not its first-party pages' (Storage partitioning; WPT's
+    // webmessaging/broadcastchannel/cross-partition), nor its locks
     [
       'bcOpen',
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
-        const key = `${this.originless ? this._token : this._origin()} ${text(b)}`;
+        const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
         const end = { id: Number(a), tell: this._channelTold };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
         // which keys an opaque one by the worker: every thread's host.ts
         // counts its tokens from h1
         if (this._seams.broadcast) {
-          const origin = this.originless ? '' : this._origin();
+          const origin = this.originless ? '' : this.storageKey();
           this._seams.broadcast('open', end.id, origin, text(b), '');
         } else openChannel(key, end);
         return null;
@@ -15805,7 +15807,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this._origin(),
+            this.storageKey(),
             this._lockClient,
             'request',
             Number(a),
@@ -15815,7 +15817,7 @@ export class DomHost {
           );
         }
         return requestLock(
-          this._origin(),
+          this.storageKey(),
           {
             id: Number(a),
             name: text(b),
@@ -15836,7 +15838,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         if (this.originless) return null;
         if (this._seams.locks) {
-          const origin = this._origin();
+          const origin = this.storageKey();
           this._seams.locks(
             origin,
             this._lockClient,
@@ -15846,7 +15848,7 @@ export class DomHost {
             false,
             '',
           );
-        } else releaseLock(this._origin(), Number(a), this._lockClient);
+        } else releaseLock(this.storageKey(), Number(a), this._lockClient);
         return null;
       },
     ],
@@ -15856,7 +15858,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this._origin(),
+            this.storageKey(),
             this._lockClient,
             'query',
             0,
@@ -15865,7 +15867,7 @@ export class DomHost {
             '',
           );
         }
-        return queryLocks(this._origin());
+        return queryLocks(this.storageKey());
       },
     ],
     [
