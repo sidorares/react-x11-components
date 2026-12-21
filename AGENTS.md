@@ -6582,6 +6582,11 @@ closes a way out a DOM binding opens by accident:
   later, so **what is outstanding is what the page left unhandled through the
   event** (`rejected`, over the runtime's promise hooks, which see the handler
   as a promise made from it), or the page hears `rejectionhandled` of it.
+  **A realm that is gone keeps its place in this** (`DISPOSED`): a
+  rejection of a disposed engine's context is dropped, and never handed on
+  as the host's. A frame's async `unload` listener rejects after its engine
+  is disposed, and as the host's, with no listener of the host's, it ended
+  the process.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
