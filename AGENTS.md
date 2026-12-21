@@ -6687,6 +6687,10 @@ closes a way out a DOM binding opens by accident:
   (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
   `NAVIGATOR_DOCS` whose navigator it is called on**, never
   `this === navigator`, or a frame's navigator throws `Illegal invocation`.
+  Its `trustedTypes` is a factory of its own (`newFactory`), whose policies
+  and default policy are the window's and whose types are the page's, so
+  **what a factory has made is kept by the factory** (`STATE`), never in
+  `installTrustedTypes`' closure, and a sink asks the page's.
   Its `Function` is its own too (`frameWindowOf`): the page's constructor,
   whose functions it notes as the window's (`FUNCTION_WINDOWS`), so that what
   one throws as a callback — a listener, a handler, a timer, a microtask, an
