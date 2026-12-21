@@ -10967,7 +10967,10 @@ through `_made`**, or it starts as its style is worked out. And **no
 page code runs from a frame**: `_frame` is also called from core's
 `spritesLifted`, inside the presenter's pass, which is why an end is held
 until the page's rendering update takes its event rather than told before
-the frame. A transition owes its `transitionrun` while it waits for its
+the frame. Only a run drawn in its active phase is held so: one first
+sampled past its end, as one made with a delay as negative as it is long
+is, was never drawn filled, and held, WPT's step-jump tests read its last
+step where nothing fills. A transition owes its `transitionrun` while it waits for its
 paint, as one that goes from idle to pending does (CSS Transitions 2, 5.1,
 `_seenPending`), and nothing more until it begins.
 

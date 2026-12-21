@@ -26750,6 +26750,26 @@ test('an animation that runs out is drawn at its end until the page hears of it,
   assert.equal(left[left.length - 1], 1, `let go: ${left.join(' ')}`);
 });
 
+test('an animation first sampled past its end is not drawn at its end while its animationend waits, as one that ran is', async (t) => {
+  // WPT css-easing/step-jump-*: a delay as negative as the animation is
+  // long, filling nothing, is in its after phase from the start, and was
+  // drawn at its last step while the page owed its `animationend`
+  holdClock(t, animationClock);
+  const doc = await hosted(
+    '<style>@keyframes grow { from { width: 0px } to { width: 90px } }' +
+      ' .t { width: 10px; height: 5px;' +
+      '  animation: grow 3s steps(3, jump-start) paused;' +
+      '  animation-delay: calc(var(--at) * -1s) }</style>' +
+      '<div class="t" style="--at: 2.0"></div><div class="t" style="--at: 3.0"></div>' +
+      '<p id="out"></p><script>' +
+      'addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = Array.from(' +
+      '    document.querySelectorAll(".t"), function (e) { return e.offsetWidth; }).join(); });' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '90,10');
+});
+
 test('a Highlight is a set of ranges and CSS.highlights a map of them, whatever a page does to Set and Map', async () => {
   const doc = await hosted(
     '<p id="t">text</p><p id="out"></p><script>' +
