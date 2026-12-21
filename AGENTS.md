@@ -7742,7 +7742,13 @@ closes a way out a DOM binding opens by accident:
   set, and `postMessage` and a port's messages as strings (`postAcross`,
   `realmPost`, `realmWire`), delivered by entering the other realm
   (`__messageAcross`, `__wireAcross`). Who sent a message and whether it is
-  meant for that origin are the host's to say (`post`). Three things are
+  meant for that origin are the host's to say (`post`), and the sender is the
+  realm whose code posts (`incumbentRunner`, HTML's incumbent settings object),
+  not the realm whose window it went by: a frame linked to its page by
+  `document.domain` reaches a sibling through the page's `frames`, and its
+  message is from the frame, named back to it as the page names it
+  (`siblingOf`, by `siblingIndex`). So **anything new that says who sent
+  something across realms asks `incumbentRunner`**. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
   `frameElement` (`foreignParent`) and `takeNode` (by origin-domain), whatever
@@ -10409,6 +10415,12 @@ An element no rule reaches is resolved where its `style` says how it moves
 (`INLINE_MOTION`), an `animation` among it: **anything new a shape's
 `style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
 is read only where a rule happens to reach the element too.
+A motion path is one of these (`OFFSETS`, `_offset`): its path is laid down
+in the element's user space, as Chrome lays a drawing's element's down, and
+its anchor is its origin or a place in its reference box, the offset
+transform going before the individual transforms and the list, as a box's
+does. **`motionFrom` in `style.ts` is the one reader of the offset
+properties**, a box's and a drawing element's.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no

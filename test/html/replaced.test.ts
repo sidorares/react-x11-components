@@ -2034,6 +2034,37 @@ metric(
 );
 
 metric(
+  'a shape on a motion path is placed by its anchor on the path in its user space, and turned the way the path goes',
+  async () => {
+    // CSS Motion Path 1, 4: a drawing's element read no offset-path, and
+    // stayed where it was drawn (WPT's offset-anchor-transform-box-fill-box)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        // its origin, a quarter of its box, the anchor; the path runs down,
+        // so it turns a quarter about the anchor, which lands at (15, 5)
+        '#a{transform-box:fill-box;transform-origin:25% 25%;' +
+        'offset-path:path("M15,-5v20");offset-distance:50%}' +
+        // an anchor of its own, and no turn
+        '#b{transform-box:fill-box;offset-anchor:0 0;' +
+        'offset-path:path("M5,5h10");offset-rotate:0deg}</style>' +
+        '<svg width="40" height="40">' +
+        '<rect id="a" x="30" y="20" width="20" height="20" fill="#00ff00"/></svg>' +
+        '<svg width="40" height="40">' +
+        '<rect id="b" x="30" y="20" width="10" height="10" fill="#0000ff"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    // turned about (15, 5): x from 0 to 20, y from 0 to 20
+    await expectPixel(ctx, 2, 2, '#00ff00', { message: 'at the path' });
+    await expectPixel(ctx, 18, 18, '#00ff00', { message: 'all of it' });
+    await expectPixel(ctx, 35, 25, '#ffffff', { message: 'not where it was' });
+    // its corner on the path's start: x from 5 to 15, y from 5 to 15
+    await expectPixel(ctx, 7, 40 + 7, '#0000ff', { message: 'its corner' });
+    await expectPixel(ctx, 3, 40 + 3, '#ffffff', { message: 'not before it' });
+  },
+);
+
+metric(
   "a shape's translate, rotate and scale go before its transform, a view-box is its nearest viewport's, and a stroke-box takes in its stroke",
   async () => {
     // CSS Transforms 2, 6 and CSS Transforms 1, 4

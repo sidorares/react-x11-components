@@ -45,6 +45,9 @@ import type { Matrix, TransformFunction } from './transform.js';
 import { transformOriginSpecified } from './specified.js';
 import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
+import { offsetMatrix } from './motion.js';
+import type { Motion } from './motion.js';
+import { motionFrom } from './style.js';
 import type { Len } from './values.js';
 
 /** A rectangle in an element's user units. */
@@ -54,6 +57,16 @@ export interface ShapeBox {
   width: number;
   height: number;
 }
+
+/** The motion path's properties, which a drawing's element takes as any
+ *  element does (CSS Motion Path 1, 1). */
+const OFFSETS = [
+  'offset-path',
+  'offset-distance',
+  'offset-rotate',
+  'offset-anchor',
+  'offset-position',
+];
 
 /** The properties of a drawing's elements read here and not by `SvgView`:
  *  what animates them, and what moves them. */
@@ -68,6 +81,9 @@ const MOTION = new Set([
   'translate',
   'rotate',
   'scale',
+  // and its motion path, the offset transform before them all (CSS Motion
+  // Path 1, 4)
+  ...OFFSETS,
 ]);
 
 /** Whether a declaration says how a drawing's element animates or moves. */
@@ -87,6 +103,8 @@ export interface ShapeMotion {
   translate?: string | null;
   rotate?: string | null;
   scale?: string | null;
+  /** The motion path's properties as written, where a rule set any. */
+  offset?: Readonly<Record<string, string>>;
 }
 
 /** One declaration of how an element moves, over what came before it in
@@ -118,7 +136,16 @@ export function addMotion(
   if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
     return { ...was, [prop]: v };
   }
+  if (OFFSETS.includes(prop)) {
+    return { ...was, offset: { ...was.offset, [prop]: v } };
+  }
   return motion;
+}
+
+/** Whether an element's rules put it on a motion path. */
+function onPath(motion: ShapeMotion): boolean {
+  const path = motion.offset?.['offset-path']?.trim().toLowerCase();
+  return !!path && path !== 'none';
 }
 
 /** What one element's motion comes to now: the properties its animations
@@ -318,6 +345,8 @@ export class ShapeAnimations {
       transform = this._transformOf(fixed, ctx);
       if (transform === undefined) return out;
     }
+    // a motion path moves it where no transform does too
+    if (onPath(motion) && !transform) transform = [];
     if (transform !== undefined) {
       (out ??= {}).transform =
         transform === null
@@ -372,7 +401,60 @@ export class ShapeAnimations {
       }
     }
     const [ox, oy] = originIn(motion.origin, box, ctx);
+    const offset = this._offset(motion, box, ox, oy, ctx);
+    if (offset) m = multiply(offset, m);
     return multiply(multiply([1, 0, 0, 1, ox, oy], m), [1, 0, 0, 1, -ox, -oy]);
+  }
+
+  /**
+   * The offset transform of an element on a motion path (CSS Motion Path 1,
+   * 4), in user units about its origin (`ox`, `oy`): its path laid down in
+   * its user space, as Chrome lays a drawing's element's down, and its
+   * anchor its origin, or a place in its reference box `box`. Null where
+   * it is on none.
+   */
+  private _offset(
+    motion: ShapeMotion,
+    box: ShapeBox,
+    ox: number,
+    oy: number,
+    ctx: ShapeContext,
+  ): Matrix | null {
+    if (!onPath(motion)) return null;
+    const p = motion.offset!;
+    const units = ctx.units;
+    const read = motionFrom(p, p['offset-path'].trim(), units);
+    if (!read) return null;
+    const scale = units.scale || 1;
+    // the anchor and the starting position are places in the reference box,
+    // which the offset transform takes from the user space's origin
+    const place = (pair: readonly [Len, Len]): [Len, Len] => [
+      box.x * scale + lengthOf(pair[0], box.width * scale),
+      box.y * scale + lengthOf(pair[1], box.height * scale),
+    ];
+    const at: Motion = {
+      ...read,
+      anchor: read.anchor === 'auto' ? 'auto' : place(read.anchor),
+      position:
+        typeof read.position === 'string'
+          ? read.position
+          : place(read.position),
+    };
+    const m = offsetMatrix(at, {
+      width: 0,
+      height: 0,
+      origin: [ox * scale, oy * scale],
+      ref: {
+        x: box.x * scale,
+        y: box.y * scale,
+        w: box.width * scale,
+        h: box.height * scale,
+      },
+      radii: [0, 0, 0, 0],
+      radiiY: null,
+      scale,
+    });
+    return [m[0], m[1], m[2], m[3], m[4] / scale, m[5] / scale];
   }
 
   /** The box a transform's percentages and origin are of: the element's

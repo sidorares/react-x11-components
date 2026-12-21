@@ -1912,3 +1912,43 @@ test('in a 3D rendering context what is nearer the viewer at a point is under it
     'the back turned away is no target',
   );
 });
+
+metric(
+  'an image a box scales up is sampled to its edge, with no rim of what is past it',
+  async () => {
+    // a scale and a move are drawn as the surface at its scaled size, which
+    // the context samples clamped to its edge, as a browser samples a layer
+    // it scales; drawn through the matrix, the outer pixels were blended
+    // with the transparency past the surface (WPT's css-transforms
+    // transform3d-image-scale-001)
+    const { result, el } = await renderWithBytes(
+      PAGE +
+        '<img id="i" src="g.png" style="display:block;width:20px;' +
+        'height:20px;transform:scale3d(2, 2, 2);transform-origin:0 0">',
+      { 'g.png': solidPng(20, 20, [0, 0, 255]) },
+    );
+    await waitFor(() => expectPixel(result.ctx, 20, 20, BLUE), {
+      timeout: 5000,
+    });
+    const { abs } = el as unknown as DrawnNode;
+    for (const [x, y] of [
+      [0, 0],
+      [39, 0],
+      [0, 39],
+      [39, 39],
+      [20, 0],
+      [0, 20],
+    ]) {
+      assert.deepStrictEqual(
+        await pixelAt(result.ctx, abs.x + x, abs.y + y),
+        [0, 0, 255],
+        `(${x}, ${y}) is the image's own`,
+      );
+    }
+    assert.deepStrictEqual(
+      await pixelAt(result.ctx, abs.x + 40, abs.y + 20),
+      [255, 255, 255],
+      'and past it nothing',
+    );
+  },
+);

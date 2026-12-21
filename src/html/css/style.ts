@@ -13181,6 +13181,20 @@ function motionOf(
     if (written === 'none') style.motion = null;
     return;
   }
+  style.motion = motionFrom(p, written, units);
+}
+
+/**
+ * The motion path offset properties written as `p` has them come to, with
+ * `offset-path` as `written`, in `units`: null where it reads as none. A
+ * box's (`motionOf`), and a drawing's element's, which has no style
+ * (`ShapeAnimations`).
+ */
+export function motionFrom(
+  p: Readonly<Record<string, string | undefined>>,
+  written: string,
+  units: UnitContext,
+): Motion | null {
   let box: CoordBox = 'border-box';
   let fn: string | null = null;
   for (const part of splitValue(written)) {
@@ -13209,10 +13223,7 @@ function motionOf(
       if (shape) path = { kind: 'shape', shape, at: /\bat\b/i.test(inner) };
     }
   }
-  if (!path) {
-    style.motion = null;
-    return;
-  }
+  if (!path) return null;
   const distance = parseLength(p['offset-distance'] ?? '0px', units);
   const place = (value: string | undefined) => {
     if (value === undefined) return null;
@@ -13229,7 +13240,7 @@ function motionOf(
     else if (w === 'reverse') auto = reverse = true;
     else angle = parseAngle(w) ?? 0;
   }
-  style.motion = {
+  return {
     path,
     box,
     distance: distance === null || distance === AUTO ? 0 : distance,

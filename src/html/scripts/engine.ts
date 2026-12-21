@@ -1391,7 +1391,13 @@ export class ScriptEngine {
   private async _graph(module: PageModule, dynamic: boolean): Promise<void> {
     this._graphs += 1;
     try {
-      await this._descendants(module, dynamic, new Set());
+      const unfetched: unknown[] = [];
+      await this._descendants(module, dynamic, new Set(), unfetched);
+      // a graph with a module that did not come is not linked: the runtime
+      // leaves a module whose link failed errored for good, and what did
+      // come stays in the map, unlinked, for the next import to fetch what
+      // is missing again (HTML 8.1.4.2, the module map keeps no failure)
+      if (unfetched.length > 0) throw unfetched[0];
       await this._link(module, dynamic);
     } finally {
       this._graphs -= 1;
@@ -1406,6 +1412,7 @@ export class ScriptEngine {
     module: PageModule,
     dynamic: boolean,
     seen: Set<PageModule>,
+    unfetched: unknown[],
   ): Promise<void> {
     if (seen.has(module) || module.status !== 'unlinked') return;
     seen.add(module);
@@ -1438,11 +1445,13 @@ export class ScriptEngine {
             dynamic,
             this._referrerOf(module),
           );
-        } catch {
-          // what failed fails again as the graph is linked, which says so
+        } catch (error) {
+          // what did not come fails the graph before it is linked; anything
+          // else fails again as the graph is linked, which says so
+          if (UNFETCHED.has(error as object)) unfetched.push(error);
           return;
         }
-        await this._descendants(child, dynamic, seen);
+        await this._descendants(child, dynamic, seen, unfetched);
       }),
     );
   }
