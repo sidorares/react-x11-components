@@ -311,6 +311,10 @@ export interface LineText {
    */
   trail?: number;
   trailRun?: TextRun;
+  /** What of the text is drawn, from its left to its right, from the
+   *  left of its line of the layout (`drawX` and the line's `x`), where `text-overflow` cut a line that turns where it is
+   *  drawn (`visualCut`): the rest of its layout is hidden. */
+  shown?: [number, number];
   /** Any offset in the layout's own text as a document index — how a run
    *  under the pointer finds the element whose text it is. Per pass: the
    *  layout may be one an earlier pass made (`TextLayoutCache`), and the

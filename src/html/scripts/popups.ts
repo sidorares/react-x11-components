@@ -139,6 +139,9 @@ export interface WindowOps {
   ): 'done' | 'load' | undefined;
   /** A window's opener's number. */
   openerOf(id: number): number;
+  /** The opener's number of the window this document's frames are in, which
+   *  a frame reaches through a `top` of another origin (HTML 7.2.3.1). */
+  topOpener(): number;
   /** How many frames a window has. */
   lengthOf(id: number): number;
   /** A document of the page set `document.domain`: every realm of it is
@@ -707,7 +710,7 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    const source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource(ask.url);
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -1022,9 +1025,10 @@ export function windowOps(
   ): { runner: ScriptRunner; from: number } | null => {
     if (name < 0) {
       const there = slotById(-name)?.runner;
-      return there && runner.slot
-        ? { runner: there, from: -runner.slot.id }
-        : null;
+      if (!there) return null;
+      // a frame's realm, which that window has no name for: its message
+      // comes from no window it can reach (0 is a top's parent, null)
+      return { runner: there, from: runner.slot ? -runner.slot.id : 0 };
     }
     // a frame of the parent's document, which a frame reaches through a
     // parent of another origin's (`SIBLING` in the facade's `siblingOf`):
@@ -1105,7 +1109,7 @@ export function windowOps(
           'tab',
           ask.post ?? null,
           '',
-          runner.host.tabSource(ask.user),
+          runner.host.tabSource(ask.user, ask.url),
         );
       }
       return 0;
@@ -1158,7 +1162,7 @@ export function windowOps(
           url,
           replace ? 'replace' : 'here',
           null,
-          runner.host.navigationSource(),
+          runner.host.navigationSource(url),
         );
       }
     },
@@ -1234,6 +1238,22 @@ export function windowOps(
       slot.relinkGroup();
     },
     openerOf: (id) => slotById(id)?.opener?.id ?? 0,
+    topOpener: () => {
+      const slot = runner.topmost.slot;
+      const opener = slot && !slot.severed ? slot.opener : null;
+      if (!opener) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the opener as windows are linked (`_linkWith`): it is handed the
+      // opener's global where the two are of one origin-domain, and the link
+      // is taken away where they are not, as each read finds them
+      const there = opener.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(opener.id, there.engine);
+        } else runner.engine.unlinkWindow(opener.id, false);
+      }
+      return opener.id;
+    },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
     follow(url, target, noopener, noreferrer, post) {
       // what comes of it may be no window at all, and is never a tab
@@ -1244,7 +1264,7 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource());
+          there.navigate(url, 'here', post, runner.host.navigationSource(url));
         }
         return true;
       }

@@ -1446,8 +1446,24 @@ function cutApart(
     linesCut(over, width) &&
     (wraps(style) ||
       over.textOverflowMark !== '\u2026' ||
-      markLooksApart(style, items))
+      markLooksApart(style, items) ||
+      mayTurn(style, items))
   );
+}
+
+/**
+ * Whether text on a block's lines may be drawn in another order than it is
+ * in: `text-overflow` cuts a line where it is drawn (CSS Overflow 3, 5.1),
+ * and the engine's own ellipsis cuts it where it is in the text, which in
+ * a line that turns hides the wrong letters (WPT's `text-overflow-027`).
+ * A right-to-left block's left-to-right letters turn too.
+ */
+function mayTurn(style: ComputedStyle, items: readonly Item[]): boolean {
+  if (style.direction === 'rtl') return true;
+  for (const item of items) {
+    if (item.kind === 'text' && TURNS_RTL.test(item.run.text)) return true;
+  }
+  return false;
 }
 
 /** What of a run the engine's own ellipsis is drawn in. */
@@ -6638,6 +6654,22 @@ export function mirroredBaselineIn(
   }
 }
 
+/** `lastAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
+ *  (`mirroredBaselineIn`): where its last line's baseline will be, as far
+ *  from the box's bottom as the answer is from its top here. */
+export function mirroredLastBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  const was = mirroredLines;
+  mirroredLines = true;
+  try {
+    return lastAlignedBaselineIn(box, fonts);
+  } finally {
+    mirroredLines = was;
+  }
+}
+
 /** A flex item's baseline as a vertical flex box's line lines it up by (CSS
  *  Box Alignment 3, 9.1): `itemBaselineOf`, each line's baseline its
  *  dominant one, a vertical line's central baseline. Read off the frame,
@@ -6724,10 +6756,13 @@ function alignmentLast(box: Box): number | null {
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
  * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's lowest cell: the bottom of its padding box,
+ * synthesized from the row's first cell: the bottom of its padding box,
  * its padding below an empty cell's content taken in, as Chromium and
  * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. Not the table's bottom: a table of
+ * named the bottom of its content edge. The first and not the lowest, as
+ * Chromium takes it: a row of empty cells of other borders, stretched to
+ * the row, stood on the cell with the thinnest (WPT's
+ * flex-align-baseline-table-001). Not the table's bottom: a table of
  * empty rows stands on its first one, and the rest hang below the line.
  */
 function tableBaseline(table: Box, last = false): number | null {
@@ -6735,16 +6770,16 @@ function tableBaseline(table: Box, last = false): number | null {
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
-  let lowest = -Infinity;
+  let first: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
     const found = firstBaselineIn(cell.box);
     if (found !== null) return found;
     const b = cell.box;
-    lowest = Math.max(lowest, b.y + b.height - b.borderBottom);
+    first ??= b.y + b.height - b.borderBottom;
   }
-  return lowest === -Infinity ? null : lowest;
+  return first;
 }
 
 /**
@@ -11226,14 +11261,24 @@ function clipText(
   const natural = text.layout.lines[text.layoutLine];
   const runs = LAYOUT_RUNS.get(text.layout);
   if (!natural || !runs?.length || typeof runs[0] !== 'object') return null;
+  if (turns(natural, rtl)) {
+    return visualCut(text, room, runs as TextRun[], fonts, base, least, rtl);
+  }
   // the line alone, out of a layout that may hold more, to the last
   // character that fits: no engine cuts a line it does not wrap but for
   // an ellipsis of its own, which would be in the last run's style
   const from = natural.start;
   // with the spaces it ends in, which stay before the ellipsis
   const fits =
-    fitted(fonts, runs as TextRun[], from, natural.end, room, base, true) ||
-    (least ? firstCharacter(runs as TextRun[], from, natural.end) : 0);
+    fitted(
+      fonts,
+      runs as TextRun[],
+      from,
+      natural.end,
+      room + CUT_SLACK,
+      base,
+      true,
+    ) || (least ? firstCharacter(runs as TextRun[], from, natural.end) : 0);
   if (!fits) return null;
   return relaidText(
     text,
@@ -11246,6 +11291,105 @@ function clipText(
     lineHeight,
     rtl,
   );
+}
+
+/** Whether a run of a laid-out line is right to left. */
+function runTurnsRtl(run: TextLayoutLike['lines'][number]['runs'][number]) {
+  const shaped = run.run as { level?: number; direction?: string } | undefined;
+  if (typeof shaped?.level === 'number') return (shaped.level & 1) === 1;
+  return shaped?.direction === 'rtl';
+}
+
+/** Whether a laid-out line holds runs of the other direction than its
+ *  own: drawn in another order than its text is in. */
+function turns(line: TextLayoutLike['lines'][number], rtl: boolean): boolean {
+  return line.runs.some((run) => runTurnsRtl(run) !== rtl);
+}
+
+/**
+ * A line's text cut where it is drawn (CSS Overflow 3, 5.1): `text-overflow`
+ * hides the grapheme clusters at the line's end edge as the line is drawn,
+ * whatever their order in the text, so a line that turns keeps letters from
+ * the middle of its text and loses ones from its end. What it keeps is not
+ * one piece of the text, so the layout stays whole and is drawn clipped to
+ * what is kept (`LineText.shown`). Where what is kept ends on the line, at
+ * its left where `rtl`, or null where nothing of it is.
+ */
+function visualCut(
+  text: LineText,
+  room: number,
+  runs: TextRun[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  least: boolean,
+  rtl: boolean,
+): number | null {
+  const natural = text.layout.lines[text.layoutLine];
+  const left = text.drawX + natural.x;
+  const width = natural.width;
+  // the room from the line's left, where a right-to-left line keeps what
+  // is right of `limit`
+  const limit = rtl ? width - room : room;
+  const all = runs.map((run) => run.text).join('');
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  // the places across the line where a grapheme cluster starts or ends:
+  // each run's edges, and in the run the limit falls in, the two of its
+  // clusters' either side of the limit (a prefix of its text is at its
+  // left, or at its right where it runs right to left), found by halving
+  const edges = [0, width];
+  for (const run of natural.runs) {
+    edges.push(run.x, run.x + run.width);
+    if (run.x >= limit || run.x + run.width <= limit) continue;
+    const back = runTurnsRtl(run);
+    const ends: number[] = [];
+    let at = run.start;
+    for (const { segment } of graphemes.segment(
+      all.slice(run.start, run.end),
+    )) {
+      at += segment.length;
+      if (at < run.end) ends.push(at);
+    }
+    const across = (end: number): number => {
+      // with the white space it ends in, which an engine leaves out of a
+      // line's width
+      const laid = fonts.layout(sliceRuns(runs, run.start, end), base, {});
+      const w = laid.lines[0]?.advance ?? laid.width;
+      return back ? run.x + run.width - w : run.x + w;
+    };
+    // the first prefix whose edge is past the limit, going the run's way
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const x = across(ends[mid]);
+      if (back ? x < limit : x > limit) hi = mid;
+      else lo = mid + 1;
+    }
+    if (lo > 0) edges.push(across(ends[lo - 1]));
+    if (lo < ends.length) edges.push(across(ends[lo]));
+  }
+  edges.sort((a, b) => a - b);
+  let cut: number | undefined;
+  if (rtl) {
+    cut = edges.find((x) => x >= limit - CUT_SLACK);
+    if ((cut === undefined || cut >= width) && least) {
+      cut = edges.filter((x) => x < width).pop();
+    }
+    if (cut === undefined || cut >= width) return null;
+  } else {
+    cut = edges.filter((x) => x <= limit + CUT_SLACK).pop();
+    if ((cut === undefined || cut <= 0) && least) {
+      cut = edges.find((x) => x > 0);
+    }
+    if (cut === undefined || cut <= 0) return null;
+  }
+  // from the line's own left, which moves with it, and which a layout of
+  // the line on its own keeps (`detachUncut`)
+  text.shown = rtl ? [cut, width] : [0, cut];
+  delete text.hung;
+  delete text.trail;
+  delete text.trailRun;
+  return left + cut;
 }
 
 /**

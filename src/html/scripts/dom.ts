@@ -299,6 +299,12 @@ export function installDom(
   /** Whether the attribute being set is one `setAttributeNS` gave a
    *  namespace: a `src` of another namespace's loads no media element. */
   let settingInNamespace = false;
+  /** The namespace of the attribute being set, null for none. */
+  let settingNamespace: string | null = null;
+  /** Whether the value being set was held to Trusted Types already
+   *  (`setAttributeNode`), which a second check would hand the default
+   *  policy again. */
+  let attrChecked = false;
   /** What a change to the tree does to the media elements choosing a
    *  source (`mediaTreeOp`, in "loading"), once that code has run: asked
    *  before the op, it hands back what to do after it, or null. */
@@ -7439,15 +7445,33 @@ export function installDom(
   }
   class DocumentTimeline extends AnimationTimeline {
     _origin: number;
+    /** The document it is the default timeline of, where that is not the
+     *  realm's own (`timelineOf`): inactive while it has no window. */
+    _doc: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
     }
     override _time(): number | null {
+      if (this._doc && !windowOfDocument(this._doc)) return null;
       return taskNow() - this._origin;
     }
   }
   const documentTimeline = new DocumentTimeline();
+  /** Each other document's default timeline (Web Animations 1, 4.5): a
+   *  frame's document the realm runs, and one with no browsing context, an
+   *  `XMLHttpRequest`'s or a `DOMParser`'s, whose timeline is inactive. */
+  const otherTimelines = new WeakMap<Any, Any>();
+  const timelineOf = (doc: Any): Any => {
+    if (!doc || doc === document) return documentTimeline;
+    let found = otherTimelines.get(doc);
+    if (!found) {
+      found = new DocumentTimeline();
+      found._doc = doc;
+      otherTimelines.set(doc, found);
+    }
+    return found;
+  };
 
   const SCROLL_AXES = ['block', 'inline', 'x', 'y'];
   const holdTimeline = (timeline: Any): void => {
@@ -13320,9 +13344,27 @@ export function installDom(
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
+    // DOM's "set an existing attribute value": held to Trusted Types by its
+    // namespace and local name first, then changed on the element it is an
+    // attribute of now, which the default policy may have taken it off or
+    // moved it to, and nothing more where it is none's
     set value(v: Any) {
-      this._value = str(v);
-      if (this._el) this._el.setAttribute(this._name, this._value);
+      if (!this._el) {
+        this._value = str(v);
+        return;
+      }
+      const ns = this._namespace();
+      const checked = this._el._trustedAttrValue(this.localName, ns, v);
+      this._value = str(checked);
+      const el = this._el;
+      if (!el) return;
+      attrChecked = true;
+      try {
+        if (ns === null) el._setAttr(this._name, checked);
+        else el.setAttributeNS(ns, this._name, checked);
+      } finally {
+        attrChecked = false;
+      }
     }
     get nodeValue(): string {
       return this.value;
@@ -13552,19 +13594,53 @@ export function installDom(
       if (!(attr instanceof Attr)) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
-      if (attr._el === this) return attr;
-      if (attr._el) {
+      // DOM's "set an attribute", in its order: the value Trusted Types
+      // takes first, whose default policy may change the element, then
+      // whether the attribute is another element's, then the attribute it
+      // replaces, as the policy left them
+      const ns = attr._namespace();
+      const value = this._trustedAttrValue(attr.localName, ns, attr.value);
+      if (attr._el && attr._el !== this) {
         throw new DOMException(
           'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
           'InUseAttributeError',
         );
       }
-      const old = this.getAttributeNode(attr.name);
+      const old =
+        ns === null
+          ? this.getAttributeNode(attr.name)
+          : this.getAttributeNodeNS(ns, attr.localName);
+      if (old === attr) return attr;
       if (old) detachAttr(old);
-      this.setAttribute(attr.name, attr._value);
+      attrChecked = true;
+      try {
+        if (ns === null) this._setAttr(attr.name, value);
+        else this.setAttributeNS(ns, attr.name, value);
+      } finally {
+        attrChecked = false;
+      }
+      attr._value = value;
       attr._el = this;
       attrsOf(this).set(attr.name, attr);
       return old;
+    }
+    /** An attribute's value as a Trusted Types sink takes it, where the
+     *  document requires them ("get Trusted Types-compliant attribute
+     *  value"): what the policy makes of a string, or the value as it is.
+     *  Asked of the element's node document's global (Trusted Types 4.1.3),
+     *  which is this realm's for its own document and one with no window of
+     *  its own, a DOMParser's: one moved into another window's document is
+     *  that window's to hold. */
+    _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
+      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      const sink = ttOf.sinkOfAttribute(
+        this.localName,
+        this.namespaceURI ?? HTML_NS,
+        local,
+        ns,
+        this.constructor?.name ?? 'Element',
+      );
+      return sink ? trustedString(value, sink[0], sink[1]) : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -13657,15 +13733,15 @@ export function installDom(
       // a DOMParser's: one moved into another window's document is that
       // window's to hold. And never of `toggleAttribute`, whose empty value
       // no browser holds to it (WPT's `Element-toggleAttribute`)
-      if (ttOf?.required && !togglingAttribute && ttHoldsHere(this)) {
-        const sink = ttOf.sinkOfAttribute(
-          this.localName,
-          this.namespaceURI ?? HTML_NS,
-          n,
-          null,
-          this.constructor?.name ?? 'Element',
+      // a sink by its namespace and local name: an attribute of another
+      // namespace's is none, nor one `setAttributeNS` wrote in capitals
+      if (!togglingAttribute && !attrChecked) {
+        const colon = settingNamespace === null ? -1 : n.indexOf(':');
+        value = this._trustedAttrValue(
+          n.slice(colon + 1),
+          settingNamespace,
+          value,
         );
-        if (sink) value = trustedString(value, sink[0], sink[1]);
       }
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
@@ -13726,11 +13802,14 @@ export function installDom(
         call('attrSpace', this._id, key, '');
       }
       const was = settingInNamespace;
+      const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
+      settingNamespace = ns ? str(ns) : null;
       try {
         this._setAttr(key, value);
       } finally {
         settingInNamespace = was;
+        settingNamespace = wasNamespace;
       }
     }
     removeAttribute(name: Any): void {
@@ -14564,7 +14643,7 @@ export function installDom(
         effect,
         given && given.timeline !== undefined
           ? given.timeline
-          : documentTimeline,
+          : timelineOf(this.ownerDocument),
       );
       if (given?.id) animation.id = String(given.id);
       if (given?.rangeStart !== undefined) {
@@ -16259,24 +16338,35 @@ export function installDom(
     }
   }
 
+  /** HTML's rules for parsing non-negative integers (2.3.4.2): the digits
+   *  after white space and a sign, and null for none or a negative. */
+  const nonNegativeInteger = (value: string | null): number | null => {
+    const m = /^[\t\n\f\r ]*([+-]?)(\d+)/.exec(value ?? '');
+    if (!m) return null;
+    const n = Number(m[2]);
+    if (m[1] === '-' && n !== 0) return null;
+    return n > 4294967295 ? null : n;
+  };
   /** An image's width or height: as it is drawn, in the document; as its
    *  style says, in a frame's, which nothing here draws; and its
    *  attribute's elsewhere (HTML 4.8.4.3.15, the `width` IDL attribute). */
   const imageSize = (img: Any, side: 'width' | 'height'): number => {
     const doc = img.ownerDocument;
-    if (doc === document && img.isConnected) {
-      return side === 'width' ? img.offsetWidth : img.offsetHeight;
-    }
-    if (doc && doc !== document && img.getRootNode() === doc) {
+    // being rendered: its content box as it is drawn (one that is not has
+    // no box, and goes on to what its attribute or its image says)
+    const drawn =
+      doc === document
+        ? img.isConnected && img.getClientRects().length > 0
+        : !!doc && img.getRootNode() === doc;
+    if (drawn) {
       const style = getComputedStyle(img);
       const px = /^([\d.]+)px$/.exec(style?.[side] ?? '');
       if (px) return Math.round(Number(px[1]));
     }
-    // rendered nowhere: the attribute, else the image's own size
-    return (
-      Number(attrValue(img, side)) >>> 0 ||
-      (call('image', img._id, side) as number)
-    );
+    // rendered nowhere: the attribute, read as a non-negative integer, else
+    // the image's own size
+    const given = nonNegativeInteger(img.getAttribute(side));
+    return given ?? (call('image', img._id, side) as number);
   };
   class HTMLImageElement extends HTMLElement {
     // its first box's border edge from the document's corner, where layout
@@ -26618,7 +26708,13 @@ export function installDom(
       setTimer(
         () => {
           const bytes = encodedBitmap(width, height, data, space);
-          callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          // what it throws is reported at the callback's window (Web IDL
+          // 3.11, `reportFor`), a frame's own `Function`'s at the frame's
+          try {
+            callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          } catch (error) {
+            reportFor(callback, error);
+          }
         },
         0,
         [],
@@ -30494,6 +30590,12 @@ export function installDom(
    *  rewriting the rule's text in its sheet, as the cascade reads it. */
   class CSSKeyframesRule extends CSSRule {
     override _type = 7;
+    // rest arguments, so its interface object's `length` stays 0
+    constructor(...args: Any[]) {
+      super(args[0], args[1]);
+      // reached through its indexed getter, and only through it
+      return new Proxy(this, KEYFRAMES_INDEXED);
+    }
     /** Its keyframes' texts, as its block holds them. */
     _frames(): string[] {
       return (
@@ -30554,17 +30656,18 @@ export function installDom(
       }
       return null;
     }
+    /** A keyframe parsed from `text`, appended; anything but one keyframe
+     *  and nothing after it is ignored, as "parse a rule" fails on it (CSS
+     *  Animations 1, 6.2, and every engine: no exception). */
     appendRule(text: Any): void {
+      const written = String(text);
+      if (!onlyOneBlock(written)) return;
       const frames = JSON.parse(
-        String(call('cssRules', String(text), true)),
+        String(call('cssRules', written, true)),
       ) as string[];
-      if (frames.length !== 1 || droppedKeyframe(frames[0])) {
-        throw new DOMException(
-          `Failed to execute 'appendRule' on 'CSSKeyframesRule': Failed to parse the keyframe rule '${text}'.`,
-          'SyntaxError',
-        );
-      }
+      if (frames.length !== 1 || droppedKeyframe(frames[0])) return;
       this._write([...this._frames(), frames[0]]);
+      this._syncChildren();
     }
     deleteRule(key: Any): void {
       const want = keyframeKeyText(String(key));
@@ -30574,10 +30677,82 @@ export function installDom(
         if (keyframeKeyText(preludeOf(frames[i])) !== want) continue;
         frames.splice(i, 1);
         this._write(frames);
+        // the keyframe taken out is let go of now, its `parentRule` and
+        // `parentStyleSheet` null, and not at the next read of `cssRules`
+        this._syncChildren();
         return;
       }
     }
+    /** Its list of keyframes brought up to its text, where one was made. */
+    _syncChildren(): void {
+      if (this._childList) void this.cssRules;
+    }
   }
+  /** Whether a rule's text is one block and nothing after it but white
+   *  space and comments: `from {} to {}` and `from {} garbage` are no
+   *  rule to "parse a rule". */
+  const onlyOneBlock = (text: string): boolean => {
+    let depth = 0;
+    let closed = -1;
+    for (let i = 0; i < text.length && closed < 0; i += 1) {
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        for (i += 1; i < text.length && text[i] !== c; i += 1) {
+          if (text[i] === '\\') i += 1;
+        }
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end < 0 ? text.length : end + 1;
+      } else if (c === '\\') i += 1;
+      else if (c === '{') depth += 1;
+      else if (c === '}' && depth > 0 && --depth === 0) closed = i;
+    }
+    if (closed < 0) return true;
+    return /^\s*$/.test(
+      text.slice(closed + 1).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ''),
+    );
+  };
+  /** A `@keyframes` rule's keyframes by index, a legacy platform object's
+   *  indexed getter (CSS Animations 1, 6.2). */
+  const KEYFRAMES_INDEXED: ProxyHandler<Any> = {
+    get(target: Any, key: string | symbol, receiver: Any): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return REFLECT.get(target, 'cssRules', receiver)[index];
+      }
+      return REFLECT.get(target, key, receiver);
+    },
+    has(target: Any, key: string | symbol): boolean {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return index < target._frames().length;
+      }
+      return REFLECT.has(target, key);
+    },
+    getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) {
+          const rules = target.cssRules;
+          return index < rules.length
+            ? {
+                value: rules[index],
+                writable: false,
+                enumerable: true,
+                configurable: true,
+              }
+            : undefined;
+        }
+      }
+      return REFLECT.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target: Any): (string | symbol)[] {
+      const n = target._frames().length;
+      const keys: (string | symbol)[] = [];
+      for (let i = 0; i < n; i += 1) keys.push(String(i));
+      return [...keys, ...REFLECT.ownKeys(target)];
+    },
+  };
   /** A keyframe in a `@keyframes` rule (CSS Animations 1, 6.1): its
    *  selector and its declarations, an edit to either rewriting the rule
    *  it is in. */
@@ -30678,7 +30853,10 @@ export function installDom(
           const n = parseFloat(pct);
           if (!m[1] && (n < 0 || n > 100)) return null;
         }
-        out.push(m[1] ? `${m[1].toLowerCase()} ${pct}` : pct);
+        // a percentage as CSS serializes a number: `.5%` is `0.5%`,
+        // `1e1%` is `10%` and `100.0%` is `100%`
+        const value = /^calc\(/i.test(pct) ? pct : `${+pct.slice(0, -1)}%`;
+        out.push(m[1] ? `${m[1].toLowerCase()} ${value}` : value);
       }
     }
     return out.length ? out.join(', ') : null;
@@ -32361,6 +32539,11 @@ export function installDom(
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
       if (this._gone || !this._owner?.isConnected) return null;
+      // a `<link>` given `disabled` has no sheet, and the one it had is
+      // let go of (HTML 4.6.7.12, the `disabled` attribute)
+      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
+        return null;
+      }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
       if (this._instruction === undefined) {
@@ -32852,6 +33035,18 @@ export function installDom(
     }
     return sheet;
   };
+  /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
+   *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
+   *  one a load after the attribute goes brings in is another. */
+  const linkDisabled = (el: Any): boolean => {
+    if (!el.hasAttribute('disabled')) return false;
+    const sheet = ownedSheets.get(el);
+    if (sheet) {
+      sheet._gone = true;
+      ownedSheets.delete(el);
+    }
+    return true;
+  };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
   const linkLoaded = (el: Any): void => {
@@ -33054,6 +33249,7 @@ export function installDom(
   );
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
+      if (linkDisabled(this)) return null;
       return this.isConnected &&
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
@@ -34573,7 +34769,7 @@ export function installDom(
       return this._hidden;
     }
     get timeline(): Any {
-      return documentTimeline;
+      return timelineOf(this);
     }
     get fragmentDirective(): Any {
       let found = fragmentDirectives.get(this);
@@ -34929,8 +35125,20 @@ export function installDom(
       attr._doc = this;
       return attr;
     }
-    createAttributeNS(_ns: Any, name: Any): Any {
-      return this.createAttribute(String(name).replace(/^.*:/, ''));
+    // its name as written and its namespace (DOM 4.5), which a Trusted
+    // Types sink is told apart by
+    createAttributeNS(ns: Any, name: Any): Any {
+      const n = str(name);
+      if (!/^[^\s\0/=>"']+$/.test(n)) {
+        throw new DOMException(
+          `The qualified name provided ('${n}') contains an invalid character.`,
+          'InvalidCharacterError',
+        );
+      }
+      const attr = new Attr(n, null);
+      attr._ns = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      attr._doc = this;
+      return attr;
     }
     createComment(data: Any): Any {
       return wrap(Number(call('create', 'comment', str(data), this._id)));
@@ -54256,7 +54464,9 @@ export function installDom(
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
-        report(e);
+        // in the callback's realm, which a frame's function may make
+        // another window's (`reportFor`)
+        reportFor(this._fn, e);
       }
       return shallowest;
     }
@@ -54324,7 +54534,7 @@ export function installDom(
         try {
           observer._fn.call(observer, records, observer);
         } catch (e) {
-          report(e);
+          reportFor(observer._fn, e);
         }
       }
       // a slot nobody listens for hears nothing, and costs no path
@@ -58205,19 +58415,22 @@ export function installDom(
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
-    // submitter's, and sends nothing (HTML 4.10.21.3, step 11). An image
-    // button's is the point it was pressed at, which only the host has,
-    // and leaves the return value as it was here
+    // submitter's, and sends nothing (HTML 4.10.21.3, step 11)
     if (method === 'dialog') {
       let dialog: Any = form.parentNode;
       while (dialog && !(dialog instanceof HTMLDialogElement)) {
         dialog = dialog.parentNode;
       }
       if (!dialog) return;
-      const image =
-        submitter instanceof HTMLInputElement && submitter.type === 'image';
-      const result =
-        submitter && !image ? (submitter.getAttribute('value') ?? '') : null;
+      // the submitter's optional value: an image button's selected point,
+      // or a value attribute, and none where it has none, which leaves the
+      // return value as it was; a `submit()`, with no submitter, closes it
+      // with the empty string, as every engine has it
+      let result: string | null = '';
+      if (submitter instanceof HTMLInputElement && submitter.type === 'image') {
+        const [x, y] = imageCoordinates.get(submitter) ?? [0, 0];
+        result = `${x},${y}`;
+      } else if (submitter) result = submitter.getAttribute('value');
       closeDialog(dialog, result);
       return;
     }
@@ -67856,7 +68069,11 @@ export function installDom(
       eventHandler: (name: string) =>
         handlerOn(G.HTMLElement?.prototype, name) ||
         handlerOn(G.HTMLBodyElement?.prototype, name) ||
-        handlerOn(G.HTMLMediaElement?.prototype, name),
+        handlerOn(G.HTMLMediaElement?.prototype, name) ||
+        // a SMIL element's, which `smil.ts` runs (SVG 2, 19.2.2)
+        name === 'onbegin' ||
+        name === 'onend' ||
+        name === 'onrepeat',
     });
     for (const name of Object.getOwnPropertyNames(tt.interfaces)) {
       define(name, (tt.interfaces as Any)[name]);
@@ -71400,6 +71617,9 @@ export function installDom(
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
+    /** Its `opener`, where it is the window this realm's frames are in;
+     *  null else. */
+    opener?: () => Any;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -71422,7 +71642,9 @@ export function installDom(
       get length() {
         return opts.length();
       },
-      opener: null,
+      get opener() {
+        return opts.opener?.() ?? null;
+      },
       close() {},
       focus() {},
       blur() {},
@@ -71492,6 +71714,13 @@ export function installDom(
     proxiedFrames.set(window, null);
     return window;
   };
+  /** The window that opened the window this realm's frames are in, as a
+   *  `top` of another origin answers `opener` (HTML 7.2.3.1): the host
+   *  names its slot (`topOpener`). */
+  const topOpener = (): Any => {
+    const id = Number(call('topOpener'));
+    return id && WINDOWS ? WINDOWS.proxyOf(id) : null;
+  };
   /** The window above a parent of another origin's, where the host has said
    *  it is the top (`__linkTop`): null where the parent is the top, or what
    *  is above it is not known here. */
@@ -71514,6 +71743,8 @@ export function installDom(
         length: () => Number(call('parentFrames')),
         at: siblingAt,
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+        // where it is the top, the window that opened it
+        opener: () => (topWindow === window ? topOpener() : null),
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -71612,6 +71843,7 @@ export function installDom(
         go: (v: Any) => void call('navigateTop', str(v)),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
+        opener: topOpener,
       });
     }
     topWindow = window;

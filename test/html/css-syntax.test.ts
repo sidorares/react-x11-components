@@ -363,6 +363,9 @@ test('a functional colour is read as CSS Color 4 reads it, and handed on as ntk 
     ['oklch(90% 0.3 100)', '#ffdf00'],
     ['lab(50% 120 -80)', '#e200e9'],
     ['color(rec2020 0 0 1)', '#005193'],
+    // Display P3's green written in rec2020, whose transfer is a power of
+    // 2.4 (CSS Color 4, 10.7): the same colour, drawn the same
+    ['color(rec2020 0.5099046 0.9753154 0.1857724)', '#00fb29'],
     ['oklch(40% 0.35 30)', '#920000'],
     ['color(srgb 1.2 0.5 -0.1)', '#ff9f6b'],
     ['lch(30% 140 300)', '#004fc3'],

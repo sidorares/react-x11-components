@@ -457,6 +457,70 @@ new Worker('/w.js').onmessage = function (e) {
   assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
 });
 
+test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
+  // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
+  // worker's script was referred by its scope's page, and a request's
+  // `referrer` reached the worker as the page's whole address whatever its
+  // `referrerPolicy`
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/r') return;
+        e.respondWith(new Response(e.request.referrer + ' ' + e.request.referrerPolicy));
+      });`,
+      '/page': `<!doctype html><p id="out"></p><script>
+fetch('/r', { referrerPolicy: 'origin' }).then(function (r) { return r.text(); }).then(function (a) {
+  return fetch('/r').then(function (r) { return r.text(); }).then(function (b) {
+    document.getElementById('out').textContent = a + ' | ' + b;
+  });
+});
+</script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  assert.equal(site.headers.get('/sw.js')?.referer, site.url('/register'));
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    `${site.url('/')} origin | ${site.url('/page')} strict-origin-when-cross-origin`,
+  );
+});
+
+test("a module worker's imports are referred by the module that imports them, a static one under its page's policy and an import() under the worker's own", async (t) => {
+  // WPT's workers/modules/dedicated-worker-import-referrer: every import was
+  // referred by the page, under the default policy
+  const js = (body: string, headers: Record<string, string> = {}): Page => [
+    'text/javascript',
+    body,
+    headers,
+  ];
+  const site = await serve(
+    {
+      '/page': `<!doctype html><meta name="referrer" content="no-referrer"><p id="out"></p><script>
+new Worker('/m.js', { type: 'module' }).onmessage = function (e) {
+  document.getElementById('out').textContent = e.data;
+};
+</script>`,
+      '/m.js': js(
+        `import '/static.js'; import('/dynamic.js').then(function () { postMessage('done'); });`,
+        { 'referrer-policy': 'origin' },
+      ),
+      '/static.js': js(''),
+      '/dynamic.js': js(''),
+    },
+    t,
+  );
+  const network = new HtmlNetwork({});
+  const page = await show(site.url('/page'), network, new HtmlServiceWorkers());
+  assert.equal(await page.text('out'), 'done');
+  assert.equal(site.headers.get('/static.js')?.referer, undefined);
+  assert.equal(site.headers.get('/dynamic.js')?.referer, site.url('/'));
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {
@@ -928,6 +992,51 @@ test("a frame the scope of a worker holds is that worker's client", async (t) =>
   await installed(site, keeper, network);
   const page = await show(site.url('/framed'), network, keeper);
   assert.equal(await page.text('out'), site.url('/sw.js'));
+});
+
+test("a frame of another site's page finds none of its origin's first-party registrations, and what it registers is its own", async (t) => {
+  // WPT's service-workers/service-worker/partitioned*: a third party's frame
+  // was controlled by, found and claimed by the worker its first-party pages
+  // had registered, and registering the same scope made no worker of its own
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/top': `<!doctype html><p id="out"></p><script>
+        var said = [];
+        addEventListener('message', function (e) {
+          said.push(e.data);
+          document.getElementById('out').textContent = said.join(' | ');
+        });
+        var f = document.createElement('iframe');
+        f.src = 'http://localhost:' + location.port + '/third';
+        document.body.appendChild(f);
+        </script>`,
+      '/third': `<!doctype html><script>
+        var sw = navigator.serviceWorker;
+        sw.getRegistrations().then(function (all) {
+          parent.postMessage(all.length + ' ' + (sw.controller ? 'controlled' : 'free'), '*');
+          return sw.register('/sw.js');
+        }).then(function () {
+          return sw.getRegistrations();
+        }).then(function (all) {
+          parent.postMessage(all.length + ' registered', '*');
+        });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const top = site.url('/top').replace('//localhost:', '//127.0.0.1:');
+  const page = await show(top, network, keeper);
+  assert.equal(
+    await page.text('out', (text) => text.includes('registered')),
+    '0 free | 1 registered',
+  );
+  // and the store keeps the first party's alone
+  assert.equal(keeper.store.scopes(new URL(site.url('/')).origin).length, 1);
 });
 
 test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {

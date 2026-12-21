@@ -363,7 +363,7 @@ export function layoutFlex(
   const lastBaselines =
     row &&
     items.some(
-      ({ box: child }) => baselineKind(box.style, child.style) === 'last',
+      ({ box: child }) => baselineGroup(box.style, child.style) === 'last',
     );
   // An `auto` margin across a row that wraps takes the room its line has
   // past the item (CSS Flexbox 8.1, 9.6), where Yoga's pass that sets the
@@ -405,11 +405,17 @@ export function layoutFlex(
   // height. Told none is, it takes neither. A line of a row that wraps in
   // reverse starts at its bottom, where Yoga sets them as well.
   const started = new Set<Box>();
-  if (baselines) {
+  if (baselines || lastBaselines) {
     for (const { box: child, node } of items) {
-      if (!byBaseline(box.style, child.style)) continue;
-      node.setAlignSelf(Y.ALIGN_FLEX_START);
-      started.add(child);
+      const group = baselineGroup(box.style, child.style);
+      if (group === 'first') {
+        node.setAlignSelf(Y.ALIGN_FLEX_START);
+        started.add(child);
+      } else if (group === 'last' && byBaseline(box.style, child.style)) {
+        // a first baseline in the last group, as an item whose lines
+        // stack the other way has it, is set at the line's end
+        node.setAlignSelf(Y.ALIGN_FLEX_END);
+      }
     }
     if (box.style.alignItems === 'baseline') {
       root.setAlignItems(Y.ALIGN_FLEX_START);
@@ -4511,16 +4517,21 @@ function baselineLines<T extends { box: Box; node: FlexNode }>(
   const out: (T[] & { margins: number[] })[] = [];
   let several = false;
   for (const all of itemLines(style, items, true)) {
-    const line = all.filter(({ box }) => byBaseline(style, box.style));
+    const line = all.filter(
+      ({ box }) => baselineGroup(style, box.style) === 'first',
+    );
     if (!line.length) continue;
     if (line.length > 1) several = true;
     // how far each reaches from its baseline to its margin edge at the
     // line's start: up to its top, or down to its bottom
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
+      // a last baseline in the first group, as an item whose lines stack
+      // the other way has it (`baselineGroup`)
+      const at = alignedBaseline(style, box, fonts, central);
       const length = reverse
-        ? box.height + box.marginBottom - itemBaseline(box, fonts, central)
-        : box.marginTop + itemBaseline(box, fonts, central);
+        ? box.height + box.marginBottom - at
+        : box.marginTop + at;
       reach = Math.max(reach, length);
       return length;
     });
@@ -4645,15 +4656,14 @@ function lastBaselineLines<T extends { box: Box; node: FlexNode }>(
   let several = false;
   for (const all of itemLines(style, items, true)) {
     const line = all.filter(
-      ({ box }) => baselineKind(style, box.style) === 'last',
+      ({ box }) => baselineGroup(style, box.style) === 'last',
     );
     if (!line.length) continue;
     if (line.length > 1) several = true;
     let reach = -Infinity;
     const lengths = line.map(({ box }) => {
-      const at =
-        (lastAlignedBaselineIn(box, fonts) ??
-          box.y + (central ? box.height / 2 : box.height)) - box.y;
+      // a first baseline in the last group (`baselineGroup`)
+      const at = alignedBaseline(style, box, fonts, central);
       const length = reverse
         ? box.marginTop + at
         : box.height + box.marginBottom - at;
@@ -4704,6 +4714,68 @@ function itemLines<T extends { node: FlexNode }>(
   }
   lines.push(line);
   return lines;
+}
+
+/**
+ * Where, from its top, an item of a row aligned by a baseline has the one
+ * it is aligned by (`baselineKind`). An item whose lines stack the other
+ * way from the frame's (`stacksAgainst`) has them put back across its own
+ * content box after the row is laid out (`reflectFrame`), so the baseline
+ * it ends at is the mirror of the one its lines have now.
+ */
+function alignedBaseline(
+  style: ComputedStyle,
+  box: Box,
+  fonts: FontsLike | null,
+  central: boolean,
+): number {
+  const last = baselineKind(style, box.style) === 'last';
+  const found = last
+    ? lastAlignedBaselineIn(box, fonts)
+    : box.kind === 'replaced'
+      ? null
+      : firstAlignedBaselineIn(box, fonts);
+  if (found === null) {
+    return last
+      ? central
+        ? box.height / 2
+        : box.height
+      : itemBaseline(box, fonts, central);
+  }
+  if (fonts !== null && stacksAgainst(style, box.style)) {
+    return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
+  }
+  return found - box.y;
+}
+
+/**
+ * Which baseline group of a row an item aligned by a baseline is in (CSS
+ * Box Alignment 3, 9.1): its own, but where its lines stack the other way
+ * across the row from the flex box's — a `vertical-lr` item in a
+ * `vertical-rl` box, or the other way round — its first baseline is in the
+ * last group and its last in the first, as Chrome, Firefox and Safari pair
+ * them. Null where it is aligned by no baseline. A horizontal box has no
+ * item whose lines stack the other way: one that is vertical is
+ * orthogonal, whose lines run across the row (`columnBaselines`).
+ */
+function baselineGroup(
+  container: ComputedStyle,
+  item: ComputedStyle,
+): 'first' | 'last' | null {
+  const kind = baselineKind(container, item);
+  if (!kind) return null;
+  if (!stacksAgainst(container, item)) return kind;
+  return kind === 'first' ? 'last' : 'first';
+}
+
+/** Whether an item's lines stack the other way across a vertical flex box
+ *  from the box's own: the one left to right, the other right to left. */
+function stacksAgainst(container: ComputedStyle, item: ComputedStyle): boolean {
+  const c = container.writingMode;
+  const i = item.writingMode;
+  if (c === 'horizontal-tb' || i === 'horizontal-tb') return false;
+  const ltr = (m: string) => m === 'vertical-lr' || m === 'sideways-lr';
+  return ltr(c) !== ltr(i);
 }
 
 /** Whether an item takes part in aligning its line by baselines (CSS

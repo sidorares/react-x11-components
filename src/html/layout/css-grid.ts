@@ -97,6 +97,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
 import {
+  centralBaseline,
   dominantBaselineOf,
   dominantLift,
   firstAlignedBaselineIn,
@@ -104,6 +105,7 @@ import {
   lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
+  mirroredLastBaselineIn,
 } from './inline.js';
 import {
   FRAMES,
@@ -299,13 +301,16 @@ function alignBaselines(
     const child = item.box;
     if (text.startsWith('last')) {
       if (!lastBaselines) return;
-      const at = fonts
-        ? dominantBaselineOf(child, fonts, true)
-        : itemBaselineOf(child, true);
-      const offset =
-        (across ? at - child.y : child.y + child.height - at) +
-        child.marginBottom +
-        edge;
+      // put back across, its lines are moved whole as for a first
+      // baseline (`mirroredLastBaselineIn`), and one with none is taken as
+      // mirrored whole
+      const found = across ? mirroredLastBaselineIn(child, fonts) : null;
+      const at = across
+        ? (found ?? child.y)
+        : fonts
+          ? dominantBaselineOf(child, fonts, true)
+          : itemBaselineOf(child, true);
+      const offset = child.y + child.height - at + child.marginBottom + edge;
       const row = item.row + item.rows - 1;
       const list = ends.get(row);
       const entry = { item, offset, held };
@@ -483,8 +488,9 @@ export function alignColumnBaselines(
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
   // the grid's own dominant baseline is a vertical one's central baseline
-  // where its columns run down the page (CSS Inline 3, 4.3.1)
-  const central = /^vertical/.test(style.writingMode);
+  // where its columns run down the page (CSS Inline 3, 4.3.1), but where
+  // its text is set sideways, which keeps the alphabetic one
+  const central = /^vertical/.test(style.writingMode) && centralBaseline(style);
   for (const item of items) {
     const child = item.box;
     const own = child.style;
@@ -842,12 +848,12 @@ export function layoutGrid(
       },
       putBackAcross(box),
       // a grid laid out in a frame lines its items' last baselines up as
-      // it has them where the frame is its own, a vertical grid's, and
-      // not where it is put back across after (`reflectFrame`) or is
+      // it has them where the frame is its own, a vertical grid's, put
+      // back across after (`reflectFrame`) or not, and not where it is
       // another flow's, its baselines across the page being no line's
       box.style.writingMode === 'horizontal-tb'
         ? !(framed.any && inFrame(box))
-        : !putBackAcross(box),
+        : true,
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
       sub?.rows?.baselines,
       box.style.writingMode === 'horizontal-tb' &&

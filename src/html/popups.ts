@@ -54,6 +54,12 @@ export interface HtmlNavigationSource {
    *  none is sent. */
   readonly referrer?: string | null;
   readonly referrerPolicy?: ReferrerPolicy;
+  /** What a `blob:` URL it sends a window to named as the navigation
+   *  began (HTML 7.4.2.2: the URL's blob URL entry), read from the store
+   *  of the document that made it, since no host can fetch one: a network
+   *  answers the navigation with it (`HtmlNetwork.document`). Absent for
+   *  any other URL, and for a blob URL that names nothing. */
+  readonly blob?: { readonly type: string; readonly bytes: Uint8Array };
 }
 
 export interface HtmlPopup {

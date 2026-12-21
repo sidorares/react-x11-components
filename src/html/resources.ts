@@ -38,7 +38,9 @@ import {
 } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
 import type { DecodeStill } from './webp.js';
-import { p3ToSrgb, pngColourSpace } from './png-colour.js';
+import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from './png-colour.js';
+import { jpegProfile, profileTransform } from './icc.js';
+import type { ColourTransform } from './icc.js';
 import {
   densityCorrected,
   exifResolution,
@@ -331,6 +333,10 @@ interface Entry {
   /** Whether only a lazy image has asked for it, which holds no `load`
    *  (`request`'s `lazily`). */
   lazily?: boolean;
+  /** An image whose element went on to another source before it came,
+   *  which holds no `load` any more (HTML's "abort the image request")
+   *  until something asks for it again (`abandon`). */
+  abandoned?: boolean;
   /** Whether a paint asked for it as an image, a background's or a mask's:
    *  that it came to nothing is told, since a mask of an image that fails
    *  is drawn otherwise than one still on its way (`_fail`). */
@@ -449,9 +455,21 @@ export class ResourceStore {
   get pending(): number {
     let n = 0;
     for (const entry of this._entries.values()) {
-      if (entry.state === 'pending' && !entry.lazily) n += 1;
+      if (entry.state === 'pending' && !entry.lazily && !entry.abandoned) {
+        n += 1;
+      }
     }
     return n;
+  }
+
+  /** An image an `<img>` asked for that it no longer shows, and nothing
+   *  else waits on: still on its way, it holds the document's `load` no
+   *  more. Whatever else asked for it asks again, and holds it again. */
+  abandon(key: string): void {
+    const entry = this._entries.get(key);
+    if (entry?.state === 'pending' && entry.asked === 'image') {
+      entry.abandoned = true;
+    }
   }
 
   private _done(key: string): void {
@@ -495,6 +513,7 @@ export class ResourceStore {
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
+      known.abandoned = false;
       if (!request.speculative) known.quiet = false;
       if (paintOnly && request.kind === 'image') known.paints = true;
       if (!request.speculative) notePainter(known, request.element);
@@ -718,7 +737,7 @@ export class ResourceStore {
     }
     // and the space its samples are in, which a PNG's `cICP` names
     const space = pngColourSpace(result.bytes);
-    const decoded = decodeImage(result.bytes);
+    const decoded = profiled(decodeImage(result.bytes), result.bytes, space);
     if (isPromise(decoded)) {
       const take = (image: ImageLike): void => {
         const turned = turnedBy(inSrgb(image, space), unturned);
@@ -1510,6 +1529,47 @@ function asStored(image: unknown, orientation: number): unknown {
   }
   AS_STORED.set(raster, out);
   return out;
+}
+
+/**
+ * A decoded image whose samples are made sRGB's by the ICC profile its file
+ * embeds (`icc.ts`), in place, as it lands: a JPEG's at once, and a PNG's
+ * once its `iCCP` is inflated, which makes the decode a promise. The image
+ * as decoded where its file has no profile, names a `cICP` (`inSrgb`), or
+ * has one that comes to sRGB.
+ */
+function profiled(
+  decoded: ImageLike | Promise<ImageLike> | null,
+  bytes: Uint8Array,
+  space: 'display-p3' | null,
+): ImageLike | Promise<ImageLike> | null {
+  if (!decoded || space) return decoded;
+  const apply = (image: ImageLike, t: ColourTransform | null): ImageLike => {
+    const raster = t ? rasterOf(image) : null;
+    if (raster) toSrgb(raster.data, t!);
+    return image;
+  };
+  const jpeg = jpegProfile(bytes);
+  if (jpeg) {
+    const t = profileTransform(jpeg);
+    if (!t) return decoded;
+    return isPromise(decoded)
+      ? decoded.then((i) => apply(i, t))
+      : apply(decoded, t);
+  }
+  const compressed = pngProfile(bytes);
+  if (!compressed) return decoded;
+  return (async () => {
+    const image = await decoded;
+    const inflate = await partialInflate();
+    let t: ColourTransform | null = null;
+    try {
+      t = inflate ? profileTransform(inflate(compressed)) : null;
+    } catch {
+      t = null;
+    }
+    return apply(image, t);
+  })();
 }
 
 /** A decoded image's samples made sRGB's where its file names another
