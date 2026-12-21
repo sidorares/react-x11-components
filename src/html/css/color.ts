@@ -1633,22 +1633,16 @@ function prophotoEncode(x: number): number {
   return abs < 1 / 512 ? x * 16 : Math.sign(x) * abs ** (1 / 1.8);
 }
 
+/** `rec2020`'s transfer, a power of 2.4, as BT.1886 has a display draw
+ *  BT.2020 and CSS Color 4 has it (10.7), where BT.2020's own camera curve,
+ *  of a linear toe and a power of 0.45, was the space's before: WPT's
+ *  rec2020 tests are written in this one. */
 function rec2020Encode(x: number): number {
-  const alpha = 1.09929682680944;
-  const beta = 0.018053968510807;
-  const abs = Math.abs(x);
-  return abs < beta
-    ? x * 4.5
-    : Math.sign(x) * (alpha * abs ** 0.45 - (alpha - 1));
+  return Math.sign(x) * Math.abs(x) ** (1 / 2.4);
 }
 
 function rec2020Linear(x: number): number {
-  const alpha = 1.09929682680944;
-  const beta = 0.018053968510807;
-  const abs = Math.abs(x);
-  return abs < beta * 4.5
-    ? x / 4.5
-    : Math.sign(x) * ((abs + alpha - 1) / alpha) ** (1 / 0.45);
+  return Math.sign(x) * Math.abs(x) ** 2.4;
 }
 
 function multiply(m: readonly Triple[], v: Triple): Triple {
