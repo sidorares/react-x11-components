@@ -311,7 +311,7 @@ test("a math function in rotate, scale and transform reads a length in it in the
   assert.deepStrictEqual(
     style('c').transform?.map((fn) => ('fn' in fn ? fn.fn : fn)),
     [
-      { kind: 'skew', x: 2, y: 0 },
+      { kind: 'skew', x: 2, y: 0, along: 'x' },
       { kind: 'scale', x: 2, y: 2 },
     ],
   );
