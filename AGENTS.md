@@ -10415,6 +10415,12 @@ An element no rule reaches is resolved where its `style` says how it moves
 (`INLINE_MOTION`), an `animation` among it: **anything new a shape's
 `style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
 is read only where a rule happens to reach the element too.
+A motion path is one of these (`OFFSETS`, `_offset`): its path is laid down
+in the element's user space, as Chrome lays a drawing's element's down, and
+its anchor is its origin or a place in its reference box, the offset
+transform going before the individual transforms and the list, as a box's
+does. **`motionFrom` in `style.ts` is the one reader of the offset
+properties**, a box's and a drawing element's.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
