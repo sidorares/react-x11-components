@@ -3557,6 +3557,8 @@ function paintUpright(
   const f = matrix[5] + oy - (b * ox + d * oy);
   const damage = options.damage;
   const stack: Box[] = [frame];
+  const layers = STACKED.get(frame) ?? [];
+  let over: Rect[] = [];
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
@@ -3573,11 +3575,39 @@ function paintUpright(
       ) {
         continue;
       }
-      glyph.draw(ctx, Math.round(px), Math.round(py));
+      // a cell a layer painted after its line covers is under that layer:
+      // drawn after the frame, it would be over it, so what covers it is
+      // cut out of where it is drawn
+      const gx = Math.round(px);
+      const gy = Math.round(py);
+      const hit = over.filter(
+        (r) =>
+          r.x < gx + glyph.width &&
+          r.y < gy + glyph.height &&
+          r.x + r.width > gx &&
+          r.y + r.height > gy,
+      );
+      if (hit.some((r) => contains(r, gx, gy, glyph.width, glyph.height))) {
+        continue;
+      }
+      if (hit.length && ctx.clip && ctx.rect && ctx.beginPath) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(gx - 1, gy - 1, glyph.width + 2, glyph.height + 2);
+        for (const r of hit) ctx.rect(r.x, r.y, r.width, r.height);
+        ctx.clip('evenodd');
+        glyph.draw(ctx, gx, gy);
+        ctx.restore();
+        continue;
+      }
+      glyph.draw(ctx, gx, gy);
     }
   };
   while (stack.length) {
     const box = stack.pop()!;
+    over = layers.length
+      ? coveringIn(opaqueAfter(frame, layers, box), a, b, c, d, e, f, options)
+      : [];
     for (const child of box.children) stack.push(child);
     // and a list item's marker combined upright (`layoutMarker`)
     const marker = box.marker?.layout && !box.marker.image ? box.marker : null;
@@ -3596,6 +3626,76 @@ function paintUpright(
       }
     }
   }
+}
+
+/** `rects`, as laid out in the frame, where the frame's matrix draws them
+ *  in the window. */
+function coveringIn(
+  rects: readonly Rect[],
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  e: number,
+  f: number,
+  options: PaintOptions,
+): Rect[] {
+  return rects.map((r) => {
+    const x0 = r.x + options.originX;
+    const y0 = r.y + options.originY;
+    const xs = [x0, x0 + r.width];
+    const ys = [y0, y0 + r.height];
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const x of xs) {
+      for (const y of ys) {
+        const px = a * x + c * y + e;
+        const py = b * x + d * y + f;
+        left = Math.min(left, px);
+        top = Math.min(top, py);
+        right = Math.max(right, px);
+        bottom = Math.max(bottom, py);
+      }
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  });
+}
+
+/** Whether `r` holds the whole of a box at `x`, `y` of that size. */
+function contains(
+  r: Rect,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  return (
+    r.x <= x && r.y <= y && r.x + r.width >= x + w && r.y + r.height >= y + h
+  );
+}
+
+/** What the layers of `frame` painted after the flow, or the layer, that
+ *  holds `box` fill with an opaque background, as laid out
+ *  (`opaqueWithin`): what covers an upright cell `paintUpright` draws. */
+function opaqueAfter(frame: Box, layers: readonly Box[], box: Box): Rect[] {
+  let from = 0;
+  for (let at: Box | null = box; at && at !== frame; at = at.parent) {
+    const i = layers.indexOf(at);
+    if (i >= 0) {
+      from = i + 1;
+      break;
+    }
+  }
+  const out: Rect[] = [];
+  for (let i = from; i < layers.length; i += 1) {
+    const layer = layers[i];
+    const z = layer.style.zIndex;
+    if (typeof z === 'number' && z < 0) continue;
+    out.push(...opaqueWithin(layer, inkOf(layer)));
+  }
+  return out;
 }
 
 /**

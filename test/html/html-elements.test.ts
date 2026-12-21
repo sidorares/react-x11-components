@@ -1003,6 +1003,29 @@ test("a modal dialog's ::backdrop is the page's to style, and inherits from its 
   assert.deepStrictEqual([edge.x, edge.y, edge.w], [0, 0, 400]);
 });
 
+test("a select's ::picker(select) reads its own computed style, not the select's", async () => {
+  // CSS UI 4, customizable select: the picker's `appearance` is its own,
+  // `none` until a rule says otherwise, whatever the select's is
+  const { node } = await render(
+    '<style>#a::picker(select){background-color:rgb(255,0,0)}' +
+      '#b,#b::picker(select){appearance:base-select}</style>' +
+      '<select id="a" style="appearance:base-select;color:rgb(1,2,3)">' +
+      '<option>x</option></select><select id="b"><option>y</option></select>',
+  );
+  const el = view(node);
+  const a = findById(el.document, 'a')!;
+  const picker = el.computedStyle(a, 'picker(select)')!;
+  assert.strictEqual(el.computedStyle(a)!.appearance, 'base-select');
+  assert.strictEqual(picker.appearance, 'none', 'its own appearance');
+  assert.strictEqual(picker['background-color'], 'rgb(255, 0, 0)');
+  assert.strictEqual(picker.color, 'rgb(1, 2, 3)', 'inherited from the select');
+  const b = findById(el.document, 'b')!;
+  assert.strictEqual(
+    el.computedStyle(b, 'picker(select)')!.appearance,
+    'base-select',
+  );
+});
+
 test("an element in no top layer still reads a ::backdrop's computed style, inheriting what an attr() sets on it", async () => {
   const { node } = await render(
     '<style>#d::backdrop{background-color:rgb(1,2,3)}</style>' +

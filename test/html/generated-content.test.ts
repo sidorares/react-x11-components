@@ -3182,3 +3182,20 @@ test('content takes an alternative text after a slash, which draws nothing and r
     page.result.unmount();
   },
 );
+
+test('a light-dark() branch of none is an image of transparency where an image goes, and draws no marker', async () => {
+  // CSS Color 5, 6.1 (WPT's css-color/light-dark-image-none)
+  const { node } = await render(
+    '<ul><li id="a" style="list-style-image:light-dark(none, none)">x</li>' +
+      '<li id="b" style="list-style-image:none">x</li></ul>',
+  );
+  const el = view(node);
+  const image = (id: string) =>
+    (
+      boxOf(el, id) as unknown as {
+        style: { listStyleImage: { text?: string } | null };
+      }
+    ).style.listStyleImage;
+  assert.strictEqual(image('a')?.text, 'image(transparent)');
+  assert.strictEqual(image('b'), null);
+});

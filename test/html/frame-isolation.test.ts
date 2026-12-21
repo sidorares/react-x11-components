@@ -11,7 +11,12 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Document, Element } from 'domhandler';
 
-import { Html, HtmlNetwork, preloadHtmlScripts } from '../../src/html/index.js';
+import {
+  Html,
+  HtmlNetwork,
+  memoryStorage,
+  preloadHtmlScripts,
+} from '../../src/html/index.js';
 import { CookieJar } from '../../src/html/cookies.js';
 import type {
   HtmlPopup,
@@ -482,6 +487,32 @@ test("a frame in another origin's document with no script is not run as the page
     !ran || !ran.endsWith(APP.slice(0, -1)),
     `ran as the page's: ${ran}`,
   );
+});
+
+test("another site's frame keeps its storage apart from its own site's top-level documents, and a frame of the page's site shares the page's", async () => {
+  const storage = memoryStorage();
+  storage.local('https://other.test').set('k', 'first-party');
+  const s = await scene(
+    `<iframe src="${OTHER}a"></iframe><iframe src="https://www.app.test/b"></iframe>`,
+    {
+      [`${OTHER}a`]: script(
+        `console.log('other read', localStorage.getItem('k'));` +
+          ` localStorage.setItem('k', 'framed');` +
+          ` sessionStorage.setItem('s', 'framed');` +
+          ` console.log('other set', localStorage.getItem('k'));`,
+      ),
+      ['https://www.app.test/b']: script(
+        `localStorage.setItem('same', 'site'); console.log('same set');`,
+      ),
+    },
+    { storage },
+  );
+  assert.equal(await until(s, 'other read'), 'null');
+  assert.equal(await until(s, 'other set'), 'framed');
+  await until(s, 'same set');
+  assert.equal(storage.local('https://other.test').get('k'), 'first-party');
+  assert.equal(storage.session('https://other.test').get('s'), null);
+  assert.equal(storage.local('https://www.app.test').get('same'), 'site');
 });
 
 test('a sandboxed srcdoc is sandboxed, of no origin, whatever the page it came from', async () => {
@@ -1858,6 +1889,56 @@ test("storage access is the host's to decide: a top-level or same-site document 
   const made = top.idOf(new Document([]));
   assert.equal(top.bridge('storageAccess', 'has', made, 0), 'invalid');
   assert.equal(top.bridge('storageAccess', 'request', made, 6), 'invalid');
+});
+
+test("a document's storage is kept by its origin where it is first-party, and by its top-level site and its ancestors' too where it is not", async () => {
+  // WPT's cache-storage/cross-partition and workers/shared-worker-partitioned:
+  // a page's frame under another site's window saw the caches, and connected
+  // to the shared worker, its first-party page had made
+  const asked: string[] = [];
+  const caches = async (key: string) => {
+    asked.push(key);
+    return { value: false };
+  };
+  const top = hostOf('https://www.example.com/page', { caches });
+  /** A frame of `url` with `parent` for its parent. */
+  const frame = (url: string, parent: DomHost): DomHost => {
+    const host = hostOf(url, { caches });
+    host.frameParent = parent;
+    return host;
+  };
+  assert.equal(top.storageKey(), 'https://www.example.com');
+  // the same site, another origin: first-party still
+  const sibling = frame('https://cdn.example.com/frame', top);
+  assert.equal(sibling.storageKey(), 'https://cdn.example.com');
+  // another site's frame is keyed by the top-level site, and by a site
+  // around it that is not its own
+  const widget = frame('https://widgets.example.org/frame', top);
+  assert.equal(
+    widget.storageKey(),
+    'https://widgets.example.org^https://example.com^x',
+  );
+  // and the page's own origin under it, a site that is the top's, by the
+  // site between
+  const back = frame('https://www.example.com/again', widget);
+  assert.equal(
+    back.storageKey(),
+    'https://www.example.com^https://example.com^x',
+  );
+  // a worker keeps what its owner handed it
+  const worker = hostOf('https://widgets.example.org/w.js', { caches });
+  worker.storagePartition = widget.storageKey();
+  assert.equal(worker.storageKey(), widget.storageKey());
+  // and `caches` asks the store by the key
+  for (const host of [top, widget, back]) {
+    host.bridge('cache', 1, JSON.stringify({ op: 'has', name: 'x' }));
+  }
+  await new Promise((go) => setTimeout(go, 0));
+  assert.deepEqual(asked, [
+    'https://www.example.com',
+    'https://widgets.example.org^https://example.com^x',
+    'https://www.example.com^https://example.com^x',
+  ]);
 });
 
 test('storage access is granted for a site in a page, and the same site in another page is asked again', async () => {

@@ -198,6 +198,11 @@ export const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
+  // WebDriver's set storage access: another site's cookies blocked or
+  // allowed for an origin under an embedding origin, either '*'
+  internal.set_storage_access = function (origin, embedding, blocked) {
+    return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
+  };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
   function hrefOf(context) {

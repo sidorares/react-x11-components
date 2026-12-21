@@ -415,6 +415,11 @@ interface CookieRequest {
   /** The document that started a navigation, or null for the browser —
    *  an address typed, a bookmark — which is same-site with anything. */
   initiator: string | null;
+  /** The origin its document has storage access at, where it has it: a
+   *  request there carries the cookies another site's request would not
+   *  (Storage Access API 3.1). The document's own origin, or for a
+   *  navigation the one it goes to. */
+  storageAccess?: string;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -812,6 +817,38 @@ export class HtmlNetwork {
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
   private _clearedAt = -Infinity;
+  /** When a secure response's `Clear-Site-Data` cleared the cache of its
+   *  origin, in the site its request was made under (`_cacheKey`'s site):
+   *  by that site and the origin. */
+  private _cacheCleared = new Map<string, number>();
+
+  /**
+   * A response that clears its origin's cache (Clear Site Data 4.2.1,
+   * `"cache"` or `"*"`, from a secure origin): nothing kept of the origin
+   * under the site its request was made under, before now, is used again.
+   * Partitioned as the cache is, so another site's frame clears its own
+   * partition and not the origin's first-party one.
+   */
+  private _clearsCache(got: ResponseLike, url: string, page: string): void {
+    const field = got.headers.get('clear-site-data');
+    if (!field || !/"(?:cache|\*)"/.test(field) || !trustworthy(url)) return;
+    const site = this._cookies?.site(page) ?? originOf(page);
+    // a millisecond on, so that what was asked for in the millisecond it
+    // came, the clearing response itself among it, is before it
+    this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now() + 1);
+  }
+
+  /** When what is kept under `key` was last cleared: by a hard reload, or
+   *  by its origin's `Clear-Site-Data` in its site. */
+  private _clearedBefore(key: string): number {
+    if (!this._cacheCleared.size) return this._clearedAt;
+    const [site, url] = key.split(' ');
+    if (!url) return this._clearedAt;
+    const cleared = this._cacheCleared.get(`${site} ${originOf(url)}`);
+    return cleared === undefined
+      ? this._clearedAt
+      : Math.max(cleared, this._clearedAt);
+  }
   /** The keys a `stale-while-revalidate` revalidation is under way for. */
   private readonly _revalidating = new Set<string>();
   /** The page's requests kept with a `No-Vary-Search`, by the key their URL
@@ -1398,6 +1435,12 @@ export class HtmlNetwork {
                 sameSite: this._sameSite(at, carrying.cookies, before),
                 topLevel: carrying.cookies.topLevel,
                 method,
+                top: carrying.cookies.site,
+                storageAccess:
+                  !!carrying.cookies.storageAccess &&
+                  [...before, at].every(
+                    (b) => originOf(b) === carrying.cookies.storageAccess,
+                  ),
               },
             }
           : null;
@@ -1412,8 +1455,9 @@ export class HtmlNetwork {
         );
         // and whether a cross-site request that carries its cookies may use
         // unpartitioned storage (Storage Access Headers, "set the
-        // `Sec-Fetch-Storage-Access` header"): `none`, since no grant of
-        // the `storage-access` permission reaches the network. Not for a
+        // `Sec-Fetch-Storage-Access` header"): `active` where its document
+        // has storage access and it goes to that document's origin, else
+        // `none`. Not for a
         // top-level navigation, whose cookies are its own site's
         if (
           cookies?.credentials === 'include' &&
@@ -1421,7 +1465,9 @@ export class HtmlNetwork {
           trustworthy(at) &&
           this._crossSite(at, cookies.site, before)
         ) {
-          headers['sec-fetch-storage-access'] = 'none';
+          headers['sec-fetch-storage-access'] = sending?.context.storageAccess
+            ? 'active'
+            : 'none';
         }
       }
       if (referrer !== undefined) {
@@ -1463,6 +1509,7 @@ export class HtmlNetwork {
           redirect: 'manual',
         });
       const keep = (got: ResponseLike) => {
+        this._clearsCache(got, at, cookies?.site ?? at);
         if (!sending) return;
         // a secure response that clears its site's cookies keeps none it
         // set either (Clear Site Data, 3.1 and 4.2.2)
@@ -1837,7 +1884,7 @@ export class HtmlNetwork {
       this._log('cache', 'unread', key, (error as Error)?.message);
       return null;
     }
-    if (!kept || kept.requestTime < this._clearedAt) return null;
+    if (!kept || kept.requestTime < this._clearedBefore(key)) return null;
     return varyMatches(kept, headers) ? kept : null;
   }
 
@@ -2035,7 +2082,7 @@ export class HtmlNetwork {
     const id = this._begin(kind, url, 'GET', headers ?? {}, null, page);
     const kept = this._cache.get(key);
     const clock = asker.timing;
-    if (kept && this._answers(kept, headers)) {
+    if (kept && this._answers(kept, headers, key)) {
       if (clock) clock.cache = 'memory';
       // most recently used goes to the end, oldest is evicted first
       this._cache.delete(key);
@@ -2223,13 +2270,14 @@ export class HtmlNetwork {
   private _answers(
     kept: Kept,
     headers: Record<string, string> | null,
+    key: string,
   ): boolean {
     if (kept.response === undefined || kept.forever) return true;
     const response = kept.response;
     return (
       !!response &&
       !!headers &&
-      response.requestTime >= this._clearedAt &&
+      response.requestTime >= this._clearedBefore(key) &&
       varyMatches(response, headers) &&
       isFresh(response, Date.now())
     );
@@ -2274,7 +2322,7 @@ export class HtmlNetwork {
     const had = candidate ?? (await this._stored(key));
     // asked for before a hard reload: neither used nor asked about, and
     // the request goes past every cache on its way too
-    const reload = !!had && had.requestTime < this._clearedAt;
+    const reload = !!had && had.requestTime < this._clearedBefore(key);
     const stored = had && !reload && varyMatches(had, headers) ? had : null;
     const behind =
       !!stored &&
@@ -2454,6 +2502,9 @@ export class HtmlNetwork {
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
       prefetch?: { referrer: string | null; tags: string | null };
+      /** What a `blob:` URL named as the navigation began
+       *  (`HtmlNavigationSource.blob`), which answers it. */
+      blob?: { type: string; bytes: Uint8Array };
     } = {},
   ): Promise<DocumentResponse> {
     // not where a service worker would hear the navigation now, which the
@@ -2485,6 +2536,24 @@ export class HtmlNetwork {
         );
       }
       return { ...read, redirected: false, body: once(read.bytes) };
+    }
+    // a `blob:` URL is answered by what it named in the store of the
+    // document that sent the window there, which that document handed over
+    // (Fetch 4.3, "scheme fetch": a GET of the blob URL entry's object)
+    if (scheme === 'blob' && options.blob && !post) {
+      const { type, charset } = contentType(options.blob.type);
+      return {
+        url,
+        status: 200,
+        type,
+        charset,
+        redirected: false,
+        headers: [
+          ['content-type', options.blob.type],
+          ['content-length', String(options.blob.bytes.length)],
+        ],
+        body: once(options.blob.bytes),
+      };
     }
     if (scheme !== 'http' && scheme !== 'https') {
       throw new NetworkError(
@@ -2841,6 +2910,9 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** Whether its document has storage access
+       *  (`FetchRequest.storageAccess`). */
+      storageAccess?: boolean;
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -3085,6 +3157,14 @@ export class HtmlNetwork {
             site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
+            ...(request.storageAccess && !request.opaqueOrigin
+              ? {
+                  storageAccess:
+                    request.mode === 'navigate'
+                      ? originOf(request.url)
+                      : originOf(client),
+                }
+              : {}),
           },
           request.redirect === 'manual',
           null,
@@ -3363,6 +3443,7 @@ export class HtmlNetwork {
             prefetched: from.prefetched,
             referrer: from.referrer,
             referrerPolicy: from.referrerPolicy,
+            ...(from.blob && { blob: from.blob }),
           }
         : {},
     );
@@ -3818,6 +3899,14 @@ function runtimeSocket(
     http: true,
     sameSite: jar ? jar.sameSite(request.url, options.site) : false,
     method: 'GET',
+    top: options.site,
+    // a document with storage access carries its unpartitioned cookies on
+    // a handshake to its own site
+    storageAccess:
+      !!request.storageAccess &&
+      !!jar &&
+      request.origin !== 'null' &&
+      jar.sameSite(request.url, request.origin),
   };
   const headers: Record<string, string> = {
     origin: request.origin,

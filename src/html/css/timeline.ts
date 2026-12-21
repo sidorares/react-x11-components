@@ -1869,7 +1869,10 @@ export class AnimationTimeline {
       if (from < 1) owe('animationstart', begin, origin + beforeActive);
       if (to === 2) {
         owe('animationend', finish, origin + activeAfter);
-        if (this.holdsEnds && !scrolled)
+        // only a run drawn in its active phase is held at its end: one
+        // that comes to be past it without having been, as one made with
+        // a delay as negative as its length is, was never drawn filled
+        if (this.holdsEnds && !scrolled && from === 1)
           this._endsHeld.set(run, { el, pseudo });
       }
     } else if (to < from) {

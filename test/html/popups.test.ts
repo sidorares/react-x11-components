@@ -1105,6 +1105,39 @@ test("a frame of another origin in a popup reaches the popup's opener through it
   assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
 });
 
+test("a frame of the opener's origin in a popup of another origin reaches the opener as a window of its own origin, through a parent of another origin's opener", async () => {
+  // WPT's localstorage-basic-partitioned: the frame posts to
+  // `parent.opener` with `parent.opener.origin`, which only a window of its
+  // own origin answers; it was handed the opener as one of another origin's
+  const s = await scene(
+    pressed(`
+      window.marker = 'opener-page';
+      window.open('${PROVIDER}popup');
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin);
+      });
+    `),
+    {
+      [`${PROVIDER}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.src = '${APP}framed';
+        document.body.append(f);
+      `),
+      [`${APP}framed`]: page(`
+        const o = parent.opener;
+        console.log('reached', o.origin, o.marker);
+        o.postMessage('hi', o.origin);
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until(`[frame ${APP}framed] reached`),
+    `${APP.slice(0, -1)} opener-page`,
+  );
+  assert.equal(await s.until('page heard hi'), APP.slice(0, -1));
+});
+
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
   // HTML 7.2.3.3: a window of another origin is still indexed, an index
   // past its frames is a SecurityError, and what it holds crosses origins
