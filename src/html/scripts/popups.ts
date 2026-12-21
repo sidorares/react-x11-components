@@ -710,7 +710,7 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    const source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource(ask.url);
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -1109,7 +1109,7 @@ export function windowOps(
           'tab',
           ask.post ?? null,
           '',
-          runner.host.tabSource(ask.user),
+          runner.host.tabSource(ask.user, ask.url),
         );
       }
       return 0;
@@ -1162,7 +1162,7 @@ export function windowOps(
           url,
           replace ? 'replace' : 'here',
           null,
-          runner.host.navigationSource(),
+          runner.host.navigationSource(url),
         );
       }
     },
@@ -1240,7 +1240,19 @@ export function windowOps(
     openerOf: (id) => slotById(id)?.opener?.id ?? 0,
     topOpener: () => {
       const slot = runner.topmost.slot;
-      return slot && !slot.severed ? (slot.opener?.id ?? 0) : 0;
+      const opener = slot && !slot.severed ? slot.opener : null;
+      if (!opener) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the opener as windows are linked (`_linkWith`): it is handed the
+      // opener's global where the two are of one origin-domain, and the link
+      // is taken away where they are not, as each read finds them
+      const there = opener.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(opener.id, there.engine);
+        } else runner.engine.unlinkWindow(opener.id, false);
+      }
+      return opener.id;
     },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
     follow(url, target, noopener, noreferrer, post) {
@@ -1252,7 +1264,7 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource());
+          there.navigate(url, 'here', post, runner.host.navigationSource(url));
         }
         return true;
       }

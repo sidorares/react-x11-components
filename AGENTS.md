@@ -2833,6 +2833,11 @@ an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
 picker that shuts with the focus in it gives it back to its select. The
 option has no stop yet as the picker opens, so the focus is owed to it
 (`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
+**An auto popover or a dialog a page shows shuts the picker that is down**
+(HTML's "hide all popovers until", which a customizable select's picker is
+one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
+from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
+leaves it.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
@@ -3292,7 +3297,12 @@ every response for the process's life, `no-store` and all, and never asked.
 So **anything new that hands a page a body it may use again goes through
 `load`**, and anything new a response's use depends on — a request header a
 `Vary` can name — is in `_headers`, which the cache compares, or a kept
-response answers a request it was not chosen for. **A page's own GET goes
+response answers a request it was not chosen for. **A response's `Clear-Site-Data`
+of `"cache"` clears its origin's partition by a time, never by a walk of
+the store** (`_clearsCache`, `_cacheCleared`): what was kept of the origin
+under the site its request was made under, before then, is used no more.
+So anything new that decides whether a kept response answers compares its
+`requestTime` with `_clearedBefore(key)`, never `_clearedAt` alone. **A page's own GET goes
 through the same rules in `request()`**, with its cache mode (Fetch 4.6),
 in the network's store or, with none, a memory of its own (`_pageCache`),
 since `load`'s memory keeps a resource's promise and a page's request is
@@ -6084,7 +6094,9 @@ so only the scan ever sees them. Five things are load-bearing.
   speculative fetch of a script is untimed (`scripted.ts`), since the
   engine's is the one a page's resource timing tells of, and is not made
   where a service worker controls the document (`ScriptProps.controlled`),
-  which would hear of it twice.
+  which would hear of it twice. Nor is any speculative fetch that came to
+  nothing timed (`timedResource`): the store forgets it and the element
+  asks again, and that fetch is the page's one entry for it.
 - **Nothing is read ahead where the document is under a policy of its
   own**, its response's or a `<meta>` the parse has met (`documentPolicies`
   in the node, `speculationRefused` in the scripts layer, which knows the
@@ -6575,6 +6587,11 @@ closes a way out a DOM binding opens by accident:
   later, so **what is outstanding is what the page left unhandled through the
   event** (`rejected`, over the runtime's promise hooks, which see the handler
   as a promise made from it), or the page hears `rejectionhandled` of it.
+  **A realm that is gone keeps its place in this** (`DISPOSED`): a
+  rejection of a disposed engine's context is dropped, and never handed on
+  as the host's. A frame's async `unload` listener rejects after its engine
+  is disposed, and as the host's, with no listener of the host's, it ended
+  the process.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
@@ -7105,7 +7122,11 @@ closes a way out a DOM binding opens by accident:
   animations' and transitions' events each document owes, then runs
   `requestAnimationFrame`'s callbacks in a task after its microtasks, which
   is where a browser's checkpoint puts a finished promise. **Anything new
-  that reads the document's time reads `taskNow`**, and anything a frame
+  that reads the document's time reads `taskNow`**. Each document has a
+  default timeline of its own (`timelineOf`), a frame's the realm runs and
+  one with no browsing context, whose timeline is inactive: **anything that
+  takes a document's default timeline asks `timelineOf`**, never
+  `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
 - **What a frame tells, it takes from the host at that step.** The scroll
@@ -7755,6 +7776,11 @@ closes a way out a DOM binding opens by accident:
   through a window of another origin whatever its origin. **Those two are
   written in the facade and in `popups.ts` too**, and anything new that links
   a frame to its parent calls `linkTop` after, as `relinkFrames` does.
+  A frame's realm is no window of the group either, so nothing links it to
+  the window that opened its top: `topOpener` links it as it is read, handed
+  the opener's global where the two are of one origin-domain and the link
+  taken away where they are not, so a frame of the opener's own origin in a
+  popup of another origin reads the opener as its own.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -8042,6 +8068,16 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An attribute is a sink by its namespace and its local name as kept**
+  (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
+  attribute value"): one in another namespace, or one `setAttributeNS`
+  wrote in capitals, is none. `setAttributeNode` and `Attr.value` ask it
+  before anything else, as DOM's "set an attribute" and "set an existing
+  attribute value" have it, since the default policy may change the
+  element: the in-use check, the attribute replaced and the element changed
+  are what it left. **Anything new that sets an attribute from a node goes
+  through `_trustedAttrValue` first and sets with `attrChecked`**, or the
+  default policy is handed the value twice.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -8522,6 +8558,34 @@ body at a time, and the limit stays where it is: a thread has some 160 MB of
 it once the engine is in. The other way is not done yet: `matchAll()` answers
 every body it matched in one message, which a page that reads a whole app's
 cache back at once would meet.
+
+**What a document stores is kept by its storage key, not its origin**
+(`DomHost.storageKey`, Storage 4.4): its origin alone where it is
+first-party, and with the top-level site and whether a site around it is not
+its own where it is not, so another site's frame neither sees nor connects to
+what its first-party pages made. A worker is handed its owner's
+(`WorkerInit.storage`, `storagePartition`), which it has no frames to work
+out, and its caches, which shared worker thread it joins, its
+`localStorage`, `sessionStorage` and IndexedDB go by it. **What
+a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
+third party reads the first party's. **The service worker registry keys a
+registration by its key and its scope** (`Registration.key`, `slot`): a
+client, a job and a navigation say their key (`ServiceClient.key`,
+`Job.key`, `HtmlServiceWorkerRequest.storageKey`, worked out for a frame as
+its document's would be, `storageKeyOfFrame`), and every comparison that
+was by origin is by key, the store's and a script's own origin aside. A
+third party's registration is this process's alone: the store keeps a scope
+once, so it is never saved, and `controls` asks the registry for it.
+
+**What a worker's module imports is referred by the module that imports
+it** (`importReferrer` in `worker-thread.ts`): a static import under the
+policy of the document that made the worker, an `import()` under the
+worker's own, its script's `Referrer-Policy`. Left to the network's client,
+every import was referred by the document. **What a controlled page's request
+says of its referrer to its service worker is what main fetch determined**
+(`_forWorker`: the referrer under its policy or its client's, and that
+policy), and a job's script is referred by the client that called
+`register()` or `update()` (`Job.referrer`), never by its scope.
 
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract
@@ -9078,7 +9142,11 @@ connection meets that first.
   opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
   and a change to it is told only in that window (`HtmlStorageChange.shed`):
   **anything new that reads or writes a session area asks
-  `_sessionArea`**, never `storage.session()`. `document.cookie`
+  `_sessionArea`**, never `storage.session()`. An area, and an IndexedDB
+  database, is kept and told by the document's storage key
+  (`DomHost.storageKey`, above), so another site's frame shares none with
+  its own site's documents.
+  `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A navigation request carries the
@@ -9121,11 +9189,26 @@ connection meets that first.
   permission is a pair of sites**: the host asks a seam's `state` and
   `request` for it with the top-level origin as well, and a host keeps the
   answer by both, or the user's yes to a site's frame in one page answers
-  for it in every page. The grant
-  sets the window's flag and changes no cookie: this jar sends third-party
-  cookies unless a host makes it with `thirdParty: false`, and none does, so
-  **what the flag unblocks is to be built with the first host that blocks
-  them**, through `CookieContext` and not around it.
+  for it in every page. The grant sets the window's flag, and the flag
+  reaches the jar through `CookieContext.storageAccess`: where the jar
+  blocks another site's cookies — `thirdParty: false`, or a rule
+  `setThirdParty` made, which the conformance runner makes for WebDriver's
+  set storage access — a document with the flag reads and writes its own
+  through `document.cookie` and `cookieStore`, and its requests to its own
+  origin carry them (`FetchRequest.storageAccess`, and a handshake to its
+  own site, `WebSocketConnectRequest.storageAccess`). **A worker's requests
+  carry none**, since a worker inherits no storage access: its fetches and
+  its sockets go through seams of their own, and anything new that sends a
+  document's request says its flag there and nowhere else. **A navigation
+  keeps the flag only as Storage Access API 6.2 has it**
+  (`_carryStorageAccess`, `storageAccessCarried`): the frame's document had
+  it, the navigation goes to that document's origin, and the document or
+  one of its site started it — a `location` it set, its reload, or the
+  `src` a document of its site gave its frame (`_loadFrame`, where no
+  `_frameSent` says the frame's own document sent it) — and a frame another
+  site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
+  since the host of the next document is made after the navigation that
+  brought it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -10980,7 +11063,10 @@ through `_made`**, or it starts as its style is worked out. And **no
 page code runs from a frame**: `_frame` is also called from core's
 `spritesLifted`, inside the presenter's pass, which is why an end is held
 until the page's rendering update takes its event rather than told before
-the frame. A transition owes its `transitionrun` while it waits for its
+the frame. Only a run drawn in its active phase is held so: one first
+sampled past its end, as one made with a delay as negative as it is long
+is, was never drawn filled, and held, WPT's step-jump tests read its last
+step where nothing fills. A transition owes its `transitionrun` while it waits for its
 paint, as one that goes from idle to pending does (CSS Transitions 2, 5.1,
 `_seenPending`), and nothing more until it begins.
 
