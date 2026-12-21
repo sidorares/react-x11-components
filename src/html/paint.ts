@@ -154,6 +154,7 @@ import {
   viewBoxOf,
   isInlineLevel,
   relativeOffset,
+  translationOf,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -2036,12 +2037,41 @@ function canvasBackground(tree: BoxTree): CanvasBackground | null {
       : null;
   }
   const top = topBox(root);
-  if (has(top.style)) return { style: top.style, source: top, anchor: top };
+  const anchor = untranslated(top);
+  if (has(top.style)) return { style: top.style, source: top, anchor };
   const body = childNamed(top, 'body');
   if (!body || top.style.contain || body.style.contain) return null;
-  return has(body.style)
-    ? { style: body.style, source: body, anchor: top }
-    : null;
+  return has(body.style) ? { style: body.style, source: body, anchor } : null;
+}
+
+/**
+ * The root element's box where it stands with no transform, which the
+ * canvas's background is positioned against: the canvas is no part of the
+ * root's box, so the root's transform moves none of it, and layout has
+ * moved the box by its transform's translation (`translationOf`). Chrome
+ * and Firefox keep a root's gradient where it was under
+ * `translate(0, -250vh)`.
+ */
+function untranslated(box: Box): Frame {
+  const [dx, dy] = translationOf(box);
+  if (!dx && !dy) return box;
+  return {
+    x: box.x - dx,
+    y: box.y - dy,
+    width: box.width,
+    height: box.height,
+    captionTop: box.captionTop,
+    captionBottom: box.captionBottom,
+    borderTop: box.borderTop,
+    borderRight: box.borderRight,
+    borderBottom: box.borderBottom,
+    borderLeft: box.borderLeft,
+    padTop: box.padTop,
+    padRight: box.padRight,
+    padBottom: box.padBottom,
+    padLeft: box.padLeft,
+    style: box.style,
+  };
 }
 
 /** The opacity of the root element, whose group the canvas is in. */

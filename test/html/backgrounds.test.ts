@@ -1232,6 +1232,26 @@ test('a gradient on the root repeats down a canvas taller than the page', async 
   );
 });
 
+test("a root's transform moves the box its canvas's gradient is placed by none", async () => {
+  // the canvas is no part of the root's box: Chrome and Firefox keep the
+  // gradient where it was under translate(0, -250px), where it went up with
+  // the translation layout gives the box
+  const { node } = await render(
+    '<html><head><style>html{background:linear-gradient(#00ff00 50%, ' +
+      '#ff0000 50%);transform:translate(0,-250px);overflow:hidden}' +
+      'body{margin:0}</style></head><body><div style="height:400px"></div>' +
+      '</body></html>',
+  );
+  const tiles = gradientFills(
+    await fillsOf(view(node), undefined, {
+      canvas: { x: 0, y: 0, width: 400, height: 300 },
+    }),
+  );
+  assert.ok(tiles.length > 0, 'a gradient was painted');
+  assert.strictEqual(tiles[0].line[1], 0, 'from the top of the canvas');
+  assert.strictEqual(tiles[0].line[3], 400, 'down the root box');
+});
+
 /** The radial gradients a paint filled with: the circles each was made
  *  from, its stops, and the matrix it was filled under, an ellipse's. */
 function radialFills(fills: Fill[]) {
