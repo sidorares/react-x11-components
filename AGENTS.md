@@ -7771,6 +7771,11 @@ closes a way out a DOM binding opens by accident:
   through a window of another origin whatever its origin. **Those two are
   written in the facade and in `popups.ts` too**, and anything new that links
   a frame to its parent calls `linkTop` after, as `relinkFrames` does.
+  A frame's realm is no window of the group either, so nothing links it to
+  the window that opened its top: `topOpener` links it as it is read, handed
+  the opener's global where the two are of one origin-domain and the link
+  taken away where they are not, so a frame of the opener's own origin in a
+  popup of another origin reads the opener as its own.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
