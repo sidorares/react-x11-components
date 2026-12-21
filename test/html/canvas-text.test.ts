@@ -415,6 +415,28 @@ test("a font's size may be math: the canvas's, and medium for a canvas with no s
   assert.equal(span, '20px', "in a document's style it is the parent's size");
 });
 
+test("a context's inherited direction is its canvas's as it is now, a dir set a moment before among it", async () => {
+  // WPT's canvas.2d.direction.inherit.dynamic.canvas: the canvas's `dir`
+  // changed in the task the strings were drawn in, and the second was set
+  // right to left still, from the style the canvas had before
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      'document.body.appendChild(c); c.setAttribute("dir", "rtl");' +
+      'x.font = "40px sans-serif"; x.fillText("HH", 100, 100); var rtl = ink(); wipe();' +
+      'c.setAttribute("dir", "ltr"); x.fillText("HH", 100, 100); var ltr = ink();' +
+      'log("drawn", x.direction, JSON.stringify(rtl), JSON.stringify(ltr));' +
+      '</script>',
+  );
+  const [direction, rtl, ltr] = (await p.until('drawn|'))
+    .split('|')
+    .map((v, i) => (i ? JSON.parse(v) : v));
+  assert.equal(direction, 'inherit');
+  near(rtl[2], 100, 5, 'right to left, it ends at its anchor');
+  near(ltr[0], 100, 5, 'left to right, it starts there');
+  assert.ok(ltr[0] > rtl[2], `it moved past its anchor: ${rtl} then ${ltr}`);
+});
+
 test("a display's scale is no part of a canvas's units", async () => {
   const run = async (scale: number) => {
     const p = await scriptedPage(

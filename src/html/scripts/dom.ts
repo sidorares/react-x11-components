@@ -25239,6 +25239,10 @@ export function installDom(
     height: number;
     pixels: Uint8ClampedArray | null;
     frame: { ctx: number; id: number } | null;
+    /** Its pixels in Display P3, where it is of an image whose colours
+     *  went past sRGB (`imageElementPixels`): what a display-p3 canvas
+     *  draws it from. */
+    wide?: Uint8ClampedArray | null;
   }
   const bitmapSlots = new WeakMap<object, BitmapSlot>();
   const slotGet: Any = WeakMap.prototype.get;
@@ -25467,25 +25471,48 @@ export function installDom(
     source instanceof OffscreenCanvas ||
     !!webCodecsOf?.isFrame(source);
 
-  /** Each `<img>`'s pixels as last drawn, by the address they were of: a
-   *  page that draws one image at every frame asks the host for it once. */
+  /** Each `<img>`'s pixels as last drawn, by the address they were of and
+   *  whether they were asked for wide: a page that draws one image at every
+   *  frame asks the host for it once. */
   const imagePixelsKept = new WeakMap<
     Any,
     {
       src: string;
-      pixels: { data: Uint8ClampedArray; width: number; height: number };
+      wide: boolean;
+      pixels: {
+        data: Uint8ClampedArray;
+        width: number;
+        height: number;
+        space?: string;
+      };
     }
   >();
+  /**
+   * An `<img>`'s pixels, in sRGB, or with `wide` in Display P3 where its
+   * file tagged colours past sRGB (`space` then says so): what a display-p3
+   * canvas draws it from, as the image's own colours and not those clipped
+   * to sRGB on the way (HTML 4.12.5.1.14).
+   */
   const imageElementPixels = (
     el: Any,
-  ): { data: Uint8ClampedArray; width: number; height: number } | null => {
+    wide = false,
+  ): {
+    data: Uint8ClampedArray;
+    width: number;
+    height: number;
+    space?: string;
+  } | null => {
     const src = str(call('image', el._id, 'src') ?? '');
     const kept = imagePixelsKept.get(el);
-    if (kept && kept.src === src && src) return kept.pixels;
-    const answer = call('image', el._id, 'pixels');
+    if (kept && kept.src === src && src && kept.wide === wide) {
+      return kept.pixels;
+    }
+    const answer = call('image', el._id, 'pixels', wide ? 'wide' : '');
     if (typeof answer !== 'string' || !answer) return null;
     const bar = answer.indexOf('|');
-    const [width, height] = answer.slice(0, bar).split(',').map(Number);
+    const [w, h, space] = answer.slice(0, bar).split(',');
+    const width = Number(w);
+    const height = Number(h);
     const bytes = bytesOfBase64(answer.slice(bar + 1));
     if (!(width > 0 && height > 0) || bytes.length !== width * height * 4) {
       return null;
@@ -25494,8 +25521,9 @@ export function installDom(
       data: new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length),
       width,
       height,
+      ...(space ? { space } : {}),
     };
-    imagePixelsKept.set(el, { src, pixels });
+    imagePixelsKept.set(el, { src, wide, pixels });
     return pixels;
   };
 
@@ -25509,7 +25537,12 @@ export function installDom(
         ? 'OffscreenCanvasRenderingContext2D'
         : 'CanvasRenderingContext2D'
     }'`;
-    let from: { data: Uint8ClampedArray; width: number; height: number };
+    let from: {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      space?: string;
+    };
     if (source instanceof ImageBitmap) {
       const data = bitmapData(source);
       if (!data) {
@@ -25518,10 +25551,15 @@ export function installDom(
           'InvalidStateError',
         );
       }
+      const wide = bitmapOf(source).wide;
+      const p3 = (context?._settings?.colorSpace ?? 'srgb').startsWith(
+        'display-p3',
+      );
       from = {
-        data,
+        data: p3 && wide ? wide : data,
         width: bitmapOf(source).width,
         height: bitmapOf(source).height,
+        ...(p3 && wide ? { space: 'display-p3' } : {}),
       };
     } else if (
       source instanceof HTMLCanvasElement ||
@@ -25543,7 +25581,8 @@ export function installDom(
       // address came to nothing throws (HTML 4.12.5.1.14, "check the
       // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
-      const pixels = imageElementPixels(source);
+      const into = context?._settings?.colorSpace ?? 'srgb';
+      const pixels = imageElementPixels(source, into.startsWith('display-p3'));
       if (pixels) {
         from = pixels;
       } else {
@@ -25581,7 +25620,7 @@ export function installDom(
     }
     // drawn in the space the context's canvas stores, where it is another
     const into = context?._settings?.colorSpace ?? 'srgb';
-    const space = spaceOf(source);
+    const space = from.space ?? spaceOf(source);
     if (space !== into) {
       const data = new Uint8ClampedArray(from.data);
       convertPixels(data, space, into);
@@ -25860,10 +25899,12 @@ export function installDom(
   /** A bitmap as a file (HTML 4.12.5.1, "a serialization of the bitmap as
    *  a file"): a PNG, the one type every bitmap is had as, whatever type
    *  was asked for, made by the host (`encodeImage`). Null where there is
-   *  none, as for a bitmap of no pixels. The PNG names no colour space, so
-   *  it is sRGB's: a bitmap stored in another (`space`) is converted as it
-   *  is written, where its own numbers were read back as sRGB's — a linear
-   *  canvas's 0.8 came back as 0.6. */
+   *  none, as for a bitmap of no pixels. The PNG is sRGB's, or Display
+   *  P3's for a bitmap of Display P3's primaries, which its `cICP` says
+   *  (HTML has the file keep the bitmap's colour space): a bitmap stored
+   *  in another space (`space`) is converted as it is written, where its
+   *  own numbers were read back as sRGB's — a linear canvas's 0.8 came back
+   *  as 0.6 — and a P3 canvas's colours past sRGB were clipped. */
   const encodedBitmap = (
     width: number,
     height: number,
@@ -25871,14 +25912,16 @@ export function installDom(
     space = 'srgb',
   ): Uint8Array | null => {
     if (!width || !height) return null;
-    if (space !== 'srgb') {
+    const into = space.startsWith('display-p3') ? 'display-p3' : 'srgb';
+    if (space !== into) {
       data = new Uint8ClampedArray(data);
-      convertPixels(data, space, 'srgb');
+      convertPixels(data, space, into);
     }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
       base64OfBytes(new Uint8Array(data.buffer, data.byteOffset, data.length)),
+      into,
     );
     return typeof answer === 'string' && answer ? bytesOfBase64(answer) : null;
   };
@@ -26137,7 +26180,10 @@ export function installDom(
 
   /** What `createImageBitmap` asks the host to decode, by its number, and
    *  what to do with the answer (`__imageDecoded`). */
-  const imageDecodes = new Map<number, (size: string, data: string) => void>();
+  const imageDecodes = new Map<
+    number,
+    (size: string, data: string, wide: string) => void
+  >();
   let imageDecodeSeq = 0;
   type Pixels = { data: Uint8ClampedArray; width: number; height: number };
   /**
@@ -26325,13 +26371,15 @@ export function installDom(
       }
       const unusable = (why: string) =>
         new DOMException(`${where}: ${why}`, 'InvalidStateError');
-      const made = (from: Pixels): Promise<Any> => {
+      const made = (from: Pixels, wide?: Pixels | null): Promise<Any> => {
         const cut = croppedPixels(from, crop, options);
+        const cutWide = wide ? croppedPixels(wide, crop, options) : null;
         return new Promise((resolve) => {
           setTimer(
             () => {
               const bitmap = makeBitmap(cut.width, cut.height, cut.data);
               bitmapOf(bitmap).tainted = !originClean(image);
+              if (cutWide) bitmapOf(bitmap).wide = cutWide.data;
               resolve(bitmap);
             },
             0,
@@ -26346,53 +26394,85 @@ export function installDom(
         }
         return new Promise((resolve, reject) => {
           const id = ++imageDecodeSeq;
-          imageDecodes.set(id, (size, data) => {
+          imageDecodes.set(id, (size, data, wideData) => {
             const [width, height] = size.split(',').map(Number);
             if (!(width > 0 && height > 0)) {
               reject(unusable('The source image could not be decoded.'));
               return;
             }
-            const bytes = bytesOfBase64(data);
+            const clamped = (text: string): Uint8ClampedArray => {
+              const bytes = bytesOfBase64(text);
+              return new Uint8ClampedArray(
+                bytes.buffer,
+                bytes.byteOffset,
+                bytes.length,
+              );
+            };
             let cut: Pixels;
+            let wide: Pixels | null = null;
             try {
               cut = croppedPixels(
-                {
-                  data: new Uint8ClampedArray(
-                    bytes.buffer,
-                    bytes.byteOffset,
-                    bytes.length,
-                  ),
-                  width,
-                  height,
-                },
+                { data: clamped(data), width, height },
                 crop,
                 options,
               );
+              // its colours in Display P3, where they went past sRGB
+              if (wideData) {
+                wide = croppedPixels(
+                  { data: clamped(wideData), width, height },
+                  crop,
+                  options,
+                );
+              }
             } catch (error) {
               reject(error);
               return;
             }
-            resolve(makeBitmap(cut.width, cut.height, cut.data));
+            const bitmap = makeBitmap(cut.width, cut.height, cut.data);
+            if (wide) bitmapOf(bitmap).wide = wide.data;
+            resolve(bitmap);
           });
           call('imageDecode', id, base64OfBytes(image._bytes));
         });
       }
+      /** Pixels stored in `space` made sRGB's, as a bitmap holds them,
+       *  and in Display P3 beside them where `space` has its primaries,
+       *  which a display-p3 canvas draws the bitmap from: the source's own
+       *  colours, where reading its numbers as sRGB's drew a P3 canvas's
+       *  red paler in an sRGB one. */
+      const madeIn = (from: Pixels, space: string): Promise<Any> => {
+        if (space === 'srgb' || !(from.data instanceof Uint8ClampedArray)) {
+          return made(from);
+        }
+        const srgb = new Uint8ClampedArray(from.data);
+        convertPixels(srgb, space, 'srgb');
+        let wide: Uint8ClampedArray | null = null;
+        if (space.startsWith('display-p3')) {
+          wide = new Uint8ClampedArray(from.data);
+          convertPixels(wide, space, 'display-p3');
+        }
+        return made(
+          { data: srgb, width: from.width, height: from.height },
+          wide ? { data: wide, width: from.width, height: from.height } : null,
+        );
+      };
       if (image instanceof ImageData) {
         if (image.data.length !== image.width * image.height * 4) {
           throw unusable('The source data has been detached.');
         }
-        return made(image);
+        return madeIn(image, str(image.colorSpace ?? 'srgb'));
       }
       if (image instanceof ImageBitmap) {
         const data = bitmapData(image);
         if (!data) {
           throw unusable('The image source is detached.');
         }
-        return made({
-          data,
-          width: bitmapOf(image).width,
-          height: bitmapOf(image).height,
-        });
+        const { width, height } = bitmapOf(image);
+        const wide = bitmapOf(image).wide;
+        return made(
+          { data, width, height },
+          wide ? { data: wide, width, height } : null,
+        );
       }
       if (
         image instanceof HTMLCanvasElement ||
@@ -26407,7 +26487,7 @@ export function installDom(
             'The image argument is a canvas element with a width or height of 0.',
           );
         }
-        return made(state);
+        return madeIn(state, spaceOf(image));
       }
       if (
         image instanceof HTMLImageElement ||
@@ -26429,16 +26509,28 @@ export function installDom(
               : 'The image element contains no image data.',
           );
         }
-        // a stream's frame, and an image's pixels, as `drawImage` reads them
+        // a stream's frame, and an image's pixels, as `drawImage` reads them,
+        // with its colours in Display P3 beside them where they went past
+        // sRGB
         const frame = video
           ? streamFramePixels(image)
           : imageElementPixels(image);
         if (frame) {
-          return made({
-            data: new Uint8ClampedArray(frame.data),
-            width: frame.width,
-            height: frame.height,
-          });
+          const wide = video ? null : imageElementPixels(image, true);
+          return made(
+            {
+              data: new Uint8ClampedArray(frame.data),
+              width: frame.width,
+              height: frame.height,
+            },
+            wide?.space
+              ? {
+                  data: new Uint8ClampedArray(wide.data),
+                  width: wide.width,
+                  height: wide.height,
+                }
+              : null,
+          );
         }
         return made({
           data: new Uint8ClampedArray(width * height * 4),
@@ -45792,6 +45884,7 @@ export function installDom(
         bitmapOf(value).height,
         data.slice(),
       );
+      bitmapOf(out).wide = bitmapOf(value).wide?.slice() ?? null;
       seen.set(value, out);
       return out;
     }
@@ -46258,9 +46351,14 @@ export function installDom(
       }
       // one closed already is refused once the message is serialized
       const data = bitmapData(item);
-      return data
-        ? makeBitmap(bitmapOf(item).width, bitmapOf(item).height, data)
-        : null;
+      if (!data) return null;
+      const moved = makeBitmap(
+        bitmapOf(item).width,
+        bitmapOf(item).height,
+        data,
+      );
+      bitmapOf(moved).wide = bitmapOf(item).wide ?? null;
+      return moved;
     });
     let data: Any;
     try {
@@ -46679,6 +46777,18 @@ export function installDom(
           w: bitmapOf(v).width,
           h: bitmapOf(v).height,
           b: bytesOf(new Uint8Array(data.buffer, data.byteOffset, data.length)),
+          // its colours in Display P3, where it has them
+          ...(bitmapOf(v).wide
+            ? {
+                p: bytesOf(
+                  new Uint8Array(
+                    bitmapOf(v).wide!.buffer,
+                    bitmapOf(v).wide!.byteOffset,
+                    bitmapOf(v).wide!.length,
+                  ),
+                ),
+              }
+            : {}),
         };
       }
       if (certificatesOf?.is(v)) {
@@ -47027,6 +47137,16 @@ export function installDom(
             Number(v.h) || 0,
             new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length),
           );
+          if (typeof v.p === 'string') {
+            const wide = bytesOfBase64(v.p);
+            if (wide.length === bytes.length) {
+              bitmapOf(out).wide = new Uint8ClampedArray(
+                wide.buffer,
+                wide.byteOffset,
+                wide.length,
+              );
+            }
+          }
           break;
         }
         case 'G':
@@ -70608,11 +70728,11 @@ export function installDom(
   // a blob `createImageBitmap` was handed, decoded by the host: its size
   // and its pixels, or '' where it is no image
   entry('__imageDecoded', () => {
-    const [id, size, data] = input();
+    const [id, size, data, wide] = input();
     const done = imageDecodes.get(id);
     if (!done) return false;
     imageDecodes.delete(id);
-    done(str(size), str(data));
+    done(str(size), str(data), str(wide ?? ''));
     return true;
   });
 
