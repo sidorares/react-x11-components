@@ -42337,8 +42337,9 @@ export function installDom(
    *  `<track>`'s, which its policies hold it to (`media-src`) and its
    *  `Sec-Fetch-Dest` says. No page has the key. */
   const DESTINATION = Symbol('destination');
-  /** The errors of requests CORS turned down, which say so to no page but
-   *  tell an `EventSource` that asking again would come to the same. */
+  /** The errors of requests CORS or the document's policies turned down
+   *  (`PolicyRefusal`), which say so to no page but tell an `EventSource`
+   *  that asking again would come to the same. */
   const CORS_REFUSED = new WeakSet<object>();
   const fetch = (input: Any, init: Any = {}): Promise<Any> =>
     new Promise((resolve, reject) => {

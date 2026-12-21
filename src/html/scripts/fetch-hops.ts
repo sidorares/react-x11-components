@@ -77,6 +77,11 @@ export function corpBlocked(
  *  console tells why. */
 export class CorsError extends Error {}
 
+/** A request the document's policies refused, its Content Security Policy
+ *  or Mixed Content: a network error to the page, as any is, and one an
+ *  `EventSource` knows is futile to ask again (HTML 9.2.3). */
+export class PolicyRefusal extends TypeError {}
+
 /** A header's value, its last where there are several. */
 export function headerOf(
   headers: [string, string][],

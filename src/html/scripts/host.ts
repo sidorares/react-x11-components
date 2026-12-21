@@ -440,6 +440,7 @@ import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
+  PolicyRefusal,
   agentHeaders,
   corpBlocked,
   corsCheck,
@@ -24790,7 +24791,8 @@ export class DomHost {
           error instanceof CorsError || !(error instanceof TypeError)
             ? 'Failed to fetch'
             : error.message,
-          error instanceof CorsError,
+          // a refusal, which an `EventSource` asks no more (`CORS_REFUSED`)
+          error instanceof CorsError || error instanceof PolicyRefusal,
         );
       });
   }
@@ -25628,7 +25630,7 @@ export class DomHost {
       // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
       // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
       if (this.prohibitsMixedContent() && insecureUrl(hop.url)) {
-        throw new TypeError(
+        throw new PolicyRefusal(
           `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${hop.url}'. This request has been blocked; the content must be served over HTTPS.`,
         );
       }
@@ -25641,7 +25643,7 @@ export class DomHost {
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
-        throw new TypeError(
+        throw new PolicyRefusal(
           `${hop.url} is refused by the document's Content Security Policy.`,
         );
       }

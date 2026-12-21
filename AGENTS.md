@@ -7970,6 +7970,12 @@ closes a way out a DOM binding opens by accident:
   to it by `HtmlNetwork.load` (`_corp`), of the response it landed at, and of
   one the memory kept for another document of the site too; a host that
   answers `onResource` itself holds its own.
+  **What the document's policies refuse in that loop throws a
+  `PolicyRefusal`**, its Content Security Policy's and Mixed Content's, which
+  `__fetched` marks refused as it marks a CORS refusal: an `EventSource` asks
+  again only after a network error that is not one, or a source `connect-src`
+  turns down tries again for good. Anything new that refuses a page's request
+  for a policy throws one.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
