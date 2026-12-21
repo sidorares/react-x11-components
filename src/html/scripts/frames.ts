@@ -256,9 +256,9 @@ function FrameDocument({
     // what its own response said of it — its policies, its sandbox — and
     // never the page's (`headers` is the response the page came in)
     headers: host.responseHeadersOf(document),
-    // nor the page's fetch, nor its prefetch, which its navigation entry
-    // would tell of as the frame's
-    navigationTiming: undefined,
+    // its own fetch, and never the page's, nor the page's prefetch, which
+    // its navigation entry would tell of as the frame's
+    navigationTiming: host.frameClockOf(document),
     prefetched: false,
     // the frame's own pane: its size and its scroll, in the page's zoom —
     // its offsets device pixels, `dpr` of them a CSS pixel, as the page's

@@ -12724,9 +12724,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         // what the fetch that brought the document says of itself, for its
         // navigation entry (Navigation Timing 2, 4): the page's own
-        const clock =
-          this._node(a) === this.document ? this.navigationTiming : null;
-        const fields = clock && navigationFields(clock, this._origin());
+        // a frame's document of this realm's, its own fetch's
+        const node = this._node(a);
+        const own = node === this.document;
+        const clock = own
+          ? this.navigationTiming
+          : node instanceof Document
+            ? (this._frameClocks.get(node) ?? null)
+            : null;
+        const fields =
+          clock &&
+          navigationFields(
+            clock,
+            own ? this._origin() : this._originOfDocument(node as Document),
+          );
         return fields ? JSON.stringify(fields) : '';
       },
     ],
@@ -19472,10 +19483,13 @@ export class DomHost {
     // a child navigable's navigation; Resource Timing 2, its initiator type
     // the element's local name): where the frame's own document sent it
     // elsewhere, a `location` it set or a refresh, nothing is told of it
-    const clock: ResourceClock | null =
-      !this._frameSent.has(frame) && /^https?:/i.test(src)
-        ? { start: performance.now(), hops: [] }
-        : null;
+    //
+    // and its document's navigation entry reads the same fetch, whoever
+    // sent it (Navigation Timing 2, 4): kept by the document it brings
+    const told = !this._frameSent.has(frame);
+    const clock: ResourceClock | null = /^https?:/i.test(src)
+      ? { start: performance.now(), hops: [] }
+      : null;
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -19547,11 +19561,13 @@ export class DomHost {
         if (clock && clock.hops.length) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
-          this._markTiming(clock, {
-            name: asked,
-            initiatorType: frame.name,
-            mode: 'navigate',
-          });
+          if (told) {
+            this._markTiming(clock, {
+              name: asked,
+              initiatorType: frame.name,
+              mode: 'navigate',
+            });
+          }
         }
         // where redirects took it is held to the policies too
         if (
@@ -19720,6 +19736,7 @@ export class DomHost {
           doc,
           response.headers.map(([k, v]): [string, string] => [k, v]),
         );
+        if (clock?.hops.length) this._frameClocks.set(doc, clock);
         // another origin's scripts never run in this realm, where it was
         // asked for or where it sent the frame, and a sandbox's, of an origin
         // of their own or none to run, no more than they
@@ -23026,6 +23043,15 @@ export class DomHost {
    *  until a `<meta>` says otherwise. */
   private _responseReferrers = new WeakMap<Document, ReferrerPolicy>();
   private _responseHeaders = new WeakMap<Document, [string, string][]>();
+  /** What the fetch that brought a frame's document was timed at, for its
+   *  navigation entry (`frameClockOf`). */
+  private _frameClocks = new WeakMap<Document, ResourceClock>();
+
+  /** What the fetch that brought a frame's document this realm loaded was
+   *  timed at (`HtmlScripts.navigationTiming`), where it came over HTTP. */
+  frameClockOf(doc: Document): ResourceClock | undefined {
+    return this._frameClocks.get(doc);
+  }
   /** The headers the response a frame's document came in had: its own
    *  Content Security Policies, sandbox and `Last-Modified`, where the
    *  page's are the page's. Empty for one of no response. */

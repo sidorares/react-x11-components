@@ -445,6 +445,24 @@ test('what an iframe’s src sends it to is an entry of its container’s docume
   );
 });
 
+test('a frame’s document’s navigation entry tells of the fetch that brought it, whoever sent the frame there', async () => {
+  const html = (url: string): FetchResponse =>
+    ok(url, [['content-type', 'text/html']]);
+  const doc = await hosted(
+    '<script>' +
+      "var f = document.createElement('iframe');" +
+      "var nav = function () { var e = f.contentWindow.performance.getEntriesByType('navigation')[0]; return e.name.split('/').pop() + ':' + (e.fetchStart > 0) + ':' + (e.requestStart >= e.fetchStart) + ':' + (e.responseEnd >= e.responseStart && e.responseStart > 0) };" +
+      "f.onload = function () { var first = nav(); f.onload = function () { console.log('navs:' + first + ',' + nav()) }; f.contentWindow.location.replace('c.html') };" +
+      "f.src = 'a.html'; document.body.appendChild(f);" +
+      '</script>',
+    html,
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('navs:')),
+    'navs:a.html:true:true:true,c.html:true:true:true',
+  );
+});
+
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
   const doc = await hosted(
     '<iframe id=f src="never.html"></iframe>' +
