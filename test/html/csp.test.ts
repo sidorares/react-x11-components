@@ -932,6 +932,34 @@ scripted(
 );
 
 scripted(
+  'a violation caused by code a page evaluated says the file its sourceURL names, and else where it was evaluated from',
+  async () => {
+    // WPT's securitypolicyviolation/source-file: an evaluated frame has no
+    // file of its own, so it was passed over for the document's script
+    const head = `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+<script>
+  window.seen = [];
+  document.addEventListener('securitypolicyviolation', function (e) {
+    seen.push(e.sourceFile);
+  });
+  window.policy = trustedTypes.createPolicy('p', { createScript: function (x) { return x; } });
+</script>`;
+    const body = `
+<script>
+  try { eval(policy.createScript("eval('');\\n//# sourceURL=https://user@other.test/lib.js#frag")); } catch (e) {}
+  try { eval(policy.createScript("eval('');")); } catch (e) {}
+  setTimeout(function () { console.log('seen ' + JSON.stringify(seen)); }, 100);
+</script>`;
+    const page = await policed(head, body);
+    assert.deepEqual(JSON.parse(await page.until('seen')), [
+      'https://other.test/lib.js',
+      PAGE_URL,
+    ]);
+    page.unmount();
+  },
+);
+
+scripted(
   'a violation event’s attributes are read off the event alone, and it says what it is',
   async () => {
     const page = await policed(

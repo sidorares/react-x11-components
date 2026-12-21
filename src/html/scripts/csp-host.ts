@@ -127,6 +127,8 @@ interface CallSite {
   getLineNumber(): number | null;
   getColumnNumber(): number | null;
   isNative(): boolean;
+  isEval?(): boolean;
+  getScriptNameOrSourceURL?(): string | null | undefined;
 }
 
 /** The name the facade's code is compiled under (`stacks.ts`'s `FACADE`),
@@ -170,6 +172,20 @@ export function runningScriptAt(): CspWhere | null {
     }
     // the host's own frames, above the facade the page called
     if (!inFacade) continue;
+    // code a page evaluated is where its `//# sourceURL` says, as V8 names
+    // it (WPT's securitypolicyviolation/source-file), and else where it was
+    // evaluated from, the frame under it
+    if (site.isEval?.()) {
+      const named = site.getScriptNameOrSourceURL?.();
+      if (typeof named === 'string' && named !== '') {
+        return {
+          sourceFile: named,
+          lineNumber: site.getLineNumber() ?? 0,
+          columnNumber: site.getColumnNumber() ?? 0,
+        };
+      }
+      continue;
+    }
     if (site.isNative() || typeof file !== 'string' || file === '') continue;
     // the host, under which nothing is the page's
     if (file.startsWith('node:') || file.startsWith('engine:')) return null;

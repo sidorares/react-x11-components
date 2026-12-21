@@ -3415,6 +3415,15 @@ holds its `integrity` there too.** WPT's tests of it read their report ids
 from the navigation entry's `serverTiming`, which is the document's response's
 (`DomHost.serverTiming`, the `serverTiming` op).
 
+**A violation says where the page's code was, read off the host's stack**
+(`runningScriptAt` in `csp-host.ts`): the innermost frame under the facade
+the page called. Code a page evaluated has no file of its own, so its
+frame is where its `//# sourceURL` names, through V8's
+`getScriptNameOrSourceURL`, and where it names none the frame under it is
+read; passed over, an `eval` with a `sourceURL` reported the document's
+script. **Anything new that reads where page code is reads an evaluated
+frame the same way.**
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the
