@@ -2937,6 +2937,26 @@ test("a vertical flex box's item with no baseline makes one up in its middle, wh
   assert.strictEqual(edge('swn'), edge('sww'), 'by their edges, set sideways');
 });
 
+test("a vertical flex box's item whose lines stack the other way is aligned by its lines as they are put back", async () => {
+  // a vertical-lr item in a vertical-rl box has its lines put back across
+  // itself once the row is laid out (`reflectFrame`), its first line at its
+  // left: aligned by its first baseline, in the last group, two such items
+  // of one and two lines meet at their left edges. Read as the lines were
+  // before, the second stood a line further left (WPT's
+  // css-flexbox/align-items-baseline-row-vert)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="box" style="display:flex;align-items:baseline;' +
+      'writing-mode:vertical-rl;font:16px/20px sans-serif">' +
+      '<div style="width:100px;height:50px"></div>' +
+      '<div id="a" style="writing-mode:vertical-lr">a</div>' +
+      '<div id="b" style="writing-mode:vertical-lr">a<br>b</div></div>',
+  );
+  const el = view(node);
+  const left = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.strictEqual(left('b'), left('a'), 'their first lines side by side');
+});
+
 test("a vertical flex box's item whose lines stack the other way is in the other baseline group", async () => {
   // CSS Box Alignment 3, 9.1: a vertical-lr item in a vertical-rl box
   // stacks its lines the other way across the row, so its first baseline

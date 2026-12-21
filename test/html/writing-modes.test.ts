@@ -2254,6 +2254,32 @@ test('a vertical-rl block in a vertical-lr flow keeps its own lines right to lef
   assert.ok(at('m') < at('n'), 'and the flow still runs left to right');
 });
 
+test('a vertical-lr block in a vertical-rl flow sets its lines and blocks left to right', async () => {
+  // the mirror of the test before: a vertical-rl frame is not put back,
+  // and a block in it that runs left to right was laid out as the frame
+  // reads, its first line and first block at its right. Each is put back
+  // across the block's own content box (WPT's
+  // css-writing-modes/abs-pos-border-offset-003)
+  const { node } = await render(
+    '<div style="writing-mode:vertical-rl;font:15px/1 sans-serif">' +
+      '<article id="m"><aside style="writing-mode:vertical-lr;width:4em;' +
+      'height:60px"><span id="a">aaaa</span> <span id="b">bbbb</span>' +
+      '<div id="c">c</div><div id="d">d</div></aside></article>' +
+      '<article id="n">x</article></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.ok(
+    at('a') < at('b'),
+    `its first line, ${at('a')}, left of ${at('b')}`,
+  );
+  assert.ok(
+    at('c') < at('d'),
+    `its first block, ${at('c')}, left of ${at('d')}`,
+  );
+  assert.ok(at('m') > at('n'), 'and the flow still runs right to left');
+});
+
 test('a flex box in a vertical writing mode lays its row out down the page', async () => {
   // a flex box's main axis is its writing mode's inline axis for a row
   // (CSS Flexbox 1, 2), which in `vertical-rl` runs down the page: its
