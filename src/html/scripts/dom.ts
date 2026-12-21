@@ -20584,6 +20584,15 @@ export function installDom(
         enumerable: true,
       });
     }
+    // and a `trustedTypes` of its own, whose policies are this window's,
+    // a default policy among them (Trusted Types, 3.4): the page's would
+    // have its second `createPolicy('default')` refused
+    let ownTrusted: Any = null;
+    Object.defineProperty(win, 'trustedTypes', {
+      get: () => (ownTrusted ??= ttOf?.newFactory() ?? null),
+      configurable: true,
+      enumerable: true,
+    });
     // and a `Function` of its own, which makes the page's functions but
     // notes them as this window's: what one throws as a callback is
     // reported here, as it would be in a realm of the window's own (Web IDL

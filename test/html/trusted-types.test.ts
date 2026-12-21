@@ -561,3 +561,33 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  "Trusted Types: a frame's window has a factory of its own, whose default policy is its own and whose types are the page's",
+  async () => {
+    // WPT's navigate-to-javascript-url-009 makes a default policy in the
+    // page and in a frame's initial about:blank
+    const page = await policed(
+      '',
+      `<script>
+      var out = [];
+      var f = document.createElement('iframe');
+      document.body.appendChild(f);
+      var w = f.contentWindow;
+      out.push(typeof w.trustedTypes, w.trustedTypes === trustedTypes, w.trustedTypes === w.trustedTypes);
+      var mine = trustedTypes.createPolicy('default', {});
+      var theirs = w.trustedTypes.createPolicy('default', { createHTML: function (s) { return s + '!'; } });
+      out.push(trustedTypes.defaultPolicy === mine, w.trustedTypes.defaultPolicy === theirs);
+      var html = theirs.createHTML('a');
+      out.push(String(html), trustedTypes.isHTML(html), html instanceof TrustedHTML);
+      try { w.trustedTypes.createPolicy('default', {}); } catch (e) { out.push(e.name); }
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'object|false|true|true|true|a!|true|true|TypeError',
+    );
+    page.unmount();
+  },
+);
