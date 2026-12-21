@@ -66561,6 +66561,47 @@ export function installDom(
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
   define('cancelAnimationFrame', cancelFrame);
+  // A feature a page uses that is deprecated is told as a deprecation report
+  // (Reporting API 1, 2.2) to the document's observers, and by the host to
+  // its `default` endpoint, once a document, as Chrome tells one.
+  const deprecationsTold = new Set<string>();
+  const deprecated = (id: string, message: string): void => {
+    if (deprecationsTold.has(id)) return;
+    deprecationsTold.add(id);
+    const [url, sourceFile, line, column] = str(
+      call('deprecationReport', id, message),
+    ).split('\n');
+    cspOf?.queueReport('deprecation', url, {
+      id,
+      anticipatedRemoval: null,
+      lineNumber: line ? Number(line) : null,
+      columnNumber: column ? Number(column) : null,
+      sourceFile: sourceFile || null,
+      message,
+    });
+  };
+  // Chrome's prefixed names for them, which it has and reports as
+  // deprecated: what a page that tests for a deprecation report uses
+  define(
+    'webkitRequestAnimationFrame',
+    function webkitRequestAnimationFrame(fn: Any) {
+      deprecated(
+        'PrefixedRequestAnimationFrame',
+        "'webkitRequestAnimationFrame' is vendor-specific. Please use the standard 'requestAnimationFrame' instead.",
+      );
+      return requestFrame(fn);
+    },
+  );
+  define(
+    'webkitCancelAnimationFrame',
+    function webkitCancelAnimationFrame(handle: Any) {
+      deprecated(
+        'PrefixedCancelAnimationFrame',
+        "'webkitCancelAnimationFrame' is vendor-specific. Please use the standard 'cancelAnimationFrame' instead.",
+      );
+      return cancelFrame(handle);
+    },
+  );
   // one argument counted, as WebIDL counts an operation's: the options
   // are optional
   define('requestIdleCallback', function requestIdleCallback(fn: Any) {
