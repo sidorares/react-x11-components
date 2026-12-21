@@ -45003,6 +45003,7 @@ export function installDom(
         const types = [...many].map(str).filter((t) => supported.includes(t));
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
+        if (types.includes('event')) countsRead();
         this._mode = mode;
         this._types = new Set(types);
         observers.add(this);
@@ -45012,6 +45013,7 @@ export function installDom(
       if (!supported.includes(type)) return;
       this._mode = mode;
       this._types.add(type);
+      if (type === 'event') countsRead();
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -45132,6 +45134,10 @@ export function installDom(
   });
   Object.defineProperty(EventCounts, 'length', { value: 0 });
   const eventCountsObject = new EventCounts(eventCounts);
+  /** A page that reads the counts, or observes `event` entries, hears of
+   *  every move whoever listens (Event Timing 1 counts them all): the host
+   *  goes on telling them (`movesHeard`), as for a listener. */
+  const countsRead = (): void => noteHeard('mouseover');
   /** The interactions so far (`interactionCount`), and the next one's id:
    *  some number from 100, and 7 more each time, as Chromium counts. */
   let interactions = 0;
@@ -65988,7 +65994,13 @@ export function installDom(
   // Event Timing 1's members of `Performance` (3.4, 3.5)
   define('EventCounts', EventCounts);
   for (const [name, get] of [
-    ['eventCounts', () => eventCountsObject],
+    [
+      'eventCounts',
+      () => {
+        countsRead();
+        return eventCountsObject;
+      },
+    ],
     ['interactionCount', () => interactions],
   ] as const) {
     const proto = (resourceTiming.interfaces.Performance as Any).prototype;

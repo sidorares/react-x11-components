@@ -18649,6 +18649,30 @@ metric(
 );
 
 metric(
+  'a page that reads performance.eventCounts, or observes event entries, is told the moves no listener asks for',
+  async () => {
+    // Event Timing 1 counts every event of its types, heard or not, and the
+    // host tells no move nothing listens for (`movesHeard`): a page that
+    // reads the counts is told them all (WPT's event-timing/mouseover)
+    const heard = async (script: string) => {
+      const doc = await hosted(`<p id="out"></p><script>${script}</script>`);
+      return doc.runner()?.host.movesHeard;
+    };
+    assert.equal(await heard('document.title = "x";'), false);
+    assert.equal(
+      await heard('performance.eventCounts.get("mouseover");'),
+      true,
+    );
+    assert.equal(
+      await heard(
+        'new PerformanceObserver(function () {}).observe({ type: "event" });',
+      ),
+      true,
+    );
+  },
+);
+
+metric(
   "a page's :hover query matches what the pointer is over with no rule testing it, up to an element in the top layer",
   async () => {
     // css-select answers `:hover` false where its adapter says nothing, and
