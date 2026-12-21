@@ -4998,6 +4998,25 @@ test('easing functions eased', () => {
   assert.strictEqual(at('linear(0, 1 20% 80%, 0)', 0.5), 1);
 });
 
+test('a perspective of no distance runs from a pixel, as it is drawn', () => {
+  // perspective(0px) is drawn as perspective(1px), and runs from there:
+  // halfway to perspective(3px) is perspective(1.5px), where it ran from
+  // none and came to 6px (WPT's transform-interpolation-perspective)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const [half] = interpolateTransforms(
+    list('perspective(0px)'),
+    list('perspective(3px)'),
+    0.5,
+  )!;
+  const fn = 'fn' in half ? half.fn : undefined;
+  assert.strictEqual(fn?.kind, 'perspective');
+  assert.ok(
+    Math.abs((fn as { depth: number }).depth - 1.5) < 1e-9,
+    'halfway from a pixel',
+  );
+});
+
 test('skewX() and skewY() interpolate only with their own kind', () => {
   // every engine runs skewX(0deg) rotate(0deg) to skewY(0deg) rotate(360deg)
   // as matrices, which are the same at both ends, where a pair of skews
