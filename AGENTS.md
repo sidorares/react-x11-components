@@ -8251,6 +8251,11 @@ closes a way out a DOM binding opens by accident:
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
   is its referrer.
+  **`about:srcdoc` is no address**: a navigation that reaches
+  `navigateFrame` with it — the one the attribute starts, a step back to an
+  entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
+  was kept as the address to load and fetched, and the frame showed an
+  error page of no origin the page could read.
 - **A frame's document in a realm of its own is shown before the page's
   `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
   frame's `load` in the page, then its `pageshow`, as every browser orders
