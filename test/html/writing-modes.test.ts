@@ -2021,6 +2021,39 @@ metric(
   },
 );
 
+metric(
+  'a character a vertical line sets upright is under a box positioned over it',
+  async () => {
+    // the upright cells are drawn level with the page after their frame,
+    // and drawn over a positioned box the frame paints after their line
+    // they showed through it (WPT's css-values/ch-unit-002, ic-unit-002)
+    const { result, node } = await render(
+      '<style>body{margin:0;font:20px monospace}' +
+        '#v{writing-mode:vertical-rl;text-orientation:upright;' +
+        'position:relative;width:10ch;color:#ff0000;background:#ff0000}' +
+        'span{position:absolute;left:0;right:0;height:5ch;' +
+        'background:#00ff00}</style>' +
+        '<div id="v"><span></span>00000</div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const r = rectOf(el, 'v');
+    let red = 0;
+    for (let y = 1; y < r.height - 1; y += 2) {
+      for (let x = 1; x < r.width - 1; x += 2) {
+        const [cr, cg] = await pixelAt(
+          result.ctx,
+          abs.x + r.x + x,
+          abs.y + r.y + y,
+        );
+        if (cr > 128 && cg < 128) red += 1;
+      }
+    }
+    assert.strictEqual(red, 0, 'no red pixel of the zeros shows');
+  },
+);
+
 test('a frame draws its edges the same whether or not it holds text', async () => {
   // X RENDER samples a pixel 17 across and 15 down: a frame that holds a
   // word is drawn on a surface in its own axes and turned, and one of paths
@@ -2219,6 +2252,32 @@ test('a vertical-rl block in a vertical-lr flow keeps its own lines right to lef
     `its first line, ${at('a')}, right of ${at('b')}`,
   );
   assert.ok(at('m') < at('n'), 'and the flow still runs left to right');
+});
+
+test('a vertical-lr block in a vertical-rl flow sets its lines and blocks left to right', async () => {
+  // the mirror of the test before: a vertical-rl frame is not put back,
+  // and a block in it that runs left to right was laid out as the frame
+  // reads, its first line and first block at its right. Each is put back
+  // across the block's own content box (WPT's
+  // css-writing-modes/abs-pos-border-offset-003)
+  const { node } = await render(
+    '<div style="writing-mode:vertical-rl;font:15px/1 sans-serif">' +
+      '<article id="m"><aside style="writing-mode:vertical-lr;width:4em;' +
+      'height:60px"><span id="a">aaaa</span> <span id="b">bbbb</span>' +
+      '<div id="c">c</div><div id="d">d</div></aside></article>' +
+      '<article id="n">x</article></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.ok(
+    at('a') < at('b'),
+    `its first line, ${at('a')}, left of ${at('b')}`,
+  );
+  assert.ok(
+    at('c') < at('d'),
+    `its first block, ${at('c')}, left of ${at('d')}`,
+  );
+  assert.ok(at('m') > at('n'), 'and the flow still runs right to left');
 });
 
 test('a flex box in a vertical writing mode lays its row out down the page', async () => {

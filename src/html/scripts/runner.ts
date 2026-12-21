@@ -1034,6 +1034,7 @@ export class ScriptRunner {
       {
         url: () => created,
         origin: () => this.host.origin,
+        storageKey: () => this.host.storageKey(),
         type: 'window',
         frameType: () =>
           this._link

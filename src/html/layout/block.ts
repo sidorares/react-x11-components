@@ -5612,6 +5612,9 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   } else moveTo(frame, box.contentX + room, box.contentY);
   if (reflects(mode)) {
     reflectFrame(frame, room, translate, moveLine, establishesBFC);
+  } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
+    // what in it runs left to right is put back across within itself
+    reflectFrame(frame, room, translate, moveLine, establishesBFC, false);
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes

@@ -10,6 +10,7 @@
 import { parseColor, parseLength, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 import { SYSTEM_COLOR } from './color.js';
+import { unprefixedGradient } from './webkit-gradient.js';
 import {
   mathAngle,
   mathAnglePercentage,
@@ -55,6 +56,10 @@ type Answer = boolean | undefined;
 /** Whether a value is an unprefixed gradient written as Images 4 has it;
  *  undefined for any other value, or one this does not read. */
 export function gradientSyntax(value: string): Answer {
+  // a prefixed one is read as the unprefixed gradient it draws
+  const plain = unprefixedGradient(value);
+  if (plain === null) return false;
+  if (plain !== undefined) return gradientSyntax(plain);
   const m = GRADIENT.exec(value.trim());
   if (!m) return undefined;
   const kind = m[2].toLowerCase() as 'linear' | 'radial' | 'conic';

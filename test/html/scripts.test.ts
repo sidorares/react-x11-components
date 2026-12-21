@@ -26793,6 +26793,26 @@ test('an animation that runs out is drawn at its end until the page hears of it,
   assert.equal(left[left.length - 1], 1, `let go: ${left.join(' ')}`);
 });
 
+test('an animation first sampled past its end is not drawn at its end while its animationend waits, as one that ran is', async (t) => {
+  // WPT css-easing/step-jump-*: a delay as negative as the animation is
+  // long, filling nothing, is in its after phase from the start, and was
+  // drawn at its last step while the page owed its `animationend`
+  holdClock(t, animationClock);
+  const doc = await hosted(
+    '<style>@keyframes grow { from { width: 0px } to { width: 90px } }' +
+      ' .t { width: 10px; height: 5px;' +
+      '  animation: grow 3s steps(3, jump-start) paused;' +
+      '  animation-delay: calc(var(--at) * -1s) }</style>' +
+      '<div class="t" style="--at: 2.0"></div><div class="t" style="--at: 3.0"></div>' +
+      '<p id="out"></p><script>' +
+      'addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = Array.from(' +
+      '    document.querySelectorAll(".t"), function (e) { return e.offsetWidth; }).join(); });' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '90,10');
+});
+
 test('a Highlight is a set of ranges and CSS.highlights a map of them, whatever a page does to Set and Map', async () => {
   const doc = await hosted(
     '<p id="t">text</p><p id="out"></p><script>' +
@@ -27192,6 +27212,25 @@ test('an animation plays and pauses through pending tasks and its ready promise,
     'true||running|steps(1, start)|TypeError|0.5|true|false|number|true|paused|false|paused||finished|1000|finished',
     doc.logs.join('\n'),
   );
+});
+
+test('each document has a timeline of its own, and one with no browsing context has an inactive one, which an element of it animates on', async () => {
+  // Web Animations 1, 4.5; WPT web-animations/interfaces/Document/timeline
+  // and Animatable/animate-no-browsing-context
+  const doc = await hosted(
+    '<div id="b">b</div><p id="out"></p><script>' +
+      'var other = new DOMParser().parseFromString("<p id=t>t</p>", "text/html");' +
+      'var a = other.getElementById("t").animate(null);' +
+      'var r = [document.timeline === document.timeline,' +
+      '  other.timeline === document.timeline, other.timeline === other.timeline,' +
+      '  other.timeline.currentTime, typeof document.timeline.currentTime,' +
+      '  a.timeline === other.timeline,' +
+      '  document.getElementById("b").animate(null).timeline === document.timeline];' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'true|false|true||number|true|true', doc.logs.join('\n'));
 });
 
 test('a ::backdrop runs its transitions from its starting style, as a ::before does, and comes to where they end', async (t) => {

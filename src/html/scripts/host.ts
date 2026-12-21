@@ -723,6 +723,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for has storage access (Storage
+   *  Access API 3.1): a request to that document's own origin carries its
+   *  unpartitioned cookies where the network blocks another site's. */
+  storageAccess?: boolean;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -794,6 +798,10 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
+   *  for a shared worker, which thread it connects to go by: its origin
+   *  alone where its owner is first-party. */
+  storage?: string;
   /** Whether its owner is a secure context, which a worker is if that is
    *  (HTML 8.1.3.5). */
   secure: boolean;
@@ -1934,6 +1942,7 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'picker(select)'
   | HighlightPseudo
   | null;
 
@@ -1946,7 +1955,8 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'backdrop' ||
     b === 'marker' ||
     b === 'first-line' ||
-    b === 'first-letter'
+    b === 'first-letter' ||
+    b === 'picker(select)'
   )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
@@ -4142,6 +4152,11 @@ export class DomShared {
   readonly forceAsync = new WeakMap<Element, boolean>();
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
+  /** The origin a frame's next document has storage access at, from the
+   *  navigation that is taking it there (Storage Access API 6.2): its
+   *  document had storage access, and was sent on to its own origin by
+   *  itself or a document of its site. */
+  readonly storageAccessCarried = new WeakMap<Element, string>();
   readonly frameStyles = new WeakMap<
     Document,
     { key: string; cascade: Cascade; timeline: AnimationTimeline }
@@ -5092,10 +5107,13 @@ export class DomHost {
     signal: AbortSignalLike,
   ): Promise<FetchResponse> {
     const site = this._requestSite;
-    return this._seams.fetch(
-      site.site ? { ...request, ...site } : request,
-      signal,
-    );
+    let sent = site.site ? { ...request, ...site } : request;
+    // a navigation's storage access is the document it brings's, which the
+    // frame's navigation says itself
+    if (this._hasStorageAccess && request.mode !== 'navigate') {
+      sent = { ...sent, storageAccess: true };
+    }
+    return this._seams.fetch(sent, signal);
   }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
@@ -5339,6 +5357,45 @@ export class DomHost {
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
 
+  /** The storage key a worker's thread was handed by its owner
+   *  (`WorkerInit.storage`), which a worker has no frames to work out. */
+  storagePartition: string | null = null;
+
+  /**
+   * What this document's storage is kept by (Storage, 4.4; the storage key
+   * Chromium partitions by): its origin, and where the top-level site is
+   * another or a document around it is of another site, that site and that
+   * bit too, so a third party's caches, shared workers and service workers
+   * are not the ones its first-party pages see. A first-party key is the
+   * origin alone, which is what every store kept before. An opaque origin
+   * keys nothing anyone else does.
+   */
+  storageKey(): string {
+    if (this.storagePartition) return this.storagePartition;
+    return this._keyFrom(this._origin(), this.frameParent);
+  }
+  /** The storage key a document of `url` would have in a frame of this
+   *  document's: what a navigation of the frame is answered by. */
+  storageKeyOfFrame(url: string): string {
+    return this._keyFrom(originOf(url) || 'null', this);
+  }
+  /** A storage key of `origin` under `parent` and the documents around it. */
+  private _keyFrom(origin: string, parent: DomHost | null): string {
+    if (origin === 'null') return origin;
+    const own = originSite(origin);
+    let root: DomHost = this;
+    let crossAncestor = false;
+    for (let host = parent; host; host = host.frameParent) {
+      root = host;
+      const at = host._origin();
+      if (at === 'null' || originSite(at) !== own) crossAncestor = true;
+    }
+    const topOrigin = originOf(root.top) || 'null';
+    const top = topOrigin === 'null' ? 'null' : originSite(topOrigin);
+    if (top === own && !crossAncestor) return origin;
+    return `${origin}^${top}${crossAncestor ? '^x' : ''}`;
+  }
+
   /** The flags a window this document opens starts with: its own, unless it
    *  lets its windows out of its sandbox. */
   get popupSandbox(): number {
@@ -5359,14 +5416,16 @@ export class DomHost {
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+    } else {
+      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+    }
   }
 
   /** This document as what opens a tab: `navigationSource`, with whether a
    *  user's activation was behind it as the page had it before the window
    *  spent it, where the page said. */
-  tabSource(user?: boolean): HtmlNavigationSource {
-    const source = this.navigationSource();
+  tabSource(user?: boolean, url?: string): HtmlNavigationSource {
+    const source = this.navigationSource(url);
     return user === undefined ? source : { ...source, user };
   }
 
@@ -5442,7 +5501,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
-    const source = this.navigationSource();
+    const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
       referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
@@ -5452,17 +5511,25 @@ export class DomHost {
 
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
-  navigationSource(): HtmlNavigationSource {
+  navigationSource(url?: string): HtmlNavigationSource {
     // the document refers the navigation, under its own policy
-    const source = {
+    let source: HtmlNavigationSource = {
       origin: this._origin(),
       user: this._transientlyActive(),
       referrer: this.url,
       referrerPolicy: this.documentReferrerPolicy(),
     };
-    return this._prefetches.size
-      ? { ...source, prefetched: [...this._prefetches.values()] }
-      : source;
+    if (this._prefetches.size) {
+      source = { ...source, prefetched: [...this._prefetches.values()] };
+    }
+    // and hands over what a `blob:` URL names, read as the navigation
+    // begins, since no host can fetch one
+    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    if (blob?.bytes) {
+      const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
+      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+    }
+    return source;
   }
 
   /** The rule sets of the document's `<script type="speculationrules">`, by
@@ -10388,6 +10455,11 @@ export class DomHost {
           ) &&
           this._inShownDocument(el)
         ) {
+          // an auto popover shown hides a control's picker, which is one
+          // (HTML 6.12, "hide all popovers until")
+          if (b && /^(?:|auto)$/i.test((el.attribs.popover ?? 'x').trim())) {
+            this._hidePickers(el);
+          }
           this._tell(el, {
             type: 'attributes',
             target: el,
@@ -11167,6 +11239,7 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          storage: this.storageKey(),
           secure: this._secureContext(),
           ...(!init.shared &&
             this._isolationMode() === 'logical' && { isolated: true }),
@@ -13167,7 +13240,9 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' ? null : pseudo,
+            pseudo === 'backdrop' || pseudo === 'picker(select)'
+              ? null
+              : pseudo,
           ) ?? ''
         );
       },
@@ -14887,7 +14962,7 @@ export class DomHost {
           b ? 'replace' : 'here',
           null,
           undefined,
-          this.navigationSource(),
+          this.navigationSource(text(a)),
         );
         return null;
       },
@@ -15367,7 +15442,7 @@ export class DomHost {
             'here',
             null,
             undefined,
-            this.navigationSource(),
+            this.navigationSource(text(a)),
           );
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
@@ -16550,6 +16625,18 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a dialog shown, modal or not, hides a control's picker (HTML
+      // 4.11.4.1, "hide all popovers until" the document)
+      if (
+        name === 'open' &&
+        oldValue === null &&
+        target instanceof Element &&
+        target.name === 'dialog' &&
+        target.attribs.open !== undefined &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._hidePickers(target);
+      }
       // a radio button's group changed under it (HTML 4.10.5.1.18): its
       // name, its form owner or its type, which made it a radio. Checked
       // still, it unchecks the others of the group it is in now
@@ -16651,6 +16738,13 @@ export class DomHost {
         oldValue,
       });
     }
+  }
+
+  /** Shut a control's picker in the view that draws `el`'s document. */
+  private _hidePickers(el: Element): void {
+    const view = this._drawing(el) as
+      (HtmlHandle & { hidePickers?(): void }) | null;
+    view?.hidePickers?.();
   }
 
   /** The `toggle` each details owes, by the state it started from: one a
@@ -18334,6 +18428,7 @@ export class DomHost {
       });
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
+    this._carryStorageAccess(frame, url, source, how === 'reload');
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     // an `about:blank` takes the origin and the base URL of the document
@@ -19146,6 +19241,11 @@ export class DomHost {
     // redirect makes, which `nextHop` below holds to the same
     const mixed = this.prohibitsMixedContent();
     if (src && mixed && insecureUrl(src)) src = null;
+    // a frame its document sends on by its `src` keeps its storage access
+    // where that document is of the frame's document's site
+    if (src && !this._frameSent.has(frame)) {
+      this._carryStorageAccess(frame, src, this._ownerOf(frame));
+    }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -19283,6 +19383,10 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              // the cookies of a document that keeps its storage access
+              ...(this._s.storageAccessCarried.get(frame) === originOf(src)
+                ? { storageAccess: true }
+                : {}),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -22568,6 +22672,7 @@ export class DomHost {
           this.cspScan();
           return this.csp.request({ url, destination: '' });
         },
+        storageAccess: () => this._hasStorageAccess,
         log: (level, text) => this._seams.log(level, text),
         tell: (name, input) => {
           if (!this._disposed) this.entries?.call(name, input);
@@ -23311,8 +23416,57 @@ export class DomHost {
 
   /** The window's has storage access flag (Storage Access API 3.1): set by
    *  a `requestStorageAccess()` that a grant resolved, and the document's
-   *  alone. */
-  private _hasStorageAccess = false;
+   *  alone — but where the navigation that brought it kept the flag of the
+   *  document before it (`storageAccessCarried`), read as it is first
+   *  asked. */
+  private _storageAccessFlag: boolean | null = null;
+  private get _hasStorageAccess(): boolean {
+    if (this._storageAccessFlag === null) {
+      const frame = this._s.frameOf.get(this.document);
+      const carried = frame && this._s.storageAccessCarried.get(frame);
+      this._storageAccessFlag =
+        !!carried &&
+        this._s.frames.get(frame) === this.document &&
+        carried === this._origin();
+    }
+    return this._storageAccessFlag;
+  }
+  private set _hasStorageAccess(value: boolean) {
+    this._storageAccessFlag = value;
+  }
+
+  /**
+   * Whether the document a frame is being sent to keeps the storage access
+   * of the one it shows (Storage Access API 6.2, "the storage access
+   * status of a navigation"): where that document has it, the navigation
+   * goes to its own origin, and what started it is the document itself or
+   * one of its site. A frame its parent sends elsewhere by its `src` keeps
+   * none.
+   */
+  private _carryStorageAccess(
+    frame: Element,
+    url: string,
+    source: Document | FrameSource | null,
+    /** Whether it is a reload, which only the frame's document or one of
+     *  its origin-domain can ask for. */
+    reload = false,
+  ): void {
+    this._s.storageAccessCarried.delete(frame);
+    const current = this._s.frames.get(frame);
+    const runner = current && this._s.runs.get(current);
+    if (!runner || !runner._hasStorageAccess || (!source && !reload)) return;
+    const origin = runner._origin();
+    if (origin === 'null' || originOf(url) !== origin) return;
+    const from = !source
+      ? origin
+      : source instanceof Document
+        ? this._originOfDocument(source)
+        : source.url
+          ? originOf(source.url)
+          : 'null';
+    if (from === 'null' || originSite(from) !== originSite(origin)) return;
+    this._s.storageAccessCarried.set(frame, origin);
+  }
 
   /**
    * `document.hasStorageAccess()` and `requestStorageAccess()` (Storage
@@ -24051,8 +24205,8 @@ export class DomHost {
     if (shed) {
       for (const [origin, area] of shed) out.set(origin, copy(area));
     } else if (!this.originless) {
-      const origin = this._origin();
-      out.set(origin, copy(this._storageOf().session(origin)));
+      const key = this.storageKey();
+      out.set(key, copy(this._storageOf().session(key)));
     }
     return out;
   }
@@ -24065,7 +24219,7 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this._origin();
+    const origin = this.storageKey();
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -24139,7 +24293,7 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this._origin()) return;
+    if (change.origin !== this.storageKey()) return;
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -24186,19 +24340,24 @@ export class DomHost {
     const averse =
       !jar || !/^https?:/i.test(url) || originOf(url) !== this._origin();
     const { top } = this;
+    // a document with storage access reads and writes its unpartitioned
+    // cookies where another site's are blocked (Storage Access API 3.1)
+    const access = this._hasStorageAccess;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top);
+        return averse ? '' : jar.documentCookie(url, top, access);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name));
+        return JSON.stringify(jar.list(url, top, name, access));
       }
       case 'store':
-        return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+        return averse
+          ? false
+          : jar.setFromInit(url, JSON.parse(arg), top, access);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
@@ -24242,7 +24401,7 @@ export class DomHost {
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
-        () => this._origin(),
+        () => this.storageKey(),
       );
     }
     return this._idbEngine;
@@ -24258,7 +24417,7 @@ export class DomHost {
   private _idb(op: string, a: string, b: string, c: string): Primitive {
     const engine = this._idbOf();
     const store = engine.store;
-    const origin = this._origin();
+    const origin = this.storageKey();
     switch (op) {
       case 'on':
         return true;
@@ -25629,8 +25788,11 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    // the registrations of the key the frame's document will have, a third
+    // party's apart from its first party's
+    const storageKey = this.storageKeyOfFrame(request.url);
     // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url)) {
+    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
@@ -25648,6 +25810,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          storageKey,
         },
         signal,
       );
@@ -25814,9 +25977,23 @@ export class DomHost {
     // the URL's credentials are the network's to send, and no worker's to
     // read
     const { userinfo: _userinfo, ...rest } = request;
+    // its referrer as main fetch determined it before the worker heard it,
+    // under its own policy or its client's, which its `referrerPolicy` then
+    // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
+    // was, a worker read the page's whole URL under `origin` and over a
+    // downgrade (WPT's fetch-event-referrer-policy)
+    const policy =
+      referrerPolicyOf(request.referrerPolicy) ||
+      this.documentReferrerPolicy() ||
+      'strict-origin-when-cross-origin';
+    const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
-      referrer: this._referrerSource(request.referrerSource) ?? '',
+      referrer:
+        source === null
+          ? ''
+          : (determineReferrer(source, request.url, policy) ?? ''),
+      referrerPolicy: policy,
       destination: request.destination ?? '',
     };
   }
@@ -26043,8 +26220,8 @@ export class DomHost {
    *  here, as it did on the way in. */
   private _cacheOp(n: number, json: string): void {
     const run = async (): Promise<unknown> => {
-      const origin = this._origin();
-      if (origin === 'null') return { error: 'SecurityError' };
+      if (this._origin() === 'null') return { error: 'SecurityError' };
+      const origin = this.storageKey();
       const ask = JSON.parse(json) as HtmlCacheAsk;
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {

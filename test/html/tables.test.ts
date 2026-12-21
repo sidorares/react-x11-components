@@ -3394,6 +3394,26 @@ test("an inline table whose first row has no line stands on that row's lowest ce
   assert.strictEqual(padded.y + 3 + 150, plain.y + 3 + 30);
 });
 
+test("an inline table whose first row has no line stands on that row's first cell, not its lowest", async () => {
+  // empty cells of other borders are stretched to the row, so the one with
+  // the thinnest border has the lowest padding box bottom; Chromium stands
+  // the table on the first cell's (WPT's flex-align-baseline-table-001)
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 sans-serif}table{display:inline-table;' +
+      'border-spacing:0}td{padding:5px}</style>' +
+      '<div><table id="cells"><tr><td style="border:solid 10px"></td>' +
+      '<td style="border:solid 5px"></td><td style="border:solid 20px"></td>' +
+      '</tr></table>' +
+      '<table id="plain"><tr><td style="height:30px;padding:0"></td></tr></table></div>',
+  );
+  const el = view(node);
+  const cells = boxOf(el, 'cells');
+  const plain = boxOf(el, 'plain');
+  // a row 50 tall: the first cell's padding box ends 10px of border above it
+  assert.strictEqual(cells.height, 50);
+  assert.strictEqual(cells.y + 40, plain.y + 30);
+});
+
 test('a fixed-layout table with a stretch width is fixed to it, where it was sized by its content', async () => {
   // `stretch` is a width the table has, the room its margins leave, which
   // a fixed layout is fixed to as to a length (csswg-drafts#10937; WPT's

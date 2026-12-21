@@ -169,6 +169,32 @@ test("a data: URL is read as Fetch's data: URL processor reads it", () => {
   assert.equal(readDataUrl('https://example.com/,x'), null);
 });
 
+test('a window sent to a blob: URL is answered by what the document that sent it handed over, and by nothing else', async () => {
+  const network = new HtmlNetwork({
+    fetch: () => Promise.reject(new Error('asked the network')),
+  });
+  const url = 'blob:https://app.test/0b1c2d3e';
+  const page = await network.html(url, {
+    source: {
+      origin: 'https://app.test',
+      user: false,
+      blob: {
+        type: 'text/html;charset=utf-8',
+        bytes: new TextEncoder().encode('<p>h\u00ef</p>'),
+      },
+    },
+  });
+  assert.equal(page.url, url);
+  assert.equal(page.status, 200);
+  assert.equal(page.type, 'text/html');
+  assert.equal(page.source, '<p>h\u00ef</p>');
+  // with nothing handed over, a blob: URL is none a network can open
+  await assert.rejects(
+    network.html(url, { source: { origin: 'https://app.test', user: false } }),
+    /blob: scheme/,
+  );
+});
+
 test('the network reads a data: URL itself, for a resource and a page', async () => {
   const network = new HtmlNetwork();
   const real = globalThis.fetch;
@@ -940,6 +966,67 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
   ]);
 });
 
+test("another site's frame with storage access sends its cookies to its own origin, and to nowhere else, where the jar blocks another site's", async () => {
+  const seen: string[] = [];
+  const jar = new CookieJar({ thirdParty: false });
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      const at = new URL(url);
+      seen.push(`${at.host}${at.pathname} ${init.headers.cookie ?? '-'}`);
+      const to = at.searchParams.get('to');
+      return {
+        url,
+        status: to ? 302 : 200,
+        statusText: to ? 'Found' : 'OK',
+        redirected: false,
+        headers: new Headers(to ? [['location', to]] : []),
+        body: null,
+      };
+    },
+  });
+  jar.store('https://frames.example/', ['u=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  jar.store('https://www.frames.example/', ['w=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  const signal = new AbortController().signal;
+  const ask = (url: string, storageAccess: boolean, mode?: 'navigate') =>
+    network.fetcher('https://page.example/inbox')(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://frames.example/frame',
+        ...(mode ? { mode, destination: 'iframe' } : {}),
+        ...(storageAccess ? { storageAccess } : {}),
+      },
+      signal,
+    );
+  await ask('https://frames.example/a', false);
+  await ask('https://frames.example/b', true);
+  // another origin of its site, and its own origin by way of another
+  await ask('https://www.frames.example/c', true);
+  await ask('https://frames.example/d?to=https://www.frames.example/e', true);
+  // a navigation that keeps a document's storage access goes where it does
+  await ask('https://www.frames.example/f', true, 'navigate');
+  assert.deepEqual(seen, [
+    'frames.example/a -',
+    'frames.example/b u=1',
+    'www.frames.example/c -',
+    'frames.example/d u=1',
+    'www.frames.example/e -',
+    'www.frames.example/f w=1',
+  ]);
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
@@ -977,6 +1064,50 @@ test("a page's request is answered from a response kept for another query where 
   assert.equal(await get('a=9&b=2'), 'body 1');
   assert.equal(await get('a=1&b=3'), 'body 2');
   assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
+});
+
+test('a response\'s Clear-Site-Data "cache" has what its origin kept before it asked for again, and what another origin kept stays', async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.headers.host?.split(':')[0]}${req.url}`);
+    res.writeHead(200, {
+      'cache-control': 'max-age=3600',
+      ...(req.url === '/clear' ? { 'clear-site-data': '"cache"' } : {}),
+    });
+    res.end(`body ${seen.length}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const here = `http://127.0.0.1:${port}`;
+  const there = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${here}/page`);
+  const get = async (url: string) =>
+    (
+      await fetch(
+        { url, method: 'GET', headers: [], body: null, mode: 'cors' },
+        signal,
+      )
+    ).body;
+  assert.equal(await get(`${here}/r`), 'body 1');
+  assert.equal(await get(`${there}/r`), 'body 2');
+  assert.equal(await get(`${here}/r`), 'body 1', 'kept');
+  await get(`${here}/clear`);
+  assert.equal(await get(`${here}/r`), 'body 4', 'asked for again');
+  assert.equal(await get(`${there}/r`), 'body 2', "another origin's stays");
+  assert.equal(await get(`${here}/clear`), 'body 5', 'nor is it kept');
+  assert.deepEqual(seen, [
+    '127.0.0.1/r',
+    'localhost/r',
+    '127.0.0.1/clear',
+    '127.0.0.1/r',
+    '127.0.0.1/clear',
+  ]);
 });
 
 test('a header value is read with no space or tab after it, as HTTP parses a field, which the runtime keeps', async (t) => {

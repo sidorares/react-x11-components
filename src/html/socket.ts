@@ -32,6 +32,11 @@ export interface WebSocketConnectRequest {
    *  Access, `targetAddressSpace`): a connection to a host in another is
    *  failed. Absent where the page named none. */
   targetAddressSpace?: 'local' | 'loopback' | 'public';
+  /** Whether the document that opened it has storage access (Storage
+   *  Access API 3.1): a handshake to its own site carries its unpartitioned
+   *  cookies where the network blocks another site's. Absent for a
+   *  worker's, which inherits none. */
+  storageAccess?: boolean;
 }
 
 /** What the connection was established with. */

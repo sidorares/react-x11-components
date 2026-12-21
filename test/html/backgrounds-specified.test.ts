@@ -218,3 +218,44 @@ test('the background shorthand is its longhands, a layer at a time, and composes
     '',
   );
 });
+
+test('a -webkit- gradient is read as the gradient it draws, its keywords where it starts and its angle from the right (the Compat Standard)', async () => {
+  const { unprefixedGradient } =
+    await import('../../src/html/css/webkit-gradient.js');
+  const { gradientSyntax } =
+    await import('../../src/html/css/gradient-syntax.js');
+  assert.equal(
+    unprefixedGradient('-webkit-linear-gradient(top, green 50%, red 50%)'),
+    'linear-gradient(to bottom, green 50%, red 50%)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-linear-gradient(left top, red, blue)'),
+    'linear-gradient(to right bottom, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-repeating-linear-gradient(0deg, red, blue)'),
+    'repeating-linear-gradient(90deg, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-radial-gradient(1px 2px, 3% 4%, red, blue)'),
+    'radial-gradient(3% 4% at 1px 2px, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-radial-gradient(circle cover, red, blue)'),
+    'radial-gradient(circle farthest-corner, red, blue)',
+  );
+  assert.equal(unprefixedGradient('linear-gradient(red, blue)'), undefined);
+  // a negative radius, and a stop whose colour is not first, are none
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, -3% 4%, red, blue)'),
+    false,
+  );
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, 3% 4% red, blue)'),
+    false,
+  );
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, 0% 4%, red, blue)'),
+    true,
+  );
+});
