@@ -8547,8 +8547,14 @@ what its first-party pages made. A worker is handed its owner's
 (`WorkerInit.storage`, `storagePartition`), which it has no frames to work
 out, and its caches and which shared worker thread it joins go by it. **What
 a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
-third party reads the first party's. The service worker registry still keys
-by origin.
+third party reads the first party's. **The service worker registry keys a
+registration by its key and its scope** (`Registration.key`, `slot`): a
+client, a job and a navigation say their key (`ServiceClient.key`,
+`Job.key`, `HtmlServiceWorkerRequest.storageKey`, worked out for a frame as
+its document's would be, `storageKeyOfFrame`), and every comparison that
+was by origin is by key, the store's and a script's own origin aside. A
+third party's registration is this process's alone: the store keeps a scope
+once, so it is never saved, and `controls` asks the registry for it.
 
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract

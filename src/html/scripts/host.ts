@@ -5358,12 +5358,20 @@ export class DomHost {
    */
   storageKey(): string {
     if (this.storagePartition) return this.storagePartition;
-    const origin = this._origin();
+    return this._keyFrom(this._origin(), this.frameParent);
+  }
+  /** The storage key a document of `url` would have in a frame of this
+   *  document's: what a navigation of the frame is answered by. */
+  storageKeyOfFrame(url: string): string {
+    return this._keyFrom(originOf(url) || 'null', this);
+  }
+  /** A storage key of `origin` under `parent` and the documents around it. */
+  private _keyFrom(origin: string, parent: DomHost | null): string {
     if (origin === 'null') return origin;
     const own = originSite(origin);
     let root: DomHost = this;
     let crossAncestor = false;
-    for (let host = this.frameParent; host; host = host.frameParent) {
+    for (let host = parent; host; host = host.frameParent) {
       root = host;
       const at = host._origin();
       if (at === 'null' || originSite(at) !== own) crossAncestor = true;
@@ -25665,8 +25673,11 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    // the registrations of the key the frame's document will have, a third
+    // party's apart from its first party's
+    const storageKey = this.storageKeyOfFrame(request.url);
     // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url)) {
+    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
@@ -25684,6 +25695,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          storageKey,
         },
         signal,
       );
