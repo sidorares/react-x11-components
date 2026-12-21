@@ -56,6 +56,7 @@ import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
   parseModifiedUrl,
@@ -9579,6 +9580,10 @@ function expandStops(
 
 /** A gradient function's image, where it is one this draws. */
 function parseGradient(text: string, ctx: UnitContext): Gradient | null {
+  // a prefixed one draws as the unprefixed gradient it is written again as
+  const plain = unprefixedGradient(text);
+  if (plain === null) return null;
+  if (plain !== undefined) text = plain;
   return (
     parseLinearGradient(text, ctx) ??
     parseRadialGradient(text, ctx) ??
