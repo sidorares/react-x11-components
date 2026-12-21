@@ -24101,25 +24101,6 @@ export class DomHost {
     return area;
   }
 
-  /**
-   * The key the document's storage is kept by (Storage Partitioning,
-   * HTML 7.1.3's storage key): its origin, and where the top-level
-   * document is of another site, that site too, so another site's frame
-   * shares no `localStorage`, `sessionStorage` or IndexedDB with its own
-   * site's top-level documents, nor with the frames of its origin under a
-   * third site. A storage keeps an area by this string as it would by an
-   * origin.
-   */
-  storageKey(): string {
-    const origin = this._origin();
-    let root: DomHost = this;
-    while (root.frameParent) root = root.frameParent;
-    const top = originOf(root.top);
-    if (origin === 'null' || top === 'null') return origin;
-    const site = originSite(top);
-    return originSite(origin) === site ? origin : `${origin} ^${site}`;
-  }
-
   /** A copy of this window's `sessionStorage`, for a window it opens with
    *  an opener (HTML 7.2.2.1, "window open steps": the new top-level
    *  traversable's session storage is a copy of its opener's): every area
