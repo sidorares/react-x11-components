@@ -155,6 +155,7 @@ import {
   isInlineLevel,
   relativeOffset,
   translationOf,
+  ownBackShown,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -7547,7 +7548,9 @@ function paintContent(
     if (stacked) for (const child of stacked) paintStacked(ctx, child, options);
     return;
   }
-  const visible = box.style.visibility === 'visible';
+  // a box that shows the back it hides draws what it holds and nothing of
+  // its own (`ownBackShown`)
+  const visible = box.style.visibility === 'visible' && !ownBackShown(box);
   if (visible && box.style.backdropFilter) {
     paintBackdrop(ctx, box, options);
   }

@@ -10852,6 +10852,10 @@ bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
 fall back to the box's own flattened transform. Two planes that cross are
 drawn one over the other, where a browser splits them.
+A box that preserves 3D and shows the back it hides draws what it holds and
+nothing of its own (`ownBackShown`): what it holds is in its context, each
+with a back of its own, as Chrome has it, where a box that flattens is
+nowhere.
 The root paints a sorted box past the boxes it is in, so their overflow
 clips are pushed for it first, each in its own plane (`pushContextClips`):
 `overflow: clip` and paint containment are no grouping properties, and a
