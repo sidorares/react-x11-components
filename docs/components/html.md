@@ -6692,6 +6692,14 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   It is held to the policies its own response brings, by its `nonce`.
   An `imagesrcset` one, as a `<link>`'s, chooses its candidate once the
   document has a viewport to choose for.
+- **A 103's `rel=preload` links are its Early Hints**: `HtmlNetwork`'s
+  `document` answers the first 103 of a navigation as `earlyHints` (one before
+  a redirect to another origin is dropped), and a host hands them on
+  (`earlyHints`, or `scripts.earlyHints`).
+  Each is asked for as a header's preload is, held to the 103's own policies,
+  and its entry says `initiatorType: "early-hints"`; the final response's
+  same link is that preload, and no second one.
+  They are asked for once the document is in, not as the 103 arrives.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

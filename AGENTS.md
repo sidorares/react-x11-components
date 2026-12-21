@@ -5802,6 +5802,22 @@ markup's or the header's, is chosen for the viewport the document is laid
 out in** (`_preloadSets`, from `_update`), never for a width before there is
 one, which chose the narrowest candidate and then the right one as well.
 
+**A 103's preloads are the document's Early Hints, read with its `Link`
+header** (`earlyHints`, HTML 7.4.6). undici's `fetch` goes past an
+informational response, so the dispatcher `keepingFetchMode` hands it is
+what hears one (`hearingInterim`, both handler APIs), and `_send` notes the
+first on its hop (`ResourceHop.earlyHints`, `interimAt`), which
+`earlyHintsOf` keeps of a navigation: the first 103, dropped by a redirect
+to another origin, after which none is read. `_headerLinks` reads them
+before the final response's links, each held to the 103's own policies and
+marked (`EARLY_HINT_LINKS`, which `initiatorOf` names `early-hints`), and a
+final link the same as one is that preload. Two things are load-bearing.
+**A host that loads a document hands its `earlyHints` on** with its
+`headers`, `scripts.earlyHints` where scripts run, or nothing is preloaded
+early. And **they are asked for once the document is in, not as the 103
+comes**: a server that holds its final response until the preload arrives
+(WPT's `preload-finished-before-final-response`) waits out its time.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first

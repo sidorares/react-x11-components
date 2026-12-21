@@ -734,6 +734,15 @@ export interface HtmlProps {
    */
   headers?: [string, string][];
   /**
+   * The headers of the Early Hints response (a 103, RFC 8297) the
+   * document's navigation kept (`HtmlNetwork`'s `document` answers them as
+   * `earlyHints`): each `rel=preload` of its `Link` is asked for as the
+   * response's own `Link` preloads are, held to the 103's own policies, and
+   * timed as `initiatorType: "early-hints"`. Where scripts run,
+   * `scripts.earlyHints` says the same, and is read first. Default: none.
+   */
+  earlyHints?: [string, string][];
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1781,6 +1790,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     stylesheet,
     charset,
     headers: props.headers,
+    earlyHints: props.earlyHints,
     baseUrl,
     look,
     selectionColor,

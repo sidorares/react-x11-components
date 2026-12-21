@@ -140,6 +140,7 @@ import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
   fetchIsRuntimes,
   fetchModeOf,
+  type InterimHeaders,
   keepingFetchMode,
   loadHttp2Fetch,
   loadHttp2WebSocket,
@@ -281,6 +282,10 @@ export type HtmlTransport = (
      *  cookies set on the way, and sends the first hop's `Sec-Fetch-*` to
      *  the rest. */
     redirect: 'follow' | 'manual';
+    /** Told each informational response the request is answered with
+     *  before its response, a 103's `Link` among them (Early Hints,
+     *  RFC 8297). A transport that hears none says nothing. */
+    onInterim?: InterimHeaders;
   },
 ) => Promise<ResponseLike>;
 
@@ -653,6 +658,27 @@ export interface HtmlDocumentHop {
 
 /** A document on its way: the head of the response, and the body as it
  *  arrives. */
+/**
+ * The Early Hints a navigation keeps, of the hops it made (HTML 7.4.6, "process
+ * early hint headers"): the first 103 response's headers, which a redirect to
+ * another origin drops, and past which no later 103 is read. Null where none
+ * is kept.
+ */
+export function earlyHintsOf(
+  hops: readonly ResourceHop[],
+): [string, string][] | null {
+  let kept: [string, string][] | null = null;
+  let origin: string | null = null;
+  for (const hop of hops) {
+    if (hop.preflight) continue;
+    const at = originOf(hop.url);
+    if (origin !== null && at !== origin) kept = null;
+    origin = at;
+    if (!kept && hop.earlyHints) kept = hop.earlyHints;
+  }
+  return kept;
+}
+
 export interface DocumentResponse {
   url: string;
   /** Whether a redirect brought it — after a POST, the GET that the
@@ -682,6 +708,9 @@ export interface DocumentResponse {
   /** It is a prefetch's response (`HtmlNetwork.prefetch`), which a page's
    *  navigation timing says (`deliveryType`). */
   prefetched?: boolean;
+  /** The headers of the Early Hints its navigation keeps (`earlyHintsOf`,
+   *  `HtmlScripts.earlyHints`), where a 103 came before it. */
+  earlyHints?: [string, string][];
   /** What its fetch was timed at, on the clock a page reads, for the
    *  document's navigation entry (`HtmlScripts.navigationTiming`): each hop
    *  as it was sent and answered, and the end of its body as that is read.
@@ -1138,7 +1167,14 @@ export class HtmlNetwork {
     if (!clock) return answered(trimmedHeaders(await this._sendNow(url, init)));
     const hop: ResourceHop = { url, sent: timingNow() };
     clock.hops.push(hop);
-    const response = trimmedHeaders(await this._sendNow(url, init));
+    // the first informational response of the hop, a 103's Early Hints
+    const onInterim: InterimHeaders = (status, headers) => {
+      if (hop.interimAt === undefined) hop.interimAt = timingNow();
+      if (status === 103 && !hop.earlyHints) hop.earlyHints = headers;
+    };
+    const response = trimmedHeaders(
+      await this._sendNow(url, { ...init, onInterim }),
+    );
     hop.answered = timingNow();
     hop.status = response.status;
     hop.headers = [...response.headers.entries()];
@@ -1197,7 +1233,7 @@ export class HtmlNetwork {
     // fetch"), where this network did all of that and sent the validator as
     // its own cache's: `force-cache`, which no `fetch` without a cache reads
     // past that step, leaves the request as it is
-    const { streamedBody, ...sent } = init;
+    const { streamedBody, onInterim, ...sent } = init;
     const cached = CONDITIONAL.some((name) => name in sent.headers)
       ? { ...sent, cache: 'force-cache' as const }
       : sent;
@@ -1206,9 +1242,15 @@ export class HtmlNetwork {
     const rest = own
       ? {
           ...cached,
-          dispatcher: keepingFetchMode(own, fetchModeOf(sent.headers)),
+          dispatcher: keepingFetchMode(
+            own,
+            fetchModeOf(sent.headers),
+            onInterim,
+          ),
         }
-      : cached;
+      : http2 && onInterim
+        ? { ...cached, onInterim }
+        : cached;
     // HTTP/1.1 sends names as written, and HTTP/2 in lower case, which
     // node's own `http2` makes of them: the fetch that may speak HTTP/2 asks
     // for it, and a server that offers none, as WPT's is, is spoken to in
@@ -2670,6 +2712,7 @@ export class HtmlNetwork {
     this._responded(id, response, url);
     stall.progress();
     const { type, charset } = contentType(response.headers.get('content-type'));
+    const hints = earlyHintsOf(clock.hops);
     return {
       url: response.url || url,
       redirected: response.redirected,
@@ -2690,6 +2733,7 @@ export class HtmlNetwork {
       ),
       hold: stall.hold,
       timing: clock,
+      ...(hints && { earlyHints: hints }),
     };
   }
 
@@ -3429,6 +3473,8 @@ export class HtmlNetwork {
     prefetched: boolean;
     /** What its fetch was timed at (`HtmlScripts.navigationTiming`). */
     timing?: ResourceClock;
+    /** Its navigation's Early Hints (`HtmlScripts.earlyHints`). */
+    earlyHints?: [string, string][];
   }> {
     const signal = options.signal ?? new AbortController().signal;
     const from = options.source;
@@ -3469,6 +3515,7 @@ export class HtmlNetwork {
       redirects: response.redirects ?? [],
       prefetched: response.prefetched === true,
       ...(response.timing && { timing: response.timing }),
+      ...(response.earlyHints && { earlyHints: response.earlyHints }),
     };
   }
 
