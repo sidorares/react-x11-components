@@ -1368,6 +1368,15 @@ async function driver(what: string, body: string | null): Promise<string> {
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'storage-access') {
+    const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
+      origin?: string;
+      embedding?: string;
+      blocked?: boolean;
+    };
+    current?.cookies.setThirdParty(!blocked, origin || '*', embedding || '*');
+    return '{}';
+  }
   if (what === 'cookies') {
     const { url, name } = JSON.parse(body ?? '{}') as {
       url?: string | null;
