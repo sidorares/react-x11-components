@@ -8575,6 +8575,12 @@ closes a way out a DOM binding opens by accident:
   `worker-src` is asked of the script in the host's `sw` op, before the
   registry hears of it (`_swRefused`), where nothing held one to the page's
   policies; a refusal is a `SecurityError` and the document's violation.
+  So is what a module worker's graph imports while the job that made it
+  runs (`Job.allows`, `ServiceClientSeams.workerAllowed`, asked in
+  `_importScript`): the graph is fetched under the job's client, so an
+  import its `worker-src` refuses fails the registration with a `TypeError`
+  and is the document's violation. **The job holds the client only until
+  the worker has run once** (`version.allows` is let go of after `_start`).
 - **`_held` is a field a page can write**, so the host never believes what came
   with it: a body held by number goes on under `OPAQUE_HEAD` whatever head the
   realm sent (`_serviceSaid`, `_cacheOp`), and a forged number can draw an image

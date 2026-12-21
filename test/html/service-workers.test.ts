@@ -618,6 +618,49 @@ navigator.serviceWorker.register('/sw.js').then(function () {
   assert.ok(!site.asked.includes('/sw.js'), 'its script was never asked for');
 });
 
+test("a module service worker's import its document's worker-src refuses fails the registration and tells the document of the violation", async (t) => {
+  // WPT's content-security-policy/worker-src/service-worker-static-import-
+  // blocked: the graph is fetched under the client that registered it, so
+  // its policies hold every import to worker-src, where they held only the
+  // main script
+  const other = await serve(
+    { '/dep.js': ['text/javascript', 'export const x = 1;'] },
+    t,
+  );
+  const site = await serve(
+    {
+      '/page': `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="worker-src 'self'">
+<p id="out"></p><script>
+var seen = '';
+document.addEventListener('securitypolicyviolation', function (e) {
+  seen = e.effectiveDirective + ' ' + e.blockedURI;
+});
+navigator.serviceWorker.register('/sw.js', { type: 'module' }).then(function () {
+  document.getElementById('out').textContent = 'registered';
+}, function (e) {
+  setTimeout(function () {
+    document.getElementById('out').textContent = e.name + ' ' + seen;
+  }, 50);
+});
+</script>`,
+      '/sw.js': [
+        'text/javascript',
+        `import { x } from '${other.url('/dep.js')}'; self.oninstall = function () {};`,
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    `TypeError worker-src ${other.url('/dep.js')}`,
+  );
+  assert.ok(!other.asked.includes('/dep.js'), 'its import was never asked for');
+});
+
 test('a worker routes what it added routes for to the network and to its cache, and hears the rest', async (t) => {
   if (
     typeof (globalThis as { URLPattern?: unknown }).URLPattern !== 'function'
