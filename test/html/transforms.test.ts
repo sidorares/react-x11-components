@@ -1952,3 +1952,25 @@ metric(
     );
   },
 );
+
+metric(
+  'a box that preserves 3D and shows the back it hides draws what it holds, and nothing of its own',
+  async () => {
+    // CSS Transforms 2, 7: what a preserve-3d box holds is in its context,
+    // each with a back of its own, so only the box's own painting is
+    // turned away, as Chrome has it (WPT's css-transforms
+    // composited-under-rotateY-180deg-preserve-3d)
+    const { result } = await render(
+      PAGE +
+        '<div style="transform:rotateY(180deg);width:100px;height:100px;' +
+        'background:#ff0000;backface-visibility:hidden;' +
+        'transform-style:preserve-3d">' +
+        '<div style="width:50px;height:100px;background:#0000ff"></div>' +
+        '</div>',
+    );
+    await act();
+    // the child, mirrored to the right half; the box's red nowhere
+    await expectPixel(result.ctx, 75, 50, BLUE, { message: 'what it holds' });
+    await expectPixel(result.ctx, 25, 50, WHITE, { message: 'not its own' });
+  },
+);

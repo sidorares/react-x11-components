@@ -15773,8 +15773,13 @@ function localMatrix4(box: Box, ox: number, oy: number): Mat4 | null {
 function placedThrough(box: Box, placed: Mat4, backface = true): Placed | null {
   const style = box.style;
   if (backface && style.backfaceVisibility === 'hidden' && facesAway(placed)) {
-    return NOWHERE;
-  }
+    // what a box that preserves 3D holds is in its context, each with a
+    // back of its own: only the box's own painting is turned away, as
+    // Chrome has it (WPT's css-transforms
+    // composited-under-rotateY-180deg-preserve-3d)
+    if (!preserves3d(box)) return NOWHERE;
+    BACK_SHOWN.add(box);
+  } else if (backface) BACK_SHOWN.delete(box);
   const p = projectionOf(placed);
   // the furthest any corner of the box is: none in front of the viewer, and
   // nothing of it is seen
@@ -15934,6 +15939,17 @@ export function placed3d(box: Box, backface = true): Placed | null {
     return NOWHERE;
   }
   return placedThrough(box, seen ? multiply4(seen, acc) : acc, backface);
+}
+
+/** The boxes that preserve 3D and were last placed showing the back they
+ *  hide (`placedThrough`): what they hold is drawn, and nothing of their
+ *  own (`ownBackShown`). */
+const BACK_SHOWN = new WeakSet<Box>();
+
+/** Whether a box that preserves 3D shows the back it hides as it was last
+ *  placed, which paint draws nothing of its own for. */
+export function ownBackShown(box: Box): boolean {
+  return BACK_SHOWN.has(box);
 }
 
 /** Whether a box a 3D rendering context sorts shows the back its
