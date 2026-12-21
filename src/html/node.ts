@@ -12867,6 +12867,18 @@ export class HtmlViewNode extends Node {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
     }
+    // a customizable select's picker (CSS UI 4), of any select, as Chrome
+    // answers it: what its rules make of it, inheriting from the select,
+    // and never the select's own style, whose `appearance` is not its
+    if (pseudo === 'picker(select)') {
+      if (tagOf(element) !== 'select') return null;
+      const own = cascade.selectPartStyleFor(element, 'picker', style);
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
+    }
     if (pseudo === 'backdrop') {
       // an element's in the top layer, before its box: placed by a position
       // option, it has the option's style (CSS Anchor Positioning 1, 6.2)
