@@ -134,6 +134,11 @@ export interface ServiceClientSeams {
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
+  /** Whether its policies let a module service worker it registers import
+   *  `url`, telling the violation where they do not: the graph is fetched
+   *  under the job's client (Service Workers 1, "Update", its fetch of a
+   *  module worker script graph), each request a `serviceworker`'s. */
+  workerAllowed?(url: string): boolean;
 }
 
 interface Version {
@@ -170,6 +175,9 @@ interface Version {
   skipped: (() => void)[];
   /** The rules it added as it installed (`addRoutes`), in their order. */
   routes: RouterRule[];
+  /** While the job that made it runs, what its client's policies say of a
+   *  module it imports (`ServiceClientSeams.workerAllowed`). */
+  allows?: (url: string) => boolean;
 }
 
 interface Registration {
@@ -211,6 +219,9 @@ interface Job {
    *  the job's referrer). Absent for a soft update, which no client asked
    *  for. */
   referrer?: string;
+  /** What the client that asked for it lets a module worker import, for
+   *  the graph its update fetches (`ServiceClientSeams.workerAllowed`). */
+  allows?: (url: string) => boolean;
   /** Those waiting on it: an equivalent job joins the one queued. */
   answers: {
     resolve(registration: Registration | boolean): void;
@@ -1124,6 +1135,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     if (version.state !== 'parsed' && version.state !== 'installing') {
       return null;
     }
+    // a module's import is its graph's, fetched under the job's client
+    if (version.type === 'module' && version.allows && !version.allows(url)) {
+      return null;
+    }
     try {
       const script = await this._fetchScript(
         url,
@@ -1313,7 +1328,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.referrerPolicy = referrerPolicy ?? '';
     version.csp = csp ?? [];
     version.scripts.set(job.script, script);
+    version.allows = job.allows;
     const ran = await this._start(version);
+    // the graph is fetched by the time it has run once: its imports past
+    // that are no job's, and the client is not held
+    version.allows = undefined;
     if (!ran) {
       this._forget(version);
       this._dropEmpty(registration);
@@ -1981,6 +2000,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           updateViaCache: m.updateViaCache ?? 'imports',
           key: client.key,
           referrer: client.url,
+          allows: client.seams.workerAllowed?.bind(client.seams),
           answers: [this._answers(answer)],
         });
         return null;

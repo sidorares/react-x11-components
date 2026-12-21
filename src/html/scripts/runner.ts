@@ -1073,6 +1073,10 @@ export class ScriptRunner {
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
         blob: (url) => this._blobOf(url),
+        workerAllowed: (url) => {
+          this.host.cspScan();
+          return this.host.csp.request({ url, destination: 'serviceworker' });
+        },
       },
       parent,
     );
