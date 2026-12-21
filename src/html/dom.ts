@@ -7710,13 +7710,18 @@ export function createText(data: string): Text {
  *  shadowrootmode>` left a template: `attachShadow` makes a shadow root.
  *  Not streaming: a fragment is small by definition, and an app calling
  *  this already has the whole string. `context` is the element it is read
- *  as the content of, which says what it is in a drawing. */
+ *  as the content of, which says what it is in a drawing, and `scripting`
+ *  whether the document it is read for runs scripts. */
 export function parseFragment(
   html: string,
   declarative = false,
   context: Element | null = null,
+  scripting = false,
 ): ChildNode[] {
   const { parser, handler } = createParser(declarative);
+  // where the context's document runs scripts, a `<noscript>` holds its
+  // content as text (HTML 13.4, the fragment parser's scripting flag)
+  if (scripting) parser.setScripting(true);
   if (context) {
     // hung off it while it is read, for `namespaceIn` to go on up
     handler.root.parent = context;
