@@ -299,6 +299,12 @@ export function installDom(
   /** Whether the attribute being set is one `setAttributeNS` gave a
    *  namespace: a `src` of another namespace's loads no media element. */
   let settingInNamespace = false;
+  /** The namespace of the attribute being set, null for none. */
+  let settingNamespace: string | null = null;
+  /** Whether the value being set was held to Trusted Types already
+   *  (`setAttributeNode`), which a second check would hand the default
+   *  policy again. */
+  let attrChecked = false;
   /** What a change to the tree does to the media elements choosing a
    *  source (`mediaTreeOp`, in "loading"), once that code has run: asked
    *  before the op, it hands back what to do after it, or null. */
@@ -13338,9 +13344,27 @@ export function installDom(
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
+    // DOM's "set an existing attribute value": held to Trusted Types by its
+    // namespace and local name first, then changed on the element it is an
+    // attribute of now, which the default policy may have taken it off or
+    // moved it to, and nothing more where it is none's
     set value(v: Any) {
-      this._value = str(v);
-      if (this._el) this._el.setAttribute(this._name, this._value);
+      if (!this._el) {
+        this._value = str(v);
+        return;
+      }
+      const ns = this._namespace();
+      const checked = this._el._trustedAttrValue(this.localName, ns, v);
+      this._value = str(checked);
+      const el = this._el;
+      if (!el) return;
+      attrChecked = true;
+      try {
+        if (ns === null) el._setAttr(this._name, checked);
+        else el.setAttributeNS(ns, this._name, checked);
+      } finally {
+        attrChecked = false;
+      }
     }
     get nodeValue(): string {
       return this.value;
@@ -13570,19 +13594,53 @@ export function installDom(
       if (!(attr instanceof Attr)) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
-      if (attr._el === this) return attr;
-      if (attr._el) {
+      // DOM's "set an attribute", in its order: the value Trusted Types
+      // takes first, whose default policy may change the element, then
+      // whether the attribute is another element's, then the attribute it
+      // replaces, as the policy left them
+      const ns = attr._namespace();
+      const value = this._trustedAttrValue(attr.localName, ns, attr.value);
+      if (attr._el && attr._el !== this) {
         throw new DOMException(
           'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
           'InUseAttributeError',
         );
       }
-      const old = this.getAttributeNode(attr.name);
+      const old =
+        ns === null
+          ? this.getAttributeNode(attr.name)
+          : this.getAttributeNodeNS(ns, attr.localName);
+      if (old === attr) return attr;
       if (old) detachAttr(old);
-      this.setAttribute(attr.name, attr._value);
+      attrChecked = true;
+      try {
+        if (ns === null) this._setAttr(attr.name, value);
+        else this.setAttributeNS(ns, attr.name, value);
+      } finally {
+        attrChecked = false;
+      }
+      attr._value = value;
       attr._el = this;
       attrsOf(this).set(attr.name, attr);
       return old;
+    }
+    /** An attribute's value as a Trusted Types sink takes it, where the
+     *  document requires them ("get Trusted Types-compliant attribute
+     *  value"): what the policy makes of a string, or the value as it is.
+     *  Asked of the element's node document's global (Trusted Types 4.1.3),
+     *  which is this realm's for its own document and one with no window of
+     *  its own, a DOMParser's: one moved into another window's document is
+     *  that window's to hold. */
+    _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
+      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      const sink = ttOf.sinkOfAttribute(
+        this.localName,
+        this.namespaceURI ?? HTML_NS,
+        local,
+        ns,
+        this.constructor?.name ?? 'Element',
+      );
+      return sink ? trustedString(value, sink[0], sink[1]) : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -13675,15 +13733,15 @@ export function installDom(
       // a DOMParser's: one moved into another window's document is that
       // window's to hold. And never of `toggleAttribute`, whose empty value
       // no browser holds to it (WPT's `Element-toggleAttribute`)
-      if (ttOf?.required && !togglingAttribute && ttHoldsHere(this)) {
-        const sink = ttOf.sinkOfAttribute(
-          this.localName,
-          this.namespaceURI ?? HTML_NS,
-          n,
-          null,
-          this.constructor?.name ?? 'Element',
+      // a sink by its namespace and local name: an attribute of another
+      // namespace's is none, nor one `setAttributeNS` wrote in capitals
+      if (!togglingAttribute && !attrChecked) {
+        const colon = settingNamespace === null ? -1 : n.indexOf(':');
+        value = this._trustedAttrValue(
+          n.slice(colon + 1),
+          settingNamespace,
+          value,
         );
-        if (sink) value = trustedString(value, sink[0], sink[1]);
       }
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
@@ -13744,11 +13802,14 @@ export function installDom(
         call('attrSpace', this._id, key, '');
       }
       const was = settingInNamespace;
+      const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
+      settingNamespace = ns ? str(ns) : null;
       try {
         this._setAttr(key, value);
       } finally {
         settingInNamespace = was;
+        settingNamespace = wasNamespace;
       }
     }
     removeAttribute(name: Any): void {
@@ -35064,8 +35125,20 @@ export function installDom(
       attr._doc = this;
       return attr;
     }
-    createAttributeNS(_ns: Any, name: Any): Any {
-      return this.createAttribute(String(name).replace(/^.*:/, ''));
+    // its name as written and its namespace (DOM 4.5), which a Trusted
+    // Types sink is told apart by
+    createAttributeNS(ns: Any, name: Any): Any {
+      const n = str(name);
+      if (!/^[^\s\0/=>"']+$/.test(n)) {
+        throw new DOMException(
+          `The qualified name provided ('${n}') contains an invalid character.`,
+          'InvalidCharacterError',
+        );
+      }
+      const attr = new Attr(n, null);
+      attr._ns = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      attr._doc = this;
+      return attr;
     }
     createComment(data: Any): Any {
       return wrap(Number(call('create', 'comment', str(data), this._id)));
@@ -67996,7 +68069,11 @@ export function installDom(
       eventHandler: (name: string) =>
         handlerOn(G.HTMLElement?.prototype, name) ||
         handlerOn(G.HTMLBodyElement?.prototype, name) ||
-        handlerOn(G.HTMLMediaElement?.prototype, name),
+        handlerOn(G.HTMLMediaElement?.prototype, name) ||
+        // a SMIL element's, which `smil.ts` runs (SVG 2, 19.2.2)
+        name === 'onbegin' ||
+        name === 'onend' ||
+        name === 'onrepeat',
     });
     for (const name of Object.getOwnPropertyNames(tt.interfaces)) {
       define(name, (tt.interfaces as Any)[name]);
