@@ -560,6 +560,42 @@ test("a plaintext-only host's insertParagraph and insertLineBreak commands are a
   );
 });
 
+test('Enter in a plaintext-only host breaks its line by the white space where it goes, and a line it ends is held by a <br>', async () => {
+  // WPT's plaintext-only/insertLineBreak, as Chromium has it: a line feed
+  // where the white space keeps one and a `<br>` where it does not, and the
+  // padding break no part of the text
+  const p = await editor('AB', 'contenteditable=plaintext-only');
+  await p.run(`
+    window.types = [];
+    e.addEventListener('beforeinput', (ev) => types.push(ev.inputType));
+    e.style.whiteSpace = 'normal';
+    e.focus();
+    select(e.firstChild, 1);
+    report();`);
+  await p.type('Enter');
+  const normal = await p.run('report(e.innerHTML)');
+  await p.run(`
+    e.style.whiteSpace = 'pre-wrap';
+    e.innerHTML = 'AB';
+    select(e.firstChild, 2);
+    report();`);
+  await p.type('Enter');
+  const kept = await p.run('report(e.innerHTML, types)');
+  const command = await p.run(`
+    e.innerHTML = '<ul><li>AB</li></ul>';
+    select(e.firstChild.firstChild.firstChild, 2);
+    document.execCommand('insertLineBreak');
+    report(e.innerHTML);`);
+  assert.deepEqual(
+    [normal, kept, command],
+    [
+      ['A<br>B'],
+      ['AB\n<br>', ['insertLineBreak', 'insertLineBreak']],
+      ['<ul><li>AB\n<br></li></ul>'],
+    ],
+  );
+});
+
 test("a plaintext-only host's insertHTML inserts the markup's text, a line a paragraph or a <br>, and nothing a page does not draw", async () => {
   // WPT's plaintext-only/insertHTML, as Chromium and Gecko insert it
   const p = await editor('', 'contenteditable=plaintext-only');
@@ -623,7 +659,8 @@ test('a host that cannot hold a paragraph breaks its line, and white space that 
       report(middle, e.innerHTML);`),
     [
       '<div style="white-space: pre-wrap">a\nb</div>',
-      '<div style="white-space: pre-wrap">a\nb\n\n</div>',
+      // the line a break at the block's end opens is held by a `<br>`
+      '<div style="white-space: pre-wrap">a\nb\n<br></div>',
     ],
   );
 });

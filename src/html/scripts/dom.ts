@@ -62236,6 +62236,16 @@ export function installDom(
     return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(ws);
   };
 
+  /** Whether a line break put in at a point is a line feed: where the
+   *  white space it is in keeps line feeds, as Chromium has a key put one
+   *  in a `plaintext-only` host. */
+  const feedsAt = (node: Any): boolean => {
+    const el = node.nodeType === 3 ? node.parentNode : node;
+    if (!el || el.nodeType !== 1) return false;
+    const ws = getComputedStyle(el).getPropertyValue('white-space');
+    return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(ws);
+  };
+
   /** The elements laid out as one thing of their own, which an edit takes
    *  whole: a line break, an image, a control. */
   const EDIT_ATOMS = new Set([
@@ -62581,11 +62591,13 @@ export function installDom(
         text.insertData(at, data);
         selection.collapse(text, at + data.length);
       } else {
-        const [n, o] = putBreak(keeps, node, offset);
+        // a line feed where the white space it goes in keeps one, else a
+        // `<br>`, whatever the host is (WPT's plaintext-only/insertLineBreak)
+        const [n, o] = putBreak(feedsAt(node), node, offset);
         // a break that ends its block lays out no line after it (CSS Text
-        // 3, 4.1.2): a second holds the line the caret goes to, as Chrome's
-        // InsertLineBreakCommand puts one in
-        if (!unitBeside(host, keeps, n, o, false, true)) putBreak(keeps, n, o);
+        // 3, 4.1.2): a `<br>` holds the line the caret goes to, as Chrome's
+        // InsertLineBreakCommand puts one in, a line feed or not before it
+        if (!unitBeside(host, keeps, n, o, false, true)) putBreak(false, n, o);
         selection.collapse(n, o);
       }
     }
@@ -63943,7 +63955,14 @@ export function installDom(
     } else if (key === 'Delete') {
       edit(host, word ? 'deleteWordForward' : 'deleteContentForward', null);
     } else if (key === 'Enter') {
-      edit(host, e.shiftKey ? 'insertLineBreak' : 'insertParagraph', null);
+      // a `plaintext-only` host holds one paragraph, so Enter breaks the
+      // line it is on, as Chromium has it (WPT's plaintext-only/
+      // insertLineBreak)
+      edit(
+        host,
+        e.shiftKey || plainHost() ? 'insertLineBreak' : 'insertParagraph',
+        null,
+      );
     } else if (
       [...key].length === 1 &&
       key.codePointAt(0)! >= 0x20 &&
