@@ -2667,10 +2667,18 @@ changed is read as the next request asks about the scope, and `clients` lists
 the clients of the process and no others. A site that talks between tabs
 through its worker's `matchAll` finds only its own.
 
-**What is not here.** Push, Background Sync and Periodic Sync: `PushManager`,
-`SyncManager` and `PeriodicSyncManager` are not on `window`, and a registration
-has no `pushManager`, `sync` or `periodicSync`, which is what a site that
-feature-detects them looks for, and the answer it has from a browser with none.
+**Push is there, with no push service behind it.** A registration has a
+`pushManager`, which checks the key a subscription is asked for with (base64url,
+and a point on P-256) and then rejects with `AbortError`, as Chrome does where
+it has no push service; `getSubscription` answers `null`, and a service worker
+has `PushEvent`, `PushMessageData` and `onpush`, which nothing fires.
+A page that found no `PushManager` took a path no browser takes, which is
+`Notification`'s rule too.
+
+**What is not here.** Background Sync and Periodic Sync: `SyncManager` and
+`PeriodicSyncManager` are not on `window`, and a registration has no `sync` or
+`periodicSync`, which is what a site that feature-detects them looks for, and
+the answer it has from a browser with none.
 A `<video>`'s and an `<audio>`'s source is the player's to open, so a worker does
 not hear it. A navigation's redirects are followed by the network, so a worker
 hears the first request of one and not each hop. `clients.openWindow` and `focus`

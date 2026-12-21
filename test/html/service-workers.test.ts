@@ -809,18 +809,36 @@ test('a worker and what it cached outlive the process, and answer the first navi
   assert.equal(await again.text('out'), 'app controlled');
 });
 
-test('a page looking for what is not here finds nothing it can trip on', async (t) => {
+test('a page finds a PushManager that checks its key and subscribes to no push service, and no Background Sync', async (t) => {
+  // Push API 3.3: a page that finds no PushManager takes a path no browser
+  // takes, so it is there as Notification is with no seam, and refuses to
+  // subscribe for want of a push service; Background Sync and Periodic Sync
+  // are not here at all
   const site = await serve(
     {
-      '/register': `<!doctype html><p id="state"></p><p id="out"></p><script>
+      '/register': `<!doctype html><p id="state"></p><p id="out"></p><p id="push"></p><script>
         navigator.serviceWorker.register('/sw.js').then(function (r) {
           document.getElementById('out').textContent = [
             'PushManager' in window, 'SyncManager' in window,
             'PeriodicSyncManager' in window, 'pushManager' in r, 'sync' in r,
-            'periodicSync' in r].join(' ');
-          return navigator.serviceWorker.ready;
-        }).then(function () {
-          document.getElementById('state').textContent = 'ready';
+            'periodicSync' in r,
+            PushManager.supportedContentEncodings.indexOf('aes128gcm') >= 0,
+            r.pushManager === r.pushManager].join(' ');
+          return navigator.serviceWorker.ready.then(function () {
+            var said = [];
+            function tell(e) { said.push(e.name); }
+            return r.pushManager.subscribe({ applicationServerKey: '' })
+              .catch(tell)
+              .then(function () {
+                return r.pushManager.subscribe({ applicationServerKey: '!' });
+              }).catch(tell)
+              .then(function () { return r.pushManager.getSubscription(); })
+              .then(function (s) {
+                said.push(String(s));
+                document.getElementById('push').textContent = said.join(' ');
+                document.getElementById('state').textContent = 'ready';
+              });
+          });
         });</script>`,
       '/sw.js': '',
     },
@@ -829,7 +847,14 @@ test('a page looking for what is not here finds nothing it can trip on', async (
   const keeper = new HtmlServiceWorkers();
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/register'), network, keeper);
-  assert.equal(await page.text('out'), 'false false false false false false');
+  assert.equal(
+    await page.text('out'),
+    'true false false true false false true true',
+  );
+  assert.equal(
+    await page.text('push'),
+    'InvalidAccessError InvalidCharacterError null',
+  );
 });
 
 /** A register page that says what became of the worker: `activated`, or

@@ -638,8 +638,9 @@ export interface HtmlScripts {
    * navigations of its scope as well as what its pages ask for, or `true` for
    * one of this `<Html>`'s own, which goes with it. A worker runs in a thread
    * of its own, answers `fetch` events, reaches its clients and keeps what it
-   * caches in `caches` (`HtmlStorage.caches`). Push, Background Sync and
-   * Periodic Sync are not here, and a page that looks for `PushManager` or
+   * caches in `caches` (`HtmlStorage.caches`). Push is there with no push
+   * service behind it, so a subscription is refused; Background Sync and
+   * Periodic Sync are not here, and a page that looks for
    * `registration.sync` finds nothing. Default false: a page has no
    * `navigator.serviceWorker`, which is what a site checks for.
    */
