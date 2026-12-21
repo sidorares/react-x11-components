@@ -284,6 +284,10 @@ export interface Forms {
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
   showPicker(el: Element): boolean;
+  /** Shut the picker that is down, if one is: an auto popover or a dialog
+   *  the page shows hides it, as HTML's "hide all popovers until" hides a
+   *  customizable select's picker, which is an auto popover. */
+  hidePickers(): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -1310,6 +1314,10 @@ export function useForms(options: FormsOptions): Forms {
       if (holdsOpen(widgets.triggerOf(el)) === false) return false;
       pickerChanged(el, true);
       return true;
+    },
+    hidePickers: () => {
+      const open = picker.current;
+      if (open) pickerChanged(open, false);
     },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);

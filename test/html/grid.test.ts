@@ -672,6 +672,28 @@ test("an orthogonal item with no line takes part in its column's baselines by th
   assert.strictEqual(rect('g').width, 75);
 });
 
+test('a vertical grid whose text is set sideways has its items synthesize their baselines at their under edges', async () => {
+  // CSS Box Alignment 3, 9.1: `text-orientation: sideways` keeps a
+  // vertical grid's dominant baseline the alphabetic one, so an item with
+  // no baseline across its columns synthesizes one at its line-under edge,
+  // its bottom on the page, and not half way across it, which is for the
+  // central one (WPT's grid-row-axis-self-baseline-synthesized-001)
+  const span =
+    '<span style="display:inline-block;width:50px;height:40px"></span>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:100px 200px / 200px 100px;' +
+      'justify-items:baseline;position:relative;line-height:0;' +
+      'writing-mode:vertical-lr;text-orientation:sideways">' +
+      '<div id="a" style="grid-area:1 / 1;height:200px"></div>' +
+      `<div id="b" style="grid-area:2 / 1;writing-mode:horizontal-tb">${span}</div>` +
+      '</div>',
+  );
+  const el = view(node);
+  const top = (id: string) => el.offsetRect(findById(el.document, id)!)!.y;
+  assert.deepStrictEqual(['a', 'b'].map(top), [0, 160]);
+});
+
 test('a vertical-lr grid lines its items up by their last baselines, its rows put back across', async () => {
   // CSS Box Alignment 3, 9.1: a vertical-lr grid is laid out as
   // vertical-rl and put back across (`reflectFrame`), and its items aligned

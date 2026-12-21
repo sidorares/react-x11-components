@@ -148,6 +148,10 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
   clientId?: string;
   /** Whether a reload made it. */
   reload?: boolean;
+  /** The storage key of the document a navigation makes, where that is a
+   *  third party's (`DomHost.storageKey`): only that key's registrations
+   *  answer it. Absent, its URL's origin. */
+  storageKey?: string;
 }
 
 /** What the network a registry stands on gives a worker: its own requests
@@ -214,9 +218,16 @@ export class HtmlServiceWorkers {
 
   /** Whether a registration's scope holds a URL: what a navigation asks
    *  first, and all it costs a site with no worker. */
-  controls(url: string): boolean {
+  controls(url: string, key?: string): boolean {
     const origin = originOf(url);
     if (!origin) return false;
+    // a third party's registrations are the registry's alone, which only
+    // a process that has made one has
+    if (key !== undefined && key !== origin) {
+      const registry = registryKept(this) as
+        { controlsKeyed(url: string, key: string): boolean } | undefined;
+      return registry?.controlsKeyed(url, key) ?? false;
+    }
     for (const { scope } of this.store.scopes(origin)) {
       if (inScope(url, scope)) return true;
     }

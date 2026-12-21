@@ -3606,6 +3606,27 @@ metric(
 );
 
 metric(
+  "a custom property a rule sets on a drawing's element is what a var() in its attributes and its children's reads",
+  async () => {
+    // WPT's svg/styling/css-var-on-length-attributes: `rect { --length:
+    // 100px }` set a custom property no element of the drawing read, since
+    // the drawing's cascade asked only the rules of its shapes' properties,
+    // so `width="var(--length)"` was no length and nothing was drawn
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} rect{--w:20px} g.k{--c:#00aa00}</style>' +
+        '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<svg width="40" height="10"><g class="k"><rect width="40" height="10" fill="var(--c)"/></g></svg>',
+      {},
+    );
+    await expectPixel(result.ctx, 10, 5, '#00aa00', { message: 'its width' });
+    await expectPixel(result.ctx, 30, 5, '#ffffff', { message: 'no wider' });
+    await expectPixel(result.ctx, 30, 15, '#00aa00', {
+      message: "its group's colour",
+    });
+  },
+);
+
+metric(
   "a shape in an inline SVG is painted as the document's rules say",
   async () => {
     // A rule's subject may be an element inside a drawing: `fill`, `stroke`
@@ -5130,6 +5151,34 @@ metric(
     await expectPixel(ctx, 60, 5, '#0000ff', { message: "a grid's line down" });
     await expectPixel(ctx, 55, 20, '#0000ff', { message: 'and across' });
     await expectPixel(ctx, 65, 15, '#ffffff', { message: 'inside a cell' });
+  },
+);
+
+metric(
+  'a hidden foreignObject draws what in it is visible, and nothing that inherits it hidden',
+  async (t) => {
+    withForeignObjects(t);
+    // WPT's foreign-object-visibility-hidden-visible-content: `SvgView`
+    // draws nothing hidden and handed no hidden object over, so a
+    // `visibility: visible` inside it was not drawn
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="40">' +
+        '<foreignObject width="40" height="40" visibility="hidden">' +
+        '<div style="width:20px;height:20px;background:#ff0000"></div>' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject>' +
+        '<g visibility="hidden"><foreignObject x="80" width="40" height="40">' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject></g></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#ffffff', { message: 'what is hidden' });
+    await expectPixel(ctx, 10, 30, '#00aa00', { message: 'what is visible' });
+    await expectPixel(ctx, 90, 10, '#00aa00', {
+      message: 'in an object in a hidden group',
+    });
   },
 );
 
