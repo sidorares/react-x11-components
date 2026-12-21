@@ -238,6 +238,17 @@ test('a script is let through by its nonce, its integrity, or under strict-dynam
   );
 });
 
+test("a nonce is the attribute's less the ASCII white space around it, and not less any inside it", () => {
+  // WPT's script-src/scriptnonce-basic-blocked
+  const run = (nonce: string) =>
+    inlineMatches(["'nonce-abc'"], 'script', 'alert(1)', nonce, digest);
+  assert.equal(run('abc'), true);
+  assert.equal(run('   abc \t\n'), true);
+  assert.equal(run('abc abc'), false);
+  assert.equal(run('   '), false);
+  assert.equal(run('\u00a0abc'), false, 'a no-break space is no white space');
+});
+
 test('inline content is let through by unsafe-inline only where nothing names a nonce or a hash', () => {
   const run = (
     list: string[],

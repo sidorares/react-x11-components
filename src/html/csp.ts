@@ -378,8 +378,12 @@ export function hashesOf(
 
 /** Whether a nonce is one the list names. */
 export function nonceMatches(list: readonly string[], nonce: string): boolean {
-  if (!nonce) return false;
-  return list.some((e) => NONCE.exec(e)?.[1] === nonce);
+  // the ASCII white space around an attribute's nonce is none of it, as
+  // browsers read it (WPT's script-src/scriptnonce-basic-blocked); white
+  // space inside it still makes it another nonce
+  const trimmed = nonce.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  if (!trimmed) return false;
+  return list.some((e) => NONCE.exec(e)?.[1] === trimmed);
 }
 
 const SCRIPT_LIKE = new Set([
