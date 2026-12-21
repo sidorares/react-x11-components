@@ -676,6 +676,7 @@ function waitFor<T>(
 }
 
 const host = new DomHost(new Document([]), seams, init.url);
+host.storagePartition = init.storage ?? null;
 // a blob URL's script has no response to say a policy, and has its owner's
 host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 // and its policies, which one fetched has from its response's headers
