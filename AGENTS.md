@@ -5995,7 +5995,10 @@ each styled all of the page again. Six things are load-bearing:
   pass too, in its place** (`_preparedLater`): an import map registered and
   an inline module's graph fetched at once took the base before a
   `<base>` an earlier script put in. Anything new the runner does as it
-  prepares a parser's script goes through it.
+  prepares a parser's script goes through it. So does an inline classic
+  script's policy check (`checkInline`, asked as its turn comes in `_run`):
+  asked as the page swept the frame, a refused script's violation was told
+  before the script before it had added the listener that reports it.
 - **A frame's document a script opened is read as it is written, by a
   parser of its own** (`DomHost._frameWrite`, HTML 8.4.2 and 8.4.3): a
   yielding `HtmlSource` per document, whose inline scripts run inside the

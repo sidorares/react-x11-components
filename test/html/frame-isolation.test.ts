@@ -2674,6 +2674,25 @@ test("a frame's document written with a script whose source is slow runs it, tho
   );
 });
 
+test("an inline script a frame's policies refuse is refused once the scripts before it ran, so one of them hears the violation", async () => {
+  // WPT's content-security-policy/script-src/srcdoc-doesnt-bypass-script-src:
+  // a frame's document is parsed whole before its scripts run, and every
+  // inline script was asked of its policies as the page swept it, so the
+  // second was refused, and its violation told, before the first had added
+  // the listener that reports it
+  const s = await scene(
+    `${`<script nonce="abc">
+      const f = document.createElement('iframe');
+      f.srcdoc = "<script nonce='abc'>addEventListener('securitypolicyviolation', function (e) { parent.console.log('violated', e.violatedDirective); });<\\/script><script>parent.console.log('ran', 'blocked one');<\\/script>";
+      document.body.appendChild(f);
+    <\/script>`}`,
+    {},
+    { headers: [['content-security-policy', "script-src 'nonce-abc'"]] },
+  );
+  assert.equal(await until(s, 'violated'), 'script-src-elem');
+  assert.ok(!s.logs.some((l) => l.includes('blocked one')), s.logs.join('\n'));
+});
+
 test("a frame's document opened again after its scripts took a realm of their own is parsed by that realm and loads again", async () => {
   // HTML 8.4.2: WPT's html5lib_write reuses each frame, `open`, `write` and
   // `close` a test at a time, and the second document of a frame whose
