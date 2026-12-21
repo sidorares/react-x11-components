@@ -8555,7 +8555,8 @@ first-party, and with the top-level site and whether a site around it is not
 its own where it is not, so another site's frame neither sees nor connects to
 what its first-party pages made. A worker is handed its owner's
 (`WorkerInit.storage`, `storagePartition`), which it has no frames to work
-out, and its caches and which shared worker thread it joins go by it. **What
+out, and its caches, which shared worker thread it joins, its
+`localStorage`, `sessionStorage` and IndexedDB go by it. **What
 a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
 third party reads the first party's. The service worker registry still keys
 by origin.
@@ -9115,7 +9116,11 @@ connection meets that first.
   opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
   and a change to it is told only in that window (`HtmlStorageChange.shed`):
   **anything new that reads or writes a session area asks
-  `_sessionArea`**, never `storage.session()`. `document.cookie`
+  `_sessionArea`**, never `storage.session()`. An area, and an IndexedDB
+  database, is kept and told by the document's storage key
+  (`DomHost.storageKey`, above), so another site's frame shares none with
+  its own site's documents.
+  `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A navigation request carries the
