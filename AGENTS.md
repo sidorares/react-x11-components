@@ -3424,6 +3424,15 @@ read; passed over, an `eval` with a `sourceURL` reported the document's
 script. **Anything new that reads where page code is reads an evaluated
 frame the same way.**
 
+**A `javascript:` URL is held to the policies of the document that asked
+for it** (HTML 7.4.2.2, "navigate": the request's policy container), and
+that may be another realm's: an opener setting its window's `location`.
+The host's `nav` check asks the running realm's policies first
+(`incumbentEntries`), where its violation is told, then the window's own,
+and the window's realm asks it whatever policies it has itself. **Anything
+new that checks a navigation's CSP from the realm of the window navigated
+asks whose code is running.**
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the
@@ -8335,7 +8344,11 @@ closes a way out a DOM binding opens by accident:
   current entry of its origin) — an index, a key looked up, `canGoBack`,
   `back()` — while `history` counts and steps through all of them; with no
   session the two are one list, which is why every test of a document's
-  own history passed either way. **A host follows the session, and a
+  own history passed either way. A frame's initial `about:blank` has its
+  Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
+  does nothing, so **a `location` reloads through the API only where it is
+  not disabled**, and through the host's `frameNavigate` otherwise: the
+  frame heard no `load` of its reload. **A host follows the session, and a
   document with no scripts is the host's to show it**: `onChange` tells a
   host each change a microtask after it (`changed`, in `session.ts`), which
   is how the example browser's address bar follows a single-page app's

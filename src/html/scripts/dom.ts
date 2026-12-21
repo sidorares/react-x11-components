@@ -21575,8 +21575,12 @@ export function installDom(
           at();
           const doc = frameDocumentOf(frame);
           const made = doc && frameSessions.get(doc);
-          if (made) void made.navigation.reload();
-          else call('frameNavigate', frame._id, at(), '', 'reload');
+          // where its entries and events are disabled — an initial
+          // `about:blank` — the Navigation API reloads nothing, and a
+          // location still reloads (HTML 7.2.4, "reload")
+          if (made && !made.session.ctx.disabled?.()) {
+            void made.navigation.reload();
+          } else call('frameNavigate', frame._id, at(), '', 'reload');
         },
       },
       toString: {
@@ -58028,9 +58032,11 @@ export function installDom(
     // nor where the policies of the document that asked refuse it, as
     // inline script whose text is the URL (CSP 3, 4.2.4, "Should navigation
     // request of type be blocked by Content Security Policy?")
+    // asked whatever this document's own are, since the document that
+    // asked may be another realm's, under policies of its own
     if (
       !held &&
-      cspOf?.policed &&
+      cspOf &&
       call(
         'csp',
         'nav',

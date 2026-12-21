@@ -23071,6 +23071,20 @@ export class DomHost {
         // no element where the document itself was sent there
         const node = b ? this._node(b) : null;
         const el = node instanceof Element ? node : null;
+        // the policies of the document whose code asked come first, where
+        // that is another realm's — an opener setting its window's
+        // `location` — as the request's policy container is its (HTML
+        // 7.4.2.2, "navigate"), and its violation is told there
+        if (!b) {
+          const running = incumbentEntries();
+          const asker = running && ENTRY_HOSTS.get(running);
+          if (asker && asker !== this && !asker._disposed) {
+            asker.cspScan();
+            if (!asker.csp.inline('navigation', text(a), '', null, {})) {
+              return false;
+            }
+          }
+        }
         return this.csp.inline('navigation', text(a), '', el, where);
       }
       default:
