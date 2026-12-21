@@ -794,6 +794,10 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
+   *  for a shared worker, which thread it connects to go by: its origin
+   *  alone where its owner is first-party. */
+  storage?: string;
   /** Whether its owner is a secure context, which a worker is if that is
    *  (HTML 8.1.3.5). */
   secure: boolean;
@@ -5338,6 +5342,37 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
+
+  /** The storage key a worker's thread was handed by its owner
+   *  (`WorkerInit.storage`), which a worker has no frames to work out. */
+  storagePartition: string | null = null;
+
+  /**
+   * What this document's storage is kept by (Storage, 4.4; the storage key
+   * Chromium partitions by): its origin, and where the top-level site is
+   * another or a document around it is of another site, that site and that
+   * bit too, so a third party's caches, shared workers and service workers
+   * are not the ones its first-party pages see. A first-party key is the
+   * origin alone, which is what every store kept before. An opaque origin
+   * keys nothing anyone else does.
+   */
+  storageKey(): string {
+    if (this.storagePartition) return this.storagePartition;
+    const origin = this._origin();
+    if (origin === 'null') return origin;
+    const own = originSite(origin);
+    let root: DomHost = this;
+    let crossAncestor = false;
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      root = host;
+      const at = host._origin();
+      if (at === 'null' || originSite(at) !== own) crossAncestor = true;
+    }
+    const topOrigin = originOf(root.top) || 'null';
+    const top = topOrigin === 'null' ? 'null' : originSite(topOrigin);
+    if (top === own && !crossAncestor) return origin;
+    return `${origin}^${top}${crossAncestor ? '^x' : ''}`;
+  }
 
   /** The flags a window this document opens starts with: its own, unless it
    *  lets its windows out of its sandbox. */
@@ -11167,6 +11202,7 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          storage: this.storageKey(),
           secure: this._secureContext(),
           ...(!init.shared &&
             this._isolationMode() === 'logical' && { isolated: true }),
@@ -26043,8 +26079,8 @@ export class DomHost {
    *  here, as it did on the way in. */
   private _cacheOp(n: number, json: string): void {
     const run = async (): Promise<unknown> => {
-      const origin = this._origin();
-      if (origin === 'null') return { error: 'SecurityError' };
+      if (this._origin() === 'null') return { error: 'SecurityError' };
+      const origin = this.storageKey();
       const ask = JSON.parse(json) as HtmlCacheAsk;
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {

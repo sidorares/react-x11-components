@@ -1860,6 +1860,56 @@ test("storage access is the host's to decide: a top-level or same-site document 
   assert.equal(top.bridge('storageAccess', 'request', made, 6), 'invalid');
 });
 
+test("a document's storage is kept by its origin where it is first-party, and by its top-level site and its ancestors' too where it is not", async () => {
+  // WPT's cache-storage/cross-partition and workers/shared-worker-partitioned:
+  // a page's frame under another site's window saw the caches, and connected
+  // to the shared worker, its first-party page had made
+  const asked: string[] = [];
+  const caches = async (key: string) => {
+    asked.push(key);
+    return { value: false };
+  };
+  const top = hostOf('https://www.example.com/page', { caches });
+  /** A frame of `url` with `parent` for its parent. */
+  const frame = (url: string, parent: DomHost): DomHost => {
+    const host = hostOf(url, { caches });
+    host.frameParent = parent;
+    return host;
+  };
+  assert.equal(top.storageKey(), 'https://www.example.com');
+  // the same site, another origin: first-party still
+  const sibling = frame('https://cdn.example.com/frame', top);
+  assert.equal(sibling.storageKey(), 'https://cdn.example.com');
+  // another site's frame is keyed by the top-level site, and by a site
+  // around it that is not its own
+  const widget = frame('https://widgets.example.org/frame', top);
+  assert.equal(
+    widget.storageKey(),
+    'https://widgets.example.org^https://example.com^x',
+  );
+  // and the page's own origin under it, a site that is the top's, by the
+  // site between
+  const back = frame('https://www.example.com/again', widget);
+  assert.equal(
+    back.storageKey(),
+    'https://www.example.com^https://example.com^x',
+  );
+  // a worker keeps what its owner handed it
+  const worker = hostOf('https://widgets.example.org/w.js', { caches });
+  worker.storagePartition = widget.storageKey();
+  assert.equal(worker.storageKey(), widget.storageKey());
+  // and `caches` asks the store by the key
+  for (const host of [top, widget, back]) {
+    host.bridge('cache', 1, JSON.stringify({ op: 'has', name: 'x' }));
+  }
+  await new Promise((go) => setTimeout(go, 0));
+  assert.deepEqual(asked, [
+    'https://www.example.com',
+    'https://widgets.example.org^https://example.com^x',
+    'https://www.example.com^https://example.com^x',
+  ]);
+});
+
 test('storage access is granted for a site in a page, and the same site in another page is asked again', async () => {
   // the `storage-access` permission is the pair (top-level site, embedded
   // site), Storage Access API 4: a host keyed by the embedded origin alone

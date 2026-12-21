@@ -8520,6 +8520,17 @@ it once the engine is in. The other way is not done yet: `matchAll()` answers
 every body it matched in one message, which a page that reads a whole app's
 cache back at once would meet.
 
+**What a document stores is kept by its storage key, not its origin**
+(`DomHost.storageKey`, Storage 4.4): its origin alone where it is
+first-party, and with the top-level site and whether a site around it is not
+its own where it is not, so another site's frame neither sees nor connects to
+what its first-party pages made. A worker is handed its owner's
+(`WorkerInit.storage`, `storagePartition`), which it has no frames to work
+out, and its caches and which shared worker thread it joins go by it. **What
+a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
+third party reads the first party's. The service worker registry still keys
+by origin.
+
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract
 operation of WHATWG Streams is there, over slots kept in a `WeakMap` by
