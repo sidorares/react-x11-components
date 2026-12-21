@@ -10011,6 +10011,14 @@ export class Cascade {
       fallbackFamily: () => this.initial.fontFamily,
       families: families ? (list) => families.map(list) : this._mapFamilies,
     });
+    // a canvas with no style to go by takes `math` as `medium`, as every
+    // engine does, where the context's 10px is only what its relative units
+    // are of (WPT's canvas.2d.disconnected-font-size-math)
+    if (!parent && style.fontSizeMath) {
+      style.fontSize =
+        keywordFontSize('medium', above.fontSize, this.initial.fontSize) ??
+        style.fontSize;
+    }
     style.lineHeight = 'normal';
     style.lineHeightIsLength = false;
     return style;
