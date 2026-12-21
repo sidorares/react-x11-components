@@ -847,10 +847,18 @@ export function useScripts(
         start(loaded, kept.document);
         for (const request of kept.scripts) runner.current?.add(request);
         if (kept.css) runner.current?.cssEventsOwed(null);
-        for (const [element, outcome] of kept.images) {
-          imageSettled(element, outcome);
-        }
-        if (kept.blocked) void runner.current?.blocked(kept.blocked);
+        const tellImages = (): void => {
+          for (const [element, outcome] of kept.images) {
+            imageSettled(element, outcome);
+          }
+        };
+        // a parse waiting at a script runs it first: what its images came
+        // to is a task after it, which a handler the script sets hears
+        if (kept.blocked) {
+          void Promise.resolve(runner.current?.blocked(kept.blocked)).then(
+            tellImages,
+          );
+        } else tellImages();
         if (kept.parsed) void runner.current?.parsed();
         if (kept.loaded) runner.current?.loaded();
       },

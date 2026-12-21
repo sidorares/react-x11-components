@@ -2101,6 +2101,12 @@ export class HtmlNetwork {
         if (!fetched || fetched.status < 200 || fetched.status >= 300) {
           this._log(kind, fetched ? fetched.status : 'nothing to read', url);
           this._forget(key, mine);
+          // an image is decoded from whatever body it came with, a 404's
+          // among them, as every engine draws one (HTML 4.8.4.3.4): what is
+          // a picture by its signature is the image, kept by nothing
+          if (fetched && kind === 'image' && startsAsRaster(fetched.bytes)) {
+            return { fetched };
+          }
           return fetched ? { status: fetched.status } : { refused: true };
         }
         this._log(
@@ -4061,6 +4067,20 @@ export function corbBlocks(
 /** Whether a body is markup, which no raster format starts with: a drawing
  *  is an image only under its own type, since an image is sniffed by its
  *  raster signatures alone (MIME Sniffing 6.1). */
+/** Whether bytes start as a raster image does, by the signatures MIME
+ *  Sniffing gives PNG, JPEG, GIF, WebP and BMP (6.1). */
+function startsAsRaster(bytes: Uint8Array): boolean {
+  const at = (i: number, ...want: number[]): boolean =>
+    want.every((b, k) => bytes[i + k] === b);
+  return (
+    at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ||
+    at(0, 0xff, 0xd8, 0xff) ||
+    at(0, 0x47, 0x49, 0x46, 0x38) ||
+    (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) ||
+    at(0, 0x42, 0x4d)
+  );
+}
+
 function startsAsMarkup(bytes: Uint8Array): boolean {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (

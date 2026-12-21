@@ -15,11 +15,13 @@ import {
   NON_RENDERED,
   ShadowRoot,
   attr,
+  baseSelectOf,
   elementsIn,
   flatChildrenOf,
   flatParentOf,
   implicitAnchorOf,
   isElement,
+  isPickerOpen,
   isPopoverOpen,
   modalBlockerOf,
   shadowRootAround,
@@ -28,7 +30,13 @@ import {
   topLayerOf,
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
-import { formOwner, isDisabled, isFormAssociated, rootOf } from './form.js';
+import {
+  formOwner,
+  isDisabled,
+  isFormAssociated,
+  optionDisabled,
+  rootOf,
+} from './form.js';
 import { focusGroupsOf } from './focusgroup.js';
 import { readingFlowContainer } from './reading.js';
 import {
@@ -97,6 +105,14 @@ export function focusableElement(
     case 'summary':
       if (isSummaryOf(el)) return true;
       break;
+    case 'option': {
+      // an option of a customizable drop-down is a focusable area while
+      // its picker is open (HTML 4.10.7, customizable select), as the
+      // keys that walk the picker move the focus from one to the next
+      const select = baseSelectOf(el);
+      if (select && isPickerOpen(select)) return !optionDisabled(el);
+      break;
+    }
   }
   // a form-associated custom element is a control, which disabled is no
   // focusable area either (HTML 6.6.2)

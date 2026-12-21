@@ -444,6 +444,8 @@ textarea {
   border: 1px solid ${fieldEdge};
   background-color: Field;
 }
+/* a text area that does not wrap (HTML 15.5.16) */
+textarea[wrap=off i] { white-space: pre; }
 /* Blink's border box for these, so a page's width holds their edges */
 select, input[type=checkbox], input[type=radio], input[type=search] {
   box-sizing: border-box;
