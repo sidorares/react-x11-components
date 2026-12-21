@@ -5696,7 +5696,10 @@ sheet arrives, so a theme switcher that takes the old `<link>` out on the
 new one's `load` never shows the page under neither. It cannot be the
 host's, from `onResource`: the store asks for a URL once, so a `<link>` put
 in for a sheet already in — a switcher going back to a theme it showed —
-asks for nothing, and was never told. Each is told once an `href`.
+asks for nothing, and was never told. Each is told once an `href`. A
+`<style>` its document's policies refuse is no sheet and hears `error`, once
+a text (`ScannedFacts.refusedSheets`): left out of the sheets alone, it heard
+nothing.
 **But a `<style>` in a document no realm runs and no view draws is the
 host's to tell** (`_contextlessStyle`): `createHTMLDocument`'s and
 `DOMParser`'s have no `<Html>` to read their sheets, so the host fetches

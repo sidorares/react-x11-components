@@ -6934,6 +6934,14 @@ export class HtmlViewNode extends Node {
     };
     ask(facts.sheets);
     for (const { sheets } of facts.shadows) ask(sheets);
+    // a `<style>` the document's policies refused is no sheet, and hears
+    // `error`, once a text, as a sheet's `load` is told (WPT's
+    // style-src-error-event-fires)
+    for (const { element, text } of facts.refusedSheets) {
+      if (this._styleTold.get(element) === text) continue;
+      this._styleTold.set(element, text);
+      (told ??= []).push([element, 'error']);
+    }
     const links = new Set<Element>();
     const noteLinks = (refs: readonly SheetRef[]) => {
       for (const ref of refs) {

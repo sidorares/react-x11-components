@@ -2217,6 +2217,9 @@ export interface DocumentFacts {
    *  a `<picture>` around them — which are asked for once the viewport
    *  they are chosen for is known (`srcset.ts`), and not with `resources`. */
   pictures: Element[];
+  /** The `<style>`s whose text the document's policies refused, with that
+   *  text: no sheet, and each hears `error` (`HtmlViewNode._tellSheets`). */
+  refusedSheets: { element: Element; text: string }[];
   /** `<title>`, when the document had one. */
   title: string | null;
   /** The first `<base>` with an `href`, as written: the document's base URL
@@ -3110,6 +3113,7 @@ export class HtmlSource {
       scripts: was.scripts.slice(),
       resources: was.resources.slice(),
       pictures: was.pictures.slice(),
+      refusedSheets: was.refusedSheets.slice(),
       drawings: was.drawings.slice(),
       scanned: this.revision,
     };
@@ -3344,7 +3348,7 @@ function scanElements(
         const text = rawTextOf(el);
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
-        }
+        } else facts.refusedSheets.push({ element: el, text });
       }
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
@@ -3551,6 +3555,7 @@ function freshFacts(): ScannedFacts {
     scripts: [],
     resources: [],
     pictures: [],
+    refusedSheets: [],
     title: null,
     base: null,
     drawings: [],
