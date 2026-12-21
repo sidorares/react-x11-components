@@ -9153,11 +9153,26 @@ connection meets that first.
   permission is a pair of sites**: the host asks a seam's `state` and
   `request` for it with the top-level origin as well, and a host keeps the
   answer by both, or the user's yes to a site's frame in one page answers
-  for it in every page. The grant
-  sets the window's flag and changes no cookie: this jar sends third-party
-  cookies unless a host makes it with `thirdParty: false`, and none does, so
-  **what the flag unblocks is to be built with the first host that blocks
-  them**, through `CookieContext` and not around it.
+  for it in every page. The grant sets the window's flag, and the flag
+  reaches the jar through `CookieContext.storageAccess`: where the jar
+  blocks another site's cookies — `thirdParty: false`, or a rule
+  `setThirdParty` made, which the conformance runner makes for WebDriver's
+  set storage access — a document with the flag reads and writes its own
+  through `document.cookie` and `cookieStore`, and its requests to its own
+  origin carry them (`FetchRequest.storageAccess`, and a handshake to its
+  own site, `WebSocketConnectRequest.storageAccess`). **A worker's requests
+  carry none**, since a worker inherits no storage access: its fetches and
+  its sockets go through seams of their own, and anything new that sends a
+  document's request says its flag there and nowhere else. **A navigation
+  keeps the flag only as Storage Access API 6.2 has it**
+  (`_carryStorageAccess`, `storageAccessCarried`): the frame's document had
+  it, the navigation goes to that document's origin, and the document or
+  one of its site started it — a `location` it set, its reload, or the
+  `src` a document of its site gave its frame (`_loadFrame`, where no
+  `_frameSent` says the frame's own document sent it) — and a frame another
+  site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
+  since the host of the next document is made after the navigation that
+  brought it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

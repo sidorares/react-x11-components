@@ -940,6 +940,67 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
   ]);
 });
 
+test("another site's frame with storage access sends its cookies to its own origin, and to nowhere else, where the jar blocks another site's", async () => {
+  const seen: string[] = [];
+  const jar = new CookieJar({ thirdParty: false });
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      const at = new URL(url);
+      seen.push(`${at.host}${at.pathname} ${init.headers.cookie ?? '-'}`);
+      const to = at.searchParams.get('to');
+      return {
+        url,
+        status: to ? 302 : 200,
+        statusText: to ? 'Found' : 'OK',
+        redirected: false,
+        headers: new Headers(to ? [['location', to]] : []),
+        body: null,
+      };
+    },
+  });
+  jar.store('https://frames.example/', ['u=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  jar.store('https://www.frames.example/', ['w=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  const signal = new AbortController().signal;
+  const ask = (url: string, storageAccess: boolean, mode?: 'navigate') =>
+    network.fetcher('https://page.example/inbox')(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://frames.example/frame',
+        ...(mode ? { mode, destination: 'iframe' } : {}),
+        ...(storageAccess ? { storageAccess } : {}),
+      },
+      signal,
+    );
+  await ask('https://frames.example/a', false);
+  await ask('https://frames.example/b', true);
+  // another origin of its site, and its own origin by way of another
+  await ask('https://www.frames.example/c', true);
+  await ask('https://frames.example/d?to=https://www.frames.example/e', true);
+  // a navigation that keeps a document's storage access goes where it does
+  await ask('https://www.frames.example/f', true, 'navigate');
+  assert.deepEqual(seen, [
+    'frames.example/a -',
+    'frames.example/b u=1',
+    'www.frames.example/c -',
+    'frames.example/d u=1',
+    'www.frames.example/e -',
+    'www.frames.example/f w=1',
+  ]);
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
