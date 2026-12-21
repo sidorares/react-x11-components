@@ -180,8 +180,12 @@ export class CanvasText {
     return this._host.webFonts.generation;
   }
 
-  /** The direction a context with `direction: inherit` sets text in. */
+  /** The direction a context with `direction: inherit` sets text in: its
+   *  canvas's as it is styled now, as `font` reads it, so a `dir` a page's
+   *  script set a moment before is the one a string is set in (HTML
+   *  4.12.5.1.8). */
   direction(element: Element | null): 'ltr' | 'rtl' {
+    if (element) this._host.styled?.();
     const style = element && this._host.styleOf(element);
     return style?.direction === 'rtl' ? 'rtl' : 'ltr';
   }
