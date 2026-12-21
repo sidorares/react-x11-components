@@ -5596,7 +5596,12 @@ bold the caret holds to what is typed and keeps typed white space visible; a
 `plaintext-only` host's typed inserts stay `edit`'s, since the specification
 knows nothing of one, and its deletes, and the paragraph and the line break a
 page's `execCommand` inserts, are the commands', as Chromium and Gecko make
-them. And **anything new that
+them.
+Enter in one is a line break, never a paragraph, and **a line break is a line
+feed or a `<br>` by the white space where it goes** (`feedsAt`), never by the
+host, while the break that holds a line a break ends open is a `<br>`
+whichever it follows (`insertLineFeed`), as Chromium makes it.
+And **anything new that
 edits a host goes through `recorded`**, which is what undo is: the records of
 an observer of the facade's own, through the ops, put back newest first, so the
 nodes a page holds stay the nodes it held. Where the engines differ the
