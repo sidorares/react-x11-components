@@ -7165,6 +7165,49 @@ test('a module is refused what its import’s type, its attributes or its respon
   ]);
 });
 
+test(
+  'a graph one of whose modules did not come is imported again whole, its dependency asked for once more and what came kept',
+  {
+    skip: !LISTS_REQUESTS && "the runtime's modules name no import's type",
+  },
+  async () => {
+    let asked = 0;
+    const doc = await hosted(
+      '<p id="out"></p><script>' +
+        'var log = [];' +
+        "import('./a.js').then(function () { log.push('first ok'); }, function (e) { log.push('first ' + e.name); })" +
+        ".then(function () { return import('./a.js'); })" +
+        ".then(function (m) { log.push('second ' + m.default); }, function (e) { log.push('second ' + e.name); })" +
+        ".then(function () { document.getElementById('out').textContent = log.join(' | '); });" +
+        '</script>',
+      {
+        scripts: {
+          'https://example.test/dir/a.js':
+            'import b from "./b.js"; import d from "./dep.js"; export default b + d;',
+          'https://example.test/dir/b.js':
+            'import d from "./dep.js"; export default d;',
+          // not there the first time, and there the second
+          'https://example.test/dir/dep.js': () =>
+            ++asked === 1 ? null : 'export default 1;',
+        },
+      },
+    );
+    await settled(doc, 'out', (text) => text.includes('second'));
+    assert.equal(
+      doc.text('out'),
+      'first TypeError | second 2',
+      doc.logs.join('\n'),
+    );
+    // the modules that came are asked for once, the one that did not twice
+    assert.deepEqual(doc.loads.sort(), [
+      'https://example.test/dir/a.js',
+      'https://example.test/dir/b.js',
+      'https://example.test/dir/dep.js',
+      'https://example.test/dir/dep.js',
+    ]);
+  },
+);
+
 test('a module whose import names an attribute or a type no module has is reported in the page, and one whose import did not come is its element’s error', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
