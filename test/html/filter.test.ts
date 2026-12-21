@@ -1468,6 +1468,27 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   });
 });
 
+test("a box's filter takes in its backdrop, where the filter and the backdrop are both read back", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3: the backdrop is part of the box's content, which
+  // its own filter is run over. ntk reads both back, and the group was read
+  // before the backdrop's read came, so the box was greyed with no
+  // backdrop in it (WPT's backdrop-filter-plus-filter): red greyed where
+  // the inverted red, cyan, greyed is lighter
+  const result = await drawn(
+    '<style>body { margin: 0; background: none !important }' +
+      ' div { position: absolute }' +
+      ' #under { left: 0; top: 0; width: 40px; height: 40px; background: #ff0000 }' +
+      ' #glass { left: 0; top: 0; width: 40px; height: 40px;' +
+      ' backdrop-filter: invert(1); filter: grayscale(1) }</style>' +
+      '<div id="under"></div><div id="glass"></div>',
+  );
+  // cyan through grayscale(1): 0.2126 · 0 + 0.7152 · 255 + 0.0722 · 255
+  await waitForPixel(result.ctx, 20, 20, '#c9c9c9', {
+    message: 'the backdrop, inverted and then greyed',
+  });
+});
+
 test("a box's clip, clip-path and mask cut what its filter made, after it", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Masking 1, 1.1: the filter, then the clips, then the mask. Cut
