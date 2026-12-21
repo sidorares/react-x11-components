@@ -2623,6 +2623,57 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   assert.equal(await until(s, 'recorded'), '7');
 });
 
+test("a frame's document written with a script whose source is slow runs it, though its view mounted while it waited", async () => {
+  // WPT's security-features harness writes into a frame's about:blank a
+  // page whose scripts have a source: a view of the frame mounted while the
+  // first was on its way, as a document with no realm, and took the
+  // document for a bare entry of the frame's session, which swapped the
+  // realm it had out of the session and disposed it, so nothing written
+  // ran (upgrade-insecure-requests' iframe-blank-inherit, all 33 tests).
+  // It takes the view's render landing before the write and its effect
+  // after it, which the harness's own timers, the XHR and the frame made a
+  // while after the page loaded, give
+  const slow = `${APP}slow.js`;
+  const s = await scene(
+    `${script(`
+      const x = new XMLHttpRequest();
+      x.open('GET', 'data.json');
+      x.onload = () => setTimeout(() => {
+        const f = document.createElement('iframe');
+        f.onload = () => {
+          f.onload = null;
+          setTimeout(() => {
+            f.contentDocument.write('<script src="slow.js"><\\/script><script>parent.console.log("ran", typeof slowValue)<\\/script>');
+            f.contentDocument.close();
+          }, 0);
+        };
+        document.body.appendChild(f);
+      }, 300);
+      x.send();
+    `)}`,
+    { [`${APP}data.json`]: '{}' },
+    {
+      load: async (url) => {
+        if (url !== slow) return null;
+        await new Promise((r) => setTimeout(r, 400));
+        return 'var slowValue = 1;';
+      },
+    },
+  );
+  // waited for as the runner waits, with no `act`: under one, React renders
+  // the frame's view only after the page's timers have written it
+  const end = Date.now() + 4000;
+  let line: string | undefined;
+  while (!(line = s.logs.find((l) => l.includes('ran'))) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(
+    line?.slice(line.lastIndexOf('ran') + 3).trim(),
+    'number',
+    s.logs.join('\n'),
+  );
+});
+
 test("a frame's document opened again after its scripts took a realm of their own is parsed by that realm and loads again", async () => {
   // HTML 8.4.2: WPT's html5lib_write reuses each frame, `open`, `write` and
   // `close` a test at a time, and the second document of a frame whose
