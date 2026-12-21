@@ -18,6 +18,8 @@
 
 declare const queueMicrotask: (fn: () => void) => void;
 declare const TextEncoder: new () => { encode(text: string): Uint8Array };
+declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
+declare const Blob: new (parts: unknown[]) => unknown;
 
 /** What `installDom` hands this. */
 export interface ServiceWorkerDeps {
@@ -385,6 +387,7 @@ export function installServiceWorkers(
     _active: Any = null;
     _preload: Any = null;
     _cookies: Any = null;
+    _push: Any = null;
     constructor(key?: Any) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       super();
@@ -409,6 +412,9 @@ export function installServiceWorkers(
     }
     get cookies(): Any {
       return (this._cookies ??= new CookieStoreManager(KEY, this));
+    }
+    get pushManager(): Any {
+      return (this._push ??= new PushManager(KEY, this));
     }
     update(): Any {
       return ask({ op: 'update', registration: this._id }).then((answer: Any) =>
@@ -1028,6 +1034,325 @@ export function installServiceWorkers(
   }
   idlAttributes(ExtendableMessageEvent);
 
+  // --- Push (Push API): there, and with no push service behind it -----------
+
+  // A page that finds no `PushManager` takes a path no browser takes, so
+  // it is there, as `Notification` is with no seam: a registration has
+  // one, a key a subscription is asked for with is checked, and with no
+  // push service to subscribe to it rejects with `AbortError`, as Chrome
+  // does where it has none (Push API 3.3).
+  let encodings: Any = null;
+
+  /** A `BufferSource` as a copy of its bytes, or null for none. */
+  const bytesOfSource = (value: Any): Uint8Array | null => {
+    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(
+        value.buffer.slice(
+          value.byteOffset,
+          value.byteOffset + value.byteLength,
+        ),
+      );
+    }
+    return null;
+  };
+
+  /** Whether 65 bytes are an uncompressed point on the P-256 curve (SEC 1,
+   *  2.3.4), which an application server key must be (Push API 7.2). */
+  const onP256 = (bytes: Uint8Array): boolean => {
+    if (bytes.length !== 65 || bytes[0] !== 4) return false;
+    const big = (from: number): bigint => {
+      let n = BigInt(0);
+      for (let i = from; i < from + 32; i += 1) {
+        n = (n << BigInt(8)) | BigInt(bytes[i]);
+      }
+      return n;
+    };
+    const p = BigInt(
+      '0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff',
+    );
+    const b = BigInt(
+      '0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b',
+    );
+    const x = big(1);
+    const y = big(33);
+    if (x >= p || y >= p) return false;
+    const mod = (n: bigint): bigint => ((n % p) + p) % p;
+    return mod(y * y) === mod(x * x * x - BigInt(3) * x + b);
+  };
+
+  /** A subscription's options as `PushSubscriptionOptionsInit` reads them,
+   *  its key checked (Push API 3.3, the subscribe steps 3 to 5). */
+  const pushOptions = (
+    options: Any,
+    what: string,
+  ): { userVisibleOnly: boolean; key: Uint8Array | null } => {
+    if (
+      options !== undefined &&
+      options !== null &&
+      typeof options !== 'object'
+    ) {
+      throw new TypeError(
+        `Failed to execute '${what}' on 'PushManager': The provided value is not of type 'PushSubscriptionOptionsInit'.`,
+      );
+    }
+    const userVisibleOnly = !!options?.userVisibleOnly;
+    const raw = options?.applicationServerKey ?? null;
+    if (raw === null) return { userVisibleOnly, key: null };
+    let key = bytesOfSource(raw);
+    if (!key) {
+      const text = `${raw}`;
+      if (!/^[A-Za-z0-9_-]*={0,2}$/.test(text)) {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'PushManager': The provided applicationServerKey is not encoded as base64url without padding.`,
+          'InvalidCharacterError',
+        );
+      }
+      const plain = text
+        .replace(/=+$/, '')
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+      const padded = plain + '==='.slice((plain.length + 3) % 4);
+      try {
+        key = new Uint8Array(bytesOfBase64(padded));
+      } catch {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'PushManager': The provided applicationServerKey is not encoded as base64url without padding.`,
+          'InvalidCharacterError',
+        );
+      }
+    }
+    if (!key.length || !onP256(key)) {
+      throw new DOMException(
+        `Failed to execute '${what}' on 'PushManager': The provided applicationServerKey is not valid.`,
+        'InvalidAccessError',
+      );
+    }
+    return { userVisibleOnly, key };
+  };
+
+  class PushManager {
+    _registration: Any;
+    // arguments as a rest, so that the interface's length is 0 (Web IDL)
+    constructor(...args: Any[]) {
+      if (args[0] !== KEY) throw new TypeError('Illegal constructor');
+      this._registration = args[1];
+    }
+    static get supportedContentEncodings(): readonly string[] {
+      return (encodings ??= freeze(['aes128gcm', 'aesgcm']));
+    }
+    subscribe(...args: Any[]): Any {
+      const options = args[0];
+      if (!(this instanceof PushManager)) {
+        return rejected(new TypeError('Illegal invocation'));
+      }
+      try {
+        pushOptions(options, 'subscribe');
+      } catch (error) {
+        return rejected(error);
+      }
+      const registration = this._registration;
+      if (!registration._active) {
+        return rejected(
+          new DOMException(
+            "Failed to execute 'subscribe' on 'PushManager': Subscription failed - no active Service Worker",
+            'InvalidStateError',
+          ),
+        );
+      }
+      if (D.NOTE().Notification.permission !== 'granted') {
+        return rejected(
+          new DOMException(
+            "Failed to execute 'subscribe' on 'PushManager': Registration failed - permission denied",
+            'NotAllowedError',
+          ),
+        );
+      }
+      return rejected(
+        new DOMException(
+          "Failed to execute 'subscribe' on 'PushManager': Registration failed - push service not available",
+          'AbortError',
+        ),
+      );
+    }
+    getSubscription(): Any {
+      if (!(this instanceof PushManager)) {
+        return rejected(new TypeError('Illegal invocation'));
+      }
+      return resolved(null);
+    }
+    permissionState(...args: Any[]): Any {
+      const options = args[0];
+      if (!(this instanceof PushManager)) {
+        return rejected(new TypeError('Illegal invocation'));
+      }
+      try {
+        pushOptions(options, 'permissionState');
+      } catch (error) {
+        return rejected(error);
+      }
+      const now = D.NOTE().Notification.permission;
+      return resolved(now === 'default' ? 'prompt' : now);
+    }
+  }
+  idlAttributes(PushManager);
+
+  class PushSubscriptionOptions {
+    _userVisibleOnly = false;
+    _key: Any = null;
+    constructor(...args: Any[]) {
+      if (args[0] !== KEY) throw new TypeError('Illegal constructor');
+    }
+    get userVisibleOnly(): boolean {
+      return this._userVisibleOnly;
+    }
+    get applicationServerKey(): Any {
+      return this._key;
+    }
+  }
+  idlAttributes(PushSubscriptionOptions);
+
+  class PushSubscription {
+    _endpoint = '';
+    _options: Any = null;
+    constructor(...args: Any[]) {
+      if (args[0] !== KEY) throw new TypeError('Illegal constructor');
+    }
+    get endpoint(): string {
+      return this._endpoint;
+    }
+    get expirationTime(): Any {
+      return null;
+    }
+    get options(): Any {
+      return (this._options ??= new PushSubscriptionOptions(KEY));
+    }
+    getKey(name: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'getKey' on 'PushSubscription': 1 argument required, but only 0 present.",
+        );
+      }
+      const which = `${name}`;
+      if (which !== 'p256dh' && which !== 'auth') {
+        throw new TypeError(
+          `Failed to execute 'getKey' on 'PushSubscription': The provided value '${which}' is not a valid enum value of type PushEncryptionKeyName.`,
+        );
+      }
+      return null;
+    }
+    unsubscribe(): Any {
+      if (!(this instanceof PushSubscription)) {
+        return rejected(new TypeError('Illegal invocation'));
+      }
+      return resolved(false);
+    }
+    toJSON(): Any {
+      if (!(this instanceof PushSubscription)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return { endpoint: this._endpoint, expirationTime: null, keys: {} };
+    }
+  }
+  idlAttributes(PushSubscription);
+
+  /** Throws unless `of` is a `PushMessageData` (Web IDL's brand check). */
+  const pushData = (of: Any): void => {
+    if (!(of instanceof PushMessageData)) {
+      throw new TypeError('Illegal invocation');
+    }
+  };
+
+  class PushMessageData {
+    _bytes: Uint8Array;
+    constructor(...args: Any[]) {
+      if (args[0] !== KEY) throw new TypeError('Illegal constructor');
+      this._bytes = args[1] ?? new Uint8Array(0);
+    }
+    arrayBuffer(): ArrayBuffer {
+      pushData(this);
+      return this._bytes.slice().buffer;
+    }
+    blob(): Any {
+      pushData(this);
+      return new Blob([this._bytes.slice()]);
+    }
+    bytes(): Uint8Array {
+      pushData(this);
+      return this._bytes.slice();
+    }
+    json(): Any {
+      pushData(this);
+      return parse(this.text());
+    }
+    text(): string {
+      pushData(this);
+      return new TextDecoder().decode(this._bytes);
+    }
+  }
+
+  class PushEvent extends ExtendableEvent {
+    _data: Any;
+    _notification: Any;
+    constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'PushEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      const data = init?.data ?? null;
+      if (data === null) this._data = null;
+      else {
+        const bytes =
+          bytesOfSource(data) ?? new TextEncoder().encode(`${data}`);
+        this._data = new PushMessageData(KEY, bytes);
+      }
+      this._notification = init?.notification ?? null;
+    }
+    get data(): Any {
+      return this._data;
+    }
+    get notification(): Any {
+      return this._notification;
+    }
+  }
+  idlAttributes(PushEvent);
+
+  class PushSubscriptionChangeEvent extends ExtendableEvent {
+    _new: Any;
+    _old: Any;
+    constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'PushSubscriptionChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      this._new = init?.newSubscription ?? null;
+      this._old = init?.oldSubscription ?? null;
+    }
+    get newSubscription(): Any {
+      return this._new;
+    }
+    get oldSubscription(): Any {
+      return this._old;
+    }
+  }
+  idlAttributes(PushSubscriptionChangeEvent);
+  // what only a service worker has says its name to `toString` itself
+  // (Web IDL 3.7.3), as `SW.interfaces`' have it said for them
+  for (const [name, Kind] of [
+    ['PushMessageData', PushMessageData],
+    ['PushEvent', PushEvent],
+    ['PushSubscriptionChangeEvent', PushSubscriptionChangeEvent],
+  ] as const) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: name,
+      configurable: true,
+    });
+  }
+
   /** `cookiechange` at a service worker (Cookie Store API): the cookies its
    *  registration's subscriptions match that were set, by name and value,
    *  and those gone, by name. */
@@ -1547,6 +1872,11 @@ export function installServiceWorkers(
     ExtendableMessageEvent,
     ExtendableCookieChangeEvent,
     NotificationEvent,
+    PushManager,
+    PushSubscription,
+    PushMessageData,
+    PushEvent,
+    PushSubscriptionChangeEvent,
     FetchEvent,
     Client,
     WindowClient,
@@ -1562,6 +1892,9 @@ export function installServiceWorkers(
       ServiceWorkerContainer,
       NavigationPreloadManager,
       CookieStoreManager,
+      PushManager,
+      PushSubscription,
+      PushSubscriptionOptions,
     },
     container,
     inWorker: () => self !== null,
@@ -1584,6 +1917,9 @@ export function installServiceWorkers(
       define('Clients', Clients);
       define('clients', new Clients(KEY));
       define('NotificationEvent', NotificationEvent);
+      define('PushEvent', PushEvent);
+      define('PushMessageData', PushMessageData);
+      define('PushSubscriptionChangeEvent', PushSubscriptionChangeEvent);
       // `[SameObject] readonly attribute`s of the global (Service Workers 1,
       // 4.1): read, and not written (WPT's `global-serviceworker`)
       for (const [name, value] of [
@@ -1608,6 +1944,8 @@ export function installServiceWorkers(
         'notificationclick',
         'notificationclose',
         'cookiechange',
+        'push',
+        'pushsubscriptionchange',
       ]) {
         Object.defineProperty(globalThis, `on${type}`, {
           get: () => windowTarget._handlers?.[type] ?? null,
