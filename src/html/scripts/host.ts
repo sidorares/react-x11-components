@@ -6069,6 +6069,36 @@ export class DomHost {
     );
   }
 
+  /** A service worker's script is the document's to fetch, so its
+   *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
+   *  "Update", which fetches it with this document's policy container): a
+   *  registration refused is a `SecurityError`, and the violation is told at
+   *  the document as any is. Held here, past what the realm checks, whose
+   *  answer is a page's to change. */
+  private _swRefused(client: ServiceClient, said: string): boolean {
+    let m: { op?: string; n?: number; script?: string };
+    try {
+      m = JSON.parse(said);
+    } catch {
+      return false;
+    }
+    if (m.op !== 'register' || typeof m.script !== 'string') return false;
+    this.cspScan();
+    if (this.csp.request({ url: m.script, destination: 'serviceworker' })) {
+      return false;
+    }
+    client.seams.tell(
+      JSON.stringify({
+        a: m.n,
+        error: {
+          name: 'SecurityError',
+          message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
+        },
+      }),
+    );
+    return true;
+  }
+
   frames(): FrameShown[] {
     const out: FrameShown[] = [];
     for (const frame of this._s.frameList) {
@@ -14753,7 +14783,10 @@ export class DomHost {
     [
       'sw',
       function (op, a, b, c, d) {
-        if (this.serviceClient) return this.serviceClient.heard(text(a));
+        if (this.serviceClient) {
+          if (this._swRefused(this.serviceClient, text(a))) return null;
+          return this.serviceClient.heard(text(a));
+        }
         this._serviceSaid(text(a));
         return null;
       },

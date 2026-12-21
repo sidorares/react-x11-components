@@ -8530,6 +8530,10 @@ closes a way out a DOM binding opens by accident:
   kept beside the script is none, and `'wasm-unsafe-eval'` and `script-src`
   held nothing in a service worker. Anything new a worker's realm takes from
   its own script's response is kept the same way.
+  And **a registration is the registering document's to allow**: its
+  `worker-src` is asked of the script in the host's `sw` op, before the
+  registry hears of it (`_swRefused`), where nothing held one to the page's
+  policies; a refusal is a `SecurityError` and the document's violation.
 - **`_held` is a field a page can write**, so the host never believes what came
   with it: a body held by number goes on under `OPAQUE_HEAD` whatever head the
   realm sent (`_serviceSaid`, `_cacheOp`), and a forged number can draw an image

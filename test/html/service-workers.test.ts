@@ -550,6 +550,39 @@ fetch('/made').then(function (r) { return r.text(); }).then(function (text) {
   assert.equal(await page.text('out'), 'EvalError');
 });
 
+test("a registration its document's worker-src refuses rejects with a SecurityError and tells the document of the violation", async (t) => {
+  // WPT's content-security-policy/worker-src/service-none and
+  // service-worker-src-child-fallback-blocked: a service worker's script is
+  // the document's to fetch, so its policies' to allow, and nothing held one
+  // to them
+  const site = await serve(
+    {
+      '/page': `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="worker-src 'none'">
+<p id="out"></p><script>
+var seen = '';
+document.addEventListener('securitypolicyviolation', function (e) {
+  seen = e.effectiveDirective;
+});
+navigator.serviceWorker.register('/sw.js').then(function () {
+  document.getElementById('out').textContent = 'registered';
+}, function (e) {
+  setTimeout(function () {
+    document.getElementById('out').textContent = e.name + ' ' + seen;
+  }, 50);
+});
+</script>`,
+      '/sw.js': ['text/javascript', `self.oninstall = function () {};`],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'SecurityError worker-src');
+  assert.ok(!site.asked.includes('/sw.js'), 'its script was never asked for');
+});
+
 test('a worker routes what it added routes for to the network and to its cache, and hears the rest', async (t) => {
   if (
     typeof (globalThis as { URLPattern?: unknown }).URLPattern !== 'function'
