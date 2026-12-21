@@ -1089,6 +1089,29 @@ test('an EventSource that CORS turns down is over, where one that lost its conne
   assert.equal(asked.filter((r) => r.url === `${OTHER}stream`).length, 1);
 });
 
+test("an EventSource the document's connect-src refuses is over, and asks nothing", async () => {
+  // WPT's content-security-policy/connect-src/connect-src-eventsource-blocked:
+  // a refusal was taken for a lost connection, so the source tried again for
+  // good and its readyState stayed CONNECTING (HTML 9.2.3, "futile")
+  const { logs, asked } = await scene(
+    `
+    const source = new EventSource('${OTHER}stream');
+    source.onerror = () => console.log('refused', source.readyState);
+    `,
+    {
+      headers: [['content-security-policy', "connect-src 'self'"]],
+      pages: {
+        [`${OTHER}stream`]: {
+          body: 'data: hello\n\n',
+          headers: [['content-type', 'text/event-stream']],
+        },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'refused'), String(2));
+  assert.equal(asked.filter((r) => r.url === `${OTHER}stream`).length, 0);
+});
+
 test('what a hop owes is worked out as Fetch has it', () => {
   const hop = {
     url: `${APP}a`,
