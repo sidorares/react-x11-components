@@ -1877,6 +1877,42 @@ metric(
   },
 );
 
+test('in a 3D rendering context what is nearer the viewer at a point is under it, and a back that is hidden is not', async () => {
+  // CSS Transforms 2, 5 and 7: a child pushed behind its preserve-3d
+  // parent's plane is under the parent's own box there, whatever its
+  // layer, and one turned away with `backface-visibility: hidden` is no
+  // target, though what it holds is (WPT's css-transforms
+  // hittest-preserve-3d and preserve3d-backface-hit-test-1 and -2)
+  const { node } = await render(
+    PAGE +
+      '<div id="p" style="width:300px;height:300px;background:#0000ff;' +
+      'transform-style:preserve-3d">' +
+      '<div id="a" style="width:200px;height:100px;background:#ff0000;' +
+      'transform:translateZ(-10px)"></div>' +
+      '<div id="b" style="width:200px;height:100px;background:#00ff00;' +
+      'transform:translateZ(10px)"></div></div>' +
+      '<div style="position:absolute;left:0;top:300px;perspective:600px;' +
+      'width:200px;height:200px">' +
+      '<div style="width:100%;height:100%;transform-style:preserve-3d;' +
+      'transform:rotateY(-180deg)">' +
+      '<div id="front" style="position:absolute;width:100%;height:100%;' +
+      'backface-visibility:hidden;transform:rotateY(180deg)"></div>' +
+      '<div id="back" style="position:absolute;width:100%;height:100%;' +
+      'backface-visibility:hidden"></div></div></div>',
+  );
+  await act();
+  const el = view(node);
+  const id = (name: string) => findById(el.document, name);
+  assert.strictEqual(el.elementAtPoint(50, 50), id('p'), 'behind the plane');
+  assert.strictEqual(el.elementAtPoint(50, 150), id('b'), 'before it');
+  assert.strictEqual(el.elementAtPoint(50, 250), id('p'), 'the plane alone');
+  assert.strictEqual(
+    el.elementAtPoint(100, 400),
+    id('front'),
+    'the back turned away is no target',
+  );
+});
+
 metric(
   'an image a box scales up is sampled to its edge, with no rim of what is past it',
   async () => {

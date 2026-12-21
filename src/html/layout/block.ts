@@ -15936,6 +15936,19 @@ export function placed3d(box: Box, backface = true): Placed | null {
   return placedThrough(box, seen ? multiply4(seen, acc) : acc, backface);
 }
 
+/** Whether a box a 3D rendering context sorts shows the back its
+ *  `backface-visibility` hides, through its accumulated transform as its
+ *  root is seen: nothing of it is drawn (`placedThrough`), nor under a
+ *  pointer. */
+export function backHidden(box: Box): boolean {
+  if (box.style.backfaceVisibility !== 'hidden' || !threeDParent(box)) {
+    return false;
+  }
+  const seen = perspectiveAround(threeDRootOf(box));
+  const acc = accumulated4(box);
+  return facesAway(seen ? multiply4(seen, acc) : acc);
+}
+
 /** How far a box of a 3D rendering context is toward the viewer, at its
  *  centre, through its accumulated transform: what the context's root sorts
  *  what it holds by, the furthest painted first. */
