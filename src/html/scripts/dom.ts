@@ -58032,9 +58032,11 @@ export function installDom(
     // nor where the policies of the document that asked refuse it, as
     // inline script whose text is the URL (CSP 3, 4.2.4, "Should navigation
     // request of type be blocked by Content Security Policy?")
+    // asked whatever this document's own are, since the document that
+    // asked may be another realm's, under policies of its own
     if (
       !held &&
-      cspOf?.policed &&
+      cspOf &&
       call(
         'csp',
         'nav',
