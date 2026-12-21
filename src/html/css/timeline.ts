@@ -80,6 +80,18 @@ function transitKey(run: Transit): number {
 }
 let runKeys = 0;
 
+/** A CSS animation's `animation-composition`, the list's `i`th as the
+ *  other animation lists are read, where it is not `replace`. */
+function compositeAt(
+  compositions: readonly ('replace' | 'add' | 'accumulate')[],
+  i: number,
+): Pick<Sample, 'composite'> {
+  const mode = compositions.length
+    ? compositions[i % compositions.length]
+    : 'replace';
+  return mode === 'replace' ? {} : { composite: mode };
+}
+
 /** How long a frame is: what an animation under way waits for its next. */
 export const FRAME_MS = 16;
 
@@ -450,6 +462,8 @@ export class AnimationTimeline {
     /** `animation-range-start` and `-end`, by the same index. */
     rangeStarts: readonly RangeEdge[] = [],
     rangeEnds: readonly RangeEdge[] = [],
+    /** `animation-composition`, by the same index. */
+    compositions: readonly ('replace' | 'add' | 'accumulate')[] = [],
   ): Sample[] | null {
     let targets = this._targets.get(el);
     const was = targets?.get(pseudo)?.running ?? [];
@@ -599,6 +613,7 @@ export class AnimationTimeline {
           rule,
           progress: at.progress,
           easing: easings[i % easings.length],
+          ...compositeAt(compositions, i),
           duration: timing.duration,
           forwards: s.rate < 0 ? !at.forwards : at.forwards,
           // it moves as the scroll does, which asks for its frames
@@ -739,6 +754,7 @@ export class AnimationTimeline {
         rule,
         progress,
         easing: easings[i % easings.length],
+        ...compositeAt(compositions, i),
         duration: timing.duration,
         forwards,
         // a paused one, or one before or after its active phase, holds

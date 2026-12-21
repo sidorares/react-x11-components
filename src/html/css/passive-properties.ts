@@ -528,6 +528,15 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'accent-color': inherited('auto', (v) =>
       /^auto$/i.test(v.trim()) ? 'auto' : colorOf(v),
     ),
+    // how a CSS animation's frames composite onto what is under them, where
+    // a frame says nothing of its own (CSS Animations 2, 4): read by the
+    // cascade as it samples them (`Cascade` hands `timeline.sample` it)
+    'animation-composition': own('replace', (v) => {
+      const items = v.split(',').map((x) => x.trim().toLowerCase());
+      return items.every((x) => /^(?:replace|add|accumulate)$/.test(x))
+        ? items.join(', ')
+        : null;
+    }),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))

@@ -9327,8 +9327,11 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return true;
   }
 
-  /** A line feed at the active range, and a second where nothing after the
-   *  first holds the line it begins open. */
+  /** A line feed at the active range, and a `<br>` after it where nothing
+   *  else holds the line it begins open: a padding break that is no part of
+   *  the text, as Chromium puts one in (WPT's plaintext-only/
+   *  insertLineBreak, which takes nothing else, and the tentative
+   *  insertlinebreak-with-white-space-style, which takes either). */
   function insertLineFeed(): void {
     var range = getActiveRange();
     var text = range.startContainer;
@@ -9342,7 +9345,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     text.insertData(offset, '\n');
     var after = offset + 1;
     if (after == getNodeLength(text) && !lineHoldsMore(text, false)) {
-      text.insertData(after, '\n');
+      text.parentNode.insertBefore(
+        document.createElement('br'),
+        text.nextSibling,
+      );
     }
     getSelection().collapse(text, after);
     range.setStart(text, after);

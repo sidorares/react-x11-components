@@ -1298,7 +1298,7 @@ function identityOf(fn: TransformFunction): TransformFunction {
     case 'rotate3d':
       return primitive({ ...fn.fn, angle: 0 });
     case 'skew':
-      return primitive({ kind: 'skew', x: 0, y: 0 });
+      return primitive({ kind: 'skew', x: 0, y: 0, along: fn.fn.along });
     case 'perspective':
       return primitive({ kind: 'perspective', depth: null });
   }
@@ -1353,8 +1353,8 @@ function interpolateFunction(
             y: at(s.y, t.y),
             z: at(s.z ?? 1, t.z ?? 1),
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y) };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y), along: s.along };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
     // by how much it divides, where `none` divides by nothing, as Blink
     // has it: a distance halfway to none is twice as far. A distance is
@@ -2020,8 +2020,8 @@ function accumulateFunction(
             y: s.y + t.y - 1,
             z: (s.z ?? 1) + (t.z ?? 1) - 1,
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y, along: s.along };
   } else {
     return null;
   }
