@@ -415,6 +415,11 @@ interface CookieRequest {
   /** The document that started a navigation, or null for the browser —
    *  an address typed, a bookmark — which is same-site with anything. */
   initiator: string | null;
+  /** The origin its document has storage access at, where it has it: a
+   *  request there carries the cookies another site's request would not
+   *  (Storage Access API 3.1). The document's own origin, or for a
+   *  navigation the one it goes to. */
+  storageAccess?: string;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -1430,6 +1435,12 @@ export class HtmlNetwork {
                 sameSite: this._sameSite(at, carrying.cookies, before),
                 topLevel: carrying.cookies.topLevel,
                 method,
+                top: carrying.cookies.site,
+                storageAccess:
+                  !!carrying.cookies.storageAccess &&
+                  [...before, at].every(
+                    (b) => originOf(b) === carrying.cookies.storageAccess,
+                  ),
               },
             }
           : null;
@@ -1444,8 +1455,9 @@ export class HtmlNetwork {
         );
         // and whether a cross-site request that carries its cookies may use
         // unpartitioned storage (Storage Access Headers, "set the
-        // `Sec-Fetch-Storage-Access` header"): `none`, since no grant of
-        // the `storage-access` permission reaches the network. Not for a
+        // `Sec-Fetch-Storage-Access` header"): `active` where its document
+        // has storage access and it goes to that document's origin, else
+        // `none`. Not for a
         // top-level navigation, whose cookies are its own site's
         if (
           cookies?.credentials === 'include' &&
@@ -1453,7 +1465,9 @@ export class HtmlNetwork {
           trustworthy(at) &&
           this._crossSite(at, cookies.site, before)
         ) {
-          headers['sec-fetch-storage-access'] = 'none';
+          headers['sec-fetch-storage-access'] = sending?.context.storageAccess
+            ? 'active'
+            : 'none';
         }
       }
       if (referrer !== undefined) {
@@ -2488,6 +2502,9 @@ export class HtmlNetwork {
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
       prefetch?: { referrer: string | null; tags: string | null };
+      /** What a `blob:` URL named as the navigation began
+       *  (`HtmlNavigationSource.blob`), which answers it. */
+      blob?: { type: string; bytes: Uint8Array };
     } = {},
   ): Promise<DocumentResponse> {
     // not where a service worker would hear the navigation now, which the
@@ -2519,6 +2536,24 @@ export class HtmlNetwork {
         );
       }
       return { ...read, redirected: false, body: once(read.bytes) };
+    }
+    // a `blob:` URL is answered by what it named in the store of the
+    // document that sent the window there, which that document handed over
+    // (Fetch 4.3, "scheme fetch": a GET of the blob URL entry's object)
+    if (scheme === 'blob' && options.blob && !post) {
+      const { type, charset } = contentType(options.blob.type);
+      return {
+        url,
+        status: 200,
+        type,
+        charset,
+        redirected: false,
+        headers: [
+          ['content-type', options.blob.type],
+          ['content-length', String(options.blob.bytes.length)],
+        ],
+        body: once(options.blob.bytes),
+      };
     }
     if (scheme !== 'http' && scheme !== 'https') {
       throw new NetworkError(
@@ -2875,6 +2910,9 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** Whether its document has storage access
+       *  (`FetchRequest.storageAccess`). */
+      storageAccess?: boolean;
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -3119,6 +3157,14 @@ export class HtmlNetwork {
             site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
+            ...(request.storageAccess && !request.opaqueOrigin
+              ? {
+                  storageAccess:
+                    request.mode === 'navigate'
+                      ? originOf(request.url)
+                      : originOf(client),
+                }
+              : {}),
           },
           request.redirect === 'manual',
           null,
@@ -3397,6 +3443,7 @@ export class HtmlNetwork {
             prefetched: from.prefetched,
             referrer: from.referrer,
             referrerPolicy: from.referrerPolicy,
+            ...(from.blob && { blob: from.blob }),
           }
         : {},
     );
@@ -3852,6 +3899,14 @@ function runtimeSocket(
     http: true,
     sameSite: jar ? jar.sameSite(request.url, options.site) : false,
     method: 'GET',
+    top: options.site,
+    // a document with storage access carries its unpartitioned cookies on
+    // a handshake to its own site
+    storageAccess:
+      !!request.storageAccess &&
+      !!jar &&
+      request.origin !== 'null' &&
+      jar.sameSite(request.url, request.origin),
   };
   const headers: Record<string, string> = {
     origin: request.origin,

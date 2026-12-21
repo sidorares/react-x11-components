@@ -723,6 +723,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for has storage access (Storage
+   *  Access API 3.1): a request to that document's own origin carries its
+   *  unpartitioned cookies where the network blocks another site's. */
+  storageAccess?: boolean;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -4148,6 +4152,11 @@ export class DomShared {
   readonly forceAsync = new WeakMap<Element, boolean>();
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
+  /** The origin a frame's next document has storage access at, from the
+   *  navigation that is taking it there (Storage Access API 6.2): its
+   *  document had storage access, and was sent on to its own origin by
+   *  itself or a document of its site. */
+  readonly storageAccessCarried = new WeakMap<Element, string>();
   readonly frameStyles = new WeakMap<
     Document,
     { key: string; cascade: Cascade; timeline: AnimationTimeline }
@@ -5098,10 +5107,13 @@ export class DomHost {
     signal: AbortSignalLike,
   ): Promise<FetchResponse> {
     const site = this._requestSite;
-    return this._seams.fetch(
-      site.site ? { ...request, ...site } : request,
-      signal,
-    );
+    let sent = site.site ? { ...request, ...site } : request;
+    // a navigation's storage access is the document it brings's, which the
+    // frame's navigation says itself
+    if (this._hasStorageAccess && request.mode !== 'navigate') {
+      sent = { ...sent, storageAccess: true };
+    }
+    return this._seams.fetch(sent, signal);
   }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
@@ -5396,14 +5408,16 @@ export class DomHost {
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+    } else {
+      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+    }
   }
 
   /** This document as what opens a tab: `navigationSource`, with whether a
    *  user's activation was behind it as the page had it before the window
    *  spent it, where the page said. */
-  tabSource(user?: boolean): HtmlNavigationSource {
-    const source = this.navigationSource();
+  tabSource(user?: boolean, url?: string): HtmlNavigationSource {
+    const source = this.navigationSource(url);
     return user === undefined ? source : { ...source, user };
   }
 
@@ -5479,7 +5493,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
-    const source = this.navigationSource();
+    const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
       referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
@@ -5489,17 +5503,25 @@ export class DomHost {
 
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
-  navigationSource(): HtmlNavigationSource {
+  navigationSource(url?: string): HtmlNavigationSource {
     // the document refers the navigation, under its own policy
-    const source = {
+    let source: HtmlNavigationSource = {
       origin: this._origin(),
       user: this._transientlyActive(),
       referrer: this.url,
       referrerPolicy: this.documentReferrerPolicy(),
     };
-    return this._prefetches.size
-      ? { ...source, prefetched: [...this._prefetches.values()] }
-      : source;
+    if (this._prefetches.size) {
+      source = { ...source, prefetched: [...this._prefetches.values()] };
+    }
+    // and hands over what a `blob:` URL names, read as the navigation
+    // begins, since no host can fetch one
+    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    if (blob?.bytes) {
+      const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
+      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+    }
+    return source;
   }
 
   /** The rule sets of the document's `<script type="speculationrules">`, by
@@ -14932,7 +14954,7 @@ export class DomHost {
           b ? 'replace' : 'here',
           null,
           undefined,
-          this.navigationSource(),
+          this.navigationSource(text(a)),
         );
         return null;
       },
@@ -15412,7 +15434,7 @@ export class DomHost {
             'here',
             null,
             undefined,
-            this.navigationSource(),
+            this.navigationSource(text(a)),
           );
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
@@ -18398,6 +18420,7 @@ export class DomHost {
       });
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
+    this._carryStorageAccess(frame, url, source, how === 'reload');
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     // an `about:blank` takes the origin and the base URL of the document
@@ -19210,6 +19233,11 @@ export class DomHost {
     // redirect makes, which `nextHop` below holds to the same
     const mixed = this.prohibitsMixedContent();
     if (src && mixed && insecureUrl(src)) src = null;
+    // a frame its document sends on by its `src` keeps its storage access
+    // where that document is of the frame's document's site
+    if (src && !this._frameSent.has(frame)) {
+      this._carryStorageAccess(frame, src, this._ownerOf(frame));
+    }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -19347,6 +19375,10 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              // the cookies of a document that keeps its storage access
+              ...(this._s.storageAccessCarried.get(frame) === originOf(src)
+                ? { storageAccess: true }
+                : {}),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -22632,6 +22664,7 @@ export class DomHost {
           this.cspScan();
           return this.csp.request({ url, destination: '' });
         },
+        storageAccess: () => this._hasStorageAccess,
         log: (level, text) => this._seams.log(level, text),
         tell: (name, input) => {
           if (!this._disposed) this.entries?.call(name, input);
@@ -23375,8 +23408,57 @@ export class DomHost {
 
   /** The window's has storage access flag (Storage Access API 3.1): set by
    *  a `requestStorageAccess()` that a grant resolved, and the document's
-   *  alone. */
-  private _hasStorageAccess = false;
+   *  alone — but where the navigation that brought it kept the flag of the
+   *  document before it (`storageAccessCarried`), read as it is first
+   *  asked. */
+  private _storageAccessFlag: boolean | null = null;
+  private get _hasStorageAccess(): boolean {
+    if (this._storageAccessFlag === null) {
+      const frame = this._s.frameOf.get(this.document);
+      const carried = frame && this._s.storageAccessCarried.get(frame);
+      this._storageAccessFlag =
+        !!carried &&
+        this._s.frames.get(frame) === this.document &&
+        carried === this._origin();
+    }
+    return this._storageAccessFlag;
+  }
+  private set _hasStorageAccess(value: boolean) {
+    this._storageAccessFlag = value;
+  }
+
+  /**
+   * Whether the document a frame is being sent to keeps the storage access
+   * of the one it shows (Storage Access API 6.2, "the storage access
+   * status of a navigation"): where that document has it, the navigation
+   * goes to its own origin, and what started it is the document itself or
+   * one of its site. A frame its parent sends elsewhere by its `src` keeps
+   * none.
+   */
+  private _carryStorageAccess(
+    frame: Element,
+    url: string,
+    source: Document | FrameSource | null,
+    /** Whether it is a reload, which only the frame's document or one of
+     *  its origin-domain can ask for. */
+    reload = false,
+  ): void {
+    this._s.storageAccessCarried.delete(frame);
+    const current = this._s.frames.get(frame);
+    const runner = current && this._s.runs.get(current);
+    if (!runner || !runner._hasStorageAccess || (!source && !reload)) return;
+    const origin = runner._origin();
+    if (origin === 'null' || originOf(url) !== origin) return;
+    const from = !source
+      ? origin
+      : source instanceof Document
+        ? this._originOfDocument(source)
+        : source.url
+          ? originOf(source.url)
+          : 'null';
+    if (from === 'null' || originSite(from) !== originSite(origin)) return;
+    this._s.storageAccessCarried.set(frame, origin);
+  }
 
   /**
    * `document.hasStorageAccess()` and `requestStorageAccess()` (Storage
@@ -24115,8 +24197,8 @@ export class DomHost {
     if (shed) {
       for (const [origin, area] of shed) out.set(origin, copy(area));
     } else if (!this.originless) {
-      const origin = this._origin();
-      out.set(origin, copy(this._storageOf().session(origin)));
+      const key = this.storageKey();
+      out.set(key, copy(this._storageOf().session(key)));
     }
     return out;
   }
@@ -24129,7 +24211,7 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this._origin();
+    const origin = this.storageKey();
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -24203,7 +24285,7 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this._origin()) return;
+    if (change.origin !== this.storageKey()) return;
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -24250,19 +24332,24 @@ export class DomHost {
     const averse =
       !jar || !/^https?:/i.test(url) || originOf(url) !== this._origin();
     const { top } = this;
+    // a document with storage access reads and writes its unpartitioned
+    // cookies where another site's are blocked (Storage Access API 3.1)
+    const access = this._hasStorageAccess;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top);
+        return averse ? '' : jar.documentCookie(url, top, access);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name));
+        return JSON.stringify(jar.list(url, top, name, access));
       }
       case 'store':
-        return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+        return averse
+          ? false
+          : jar.setFromInit(url, JSON.parse(arg), top, access);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
@@ -24306,7 +24393,7 @@ export class DomHost {
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
-        () => this._origin(),
+        () => this.storageKey(),
       );
     }
     return this._idbEngine;
@@ -24322,7 +24409,7 @@ export class DomHost {
   private _idb(op: string, a: string, b: string, c: string): Primitive {
     const engine = this._idbOf();
     const store = engine.store;
-    const origin = this._origin();
+    const origin = this.storageKey();
     switch (op) {
       case 'on':
         return true;
@@ -25878,9 +25965,23 @@ export class DomHost {
     // the URL's credentials are the network's to send, and no worker's to
     // read
     const { userinfo: _userinfo, ...rest } = request;
+    // its referrer as main fetch determined it before the worker heard it,
+    // under its own policy or its client's, which its `referrerPolicy` then
+    // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
+    // was, a worker read the page's whole URL under `origin` and over a
+    // downgrade (WPT's fetch-event-referrer-policy)
+    const policy =
+      referrerPolicyOf(request.referrerPolicy) ||
+      this.documentReferrerPolicy() ||
+      'strict-origin-when-cross-origin';
+    const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
-      referrer: this._referrerSource(request.referrerSource) ?? '',
+      referrer:
+        source === null
+          ? ''
+          : (determineReferrer(source, request.url, policy) ?? ''),
+      referrerPolicy: policy,
       destination: request.destination ?? '',
     };
   }

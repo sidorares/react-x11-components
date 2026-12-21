@@ -6587,6 +6587,11 @@ closes a way out a DOM binding opens by accident:
   later, so **what is outstanding is what the page left unhandled through the
   event** (`rejected`, over the runtime's promise hooks, which see the handler
   as a promise made from it), or the page hears `rejectionhandled` of it.
+  **A realm that is gone keeps its place in this** (`DISPOSED`): a
+  rejection of a disposed engine's context is dropped, and never handed on
+  as the host's. A frame's async `unload` listener rejects after its engine
+  is disposed, and as the host's, with no listener of the host's, it ended
+  the process.
 - **XML is the host's and XPath is the host's** (`xml.ts`, `xpath.ts`). An
   expression walks every node it can reach, and through the facade that would
   be an op for each, so only the expression and the prefixes it names cross, a
@@ -8555,10 +8560,21 @@ first-party, and with the top-level site and whether a site around it is not
 its own where it is not, so another site's frame neither sees nor connects to
 what its first-party pages made. A worker is handed its owner's
 (`WorkerInit.storage`, `storagePartition`), which it has no frames to work
-out, and its caches and which shared worker thread it joins go by it. **What
+out, and its caches, which shared worker thread it joins, its
+`localStorage`, `sessionStorage` and IndexedDB go by it. **What
 a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
 third party reads the first party's. The service worker registry still keys
 by origin.
+
+**What a worker's module imports is referred by the module that imports
+it** (`importReferrer` in `worker-thread.ts`): a static import under the
+policy of the document that made the worker, an `import()` under the
+worker's own, its script's `Referrer-Policy`. Left to the network's client,
+every import was referred by the document. **What a controlled page's request
+says of its referrer to its service worker is what main fetch determined**
+(`_forWorker`: the referrer under its policy or its client's, and that
+policy), and a job's script is referred by the client that called
+`register()` or `update()` (`Job.referrer`), never by its scope.
 
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract
@@ -9115,7 +9131,11 @@ connection meets that first.
   opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
   and a change to it is told only in that window (`HtmlStorageChange.shed`):
   **anything new that reads or writes a session area asks
-  `_sessionArea`**, never `storage.session()`. `document.cookie`
+  `_sessionArea`**, never `storage.session()`. An area, and an IndexedDB
+  database, is kept and told by the document's storage key
+  (`DomHost.storageKey`, above), so another site's frame shares none with
+  its own site's documents.
+  `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A navigation request carries the
@@ -9158,11 +9178,26 @@ connection meets that first.
   permission is a pair of sites**: the host asks a seam's `state` and
   `request` for it with the top-level origin as well, and a host keeps the
   answer by both, or the user's yes to a site's frame in one page answers
-  for it in every page. The grant
-  sets the window's flag and changes no cookie: this jar sends third-party
-  cookies unless a host makes it with `thirdParty: false`, and none does, so
-  **what the flag unblocks is to be built with the first host that blocks
-  them**, through `CookieContext` and not around it.
+  for it in every page. The grant sets the window's flag, and the flag
+  reaches the jar through `CookieContext.storageAccess`: where the jar
+  blocks another site's cookies — `thirdParty: false`, or a rule
+  `setThirdParty` made, which the conformance runner makes for WebDriver's
+  set storage access — a document with the flag reads and writes its own
+  through `document.cookie` and `cookieStore`, and its requests to its own
+  origin carry them (`FetchRequest.storageAccess`, and a handshake to its
+  own site, `WebSocketConnectRequest.storageAccess`). **A worker's requests
+  carry none**, since a worker inherits no storage access: its fetches and
+  its sockets go through seams of their own, and anything new that sends a
+  document's request says its flag there and nowhere else. **A navigation
+  keeps the flag only as Storage Access API 6.2 has it**
+  (`_carryStorageAccess`, `storageAccessCarried`): the frame's document had
+  it, the navigation goes to that document's origin, and the document or
+  one of its site started it — a `location` it set, its reload, or the
+  `src` a document of its site gave its frame (`_loadFrame`, where no
+  `_frameSent` says the frame's own document sent it) — and a frame another
+  site's document sends on keeps none. The flag is read as it is first asked (`_hasStorageAccess`),
+  since the host of the next document is made after the navigation that
+  brought it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
