@@ -1357,8 +1357,12 @@ function interpolateFunction(
     fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y) };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
     // by how much it divides, where `none` divides by nothing, as Blink
-    // has it: a distance halfway to none is twice as far
-    const r = at(s.depth ? 1 / s.depth : 0, t.depth ? 1 / t.depth : 0);
+    // has it: a distance halfway to none is twice as far. A distance is
+    // a pixel at least, as `perspective4` draws it, before it is run, so
+    // `perspective(0px)` runs from where `perspective(1px)` does (WPT's
+    // css-transforms transform-interpolation-perspective)
+    const by = (d: number | null) => (d === null ? 0 : 1 / Math.max(1, d));
+    const r = at(by(s.depth), by(t.depth));
     fn = { kind: 'perspective', depth: r > 0 ? 1 / r : null };
   } else {
     return null;
