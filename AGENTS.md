@@ -7105,7 +7105,11 @@ closes a way out a DOM binding opens by accident:
   animations' and transitions' events each document owes, then runs
   `requestAnimationFrame`'s callbacks in a task after its microtasks, which
   is where a browser's checkpoint puts a finished promise. **Anything new
-  that reads the document's time reads `taskNow`**, and anything a frame
+  that reads the document's time reads `taskNow`**. Each document has a
+  default timeline of its own (`timelineOf`), a frame's the realm runs and
+  one with no browsing context, whose timeline is inactive: **anything that
+  takes a document's default timeline asks `timelineOf`**, never
+  `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
 - **What a frame tells, it takes from the host at that step.** The scroll

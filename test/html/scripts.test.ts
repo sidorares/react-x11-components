@@ -27151,6 +27151,25 @@ test('an animation plays and pauses through pending tasks and its ready promise,
   );
 });
 
+test('each document has a timeline of its own, and one with no browsing context has an inactive one, which an element of it animates on', async () => {
+  // Web Animations 1, 4.5; WPT web-animations/interfaces/Document/timeline
+  // and Animatable/animate-no-browsing-context
+  const doc = await hosted(
+    '<div id="b">b</div><p id="out"></p><script>' +
+      'var other = new DOMParser().parseFromString("<p id=t>t</p>", "text/html");' +
+      'var a = other.getElementById("t").animate(null);' +
+      'var r = [document.timeline === document.timeline,' +
+      '  other.timeline === document.timeline, other.timeline === other.timeline,' +
+      '  other.timeline.currentTime, typeof document.timeline.currentTime,' +
+      '  a.timeline === other.timeline,' +
+      '  document.getElementById("b").animate(null).timeline === document.timeline];' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 'true|false|true||number|true|true', doc.logs.join('\n'));
+});
+
 test('a ::backdrop runs its transitions from its starting style, as a ::before does, and comes to where they end', async (t) => {
   // CSS Transitions 2, 3.1; WPT css-anchor-position/popover-anchor-backdrop-transition
   const clock = holdClock(t, animationClock);
