@@ -2468,6 +2468,9 @@ export class HtmlNetwork {
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
       prefetch?: { referrer: string | null; tags: string | null };
+      /** What a `blob:` URL named as the navigation began
+       *  (`HtmlNavigationSource.blob`), which answers it. */
+      blob?: { type: string; bytes: Uint8Array };
     } = {},
   ): Promise<DocumentResponse> {
     // not where a service worker would hear the navigation now, which the
@@ -2499,6 +2502,24 @@ export class HtmlNetwork {
         );
       }
       return { ...read, redirected: false, body: once(read.bytes) };
+    }
+    // a `blob:` URL is answered by what it named in the store of the
+    // document that sent the window there, which that document handed over
+    // (Fetch 4.3, "scheme fetch": a GET of the blob URL entry's object)
+    if (scheme === 'blob' && options.blob && !post) {
+      const { type, charset } = contentType(options.blob.type);
+      return {
+        url,
+        status: 200,
+        type,
+        charset,
+        redirected: false,
+        headers: [
+          ['content-type', options.blob.type],
+          ['content-length', String(options.blob.bytes.length)],
+        ],
+        body: once(options.blob.bytes),
+      };
     }
     if (scheme !== 'http' && scheme !== 'https') {
       throw new NetworkError(
@@ -3388,6 +3409,7 @@ export class HtmlNetwork {
             prefetched: from.prefetched,
             referrer: from.referrer,
             referrerPolicy: from.referrerPolicy,
+            ...(from.blob && { blob: from.blob }),
           }
         : {},
     );

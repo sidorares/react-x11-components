@@ -5408,14 +5408,16 @@ export class DomHost {
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+    } else {
+      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+    }
   }
 
   /** This document as what opens a tab: `navigationSource`, with whether a
    *  user's activation was behind it as the page had it before the window
    *  spent it, where the page said. */
-  tabSource(user?: boolean): HtmlNavigationSource {
-    const source = this.navigationSource();
+  tabSource(user?: boolean, url?: string): HtmlNavigationSource {
+    const source = this.navigationSource(url);
     return user === undefined ? source : { ...source, user };
   }
 
@@ -5491,7 +5493,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
-    const source = this.navigationSource();
+    const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
       referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
@@ -5501,17 +5503,25 @@ export class DomHost {
 
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
-  navigationSource(): HtmlNavigationSource {
+  navigationSource(url?: string): HtmlNavigationSource {
     // the document refers the navigation, under its own policy
-    const source = {
+    let source: HtmlNavigationSource = {
       origin: this._origin(),
       user: this._transientlyActive(),
       referrer: this.url,
       referrerPolicy: this.documentReferrerPolicy(),
     };
-    return this._prefetches.size
-      ? { ...source, prefetched: [...this._prefetches.values()] }
-      : source;
+    if (this._prefetches.size) {
+      source = { ...source, prefetched: [...this._prefetches.values()] };
+    }
+    // and hands over what a `blob:` URL names, read as the navigation
+    // begins, since no host can fetch one
+    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    if (blob?.bytes) {
+      const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
+      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+    }
+    return source;
   }
 
   /** The rule sets of the document's `<script type="speculationrules">`, by
@@ -14944,7 +14954,7 @@ export class DomHost {
           b ? 'replace' : 'here',
           null,
           undefined,
-          this.navigationSource(),
+          this.navigationSource(text(a)),
         );
         return null;
       },
@@ -15424,7 +15434,7 @@ export class DomHost {
             'here',
             null,
             undefined,
-            this.navigationSource(),
+            this.navigationSource(text(a)),
           );
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
