@@ -5596,7 +5596,12 @@ bold the caret holds to what is typed and keeps typed white space visible; a
 `plaintext-only` host's typed inserts stay `edit`'s, since the specification
 knows nothing of one, and its deletes, and the paragraph and the line break a
 page's `execCommand` inserts, are the commands', as Chromium and Gecko make
-them. And **anything new that
+them.
+Enter in one is a line break, never a paragraph, and **a line break is a line
+feed or a `<br>` by the white space where it goes** (`feedsAt`), never by the
+host, while the break that holds a line a break ends open is a `<br>`
+whichever it follows (`insertLineFeed`), as Chromium makes it.
+And **anything new that
 edits a host goes through `recorded`**, which is what undo is: the records of
 an observer of the facade's own, through the ops, put back newest first, so the
 nodes a page holds stay the nodes it held. Where the engines differ the
@@ -6687,6 +6692,10 @@ closes a way out a DOM binding opens by accident:
   (`keepaliveGroupOf`). **What is on `Navigator.prototype` asks
   `NAVIGATOR_DOCS` whose navigator it is called on**, never
   `this === navigator`, or a frame's navigator throws `Illegal invocation`.
+  Its `trustedTypes` is a factory of its own (`newFactory`), whose policies
+  and default policy are the window's and whose types are the page's, so
+  **what a factory has made is kept by the factory** (`STATE`), never in
+  `installTrustedTypes`' closure, and a sink asks the page's.
   Its `Function` is its own too (`frameWindowOf`): the page's constructor,
   whose functions it notes as the window's (`FUNCTION_WINDOWS`), so that what
   one throws as a callback — a listener, a handler, a timer, a microtask, an
@@ -10415,6 +10424,12 @@ An element no rule reaches is resolved where its `style` says how it moves
 (`INLINE_MOTION`), an `animation` among it: **anything new a shape's
 `style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
 is read only where a rule happens to reach the element too.
+A motion path is one of these (`OFFSETS`, `_offset`): its path is laid down
+in the element's user space, as Chrome lays a drawing's element's down, and
+its anchor is its origin or a place in its reference box, the offset
+transform going before the individual transforms and the list, as a box's
+does. **`motionFrom` in `style.ts` is the one reader of the offset
+properties**, a box's and a drawing element's.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
@@ -10844,9 +10859,13 @@ where they stand (`PaintOptions.hoisted`), so **anything new that paints a
 stacking context's layers honours `hoisted`**. A box of the context with no
 transform out of the plane and a back it shows is in its parent's plane, and is
 painted where it stands, in its parent's order (`sortsApart`), while what it
-holds is sorted still. A back hidden is hidden by the paint alone: bounds and
-hit tests take the box as drawn, its back or not, as a browser's hit test
-does. `placedMatrix` answers such a
+holds is sorted still. A back hidden is no target of a hit test, but for
+what the box holds, as Chrome has it, and bounds take the box as drawn, its
+back or not. **A hit test in a context goes by depth at the point first**
+(`depthAt`): of two boxes of one context under it, the plane nearer the
+viewer there wins whatever their layers, and the layer key only breaks a
+tie; anything new that finds what a point is on in a context hands `take`
+the box whose plane it is on. `placedMatrix` answers such a
 box relative to its parent through where both are drawn (`placedIn3d`), so
 bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they

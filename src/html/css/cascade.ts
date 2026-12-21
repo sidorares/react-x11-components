@@ -11855,6 +11855,7 @@ export class Cascade {
         style.animationTimeline,
         style.animationRangeStart,
         style.animationRangeEnd,
+        compositionsOf(style),
       );
       animated = fieldsAnimatedBy(samples, style);
       if (samples) {
@@ -15843,7 +15844,17 @@ function shapeClipAttribute(el: Element): string | undefined {
 }
 
 const INLINE_MOTION =
-  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?)\s*:/i;
+  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
+
+/** A style's `animation-composition` as a list, from its passive record,
+ *  empty where it is all `replace`. */
+function compositionsOf(
+  style: ComputedStyle,
+): readonly ('replace' | 'add' | 'accumulate')[] {
+  const written = style.passive['animation-composition'];
+  if (!written || written === 'replace') return [];
+  return written.split(', ') as ('replace' | 'add' | 'accumulate')[];
+}
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One

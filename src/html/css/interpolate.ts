@@ -1298,7 +1298,7 @@ function identityOf(fn: TransformFunction): TransformFunction {
     case 'rotate3d':
       return primitive({ ...fn.fn, angle: 0 });
     case 'skew':
-      return primitive({ kind: 'skew', x: 0, y: 0 });
+      return primitive({ kind: 'skew', x: 0, y: 0, along: fn.fn.along });
     case 'perspective':
       return primitive({ kind: 'perspective', depth: null });
   }
@@ -1353,12 +1353,16 @@ function interpolateFunction(
             y: at(s.y, t.y),
             z: at(s.z ?? 1, t.z ?? 1),
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y) };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y), along: s.along };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
     // by how much it divides, where `none` divides by nothing, as Blink
-    // has it: a distance halfway to none is twice as far
-    const r = at(s.depth ? 1 / s.depth : 0, t.depth ? 1 / t.depth : 0);
+    // has it: a distance halfway to none is twice as far. A distance is
+    // a pixel at least, as `perspective4` draws it, before it is run, so
+    // `perspective(0px)` runs from where `perspective(1px)` does (WPT's
+    // css-transforms transform-interpolation-perspective)
+    const by = (d: number | null) => (d === null ? 0 : 1 / Math.max(1, d));
+    const r = at(by(s.depth), by(t.depth));
     fn = { kind: 'perspective', depth: r > 0 ? 1 / r : null };
   } else {
     return null;
@@ -2016,8 +2020,8 @@ function accumulateFunction(
             y: s.y + t.y - 1,
             z: (s.z ?? 1) + (t.z ?? 1) - 1,
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y, along: s.along };
   } else {
     return null;
   }

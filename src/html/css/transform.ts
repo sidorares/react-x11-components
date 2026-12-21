@@ -86,7 +86,10 @@ export type Primitive =
   | { kind: 'scale'; x: number; y: number; z?: number }
   | { kind: 'rotate'; angle: number }
   | { kind: 'rotate3d'; x: number; y: number; z: number; angle: number }
-  | { kind: 'skew'; x: number; y: number }
+  /** `along` says it was `skewX()` or `skewY()`, which interpolate only
+   *  with their own kind and not with `skew()` or each other, as every
+   *  engine has it (WPT's transform-interpolation-skew). */
+  | { kind: 'skew'; x: number; y: number; along?: 'x' | 'y' }
   | { kind: 'perspective'; depth: number | null };
 
 /** A turn, as `rotate` is one (CSS Transforms 2, 5): in the plane of the
@@ -471,8 +474,8 @@ function functionOf(
       if (!a) return undefined;
       return primitive(
         name === 'skewx'
-          ? { kind: 'skew', x: a[0], y: 0 }
-          : { kind: 'skew', x: 0, y: a[0] },
+          ? { kind: 'skew', x: a[0], y: 0, along: 'x' }
+          : { kind: 'skew', x: 0, y: a[0], along: 'y' },
       );
     }
     case 'matrix':
