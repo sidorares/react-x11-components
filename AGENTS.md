@@ -3424,6 +3424,15 @@ read; passed over, an `eval` with a `sourceURL` reported the document's
 script. **Anything new that reads where page code is reads an evaluated
 frame the same way.**
 
+**A `javascript:` URL is held to the policies of the document that asked
+for it** (HTML 7.4.2.2, "navigate": the request's policy container), and
+that may be another realm's: an opener setting its window's `location`.
+The host's `nav` check asks the running realm's policies first
+(`incumbentEntries`), where its violation is told, then the window's own,
+and the window's realm asks it whatever policies it has itself. **Anything
+new that checks a navigation's CSP from the realm of the window navigated
+asks whose code is running.**
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the

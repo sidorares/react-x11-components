@@ -567,6 +567,32 @@ test('a window opened at a javascript: URL runs it in its about:blank, where the
   assert.ok(!refused.logs.some((l) => l.includes('heard')));
 });
 
+test("an opener that sends its window to a javascript: URL is held to its own policy, and the violation is the opener's", async () => {
+  // WPT's content-security-policy/navigation/to-javascript-parent-
+  // initiated-*: the request's policy container is the document that asked
+  // for it, and the window's realm asked only its own, which here has none
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n'"></head>` +
+      `<body style="margin:0"><div style="height:100px">page</div><script nonce="n">` +
+      `addEventListener('message', (e) => console.log('heard', e.data));` +
+      `document.addEventListener('securitypolicyviolation', (e) => console.log('refused', e.blockedURI, e.violatedDirective, e.originalPolicy));` +
+      `addEventListener('mousedown', () => {` +
+      `  const w = window.open('${APP}child');` +
+      `  setTimeout(() => { w.location.href = ${JSON.stringify(run)}; }, 300);` +
+      `});` +
+      `</script></body></html>`,
+    { [`${APP}child`]: `<!doctype html><title>child</title><p>child` },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('refused'),
+    "inline script-src-elem script-src 'nonce-n'",
+  );
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!s.logs.some((l) => l.includes('heard')));
+});
+
 test('window.open answers at once with a document a page may write', async () => {
   const s = await scene(
     pressed(`
