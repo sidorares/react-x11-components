@@ -439,9 +439,12 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     attributeNs: string | null,
     iface: string,
   ): [string, string] | null => {
-    const type = attributeType(local, namespace, lower(attribute), attributeNs);
+    // the local name as it is kept, compared as written (Trusted Types,
+    // "get Trusted Type data for attribute"): `setAttribute` lowercased an
+    // HTML element's already, and `setAttributeNS` writes it as it is
+    const type = attributeType(local, namespace, attribute, attributeNs);
     if (!type) return null;
-    const name = lower(attribute);
+    const name = attribute;
     return [
       type,
       type === 'TrustedScript' && name.startsWith('on')

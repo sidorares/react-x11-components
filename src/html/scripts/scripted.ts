@@ -235,13 +235,19 @@ async function timedResource<T>(
   } catch (error) {
     clock.end ??= performance.now();
     clock.failed = true;
-    report(clock, context);
+    if (!request.speculative) report(clock, context);
     throw error;
   }
   clock.end ??= performance.now();
   if (result === null || result === undefined) {
-    // declined, or a host that says nothing of how it went
-    if (clock.hops.length || clock.cache) report(clock, context);
+    // declined, or a host that says nothing of how it went. A speculative
+    // fetch that came to nothing is forgotten, and the element it stood in
+    // for asks again (`ResourceStore._fail`): that fetch is the one the
+    // page is told of, or a failed sheet the scan read ahead to is two
+    // entries (WPT's resource-timing-failed-fetch)
+    if ((clock.hops.length || clock.cache) && !request.speculative) {
+      report(clock, context);
+    }
     return result;
   }
   if (!clock.hops.length && !clock.cache) {

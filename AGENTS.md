@@ -2833,6 +2833,11 @@ an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
 picker that shuts with the focus in it gives it back to its select. The
 option has no stop yet as the picker opens, so the focus is owed to it
 (`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
+**An auto popover or a dialog a page shows shuts the picker that is down**
+(HTML's "hide all popovers until", which a customizable select's picker is
+one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
+from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
+leaves it.
 
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
@@ -6084,7 +6089,9 @@ so only the scan ever sees them. Five things are load-bearing.
   speculative fetch of a script is untimed (`scripted.ts`), since the
   engine's is the one a page's resource timing tells of, and is not made
   where a service worker controls the document (`ScriptProps.controlled`),
-  which would hear of it twice.
+  which would hear of it twice. Nor is any speculative fetch that came to
+  nothing timed (`timedResource`): the store forgets it and the element
+  asks again, and that fetch is the page's one entry for it.
 - **Nothing is read ahead where the document is under a policy of its
   own**, its response's or a `<meta>` the parse has met (`documentPolicies`
   in the node, `speculationRefused` in the scripts layer, which knows the
@@ -7105,7 +7112,11 @@ closes a way out a DOM binding opens by accident:
   animations' and transitions' events each document owes, then runs
   `requestAnimationFrame`'s callbacks in a task after its microtasks, which
   is where a browser's checkpoint puts a finished promise. **Anything new
-  that reads the document's time reads `taskNow`**, and anything a frame
+  that reads the document's time reads `taskNow`**. Each document has a
+  default timeline of its own (`timelineOf`), a frame's the realm runs and
+  one with no browsing context, whose timeline is inactive: **anything that
+  takes a document's default timeline asks `timelineOf`**, never
+  `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
 - **What a frame tells, it takes from the host at that step.** The scroll
@@ -8042,6 +8053,16 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An attribute is a sink by its namespace and its local name as kept**
+  (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
+  attribute value"): one in another namespace, or one `setAttributeNS`
+  wrote in capitals, is none. `setAttributeNode` and `Attr.value` ask it
+  before anything else, as DOM's "set an attribute" and "set an existing
+  attribute value" have it, since the default policy may change the
+  element: the in-use check, the attribute replaced and the element changed
+  are what it left. **Anything new that sets an attribute from a node goes
+  through `_trustedAttrValue` first and sets with `attrChecked`**, or the
+  default policy is handed the value twice.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -8522,6 +8543,17 @@ body at a time, and the limit stays where it is: a thread has some 160 MB of
 it once the engine is in. The other way is not done yet: `matchAll()` answers
 every body it matched in one message, which a page that reads a whole app's
 cache back at once would meet.
+
+**What a document stores is kept by its storage key, not its origin**
+(`DomHost.storageKey`, Storage 4.4): its origin alone where it is
+first-party, and with the top-level site and whether a site around it is not
+its own where it is not, so another site's frame neither sees nor connects to
+what its first-party pages made. A worker is handed its owner's
+(`WorkerInit.storage`, `storagePartition`), which it has no frames to work
+out, and its caches and which shared worker thread it joins go by it. **What
+a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
+third party reads the first party's. The service worker registry still keys
+by origin.
 
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract
@@ -10988,7 +11020,10 @@ through `_made`**, or it starts as its style is worked out. And **no
 page code runs from a frame**: `_frame` is also called from core's
 `spritesLifted`, inside the presenter's pass, which is why an end is held
 until the page's rendering update takes its event rather than told before
-the frame. A transition owes its `transitionrun` while it waits for its
+the frame. Only a run drawn in its active phase is held so: one first
+sampled past its end, as one made with a delay as negative as it is long
+is, was never drawn filled, and held, WPT's step-jump tests read its last
+step where nothing fills. A transition owes its `transitionrun` while it waits for its
 paint, as one that goes from idle to pending does (CSS Transitions 2, 5.1,
 `_seenPending`), and nothing more until it begins.
 

@@ -740,7 +740,7 @@ export class PageWorkers implements PageWorkersLike {
       init.shared && init.origin !== 'null'
         ? this._seams.sharedWorkers?.()
         : undefined;
-    const key = `${init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const key = `${init.storage ?? init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
     const found = index?.get(key);
     if (found && found.owner._running.has(found.id)) {
       const id = ++this._seq;
