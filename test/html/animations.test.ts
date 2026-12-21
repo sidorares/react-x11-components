@@ -7115,3 +7115,22 @@ test('a scroll-driven animation that moves its box is sampled again when its scr
   const at = doc.style('a').transform;
   assert.strictEqual(JSON.stringify(at), JSON.stringify([{ by: [0, 200] }]));
 });
+
+test("a CSS animation's frames are added onto what is under them as its animation-composition says", async () => {
+  // CSS Animations 2, 4: the element's `animation-composition` reached no
+  // CSS animation, whose frames replaced the transform they were to be
+  // added to (WPT's css-transforms transform-additive-animation)
+  const { node } = await render(
+    '<style>@keyframes s { 0%, 100% { transform: scale(2) } }' +
+      'body { margin: 0 } div { width: 100px; height: 100px }' +
+      '#a { transform: translateX(100px); animation: s 1s infinite;' +
+      ' animation-composition: add }' +
+      '#r { transform: translateX(100px); animation: s 1s infinite }</style>' +
+      '<div id="a"></div><div id="r"></div>',
+  );
+  await act();
+  const transform = (id: string) => styleOf(node, id).transform;
+  assert.deepStrictEqual(transform('a')?.[0], { by: [100, 0] }, 'added onto');
+  assert.strictEqual(transform('a')?.length, 2);
+  assert.strictEqual(transform('r')?.length, 1, 'and replaced where not');
+});
