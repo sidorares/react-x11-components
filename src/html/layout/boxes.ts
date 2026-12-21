@@ -45,6 +45,7 @@ import {
   isXmlDocument,
   isMathMLElement,
   isQuirksDocument,
+  placeholderSize,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
@@ -5899,8 +5900,11 @@ class Builder {
         // keeps its proportions (HTML 4.12.5): no script draws in it, so it
         // is that box with nothing in it. Taken for an element with no box
         // of its own, it took no room, and one set a height kept no width.
-        const width = canvasSize(el, 'width', 300);
-        const height = canvasSize(el, 'height', 150);
+        // A placeholder is its `OffscreenCanvas`'s bitmap's size, which its
+        // attributes no longer say.
+        const shown = placeholderSize(el);
+        const width = shown ? shown.width : canvasSize(el, 'width', 300);
+        const height = shown ? shown.height : canvasSize(el, 'height', 150);
         box.intrinsic = {
           width: width * scale,
           height: height * scale,

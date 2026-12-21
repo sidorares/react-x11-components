@@ -76,6 +76,26 @@ test('an OffscreenCanvas draws through a 2d context of its own, which is no canv
   assert.equal(await p.until('cleared|'), '0,0,0,255|0,0,0,0');
 });
 
+test("a placeholder canvas is its OffscreenCanvas's size, whatever its attributes come to", async () => {
+  // WPT's offscreencanvas.placeholder.size: its box was read from its
+  // `width` and `height` attributes, which a page may still set
+  const page = await scriptedPage(
+    `<script>
+      var c = document.createElement('canvas'); c.width = 64; c.height = 32;
+      document.body.appendChild(c);
+      var o = c.transferControlToOffscreen();
+      c.setAttribute('width', '200'); c.setAttribute('height', '100');
+      var sized = [c.clientWidth, c.clientHeight, o.width, o.height];
+      c.style.width = '128px'; c.setAttribute('height', '64');
+      console.log('out ' + JSON.stringify(sized.concat([c.clientHeight])));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  // its proportions are the bitmap's too, 64 by 32
+  assert.deepEqual(out, [64, 32, 64, 32, 64]);
+});
+
 test('transferToImageBitmap hands over the bitmap and leaves a clear one, and a bitmap is drawn, shown, cloned and closed', async () => {
   const p = await page(
     '<script>' +

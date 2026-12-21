@@ -64,6 +64,30 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
  *  a `<meta>`'s `::before` a line of the page. */
 export const NON_RENDERED = new Set(['template']);
 
+/**
+ * The size of the bitmap a placeholder canvas shows, on the element: a
+ * `<canvas>` that handed its control to an `OffscreenCanvas` is the size of
+ * that canvas's bitmap, whatever its `width` and `height` attributes come
+ * to (HTML 4.12.5, "placeholder canvas element"), which the host sets as
+ * the control is handed over and as each frame of a new size comes. A
+ * registered symbol, as the realm's host and the box builder are of two
+ * copies of this module in a process that runs a page's scripts.
+ */
+export const PLACEHOLDER_SIZE = Symbol.for(
+  '@react-x11/components/html placeholder size',
+);
+
+/** What `PLACEHOLDER_SIZE` holds of a canvas, or null for no placeholder. */
+export function placeholderSize(
+  el: Element,
+): { width: number; height: number } | null {
+  return (
+    (el as { [PLACEHOLDER_SIZE]?: { width: number; height: number } })[
+      PLACEHOLDER_SIZE
+    ] ?? null
+  );
+}
+
 /** The same, where the host runs the document's scripts: a `<noscript>`'s
  *  content is then no part of what is rendered either (HTML 4.12.2), so
  *  the scan asks for none of its images or sheets and hands over none of
