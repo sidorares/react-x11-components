@@ -5484,7 +5484,9 @@ told, every move of a page with scripts laid it out. The first listener is
 answered what the pointer is over, so it hears no `enter` it missed. Anything
 new that needs moves told (a capture does) calls `noteHeard`, and anything new
 that listens by a route other than `addEventListener` or `activateHandler`
-tells it too. **What took an element out is the host's to see**
+tells it too. Reading `performance.eventCounts`, or observing `event`
+entries, is such a route (`countsRead`): Event Timing counts every move,
+heard or not, and counted none of them. **What took an element out is the host's to see**
 (`_pointerLost`, `pointerChain`): a removal and a return in one op leave
 `isConnected` true, and Chromium has moved what the pointer is over to the
 parent by then, so `follow()` asks by `treeEpoch`, and `pointerOver` stays in
