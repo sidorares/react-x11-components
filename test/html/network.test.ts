@@ -169,6 +169,32 @@ test("a data: URL is read as Fetch's data: URL processor reads it", () => {
   assert.equal(readDataUrl('https://example.com/,x'), null);
 });
 
+test('a window sent to a blob: URL is answered by what the document that sent it handed over, and by nothing else', async () => {
+  const network = new HtmlNetwork({
+    fetch: () => Promise.reject(new Error('asked the network')),
+  });
+  const url = 'blob:https://app.test/0b1c2d3e';
+  const page = await network.html(url, {
+    source: {
+      origin: 'https://app.test',
+      user: false,
+      blob: {
+        type: 'text/html;charset=utf-8',
+        bytes: new TextEncoder().encode('<p>h\u00ef</p>'),
+      },
+    },
+  });
+  assert.equal(page.url, url);
+  assert.equal(page.status, 200);
+  assert.equal(page.type, 'text/html');
+  assert.equal(page.source, '<p>h\u00ef</p>');
+  // with nothing handed over, a blob: URL is none a network can open
+  await assert.rejects(
+    network.html(url, { source: { origin: 'https://app.test', user: false } }),
+    /blob: scheme/,
+  );
+});
+
 test('the network reads a data: URL itself, for a resource and a page', async () => {
   const network = new HtmlNetwork();
   const real = globalThis.fetch;
