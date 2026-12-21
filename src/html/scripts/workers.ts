@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -503,7 +504,12 @@ function limitsKey(): string {
 }
 
 /** Start the spare, where there is none. */
+/** How many worker threads are loading their modules: the spare waits for
+ *  none to be (`threadFor`). */
+let threadsLoading = 0;
+
 function primeSpare(): void {
+  if (threadsLoading > 0) return;
   if (spareThread || !sparesOn) return;
   const { port1, port2 } = new MessageChannel();
   const source = threadSource();
@@ -611,7 +617,28 @@ function threadFor(
       up: false,
     };
   }
-  primeSpare();
+  // the next spare is started once no worker's thread is loading, never
+  // beside one: threads loading their modules at once on a runner of two
+  // cores took a worker's first message past the five seconds a test gives
+  // it (canvas-text's and cross-origin-reads' workers, after #3522; the
+  // latter starts three workers in one task, so waiting for the first alone
+  // was not enough)
+  if (got.up) primeSpare();
+  else {
+    threadsLoading += 1;
+    let done = false;
+    const settle = (): void => {
+      if (done) return;
+      done = true;
+      threadsLoading -= 1;
+      if (threadsLoading === 0) primeSpare();
+    };
+    got.thread.on('message', (m: never) => {
+      if ((m as FromWorker).kind === 'up') settle();
+    });
+    got.thread.on('error', settle);
+    got.thread.on('exit', settle);
+  }
   armSpareTimer();
   return got;
 }
@@ -713,7 +740,7 @@ export class PageWorkers implements PageWorkersLike {
       init.shared && init.origin !== 'null'
         ? this._seams.sharedWorkers?.()
         : undefined;
-    const key = `${init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const key = `${init.storage ?? init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
     const found = index?.get(key);
     if (found && found.owner._running.has(found.id)) {
       const id = ++this._seq;
@@ -1267,6 +1294,8 @@ export class PageWorkers implements PageWorkersLike {
         source: string | null;
         policy: string;
         csp?: [string, string][];
+        /** Its embedder policy, its response's (HTML 7.1.4). */
+        embedder?: EmbedderPolicy;
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
@@ -1341,6 +1370,11 @@ export class PageWorkers implements PageWorkersLike {
             policy: referrerPolicyOfHeaders(response.headers),
             csp: response.headers.filter(([k]) =>
               /^content-security-policy(-report-only)?$/i.test(k),
+            ),
+            // and its embedder policy, a worker's own (HTML 7.1.4)
+            embedder: embedderPolicyOf(
+              response.headers,
+              trustworthy(response.url || url),
             ),
           }
         : // an import's, with where it came from, which says whose its

@@ -194,7 +194,13 @@ canvas, an `acTL` after the image data, fewer frames than it says — shows
 its default image, as a browser shows it.
 A PNG whose `cICP` chunk names Display P3, a still one or each frame of an
 animated one, is drawn in sRGB from the space it names, each sample clipped
-to sRGB; a `cICP` wins over an `iCCP`, which is not read.
+to sRGB; a `cICP` wins over an `iCCP`.
+A still PNG's `iCCP` and a JPEG's `ICC_PROFILE` segments are read where the
+profile is a matrix-and-curves RGB one, as a camera's and an editor's are:
+the image is drawn in sRGB from the space its profile names, each sample
+clipped to sRGB, and one whose profile comes to sRGB is drawn as decoded.
+Not yet: a profile of lookup tables, an animated PNG's frames under an
+`iCCP`, and a grey or a CMYK profile, each drawn as decoded.
 Not yet: a `cICP` with another transfer, PQ or HLG, which needs a tone
 mapping, or BT.2020's primaries, which is drawn as though it were sRGB.
 

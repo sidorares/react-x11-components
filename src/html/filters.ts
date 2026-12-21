@@ -216,6 +216,8 @@ export class FilterStore {
   private readonly kept = new Map<object, Map<string, Filtered>>();
   private pixels = 0;
   private unavailable = false;
+  /** How many reads are under way. */
+  private inFlight = 0;
   /** The boxes drawn from pixels at another fraction than theirs since the
    *  settle was last armed, and its timer. */
   private readonly moving = new Set<Filtered>();
@@ -261,6 +263,12 @@ export class FilterStore {
       this._stale(kept);
       this.arrived(kept.box);
     }
+  }
+
+  /** Whether a read is under way, which `arrived` is told the end of
+   *  where it lands after the paint that asked for it. */
+  get busy(): boolean {
+    return this.inFlight > 0;
   }
 
   /** How many elements keep pixels. */
@@ -360,8 +368,10 @@ export class FilterStore {
     const width = kept.width;
     const height = kept.height;
     kept.reading = true;
+    this.inFlight += 1;
     let later = false;
     const land = (pixels: Pixels | undefined): void => {
+      this.inFlight -= 1;
       surface.destroy?.();
       kept.reading = false;
       if (kept.dropped) return;
@@ -400,6 +410,7 @@ export class FilterStore {
     try {
       answer = ctx.getImageData(0, 0, width, height);
     } catch {
+      this.inFlight -= 1;
       kept.reading = false;
       surface.destroy?.();
       return false;
@@ -899,6 +910,19 @@ export class FilterStore {
   stale(owner: object, pseudo: string, coloursOnly = false): void {
     const hit = this.kept.get(owner)?.get(pseudo);
     if (hit) this._stale(hit, coloursOnly);
+  }
+
+  /** What was read for an element, or its pseudo-element, given up: the
+   *  next paint draws nothing of it until a new read arrives, where a stale
+   *  one is drawn until then. A frame's picture that is no longer drawn
+   *  under a filter leaves nothing of it there (`HtmlViewNode`). */
+  forget(owner: object, pseudo: string): void {
+    const slots = this.kept.get(owner);
+    const hit = slots?.get(pseudo);
+    if (!hit) return;
+    this._drop(hit);
+    slots!.delete(pseudo);
+    if (!slots!.size) this.kept.delete(owner);
   }
 
   /**

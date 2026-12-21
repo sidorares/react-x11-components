@@ -494,6 +494,43 @@ metric(
 );
 
 metric(
+  "a paint server's transform is its CSS transform, an empty one is its template's, and one undone by none paints the fallback",
+  async () => {
+    // WPT's svg/pservers: `SvgView` read the attribute alone, took an empty
+    // one for the server's own transform, and drew through a matrix of no
+    // inverse, where SVG 2, 14.2 disables the server and paints the fallback
+    const { result } = await renderWithBytes(
+      '<!doctype html><body style="margin:0;background:#fff">' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="z" gradientTransform="scale(0)">' +
+        '<stop offset="0" stop-color="#ffff00"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><rect width="20" height="20" fill="url(#z) #008000"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="base" gradientTransform="translate(1,0)">' +
+        '<stop offset="0" stop-color="#008000"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><linearGradient id="e" href="#base" gradientTransform=""/>' +
+        '<rect width="20" height="20" fill="url(#e)"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" style="transform:scale(2)">' +
+        '<rect width="10" height="10" fill="#008000"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ff0000"/>' +
+        '</pattern><rect width="20" height="20" fill="url(#p)"/></svg>',
+      {},
+      100,
+    );
+    await act();
+    const at = async (x: number, y: number): Promise<number[]> =>
+      [...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))].slice(
+        0,
+        3,
+      );
+    assert.deepEqual(await at(10, 10), [0, 128, 0], 'the fallback');
+    assert.deepEqual(await at(10, 30), [0, 128, 0], "the template's transform");
+    assert.deepEqual(await at(15, 55), [0, 128, 0], 'the CSS transform');
+  },
+);
+
+metric(
   'a colour only the cascade reads paints a drawing, as an attribute, in a style and in an image',
   async () => {
     // Figma writes the sRGB colour and then the P3 one, and `SvgView` hands a
@@ -3569,6 +3606,27 @@ metric(
 );
 
 metric(
+  "a custom property a rule sets on a drawing's element is what a var() in its attributes and its children's reads",
+  async () => {
+    // WPT's svg/styling/css-var-on-length-attributes: `rect { --length:
+    // 100px }` set a custom property no element of the drawing read, since
+    // the drawing's cascade asked only the rules of its shapes' properties,
+    // so `width="var(--length)"` was no length and nothing was drawn
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} rect{--w:20px} g.k{--c:#00aa00}</style>' +
+        '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<svg width="40" height="10"><g class="k"><rect width="40" height="10" fill="var(--c)"/></g></svg>',
+      {},
+    );
+    await expectPixel(result.ctx, 10, 5, '#00aa00', { message: 'its width' });
+    await expectPixel(result.ctx, 30, 5, '#ffffff', { message: 'no wider' });
+    await expectPixel(result.ctx, 30, 15, '#00aa00', {
+      message: "its group's colour",
+    });
+  },
+);
+
+metric(
   "a shape in an inline SVG is painted as the document's rules say",
   async () => {
     // A rule's subject may be an element inside a drawing: `fill`, `stroke`
@@ -5093,6 +5151,34 @@ metric(
     await expectPixel(ctx, 60, 5, '#0000ff', { message: "a grid's line down" });
     await expectPixel(ctx, 55, 20, '#0000ff', { message: 'and across' });
     await expectPixel(ctx, 65, 15, '#ffffff', { message: 'inside a cell' });
+  },
+);
+
+metric(
+  'a hidden foreignObject draws what in it is visible, and nothing that inherits it hidden',
+  async (t) => {
+    withForeignObjects(t);
+    // WPT's foreign-object-visibility-hidden-visible-content: `SvgView`
+    // draws nothing hidden and handed no hidden object over, so a
+    // `visibility: visible` inside it was not drawn
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="40">' +
+        '<foreignObject width="40" height="40" visibility="hidden">' +
+        '<div style="width:20px;height:20px;background:#ff0000"></div>' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject>' +
+        '<g visibility="hidden"><foreignObject x="80" width="40" height="40">' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject></g></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#ffffff', { message: 'what is hidden' });
+    await expectPixel(ctx, 10, 30, '#00aa00', { message: 'what is visible' });
+    await expectPixel(ctx, 90, 10, '#00aa00', {
+      message: 'in an object in a hidden group',
+    });
   },
 );
 

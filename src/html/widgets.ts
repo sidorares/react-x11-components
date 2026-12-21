@@ -36,6 +36,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
+import { XK_DOWN, XK_END, XK_ESCAPE, XK_HOME, XK_UP } from 'react-x11/keysyms';
 
 import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
@@ -49,6 +50,7 @@ import {
   isBaseDropDown,
   isPickerOpen,
   isElement,
+  baseSelectOf,
   isCheckable,
   isInputButton,
   setPickerOpen,
@@ -146,6 +148,10 @@ export interface FormsOptions {
    *  `<form method="dialog">` closes, where no script engine runs the
    *  document (`top-layer.ts`); null where one does, whose DOM does it. */
   topLayer?: TopLayer | null;
+  /** Move the focus to an element, as a script's `focus()` does, owed
+   *  where nothing is mounted to take it yet: an option of a picker just
+   *  opened. */
+  focus?: (el: Element) => void;
 }
 
 /** Where a text field's widget draws a range of what it holds, and where
@@ -189,6 +195,9 @@ export interface Forms {
   /** A customizable drop-down's picker opened, shut or turned over from
    *  the keyboard; false where `el` is none, or nothing changed. */
   selectPicker(el: Element, to: 'open' | 'close' | 'toggle'): boolean;
+  /** A key on an option of an open customizable drop-down: true where it
+   *  walked the picker, chose the option or shut the picker. */
+  pickerKey(el: Element, keysym: number, activates: boolean): boolean;
   /** A file input's dialog, under a press of its own or a script's
    *  `click()`: nothing where the host handed `onPickFiles` none. */
   pickFiles(el: Element): void;
@@ -275,6 +284,10 @@ export interface Forms {
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
   showPicker(el: Element): boolean;
+  /** Shut the picker that is down, if one is: an auto popover or a dialog
+   *  the page shows hides it, as HTML's "hide all popovers until" hides a
+   *  customizable select's picker, which is an auto popover. */
+  hidePickers(): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -420,13 +433,29 @@ export function useForms(options: FormsOptions): Forms {
         : []),
     ]);
   };
+  /** The enabled options of a customizable drop-down, in tree order. */
+  const pickable = (select: Element) =>
+    optionElements(select).filter((o) => !optionDisabled(o));
   const pickerChanged = (el: Element, open: boolean) => {
     const was = picker.current;
     if (open ? was === el : was !== el) return;
+    // where the focus is in the picker that goes: back to its select
+    const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
+    if (!isBaseDropDown(el)) return;
+    if (open) {
+      // the selected option takes the focus as the picker opens, else the
+      // first that can (HTML 4.10.7, customizable select)
+      const choices = pickable(el);
+      const to =
+        choices.find((o) => attr(o, 'selected') !== undefined) ?? choices[0];
+      if (to) options.focus?.(to);
+    } else if (focused && tagOf(focused) === 'option') {
+      if (baseSelectOf(focused) === el) options.focus?.(el);
+    }
   };
 
   // What each field's selection was last seen as, by a script's setting it
@@ -1286,6 +1315,10 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, true);
       return true;
     },
+    hidePickers: () => {
+      const open = picker.current;
+      if (open) pickerChanged(open, false);
+    },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);
       return validate(form, submitter);
@@ -1319,6 +1352,41 @@ export function useForms(options: FormsOptions): Forms {
         return true;
       }
       return false;
+    },
+    pickerKey: (el, keysym, activates) => {
+      if (tagOf(el) !== 'option') return false;
+      const select = baseSelectOf(el);
+      if (!select || !isPickerOpen(select)) return false;
+      if (keysym === XK_ESCAPE) {
+        pickerChanged(select, false);
+        return true;
+      }
+      if (activates) {
+        if (!optionDisabled(el)) {
+          pickOption(select, el, {
+            shiftKey: false,
+            ctrlKey: false,
+            metaKey: false,
+          } as X11MouseEvent<DrawnNode>);
+        }
+        pickerChanged(select, false);
+        return true;
+      }
+      const list = pickable(select);
+      const at = list.indexOf(el);
+      const to =
+        keysym === XK_DOWN
+          ? list[Math.min(at + 1, list.length - 1)]
+          : keysym === XK_UP
+            ? list[Math.max(at - 1, 0)]
+            : keysym === XK_HOME
+              ? list[0]
+              : keysym === XK_END
+                ? list[list.length - 1]
+                : null;
+      if (to === null) return false;
+      if (to && to !== el) options.focus?.(to);
+      return true;
     },
     selectPicker: (el, to) => {
       if (!isBaseDropDown(el) || isDisabled(el)) return false;
@@ -1990,6 +2058,10 @@ function renderControl(
             cursor,
             ...(rect.textAlign && { textAlign: rect.textAlign }),
             ...(rect.direction && { direction: rect.direction }),
+            ...(rect.noWrap && { textWrap: 'nowrap' as const }),
+            // each line wider than what shows of it cut in a mark while
+            // nobody is editing it, as an input's is
+            ...(rect.textOverflow && { textOverflow: rect.textOverflow }),
           },
         ],
         onChange: readOnly ? undefined : (ev) => typed(ev.value),

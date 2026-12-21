@@ -5,7 +5,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { specifiedValue } from '../../src/html/css/specified.js';
+import {
+  composeShorthand,
+  expandShorthand,
+  specifiedValue,
+} from '../../src/html/css/specified.js';
 
 const kept = (prop: string, value: string): string | null | undefined =>
   specifiedValue(prop, value);
@@ -154,4 +158,104 @@ test("a url()'s request modifiers are kept in the grammar's order, each once, an
   ]) {
     assert.equal(kept('background-image', bad), null, bad);
   }
+});
+
+test('the background shorthand is its longhands, a layer at a time, and composes back as Chromium writes it', () => {
+  // WPT's css-backgrounds/parsing/background-shorthand and -serialization
+  const set = (value: string) =>
+    Object.fromEntries(expandShorthand('background', value) ?? []);
+  assert.deepEqual(
+    set('purple url("https://example.com/") repeat-x top left'),
+    {
+      'background-image': 'url("https://example.com/")',
+      'background-position': 'left top',
+      'background-size': 'auto',
+      'background-repeat': 'repeat-x',
+      'background-attachment': 'scroll',
+      'background-origin': 'padding-box',
+      'background-clip': 'border-box',
+      'background-color': 'purple',
+    },
+  );
+  assert.equal(set('no-repeat 12px')['background-position'], '12px center');
+  assert.equal(set('border-area')['background-origin'], 'border-box');
+  assert.equal(set('border-area')['background-clip'], 'border-area');
+  assert.equal(
+    set('border-area padding-box')['background-origin'],
+    'padding-box',
+  );
+  assert.equal(set('border-box content-box')['background-clip'], 'content-box');
+  assert.equal(
+    set('url(a) 1px 2px / 3px 4px space round local, red url(b)')[
+      'background-size'
+    ],
+    '3px 4px, auto',
+  );
+  // a colour is the last layer's alone, and a component said twice is no
+  // layer
+  assert.equal(expandShorthand('background', 'red, url(a)'), null);
+  assert.equal(expandShorthand('background', 'repeat round repeat-x'), null);
+  const back = (value: string) =>
+    composeShorthand('background', (n) => set(value)[n] ?? null);
+  assert.equal(back('yellow'), 'yellow');
+  assert.equal(
+    back('no-repeat url("/favicon.ico")'),
+    'url("/favicon.ico") no-repeat',
+  );
+  assert.equal(back('url("a") 0% 0% / 10rem'), 'url("a") 0% 0% / 10rem auto');
+  assert.equal(back('padding-box border-box'), 'none');
+  assert.equal(back('repeat red'), 'red');
+  assert.equal(back('url("a"), none, url("b")'), 'url("a"), none, url("b")');
+  assert.equal(back('content-box red'), 'content-box red');
+  assert.equal(back('border-area border-box'), 'border-area');
+  assert.equal(back('border-area padding-box'), 'padding-box border-area');
+  assert.equal(back('inherit'), 'inherit');
+  // a longhand missing, or one a var() is still to say, is no shorthand
+  assert.equal(
+    composeShorthand('background', (n) =>
+      n === 'background-clip' ? null : (set('red')[n] ?? null),
+    ),
+    '',
+  );
+});
+
+test('a -webkit- gradient is read as the gradient it draws, its keywords where it starts and its angle from the right (the Compat Standard)', async () => {
+  const { unprefixedGradient } =
+    await import('../../src/html/css/webkit-gradient.js');
+  const { gradientSyntax } =
+    await import('../../src/html/css/gradient-syntax.js');
+  assert.equal(
+    unprefixedGradient('-webkit-linear-gradient(top, green 50%, red 50%)'),
+    'linear-gradient(to bottom, green 50%, red 50%)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-linear-gradient(left top, red, blue)'),
+    'linear-gradient(to right bottom, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-repeating-linear-gradient(0deg, red, blue)'),
+    'repeating-linear-gradient(90deg, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-radial-gradient(1px 2px, 3% 4%, red, blue)'),
+    'radial-gradient(3% 4% at 1px 2px, red, blue)',
+  );
+  assert.equal(
+    unprefixedGradient('-webkit-radial-gradient(circle cover, red, blue)'),
+    'radial-gradient(circle farthest-corner, red, blue)',
+  );
+  assert.equal(unprefixedGradient('linear-gradient(red, blue)'), undefined);
+  // a negative radius, and a stop whose colour is not first, are none
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, -3% 4%, red, blue)'),
+    false,
+  );
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, 3% 4% red, blue)'),
+    false,
+  );
+  assert.equal(
+    gradientSyntax('-webkit-radial-gradient(1px 2px, 0% 4%, red, blue)'),
+    true,
+  );
 });

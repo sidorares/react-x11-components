@@ -299,6 +299,12 @@ export function installDom(
   /** Whether the attribute being set is one `setAttributeNS` gave a
    *  namespace: a `src` of another namespace's loads no media element. */
   let settingInNamespace = false;
+  /** The namespace of the attribute being set, null for none. */
+  let settingNamespace: string | null = null;
+  /** Whether the value being set was held to Trusted Types already
+   *  (`setAttributeNode`), which a second check would hand the default
+   *  policy again. */
+  let attrChecked = false;
   /** What a change to the tree does to the media elements choosing a
    *  source (`mediaTreeOp`, in "loading"), once that code has run: asked
    *  before the op, it hands back what to do after it, or null. */
@@ -7439,15 +7445,33 @@ export function installDom(
   }
   class DocumentTimeline extends AnimationTimeline {
     _origin: number;
+    /** The document it is the default timeline of, where that is not the
+     *  realm's own (`timelineOf`): inactive while it has no window. */
+    _doc: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
     }
     override _time(): number | null {
+      if (this._doc && !windowOfDocument(this._doc)) return null;
       return taskNow() - this._origin;
     }
   }
   const documentTimeline = new DocumentTimeline();
+  /** Each other document's default timeline (Web Animations 1, 4.5): a
+   *  frame's document the realm runs, and one with no browsing context, an
+   *  `XMLHttpRequest`'s or a `DOMParser`'s, whose timeline is inactive. */
+  const otherTimelines = new WeakMap<Any, Any>();
+  const timelineOf = (doc: Any): Any => {
+    if (!doc || doc === document) return documentTimeline;
+    let found = otherTimelines.get(doc);
+    if (!found) {
+      found = new DocumentTimeline();
+      found._doc = doc;
+      otherTimelines.set(doc, found);
+    }
+    return found;
+  };
 
   const SCROLL_AXES = ['block', 'inline', 'x', 'y'];
   const holdTimeline = (timeline: Any): void => {
@@ -13320,9 +13344,27 @@ export function installDom(
     get value(): string {
       return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
     }
+    // DOM's "set an existing attribute value": held to Trusted Types by its
+    // namespace and local name first, then changed on the element it is an
+    // attribute of now, which the default policy may have taken it off or
+    // moved it to, and nothing more where it is none's
     set value(v: Any) {
-      this._value = str(v);
-      if (this._el) this._el.setAttribute(this._name, this._value);
+      if (!this._el) {
+        this._value = str(v);
+        return;
+      }
+      const ns = this._namespace();
+      const checked = this._el._trustedAttrValue(this.localName, ns, v);
+      this._value = str(checked);
+      const el = this._el;
+      if (!el) return;
+      attrChecked = true;
+      try {
+        if (ns === null) el._setAttr(this._name, checked);
+        else el.setAttributeNS(ns, this._name, checked);
+      } finally {
+        attrChecked = false;
+      }
     }
     get nodeValue(): string {
       return this.value;
@@ -13552,19 +13594,53 @@ export function installDom(
       if (!(attr instanceof Attr)) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
-      if (attr._el === this) return attr;
-      if (attr._el) {
+      // DOM's "set an attribute", in its order: the value Trusted Types
+      // takes first, whose default policy may change the element, then
+      // whether the attribute is another element's, then the attribute it
+      // replaces, as the policy left them
+      const ns = attr._namespace();
+      const value = this._trustedAttrValue(attr.localName, ns, attr.value);
+      if (attr._el && attr._el !== this) {
         throw new DOMException(
           'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
           'InUseAttributeError',
         );
       }
-      const old = this.getAttributeNode(attr.name);
+      const old =
+        ns === null
+          ? this.getAttributeNode(attr.name)
+          : this.getAttributeNodeNS(ns, attr.localName);
+      if (old === attr) return attr;
       if (old) detachAttr(old);
-      this.setAttribute(attr.name, attr._value);
+      attrChecked = true;
+      try {
+        if (ns === null) this._setAttr(attr.name, value);
+        else this.setAttributeNS(ns, attr.name, value);
+      } finally {
+        attrChecked = false;
+      }
+      attr._value = value;
       attr._el = this;
       attrsOf(this).set(attr.name, attr);
       return old;
+    }
+    /** An attribute's value as a Trusted Types sink takes it, where the
+     *  document requires them ("get Trusted Types-compliant attribute
+     *  value"): what the policy makes of a string, or the value as it is.
+     *  Asked of the element's node document's global (Trusted Types 4.1.3),
+     *  which is this realm's for its own document and one with no window of
+     *  its own, a DOMParser's: one moved into another window's document is
+     *  that window's to hold. */
+    _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
+      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      const sink = ttOf.sinkOfAttribute(
+        this.localName,
+        this.namespaceURI ?? HTML_NS,
+        local,
+        ns,
+        this.constructor?.name ?? 'Element',
+      );
+      return sink ? trustedString(value, sink[0], sink[1]) : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -13657,15 +13733,15 @@ export function installDom(
       // a DOMParser's: one moved into another window's document is that
       // window's to hold. And never of `toggleAttribute`, whose empty value
       // no browser holds to it (WPT's `Element-toggleAttribute`)
-      if (ttOf?.required && !togglingAttribute && ttHoldsHere(this)) {
-        const sink = ttOf.sinkOfAttribute(
-          this.localName,
-          this.namespaceURI ?? HTML_NS,
-          n,
-          null,
-          this.constructor?.name ?? 'Element',
+      // a sink by its namespace and local name: an attribute of another
+      // namespace's is none, nor one `setAttributeNS` wrote in capitals
+      if (!togglingAttribute && !attrChecked) {
+        const colon = settingNamespace === null ? -1 : n.indexOf(':');
+        value = this._trustedAttrValue(
+          n.slice(colon + 1),
+          settingNamespace,
+          value,
         );
-        if (sink) value = trustedString(value, sink[0], sink[1]);
       }
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
@@ -13726,11 +13802,14 @@ export function installDom(
         call('attrSpace', this._id, key, '');
       }
       const was = settingInNamespace;
+      const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
+      settingNamespace = ns ? str(ns) : null;
       try {
         this._setAttr(key, value);
       } finally {
         settingInNamespace = was;
+        settingNamespace = wasNamespace;
       }
     }
     removeAttribute(name: Any): void {
@@ -14564,7 +14643,7 @@ export function installDom(
         effect,
         given && given.timeline !== undefined
           ? given.timeline
-          : documentTimeline,
+          : timelineOf(this.ownerDocument),
       );
       if (given?.id) animation.id = String(given.id);
       if (given?.rangeStart !== undefined) {
@@ -14877,7 +14956,12 @@ export function installDom(
     }
     /** No access key is assigned (HTML 6.7.2): the empty string. */
     get accessKeyLabel(): string {
-      return '';
+      // HTML 6.7.3: the chord that presses it, where it has a key
+      const token = String(this.getAttribute('accesskey') ?? '')
+        .split(/[ \t\n\f\r]+/)
+        .find((t: string) => [...t].length === 1);
+      if (!token) return '';
+      return `${platform === 'MacIntel' ? '⌃⌥' : 'Alt+Shift+'}${token.toUpperCase()}`;
     }
     /** HTML 3.2.6.7: an element's own `yes` or `no`, its parent's where it
      *  says neither, and translated at the root. */
@@ -16254,24 +16338,35 @@ export function installDom(
     }
   }
 
+  /** HTML's rules for parsing non-negative integers (2.3.4.2): the digits
+   *  after white space and a sign, and null for none or a negative. */
+  const nonNegativeInteger = (value: string | null): number | null => {
+    const m = /^[\t\n\f\r ]*([+-]?)(\d+)/.exec(value ?? '');
+    if (!m) return null;
+    const n = Number(m[2]);
+    if (m[1] === '-' && n !== 0) return null;
+    return n > 4294967295 ? null : n;
+  };
   /** An image's width or height: as it is drawn, in the document; as its
    *  style says, in a frame's, which nothing here draws; and its
    *  attribute's elsewhere (HTML 4.8.4.3.15, the `width` IDL attribute). */
   const imageSize = (img: Any, side: 'width' | 'height'): number => {
     const doc = img.ownerDocument;
-    if (doc === document && img.isConnected) {
-      return side === 'width' ? img.offsetWidth : img.offsetHeight;
-    }
-    if (doc && doc !== document && img.getRootNode() === doc) {
+    // being rendered: its content box as it is drawn (one that is not has
+    // no box, and goes on to what its attribute or its image says)
+    const drawn =
+      doc === document
+        ? img.isConnected && img.getClientRects().length > 0
+        : !!doc && img.getRootNode() === doc;
+    if (drawn) {
       const style = getComputedStyle(img);
       const px = /^([\d.]+)px$/.exec(style?.[side] ?? '');
       if (px) return Math.round(Number(px[1]));
     }
-    // rendered nowhere: the attribute, else the image's own size
-    return (
-      Number(attrValue(img, side)) >>> 0 ||
-      (call('image', img._id, side) as number)
-    );
+    // rendered nowhere: the attribute, read as a non-negative integer, else
+    // the image's own size
+    const given = nonNegativeInteger(img.getAttribute(side));
+    return given ?? (call('image', img._id, side) as number);
   };
   class HTMLImageElement extends HTMLElement {
     // its first box's border edge from the document's corner, where layout
@@ -16753,7 +16848,10 @@ export function installDom(
   const accessKeyed = (e: Any, target: Any): boolean => {
     const chord =
       !e.metaKey &&
-      ((e.altKey && e.shiftKey && !e.ctrlKey) || (e.ctrlKey && e.altKey));
+      e.altKey &&
+      // Ctrl+Option on a Mac, Alt+Shift as Firefox has it, and Alt alone
+      // off a Mac, as Chrome has it
+      (e.ctrlKey || e.shiftKey || platform !== 'MacIntel');
     if (!chord) return false;
     // the key's letter, which Option or Shift may have made another
     // character of: read from the key's place first
@@ -16783,7 +16881,27 @@ export function installDom(
             '[type=image i], [type=checkbox i], [type=radio i], [type=file i])',
         )
       ) {
-        el.click();
+        // a click as the keyboard makes one: trusted, of no pointer, and so
+        // at no point in its target either (`_unpointed` in ui-events.ts)
+        if (!clicking.has(el)) {
+          clicking.add(el);
+          try {
+            activated(
+              el,
+              trusted(
+                new PointerEvent('click', {
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                  view: G,
+                  pointerId: -1,
+                }),
+              ),
+            );
+          } finally {
+            clicking.delete(el);
+          }
+        }
       }
       return true;
     }
@@ -21992,6 +22110,10 @@ export function installDom(
     width: number;
     height: number;
     data: Uint8ClampedArray;
+    /** The canvas's own bitmap while a layer is open (`beginLayer`): `data`
+     *  is then the innermost layer's, which every draw goes to, and what is
+     *  shown, and flushed to the host, is this. */
+    base?: Uint8ClampedArray | null;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -22170,6 +22292,24 @@ export function installDom(
   const is2d = (context: Any): boolean =>
     context instanceof CanvasRenderingContext2D ||
     context instanceof OffscreenCanvasRenderingContext2D;
+  /** A canvas whose 2d context has a layer open is no image source, nor
+   *  anything its pixels are read for, until the layer closes (Chromium's
+   *  canvas layers, WPT's 2d.layer.malformed-operations). */
+  const refuseLayeredSource = (source: Any, where: string): void => {
+    if (
+      !(source instanceof HTMLCanvasElement) &&
+      !(source instanceof OffscreenCanvas)
+    ) {
+      return;
+    }
+    const context = canvases.get(source)?.context;
+    if (is2d(context) && context._layered()) {
+      throw new DOMException(
+        `${where}: Layers opened with beginLayer() must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** A canvas's bitmap made anew at a size, transparent, and its 2d
    *  context's state as it starts: what setting either side does, even to
    *  what it was (HTML 4.12.5.1). */
@@ -22184,6 +22324,7 @@ export function installDom(
     state.width = width;
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
+    state.base = null;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -22505,6 +22646,8 @@ export function installDom(
   ): void => {
     // what was put at float precision is what is there no more
     state.wide = null;
+    // what is drawn in an open layer is shown only as `endLayer` draws it
+    if (state.base) return;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
     if (!canvasShown(canvas)) return;
     x0 = Math.max(0, Math.floor(x0));
@@ -22551,7 +22694,10 @@ export function installDom(
       const rows = new Uint8Array(w * h * 4);
       for (let y = 0; y < h; y += 1) {
         const from = ((y0 + y) * state.width + x0) * 4;
-        rows.set(state.data.subarray(from, from + w * 4), y * w * 4);
+        rows.set(
+          (state.base ?? state.data).subarray(from, from + w * 4),
+          y * w * 4,
+        );
       }
       // the host shows sRGB, which a canvas of another space is drawn as
       const space = state.context?._settings?.colorSpace ?? 'srgb';
@@ -22675,6 +22821,214 @@ export function installDom(
   };
 
   /** The state `save` and `restore` keep (HTML 4.12.5.1.2). */
+  /**
+   * A layer's `filter` (`beginLayer`, Chromium's canvas filter objects): a
+   * string is a CSS filter, as the context's `filter` takes one; an object,
+   * or a list of them, each a primitive by its `name`, comes to the markup
+   * of an SVG `<filter>` of those primitives one after another, which the
+   * host runs (`canvasFilterRun`); none, or nothing it knows, is null. What
+   * a member says that no primitive takes throws a `TypeError` here, before
+   * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
+   * exceptions tests): a member there that is `undefined` among it.
+   */
+  const layerFilterOf = (filter: Any): string | null => {
+    if (filter === undefined || filter === null) return null;
+    if (typeof filter !== 'object' && typeof filter !== 'function') {
+      const text = String(filter);
+      return text ? text : null;
+    }
+    const where =
+      "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D'";
+    const fail = (what: string): never => {
+      throw new TypeError(`${where}: ${what}`);
+    };
+    const num = (v: Any, key: string): number => {
+      if (v === undefined) fail(`'${key}' must be a number.`);
+      const n = Number(v);
+      if (!Number.isFinite(n)) fail(`'${key}' must be a finite number.`);
+      return n;
+    };
+    const pair = (v: Any, key: string): number[] => {
+      if (Array.isArray(v) && v.length !== 1) {
+        // none is the number an empty list comes to, 0
+        if (!v.length) return [0, 0];
+        if (v.length !== 2) fail(`'${key}' must be one or two numbers.`);
+        return [num(v[0], key), num(v[1], key)];
+      }
+      const n = num(Array.isArray(v) ? v[0] : v, key);
+      return [n, n];
+    };
+    const has = (o: Any, key: string): boolean => key in o;
+    const attr = (v: number | string): string =>
+      String(v).replace(/[&"<]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const numbers = (v: Any, key: string): number[] => {
+      if (!Array.isArray(v)) fail(`'${key}' must be a sequence of numbers.`);
+      return v.map((x: Any) => num(x, key));
+    };
+    const one = (o: Any): string => {
+      switch (o.name) {
+        case 'gaussianBlur': {
+          if (!has(o, 'stdDeviation')) fail("'stdDeviation' is required.");
+          const [x, y] = pair(o.stdDeviation, 'stdDeviation');
+          return `<feGaussianBlur stdDeviation="${x} ${y}"/>`;
+        }
+        case 'dropShadow': {
+          const dx = has(o, 'dx') ? num(o.dx, 'dx') : 2;
+          const dy = has(o, 'dy') ? num(o.dy, 'dy') : 2;
+          const [sx, sy] = has(o, 'stdDeviation')
+            ? pair(o.stdDeviation, 'stdDeviation')
+            : [2, 2];
+          const opacity = has(o, 'floodOpacity')
+            ? num(o.floodOpacity, 'floodOpacity')
+            : 1;
+          let color = 'black';
+          if (has(o, 'floodColor')) {
+            const value = o.floodColor;
+            if (value === undefined || value === null) {
+              fail("'floodColor' must be a colour.");
+            }
+            color = String(value);
+            if (!colourOf(color)) fail("'floodColor' must be a colour.");
+          }
+          return `<feDropShadow dx="${dx}" dy="${dy}" stdDeviation="${sx} ${sy}" flood-color="${attr(
+            color,
+          )}" flood-opacity="${opacity}"/>`;
+        }
+        case 'colorMatrix': {
+          const type = has(o, 'type') ? String(o.type) : 'matrix';
+          if (type === 'luminanceToAlpha') {
+            return '<feColorMatrix type="luminanceToAlpha"/>';
+          }
+          if (type === 'hueRotate' || type === 'saturate') {
+            const v = has(o, 'values')
+              ? num(o.values, 'values')
+              : type === 'saturate'
+                ? 1
+                : 0;
+            return `<feColorMatrix type="${type}" values="${v}"/>`;
+          }
+          if (type !== 'matrix') fail("'type' is not a colour matrix's.");
+          const values = numbers(o.values, 'values');
+          if (values.length !== 20) fail("'values' must be 20 numbers.");
+          return `<feColorMatrix type="matrix" values="${values.join(' ')}"/>`;
+        }
+        case 'componentTransfer': {
+          let funcs = '';
+          for (const [key, tag] of [
+            ['funcR', 'feFuncR'],
+            ['funcG', 'feFuncG'],
+            ['funcB', 'feFuncB'],
+            ['funcA', 'feFuncA'],
+          ]) {
+            if (!has(o, key)) continue;
+            const f = o[key];
+            if (!f || typeof f !== 'object')
+              fail(`'${key}' must be an object.`);
+            const parts = [`type="${attr(String(f.type ?? 'identity'))}"`];
+            if (has(f, 'tableValues')) {
+              parts.push(
+                `tableValues="${numbers(f.tableValues, 'tableValues').join(' ')}"`,
+              );
+            }
+            for (const n of [
+              'slope',
+              'intercept',
+              'amplitude',
+              'exponent',
+              'offset',
+            ]) {
+              if (has(f, n)) parts.push(`${n}="${num(f[n], n)}"`);
+            }
+            funcs += `<${tag} ${parts.join(' ')}/>`;
+          }
+          return `<feComponentTransfer>${funcs}</feComponentTransfer>`;
+        }
+        case 'convolveMatrix': {
+          const k = o.kernelMatrix;
+          if (!Array.isArray(k) || !k.length) {
+            fail("'kernelMatrix' must be a sequence of sequences of numbers.");
+          }
+          const rows = k.map((row: Any) => numbers(row, 'kernelMatrix'));
+          const cols = rows[0].length;
+          if (rows.some((row: number[]) => row.length !== cols)) {
+            fail("'kernelMatrix' rows must be of one length.");
+          }
+          if (rows.length > 1 && !cols) {
+            fail("'kernelMatrix' rows must not be empty.");
+          }
+          if (!cols) return '';
+          const parts = [
+            `order="${cols} ${rows.length}"`,
+            `kernelMatrix="${rows.flat().join(' ')}"`,
+          ];
+          for (const n of ['divisor', 'bias', 'targetX', 'targetY']) {
+            if (has(o, n)) parts.push(`${n}="${num(o[n], n)}"`);
+          }
+          if (has(o, 'edgeMode')) {
+            parts.push(`edgeMode="${attr(String(o.edgeMode))}"`);
+          }
+          if (has(o, 'preserveAlpha')) {
+            parts.push(`preserveAlpha="${o.preserveAlpha ? 'true' : 'false'}"`);
+          }
+          return `<feConvolveMatrix ${parts.join(' ')}/>`;
+        }
+        case 'turbulence': {
+          const [fx, fy] = has(o, 'baseFrequency')
+            ? pair(o.baseFrequency, 'baseFrequency')
+            : [0, 0];
+          if (fx < 0 || fy < 0) fail("'baseFrequency' must not be negative.");
+          const octaves = has(o, 'numOctaves')
+            ? num(o.numOctaves, 'numOctaves')
+            : 1;
+          if (octaves < 0) fail("'numOctaves' must not be negative.");
+          const seed = has(o, 'seed') ? num(o.seed, 'seed') : 0;
+          const enumOf = (key: string, values: string[], def: string) => {
+            if (!has(o, key)) return def;
+            const v = o[key];
+            if (typeof v !== 'string' || !values.includes(v)) {
+              fail(`'${key}' is not one of ${values.join(', ')}.`);
+            }
+            return v;
+          };
+          const stitch = enumOf(
+            'stitchTiles',
+            ['stitch', 'noStitch'],
+            'noStitch',
+          );
+          const type = enumOf(
+            'type',
+            ['fractalNoise', 'turbulence'],
+            'turbulence',
+          );
+          return `<feTurbulence baseFrequency="${fx} ${fy}" numOctaves="${Math.floor(
+            octaves,
+          )}" seed="${seed}" stitchTiles="${stitch}" type="${type}"/>`;
+        }
+        default:
+          return '';
+      }
+    };
+    const list = Array.isArray(filter) ? filter : [filter];
+    // a lone blur the same both ways is the context's `blur()`, as Chromium
+    // runs one blur for both
+    const known = list.filter(
+      (item: Any) => item && typeof item === 'object' && item.name,
+    );
+    if (known.length === 1 && known[0].name === 'gaussianBlur') {
+      const only = known[0];
+      if (!has(only, 'stdDeviation')) fail("'stdDeviation' is required.");
+      const [x, y] = pair(only.stdDeviation, 'stdDeviation');
+      if (x === y && x >= 0) return x ? `blur(${x}px)` : null;
+    }
+    let markup = '';
+    for (const item of list) {
+      if (item && typeof item === 'object') markup += one(item);
+    }
+    return markup
+      ? `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">${markup}</filter>`
+      : null;
+  };
+
   const CONTEXT_STATE = {
     fillStyle: '#000000',
     strokeStyle: '#000000',
@@ -23016,6 +23370,13 @@ export function installDom(
       });
     }
     restore(): void {
+      // a layer is closed by `endLayer` alone (Canvas layers explainer)
+      if (this._stack[this._stack.length - 1]?.layer) {
+        throw new DOMException(
+          "Failed to execute 'restore' on 'CanvasRenderingContext2D': Called after beginLayer() without a matching endLayer().",
+          'InvalidStateError',
+        );
+      }
       const was = this._stack.pop();
       if (!was) return;
       this._state = was.state;
@@ -23027,6 +23388,11 @@ export function installDom(
     reset(): void {
       this._reset();
       const state = canvasState(this._canvas);
+      // what layers were open go, unshown
+      if (state.base) {
+        state.data = state.base;
+        state.base = null;
+      }
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -23034,6 +23400,175 @@ export function installDom(
       }
       state.data.fill(0);
       markCanvas(this._canvas, state, 0, 0, state.width, state.height);
+    }
+    /** Whether a layer is open (`beginLayer`). */
+    _layered(): boolean {
+      return this._stack.some((entry) => entry.layer);
+    }
+    /** What reads or writes the bitmap's pixels throws while a layer is
+     *  open, as Chromium has it (WPT's 2d.layer.malformed-operations). */
+    _refuseLayered(what: string): void {
+      if (!this._layered()) return;
+      throw new DOMException(
+        `Failed to execute '${what}' on 'CanvasRenderingContext2D': Layers must be closed first.`,
+        'InvalidStateError',
+      );
+    }
+    /**
+     * Opens a layer (the Canvas layers explainer, Chromium's
+     * `beginLayer`): what is drawn until `endLayer` goes on a bitmap of its
+     * own, with the alpha, the operator, the shadow and the filter set back
+     * as a layer starts; `endLayer` runs the layer's `filter` over it, then
+     * the context's filter there was, and draws it with the alpha, the
+     * operator, the shadow and the clip there were. A save of the state,
+     * which `restore` does not undo.
+     */
+    beginLayer(options?: Any): void {
+      if (
+        options !== undefined &&
+        options !== null &&
+        typeof options !== 'object' &&
+        typeof options !== 'function'
+      ) {
+        throw new TypeError(
+          "Failed to execute 'beginLayer' on 'CanvasRenderingContext2D': The provided value is not of type 'BeginLayerOptions'.",
+        );
+      }
+      // read before anything changes, so a filter that throws opens nothing
+      const filter = layerFilterOf(options?.filter);
+      const state = canvasState(this._canvas);
+      if (state.rec) nativeBail(this._canvas, state);
+      const how = this._howOf();
+      const ctxFilter = this._state.filter;
+      this.save();
+      const entry = this._stack[this._stack.length - 1];
+      const [a, b, c, d] = this._matrix;
+      entry.layer = {
+        data: state.data,
+        how,
+        filter,
+        ctxFilter,
+        em: this._state[FONT_SIZE],
+        // a layer opened under a transform with no inverse draws nothing,
+        // whatever transform is set in it (WPT's non-invertible-matrix)
+        drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
+      };
+      if (!state.base) state.base = state.data;
+      state.data = new Uint8ClampedArray(state.width * state.height * 4);
+      // the clip there was cuts the layer as it is drawn, and not what is
+      // drawn in it: a blur reaches past it before it is cut
+      this._clip = null;
+      this._nclip = [];
+      this._state.globalAlpha = 1;
+      this._state.globalCompositeOperation = 'source-over';
+      this._state.shadowBlur = 0;
+      this._state.shadowColor = 'rgba(0, 0, 0, 0)';
+      this._state.shadowOffsetX = 0;
+      this._state.shadowOffsetY = 0;
+      this._state.filter = 'none';
+    }
+    endLayer(): void {
+      const top = this._stack[this._stack.length - 1];
+      if (!top?.layer) {
+        throw new DOMException(
+          "Failed to execute 'endLayer' on 'CanvasRenderingContext2D': No matching call to beginLayer().",
+          'InvalidStateError',
+        );
+      }
+      const state = canvasState(this._canvas);
+      const layer = top.layer;
+      let pixels = state.data;
+      this._stack.pop();
+      this._state = top.state;
+      this._matrix = top.matrix;
+      this._dash = top.dash;
+      this._clip = top.clip;
+      this._nclip = top.nclip ?? [];
+      state.data = layer.data;
+      if (state.data === state.base) state.base = null;
+      const width = state.width;
+      const height = state.height;
+      if (!(width > 0 && height > 0) || !layer.drawn) return;
+      for (const text of [layer.filter, layer.ctxFilter]) {
+        if (!text || text === 'none') continue;
+        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+      }
+      const changed = RASTER.image(
+        state,
+        { width, height, data: pixels },
+        [0, 0, width, height],
+        [0, 0, width, height],
+        IDENTITY,
+        false,
+        layer.how,
+      );
+      if (changed) {
+        markCanvas(
+          this._canvas,
+          state,
+          changed[0],
+          changed[1],
+          changed[2],
+          changed[3],
+        );
+      }
+    }
+    /** A filter, a CSS one or the `<filter>` markup a layer's filter objects
+     *  come to (`layerFilterOf`), run on the host over a whole bitmap. */
+    _runFilter(
+      state: Any,
+      pixels: Uint8ClampedArray,
+      filter: string,
+      em: number,
+    ): Uint8ClampedArray | null {
+      const width = state.width;
+      const height = state.height;
+      // a CSS filter is run with room round the bitmap for as far as it
+      // reaches past what it is run over, nothing being there, as the
+      // context's filter is (`_paintFiltered`): a blur cut at the edge
+      // brings less back in than one with room to spread
+      let pad = 0;
+      if (!filter.startsWith('<')) {
+        const raw = call('canvasFilterOf', filter, em);
+        const reach =
+          typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+        const most = reach ? Math.ceil(Math.max(...reach)) : 0;
+        if (most > 0 && most <= 1024) pad = most;
+      }
+      const w = width + 2 * pad;
+      const h = height + 2 * pad;
+      let input = pixels;
+      if (pad) {
+        input = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < height; y += 1) {
+          input.set(
+            pixels.subarray(y * width * 4, (y + 1) * width * 4),
+            ((y + pad) * w + pad) * 4,
+          );
+        }
+      }
+      const raw = call(
+        'canvasFilterRun',
+        filter,
+        `${w},${h},${em},${
+          this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
+        },${-pad},${-pad},${width},${height}`,
+        base64OfBytes(
+          new Uint8Array(input.buffer, input.byteOffset, input.length),
+        ),
+      );
+      if (typeof raw !== 'string') return null;
+      if (raw.startsWith('!')) state.tainted = true;
+      const b = bytesOfBase64(raw.replace(/^!/, ''));
+      const ran = new Uint8ClampedArray(b.buffer, b.byteOffset, b.length);
+      if (ran.length !== input.length) return null;
+      if (!pad) return ran;
+      const out = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y += 1) {
+        const from = ((y + pad) * w + pad) * 4;
+        out.set(ran.subarray(from, from + width * 4), y * width * 4);
+      }
+      return out;
     }
     // the transform
     setTransform(a: Any = 1, b = 0, c = 0, d = 1, e = 0, f = 0): void {
@@ -23318,6 +23853,7 @@ export function installDom(
     }
     getImageData(sx: Any, sy: Any, sw: Any, sh: Any, settings?: Any): Any {
       const where = this._where('getImageData');
+      this._refuseLayered('getImageData');
       if (arguments.length < 4) {
         throw new TypeError(
           `${where}: 4 arguments required, but only ${arguments.length} present.`,
@@ -23383,6 +23919,7 @@ export function installDom(
       dirtyHeight: Any = image?.height,
     ): void {
       const where = this._where('putImageData');
+      this._refuseLayered('putImageData');
       if (arguments.length !== 3 && arguments.length !== 7) {
         throw new TypeError(
           arguments.length < 3
@@ -23515,6 +24052,7 @@ export function installDom(
           `${where}: The provided value is not of type '(CSSImageValue or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or OffscreenCanvas or SVGImageElement or VideoFrame)'.`,
         );
       }
+      refuseLayeredSource(source, where);
       // each a `unrestricted double`: one that is not finite draws nothing
       const n = args.map(Number);
       // another canvas, an `OffscreenCanvas`, an `ImageBitmap`, an image
@@ -24434,6 +24972,7 @@ export function installDom(
           'SyntaxError',
         );
       }
+      refuseLayeredSource(source, "Failed to execute 'createPattern'");
       if (!patternSource(source, this)) return null;
       const from = drawnPixels(source, this, 'createPattern');
       // an image is drawn as nothing, and a pattern of one is a pattern of
@@ -25436,6 +25975,7 @@ export function installDom(
     transferToImageBitmap(): Any {
       const where =
         "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas'";
+      refuseLayeredSource(this, where);
       if (this._detached) {
         throw new DOMException(
           `${where}: Cannot transfer an ImageBitmap from a detached OffscreenCanvas`,
@@ -25477,6 +26017,7 @@ export function installDom(
     convertToBlob(options: Any = {}): Promise<Any> {
       const where = "Failed to execute 'convertToBlob' on 'OffscreenCanvas'";
       try {
+        refuseLayeredSource(this, where);
         if (options !== null && options !== undefined) {
           if (typeof options !== 'object' && typeof options !== 'function') {
             throw new TypeError(
@@ -25720,6 +26261,7 @@ export function installDom(
           `${where}: Valid arities are: [1, 2, 5, 6], but ${count} arguments provided.`,
         );
       }
+      refuseLayeredSource(image, where);
       // a `long` each: NaN and the infinities are 0 (Web IDL 3.2.4.8)
       const crop =
         count >= 5
@@ -26132,6 +26674,7 @@ export function installDom(
         "Failed to execute 'toDataURL'",
         'Cannot read from a canvas that has transferred its control to offscreen.',
       );
+      refuseLayeredSource(this, "Failed to execute 'toDataURL'");
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
       const bytes = encodedBitmap(
@@ -26156,6 +26699,7 @@ export function installDom(
           `${what} on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function.`,
         );
       }
+      refuseLayeredSource(this, what);
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
@@ -26164,7 +26708,13 @@ export function installDom(
       setTimer(
         () => {
           const bytes = encodedBitmap(width, height, data, space);
-          callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          // what it throws is reported at the callback's window (Web IDL
+          // 3.11, `reportFor`), a frame's own `Function`'s at the frame's
+          try {
+            callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+          } catch (error) {
+            reportFor(callback, error);
+          }
         },
         0,
         [],
@@ -30040,6 +30590,12 @@ export function installDom(
    *  rewriting the rule's text in its sheet, as the cascade reads it. */
   class CSSKeyframesRule extends CSSRule {
     override _type = 7;
+    // rest arguments, so its interface object's `length` stays 0
+    constructor(...args: Any[]) {
+      super(args[0], args[1]);
+      // reached through its indexed getter, and only through it
+      return new Proxy(this, KEYFRAMES_INDEXED);
+    }
     /** Its keyframes' texts, as its block holds them. */
     _frames(): string[] {
       return (
@@ -30100,17 +30656,18 @@ export function installDom(
       }
       return null;
     }
+    /** A keyframe parsed from `text`, appended; anything but one keyframe
+     *  and nothing after it is ignored, as "parse a rule" fails on it (CSS
+     *  Animations 1, 6.2, and every engine: no exception). */
     appendRule(text: Any): void {
+      const written = String(text);
+      if (!onlyOneBlock(written)) return;
       const frames = JSON.parse(
-        String(call('cssRules', String(text), true)),
+        String(call('cssRules', written, true)),
       ) as string[];
-      if (frames.length !== 1 || droppedKeyframe(frames[0])) {
-        throw new DOMException(
-          `Failed to execute 'appendRule' on 'CSSKeyframesRule': Failed to parse the keyframe rule '${text}'.`,
-          'SyntaxError',
-        );
-      }
+      if (frames.length !== 1 || droppedKeyframe(frames[0])) return;
       this._write([...this._frames(), frames[0]]);
+      this._syncChildren();
     }
     deleteRule(key: Any): void {
       const want = keyframeKeyText(String(key));
@@ -30120,10 +30677,82 @@ export function installDom(
         if (keyframeKeyText(preludeOf(frames[i])) !== want) continue;
         frames.splice(i, 1);
         this._write(frames);
+        // the keyframe taken out is let go of now, its `parentRule` and
+        // `parentStyleSheet` null, and not at the next read of `cssRules`
+        this._syncChildren();
         return;
       }
     }
+    /** Its list of keyframes brought up to its text, where one was made. */
+    _syncChildren(): void {
+      if (this._childList) void this.cssRules;
+    }
   }
+  /** Whether a rule's text is one block and nothing after it but white
+   *  space and comments: `from {} to {}` and `from {} garbage` are no
+   *  rule to "parse a rule". */
+  const onlyOneBlock = (text: string): boolean => {
+    let depth = 0;
+    let closed = -1;
+    for (let i = 0; i < text.length && closed < 0; i += 1) {
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        for (i += 1; i < text.length && text[i] !== c; i += 1) {
+          if (text[i] === '\\') i += 1;
+        }
+      } else if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end < 0 ? text.length : end + 1;
+      } else if (c === '\\') i += 1;
+      else if (c === '{') depth += 1;
+      else if (c === '}' && depth > 0 && --depth === 0) closed = i;
+    }
+    if (closed < 0) return true;
+    return /^\s*$/.test(
+      text.slice(closed + 1).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ''),
+    );
+  };
+  /** A `@keyframes` rule's keyframes by index, a legacy platform object's
+   *  indexed getter (CSS Animations 1, 6.2). */
+  const KEYFRAMES_INDEXED: ProxyHandler<Any> = {
+    get(target: Any, key: string | symbol, receiver: Any): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return REFLECT.get(target, 'cssRules', receiver)[index];
+      }
+      return REFLECT.get(target, key, receiver);
+    },
+    has(target: Any, key: string | symbol): boolean {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) return index < target._frames().length;
+      }
+      return REFLECT.has(target, key);
+    },
+    getOwnPropertyDescriptor(target: Any, key: string | symbol): Any {
+      if (typeof key === 'string') {
+        const index = listIndex(key);
+        if (index >= 0) {
+          const rules = target.cssRules;
+          return index < rules.length
+            ? {
+                value: rules[index],
+                writable: false,
+                enumerable: true,
+                configurable: true,
+              }
+            : undefined;
+        }
+      }
+      return REFLECT.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target: Any): (string | symbol)[] {
+      const n = target._frames().length;
+      const keys: (string | symbol)[] = [];
+      for (let i = 0; i < n; i += 1) keys.push(String(i));
+      return [...keys, ...REFLECT.ownKeys(target)];
+    },
+  };
   /** A keyframe in a `@keyframes` rule (CSS Animations 1, 6.1): its
    *  selector and its declarations, an edit to either rewriting the rule
    *  it is in. */
@@ -30224,7 +30853,10 @@ export function installDom(
           const n = parseFloat(pct);
           if (!m[1] && (n < 0 || n > 100)) return null;
         }
-        out.push(m[1] ? `${m[1].toLowerCase()} ${pct}` : pct);
+        // a percentage as CSS serializes a number: `.5%` is `0.5%`,
+        // `1e1%` is `10%` and `100.0%` is `100%`
+        const value = /^calc\(/i.test(pct) ? pct : `${+pct.slice(0, -1)}%`;
+        out.push(m[1] ? `${m[1].toLowerCase()} ${value}` : value);
       }
     }
     return out.length ? out.join(', ') : null;
@@ -31907,6 +32539,11 @@ export function installDom(
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
       if (this._gone || !this._owner?.isConnected) return null;
+      // a `<link>` given `disabled` has no sheet, and the one it had is
+      // let go of (HTML 4.6.7.12, the `disabled` attribute)
+      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
+        return null;
+      }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
       if (this._instruction === undefined) {
@@ -32398,6 +33035,18 @@ export function installDom(
     }
     return sheet;
   };
+  /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
+   *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
+   *  one a load after the attribute goes brings in is another. */
+  const linkDisabled = (el: Any): boolean => {
+    if (!el.hasAttribute('disabled')) return false;
+    const sheet = ownedSheets.get(el);
+    if (sheet) {
+      sheet._gone = true;
+      ownedSheets.delete(el);
+    }
+    return true;
+  };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
   const linkLoaded = (el: Any): void => {
@@ -32600,6 +33249,7 @@ export function installDom(
   );
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
+      if (linkDisabled(this)) return null;
       return this.isConnected &&
         /(?:^|[\t\n\f\r ])stylesheet(?:[\t\n\f\r ]|$)/i.test(
           this.getAttribute('rel') ?? '',
@@ -34119,7 +34769,7 @@ export function installDom(
       return this._hidden;
     }
     get timeline(): Any {
-      return documentTimeline;
+      return timelineOf(this);
     }
     get fragmentDirective(): Any {
       let found = fragmentDirectives.get(this);
@@ -34475,8 +35125,20 @@ export function installDom(
       attr._doc = this;
       return attr;
     }
-    createAttributeNS(_ns: Any, name: Any): Any {
-      return this.createAttribute(String(name).replace(/^.*:/, ''));
+    // its name as written and its namespace (DOM 4.5), which a Trusted
+    // Types sink is told apart by
+    createAttributeNS(ns: Any, name: Any): Any {
+      const n = str(name);
+      if (!/^[^\s\0/=>"']+$/.test(n)) {
+        throw new DOMException(
+          `The qualified name provided ('${n}') contains an invalid character.`,
+          'InvalidCharacterError',
+        );
+      }
+      const attr = new Attr(n, null);
+      attr._ns = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      attr._doc = this;
+      return attr;
     }
     createComment(data: Any): Any {
       return wrap(Number(call('create', 'comment', str(data), this._id)));
@@ -37421,9 +38083,25 @@ export function installDom(
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
   const childFramesOf = (doc: Any): Any[] =>
-    doc && activeToTheTop(doc)
-      ? navigableFrames(doc.querySelectorAll('iframe, frame'))
-      : [];
+    doc && activeToTheTop(doc) ? navigableFrames(childFrameList(doc)) : [];
+  /** A document's frame elements that hold a child navigable, in tree
+   *  order: every `<iframe>` and `<frame>`, and an `<object>` or an
+   *  `<embed>` where it holds a document (HTML 7.3.3, "create a new child
+   *  navigable"), which `length` and an index count as a frame (HTML
+   *  7.2.3.3, "document-tree child navigables"). */
+  const childFrameList = (doc: Any): Any[] =>
+    (
+      Array.from(doc.querySelectorAll('iframe, frame, object, embed')) as Any[]
+    ).filter(
+      (el) =>
+        el.localName === 'iframe' ||
+        el.localName === 'frame' ||
+        call('holdsDocument', el._id) === true,
+    );
+  /** A child navigable's window, by its frame element: an `<embed>` has no
+   *  `contentWindow`, and its window is its document's all the same. */
+  const childWindowOfFrame = (frame: Any): Any =>
+    frame.localName === 'embed' ? frameProxyOf(frame) : frame.contentWindow;
   /** The frames of a list that hold a navigable: all of them, but those
    *  whose post-connection steps have yet to run (`holdsNavigable`). */
   const navigableFrames = (list: Any): Any[] => {
@@ -37442,9 +38120,14 @@ export function installDom(
     const index = first >= 48 && first <= 57 && `${+key}` === key;
     if (!index && !doc) return undefined;
     const frames = childFramesOf(doc);
-    if (index) return frames[+key]?.contentWindow ?? undefined;
+    if (index) {
+      const frame = frames[+key];
+      return frame ? (childWindowOfFrame(frame) ?? undefined) : undefined;
+    }
     for (const f of frames) {
-      if (f.getAttribute('name') === key) return f.contentWindow ?? undefined;
+      if (f.getAttribute('name') === key) {
+        return childWindowOfFrame(f) ?? undefined;
+      }
     }
     return undefined;
   };
@@ -40416,6 +41099,14 @@ export function installDom(
       const first = this._list.find(([n]) => n.toLowerCase() === key);
       if (first) name = first[0];
       this._list.push([name, value]);
+      this._dropPrivileged();
+    }
+    /** A request-no-cors list a mutation got through drops its privileged
+     *  no-CORS request-headers (Fetch 5.2, "append", "delete", "set"):
+     *  `Range`, which only the user agent sets on one. */
+    _dropPrivileged(): void {
+      if (this._guard !== 'request-no-cors') return;
+      this._list = this._list.filter(([n]) => n.toLowerCase() !== 'range');
     }
     set(k: Any, v: Any): void {
       headersOf(this, 'set');
@@ -40427,12 +41118,14 @@ export function installDom(
       const at = this._list.findIndex(([n]) => n.toLowerCase() === key);
       if (at < 0) {
         this._list.push([name, value]);
+        this._dropPrivileged();
         return;
       }
       this._list[at] = [this._list[at][0], value];
       this._list = this._list.filter(
         ([n], i) => i <= at || n.toLowerCase() !== key,
       );
+      this._dropPrivileged();
     }
     get(k: Any): string | null {
       headersOf(this, 'get');
@@ -40472,7 +41165,10 @@ export function installDom(
         return;
       }
       if (this._guard === 'response' && /^set-cookie2?$/.test(key)) return;
+      // nothing there is nothing removed, and no mutation
+      if (!this._list.some(([n]) => n.toLowerCase() === key)) return;
       this._list = this._list.filter(([n]) => n.toLowerCase() !== key);
+      this._dropPrivileged();
     }
     /** The list as a page iterates it (Fetch 2.2, "sort and combine"):
      *  names lowercased and sorted, each name's values combined but
@@ -41659,10 +42355,16 @@ export function installDom(
       // encoding (Fetch 5.4, the Request constructor, step 5.1)
       const url = str(probe.url);
       const mode = str(init.mode ?? request?.mode ?? 'cors');
-      const headers = guardedHeaders(
-        init.headers ?? input?.headers ?? {},
-        mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request fetched with nothing in its init goes with its header
+      // list as it is, a privileged `Range` among them, as the `Request`
+      // `fetch` makes of it has it (Fetch 5.4, step 32)
+      const headers =
+        request && REQUEST_MEMBERS.every((k) => init[k] === undefined)
+          ? guardedHeaders(request._headers._list, 'request')
+          : guardedHeaders(
+              init.headers ?? input?.headers ?? {},
+              mode === 'no-cors' ? 'request-no-cors' : 'request',
+            );
       const duplex = init.duplex;
       const signal = init.signal ?? request?.signal;
       const aborted = () =>
@@ -42088,10 +42790,23 @@ export function installDom(
           `${on}: '${this._method}' is unsupported in no-cors mode.`,
         );
       }
-      this._headers = guardedHeaders(
-        given.headers ?? from?._headers ?? {},
-        this._mode === 'no-cors' ? 'request-no-cors' : 'request',
-      );
+      // a request copied with nothing in its init keeps its header list as
+      // it is, a privileged `Range` among them, and only an init that is
+      // not empty fills them again under the guard (Fetch 5.4, the Request
+      // constructor, step 32)
+      if (from && initEmpty) {
+        this._headers = new Headers();
+        this._headers._list = from._headers._list.map(
+          ([n, v]: [string, string]) => [n, v],
+        );
+        this._headers._guard =
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request';
+      } else {
+        this._headers = guardedHeaders(
+          given.headers ?? from?._headers ?? {},
+          this._mode === 'no-cors' ? 'request-no-cors' : 'request',
+        );
+      }
       const hasInit = given.body !== undefined && given.body !== null;
       const fromHas = !!from && hasBody(from);
       // a request whose body was read, or is being read, gives none, but
@@ -46006,14 +46721,22 @@ export function installDom(
       // from, which only one of that cluster makes it again in. No store
       // keeps one (WebAssembly JS API, serialization steps)
       if (tag === 'WebAssembly.Module') {
-        const bytes = transfer ? wasmBytes.get(v) : undefined;
-        if (!bytes) {
+        if (!transfer) {
           throw new DOMException(
             'A WebAssembly.Module could not be cloned.',
             'DataCloneError',
           );
         }
-        return { i: index, t: 'J', b: bytesOf(bytes), c: agentCluster() };
+        // its serialization never fails (WebAssembly JS API, 4.2): one made
+        // by the constructor, whose bytes nothing kept, crosses with none,
+        // and where it lands is a `messageerror` as another cluster's is
+        const bytes = wasmBytes.get(v);
+        return {
+          i: index,
+          t: 'J',
+          ...(bytes && { b: bytesOf(bytes) }),
+          c: agentCluster(),
+        };
       }
       if (tag === 'Date') return { i: index, t: 'D', v: v.getTime() };
       if (tag === 'RegExp') {
@@ -46358,7 +47081,7 @@ export function installDom(
               'DataCloneError',
             );
           }
-          out = moduleOf(bytesOfBase64(str(v.b)));
+          out = moduleOf(typeof v.b === 'string' ? bytesOfBase64(v.b) : null);
           break;
         }
         case 'H':
@@ -53741,7 +54464,9 @@ export function installDom(
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
-        report(e);
+        // in the callback's realm, which a frame's function may make
+        // another window's (`reportFor`)
+        reportFor(this._fn, e);
       }
       return shallowest;
     }
@@ -53809,7 +54534,7 @@ export function installDom(
         try {
           observer._fn.call(observer, records, observer);
         } catch (e) {
-          report(e);
+          reportFor(observer._fn, e);
         }
       }
       // a slot nobody listens for hears nothing, and costs no path
@@ -57336,8 +58061,7 @@ export function installDom(
    * frame here has.
    */
   /** The frames a window's `length` and its indices count, in tree order. */
-  const windowFrames = (): Any[] =>
-    navigableFrames(document.querySelectorAll('iframe, frame'));
+  const windowFrames = (): Any[] => navigableFrames(childFrameList(document));
   const namedFrame = (name: string): { frame: Any; session: Any } | null => {
     if (!name || name.startsWith('_')) return null;
     for (const frame of Array.from(
@@ -57691,19 +58415,22 @@ export function installDom(
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
-    // submitter's, and sends nothing (HTML 4.10.21.3, step 11). An image
-    // button's is the point it was pressed at, which only the host has,
-    // and leaves the return value as it was here
+    // submitter's, and sends nothing (HTML 4.10.21.3, step 11)
     if (method === 'dialog') {
       let dialog: Any = form.parentNode;
       while (dialog && !(dialog instanceof HTMLDialogElement)) {
         dialog = dialog.parentNode;
       }
       if (!dialog) return;
-      const image =
-        submitter instanceof HTMLInputElement && submitter.type === 'image';
-      const result =
-        submitter && !image ? (submitter.getAttribute('value') ?? '') : null;
+      // the submitter's optional value: an image button's selected point,
+      // or a value attribute, and none where it has none, which leaves the
+      // return value as it was; a `submit()`, with no submitter, closes it
+      // with the empty string, as every engine has it
+      let result: string | null = '';
+      if (submitter instanceof HTMLInputElement && submitter.type === 'image') {
+        const [x, y] = imageCoordinates.get(submitter) ?? [0, 0];
+        result = `${x},${y}`;
+      } else if (submitter) result = submitter.getAttribute('value');
       closeDialog(dialog, result);
       return;
     }
@@ -66196,7 +66923,7 @@ export function installDom(
         `${+key}` === key
       ) {
         const frame = framesOf()[+key];
-        if (frame) return frame.contentWindow;
+        if (frame) return childWindowOfFrame(frame);
       }
       const doc = docOf();
       if (!doc) return undefined;
@@ -67342,7 +68069,11 @@ export function installDom(
       eventHandler: (name: string) =>
         handlerOn(G.HTMLElement?.prototype, name) ||
         handlerOn(G.HTMLBodyElement?.prototype, name) ||
-        handlerOn(G.HTMLMediaElement?.prototype, name),
+        handlerOn(G.HTMLMediaElement?.prototype, name) ||
+        // a SMIL element's, which `smil.ts` runs (SVG 2, 19.2.2)
+        name === 'onbegin' ||
+        name === 'onend' ||
+        name === 'onrepeat',
     });
     for (const name of Object.getOwnPropertyNames(tt.interfaces)) {
       define(name, (tt.interfaces as Any)[name]);
@@ -68779,8 +69510,8 @@ export function installDom(
           if (el) unlockPointer(el);
         }
         // the access key chord the page let be is the access key's action
-        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt+Shift elsewhere, as the
-        // engines take it, both here
+        // (HTML 6.7.3): Ctrl+Option on a Mac, Alt or Alt+Shift elsewhere,
+        // as the engines take it
         if (go && accessKeyed(e, target)) return false;
         // a key that makes a character says so (UI Events, Legacy Key and
         // Mouse Event Attributes): a chord makes none
@@ -70878,6 +71609,9 @@ export function installDom(
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
+    /** Its `opener`, where it is the window this realm's frames are in;
+     *  null else. */
+    opener?: () => Any;
   }): Any => {
     const blocked = (): Any =>
       new DOMException(
@@ -70900,7 +71634,9 @@ export function installDom(
       get length() {
         return opts.length();
       },
-      opener: null,
+      get opener() {
+        return opts.opener?.() ?? null;
+      },
       close() {},
       focus() {},
       blur() {},
@@ -70970,6 +71706,13 @@ export function installDom(
     proxiedFrames.set(window, null);
     return window;
   };
+  /** The window that opened the window this realm's frames are in, as a
+   *  `top` of another origin answers `opener` (HTML 7.2.3.1): the host
+   *  names its slot (`topOpener`). */
+  const topOpener = (): Any => {
+    const id = Number(call('topOpener'));
+    return id && WINDOWS ? WINDOWS.proxyOf(id) : null;
+  };
   /** The window above a parent of another origin's, where the host has said
    *  it is the top (`__linkTop`): null where the parent is the top, or what
    *  is above it is not known here. */
@@ -70992,6 +71735,8 @@ export function installDom(
         length: () => Number(call('parentFrames')),
         at: siblingAt,
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+        // where it is the top, the window that opened it
+        opener: () => (topWindow === window ? topOpener() : null),
       });
       aboveParent = null;
       parentLink = { global: null, window, frame };
@@ -71090,6 +71835,7 @@ export function installDom(
         go: (v: Any) => void call('navigateTop', str(v)),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
+        opener: topOpener,
       });
     }
     topWindow = window;

@@ -292,6 +292,19 @@ test('an empty src is an error, and no src at all is nothing to hear of', async 
   assert.equal(page.log().length, 2);
 });
 
+test('an <img src=""> in the markup is an error a script after it hears, and an empty srcset or a bare <picture> is told nothing', async () => {
+  const page = await show(
+    '<img id="a" src=""><img id="b" srcset=""><picture><img id="c"></picture>' +
+      '<script>for (const id of ["a", "b", "c"]) {' +
+      '  const img = document.getElementById(id);' +
+      '  img.onerror = img.onload = function (e) { log(id, e.type); };' +
+      '}</script>',
+  );
+  assert.deepEqual(await logged(page, 1), ['a error']);
+  await turns();
+  assert.deepEqual(page.log(), ['a error']);
+});
+
 test('of two sources set in one task, only the last is told', async () => {
   const page = await show(
     '<script>var i = new Image();' +
@@ -461,6 +474,35 @@ test("an <img> of an SVG image is drawn on a page's canvas, at the fragment a re
   ]);
 });
 
+test("an SVG image's filtered elements are drawn, filtered, on a page's canvas", async (t) => {
+  // the raster a canvas draws is made as a paint draws the image, its
+  // `<filter>`s run over what is read back of each element, where it drew
+  // nothing of them (the reference pages of WPT's 2d.layer.global-states.filter)
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const svg = new TextEncoder().encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">' +
+      '<filter id="f" x="0" y="0" width="1" height="1">' +
+      '<feFlood flood-color="#00ff00"/></filter>' +
+      '<rect width="100" height="50" fill="red" filter="url(#f)"/></svg>',
+  );
+  const page = await show(
+    DRAWN_AT +
+      '<script>var img = new Image(); img.onload = function () {' +
+      '  var c = document.createElement("canvas"); c.width = 100; c.height = 50;' +
+      '  log("drawn", drawn(img, c.getContext("2d")));' +
+      '}; img.src = "flood.svg";</script>',
+    {},
+    {
+      onResource: (request: ResourceRequest) =>
+        request.kind === 'image' ? { kind: 'image', bytes: svg } : null,
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['drawn 0,255,0,255']);
+});
+
 test('an SVG image a script loads out of the document is drawn on a canvas it makes after', async (t) => {
   // a document with no canvas, whose script makes one only once the image
   // is in: an image in no document is one a script means to draw or keep
@@ -511,6 +553,71 @@ test('the window is loaded after the images, in the document and out of it', asy
   assert.equal(page.log().length, 1, 'the page waits for the image it made');
   late.answer(RED_PNG);
   assert.deepEqual(await logged(page, 3), ['in', 'out', 'window']);
+});
+
+test("an <img>'s width is its content box where it is drawn, and else its attribute, read as a non-negative integer, or its natural size", async () => {
+  const page = await show(
+    '<img id="a" src="a.png" style="border: 5px solid; padding: 3px">' +
+      '<div style="display: none"><img id="b" src="a.png"></div>' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var a = document.getElementById("a"), b = document.getElementById("b");' +
+      '  var c = new Image(); c.src = "a.png";' +
+      '  var out = [a.width, b.width];' +
+      '  ["0", "10px", "50%", "0.5", "-0", "-10", "x"].forEach(function (v) {' +
+      '    c.setAttribute("width", v); out.push(c.width); });' +
+      '  log(out.join(" "));' +
+      '});</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['10 10 0 10 50 0 0 10 10']);
+});
+
+test('an SVG image with no size of its own is 300 by 150 to a page, or as its ratio makes it', async () => {
+  const svg = (attrs: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}><rect width="10" height="10"/></svg>`,
+    );
+  const page = await show(
+    '<script>window.addEventListener("load", function () {' +
+      '  var out = [];' +
+      '  document.querySelectorAll("img").forEach(function (i) {' +
+      '    out.push(i.naturalWidth + "x" + i.naturalHeight); });' +
+      '  log(out.join(" "));' +
+      '});</script>' +
+      '<img src="none.svg"><img src="wide.svg"><img src="tall.svg"><img src="w.svg">',
+    {
+      'none.svg': svg(''),
+      'wide.svg': svg('viewBox="0 0 400 100"'),
+      'tall.svg': svg('viewBox="0 0 100 200"'),
+      'w.svg': svg('width="90" viewBox="0 0 100 200"'),
+    },
+  );
+  assert.deepEqual(await logged(page, 1), ['300x150 300x75 75x150 90x180']);
+});
+
+test("an image an <img> goes on from before it came holds the window's load no more", async () => {
+  const late = held<Uint8Array | null>();
+  const page = await show(
+    '<img id="a" src="a.png">' +
+      '<script>var a = document.getElementById("a");' +
+      'window.addEventListener("load", function () { log("load", a.complete); });' +
+      'a.src = "";</script>',
+    { 'a.png': late.promise },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
+  late.answer(RED_PNG);
+});
+
+test("an <img> adopted from a parser's document loads its image there and is told so", async () => {
+  const page = await show(
+    '<script>var d = new DOMParser().parseFromString(' +
+      '"<img src=a.png>", "text/html");' +
+      'var i = d.querySelector("img");' +
+      'i.onload = function () { log("load", i.complete); };' +
+      'document.adoptNode(i);</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
 });
 
 test('a srcset out of the document is chosen for the display, and is its density across', async () => {
@@ -753,6 +860,16 @@ test('a lazy image far from the viewport waits, and a page reads an image that h
     'window false',
   ]);
   assert.deepEqual(page.asked, []);
+});
+
+test('a lazy image in view is asked for whatever its own clip-path cuts, though it has no size to clip yet', async () => {
+  const page = await show(
+    '<img id="a" loading="lazy" src="a.png"' +
+      ' style="clip-path: polygon(0 0, 110% 0, 110% 110%, 0 110%)"' +
+      ' onload="log(\'load\', this.complete)">',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['load true']);
 });
 
 test('loading reads as the keyword it comes to, whatever is written', async () => {

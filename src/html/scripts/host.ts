@@ -238,6 +238,11 @@ import {
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
 import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  BACKGROUND_LONGHANDS,
+  backgroundLonghands,
+  collapseBackgrounds,
+} from '../css/background-shorthand.js';
 import { eventPath, retarget, shadowIncludingHolds } from './event-path.js';
 import { NO_MODIFIERS } from '../dom-events.js';
 import {
@@ -331,7 +336,13 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
-import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
+import {
+  ANIMATED,
+  animatedMoved,
+  drawnWithin,
+  svgAnswer,
+  unitSize,
+} from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
@@ -712,6 +723,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for has storage access (Storage
+   *  Access API 3.1): a request to that document's own origin carries its
+   *  unpartitioned cookies where the network blocks another site's. */
+  storageAccess?: boolean;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -783,6 +798,10 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
+   *  for a shared worker, which thread it connects to go by: its origin
+   *  alone where its owner is first-party. */
+  storage?: string;
   /** Whether its owner is a secure context, which a worker is if that is
    *  (HTML 8.1.3.5). */
   secure: boolean;
@@ -818,6 +837,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** Its owner's embedder policy (HTML 7.1.4), which a worker whose script
+   *  is a blob or `data:` URL takes, and which a dedicated worker's own
+   *  response has to answer with a policy of its own. */
+  embedder?: EmbedderPolicy;
   /** The policy-controlled features a worker's realm can use that its
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
@@ -942,6 +965,10 @@ export interface FetchResponse {
    *  4.4, a navigation's manual redirect). */
   location?: string | null;
   redirectStatus?: number;
+  /** That it answered a request with a `Range` header (Fetch 2.2.6, a
+   *  response's range-requested flag): an opaque one is no answer
+   *  to a request with none, which a worker can hand it to. */
+  rangeRequested?: boolean;
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -1915,6 +1942,7 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'picker(select)'
   | HighlightPseudo
   | null;
 
@@ -1927,7 +1955,8 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'backdrop' ||
     b === 'marker' ||
     b === 'first-line' ||
-    b === 'first-letter'
+    b === 'first-letter' ||
+    b === 'picker(select)'
   )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
@@ -2640,6 +2669,14 @@ function corsSafelisted(name: string, value: string): boolean {
 }
 
 /** Whether a `no-cors` request may have a header (Fetch 2.2.2). */
+/** A `Range` of one simple range, which a `no-cors` request carries where
+ *  the user agent set it (Fetch 2.2.2, a privileged no-CORS request-header):
+ *  a media element's, handed on by a worker that fetches `event.request`.
+ *  What it is answered with is held to its range (`rangeRequested`). */
+function privilegedRange(name: string, value: string): boolean {
+  return name.toLowerCase() === 'range' && /^bytes=\d+-\d*$/.test(value);
+}
+
 function noCorsSafelisted(name: string, value: string): boolean {
   return (
     /^(accept|accept-language|content-language|content-type)$/i.test(name) &&
@@ -2781,7 +2818,9 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseFonts(collapseBorders(withAlignShorthands([...said], true)))
+  return collapseBackgrounds(
+    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
 }
@@ -2822,6 +2861,29 @@ function declarationsIn(block: string | null | undefined) {
     const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and so is `background`, where the layers' grammar reads it
+    // (`collapseBackgrounds`)
+    if (d.prop === 'background') {
+      const specified = specifiedValue('background', value);
+      if (specified === null) return [];
+      const background =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : backgroundLonghands(specified ?? value);
+      if (background) {
+        return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
+    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+    // and a `style` attribute read back as Chrome and WebKit have them
+    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
+      }
     }
     const decl = value === d.value ? d : { ...d, value };
     // a value its property does not take is no declaration of the block's
@@ -2871,9 +2933,40 @@ function declarationsIn(block: string | null | undefined) {
     }
     stands.set(out[i].prop, i);
   }
-  return stands.size === out.length
-    ? out
-    : out.filter((d, i) => stands.get(d.prop) === i);
+  const once =
+    stands.size === out.length
+      ? out
+      : out.filter((d, i) => stands.get(d.prop) === i);
+  return supersededBackgrounds(once);
+}
+
+/** A block's declarations with what a later one of `background` takes the
+ *  place of left out: a shorthand kept as written — one with a `var()` in
+ *  it, which no longhand says yet — gives way to a longhand after it, and
+ *  a longhand to such a shorthand after it, as one property's declarations
+ *  do (`collapseBackgrounds` writes the longhands back as the shorthand). */
+function supersededBackgrounds<D extends { prop: string; important: boolean }>(
+  decls: D[],
+): D[] {
+  const longhand = (prop: string) =>
+    (BACKGROUND_LONGHANDS as readonly string[]).includes(prop);
+  if (!decls.some((d) => d.prop === 'background')) return decls;
+  const covers = (d: D) => d.prop === 'background' || longhand(d.prop);
+  return decls.filter((d, i) => {
+    if (!covers(d)) return true;
+    for (let j = i + 1; j < decls.length; j += 1) {
+      const later = decls[j];
+      if (
+        !covers(later) ||
+        (later.prop !== 'background') === (d.prop !== 'background')
+      ) {
+        continue;
+      }
+      if (d.important && !later.important) continue;
+      return false;
+    }
+    return true;
+  });
 }
 
 const CSS_WIDE_VALUE =
@@ -4059,6 +4152,11 @@ export class DomShared {
   readonly forceAsync = new WeakMap<Element, boolean>();
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
+  /** The origin a frame's next document has storage access at, from the
+   *  navigation that is taking it there (Storage Access API 6.2): its
+   *  document had storage access, and was sent on to its own origin by
+   *  itself or a document of its site. */
+  readonly storageAccessCarried = new WeakMap<Element, string>();
   readonly frameStyles = new WeakMap<
     Document,
     { key: string; cascade: Cascade; timeline: AnimationTimeline }
@@ -5009,10 +5107,13 @@ export class DomHost {
     signal: AbortSignalLike,
   ): Promise<FetchResponse> {
     const site = this._requestSite;
-    return this._seams.fetch(
-      site.site ? { ...request, ...site } : request,
-      signal,
-    );
+    let sent = site.site ? { ...request, ...site } : request;
+    // a navigation's storage access is the document it brings's, which the
+    // frame's navigation says itself
+    if (this._hasStorageAccess && request.mode !== 'navigate') {
+      sent = { ...sent, storageAccess: true };
+    }
+    return this._seams.fetch(sent, signal);
   }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
@@ -5256,6 +5357,45 @@ export class DomHost {
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
 
+  /** The storage key a worker's thread was handed by its owner
+   *  (`WorkerInit.storage`), which a worker has no frames to work out. */
+  storagePartition: string | null = null;
+
+  /**
+   * What this document's storage is kept by (Storage, 4.4; the storage key
+   * Chromium partitions by): its origin, and where the top-level site is
+   * another or a document around it is of another site, that site and that
+   * bit too, so a third party's caches, shared workers and service workers
+   * are not the ones its first-party pages see. A first-party key is the
+   * origin alone, which is what every store kept before. An opaque origin
+   * keys nothing anyone else does.
+   */
+  storageKey(): string {
+    if (this.storagePartition) return this.storagePartition;
+    return this._keyFrom(this._origin(), this.frameParent);
+  }
+  /** The storage key a document of `url` would have in a frame of this
+   *  document's: what a navigation of the frame is answered by. */
+  storageKeyOfFrame(url: string): string {
+    return this._keyFrom(originOf(url) || 'null', this);
+  }
+  /** A storage key of `origin` under `parent` and the documents around it. */
+  private _keyFrom(origin: string, parent: DomHost | null): string {
+    if (origin === 'null') return origin;
+    const own = originSite(origin);
+    let root: DomHost = this;
+    let crossAncestor = false;
+    for (let host = parent; host; host = host.frameParent) {
+      root = host;
+      const at = host._origin();
+      if (at === 'null' || originSite(at) !== own) crossAncestor = true;
+    }
+    const topOrigin = originOf(root.top) || 'null';
+    const top = topOrigin === 'null' ? 'null' : originSite(topOrigin);
+    if (top === own && !crossAncestor) return origin;
+    return `${origin}^${top}${crossAncestor ? '^x' : ''}`;
+  }
+
   /** The flags a window this document opens starts with: its own, unless it
    *  lets its windows out of its sandbox. */
   get popupSandbox(): number {
@@ -5276,14 +5416,16 @@ export class DomHost {
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+    } else {
+      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+    }
   }
 
   /** This document as what opens a tab: `navigationSource`, with whether a
    *  user's activation was behind it as the page had it before the window
    *  spent it, where the page said. */
-  tabSource(user?: boolean): HtmlNavigationSource {
-    const source = this.navigationSource();
+  tabSource(user?: boolean, url?: string): HtmlNavigationSource {
+    const source = this.navigationSource(url);
     return user === undefined ? source : { ...source, user };
   }
 
@@ -5359,7 +5501,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
-    const source = this.navigationSource();
+    const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
       referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
@@ -5369,17 +5511,25 @@ export class DomHost {
 
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
-  navigationSource(): HtmlNavigationSource {
+  navigationSource(url?: string): HtmlNavigationSource {
     // the document refers the navigation, under its own policy
-    const source = {
+    let source: HtmlNavigationSource = {
       origin: this._origin(),
       user: this._transientlyActive(),
       referrer: this.url,
       referrerPolicy: this.documentReferrerPolicy(),
     };
-    return this._prefetches.size
-      ? { ...source, prefetched: [...this._prefetches.values()] }
-      : source;
+    if (this._prefetches.size) {
+      source = { ...source, prefetched: [...this._prefetches.values()] };
+    }
+    // and hands over what a `blob:` URL names, read as the navigation
+    // begins, since no host can fetch one
+    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    if (blob?.bytes) {
+      const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
+      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+    }
+    return source;
   }
 
   /** The rule sets of the document's `<script type="speculationrules">`, by
@@ -6019,6 +6169,10 @@ export class DomHost {
     // module or a preload of the page's own (`_preloadLink`), as a link a
     // script put in is: the first time, all of them before the scripts
     this._parsedLinks(this._linksSwept ? (made ?? []) : this.document.children);
+    // and the details it made open, which tell `toggle` (`_parsedDetails`)
+    this._parsedDetails(
+      this._linksSwept ? (made ?? []) : this.document.children,
+    );
     this._linksSwept = true;
     // and the frames it made with nothing to load hear their `load` as they
     // go in, before the script after them (`_parsedBlankFrames`)
@@ -6141,6 +6295,29 @@ export class DomHost {
       ) {
         this._frameIn(node);
       }
+    }
+  }
+
+  /** Each details the parser made open, which tells `toggle` as its
+   *  attribute's being set does (HTML 4.11.1, "the details element's
+   *  attribute changed steps", run as the parser gives an element its
+   *  attributes): in the page's own document as its parse goes on, and in a
+   *  document `DOMParser` made, which no view draws. Once an element
+   *  (`_detailsSeen`), so a later insertion tells nothing more. */
+  private _parsedDetails(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (n) => n.name === 'details' && n.attribs.open !== undefined,
+      nodes as AnyNode[],
+    )) {
+      if (namespaceOf(el) !== XHTML_NS || this._detailsSeen.has(el)) continue;
+      // a template's content is in no document
+      let inert = false;
+      for (let at = el.parent; at; at = at.parent) {
+        if (at instanceof Element && tagOf(at) === 'template') inert = true;
+      }
+      if (inert) continue;
+      this._detailsSeen.add(el);
+      this._detailsToggle(el, 'closed');
     }
   }
 
@@ -6316,6 +6493,71 @@ export class DomHost {
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+
+  /** What each `<object>` came to represent (HTML 4.8.7): its fallback
+   *  content, or what it names. One with neither is still deciding. */
+  private _objectShows = new WeakMap<Element, 'fallback' | 'content'>();
+  /** The `<object>`s and `<embed>`s inside an `<object>` still deciding,
+   *  by that `<object>`, loaded once it shows its fallback. */
+  private _insideDeciding = new Map<Element, Set<Element>>();
+
+  /** An `<object>` came to represent its fallback or what it names: what
+   *  waits inside it loads, or never will. */
+  private _objectShown(object: Element, shows: 'fallback' | 'content'): void {
+    this._objectShows.set(object, shows);
+    const inside = this._insideDeciding.get(object);
+    if (!inside) return;
+    this._insideDeciding.delete(object);
+    if (shows === 'content') return;
+    for (const frame of inside) this._frameIn(frame);
+  }
+
+  /**
+   * Whether an `<object>` or an `<embed>` loads where it is: not inside a
+   * media element, nor inside an `<object>` that represents what it names
+   * rather than its fallback (HTML 4.8.6 and 4.8.7). One inside an
+   * `<object>` still deciding waits for it.
+   */
+  private _plugInLoads(frame: Element): boolean {
+    for (let at = frame.parent; at instanceof Element; at = at.parent) {
+      if (isForeign(at)) continue;
+      const tag = at.name;
+      if (tag === 'video' || tag === 'audio') return false;
+      if (tag !== 'object') continue;
+      const shows = this._objectShows.get(at) ?? this._objectDeciding(at);
+      if (shows === 'content') return false;
+      if (shows === 'deciding') {
+        let inside = this._insideDeciding.get(at);
+        if (!inside) this._insideDeciding.set(at, (inside = new Set()));
+        inside.add(frame);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** An `<object>` whose `data` could not be had: it shows its fallback,
+   *  and hears `error` in a task, as HTML's fetch failing tells it. */
+  private _objectFailed(object: Element): void {
+    this._objectShown(object, 'fallback');
+    setTimeout(() => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [this.idOf(object), 'error']);
+      this._frameDone(object);
+    }, 0);
+  }
+
+  /** What an `<object>` no outcome was noted for represents now: one that
+   *  is loading is deciding, one that holds a document what it names, and
+   *  any other its fallback. */
+  private _objectDeciding(
+    object: Element,
+  ): 'fallback' | 'content' | 'deciding' {
+    if (this._frameFetches.has(object) || this._framesLoading.has(object)) {
+      return 'deciding';
+    }
+    return this._frames.has(object) ? 'content' : 'fallback';
   }
   /** The media elements whose "delaying-the-load-event flag" is set (HTML
    *  4.8.11.5), as the page's realm says (`mediaDelay`). */
@@ -7709,11 +7951,9 @@ export class DomHost {
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
   private _adopt(node: AnyNode, doc: Document): void {
-    if (this._custom) {
-      const old = this._ownerOf(node);
-      if (old !== doc) {
-        this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
-      }
+    const old = this._ownerOf(node);
+    if (this._custom && old !== doc) {
+      this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
     // what it holds follows it, shadow trees and all (shadow-including)
     const forget = (at: AnyNode): void => {
@@ -7730,6 +7970,9 @@ export class DomHost {
     forget(node);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
+    // an `<img>` whose node document changed updates its image data again
+    // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
+    if (old !== doc) this._imagesMade([node]);
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
@@ -10212,6 +10455,11 @@ export class DomHost {
           ) &&
           this._inShownDocument(el)
         ) {
+          // an auto popover shown hides a control's picker, which is one
+          // (HTML 6.12, "hide all popovers until")
+          if (b && /^(?:|auto)$/i.test((el.attribs.popover ?? 'x').trim())) {
+            this._hidePickers(el);
+          }
           this._tell(el, {
             type: 'attributes',
             target: el,
@@ -10991,6 +11239,7 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          storage: this.storageKey(),
           secure: this._secureContext(),
           ...(!init.shared &&
             this._isolationMode() === 'logical' && { isolated: true }),
@@ -11008,6 +11257,7 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          embedder: this.embedderPolicy,
           ...(!init.shared && {
             refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
           }),
@@ -11329,6 +11579,10 @@ export class DomHost {
         const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
           .split(',')
           .map(Number);
+        // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
+        if (text(a).startsWith('<filter')) {
+          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+        }
         const list = parseFilter(text(a), {
           em,
           rem: 16,
@@ -11882,7 +12136,14 @@ export class DomHost {
       'holdsDocument',
       function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
-        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+        // and a document it was answered with: its initial `about:blank`
+        // is no child navigable of an `<object>` or an `<embed>`, which
+        // has none until a document comes, and none where its load failed
+        return (
+          !!doc &&
+          !this._initialBlank.has(doc) &&
+          !this._s.mediaTypes.get(doc)?.startsWith('image/')
+        );
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -12292,6 +12553,8 @@ export class DomHost {
             kid.next = kept[i + 1] ?? null;
           });
         }
+        // what it made open tells `toggle` (`_parsedDetails`)
+        this._parsedDetails(doc.children);
         return this.idOf(doc);
       },
     ],
@@ -12977,7 +13240,9 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' ? null : pseudo,
+            pseudo === 'backdrop' || pseudo === 'picker(select)'
+              ? null
+              : pseudo,
           ) ?? ''
         );
       },
@@ -13518,7 +13783,18 @@ export class DomHost {
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // and the drawing it is in is drawn again with it, as a change
+          // of an attribute nothing has, which reaches the drawing and
+          // those that name it (`inlineDrawing`)
+          if (this._isDocument(shadowIncludingRoot(el))) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: '-rx-smil',
+            });
+          }
         }
+        animatedMoved();
         return null;
       },
     ],
@@ -14686,7 +14962,7 @@ export class DomHost {
           b ? 'replace' : 'here',
           null,
           undefined,
-          this.navigationSource(),
+          this.navigationSource(text(a)),
         );
         return null;
       },
@@ -14886,6 +15162,12 @@ export class DomHost {
       'windowOpener',
       function (op, a, b, c, d) {
         return this.windows?.openerOf(Number(a)) ?? 0;
+      },
+    ],
+    [
+      'topOpener',
+      function (op, a, b, c, d) {
+        return this.windows?.topOpener() ?? 0;
       },
     ],
     [
@@ -15160,7 +15442,7 @@ export class DomHost {
             'here',
             null,
             undefined,
-            this.navigationSource(),
+            this.navigationSource(text(a)),
           );
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
@@ -16343,6 +16625,18 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a dialog shown, modal or not, hides a control's picker (HTML
+      // 4.11.4.1, "hide all popovers until" the document)
+      if (
+        name === 'open' &&
+        oldValue === null &&
+        target instanceof Element &&
+        target.name === 'dialog' &&
+        target.attribs.open !== undefined &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._hidePickers(target);
+      }
       // a radio button's group changed under it (HTML 4.10.5.1.18): its
       // name, its form owner or its type, which made it a radio. Checked
       // still, it unchecks the others of the group it is in now
@@ -16444,6 +16738,13 @@ export class DomHost {
         oldValue,
       });
     }
+  }
+
+  /** Shut a control's picker in the view that draws `el`'s document. */
+  private _hidePickers(el: Element): void {
+    const view = this._drawing(el) as
+      (HtmlHandle & { hidePickers?(): void }) | null;
+    view?.hidePickers?.();
   }
 
   /** The `toggle` each details owes, by the state it started from: one a
@@ -18127,6 +18428,7 @@ export class DomHost {
       });
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
+    this._carryStorageAccess(frame, url, source, how === 'reload');
     this._frameDocument(frame);
     this._frameSent.set(frame, url === 'about:blank' ? null : url);
     // an `about:blank` takes the origin and the base URL of the document
@@ -18911,6 +19213,11 @@ export class DomHost {
       return;
     }
     let src = resumed ? resumed.src : this._frameSrc(frame);
+    // and so does one whose `data` is no URL, before anything asks of it
+    if (frame.name === 'object' && src && !resumed && !parsesAsUrl(src)) {
+      this._objectFailed(frame);
+      return;
+    }
     // a frame is never its own document's address again, which would hold
     // the page in itself without end (HTML 7.8.1, the iframe's "process the
     // iframe attributes", an ancestor's URL)
@@ -18934,6 +19241,11 @@ export class DomHost {
     // redirect makes, which `nextHop` below holds to the same
     const mixed = this.prohibitsMixedContent();
     if (src && mixed && insecureUrl(src)) src = null;
+    // a frame its document sends on by its `src` keeps its storage access
+    // where that document is of the frame's document's site
+    if (src && !this._frameSent.has(frame)) {
+      this._carryStorageAccess(frame, src, this._ownerOf(frame));
+    }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -18959,6 +19271,18 @@ export class DomHost {
     // its own rather than pushing past the gap
     if (foreign && navigated && this.entries) {
       this.entries.call('__forgetFrameWindow', [this.idOf(frame), src]);
+    }
+    // an `<object>` nothing fetches for fires `error` and shows its
+    // fallback (HTML 4.8.7, "determine what the object element represents")
+    if (
+      frame.name === 'object' &&
+      src &&
+      !blob &&
+      foreign &&
+      !this._framed(src)
+    ) {
+      this._objectFailed(frame);
+      return;
     }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
@@ -19059,6 +19383,10 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              // the cookies of a document that keeps its storage access
+              ...(this._s.storageAccessCarried.get(frame) === originOf(src)
+                ? { storageAccess: true }
+                : {}),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -19168,6 +19496,14 @@ export class DomHost {
         // one: an image is its picture, and anything else a plugin's, which
         // nothing here is
         const failed = frame.name === 'object' && response.status >= 400;
+        // nor what no document or picture of ours shows: a plugin's type
+        // (HTML 4.8.7, "fallback")
+        if (frame.name === 'object' && !failed && !objectShowsType(type)) {
+          release(response);
+          this._objectShown(frame, 'fallback');
+          this._frameDone(frame);
+          return;
+        }
         if (
           failed ||
           (frame.name === 'embed' &&
@@ -19178,11 +19514,13 @@ export class DomHost {
           release(response);
           if (!failed) loaded();
           else if (this.entries) {
+            this._objectShown(frame, 'fallback');
             this.entries.call('__fire', [this.idOf(frame), 'error']);
             this._frameDone(frame);
           }
           return;
         }
+        if (frame.name === 'object') this._objectShown(frame, 'content');
         let doc: Document;
         let scripts = true;
         /** The type a document made to show what is no HTML says it is. */
@@ -19298,6 +19636,11 @@ export class DomHost {
         // document is no longer the page's to reach (WPT's
         // fetch/h1-parsing, a response no parser reads)
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // an `<object>`'s is its `error`, and its fallback (HTML 4.8.7)
+        if (frame.name === 'object') {
+          this._objectFailed(frame);
+          return;
+        }
         const why = String((error as Error)?.message ?? error);
         this._seams.log(
           'error',
@@ -19338,10 +19681,9 @@ export class DomHost {
    */
   private _blobResponse(src: string): FetchResponse | null {
     const url = src.split('#')[0];
-    for (let host: DomHost | null = this; host; host = host.frameParent) {
-      if (host !== this && !this._sameOrigin(src)) break;
+    const found = (host: DomHost): FetchResponse | null => {
       const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') continue;
+      if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
       return {
         url: src,
@@ -19352,6 +19694,37 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+    };
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      if (host !== this && !this._sameOrigin(src)) break;
+      const answer = found(host);
+      if (answer) return answer;
+    }
+    // the blob URL store is the agent's (File API 8.3), not a realm's: a
+    // realm of the page of the URL's origin made it, a window's or a
+    // frame's, whichever realm sends a frame there — WPT's
+    // RemoteContextHelper makes its blob in the test's page and has another
+    // window open it, or put it in a frame
+    let origin: string;
+    try {
+      origin = new URL(url.slice(5)).origin;
+    } catch {
+      return null;
+    }
+    if (origin === 'null') return null;
+    const others = new Set<DomHost>();
+    for (const slot of this._s.windows?.slots ?? []) {
+      if (slot.runner?.host) others.add(slot.runner.host);
+    }
+    for (const frame of this._s.frameList) {
+      const shown = this._s.frames.get(frame);
+      const host = shown && this._realmOf(shown);
+      if (host) others.add(host);
+    }
+    for (const host of others) {
+      if (host === this || host.origin !== origin) continue;
+      const answer = found(host);
+      if (answer) return answer;
     }
     return null;
   }
@@ -20213,10 +20586,17 @@ export class DomHost {
     }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
+    if (isForeign(frame)) return;
     if (
-      isForeign(frame) ||
-      (frame.name === 'object' &&
-        (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data)))
+      frame.name === 'object' &&
+      (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data))
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
+    if (
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !this._plugInLoads(frame)
     ) {
       return;
     }
@@ -22292,6 +22672,7 @@ export class DomHost {
           this.cspScan();
           return this.csp.request({ url, destination: '' });
         },
+        storageAccess: () => this._hasStorageAccess,
         log: (level, text) => this._seams.log(level, text),
         tell: (name, input) => {
           if (!this._disposed) this.entries?.call(name, input);
@@ -22399,6 +22780,12 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report sent for this document (`_sendReport`), as its window's
+   *  coming reported a group switch (`WindowSlot.arrives`). */
+  sendReport(url: string, body: string, type: string): void {
+    this._sendReport(url, body, type);
+  }
+
   private _sendReport(url: string, body: string, type: string): void {
     if (this._disposed) return;
     const controller = new AbortController();
@@ -23029,8 +23416,57 @@ export class DomHost {
 
   /** The window's has storage access flag (Storage Access API 3.1): set by
    *  a `requestStorageAccess()` that a grant resolved, and the document's
-   *  alone. */
-  private _hasStorageAccess = false;
+   *  alone — but where the navigation that brought it kept the flag of the
+   *  document before it (`storageAccessCarried`), read as it is first
+   *  asked. */
+  private _storageAccessFlag: boolean | null = null;
+  private get _hasStorageAccess(): boolean {
+    if (this._storageAccessFlag === null) {
+      const frame = this._s.frameOf.get(this.document);
+      const carried = frame && this._s.storageAccessCarried.get(frame);
+      this._storageAccessFlag =
+        !!carried &&
+        this._s.frames.get(frame) === this.document &&
+        carried === this._origin();
+    }
+    return this._storageAccessFlag;
+  }
+  private set _hasStorageAccess(value: boolean) {
+    this._storageAccessFlag = value;
+  }
+
+  /**
+   * Whether the document a frame is being sent to keeps the storage access
+   * of the one it shows (Storage Access API 6.2, "the storage access
+   * status of a navigation"): where that document has it, the navigation
+   * goes to its own origin, and what started it is the document itself or
+   * one of its site. A frame its parent sends elsewhere by its `src` keeps
+   * none.
+   */
+  private _carryStorageAccess(
+    frame: Element,
+    url: string,
+    source: Document | FrameSource | null,
+    /** Whether it is a reload, which only the frame's document or one of
+     *  its origin-domain can ask for. */
+    reload = false,
+  ): void {
+    this._s.storageAccessCarried.delete(frame);
+    const current = this._s.frames.get(frame);
+    const runner = current && this._s.runs.get(current);
+    if (!runner || !runner._hasStorageAccess || (!source && !reload)) return;
+    const origin = runner._origin();
+    if (origin === 'null' || originOf(url) !== origin) return;
+    const from = !source
+      ? origin
+      : source instanceof Document
+        ? this._originOfDocument(source)
+        : source.url
+          ? originOf(source.url)
+          : 'null';
+    if (from === 'null' || originSite(from) !== originSite(origin)) return;
+    this._s.storageAccessCarried.set(frame, origin);
+  }
 
   /**
    * `document.hasStorageAccess()` and `requestStorageAccess()` (Storage
@@ -23769,8 +24205,8 @@ export class DomHost {
     if (shed) {
       for (const [origin, area] of shed) out.set(origin, copy(area));
     } else if (!this.originless) {
-      const origin = this._origin();
-      out.set(origin, copy(this._storageOf().session(origin)));
+      const key = this.storageKey();
+      out.set(key, copy(this._storageOf().session(key)));
     }
     return out;
   }
@@ -23783,7 +24219,7 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this._origin();
+    const origin = this.storageKey();
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -23857,7 +24293,7 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this._origin()) return;
+    if (change.origin !== this.storageKey()) return;
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -23904,19 +24340,24 @@ export class DomHost {
     const averse =
       !jar || !/^https?:/i.test(url) || originOf(url) !== this._origin();
     const { top } = this;
+    // a document with storage access reads and writes its unpartitioned
+    // cookies where another site's are blocked (Storage Access API 3.1)
+    const access = this._hasStorageAccess;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top);
+        return averse ? '' : jar.documentCookie(url, top, access);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name));
+        return JSON.stringify(jar.list(url, top, name, access));
       }
       case 'store':
-        return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+        return averse
+          ? false
+          : jar.setFromInit(url, JSON.parse(arg), top, access);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
@@ -23960,7 +24401,7 @@ export class DomHost {
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
-        () => this._origin(),
+        () => this.storageKey(),
       );
     }
     return this._idbEngine;
@@ -23976,7 +24417,7 @@ export class DomHost {
   private _idb(op: string, a: string, b: string, c: string): Primitive {
     const engine = this._idbOf();
     const store = engine.store;
-    const origin = this._origin();
+    const origin = this.storageKey();
     switch (op) {
       case 'on':
         return true;
@@ -24561,6 +25002,57 @@ export class DomHost {
    * has been (CSS Selectors 4, 9.2), and the canvas is no longer
    * origin-clean, as Chromium has it.
    */
+  /**
+   * A layer's filter objects run over its pixels (`beginLayer`): the SVG
+   * `<filter>` markup the page's realm made of them, compiled with the
+   * canvas for its bounding box and user space, and run as an element's
+   * `filter: url()` is. Straight RGBA bytes in and out as base64, or null
+   * where the markup is no filter, which leaves the layer as it is.
+   */
+  private _canvasMarkupFilter(
+    markup: string,
+    pixels: string,
+    width: number,
+    height: number,
+    em: number,
+  ): string | null {
+    const filter = elementsIn(
+      {
+        children: parseFragment(`<svg>${markup}</svg>`),
+      } as unknown as ParentNode,
+      (el) => tagOf(el) === 'filter',
+      true,
+    )[0];
+    if (!filter) return null;
+    const bytes = Buffer.from(pixels, 'base64');
+    const data = new Uint8ClampedArray(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.length,
+    );
+    if (data.length !== width * height * 4) return null;
+    const made = compileFilter(
+      filter,
+      {
+        matrix: [1, 0, 0, 1, 0, 0],
+        bbox: { x: 0, y: 0, width, height },
+        viewport: [width, height],
+        color: 'black',
+        em,
+      },
+      () => null,
+    );
+    if (made === null) return null;
+    if (made === 'none') data.fill(0);
+    else
+      runSteps(data, width, height, [
+        { kind: 'graph', filter: made, key: markup },
+      ]);
+    return Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+      'base64',
+    );
+  }
+
   private _canvasFilterSteps(
     steps: readonly FilterStep[],
     canvas: Element | null,
@@ -24603,6 +25095,40 @@ export class DomHost {
       }
     }
     return { steps: out, tainted };
+  }
+
+  /** A media element's request as the document's worker answers it, or
+   *  null where none controls the document, or the worker lets it go to
+   *  the network. */
+  private async _mediaFromWorker(
+    url: string,
+    destination: string,
+    signal: AbortSignalLike,
+  ): Promise<FetchResponse | null> {
+    if (!this.serviceClient?.controlled || !/^https?:/i.test(url)) return null;
+    const request: PageRequest = {
+      url,
+      method: 'GET',
+      headers: [
+        ['accept', '*/*'],
+        ['range', 'bytes=0-'],
+      ],
+      body: null,
+      mode: 'no-cors',
+      credentials: 'include',
+      destination,
+      uaHeaders: ['range'],
+    };
+    const answered = await this.serviceClient.fetch(
+      this._forWorker(request),
+      signal,
+    );
+    if (!answered) return null;
+    if (answered.type === 'opaqueredirect') {
+      release(answered);
+      throw new TypeError('Failed to fetch');
+    }
+    return answered;
   }
 
   private _mediaFetch(el: Element, load: number, url: string): void {
@@ -24693,23 +25219,36 @@ export class DomHost {
         response = local;
       } else {
         try {
-          // from its start, as a browser asks for a media resource, so the
-          // server answers a range it can go on with (HTML 4.8.11.5)
-          response = await this._fetchSeam(
-            {
-              url,
-              method: 'GET',
-              headers: [['range', 'bytes=0-']],
-              body: null,
-              stream: true,
-              // a media element's request is `no-cors`, with its cookies
-              credentials: 'include',
-              mode: 'no-cors',
-              destination: tagOf(el) === 'audio' ? 'audio' : 'video',
-              nextHop,
-            },
+          // a controlled client's request goes to its worker first, as a
+          // page's `fetch` does (Fetch 4.3, "HTTP fetch"): its answer is
+          // the media's, opaque or not, since only this host reads it
+          const worker = await this._mediaFromWorker(
+            url,
+            destination,
             controller.signal,
           );
+          // from its start, as a browser asks for a media resource, so the
+          // server answers a range it can go on with (HTML 4.8.11.5)
+          response =
+            worker ??
+            (await this._fetchSeam(
+              {
+                url,
+                method: 'GET',
+                headers: [
+                  ['accept', '*/*'],
+                  ['range', 'bytes=0-'],
+                ],
+                body: null,
+                stream: true,
+                // a media element's request is `no-cors`, with its cookies
+                credentials: 'include',
+                mode: 'no-cors',
+                destination,
+                nextHop,
+              },
+              controller.signal,
+            ));
         } catch {
           timeIt(true);
           tell('failed');
@@ -25035,7 +25574,9 @@ export class DomHost {
           (!SIMPLE_METHODS.has(hop.method) ||
             !hop.headers.every(
               ([k, v]) =>
-                request.uaHeaders?.includes(k) || noCorsSafelisted(k, v),
+                request.uaHeaders?.includes(k) ||
+                noCorsSafelisted(k, v) ||
+                privilegedRange(k, v),
             ))
         ) {
           throw new TypeError(
@@ -25170,6 +25711,11 @@ export class DomHost {
           url: response.url || hop.url,
           redirected: urls.length > 0 || response.redirected,
         };
+        // a response to a request with a `Range` says so (Fetch 4.6, the
+        // range-requested flag), which the opaque one a worker holds keeps
+        if (request.headers.some(([n]) => n.toLowerCase() === 'range')) {
+          answer.rangeRequested = true;
+        }
         if (tainting === 'opaque') return this._opaque(answer);
         // a network that followed the redirect itself: where it landed says
         // whether the page's own origin answered
@@ -25242,8 +25788,11 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    // the registrations of the key the frame's document will have, a third
+    // party's apart from its first party's
+    const storageKey = this.storageKeyOfFrame(request.url);
     // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url)) {
+    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
@@ -25261,6 +25810,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          storageKey,
         },
         signal,
       );
@@ -25427,9 +25977,23 @@ export class DomHost {
     // the URL's credentials are the network's to send, and no worker's to
     // read
     const { userinfo: _userinfo, ...rest } = request;
+    // its referrer as main fetch determined it before the worker heard it,
+    // under its own policy or its client's, which its `referrerPolicy` then
+    // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
+    // was, a worker read the page's whole URL under `origin` and over a
+    // downgrade (WPT's fetch-event-referrer-policy)
+    const policy =
+      referrerPolicyOf(request.referrerPolicy) ||
+      this.documentReferrerPolicy() ||
+      'strict-origin-when-cross-origin';
+    const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
-      referrer: this._referrerSource(request.referrerSource) ?? '',
+      referrer:
+        source === null
+          ? ''
+          : (determineReferrer(source, request.url, policy) ?? ''),
+      referrerPolicy: policy,
       destination: request.destination ?? '',
     };
   }
@@ -25447,6 +26011,11 @@ export class DomHost {
     const type = response.type ?? 'default';
     if (
       (type === 'opaque' && request.mode !== 'no-cors') ||
+      // an opaque answer a ranged request had is no answer to a request with
+      // no `Range` (Fetch 4.3, "HTTP fetch", step 5.5): a 206, or a 416
+      (type === 'opaque' &&
+        response.rangeRequested &&
+        !request.headers.some(([n]) => n.toLowerCase() === 'range')) ||
       // a redirect is a request's to see only where it asked to see one
       (type === 'opaqueredirect' && request.redirect !== 'manual') ||
       (type === 'cors' && request.mode === 'same-origin') ||
@@ -25544,9 +26113,15 @@ export class DomHost {
   private _heldHead(held: number): typeof OPAQUE_HEAD & {
     location?: string | null;
     redirectStatus?: number;
+    rangeRequested?: boolean;
   } {
     const kept = this._opaques.get(held);
-    if (kept?.type !== 'opaqueredirect') return OPAQUE_HEAD;
+    if (kept?.type !== 'opaqueredirect') {
+      // a ranged answer says so, and nothing else of itself
+      return kept?.rangeRequested
+        ? { ...OPAQUE_HEAD, rangeRequested: true }
+        : OPAQUE_HEAD;
+    }
     return {
       ...OPAQUE_HEAD,
       type: 'opaqueredirect',
@@ -25645,8 +26220,8 @@ export class DomHost {
    *  here, as it did on the way in. */
   private _cacheOp(n: number, json: string): void {
     const run = async (): Promise<unknown> => {
-      const origin = this._origin();
-      if (origin === 'null') return { error: 'SecurityError' };
+      if (this._origin() === 'null') return { error: 'SecurityError' };
+      const origin = this.storageKey();
       const ask = JSON.parse(json) as HtmlCacheAsk;
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {
@@ -25696,9 +26271,12 @@ export class DomHost {
             redirectStatus?: number;
           };
           const redirect = head.type === 'opaqueredirect';
+          const ranged = !redirect && head.rangeRequested === true;
           const held = this._hold({
             url: redirect ? head.url : '',
             status: 0,
+            // a ranged answer keeps what makes it one (`_heldHead`)
+            ...(ranged ? { rangeRequested: true } : {}),
             statusText: '',
             redirected: false,
             headers: [],
@@ -25712,7 +26290,8 @@ export class DomHost {
                 }
               : {}),
           });
-          return { ...told, held };
+          const { rangeRequested: _ranged, ...said } = told;
+          return { ...said, held };
         }),
       };
     };
@@ -25985,5 +26564,31 @@ function endpointUrl(
     return new URL(endpoint, base).href;
   } catch {
     return null;
+  }
+}
+
+/** Whether an `<object>` shows a response of a type as a document or a
+ *  picture of its own: HTML, XML, text, an image, a media file, and the
+ *  types a browser shows as text. Any other is a plugin's, which nothing
+ *  here is, and the element shows its fallback. */
+function objectShowsType(type: string): boolean {
+  return (
+    type === 'text/html' ||
+    isXmlType(type) ||
+    type.startsWith('text/') ||
+    type.startsWith('image/') ||
+    MEDIA_DOCUMENT.test(type) ||
+    /^application\/(?:json|javascript|ecmascript|x-javascript)$/.test(type)
+  );
+}
+
+/** Whether an address parses as a URL on its own: the host hands one that
+ *  does not on as written. */
+function parsesAsUrl(src: string): boolean {
+  try {
+    new URL(src);
+    return true;
+  } catch {
+    return false;
   }
 }

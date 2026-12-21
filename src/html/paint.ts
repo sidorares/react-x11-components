@@ -266,6 +266,7 @@ import {
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
+  blendsUnder,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -3097,7 +3098,23 @@ function compositeOp(ctx: PaintContext, mode: string): string | null {
  */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
   if (!box.parent) return false;
-  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+  return (
+    blendsIn(ctx, STACKED.get(box)) ||
+    blendsIn(ctx, NEGATIVE.get(box)) ||
+    drawingBlends(box)
+  );
+}
+
+/**
+ * Whether an inline drawing that is a stacking context has something in it
+ * that blends: its root is then an isolated group, and what blends in it
+ * meets the drawing and not the page behind it (CSS Compositing 1, 3.2).
+ * One that is no stacking context isolates nothing of its own, and what
+ * blends in it meets the page (`DrawingFilter`'s `blend`).
+ */
+function drawingBlends(box: Box): boolean {
+  if (box.replaced !== 'svg' || !box.el || !stacksLayers(box)) return false;
+  return blendsUnder(box.el, SHAPE_STYLES.get(box)?.of ?? null);
 }
 
 /** Whether a stacking context's list holds a box that blends. */
@@ -3540,6 +3557,8 @@ function paintUpright(
   const f = matrix[5] + oy - (b * ox + d * oy);
   const damage = options.damage;
   const stack: Box[] = [frame];
+  const layers = STACKED.get(frame) ?? [];
+  let over: Rect[] = [];
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
@@ -3556,11 +3575,39 @@ function paintUpright(
       ) {
         continue;
       }
-      glyph.draw(ctx, Math.round(px), Math.round(py));
+      // a cell a layer painted after its line covers is under that layer:
+      // drawn after the frame, it would be over it, so what covers it is
+      // cut out of where it is drawn
+      const gx = Math.round(px);
+      const gy = Math.round(py);
+      const hit = over.filter(
+        (r) =>
+          r.x < gx + glyph.width &&
+          r.y < gy + glyph.height &&
+          r.x + r.width > gx &&
+          r.y + r.height > gy,
+      );
+      if (hit.some((r) => contains(r, gx, gy, glyph.width, glyph.height))) {
+        continue;
+      }
+      if (hit.length && ctx.clip && ctx.rect && ctx.beginPath) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(gx - 1, gy - 1, glyph.width + 2, glyph.height + 2);
+        for (const r of hit) ctx.rect(r.x, r.y, r.width, r.height);
+        ctx.clip('evenodd');
+        glyph.draw(ctx, gx, gy);
+        ctx.restore();
+        continue;
+      }
+      glyph.draw(ctx, gx, gy);
     }
   };
   while (stack.length) {
     const box = stack.pop()!;
+    over = layers.length
+      ? coveringIn(opaqueAfter(frame, layers, box), a, b, c, d, e, f, options)
+      : [];
     for (const child of box.children) stack.push(child);
     // and a list item's marker combined upright (`layoutMarker`)
     const marker = box.marker?.layout && !box.marker.image ? box.marker : null;
@@ -3579,6 +3626,76 @@ function paintUpright(
       }
     }
   }
+}
+
+/** `rects`, as laid out in the frame, where the frame's matrix draws them
+ *  in the window. */
+function coveringIn(
+  rects: readonly Rect[],
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  e: number,
+  f: number,
+  options: PaintOptions,
+): Rect[] {
+  return rects.map((r) => {
+    const x0 = r.x + options.originX;
+    const y0 = r.y + options.originY;
+    const xs = [x0, x0 + r.width];
+    const ys = [y0, y0 + r.height];
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const x of xs) {
+      for (const y of ys) {
+        const px = a * x + c * y + e;
+        const py = b * x + d * y + f;
+        left = Math.min(left, px);
+        top = Math.min(top, py);
+        right = Math.max(right, px);
+        bottom = Math.max(bottom, py);
+      }
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  });
+}
+
+/** Whether `r` holds the whole of a box at `x`, `y` of that size. */
+function contains(
+  r: Rect,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  return (
+    r.x <= x && r.y <= y && r.x + r.width >= x + w && r.y + r.height >= y + h
+  );
+}
+
+/** What the layers of `frame` painted after the flow, or the layer, that
+ *  holds `box` fill with an opaque background, as laid out
+ *  (`opaqueWithin`): what covers an upright cell `paintUpright` draws. */
+function opaqueAfter(frame: Box, layers: readonly Box[], box: Box): Rect[] {
+  let from = 0;
+  for (let at: Box | null = box; at && at !== frame; at = at.parent) {
+    const i = layers.indexOf(at);
+    if (i >= 0) {
+      from = i + 1;
+      break;
+    }
+  }
+  const out: Rect[] = [];
+  for (let i = from; i < layers.length; i += 1) {
+    const layer = layers[i];
+    const z = layer.style.zIndex;
+    if (typeof z === 'number' && z < 0) continue;
+    out.push(...opaqueWithin(layer, inkOf(layer)));
+  }
+  return out;
 }
 
 /**
@@ -8892,6 +9009,35 @@ function clipToRows(
   return true;
 }
 
+/** A text a `text-overflow` cut where it is drawn (`LineText.shown`),
+ *  clipped across to what it keeps. */
+function clipToShown(
+  ctx: PaintContext,
+  text: LineText,
+  dx: number,
+  top: number,
+): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
+    return false;
+  const from = text.drawX + (text.layout.lines[text.layoutLine]?.x ?? 0);
+  const left = from + text.shown![0];
+  const right = from + text.shown![1];
+  const height = text.layout.height;
+  ctx.save();
+  ctx.beginPath();
+  // to the nearest pixel either side: a cluster's edge a hair off one
+  // takes no column more or less
+  const x1 = Math.round(left + dx);
+  ctx.rect(
+    x1,
+    Math.floor(top) - height,
+    Math.round(right + dx) - x1,
+    3 * Math.ceil(height),
+  );
+  ctx.clip();
+  return true;
+}
+
 /** How far to either side of its layout a column's text may draw. */
 const ROW_REACH = 2048;
 
@@ -12417,6 +12563,9 @@ export function intersectionClips(
   root: Box | null,
   scale: number,
   margin: readonly MarginLength[] | null,
+  /** Whether the box's own clip path counts: not for a lazy image, which
+   *  has no size, and so a clip path of no area, until it has loaded */
+  own = true,
 ): { rect: Rect; at: Box }[] | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
   const clips: { rect: Rect; at: Box }[] = [];
@@ -12456,7 +12605,7 @@ export function intersectionClips(
   if (!reached) return null;
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at && at !== root;) {
-    if (pathClips(at)) {
+    if (pathClips(at) && (own || at !== box)) {
       // a clip path that encloses no area shows nothing, though an edge
       // that only meets the root would count (WPT's clip-path: an inset
       // of 1000px is a box's centre)
@@ -20362,6 +20511,27 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
 }
 
 /**
+ * What draws an SVG image's filtered elements where it is made a raster of
+ * for a page's canvas (`HtmlViewNode._svgRasterFor`), as a paint draws them
+ * (`drawingFilterPainter`), over a store and surfaces of its own: the first
+ * draw reads each element back, and one after the reads land draws them
+ * filtered.
+ */
+export function rasterFilterPainter(
+  store: FilterStore,
+  surface: (width: number, height: number) => Offscreen | null,
+  /** An element's bounding box, a filter's region is of (`svgBox`). */
+  svgBox: PaintOptions['svgBox'],
+): FilterPainter {
+  const owner = { style: { color: '#000000' } } as unknown as Box;
+  return drawingFilterPainter(
+    owner,
+    { filters: store, surface, svgBox, scale: 1 } as unknown as PaintOptions,
+    true,
+  );
+}
+
+/**
  * What draws an inline drawing's filtered elements (`DrawingFilter`): the
  * element alone, unfiltered, on a surface the filter region's size in the
  * device pixels its user space is drawn at, read back (`FilterStore`), the
@@ -22041,7 +22211,7 @@ function paintLinePart(
       if (skip?.has(text)) continue;
       // once for each column its lines are in, where they are in several
       const rows = columned.any ? COLUMN_ROWS.get(text) : undefined;
-      const key = rows ?? text.layout;
+      const key = rows ?? (text.shown ? text : text.layout);
       const at = drawn.get(key);
       if (
         at &&
@@ -22081,9 +22251,11 @@ function paintLinePart(
       const bands = recolored?.get(text.layout);
       const clipped =
         rows !== undefined && clipToRows(ctx, text, rows, text.drawX + dx, top);
+      const shown = !!text.shown && clipToShown(ctx, text, dx, top);
       if (bands) {
         drawRecolored(ctx, options, text.layout, text.drawX + dx, top, bands);
       } else text.layout.draw(ctx, text.drawX + dx, top);
+      if (shown) ctx.restore();
       if (clipped) ctx.restore();
     }
   }

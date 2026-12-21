@@ -44,9 +44,14 @@ import type {
 import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
+import { reportEndpointsOf } from './csp-host.js';
+import { determineReferrer, type ReferrerPolicy } from '../referrer.js';
 import {
+  groupSwitchReports,
   leavesGroup,
   openerPolicyOf,
+  openerReportingOf,
+  type CoopReport,
   refusedAt,
   type DocumentHop,
   type EmbedderPolicy,
@@ -134,6 +139,9 @@ export interface WindowOps {
   ): 'done' | 'load' | undefined;
   /** A window's opener's number. */
   openerOf(id: number): number;
+  /** The opener's number of the window this document's frames are in, which
+   *  a frame reaches through a `top` of another origin (HTML 7.2.3.1). */
+  topOpener(): number;
   /** How many frames a window has. */
   lengthOf(id: number): number;
   /** A document of the page set `document.domain`: every realm of it is
@@ -212,6 +220,39 @@ export class WindowSlot {
   /** The window left its group through this slot, and goes on in another:
    *  what the document it showed asks of the group reaches nothing. */
   severed = false;
+  /** The group switch reports the last `arrives` made, which the document
+   *  that came sends (`takeReports`). */
+  reports: CoopReport[] = [];
+
+  /** The referrer the first request of a navigation of the window went
+   *  with: its opener's, under its opener's policy, for its first
+   *  document, and else the document it shows now, under that one's. */
+  private _referrerFor(target: string): string {
+    if (this.initial) {
+      const from = this.popup?.referrer;
+      return from
+        ? (determineReferrer(from, target, this.popup!.creatorReferrerPolicy) ??
+            '')
+        : '';
+    }
+    // the document it shows, as its policy says where its runner is still
+    // the one shown, and under the default policy where it is not
+    const from = this.active?.reporting?.url ?? this.runner?.host.url;
+    if (!from) return '';
+    const host = this.runner?.host;
+    const policy: ReferrerPolicy =
+      host?.url === from && typeof host.documentReferrerPolicy === 'function'
+        ? host.documentReferrerPolicy()
+        : 'strict-origin-when-cross-origin';
+    return determineReferrer(from, target, policy) ?? '';
+  }
+
+  /** The reports the last navigation made, given up to be sent. */
+  takeReports(): CoopReport[] {
+    const out = this.reports;
+    this.reports = [];
+    return out;
+  }
   /** Its `sessionStorage` areas by origin, where it has its own: a window a
    *  page opened with an opener is given a copy of its opener's as it opens
    *  (`DomHost.copySessionShed`). Null where the storage's are its. */
@@ -265,7 +306,17 @@ export class WindowSlot {
       runner.host.referrer = this.popup.takeReferrer();
     }
     this._shown = true;
-    this.active = { value: runner.openerPolicy, origin: runner.host.origin };
+    // and what it reports, which an `about:blank` has of its opener
+    const reporting =
+      runner.openerReporting ??
+      (this.active?.value === runner.openerPolicy
+        ? this.active.reporting
+        : undefined);
+    this.active = {
+      value: runner.openerPolicy,
+      origin: runner.host.origin,
+      ...(reporting ? { reporting } : {}),
+    };
     for (const other of this.group.slots) this._linkWith(other, false);
     if (was !== runner) {
       runner.host.windowCame(
@@ -392,6 +443,12 @@ export class WindowSlot {
         (this.sandbox | sandboxOfPolicy(hop.headers)) & SB_ORIGIN
           ? 'null'
           : originOfUrl(hop.url),
+      reporting: openerReportingOf(
+        hop.headers,
+        hop.url,
+        trustworthy(hop.url),
+        reportEndpointsOf(hop.headers),
+      ),
     }));
   }
 
@@ -415,6 +472,19 @@ export class WindowSlot {
     const refused = refusedAt(this.sandbox, responses);
     const read = refused === null ? responses : responses.slice(0, refused + 1);
     const leaves = leavesGroup(this.initial, active, read);
+    // what it reports of a switch, where its group has more than this window
+    // (HTML 7.1.3.4), sent by the document that comes (`takeReports`)
+    if (this.group.slots.size > 1 && !LOCAL.test(url)) {
+      this.reports.push(
+        ...groupSwitchReports(
+          this.initial,
+          active,
+          read,
+          this.initiator?.origin ?? active.origin,
+          this._referrerFor(redirects[0]?.url ?? url),
+        ),
+      );
+    }
     const last = read.at(-1) ?? active;
     this.initial = false;
     this.initiator = null;
@@ -640,7 +710,7 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    const source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource(ask.url);
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -701,6 +771,9 @@ export class Popup implements HtmlPopup {
   /** The embedder policy of the document that opened it, which its
    *  `about:blank` takes (HTML 7.1.4). */
   creatorEmbedder: EmbedderPolicy = 'unsafe-none';
+  /** The referrer policy of the document that opened it, which the request
+   *  for its first document went under (`groupSwitchReports`). */
+  creatorReferrerPolicy: ReferrerPolicy = 'strict-origin-when-cross-origin';
 
   /** The sandboxing flags each document it shows has. */
   get sandbox(): number {
@@ -837,6 +910,7 @@ function startWindow(
   document: Document,
   seams: RunnerSeams,
   make: MakeRunner,
+  reporting?: PolicyOf['reporting'],
 ): void {
   slot.name = popup.name;
   popup.slot = slot;
@@ -854,7 +928,12 @@ function startWindow(
   const blank = make(document, at, popup.seams(seams));
   popup.initial = blank;
   blank.openerPolicy = policy;
-  slot.active = { value: policy, origin: blank.host.origin };
+  slot.active = {
+    value: policy,
+    origin: blank.host.origin,
+    // what it reports of a switch is its opener's, whose policy it has
+    ...(reporting ? { reporting } : {}),
+  };
   slot.initial = true;
   // nothing to wait for: `window.open` hands it back complete
   void blank.parsed();
@@ -946,9 +1025,10 @@ export function windowOps(
   ): { runner: ScriptRunner; from: number } | null => {
     if (name < 0) {
       const there = slotById(-name)?.runner;
-      return there && runner.slot
-        ? { runner: there, from: -runner.slot.id }
-        : null;
+      if (!there) return null;
+      // a frame's realm, which that window has no name for: its message
+      // comes from no window it can reach (0 is a top's parent, null)
+      return { runner: there, from: runner.slot ? -runner.slot.id : 0 };
     }
     // a frame of the parent's document, which a frame reaches through a
     // parent of another origin's (`SIBLING` in the facade's `siblingOf`):
@@ -1029,7 +1109,7 @@ export function windowOps(
           'tab',
           ask.post ?? null,
           '',
-          runner.host.tabSource(ask.user),
+          runner.host.tabSource(ask.user, ask.url),
         );
       }
       return 0;
@@ -1040,6 +1120,7 @@ export function windowOps(
     popup.creatorDocument = runner.host.document;
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
     popup.creatorEmbedder = runner.host.embedderPolicy;
+    popup.creatorReferrerPolicy = runner.host.documentReferrerPolicy();
     if (!popups.open(popup)) return 0;
     const slot = new WindowSlot(from.group, from, popup, popup.id);
     slot.session = runner.host.copySessionShed();
@@ -1051,6 +1132,9 @@ export function windowOps(
       blankDocument(),
       runner.seams,
       make,
+      sameOrigin(runner, runner.topmost)
+        ? (runner.topmost.openerReporting ?? undefined)
+        : undefined,
     );
     if (javascript) runOpenedAt(popup, javascript, runner);
     return slot.id;
@@ -1078,7 +1162,7 @@ export function windowOps(
           url,
           replace ? 'replace' : 'here',
           null,
-          runner.host.navigationSource(),
+          runner.host.navigationSource(url),
         );
       }
     },
@@ -1154,6 +1238,22 @@ export function windowOps(
       slot.relinkGroup();
     },
     openerOf: (id) => slotById(id)?.opener?.id ?? 0,
+    topOpener: () => {
+      const slot = runner.topmost.slot;
+      const opener = slot && !slot.severed ? slot.opener : null;
+      if (!opener) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the opener as windows are linked (`_linkWith`): it is handed the
+      // opener's global where the two are of one origin-domain, and the link
+      // is taken away where they are not, as each read finds them
+      const there = opener.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(opener.id, there.engine);
+        } else runner.engine.unlinkWindow(opener.id, false);
+      }
+      return opener.id;
+    },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
     follow(url, target, noopener, noreferrer, post) {
       // what comes of it may be no window at all, and is never a tab
@@ -1164,7 +1264,7 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource());
+          there.navigate(url, 'here', post, runner.host.navigationSource(url));
         }
         return true;
       }

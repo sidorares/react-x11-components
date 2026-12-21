@@ -697,6 +697,15 @@ const UNFETCHED = new WeakSet<object>();
  *  host's (`watchRejections`). */
 const ENGINES = new Map<object, ScriptEngine>();
 
+/** The `Promise.prototype`s of the contexts of engines that were disposed: a
+ *  rejection of a realm that is gone is no one's to hear (HTML 8.1.6.3: a
+ *  document that is not fully active reports nothing), where it fell to the
+ *  host's listeners as the host's own, and with none to Node's default, which
+ *  ended the process. A frame's `unload` listener that awaited
+ *  `registration.unregister()` did it as the frame was taken out. Weak, so a
+ *  gone realm is not kept. */
+const DISPOSED = new WeakSet<object>();
+
 /** The listeners for `unhandledRejection` there were before the engine's
  *  (`watchRejections`), which hear every rejection that is not a page's. */
 type RejectionListener = (reason: unknown, promise: Promise<unknown>) => void;
@@ -717,11 +726,13 @@ const onRejection: RejectionListener = (reason, promise) => {
     muting = Math.max(0, muting + (QUIET.get(reason) ? 1 : -1));
     return;
   }
-  const engine = ENGINES.get(Object.getPrototypeOf(promise) as object);
+  const proto = Object.getPrototypeOf(promise) as object;
+  const engine = ENGINES.get(proto);
   if (engine) {
     if (!muting) engine.rejected(reason, promise);
     return;
   }
+  if (DISPOSED.has(proto)) return;
   if (!LISTENED_BEFORE.length) throw reason;
   for (const listener of LISTENED_BEFORE) {
     listener.call(runtimeProcess(), reason, promise);
@@ -1204,7 +1215,7 @@ export class ScriptEngine {
       if (options !== undefined && !this._optionsOf.has(root)) {
         this._optionsOf.set(root, options);
       }
-      await this._link(root);
+      await this._graph(root, false);
     } catch (error) {
       if (UNFETCHED.has(error as object)) {
         this._options.log('error', messageOf(error as Error));
@@ -1335,7 +1346,11 @@ export class ScriptEngine {
             : Promise.resolve(null)
       ).then((got) => {
         if (got === null) {
-          if (this._modules.get(key) === fetched) this._modules.delete(key);
+          // kept while a graph that asked for it is still being fetched and
+          // linked, which asks for it once
+          if (this._graphs > 0) this._failedHeld.add(key);
+          else if (this._modules.get(key) === fetched)
+            this._modules.delete(key);
           const failed = new TypeError(`Failed to fetch module ${url}`);
           UNFETCHED.add(failed);
           throw failed;
@@ -1360,6 +1375,76 @@ export class ScriptEngine {
       this._modules.set(key, module);
     }
     return module;
+  }
+
+  /** How many graphs are being fetched and linked (`_graph`), and the
+   *  modules that failed to come meanwhile, forgotten once none is. */
+  private _graphs = 0;
+  private readonly _failedHeld = new Set<string>();
+
+  /**
+   * A graph fetched whole before it is linked, each module's imports asked
+   * for at once (HTML's "fetch the descendants of a module script", in
+   * parallel), and then linked: linking is one graph at a time (`_link`),
+   * so an import still on its way held up every `async` graph after it.
+   */
+  private async _graph(module: PageModule, dynamic: boolean): Promise<void> {
+    this._graphs += 1;
+    try {
+      await this._descendants(module, dynamic, new Set());
+      await this._link(module, dynamic);
+    } finally {
+      this._graphs -= 1;
+      if (this._graphs === 0) {
+        for (const key of this._failedHeld) this._modules.delete(key);
+        this._failedHeld.clear();
+      }
+    }
+  }
+
+  private async _descendants(
+    module: PageModule,
+    dynamic: boolean,
+    seen: Set<PageModule>,
+  ): Promise<void> {
+    if (seen.has(module) || module.status !== 'unlinked') return;
+    seen.add(module);
+    // only where the runtime says what each import is: Node 20's modules
+    // name their specifiers alone, which would ask for a JSON or a text
+    // module as a script, so there the graph is fetched as it is linked
+    const requests = (
+      module as {
+        moduleRequests?: {
+          specifier: string;
+          attributes?: ImportAttributes;
+        }[];
+      }
+    ).moduleRequests;
+    if (!requests) return;
+    await Promise.all(
+      requests.map(async ({ specifier, attributes }) => {
+        let child: PageModule;
+        try {
+          const type = this._typeAsked(attributes, 'SyntaxError');
+          const url = resolveSpecifier(
+            specifier,
+            module.identifier,
+            this._importMap,
+            this._resolved,
+          );
+          child = await this._fetch(
+            url,
+            this._moduleType(type),
+            dynamic,
+            this._referrerOf(module),
+          );
+        } catch {
+          // what failed fails again as the graph is linked, which says so
+          return;
+        }
+        await this._descendants(child, dynamic, seen);
+      }),
+    );
   }
 
   /**
@@ -1618,7 +1703,7 @@ export class ScriptEngine {
           ? this._referrerOf(referencing)
           : (classic ?? { url: base, options: null }),
       );
-      await this._link(module, true);
+      await this._graph(module, true);
     } catch (error) {
       // the runtime's parse or link error is the context's already
       throw isHostError(error) ? this._pageError(messageOf(error)) : error;
@@ -2856,6 +2941,7 @@ export class ScriptEngine {
     this._realms.delete(this);
     this._modules.clear();
     ENGINES.delete(this._promises);
+    DISPOSED.add(this._promises);
   }
 }
 

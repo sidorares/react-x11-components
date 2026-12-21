@@ -4442,6 +4442,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-rx-top': [],
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
+  '-rx-html-document': [],
   'has-slotted': [],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
@@ -5801,6 +5802,18 @@ export class Cascade {
    *  with no inline drawing never files them. */
   private _geometryIndex: RuleIndex | null = null;
   private _geometryHover = false;
+  /** The rules that set a custom property, which a drawing's element that
+   *  reads one is asked (`_ruleCustoms`), filed the first time one is. */
+  private _customQueue: [
+    StyleRule,
+    ReturnType<typeof rightmostKey>,
+    number,
+    ((host: Element) => boolean) | null,
+  ][] = [];
+  private _customIndex: RuleIndex | null = null;
+  /** Whether a rule that gives a drawing's elements something reads a
+   *  custom property. */
+  private _shapesReadVars = false;
   private _shapeNeeds: ShapeNeeds | null = null;
   private _adapter!: CssSelectAdapter;
   /** The rules of the indexes by id, for `matchedRules`, made once asked. */
@@ -6824,6 +6837,9 @@ export class Cascade {
     this._geometryQueue = before._geometryQueue;
     this._geometryIndex = before._geometryIndex;
     this._geometryHover = before._geometryHover;
+    this._customQueue = before._customQueue;
+    this._customIndex = before._customIndex;
+    this._shapesReadVars = before._shapesReadVars;
     this._filed = before._filed;
     this._restated = before._restated;
     this._mediaOutsideRules = before._mediaOutsideRules;
@@ -7012,12 +7028,17 @@ export class Cascade {
           declaresShape(rule.declarations)
         ) {
           this._shapes.add(rule, key, scope);
+          if (readsVars(rule.declarations)) this._shapesReadVars = true;
         } else if (
           rule.order >= 0 &&
           (key.kind !== 'tag' || GEOMETRY_TAGS.has(key.name)) &&
           declaresGeometry(rule.declarations)
         ) {
           this._queueGeometry(rule, key, scope, null);
+          if (readsVars(rule.declarations)) this._shapesReadVars = true;
+        }
+        if (rule.order >= 0 && declaresCustom(rule.declarations)) {
+          this._queueCustom(rule, key, scope, null);
         }
       }
       if (noted) continue;
@@ -8766,11 +8787,16 @@ export class Cascade {
         declaresShape(subject.declarations)
       ) {
         this._shapes.add(derived, key, rules.id, test);
+        if (readsVars(subject.declarations)) this._shapesReadVars = true;
       } else if (
         (key.kind !== 'tag' || GEOMETRY_TAGS.has(key.name)) &&
         declaresGeometry(subject.declarations)
       ) {
         this._queueGeometry(derived, key, rules.id, test);
+        if (readsVars(subject.declarations)) this._shapesReadVars = true;
+      }
+      if (declaresCustom(subject.declarations)) {
+        this._queueCustom(derived, key, rules.id, test);
       }
     }
     // what its host is asked can test the state too, `:host(:hover) .x`
@@ -13478,6 +13504,69 @@ export class Cascade {
     this._geometryIndex?.add(rule, key, scope, host);
   }
 
+  /** A rule that sets a custom property, filed now where the index is
+   *  made and kept for it where it is not (`_customRules`). */
+  private _queueCustom(
+    rule: StyleRule,
+    key: ReturnType<typeof rightmostKey>,
+    scope: number,
+    host: ((host: Element) => boolean) | null,
+  ): void {
+    this._customQueue.push([rule, key, scope, host]);
+    this._customIndex?.add(rule, key, scope, host);
+  }
+
+  /** The rules that set a custom property, filed (`_customQueue`). */
+  private get _customRules(): RuleIndex {
+    let index = this._customIndex;
+    if (!index) {
+      index = this._customIndex = this._newIndex();
+      for (const [rule, key, scope, host] of this._customQueue) {
+        index.add(rule, key, scope, host);
+      }
+    }
+    return index;
+  }
+
+  /**
+   * The custom properties a drawing's element sets, by its rules and then
+   * its `style`, in cascade order, or null for none: what a `var()` in it,
+   * and in what it holds, is substituted against, as an HTML element's
+   * custom properties are its rules' (`ownCustoms` is its `style`'s). A
+   * rule that sets one on a shape, `rect { --length: 100px }`, was read by
+   * no element of the drawing, and its `width="var(--length)"` was none.
+   */
+  private _ruleCustoms(
+    el: Element,
+    inCopy: boolean,
+  ): Map<string, string> | null {
+    const candidates: Candidate[] = [];
+    this._matchInto(
+      this._customRules,
+      el,
+      candidates,
+      undefined,
+      undefined,
+      inCopy,
+    );
+    const inline = ownCustoms(el);
+    if (!candidates.length) return inline;
+    candidates.sort(byCascade);
+    let out: Map<string, string> | null = null;
+    let important: Map<string, string> | null = null;
+    for (const c of candidates) {
+      for (const d of pick(c)) {
+        if (!d.custom) continue;
+        if (d.important) (important ??= new Map()).set(d.prop, d.value);
+        else (out ??= new Map()).set(d.prop, d.value);
+      }
+    }
+    if (inline) for (const [k, v] of inline) (out ??= new Map()).set(k, v);
+    if (important)
+      for (const [k, v] of important) (out ??= new Map()).set(k, v);
+    return out;
+  }
+
   /** The rules of geometry alone, filed (`_geometryQueue`). */
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
@@ -13560,6 +13649,12 @@ export class Cascade {
     const geometry = this._geometryQueue.length ? this._geometry : null;
     const vars = !index.size && !geometry ? drawingVars(root, byId) : true;
     if (!vars) return null;
+    // and the custom properties a rule sets on an element in it, where the
+    // drawing reads one (`_ruleCustoms`): a page that sets them on `*`
+    // asks them of no drawing that reads none
+    const ruleCustoms =
+      this._customQueue.length > 0 &&
+      (this._shapesReadVars || drawingVars(root, byId));
     // The rules kept by a class or an id are asked of the elements with
     // that name. The rest — `.dark .logo path`, `.menu [aria-hidden]` — are
     // asked of every `<path>`, or of every element, and nearly all of them
@@ -13902,7 +13997,11 @@ export class Cascade {
       if (el !== root) {
         const id = el.attribs.id;
         if (id && !ids?.has(id)) (ids ??= new Map()).set(id, el);
-        const set = vars ? ownCustoms(el) : null;
+        const set = !vars
+          ? null
+          : ruleCustoms
+            ? this._ruleCustoms(el, false)
+            : ownCustoms(el);
         if (set) {
           const parent = el.parent && isTag(el.parent) ? el.parent : root;
           (customs ??= new Map()).set(
@@ -15027,13 +15126,19 @@ export const NAMESPACE_PSEUDOS = {
 /** Whether an element is in a document in quirks mode: what its tree is
  *  in, through the shadow trees it is in, is one. */
 function inQuirksDocument(el: Element): boolean {
+  const at = topThroughHosts(el);
+  return isDocument(at) && isQuirksDocument(at);
+}
+
+/** The top of the tree an element is in, through the hosts of the shadow
+ *  trees it is in: its document, where it is in one. */
+function topThroughHosts(el: Element): AnyNode {
   let at: AnyNode = el;
   for (;;) {
     while (at.parent) at = at.parent;
-    if (!(at instanceof ShadowRoot)) break;
+    if (!(at instanceof ShadowRoot)) return at;
     at = at.host;
   }
-  return isDocument(at) && isQuirksDocument(at);
 }
 
 /** `:root` is the `<html>` element: the one a browser implies around a
@@ -15060,6 +15165,10 @@ const PSEUDOS = {
   // an element of a document in quirks mode, which the UA sheet's quirks
   // rules ask for (HTML 15.3.3, 15.3.7, 15.3.8, 15.3.10, 15.4.3)
   '-rx-quirks': (el: Element) => inQuirksDocument(el),
+  // an element of no XML document: what the HTML parser can have made,
+  // which the UA sheet's rules for a form in a table are about (HTML
+  // 15.3.8, WPT's form-in-tables-xhtml)
+  '-rx-html-document': (el: Element) => !isXmlDocument(topThroughHosts(el)),
   ...NAMESPACE_PSEUDOS,
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
@@ -15786,6 +15895,18 @@ function declaresShape(declarations: readonly Declaration[]): boolean {
       return true;
     }
   }
+  return false;
+}
+
+/** Whether declarations set a custom property. */
+function declaresCustom(declarations: readonly Declaration[]): boolean {
+  for (const d of declarations) if (d.custom) return true;
+  return false;
+}
+
+/** Whether a declaration reads a custom property. */
+function readsVars(declarations: readonly Declaration[]): boolean {
+  for (const d of declarations) if (d.vars) return true;
   return false;
 }
 

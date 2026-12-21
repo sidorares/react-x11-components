@@ -1058,7 +1058,8 @@ export interface HtmlHandle {
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
    * root element, for one of a view transition's pseudo-elements, written
    * without its colons — `view-transition-group(name)`. A file input's
-   * `file-selector-button` is its button's, and any other element's its own.
+   * `file-selector-button` is its button's, a select's `picker(select)` its
+   * picker's, and any other element's its own.
    */
   computedStyle(
     element: Element,
@@ -1070,6 +1071,7 @@ export interface HtmlHandle {
       | 'first-line'
       | 'first-letter'
       | 'file-selector-button'
+      | 'picker(select)'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
@@ -1256,6 +1258,9 @@ export interface HtmlHandle {
    * select.
    */
   showPicker(element: Element): boolean;
+  /** Shut whatever control's picker is down: an auto popover or a dialog a
+   *  page shows hides it. */
+  hidePickers?(): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -1638,6 +1643,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onDomEvent,
     sandbox,
     topLayer,
+    // owed until its stop is mounted, which an option of a picker just
+    // opened has none of yet
+    focus: (el) => {
+      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
       else setDomRevision((n) => n + 1);
@@ -1744,6 +1754,19 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [onDomEvent],
   );
 
+  // what an image came to, held behind a script the parse waits at
+  // (`useParsedOnceLaidOut`)
+  const imageTold = props._onImage ?? (onDomEvent ? handleSheet : undefined);
+  const imageToldRef = React.useRef(imageTold);
+  imageToldRef.current = imageTold;
+  const handleImage = React.useCallback(
+    (element: Element, outcome: 'load' | 'error') => {
+      const told = imageToldRef.current;
+      if (told) lifecycle.imageHeld(told, element, outcome);
+    },
+    [lifecycle.imageHeld],
+  );
+
   const selectionColor =
     props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
 
@@ -1783,7 +1806,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onCssEventsOwed: props._onCssEventsOwed,
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
-    onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
+    onImage: imageTold ? handleImage : undefined,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
@@ -2349,6 +2372,7 @@ export function makeHtmlHandle(
       }) ?? false,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
+    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2538,6 +2562,7 @@ function documentInteraction(
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
+    hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);

@@ -59,9 +59,12 @@ interface Source {
   headers?: [string, string][];
 }
 
+// a deadline only to fail what is stuck, never a measure: workers started
+// three at once from source on a two-core CI runner, the file's shard busy,
+// took past five seconds to say anything
 const seen = (logs: string[], prefix: string): Promise<string> =>
   (async () => {
-    const end = Date.now() + 5000;
+    const end = Date.now() + 20_000;
     for (;;) {
       const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
       if (line) return line.slice(`log: ${prefix}`.length).trim();
@@ -1166,6 +1169,36 @@ test('a worker runs only from its own origin, whatever the page tells the host',
   assert.equal(await seen(logs, 'refused'), 'error');
   assert.ok(!logs.some((l) => l.includes('started')), logs.join('\n'));
   assert.ok(!asked.some((r) => r.url.startsWith(OTHER)));
+});
+
+test("a worker's embedder policy is its own script's response's, its owner's for a blob, and a dedicated one that sets none under its owner's fails", async () => {
+  // HTML 7.1.4 and 10.2.4: WPT's dedicated-worker and worker-inheritance
+  const fetchFrom = `fetch('${OTHER}none', { mode: 'no-cors' }).then(() => postMessage('answered'), (e) => postMessage(e.name));`;
+  const { logs } = await scene(
+    `
+    const none = new Worker('${APP}none.js');
+    none.onerror = () => console.log('none', 'error');
+    none.onmessage = () => console.log('none', 'started');
+    const corp = new Worker('${APP}corp.js');
+    corp.onmessage = (e) => console.log('corp', e.data);
+    const blob = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(fetchFrom)}], { type: 'text/javascript' })));
+    blob.onmessage = (e) => console.log('blob', e.data);
+    `,
+    {
+      headers: [['cross-origin-embedder-policy', 'require-corp']],
+      pages: {
+        [`${APP}none.js`]: { headers: JS, body: "postMessage('hi');" },
+        [`${APP}corp.js`]: {
+          headers: [...JS, ['cross-origin-embedder-policy', 'require-corp']],
+          body: fetchFrom,
+        },
+        [`${OTHER}none`]: { body: 'x' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'none'), 'error');
+  assert.equal(await seen(logs, 'corp'), 'TypeError');
+  assert.equal(await seen(logs, 'blob'), 'TypeError');
 });
 
 const IMAGE =

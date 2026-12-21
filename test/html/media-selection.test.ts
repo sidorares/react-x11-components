@@ -215,3 +215,20 @@ test('what a media element fetches is a resource timing entry of its own name, o
     ['clip.mp4', 'video', 200, true],
   ]);
 });
+
+test("a cue's enter is told before its exit where both fall at one time, a cue that ends before it starts among them", async () => {
+  // HTML 4.8.11.8, "time marches on", step 13: by time, then by the cues'
+  // order, then enter before exit (WPT's track-cue-negative-duration)
+  const out = await page(
+    `<video id="v" src="clip.mp4" muted></video><script>${OUT}
+     var v = document.getElementById('v');
+     var t = v.addTextTrack('subtitles');
+     var seen = [];
+     var cue = new VTTCue(0.1, -10, 'backwards');
+     cue.onenter = function () { seen.push('enter'); };
+     cue.onexit = function () { seen.push('exit'); out(seen); };
+     t.addCue(cue);
+     v.play();</script>`,
+  );
+  assert.deepEqual(out, ['enter', 'exit']);
+});

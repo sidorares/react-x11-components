@@ -139,6 +139,76 @@ test('getAnimations() takes a pseudo-element, and a document lists only what is 
   assert.deepEqual(out, [1, 1, 2, 2, '::before', 'SyntaxError']);
 });
 
+test('an animation-name no @keyframes answers is no animation, a shadow tree’s keyframes its own', async () => {
+  // CSS Animations 1, 3, and the tree-scoped names of CSS Scoping 1, 3.5:
+  // WPT's css-shadow/keyframes-001 and -005, and css-animations'
+  // Element-getAnimations "animation-name: missing"
+  const out = await inPage(
+    `var s = document.createElement('style');
+     s.textContent = '@keyframes anim1 { to { left: 10px } }';
+     document.head.appendChild(s);
+     e.style.animation = 'missing 100s';
+     var missing = e.getAnimations().length;
+     e.style.animation = 'anim1 100s, missing 100s';
+     var one = e.getAnimations().length;
+     e.style.animation = 'inner 100s';
+     c.attachShadow({ mode: 'open' }).innerHTML =
+       '<style>@keyframes inner { to { left: 5px } } #i { animation: inner 100s }</style><slot></slot><div id="i"></div>';
+     var leaked = e.getAnimations().length;
+     var own = c.shadowRoot.getElementById('i').getAnimations().length;
+     return [missing, one, leaked, own];`,
+  );
+  assert.deepEqual(out, [0, 1, 0, 1]);
+});
+
+test('a background colour runs from its initial transparent black, by a transition and by an animation', async () => {
+  // CSS Color 4, 12.3: the initial value was kept as null, which ran to
+  // nothing, so no transition started from it (WPT's
+  // background-color-transition-with-initially-transparent and the
+  // background-color-interpolation cases from initial)
+  const out = await inPage(
+    `e.style.transition = 'background-color 100s linear';
+     getComputedStyle(e).backgroundColor;
+     e.style.backgroundColor = 'rgb(200, 0, 0)';
+     var list = document.getAnimations();
+     var t = list[0];
+     if (t) { t.pause(); t.currentTime = 50000; }
+     var mid = getComputedStyle(e).backgroundColor;
+     var a = c.animate({ backgroundColor: ['initial', 'rgb(0, 100, 0)'] }, 100000);
+     a.pause();
+     a.currentTime = 50000;
+     return [list.length, mid, getComputedStyle(c).backgroundColor];`,
+  );
+  assert.deepEqual(out, [1, 'rgba(200, 0, 0, 0.5)', 'rgba(0, 100, 0, 0.5)']);
+});
+
+test('a colour run past its ends is clipped, and currentColor runs as the colour it is', async () => {
+  // CSS Color 4, 12.3: past 1 the alpha is clamped before the channels are
+  // divided by it, and the channels clipped and not gamut mapped; and a
+  // border's initial `currentColor` ran to nothing (WPT's
+  // background-color-interpolation and border-color-interpolation)
+  const out = await inPage(
+    `var at = function (el, frames, t, easing) {
+       var a = el.animate(frames, { duration: 100000, easing: easing || 'linear' });
+       a.pause();
+       a.currentTime = t;
+       return a;
+     };
+     var a = at(e, { backgroundColor: ['transparent', 'green'] }, 50000, 'linear(1.5, 1.5)');
+     var b = at(c, { backgroundColor: ['white', 'orange'] }, 50000, 'linear(1.5, 1.5)');
+     var over = [getComputedStyle(e).backgroundColor, getComputedStyle(c).backgroundColor];
+     a.cancel(); b.cancel();
+     e.style.color = 'rgb(0, 0, 0)';
+     e.style.borderTopStyle = 'solid';
+     at(e, { borderTopColor: ['initial', 'orange'] }, 30000);
+     return [over, getComputedStyle(e).borderTopColor];`,
+  );
+  assert.deepEqual(out, [
+    ['rgb(0, 192, 0)', 'rgb(255, 120, 0)'],
+    'rgb(77, 50, 0)',
+  ]);
+});
+
 test('an element an effect no longer targets reads its own style at once', async () => {
   const out = await inPage(
     `e.style.marginLeft = '10px';

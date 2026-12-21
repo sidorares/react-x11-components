@@ -415,6 +415,11 @@ interface CookieRequest {
   /** The document that started a navigation, or null for the browser —
    *  an address typed, a bookmark — which is same-site with anything. */
   initiator: string | null;
+  /** The origin its document has storage access at, where it has it: a
+   *  request there carries the cookies another site's request would not
+   *  (Storage Access API 3.1). The document's own origin, or for a
+   *  navigation the one it goes to. */
+  storageAccess?: string;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -812,6 +817,38 @@ export class HtmlNetwork {
   /** When `clear()` was last called: a response asked for before it is
    *  not used again, nor asked about. */
   private _clearedAt = -Infinity;
+  /** When a secure response's `Clear-Site-Data` cleared the cache of its
+   *  origin, in the site its request was made under (`_cacheKey`'s site):
+   *  by that site and the origin. */
+  private _cacheCleared = new Map<string, number>();
+
+  /**
+   * A response that clears its origin's cache (Clear Site Data 4.2.1,
+   * `"cache"` or `"*"`, from a secure origin): nothing kept of the origin
+   * under the site its request was made under, before now, is used again.
+   * Partitioned as the cache is, so another site's frame clears its own
+   * partition and not the origin's first-party one.
+   */
+  private _clearsCache(got: ResponseLike, url: string, page: string): void {
+    const field = got.headers.get('clear-site-data');
+    if (!field || !/"(?:cache|\*)"/.test(field) || !trustworthy(url)) return;
+    const site = this._cookies?.site(page) ?? originOf(page);
+    // a millisecond on, so that what was asked for in the millisecond it
+    // came, the clearing response itself among it, is before it
+    this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now() + 1);
+  }
+
+  /** When what is kept under `key` was last cleared: by a hard reload, or
+   *  by its origin's `Clear-Site-Data` in its site. */
+  private _clearedBefore(key: string): number {
+    if (!this._cacheCleared.size) return this._clearedAt;
+    const [site, url] = key.split(' ');
+    if (!url) return this._clearedAt;
+    const cleared = this._cacheCleared.get(`${site} ${originOf(url)}`);
+    return cleared === undefined
+      ? this._clearedAt
+      : Math.max(cleared, this._clearedAt);
+  }
   /** The keys a `stale-while-revalidate` revalidation is under way for. */
   private readonly _revalidating = new Set<string>();
   /** The page's requests kept with a `No-Vary-Search`, by the key their URL
@@ -1240,7 +1277,92 @@ export class HtmlNetwork {
    * but where the caller asks for the responses on the way in `hops`, which
    * it cannot see.
    */
-  private async _exchange(
+  /**
+   * An `<object>`'s or an `<embed>`'s request, shared once between the two
+   * that make it: the resource store asks for what it holds as an image,
+   * and a host that runs its document's scripts loads it as a frame, where
+   * a browser fetches it once. The first is buffered and kept, and the
+   * second asker of the same URL takes a copy of it rather than the server
+   * hearing the request twice, which a server that records it, as WPT's
+   * `record-header.py` does, answers with an error. Kept a few seconds at
+   * most (`OBJECT_SHARED_MS`), and only for a GET.
+   */
+  private _objectFetches = new Map<
+    string,
+    { held: Promise<HeldObject | null>; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  private _exchange(
+    url: string,
+    init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
+      clock?: ResourceClock;
+    },
+    cookies: CookieRequest | null,
+    manual = false,
+    hops: HtmlDocumentHop[] | null = null,
+    cors: { origin: string; credentials: string } | null = null,
+    metadata: FetchMetadata | null = null,
+    nextHop: ((url: string) => string | null) | null = null,
+    authenticate = false,
+  ): Promise<ResponseLike> {
+    const once = () =>
+      this._exchangeOnce(
+        url,
+        init,
+        cookies,
+        manual,
+        hops,
+        cors,
+        metadata,
+        nextHop,
+        authenticate,
+      );
+    if (
+      !metadata ||
+      !OBJECT_DESTINATIONS.has(metadata.destination) ||
+      manual ||
+      init.body !== undefined ||
+      (init.method ?? 'GET').toUpperCase() !== 'GET'
+    ) {
+      return once();
+    }
+    const kept = this._objectFetches.get(url);
+    if (kept) {
+      this._objectFetches.delete(url);
+      clearTimeout(kept.timer);
+      return kept.held.then((held) => {
+        if (!held) return once();
+        if (hops) hops.push(...held.hops);
+        return held.copy();
+      });
+    }
+    const own: HtmlDocumentHop[] = hops ?? [];
+    const made = this._exchangeOnce(
+      url,
+      init,
+      cookies,
+      manual,
+      hops ? own : null,
+      cors,
+      metadata,
+      nextHop,
+      authenticate,
+    );
+    const held = made.then(
+      (response) => holdObject(response, own),
+      () => null,
+    );
+    const timer = setTimeout(() => {
+      if (this._objectFetches.get(url)?.held === held) {
+        this._objectFetches.delete(url);
+      }
+    }, OBJECT_SHARED_MS);
+    (timer as { unref?(): void }).unref?.();
+    this._objectFetches.set(url, { held, timer });
+    return held.then((h) => (h ? h.copy() : made));
+  }
+
+  private async _exchangeOnce(
     url: string,
     init: Omit<Parameters<HtmlTransport>[1], 'redirect'> & {
       clock?: ResourceClock;
@@ -1313,6 +1435,12 @@ export class HtmlNetwork {
                 sameSite: this._sameSite(at, carrying.cookies, before),
                 topLevel: carrying.cookies.topLevel,
                 method,
+                top: carrying.cookies.site,
+                storageAccess:
+                  !!carrying.cookies.storageAccess &&
+                  [...before, at].every(
+                    (b) => originOf(b) === carrying.cookies.storageAccess,
+                  ),
               },
             }
           : null;
@@ -1327,8 +1455,9 @@ export class HtmlNetwork {
         );
         // and whether a cross-site request that carries its cookies may use
         // unpartitioned storage (Storage Access Headers, "set the
-        // `Sec-Fetch-Storage-Access` header"): `none`, since no grant of
-        // the `storage-access` permission reaches the network. Not for a
+        // `Sec-Fetch-Storage-Access` header"): `active` where its document
+        // has storage access and it goes to that document's origin, else
+        // `none`. Not for a
         // top-level navigation, whose cookies are its own site's
         if (
           cookies?.credentials === 'include' &&
@@ -1336,7 +1465,9 @@ export class HtmlNetwork {
           trustworthy(at) &&
           this._crossSite(at, cookies.site, before)
         ) {
-          headers['sec-fetch-storage-access'] = 'none';
+          headers['sec-fetch-storage-access'] = sending?.context.storageAccess
+            ? 'active'
+            : 'none';
         }
       }
       if (referrer !== undefined) {
@@ -1378,6 +1509,7 @@ export class HtmlNetwork {
           redirect: 'manual',
         });
       const keep = (got: ResponseLike) => {
+        this._clearsCache(got, at, cookies?.site ?? at);
         if (!sending) return;
         // a secure response that clears its site's cookies keeps none it
         // set either (Clear Site Data, 3.1 and 4.2.2)
@@ -1752,7 +1884,7 @@ export class HtmlNetwork {
       this._log('cache', 'unread', key, (error as Error)?.message);
       return null;
     }
-    if (!kept || kept.requestTime < this._clearedAt) return null;
+    if (!kept || kept.requestTime < this._clearedBefore(key)) return null;
     return varyMatches(kept, headers) ? kept : null;
   }
 
@@ -1950,7 +2082,7 @@ export class HtmlNetwork {
     const id = this._begin(kind, url, 'GET', headers ?? {}, null, page);
     const kept = this._cache.get(key);
     const clock = asker.timing;
-    if (kept && this._answers(kept, headers)) {
+    if (kept && this._answers(kept, headers, key)) {
       if (clock) clock.cache = 'memory';
       // most recently used goes to the end, oldest is evicted first
       this._cache.delete(key);
@@ -2016,6 +2148,12 @@ export class HtmlNetwork {
         if (!fetched || fetched.status < 200 || fetched.status >= 300) {
           this._log(kind, fetched ? fetched.status : 'nothing to read', url);
           this._forget(key, mine);
+          // an image is decoded from whatever body it came with, a 404's
+          // among them, as every engine draws one (HTML 4.8.4.3.4): what is
+          // a picture by its signature is the image, kept by nothing
+          if (fetched && kind === 'image' && startsAsRaster(fetched.bytes)) {
+            return { fetched };
+          }
           return fetched ? { status: fetched.status } : { refused: true };
         }
         this._log(
@@ -2132,13 +2270,14 @@ export class HtmlNetwork {
   private _answers(
     kept: Kept,
     headers: Record<string, string> | null,
+    key: string,
   ): boolean {
     if (kept.response === undefined || kept.forever) return true;
     const response = kept.response;
     return (
       !!response &&
       !!headers &&
-      response.requestTime >= this._clearedAt &&
+      response.requestTime >= this._clearedBefore(key) &&
       varyMatches(response, headers) &&
       isFresh(response, Date.now())
     );
@@ -2183,7 +2322,7 @@ export class HtmlNetwork {
     const had = candidate ?? (await this._stored(key));
     // asked for before a hard reload: neither used nor asked about, and
     // the request goes past every cache on its way too
-    const reload = !!had && had.requestTime < this._clearedAt;
+    const reload = !!had && had.requestTime < this._clearedBefore(key);
     const stored = had && !reload && varyMatches(had, headers) ? had : null;
     const behind =
       !!stored &&
@@ -2363,6 +2502,9 @@ export class HtmlNetwork {
       /** It is a prefetch (`prefetch`): its `Referer`, and the tags of the
        *  rules that asked for it. */
       prefetch?: { referrer: string | null; tags: string | null };
+      /** What a `blob:` URL named as the navigation began
+       *  (`HtmlNavigationSource.blob`), which answers it. */
+      blob?: { type: string; bytes: Uint8Array };
     } = {},
   ): Promise<DocumentResponse> {
     // not where a service worker would hear the navigation now, which the
@@ -2394,6 +2536,24 @@ export class HtmlNetwork {
         );
       }
       return { ...read, redirected: false, body: once(read.bytes) };
+    }
+    // a `blob:` URL is answered by what it named in the store of the
+    // document that sent the window there, which that document handed over
+    // (Fetch 4.3, "scheme fetch": a GET of the blob URL entry's object)
+    if (scheme === 'blob' && options.blob && !post) {
+      const { type, charset } = contentType(options.blob.type);
+      return {
+        url,
+        status: 200,
+        type,
+        charset,
+        redirected: false,
+        headers: [
+          ['content-type', options.blob.type],
+          ['content-length', String(options.blob.bytes.length)],
+        ],
+        body: once(options.blob.bytes),
+      };
     }
     if (scheme !== 'http' && scheme !== 'https') {
       throw new NetworkError(
@@ -2750,6 +2910,9 @@ export class HtmlNetwork {
       /** The address whose site is its site for cookies, where `page` is
        *  not it (`FetchRequest.site`). */
       site?: string;
+      /** Whether its document has storage access
+       *  (`FetchRequest.storageAccess`). */
+      storageAccess?: boolean;
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -2994,6 +3157,14 @@ export class HtmlNetwork {
             site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
+            ...(request.storageAccess && !request.opaqueOrigin
+              ? {
+                  storageAccess:
+                    request.mode === 'navigate'
+                      ? originOf(request.url)
+                      : originOf(client),
+                }
+              : {}),
           },
           request.redirect === 'manual',
           null,
@@ -3272,6 +3443,7 @@ export class HtmlNetwork {
             prefetched: from.prefetched,
             referrer: from.referrer,
             referrerPolicy: from.referrerPolicy,
+            ...(from.blob && { blob: from.blob }),
           }
         : {},
     );
@@ -3727,6 +3899,14 @@ function runtimeSocket(
     http: true,
     sameSite: jar ? jar.sameSite(request.url, options.site) : false,
     method: 'GET',
+    top: options.site,
+    // a document with storage access carries its unpartitioned cookies on
+    // a handshake to its own site
+    storageAccess:
+      !!request.storageAccess &&
+      !!jar &&
+      request.origin !== 'null' &&
+      jar.sameSite(request.url, request.origin),
   };
   const headers: Record<string, string> = {
     origin: request.origin,
@@ -3976,6 +4156,20 @@ export function corbBlocks(
 /** Whether a body is markup, which no raster format starts with: a drawing
  *  is an image only under its own type, since an image is sniffed by its
  *  raster signatures alone (MIME Sniffing 6.1). */
+/** Whether bytes start as a raster image does, by the signatures MIME
+ *  Sniffing gives PNG, JPEG, GIF, WebP and BMP (6.1). */
+function startsAsRaster(bytes: Uint8Array): boolean {
+  const at = (i: number, ...want: number[]): boolean =>
+    want.every((b, k) => bytes[i + k] === b);
+  return (
+    at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) ||
+    at(0, 0xff, 0xd8, 0xff) ||
+    at(0, 0x47, 0x49, 0x46, 0x38) ||
+    (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) ||
+    at(0, 0x42, 0x4d)
+  );
+}
+
 function startsAsMarkup(bytes: Uint8Array): boolean {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (
@@ -4937,4 +5131,60 @@ export function useHtmlNetwork(
 /** A body read whole, as the chunks a relay passes on. */
 async function* single(bytes: Uint8Array): AsyncIterable<Uint8Array> {
   if (bytes.length) yield bytes;
+}
+
+/** The destinations whose request a frame load and the resource store
+ *  share (`HtmlNetwork._objectFetches`). */
+const OBJECT_DESTINATIONS = new Set(['object', 'embed']);
+/** How long an `<object>`'s response is kept for the second asker. */
+const OBJECT_SHARED_MS = 5000;
+
+/** A response read whole, which hands out copies of itself. */
+interface HeldObject {
+  hops: HtmlDocumentHop[];
+  copy(): ResponseLike;
+}
+
+async function holdObject(
+  response: ResponseLike,
+  hops: HtmlDocumentHop[],
+): Promise<HeldObject> {
+  const parts: Uint8Array[] = [];
+  const reader = response.body?.getReader();
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) parts.push(value);
+    }
+  }
+  const bytes = concat(parts);
+  const at = [...hops];
+  return {
+    hops: at,
+    copy: () => ({
+      url: response.url,
+      status: response.status,
+      statusText: response.statusText,
+      redirected: response.redirected,
+      headers: response.headers,
+      body: response.body
+        ? {
+            getReader() {
+              let read = false;
+              return {
+                read: async () => {
+                  if (read || !bytes.length) return { done: true };
+                  read = true;
+                  return { done: false, value: bytes };
+                },
+                cancel: async () => {
+                  read = true;
+                },
+              };
+            },
+          }
+        : null,
+    }),
+  };
 }
