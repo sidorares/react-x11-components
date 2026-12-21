@@ -4998,6 +4998,36 @@ test('easing functions eased', () => {
   assert.strictEqual(at('linear(0, 1 20% 80%, 0)', 0.5), 1);
 });
 
+test('skewX() and skewY() interpolate only with their own kind', () => {
+  // every engine runs skewX(0deg) rotate(0deg) to skewY(0deg) rotate(360deg)
+  // as matrices, which are the same at both ends, where a pair of skews
+  // and a turn halfway came out turned round (WPT's
+  // transform-interpolation-skew)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const half = interpolateTransforms(
+    list('skewX(0deg) rotate(0deg)'),
+    list('skewY(0deg) rotate(360deg)'),
+    0.5,
+  )!;
+  assert.strictEqual(half.length, 1);
+  assert.ok('matrix' in half[0]);
+  const m = half[0].matrix;
+  assert.deepStrictEqual(
+    m.map((v) => Math.round(v * 1e9) / 1e9 + 0),
+    [1, 0, 0, 1, 0, 0],
+  );
+  // and one of a kind runs function by function
+  const same = interpolateTransforms(
+    list('skewX(0deg)'),
+    list('skewX(60deg)'),
+    0.5,
+  )!;
+  const fn = 'fn' in same[0] ? same[0].fn : undefined;
+  assert.strictEqual(fn?.kind, 'skew');
+  assert.strictEqual((fn as { x: number }).x, 30);
+});
+
 test('two transform lists between', () => {
   const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
   const list = (v: string) => parseTransform(v, ctx)!;
