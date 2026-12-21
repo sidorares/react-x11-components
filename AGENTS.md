@@ -8048,6 +8048,16 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An attribute is a sink by its namespace and its local name as kept**
+  (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
+  attribute value"): one in another namespace, or one `setAttributeNS`
+  wrote in capitals, is none. `setAttributeNode` and `Attr.value` ask it
+  before anything else, as DOM's "set an attribute" and "set an existing
+  attribute value" have it, since the default policy may change the
+  element: the in-use check, the attribute replaced and the element changed
+  are what it left. **Anything new that sets an attribute from a node goes
+  through `_trustedAttrValue` first and sets with `attrChecked`**, or the
+  default policy is handed the value twice.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
