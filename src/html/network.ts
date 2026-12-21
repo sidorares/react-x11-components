@@ -828,7 +828,9 @@ export class HtmlNetwork {
     const field = got.headers.get('clear-site-data');
     if (!field || !/"(?:cache|\*)"/.test(field) || !trustworthy(url)) return;
     const site = this._cookies?.site(page) ?? originOf(page);
-    this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now());
+    // a millisecond on, so that what was asked for in the millisecond it
+    // came, the clearing response itself among it, is before it
+    this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now() + 1);
   }
 
   /** When what is kept under `key` was last cleared: by a hard reload, or
