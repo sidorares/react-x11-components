@@ -13822,6 +13822,9 @@ export class DomHost {
     [
       'canvasTextNow',
       function (op, a, b, c, d) {
+        // the tree as the page has it, as `canvasFont` reads it: a `dir`
+        // set a moment before is the direction an `inherit` takes
+        this.flush();
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const canvas = this._canvasOf(a);
