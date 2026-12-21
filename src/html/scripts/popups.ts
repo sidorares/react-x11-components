@@ -737,6 +737,8 @@ export class Popup implements HtmlPopup {
   private _views: RunnerSeams[] = [];
   private _sheets: string[] = [];
   private _idle = idleHandle();
+  /** The images its first document asked for before a view drew it. */
+  private _unasked = new Set<Element>();
   private _referred = false;
   private _source: HtmlNavigationSource | undefined;
 
@@ -888,9 +890,31 @@ export class Popup implements HtmlPopup {
    *  mounted, and that view's after, as a frame's do (`bindFrame`). */
   seams(opener: RunnerSeams): RunnerSeams {
     const current = (): RunnerSeams => this._views.at(-1) ?? opener;
+    // an image its document asks for before a view draws it waits for the
+    // view, and is on its way until then (HTML 4.8.4.3.4): dropped, a page
+    // that made an `<img>` in a window straight after opening it found it
+    // broken, and its `decode()` rejected
+    const waiting = (element: Element) => ({
+      complete: false,
+      available: false,
+      width: 0,
+      height: 0,
+      src: element.attribs.src ?? '',
+    });
     const handle = new Proxy({} as RunnerSeams['handle'], {
-      get: (_, key) =>
-        Reflect.get(this._views.at(-1)?.handle ?? this._idle, key),
+      get: (_, key) => {
+        const view = this._views.at(-1)?.handle;
+        if (!view && key === 'askImage') {
+          return (element: Element) => void this._unasked.add(element);
+        }
+        if (!view && key === 'imageState') {
+          return (element: Element) =>
+            this._unasked.has(element)
+              ? waiting(element)
+              : this._idle.imageState?.(element);
+        }
+        return Reflect.get(view ?? this._idle, key);
+      },
     });
     const adopt = (sheets: string[]): void => {
       this._sheets = sheets;
@@ -928,6 +952,14 @@ export class Popup implements HtmlPopup {
     if (!this.initial) return null;
     this._views.push(view);
     if (this._sheets.length) view.adopt?.(this._sheets);
+    // what was asked for before it, a microtask on, once it can answer
+    if (this._unasked.size) {
+      const asked = [...this._unasked];
+      this._unasked.clear();
+      queueMicrotask(() => {
+        for (const element of asked) view.handle.askImage?.(element);
+      });
+    }
     return this.initial;
   }
 
