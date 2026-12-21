@@ -710,7 +710,7 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    const source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource(ask.url);
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -1109,7 +1109,7 @@ export function windowOps(
           'tab',
           ask.post ?? null,
           '',
-          runner.host.tabSource(ask.user),
+          runner.host.tabSource(ask.user, ask.url),
         );
       }
       return 0;
@@ -1162,7 +1162,7 @@ export function windowOps(
           url,
           replace ? 'replace' : 'here',
           null,
-          runner.host.navigationSource(),
+          runner.host.navigationSource(url),
         );
       }
     },
@@ -1252,7 +1252,7 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource());
+          there.navigate(url, 'here', post, runner.host.navigationSource(url));
         }
         return true;
       }

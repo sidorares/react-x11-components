@@ -480,6 +480,34 @@ scriptTest(
   },
 );
 
+scriptTest(
+  'an auto popover or a dialog the page shows shuts a picker that is down, and a manual popover leaves it',
+  async () => {
+    // HTML's "hide all popovers until", which a control's picker is one of
+    const page = await scriptedPage(
+      '<input id="d" type="date" value="2026-11-18">' +
+        '<input id="b" type="button" value="open">' +
+        '<div id="m" popover="manual">m</div><div id="a" popover>a</div>' +
+        '<dialog id="g">g</dialog>' +
+        '<script>var d = document.getElementById("d"), n = 0;' +
+        'document.getElementById("b").onclick = function () {' +
+        '  var r = []; d.showPicker(); r.push(d.matches(":open"));' +
+        '  if (n++ === 0) {' +
+        '    document.getElementById("m").showPopover(); r.push(d.matches(":open"));' +
+        '    document.getElementById("a").showPopover(); r.push(d.matches(":open"));' +
+        '  } else { document.getElementById("g").show(); r.push(d.matches(":open")); }' +
+        '  console.log("seen" + n + " " + r.join(" ")); };' +
+        'console.log("ready");</script>',
+    );
+    await page.until('ready');
+    const button = screen.getByText('open', { exact: true });
+    await userEvent.click(button);
+    assert.strictEqual(await page.until('seen1'), 'true true false');
+    await userEvent.click(button);
+    assert.strictEqual(await page.until('seen2'), 'true false');
+  },
+);
+
 test('a picker dropped before its field is mounted drops as the field comes', async () => {
   const { node } = await render(
     '<input id="d" type="date" value="2026-11-18" style="display:none">',

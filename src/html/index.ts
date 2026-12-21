@@ -1058,7 +1058,8 @@ export interface HtmlHandle {
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
    * root element, for one of a view transition's pseudo-elements, written
    * without its colons — `view-transition-group(name)`. A file input's
-   * `file-selector-button` is its button's, and any other element's its own.
+   * `file-selector-button` is its button's, a select's `picker(select)` its
+   * picker's, and any other element's its own.
    */
   computedStyle(
     element: Element,
@@ -1070,6 +1071,7 @@ export interface HtmlHandle {
       | 'first-line'
       | 'first-letter'
       | 'file-selector-button'
+      | 'picker(select)'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
@@ -1256,6 +1258,9 @@ export interface HtmlHandle {
    * select.
    */
   showPicker(element: Element): boolean;
+  /** Shut whatever control's picker is down: an auto popover or a dialog a
+   *  page shows hides it. */
+  hidePickers?(): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -2367,6 +2372,7 @@ export function makeHtmlHandle(
       }) ?? false,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
+    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2556,6 +2562,7 @@ function documentInteraction(
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
+    hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);

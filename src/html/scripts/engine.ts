@@ -697,6 +697,15 @@ const UNFETCHED = new WeakSet<object>();
  *  host's (`watchRejections`). */
 const ENGINES = new Map<object, ScriptEngine>();
 
+/** The `Promise.prototype`s of the contexts of engines that were disposed: a
+ *  rejection of a realm that is gone is no one's to hear (HTML 8.1.6.3: a
+ *  document that is not fully active reports nothing), where it fell to the
+ *  host's listeners as the host's own, and with none to Node's default, which
+ *  ended the process. A frame's `unload` listener that awaited
+ *  `registration.unregister()` did it as the frame was taken out. Weak, so a
+ *  gone realm is not kept. */
+const DISPOSED = new WeakSet<object>();
+
 /** The listeners for `unhandledRejection` there were before the engine's
  *  (`watchRejections`), which hear every rejection that is not a page's. */
 type RejectionListener = (reason: unknown, promise: Promise<unknown>) => void;
@@ -717,11 +726,13 @@ const onRejection: RejectionListener = (reason, promise) => {
     muting = Math.max(0, muting + (QUIET.get(reason) ? 1 : -1));
     return;
   }
-  const engine = ENGINES.get(Object.getPrototypeOf(promise) as object);
+  const proto = Object.getPrototypeOf(promise) as object;
+  const engine = ENGINES.get(proto);
   if (engine) {
     if (!muting) engine.rejected(reason, promise);
     return;
   }
+  if (DISPOSED.has(proto)) return;
   if (!LISTENED_BEFORE.length) throw reason;
   for (const listener of LISTENED_BEFORE) {
     listener.call(runtimeProcess(), reason, promise);
@@ -2930,6 +2941,7 @@ export class ScriptEngine {
     this._realms.delete(this);
     this._modules.clear();
     ENGINES.delete(this._promises);
+    DISPOSED.add(this._promises);
   }
 }
 

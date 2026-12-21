@@ -169,6 +169,32 @@ test("a data: URL is read as Fetch's data: URL processor reads it", () => {
   assert.equal(readDataUrl('https://example.com/,x'), null);
 });
 
+test('a window sent to a blob: URL is answered by what the document that sent it handed over, and by nothing else', async () => {
+  const network = new HtmlNetwork({
+    fetch: () => Promise.reject(new Error('asked the network')),
+  });
+  const url = 'blob:https://app.test/0b1c2d3e';
+  const page = await network.html(url, {
+    source: {
+      origin: 'https://app.test',
+      user: false,
+      blob: {
+        type: 'text/html;charset=utf-8',
+        bytes: new TextEncoder().encode('<p>h\u00ef</p>'),
+      },
+    },
+  });
+  assert.equal(page.url, url);
+  assert.equal(page.status, 200);
+  assert.equal(page.type, 'text/html');
+  assert.equal(page.source, '<p>h\u00ef</p>');
+  // with nothing handed over, a blob: URL is none a network can open
+  await assert.rejects(
+    network.html(url, { source: { origin: 'https://app.test', user: false } }),
+    /blob: scheme/,
+  );
+});
+
 test('the network reads a data: URL itself, for a resource and a page', async () => {
   const network = new HtmlNetwork();
   const real = globalThis.fetch;
@@ -937,6 +963,67 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
     'got-c-none',
     'got-c-plain',
     'got-c-strict',
+  ]);
+});
+
+test("another site's frame with storage access sends its cookies to its own origin, and to nowhere else, where the jar blocks another site's", async () => {
+  const seen: string[] = [];
+  const jar = new CookieJar({ thirdParty: false });
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      const at = new URL(url);
+      seen.push(`${at.host}${at.pathname} ${init.headers.cookie ?? '-'}`);
+      const to = at.searchParams.get('to');
+      return {
+        url,
+        status: to ? 302 : 200,
+        statusText: to ? 'Found' : 'OK',
+        redirected: false,
+        headers: new Headers(to ? [['location', to]] : []),
+        body: null,
+      };
+    },
+  });
+  jar.store('https://frames.example/', ['u=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  jar.store('https://www.frames.example/', ['w=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  const signal = new AbortController().signal;
+  const ask = (url: string, storageAccess: boolean, mode?: 'navigate') =>
+    network.fetcher('https://page.example/inbox')(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://frames.example/frame',
+        ...(mode ? { mode, destination: 'iframe' } : {}),
+        ...(storageAccess ? { storageAccess } : {}),
+      },
+      signal,
+    );
+  await ask('https://frames.example/a', false);
+  await ask('https://frames.example/b', true);
+  // another origin of its site, and its own origin by way of another
+  await ask('https://www.frames.example/c', true);
+  await ask('https://frames.example/d?to=https://www.frames.example/e', true);
+  // a navigation that keeps a document's storage access goes where it does
+  await ask('https://www.frames.example/f', true, 'navigate');
+  assert.deepEqual(seen, [
+    'frames.example/a -',
+    'frames.example/b u=1',
+    'www.frames.example/c -',
+    'frames.example/d u=1',
+    'www.frames.example/e -',
+    'www.frames.example/f w=1',
   ]);
 });
 
