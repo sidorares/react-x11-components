@@ -6009,7 +6009,7 @@ each styled all of the page again. Six things are load-bearing:
   and a page that reads back what it has just written, as custom-elements'
   `test_with_window` does, finds it. The end of its parse is told the runner
   a task later (`ownWritten`), as HTML's "the end" queues what it tells, so
-  a frame's `onload` set after `close` hears it. Two things hold it up.
+  a frame's `onload` set after `close` hears it. Three things hold it up.
   **A view of it that mounts while its parser waits tells the runner
   nothing that parser owns**: no classic script it made (`madeByWriting`)
   and no end before its own (`writingOwn`); taken from the view, a script
@@ -6018,6 +6018,14 @@ each styled all of the page again. Six things are load-bearing:
   are the runner's still. And **its seams before a view are the frame's**
   (`frameSeams`, which `FrameDocument` takes too), never the page's: handed
   the page's `navigate`, the frame's `location` sent the page away.
+  And **a view rendered before the realm was made takes the document for
+  no realm's no longer** (`documentHasRealm`, asked where `showBare` would
+  be): its effect runs after the render, and the write may come between,
+  so a view that said no realm took the written document for a bare entry
+  of the frame's session, which swapped the realm out of that session and
+  disposed it with its parse waiting on a script — every
+  security-features test of an `iframe-blank` context. **Anything a frame's
+  view does in an effect for a document of no realm asks the host again.**
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its

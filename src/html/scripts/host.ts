@@ -6099,6 +6099,14 @@ export class DomHost {
     return true;
   }
 
+  /** Whether a frame's document is a document of a realm of its own, as it
+   *  stands: one a script wrote a script into has one from the write that
+   *  began it (`_writtenRealm`), which a view mounted before it may not
+   *  know yet (`showBare`). */
+  documentHasRealm(document: Document): boolean {
+    return this._s.realms.has(document);
+  }
+
   frames(): FrameShown[] {
     const out: FrameShown[] = [];
     for (const frame of this._s.frameList) {
