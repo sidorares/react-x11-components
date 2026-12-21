@@ -243,6 +243,9 @@ interface Queued {
    *  import map's or a speculation rule set's, which run nothing, or an
    *  inline module's, whose graph is fetched. */
   prepare?: () => void;
+  /** An inline script whose policies are asked as its turn comes, the
+   *  scripts before it having run (`_preparesLater`). */
+  checkInline?: boolean;
 }
 
 /** A module's fetch options as this runner hands them to the engine, which
@@ -1600,21 +1603,14 @@ export class ScriptRunner {
       return;
     }
     // inline, it runs only where the document's policies let it (step 19:
-    // "Should element's inline behavior be blocked?")
-    if (request.src === null && scriptUrlOf(request.element) === null) {
-      this.host.cspScan(request.element);
-      if (
-        !this.host.csp.inline(
-          'script',
-          request.text,
-          this.host.nonceOf(request.element),
-          request.element,
-          { sourceFile: this.host.url },
-        )
-      ) {
-        return;
-      }
-    }
+    // "Should element's inline behavior be blocked?"): asked as it is
+    // prepared, which in a document parsed whole before its scripts run — a
+    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // or a violation it causes is told before a script before it listens
+    const inline =
+      request.src === null && scriptUrlOf(request.element) === null;
+    const checkLater = inline && !module && this._preparesLater(request);
+    if (inline && !checkLater && !this._inlineAllowed(request)) return;
     const queued: Queued = {
       request,
       source: Promise.resolve(request.text),
@@ -1627,6 +1623,7 @@ export class ScriptRunner {
         (module ||
           (request.src !== null &&
             request.element.attribs.defer !== undefined)),
+      ...(checkLater && { checkInline: true }),
     };
     // an inline module's graph is fetched as it is prepared (HTML 4.12.1.1,
     // step 33.2), so what it imports is resolved before an import map that
@@ -1685,6 +1682,26 @@ export class ScriptRunner {
     }
   }
 
+  /** Whether the scripts before it that block the parser are still to run
+   *  as a script is prepared (`_preparedLater`). */
+  private _preparesLater(request: ScriptRequest): boolean {
+    if (this._parsed || !parserDocumentOf(request.element)) return false;
+    return this._queue.some((q) => !q.deferred);
+  }
+
+  /** Whether the document's policies let an inline script run (HTML
+   *  4.12.1.1, step 19), its violation told where they do not. */
+  private _inlineAllowed(request: ScriptRequest): boolean {
+    this.host.cspScan(request.element);
+    return this.host.csp.inline(
+      'script',
+      request.text,
+      this.host.nonceOf(request.element),
+      request.element,
+      { sourceFile: this.host.url },
+    );
+  }
+
   /**
    * Whether a script's preparation waits for the scripts before it that
    * block the parser (HTML 13.2.6.4.8): in a document parsed whole before
@@ -1694,8 +1711,7 @@ export class ScriptRunner {
    * and one a page's script put in waits for none of them.
    */
   private _preparedLater(request: ScriptRequest, prepare: () => void): boolean {
-    if (this._parsed || !parserDocumentOf(request.element)) return false;
-    if (!this._queue.some((q) => !q.deferred)) return false;
+    if (!this._preparesLater(request)) return false;
     this._queue.push({
       request,
       source: Promise.resolve(null),
@@ -2411,6 +2427,8 @@ export class ScriptRunner {
     // moved to another document since it was prepared, it runs nowhere and
     // says nothing (HTML's "execute the script element", step 2)
     if (this.host.nodeDocument(request.element) !== queued.prepared) return;
+    // prepared once the scripts before it ran (`checkInline`)
+    if (queued.checkInline && !this._inlineAllowed(request)) return;
     const element = this.host.idOf(request.element);
     if (code === null) {
       this._options.log('error', `Failed to load the script ${request.src}.`);
