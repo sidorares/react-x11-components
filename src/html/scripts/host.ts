@@ -7696,6 +7696,47 @@ export class DomHost {
     return this.entries.call('__testReport', [message, url]) === true;
   }
 
+  /**
+   * A deprecation report of a feature the page used (Reporting API 1, 2.2,
+   * "deprecation reports"): sent to the document's `default` endpoint where
+   * it names one, as Chrome sends one a feature a document. The URL it is
+   * reported with, which the realm's observers are told.
+   */
+  deprecationReport(id: string, message: string): string {
+    const url = reportedUrl(this.url);
+    // where the page's code that used it is, as Chrome says it: the script's
+    // URL, which an inline script's is its document's
+    const at = this.entries?.running ? runningScriptAt() : null;
+    const sourceFile = at?.sourceFile ? reportedUrl(at.sourceFile) : url;
+    const lineNumber = at?.lineNumber ?? null;
+    const columnNumber = at?.columnNumber ?? null;
+    const endpoint = endpointUrl(this.reportEndpoints.get('default'), this.url);
+    if (endpoint) {
+      this._sendReport(
+        endpoint,
+        JSON.stringify([
+          {
+            type: 'deprecation',
+            age: 0,
+            url,
+            user_agent: '',
+            body: {
+              id,
+              anticipatedRemoval: null,
+              lineNumber,
+              columnNumber,
+              sourceFile,
+              message,
+            },
+          },
+        ]),
+        'application/reports+json',
+      );
+    }
+    // the report's URL, its source file, line and column, for the realm's
+    return [url, sourceFile, lineNumber ?? '', columnNumber ?? ''].join('\n');
+  }
+
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
     // a document hidden in the cache lets its screen go (Screen Wake Lock)
@@ -15934,6 +15975,15 @@ export class DomHost {
       'secureContext',
       function (op, a, b, c, d) {
         return this._secureContext();
+      },
+    ],
+    // a deprecated feature used (Reporting API 1, "deprecation reports"): sent
+    // to the document's `default` endpoint where it names one; the
+    // document's observers are the realm's to tell. Its URL, as reported.
+    [
+      'deprecationReport',
+      function (op, a, b, c, d) {
+        return this.deprecationReport(text(a), text(b));
       },
     ],
     // whether a request of this document's to a URL is blocked as mixed
