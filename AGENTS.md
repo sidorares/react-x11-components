@@ -9889,6 +9889,16 @@ hands ntk a path's data goes through `pathDataPrefix`.** When an ntk release
 fixes #591, the copy no longer needs to be forced for it: drop `pathsToCut`
 and keep the cut, which is what a browser draws anyway.
 
+**A mark in a luminance mask cut by a clip path of more than one part
+draws nothing, and that is ntk's to fix** (sidorares/ntk#596). `SvgView`
+draws a mark onto a luminance mask by erasing at its coverage and adding at
+its luminance, and a clip path that is no one clip sends the mark through
+`_drawThrough`, a fresh transparent surface composited over: there a black
+mark erases nothing and adds nothing. All eight of WPT's
+`clip-path-svg-content/mask-nested-clip-path-*` are it. Nothing here works
+around it: when an ntk release fixes #596, move the lockfile to it and they
+pass with no change of ours.
+
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
 `HOVER_STATE`): what a press of any button, or Space held on a button or a
 box, is activating, every element around it in the flat tree, and a label's
