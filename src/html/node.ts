@@ -722,7 +722,7 @@ import type {
   FieldHighlightLook,
 } from './controls.js';
 import { decodesImageType } from './image-types.js';
-import { ResourceStore } from './resources.js';
+import { ResourceStore, wideOf } from './resources.js';
 import { answeredBytes, sriMatches } from './sri.js';
 import { AnimatedImage } from './animated.js';
 import type {
@@ -4815,7 +4815,13 @@ export class HtmlViewNode extends Node {
    */
   imagePixels(
     el: Element,
-  ): { width: number; height: number; data: Uint8Array } | null {
+    wide = false,
+  ): {
+    width: number;
+    height: number;
+    data: Uint8Array;
+    space?: 'display-p3';
+  } | null {
     const url = choosesSource(el)
       ? this._images.chosen(el)?.url
       : imageUrlOf(el);
@@ -4835,6 +4841,11 @@ export class HtmlViewNode extends Node {
     const height = image?.height ?? 0;
     if (!data || !width || !height || data.length !== width * height * 4) {
       return null;
+    }
+    // its colours in Display P3, where they went past sRGB (`wideOf`)
+    const p3 = wide ? wideOf(image) : null;
+    if (p3 && p3.length === data.length) {
+      return { width, height, data: p3, space: 'display-p3' };
     }
     return { width, height, data };
   }
