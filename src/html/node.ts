@@ -4819,7 +4819,7 @@ export class HtmlViewNode extends Node {
   ): {
     width: number;
     height: number;
-    data: Uint8Array;
+    data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null {
     const url = choosesSource(el)

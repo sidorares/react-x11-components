@@ -1352,7 +1352,7 @@ export interface HandleInternals {
   ): {
     width: number;
     height: number;
-    data: Uint8Array;
+    data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null;
   /** What a page reads of an `<img>`: `complete` and its kin
@@ -11588,7 +11588,7 @@ export class DomHost {
             this.entries?.call('__imageDecoded', [id, size, data, wide]);
           }
         };
-        const base64 = (data: Uint8Array) =>
+        const base64 = (data: Uint8Array | Uint8ClampedArray) =>
           Buffer.from(data.buffer, data.byteOffset, data.length).toString(
             'base64',
           );
@@ -14865,7 +14865,9 @@ export class DomHost {
           const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
           if (!px) return '';
           const space = px.space ? `,${px.space}` : '';
-          return `${px.width},${px.height}${space}|${base64Of(px.data)}`;
+          const { buffer, byteOffset, length } = px.data;
+          const bytes = new Uint8Array(buffer, byteOffset, length);
+          return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for

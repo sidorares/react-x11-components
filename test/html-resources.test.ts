@@ -1642,6 +1642,36 @@ test("an image's ICC profile makes its samples sRGB's, and sRGB's own is no tran
   assert.deepStrictEqual(jpegProfile(jpeg), swapped);
 });
 
+test("making an image sRGB's keeps its colours in Display P3 where clipping moved one, and only there", () => {
+  // Display P3's colourants, adapted to D50, under sRGB's curve: the
+  // profile a camera or an editor writes for a P3 image
+  const p3 = profileTransform(
+    iccProfile(
+      [
+        [0.5151, 0.2412, -0.0011],
+        [0.292, 0.6922, 0.0419],
+        [0.1571, 0.0666, 0.7841],
+      ],
+      'srgb',
+    ),
+  );
+  assert.ok(p3, 'a P3 profile is a transform');
+  // P3's red is past sRGB: clipped to sRGB's red, and kept as P3's own
+  const red = new Uint8Array([255, 0, 0, 204]);
+  const wide = toSrgb(red, p3, true);
+  assert.ok(wide, 'a colour past sRGB keeps its P3 copy');
+  assert.deepEqual([...red], [255, 0, 0, 204]);
+  assert.ok(
+    Math.abs(wide[0] - 255) <= 1 && wide[1] <= 1 && wide[2] <= 1,
+    `${wide}`,
+  );
+  assert.equal(wide[3], 204, 'alpha as it was');
+  // a colour inside sRGB is said by its sRGB pixels, and nothing is kept
+  assert.equal(toSrgb(new Uint8Array([128, 128, 128, 255]), p3, true), null);
+  // nor without asking
+  assert.equal(toSrgb(new Uint8Array([255, 0, 0, 255]), p3), null);
+});
+
 withFonts(
   'a PNG whose iCCP swaps its primaries is drawn in the colours it names',
   async () => {

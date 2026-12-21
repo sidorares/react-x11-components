@@ -6,6 +6,7 @@
 // IDL has them. WPT's `html/canvas/element/` and `offscreen/` hold the rest.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
@@ -477,6 +478,102 @@ test('a canvas stores its own colour space, and its pixels are read, put and dra
   near(out[4] as number[], [255, 0, 0, 255], 'drawn into sRGB');
   // a rectangle of a colour is filled in the canvas's space as a path is
   near(out[5] as number[], [204, 51, 204, 255], 'filled in linear light');
+});
+
+/** A 1 by 1 PNG of one RGBA pixel, with a `cICP` naming Display P3. */
+function p3Png(rgba: number[]): Uint8Array {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const chunk = (type: string, data: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    let c = 0xffffffff;
+    for (let i = 4; i < 8 + data.length; i += 1) {
+      c = crcTable[(c ^ out[i]) & 0xff] ^ (c >>> 8);
+    }
+    view.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
+    return out;
+  };
+  const ihdr = new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+  return new Uint8Array([
+    137,
+    80,
+    78,
+    71,
+    13,
+    10,
+    26,
+    10,
+    ...chunk('IHDR', ihdr),
+    ...chunk('cICP', new Uint8Array([12, 13, 0, 1])),
+    ...chunk('IDAT', deflateSync(new Uint8Array([0, ...rgba]))),
+    ...chunk('IEND', new Uint8Array(0)),
+  ]);
+}
+
+test("an image's colours past sRGB reach a display-p3 canvas as they are, by drawImage, a bitmap, a pattern and a file", async () => {
+  // WPT's wide-gamut-canvas: a Display P3 image was made sRGB's as it was
+  // decoded, so a P3 canvas drew its red as sRGB's (234, 51, 35); and a P3
+  // canvas written to a file, or made a bitmap, lost its colours past sRGB
+  const page = await scriptedPage(
+    `<img id="i" src="p3.png"><script>
+      var made = function (space) {
+        var c = document.createElement('canvas'); c.width = 1; c.height = 1;
+        return c.getContext('2d', { colorSpace: space });
+      };
+      var read = function (x) { return Array.from(x.getImageData(0, 0, 1, 1).data).join(','); };
+      var drawn = function (source, space) {
+        var x = made(space); x.drawImage(source, 0, 0); return read(x);
+      };
+      onload = function () {
+        var img = document.getElementById('i');
+        var p = made('display-p3');
+        p.fillStyle = p.createPattern(img, 'repeat'); p.fillRect(0, 0, 1, 1);
+        var canvas = made('display-p3');
+        canvas.fillStyle = 'color(display-p3 0.7333 0 0)'; canvas.fillRect(0, 0, 1, 1);
+        var data = new ImageData(new Uint8ClampedArray([187, 0, 0, 255]), 1, 1, { colorSpace: 'display-p3' });
+        var file = made('display-p3');
+        file.fillStyle = 'color(display-p3 1 0 0)'; file.fillRect(0, 0, 1, 1);
+        Promise.all([
+          createImageBitmap(img),
+          createImageBitmap(canvas.canvas),
+          createImageBitmap(data),
+          new Promise(function (go) { file.canvas.toBlob(go); }).then(function (b) { return createImageBitmap(b); }),
+        ]).then(function (bitmaps) {
+          console.log('out ' + JSON.stringify([
+            drawn(img, 'display-p3'), drawn(img, 'srgb'), read(p),
+            drawn(bitmaps[0], 'display-p3'),
+            drawn(structuredClone(bitmaps[0]), 'display-p3'),
+            drawn(bitmaps[1], 'srgb'), drawn(bitmaps[2], 'srgb'),
+            drawn(bitmaps[3], 'display-p3'),
+          ]));
+        });
+      };
+    </script>`,
+    5000,
+    { 'https://example.test/p3.png': p3Png([255, 0, 0, 255]) },
+  );
+  const out = JSON.parse(await page.until('out')) as string[];
+  page.result.unmount();
+  const near = (got: string, want: number[], what: string) =>
+    assert.ok(
+      got.split(',').every((v, i) => Math.abs(Number(v) - want[i]) <= 2),
+      `${what}: ${got} for ${want}`,
+    );
+  near(out[0], [255, 0, 0, 255], 'a P3 image into a P3 canvas');
+  near(out[1], [255, 0, 0, 255], 'and into an sRGB one, clipped');
+  near(out[2], [255, 0, 0, 255], 'as a pattern');
+  near(out[3], [255, 0, 0, 255], "an image's bitmap");
+  near(out[4], [255, 0, 0, 255], 'cloned');
+  near(out[5], [205, 0, 0, 255], "a P3 canvas's bitmap into sRGB");
+  near(out[6], [205, 0, 0, 255], "a P3 ImageData's bitmap into sRGB");
+  near(out[7], [255, 0, 0, 255], "a P3 canvas's file, read back into P3");
 });
 
 test("a context's url() filter runs the <filter> it names in the canvas's document, and one in a link drawing in currentColor taints the canvas", async () => {

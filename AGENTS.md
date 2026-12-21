@@ -7520,6 +7520,19 @@ closes a way out a DOM binding opens by accident:
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
   converts them with `convertPixels`**, as `getImageData`, `putImageData`,
   `drawImage` and the host's copy (`flushCanvases`, which is shown sRGB) do.
+  **An image's colours past sRGB are kept beside its sRGB pixels**
+  (`wideOf`, put on the image by `toSrgb`'s `wide` where clipping moved a
+  colour, and nowhere else): a display-p3 canvas asks for them
+  (`imageElementPixels`'s `wide`, the `pixels` op's `wide`), and so does a
+  bitmap made of the image, a Blob, a P3 canvas or a P3 `ImageData`, which
+  keeps them in its slot (`BitmapSlot.wide`) through a clone and a
+  transfer. So **anything new that hands a page an image's pixels for a
+  canvas says which space they are in**, or a P3 photograph is drawn in a
+  P3 canvas as its clip to sRGB. The copy is on the image under a
+  registered symbol, not in a `WeakMap`: `resources.ts` is evaluated twice
+  in a process that runs a page's scripts, and the copy that decodes is not
+  the copy that reads. A P3 canvas is written to a file in P3 with a
+  `cICP` that says so (`encodePng`'s `p3`).
   **A draw under a context's `filter` is painted on a layer of its own**
   (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
   `source-over`, no clip and no shadow, the filter run over what it covers

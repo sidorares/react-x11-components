@@ -1585,13 +1585,6 @@ function profiled(
   const apply = (image: ImageLike, t: ColourTransform | null): ImageLike => {
     const raster = t ? rasterOf(image) : null;
     const wide = raster ? toSrgb(raster.data, t!, true) : null;
-    console.error(
-      'P3APPLY',
-      !!t,
-      !!raster,
-      !!wide,
-      raster && raster.data.slice(0, 4),
-    );
     if (wide) setWide(image, wide);
     return image;
   };
