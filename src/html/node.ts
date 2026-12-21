@@ -796,7 +796,11 @@ import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
-import { LINK_HEADER_ATTRIBUTES, linksOf } from './link-header.js';
+import {
+  EARLY_HINT_LINKS,
+  LINK_HEADER_ATTRIBUTES,
+  linksOf,
+} from './link-header.js';
 import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
@@ -852,6 +856,9 @@ export interface HtmlViewProps {
   /** The headers of the response the document came in (`HtmlProps`): its
    *  `Content-Language` is its language where it says none itself. */
   headers?: [string, string][];
+  /** The headers of the 103 response its navigation kept (`HtmlProps`):
+   *  its `Link`'s preloads are fetched as Early Hints. */
+  earlyHints?: [string, string][];
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -4092,6 +4099,7 @@ export class HtmlViewNode extends Node {
   private _headerLinksOf: {
     document: Document;
     headers: unknown;
+    earlyHints: unknown;
     links: Element[];
   } | null = null;
 
@@ -4103,55 +4111,86 @@ export class HtmlViewNode extends Node {
    * be (`_sweep`), so what the markup names takes it as it takes a
    * `<link>`'s, and told nothing, as no element waits on one. Read once a
    * document.
+   *
+   * The Early Hints its navigation kept come first (`earlyHints`, HTML
+   * 7.4.6), held to the 103's own policies and marked (`EARLY_HINT_LINKS`),
+   * so their entries say `initiatorType: "early-hints"`; a link of the final
+   * response the same as one of them is that preload, and is no second one.
    */
   private _headerLinks(): Element[] {
     const props = this._props();
     const document = this._source.document;
     const kept = this._headerLinksOf;
-    if (kept?.document === document && kept.headers === props.headers) {
+    if (
+      kept?.document === document &&
+      kept.headers === props.headers &&
+      kept.earlyHints === props.earlyHints
+    ) {
       return kept.links;
     }
     const links: Element[] = [];
     const base = props.baseUrl;
-    // held to the policies the same response brings (HTML 4.6.4, the
-    // response's policy container): a `<meta>` is not read yet
-    const policies = policiesOfHeaders(props.headers ?? []).filter(
-      (p) => p.disposition === 'enforce',
-    );
     const self = base ? originOf(base) : '';
-    for (const { href, params } of linksOf(props.headers ?? [])) {
-      if (
-        !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
-      ) {
-        continue;
+    const hinted = new Set<string>();
+    const sameAs = (link: Element) =>
+      [
+        link.attribs.href,
+        link.attribs.as ?? '',
+        link.attribs.crossorigin ?? '\0',
+      ].join('\n');
+    const read = (headers: [string, string][], early: boolean): void => {
+      // held to the policies the same response brings (HTML 4.6.4, the
+      // response's policy container): a `<meta>` is not read yet
+      const policies = policiesOfHeaders(headers).filter(
+        (p) => p.disposition === 'enforce',
+      );
+      for (const { href, params } of linksOf(headers)) {
+        if (
+          !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
+        ) {
+          continue;
+        }
+        const attribs: Record<string, string> = {};
+        for (const name of LINK_HEADER_ATTRIBUTES) {
+          if (Object.hasOwn(params, name)) attribs[name] = params[name];
+        }
+        attribs.href = base ? resolveUrl(href, base) : href;
+        const link = new Element('link', attribs);
+        const kind = preloadKind(link);
+        if (
+          kind &&
+          policies.length &&
+          !speculationAllowed(
+            policies,
+            {
+              url: attribs.href,
+              destination: kind === 'stylesheet' ? 'style' : kind,
+              nonce: attribs.nonce ?? '',
+              integrity: attribs.integrity ?? '',
+              parserInserted: false,
+            },
+            self,
+          )
+        ) {
+          continue;
+        }
+        if (early) {
+          EARLY_HINT_LINKS.add(link);
+          hinted.add(sameAs(link));
+        } else if (hinted.has(sameAs(link))) {
+          continue;
+        }
+        links.push(link);
       }
-      const attribs: Record<string, string> = {};
-      for (const name of LINK_HEADER_ATTRIBUTES) {
-        if (Object.hasOwn(params, name)) attribs[name] = params[name];
-      }
-      attribs.href = base ? resolveUrl(href, base) : href;
-      const link = new Element('link', attribs);
-      const kind = preloadKind(link);
-      if (
-        kind &&
-        policies.length &&
-        !speculationAllowed(
-          policies,
-          {
-            url: attribs.href,
-            destination: kind === 'stylesheet' ? 'style' : kind,
-            nonce: attribs.nonce ?? '',
-            integrity: attribs.integrity ?? '',
-            parserInserted: false,
-          },
-          self,
-        )
-      ) {
-        continue;
-      }
-      links.push(link);
-    }
-    this._headerLinksOf = { document, headers: props.headers, links };
+    };
+    if (props.earlyHints) read(props.earlyHints, true);
+    read(props.headers ?? [], false);
+    this._headerLinksOf = {
+      document,
+      headers: props.headers,
+      earlyHints: props.earlyHints,
+      links,
+    };
     return links;
   }
 

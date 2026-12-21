@@ -408,6 +408,8 @@ interface Loaded {
   prefetched?: boolean;
   /** What its fetch was timed at, for its navigation entry. */
   timing?: ResourceClock;
+  /** Its navigation's Early Hints (`HtmlScripts.earlyHints`). */
+  earlyHints?: [string, string][];
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
 }
@@ -784,6 +786,7 @@ function Tab(props: {
       redirects: HtmlDocumentHop[];
       prefetched: boolean;
       timing?: ResourceClock;
+      earlyHints?: [string, string][];
     } = {
       source: '',
       url,
@@ -828,6 +831,7 @@ function Tab(props: {
                 redirects: doc.redirects,
                 prefetched: doc.prefetched,
                 timing: doc.timing,
+                earlyHints: doc.earlyHints,
                 sentBy: source,
               },
               number,
@@ -907,6 +911,7 @@ function Tab(props: {
       headers: doc.headers,
       redirects: doc.redirects,
       prefetched: doc.prefetched,
+      ...(doc.earlyHints && { earlyHints: doc.earlyHints }),
       ...(doc.timing && { navigationTiming: doc.timing }),
       sentBy: doc.sentBy,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
@@ -2075,6 +2080,7 @@ async function render(
         redirects: doc.redirects,
         prefetched: doc.prefetched,
         timing: doc.timing,
+        earlyHints: doc.earlyHints,
       },
       network,
       page,
@@ -2354,6 +2360,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
         redirects: doc.redirects,
         prefetched: doc.prefetched,
         timing: doc.timing,
+        earlyHints: doc.earlyHints,
       },
       network,
       page,

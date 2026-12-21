@@ -182,9 +182,13 @@ export interface FetchDispatcher {
 export function keepingFetchMode(
   inner: () => FetchDispatcher | undefined,
   mode: string | undefined,
+  /** Told the headers of each informational response, which a `fetch`
+   *  drops (`InterimHeaders`). */
+  onInterim?: InterimHeaders,
 ): FetchDispatcher {
   return {
     dispatch(options, handler) {
+      if (onInterim) handler = hearingInterim(handler, onInterim);
       const headers = options.headers;
       if (Array.isArray(headers)) {
         // the flat form, a name then its value
@@ -206,6 +210,70 @@ export function keepingFetchMode(
       return to.dispatch(options, handler);
     },
   };
+}
+
+/** Told an informational (1xx) response's status and headers, which an
+ *  undici's `fetch` hands its handler and goes past: a 103's `Link` is the
+ *  page's Early Hints (RFC 8297). */
+export type InterimHeaders = (
+  status: number,
+  headers: [string, string][],
+) => void;
+
+/** The pairs of a handler's headers: undici's record of a name to a value
+ *  or a list of them, or the flat raw list of buffers. */
+function headerPairs(headers: unknown): [string, string][] {
+  const pairs: [string, string][] = [];
+  if (Array.isArray(headers)) {
+    for (let i = 0; i + 1 < headers.length; i += 2) {
+      pairs.push([String(headers[i]).toLowerCase(), String(headers[i + 1])]);
+    }
+  } else if (headers && typeof headers === 'object') {
+    for (const [name, value] of Object.entries(headers)) {
+      for (const one of Array.isArray(value) ? value : [value]) {
+        pairs.push([name.toLowerCase(), String(one)]);
+      }
+    }
+  }
+  return pairs;
+}
+
+/** A handler that tells `onInterim` of each informational response before
+ *  handing it on, under undici's handler API of either generation:
+ *  `onResponseStart(controller, status, headers)` and `onHeaders(status,
+ *  rawHeaders)`. Everything else is the handler's own. */
+function hearingInterim(handler: unknown, onInterim: InterimHeaders): unknown {
+  if (!handler || typeof handler !== 'object') return handler;
+  const target = handler as Record<string, unknown>;
+  const tell = (status: unknown, headers: unknown): void => {
+    const code = Number(status);
+    if (code >= 100 && code < 200 && code !== 101) {
+      try {
+        onInterim(code, headerPairs(headers));
+      } catch {
+        // what hears it does not hold the response up
+      }
+    }
+  };
+  return new Proxy(target, {
+    get(object, name, receiver) {
+      const value = Reflect.get(object, name, receiver);
+      if (typeof value !== 'function') return value;
+      if (name === 'onResponseStart') {
+        return (...args: unknown[]) => {
+          tell(args[1], args[2]);
+          return (value as (...a: unknown[]) => unknown).apply(object, args);
+        };
+      }
+      if (name === 'onHeaders') {
+        return (...args: unknown[]) => {
+          tell(args[0], args[1]);
+          return (value as (...a: unknown[]) => unknown).apply(object, args);
+        };
+      }
+      return value;
+    },
+  });
 }
 
 /** The `Sec-Fetch-Mode` a request's headers carry, whatever its case: a
@@ -261,17 +329,20 @@ export function loadHttp2Fetch(): Promise<Http2Fetch | null> {
       // its own `Sec-Fetch-Mode` is put back as the request leaves, as the
       // runtime's is (`keepingFetchMode`)
       const own = dispatcher as unknown as FetchDispatcher;
-      return (url: string, init: object) =>
-        fetch(url, {
-          ...init,
+      return (url: string, init: object) => {
+        const { onInterim, ...rest } = init as { onInterim?: InterimHeaders };
+        return fetch(url, {
+          ...rest,
           dispatcher: keepingFetchMode(
             () => own,
             fetchModeOf(
-              (init as { headers?: Parameters<typeof fetchModeOf>[0] })
+              (rest as { headers?: Parameters<typeof fetchModeOf>[0] })
                 .headers ?? {},
             ),
+            onInterim,
           ),
         });
+      };
     });
   }
   return loading;

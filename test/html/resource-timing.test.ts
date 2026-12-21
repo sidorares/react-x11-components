@@ -229,6 +229,39 @@ nodeTest(
   },
 );
 
+nodeTest(
+  "an informational response's arrival is the navigation's response start, and the final headers' their own",
+  () => {
+    const fields = navigationFields(
+      {
+        start: 2,
+        hops: [
+          {
+            url: `${ORIGIN}/page`,
+            sent: 3,
+            interimAt: 9,
+            answered: 15,
+            status: 200,
+            headers: [],
+          },
+        ],
+        end: 20,
+        bytes: 50,
+      },
+      ORIGIN,
+    )!;
+    assert.deepEqual(
+      [
+        fields.requestStart,
+        fields.firstInterimResponseStart,
+        fields.responseStart,
+        fields.finalResponseHeadersStart,
+      ],
+      [3, 9, 9, 15],
+    );
+  },
+);
+
 nodeTest('a type is minimized as Fetch has it', () => {
   const of = (value: string) => minimizedMimeType([['content-type', value]]);
   assert.equal(of('application/x-javascript'), 'text/javascript');
@@ -261,10 +294,13 @@ async function hosted(
   answer: (url: string) => FetchResponse,
   /** What the host answers a resource with: nothing where it says none. */
   resource?: (request: ResourceRequest) => unknown,
+  /** More of the document's props: the response it came in. */
+  more: Record<string, unknown> = {},
 ) {
   const logs: string[] = [];
   await renderX11(
     React.createElement(Html, {
+      ...more,
       source: `<!doctype html><html><head></head><body>${body}</body></html>`,
       partial: false,
       baseUrl: PAGE,
@@ -295,6 +331,35 @@ const ok = (url: string, headers: [string, string][] = []): FetchResponse => ({
   redirected: false,
   headers,
   body: 'hello',
+});
+
+test("an Early Hints response's preload is the entry of what the document asks for, by early-hints, and the final response's same link no second one", async () => {
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "window.onload = function () { var s = document.createElement('script'); s.src = 'hinted.js'; s.onload = function () { setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).sort().join(',')) }, 20) }; document.body.appendChild(s) };" +
+      '</script>',
+    (url) => ok(url),
+    (request) => {
+      if (request.kind !== 'script') return null;
+      asked.push(request.url.split('/').pop()!);
+      return { kind: 'script', text: '', url: request.url };
+    },
+    {
+      earlyHints: [
+        ['link', '<hinted.js>; rel=preload; as=script'],
+        // held to the 103's own policy, which the final response's is not
+        ['content-security-policy', "script-src 'self' 'unsafe-inline'"],
+        ['link', '<https://other.test/refused.js>; rel=preload; as=script'],
+      ],
+      headers: [['link', '<hinted.js>; rel=preload; as=script']],
+    },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries')),
+    'entries:early-hints:hinted.js',
+  );
+  assert.deepEqual(asked, ['hinted.js']);
 });
 
 test("a page's fetch and XMLHttpRequest are entries a PerformanceObserver hears", async () => {

@@ -23,6 +23,7 @@
 // Light on purpose: `<Html>` imports it whether or not a document turns
 // scripts on, and the engine is loaded only once one does (`./hook.ts`).
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
+import { EARLY_HINT_LINKS } from '../link-header.js';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { HtmlPrefetchRequest, HtmlSyncNetwork } from '../network.js';
 import type { ReactNode } from 'react';
@@ -102,6 +103,10 @@ declare const performance: { now(): number };
  *  that names it, or `css` where a style does. */
 function initiatorOf(request: ResourceRequest): string {
   const tag = request.element ? tagOf(request.element) : '';
+  // an Early Hints response's preload (HTML 7.4.6)
+  if (request.element && EARLY_HINT_LINKS.has(request.element)) {
+    return 'early-hints';
+  }
   if (tag === 'link') {
     // what a `<link>` names itself, and not what the sheet it names
     // imports or draws with, an `@import`, a font, an image
@@ -343,6 +348,12 @@ export interface HtmlScripts {
    * and `html` answer them.
    */
   redirects?: DocumentHop[];
+  /**
+   * The headers of the Early Hints response its navigation kept
+   * (`HtmlProps.earlyHints`). Default: none. `HtmlNetwork`'s `document` and
+   * `html` answer them.
+   */
+  earlyHints?: [string, string][];
   /**
    * Whether the document came from a prefetch its referrer's speculation
    * rules made (`HtmlDocument.prefetched`), which its navigation entry says
@@ -1504,6 +1515,7 @@ export function useScriptedHtml(
     // the response the document came in, as the engine has it: what its
     // referrer policy, its language and its speculation are read from too
     headers: config.headers ?? props.headers,
+    earlyHints: config.earlyHints ?? props.earlyHints,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
     scripting: scripts.scripting,
