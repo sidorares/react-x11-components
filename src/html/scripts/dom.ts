@@ -21575,8 +21575,12 @@ export function installDom(
           at();
           const doc = frameDocumentOf(frame);
           const made = doc && frameSessions.get(doc);
-          if (made) void made.navigation.reload();
-          else call('frameNavigate', frame._id, at(), '', 'reload');
+          // where its entries and events are disabled — an initial
+          // `about:blank` — the Navigation API reloads nothing, and a
+          // location still reloads (HTML 7.2.4, "reload")
+          if (made && !made.session.ctx.disabled?.()) {
+            void made.navigation.reload();
+          } else call('frameNavigate', frame._id, at(), '', 'reload');
         },
       },
       toString: {

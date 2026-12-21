@@ -87,3 +87,38 @@ test("a form in a frame's document navigates the frame", async () => {
     ['https://example.test/b.html?1= 1', 'https://example.test/b.html?2= 2'],
   );
 });
+
+test("a frame's initial about:blank its location reloads is loaded again, though the Navigation API reloads nothing there", async () => {
+  // WPT's content-security-policy/inheritance/location-reload: the
+  // initial about:blank's Navigation API is disabled, so its `reload()`
+  // did nothing, and `location.reload()` went through it, so the frame
+  // heard no `load` and the test waited for good
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var i = document.createElement("iframe");' +
+        'document.body.appendChild(i);' +
+        'var first = i.contentDocument;' +
+        'i.onload = function () {' +
+        '  console.log("reloaded " + i.contentWindow.location.href + " " +' +
+        '    (i.contentDocument !== first));' +
+        '};' +
+        'i.contentWindow.location.reload();' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 1 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['reloaded about:blank true']);
+});
