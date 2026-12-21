@@ -18849,6 +18849,9 @@ export class DomHost {
       // `about:blank`'s, until what it loads is in
       doc = this._blankFrame(frame);
       this._initialBlank.add(doc);
+      // whose referrer is its creator's URL, unredacted by any policy (HTML
+      // 7.3.1.2, "create a new browsing context", step 13)
+      this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
       this._loadFrame(frame, false, null, inserted);
     }
     return this._reaches(frame) ? doc : null;

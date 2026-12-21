@@ -6696,7 +6696,11 @@ closes a way out a DOM binding opens by accident:
   that document's base, origin, origin root and policies (`SessionInitiator`,
   from the realm whose code is running as the plan is made), kept by the
   document's number for a step back to it or a reload, and the runner takes them
-  over the opener's. And
+  over the opener's. A window's and a frame's initial `about:blank` is
+  referred by its creator's URL as it stands, whatever its referrer policy
+  (HTML 7.3.1.2, step 13): the window's as its first document comes in
+  (`adopt`), the frame's as it is made (`_frameDocument`); the first document
+  a window goes to still takes the referrer `takeReferrer` hands it. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
   stays where it can be reached. A host answers `popups.open`, and shows a window
