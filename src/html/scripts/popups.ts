@@ -1240,7 +1240,19 @@ export function windowOps(
     openerOf: (id) => slotById(id)?.opener?.id ?? 0,
     topOpener: () => {
       const slot = runner.topmost.slot;
-      return slot && !slot.severed ? (slot.opener?.id ?? 0) : 0;
+      const opener = slot && !slot.severed ? slot.opener : null;
+      if (!opener) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the opener as windows are linked (`_linkWith`): it is handed the
+      // opener's global where the two are of one origin-domain, and the link
+      // is taken away where they are not, as each read finds them
+      const there = opener.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(opener.id, there.engine);
+        } else runner.engine.unlinkWindow(opener.id, false);
+      }
+      return opener.id;
     },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
     follow(url, target, noopener, noreferrer, post) {

@@ -7771,6 +7771,11 @@ closes a way out a DOM binding opens by accident:
   through a window of another origin whatever its origin. **Those two are
   written in the facade and in `popups.ts` too**, and anything new that links
   a frame to its parent calls `linkTop` after, as `relinkFrames` does.
+  A frame's realm is no window of the group either, so nothing links it to
+  the window that opened its top: `topOpener` links it as it is read, handed
+  the opener's global where the two are of one origin-domain and the link
+  taken away where they are not, so a frame of the opener's own origin in a
+  popup of another origin reads the opener as its own.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -8555,7 +8560,8 @@ first-party, and with the top-level site and whether a site around it is not
 its own where it is not, so another site's frame neither sees nor connects to
 what its first-party pages made. A worker is handed its owner's
 (`WorkerInit.storage`, `storagePartition`), which it has no frames to work
-out, and its caches and which shared worker thread it joins go by it. **What
+out, and its caches, which shared worker thread it joins, its
+`localStorage`, `sessionStorage` and IndexedDB go by it. **What
 a store keeps by origin is handed `storageKey()`**, never `_origin()`, or a
 third party reads the first party's. **The service worker registry keys a
 registration by its key and its scope** (`Registration.key`, `slot`): a
@@ -8565,6 +8571,16 @@ its document's would be, `storageKeyOfFrame`), and every comparison that
 was by origin is by key, the store's and a script's own origin aside. A
 third party's registration is this process's alone: the store keeps a scope
 once, so it is never saved, and `controls` asks the registry for it.
+
+**What a worker's module imports is referred by the module that imports
+it** (`importReferrer` in `worker-thread.ts`): a static import under the
+policy of the document that made the worker, an `import()` under the
+worker's own, its script's `Referrer-Policy`. Left to the network's client,
+every import was referred by the document. **What a controlled page's request
+says of its referrer to its service worker is what main fetch determined**
+(`_forWorker`: the referrer under its policy or its client's, and that
+policy), and a job's script is referred by the client that called
+`register()` or `update()` (`Job.referrer`), never by its scope.
 
 **A page's streams are the standard's, and none of their state is the
 page's** (`streams.ts`, source text as `dom.ts` is). Every abstract
@@ -9121,7 +9137,11 @@ connection meets that first.
   opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
   and a change to it is told only in that window (`HtmlStorageChange.shed`):
   **anything new that reads or writes a session area asks
-  `_sessionArea`**, never `storage.session()`. `document.cookie`
+  `_sessionArea`**, never `storage.session()`. An area, and an IndexedDB
+  database, is kept and told by the document's storage key
+  (`DomHost.storageKey`, above), so another site's frame shares none with
+  its own site's documents.
+  `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A navigation request carries the
