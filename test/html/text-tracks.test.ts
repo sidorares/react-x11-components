@@ -165,7 +165,7 @@ test('VTTCue and VTTRegion convert as Web IDL does, and check what they are call
   ]);
 });
 
-test("a WebVTT file's region block ends where a cue's arrow starts one, and line:-0 is 0", async () => {
+test("a WebVTT file's region block ends where a cue's arrow starts one, a NOTE line with an arrow after it is a cue's identifier, and line:-0 is 0", async () => {
   const vtt = [
     'WEBVTT',
     '',
@@ -184,6 +184,17 @@ test("a WebVTT file's region block ends where a cue's arrow starts one, and line
     '',
     `00:00:00.000 --> 00:00:01.000 line:1${'0'.repeat(309)}`,
     'c',
+    '',
+    // an arrow on a block's second line makes it a cue, whatever its first
+    // says (WPT's snap-to-line.vtt), and on its third starts the next block
+    'NOTE set line',
+    '00:00:00.000 --> 00:00:01.000',
+    'd',
+    '',
+    'NOTE a comment',
+    'of two lines',
+    '00:00:00.000 --> 00:00:01.000',
+    'e',
   ].join('\n');
   const logs: string[] = [];
   const result = await renderX11(
@@ -193,7 +204,7 @@ test("a WebVTT file's region block ends where a cue's arrow starts one, and line
         t.onload = function () {
           var cues = Array.from(t.track.cues);
           console.log('out ' + JSON.stringify(cues.map(function (c) {
-            return [c.text, c.region && c.region.lines, String(1 / c.line)];
+            return [c.text, c.region && c.region.lines, String(1 / c.line), c.id];
           })));
         };
         t.onerror = function () { console.log('out "error"'); };
@@ -225,9 +236,11 @@ test("a WebVTT file's region block ends where a cue's arrow starts one, and line
   // the second REGION block is a failed cue, so foo keeps lines:1; `-0`
   // is +0, and a line past the largest double is no line: auto
   assert.deepEqual(JSON.parse(line.slice(4)), [
-    ['a', 1, 'NaN'],
-    ['b', null, 'Infinity'],
-    ['c', null, 'NaN'],
+    ['a', 1, 'NaN', ''],
+    ['b', null, 'Infinity', ''],
+    ['c', null, 'NaN', ''],
+    ['d', null, 'NaN', 'NOTE set line'],
+    ['e', null, 'NaN', ''],
   ]);
 });
 
