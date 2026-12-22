@@ -1717,6 +1717,12 @@ export function implicitAnchorOf(el: Element): Element | null {
  *  nothing changed. */
 export function setFullscreen(el: Element, on: boolean): boolean {
   const was = IN_TOP_LAYER.get(el);
+  // one fullscreen already goes to the top of the top layer again, as
+  // "fullscreen an element" takes it out and adds it (Fullscreen 2)
+  if (on && was?.kind === 'fullscreen') {
+    leaveTopLayer(el);
+    return enterTopLayer(el, 'fullscreen');
+  }
   if (on) return !was && enterTopLayer(el, 'fullscreen');
   return was?.kind === 'fullscreen' && leaveTopLayer(el);
 }

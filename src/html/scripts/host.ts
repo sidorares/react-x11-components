@@ -10562,11 +10562,13 @@ export class DomHost {
       'fullscreen',
       function (op, a, b, c, d) {
         const el = this._element(a);
+        // a frame's document this realm shows has a top layer of its own,
+        // as a popover's is (`_inShownDocument`)
         if (
           typeof b === 'boolean' &&
-          (!b || this._inDocument(el)) &&
+          (!b || this._inShownDocument(el)) &&
           setFullscreen(el, b) &&
-          this._inDocument(el)
+          this._inShownDocument(el)
         ) {
           this._tell(el, {
             type: 'attributes',

@@ -5472,6 +5472,18 @@ of the fullscreen at the next update, its event at the document (the
 removing steps, `fullscreenGone`). **Anything new that changes the
 fullscreen element queues on `atFullscreenFrame` and pushes to
 `fullscreenEvents`**, and `nextFrame` asks for the frame either needs.
+A realm's documents keep their fullscreen apart (`fullscreenOf`): its stack
+is one list, and a document's fullscreen element is its last element in it,
+so a frame's document the page's realm runs has its own, and an event goes
+to the document it was pending for, never one not fully active. **Anything
+that reads or changes a document's fullscreen element asks `fullscreenOf`
+with that document**, and `fullscreenElement` is retargeted against the
+document or shadow root it is read of (`fullscreenElementOf`), as
+`pointerLockElement` is. An element already fullscreen requested again goes
+to the top of the top layer (`setFullscreen`), and a frame's document the
+realm shows goes into its own top layer (`_inShownDocument`, as a popover's
+does), while a request whose document stopped being fully active before its
+update is refused.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's

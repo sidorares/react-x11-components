@@ -38809,16 +38809,38 @@ export function installDom(
   // and the UA sheet's rules), and the window itself stays as it is —
   // nothing here asks the host to make it fill the screen.
 
-  /** The document's fullscreen elements, the last the fullscreen one. */
+  /** The fullscreen elements of the documents this realm runs, in the
+   *  order they went fullscreen: a document's last is its fullscreen
+   *  element, and the documents' stacks are kept apart by each element's
+   *  document (`fullscreenOf`). */
   const fullscreenStack: Any[] = [];
-  const fullscreenNow = (): Any => {
+  /** A document's fullscreen element: its last in the stack that the host
+   *  still has fullscreen. */
+  const fullscreenOf = (doc: Any): Any => {
     for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
-      if (call('fullscreen', fullscreenStack[i]._id) === true) {
-        return fullscreenStack[i];
+      const el = fullscreenStack[i];
+      if (call('fullscreen', el._id) !== true) {
+        fullscreenStack.splice(i, 1);
+        continue;
       }
-      fullscreenStack.splice(i, 1);
+      if (el.ownerDocument === doc) return el;
     }
     return null;
+  };
+  /** `fullscreenElement` of a document or a shadow root (Fullscreen 2,
+   *  DocumentOrShadowRoot): the document's fullscreen element retargeted
+   *  against it, and on a shadow root only where that comes to one in its
+   *  tree and its host is connected. */
+  const fullscreenElementOf = (self: Any): Any => {
+    if (self instanceof ShadowRoot) {
+      if (!self.host?.isConnected) return null;
+      const el = fullscreenOf(self.ownerDocument);
+      if (!el) return null;
+      const at = retargetTo(el, self);
+      return at && at.getRootNode() === self ? at : null;
+    }
+    const el = fullscreenOf(self);
+    return el ? retargetTo(el, self) : null;
   };
   /** A fullscreen element taken out of the document is fullscreen no
    *  longer, which the host undid as it went (Fullscreen 2, the removing
@@ -38826,23 +38848,29 @@ export function installDom(
    *  one, and hears `fullscreenchange` of it as `exitFullscreen()` has it
    *  told. */
   const fullscreenGone = (): void => {
-    const top = fullscreenStack[fullscreenStack.length - 1];
+    // each document's fullscreen element, before what went is taken out
+    const tops = new Map<Any, Any>();
+    for (const el of fullscreenStack) tops.set(el.ownerDocument, el);
     for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
       const el = fullscreenStack[i];
       if (!el.isConnected) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
-    // the fullscreen element taken out exits the document's fullscreen:
+    // the fullscreen element taken out exits its document's fullscreen:
     // the rest of it at the next update, all of it, as "fully exit
     // fullscreen" has it, and its event told there, at the document since
     // the element is gone (Fullscreen 2, the removing steps)
-    if (top && !top.isConnected) {
+    for (const [doc, top] of tops) {
+      if (top.isConnected) continue;
       atFullscreenFrame(() => {
-        for (const el of fullscreenStack.splice(0)) {
+        for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
+          const el = fullscreenStack[i];
+          if (el.ownerDocument !== doc) continue;
+          fullscreenStack.splice(i, 1);
           call('fullscreen', el._id, false);
         }
-        afterFullscreenOp = null;
-        fullscreenEvents.push(['fullscreenchange', top]);
+        if (!fullscreenStack.length) afterFullscreenOp = null;
+        fullscreenEvents.push(['fullscreenchange', top, doc]);
       });
     }
   };
@@ -38851,7 +38879,7 @@ export function installDom(
    *  "exit fullscreen"), and the document's list of pending fullscreen
    *  events, which that update's "run the fullscreen steps" fires. */
   const fullscreenTasks: (() => void)[] = [];
-  const fullscreenEvents: [string, Any][] = [];
+  const fullscreenEvents: [string, Any, Any][] = [];
   /** Whether a request waits for the next update, which another request
    *  made before it is refused for, as Blink and Gecko refuse it. */
   let fullscreenRequested = false;
@@ -38867,13 +38895,13 @@ export function installDom(
     // one's make is told at the next: a request's promise settles before its
     // event, so a page that awaits the request and then listens hears it,
     // as Blink tells it
-    for (const [type, el] of fullscreenEvents.splice(0)) {
+    for (const [type, el, doc] of fullscreenEvents.splice(0)) {
+      // a document no longer fully active runs no rendering update, so its
+      // list of pending events is never fired (Fullscreen 2)
+      if (!documentFullyActive(doc)) continue;
       const ev = new Event(type, { bubbles: true, composed: true });
       ev.isTrusted = true;
-      dispatch(
-        el.isConnected && el.ownerDocument === document ? el : document,
-        ev,
-      );
+      dispatch(el.isConnected && el.ownerDocument === doc ? el : doc, ev);
     }
     for (const task of fullscreenTasks.splice(0)) {
       try {
@@ -38944,22 +38972,26 @@ export function installDom(
         // error, is told at that update (Fullscreen 2, step 8)
         atFullscreenFrame(() => {
           if (!error) fullscreenRequested = false;
-          if (el.ownerDocument !== pending || !fullscreenReady(el)) {
+          if (
+            el.ownerDocument !== pending ||
+            !documentFullyActive(pending) ||
+            !fullscreenReady(el)
+          ) {
             error = true;
           }
           if (error) {
-            fullscreenEvents.push(['fullscreenerror', el]);
+            fullscreenEvents.push(['fullscreenerror', el, pending]);
             reject(new TypeError('Fullscreen request denied.'));
             return;
           }
           // one already fullscreen is told nothing of it again
-          if (fullscreenNow() !== el) {
+          if (fullscreenOf(pending) !== el) {
             call('fullscreen', el._id, true);
             const at = fullscreenStack.indexOf(el);
             if (at >= 0) fullscreenStack.splice(at, 1);
             fullscreenStack.push(el);
             afterFullscreenOp = fullscreenGone;
-            fullscreenEvents.push(['fullscreenchange', el]);
+            fullscreenEvents.push(['fullscreenchange', el, pending]);
           }
           resolve(undefined);
         });
@@ -38968,9 +39000,18 @@ export function installDom(
     writable: true,
     configurable: true,
   });
+  Object.defineProperty(ShadowRoot.prototype, 'fullscreenElement', {
+    get(this: Any): Any {
+      return fullscreenElementOf(this);
+    },
+    configurable: true,
+    enumerable: true,
+  });
   Object.defineProperties(Document.prototype, {
     fullscreenElement: {
-      get: () => fullscreenNow(),
+      get(this: Any): Any {
+        return fullscreenElementOf(this);
+      },
       configurable: true,
       enumerable: true,
     },
@@ -38988,27 +39029,30 @@ export function installDom(
       enumerable: true,
     },
     fullscreen: {
-      get: () => !!fullscreenNow(),
+      get(this: Any): boolean {
+        return !!fullscreenOf(this);
+      },
       configurable: true,
       enumerable: true,
     },
     exitFullscreen: {
       /** Fullscreen 2, `exitFullscreen()`: the fullscreen element out, the
        *  one before it fullscreen again where there is one. */
-      value(): Promise<void> {
+      value(this: Any): Promise<void> {
+        const doc = this;
         return new Promise<void>((resolve, reject) => {
-          if (!fullscreenNow()) {
+          if (!fullscreenOf(doc)) {
             reject(new TypeError('Document not active'));
             return;
           }
           // at the next update, where an exit before it may have left
           // nothing to exit (Fullscreen 2, "exit fullscreen")
           atFullscreenFrame(() => {
-            const el = fullscreenNow();
+            const el = fullscreenOf(doc);
             if (el) {
-              fullscreenStack.pop();
+              fullscreenStack.splice(fullscreenStack.lastIndexOf(el), 1);
               call('fullscreen', el._id, false);
-              fullscreenEvents.push(['fullscreenchange', el]);
+              fullscreenEvents.push(['fullscreenchange', el, doc]);
             }
             resolve(undefined);
           });
