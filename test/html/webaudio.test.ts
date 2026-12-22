@@ -398,30 +398,31 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
-test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
-  // Web Audio 1, 1.34: a block of 256 frames, input a constant 0.25, the
-  // handler adding 1; the first 512 frames are silence, the rest 1.25, and
-  // each event's playbackTime is where what it fills plays
+test('an offline render hands an analyser its input down-mixed to mono, whether or not it reaches the destination', async () => {
+  // Web Audio 1, 1.8: its time-domain data is the newest fftSize frames,
+  // and its frequency data a peak at a sine's bin
   const r = await said(`
-    const rate = 8000;
+    const rate = 8192;
     const ctx = new OfflineAudioContext(1, 1024, rate);
-    const source = new ConstantSourceNode(ctx, { offset: 0.25 });
-    const script = ctx.createScriptProcessor(256, 1, 1);
-    const times = [];
-    script.onaudioprocess = (e) => {
-      times.push(e.playbackTime * rate);
-      const input = e.inputBuffer.getChannelData(0);
-      const output = e.outputBuffer.getChannelData(0);
-      for (let k = 0; k < output.length; k += 1) output[k] = input[k] + 1;
-    };
-    source.connect(script).connect(ctx.destination);
-    source.start();
-    const b = await ctx.startRendering();
-    const data = b.getChannelData(0);
-    out([data.slice(0, 512).every((x) => x === 0), data.slice(512).every((x) => x === 1.25),
-      times, typeof AudioProcessingEvent]);
+    const tone = new OscillatorNode(ctx, { frequency: rate / 16 });
+    const analyser = new AnalyserNode(ctx, { fftSize: 64, smoothingTimeConstant: 0 });
+    // stereo into it: the analysis is of the two halved and summed
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    tone.connect(merger, 0, 0);
+    tone.connect(merger, 0, 1);
+    merger.connect(analyser);
+    tone.start();
+    await ctx.startRendering();
+    const wave = new Float32Array(64);
+    analyser.getFloatTimeDomainData(wave);
+    const db = new Float32Array(32);
+    analyser.getFloatFrequencyData(db);
+    let peak = 0;
+    for (let k = 1; k < 32; k += 1) if (db[k] > db[peak]) peak = k;
+    // the newest frames are the last of the quanta rendered
+    out([Math.round(Math.max(...wave) * 1000) / 1000, peak]);
   `);
-  assert.deepEqual(r, [true, true, [512, 768, 1024, 1280], 'function']);
+  assert.deepEqual(r, [1, 4]);
 });
 
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
@@ -620,6 +621,32 @@ test('a render calls a worklet processor’s process with its inputs, parameters
   `);
   // an unconnected input is no channels
   assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
+});
+
+test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
+  // Web Audio 1, 1.34: a block of 256 frames, input a constant 0.25, the
+  // handler adding 1; the first 512 frames are silence, the rest 1.25, and
+  // each event's playbackTime is where what it fills plays
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(1, 1024, rate);
+    const source = new ConstantSourceNode(ctx, { offset: 0.25 });
+    const script = ctx.createScriptProcessor(256, 1, 1);
+    const times = [];
+    script.onaudioprocess = (e) => {
+      times.push(e.playbackTime * rate);
+      const input = e.inputBuffer.getChannelData(0);
+      const output = e.outputBuffer.getChannelData(0);
+      for (let k = 0; k < output.length; k += 1) output[k] = input[k] + 1;
+    };
+    source.connect(script).connect(ctx.destination);
+    source.start();
+    const b = await ctx.startRendering();
+    const data = b.getChannelData(0);
+    out([data.slice(0, 512).every((x) => x === 0), data.slice(512).every((x) => x === 1.25),
+      times, typeof AudioProcessingEvent]);
+  `);
+  assert.deepEqual(r, [true, true, [512, 768, 1024, 1280], 'function']);
 });
 
 test('a node’s processor is made in its worklet’s scope with its options and a port to it, and the scope’s own port is the worklet’s', async () => {

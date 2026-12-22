@@ -1878,13 +1878,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       super(TOKEN);
       const c = contextOf(context, 'AnalyserNode');
       const o = dict(options, 'AnalyserOptions');
-      makeNode(this, c, SHAPE(1, 1, 2, 'max'), {
+      const n = makeNode(this, c, SHAPE(1, 1, 2, 'max'), {
         analyser: true,
         fftSize: 2048,
         minDecibels: -100,
         maxDecibels: -30,
         smoothingTimeConstant: 0.8,
       });
+      // a render pulls it whether or not it reaches the destination
+      // (Web Audio 1, 2.4, "AnalyserNode ... is actively processing")
+      (c.pulled ??= new Set()).add(n);
       if (o.fftSize !== undefined) this.fftSize = o.fftSize;
       if (o.maxDecibels !== undefined) this.maxDecibels = o.maxDecibels;
       if (o.minDecibels !== undefined) this.minDecibels = o.minDecibels;
@@ -2021,6 +2024,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    *  summed: the host's, while its context runs. */
   const heardWave = (n: Any): Any => {
     const wave = new F32(n.fftSize);
+    // what an offline render handed it; a realtime context's hears its
+    // streams from the host, a microphone a meter shows
+    if (n.recent && !n.context.realtime) {
+      const size = n.recent.length;
+      for (let i = 0; i < n.fftSize; i += 1) {
+        wave[i] = n.recent[(n.recentAt - n.fftSize + i + size) % size];
+      }
+      return wave;
+    }
     if (n.context.state !== 'running' || !D.bytesOfBase64) return wave;
     for (const { source, gain } of streamsInto(n)) {
       const text = call('mdSamples', source, n.fftSize);
@@ -3815,7 +3827,22 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       return [out];
     }
-    if (n.analyser) return [input ?? busOf(1)];
+    if (n.analyser) {
+      // what it analyses is its input down-mixed to mono (Web Audio 1,
+      // 1.8.1), its newest samples kept as far back as the largest size
+      const bus = input ?? busOf(1);
+      const mono = busOf(1);
+      mixInto(mono, bus, 'speakers');
+      if (!n.recent) {
+        n.recent = new F32(32768);
+        n.recentAt = 0;
+      }
+      for (let i = 0; i < QUANTUM; i += 1) {
+        n.recent[n.recentAt] = mono[0][i];
+        n.recentAt = (n.recentAt + 1) % n.recent.length;
+      }
+      return [bus];
+    }
     if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
     if (n.script) return processScript(n, input, frame0, rate);
     return silence();
@@ -4321,6 +4348,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     // destination (Web Audio 1, 2.4, "render a quantum": each node in the
     // ordered list)
     if (c.worklets) for (const m of c.worklets) outputsOf(m);
+    if (c.pulled) for (const m of c.pulled) outputsOf(m);
     // and the delays in cycles fed what reached them this quantum
     for (const m of muted.delays) {
       if (memo.has(m)) {
