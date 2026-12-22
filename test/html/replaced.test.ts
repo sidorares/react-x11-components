@@ -1581,12 +1581,12 @@ test("a <picture>'s first source that decodes here is its image's, and the <img>
   );
   const { asked, size } = await choosing(
     '<picture><source type="image/avif" srcset="a.avif">' +
-      '<source type="image/jxl" srcset="a.jxl">' +
+      '<source type="image/jp2" srcset="a.jp2">' +
       '<source type=" IMAGE/WEBP ; codecs=x" srcset="a.webp">' +
       '<img id="a" src="a.png"></picture>',
     { 'a.webp': webp, 'a.png': SMALL },
   );
-  // AVIF is past what Node decodes, and JPEG XL past what anything here
+  // AVIF is past what Node decodes, and JPEG 2000 past what anything here
   // does: a browser without either goes on the same way
   assert.deepStrictEqual(asked, ['a.webp']);
   await waitFor(() => assert.deepStrictEqual(size('a'), [10, 10]));
