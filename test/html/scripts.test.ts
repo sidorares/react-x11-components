@@ -8909,6 +8909,82 @@ test("a MediaSource's element can seek in all of a finite stream, and in an infi
   assert.deepEqual(JSON.parse(text), ['none', 'none', '1-2', 'none', '0-5']);
 });
 
+test("a SourceBuffer's attributes and a MediaSource's methods make MSE's checks: removed, updating, closed, a double that is not finite, and ended opened again", async () => {
+  // WPT's mediasource-timestamp-offset, -appendwindow, -sourcebuffer-mode,
+  // -buffered, -closed, -removesourcebuffer and -appendbuffer-sharedarraybuffer
+  const doc = await hosted(
+    '<video id="v"></video><p id="out"></p><script>' +
+      'function t(f) { try { f(); return "ok" } catch (e) { return e.name } }' +
+      'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+      'var type = \'video/mp4;codecs="avc1.42E01E"\';' +
+      'r.push(t(function () { new MediaSource().addSourceBuffer(type) }));' +
+      'ms.addEventListener("sourceopen", function () {' +
+      '  if (r.length > 1) return;' +
+      '  var sb = ms.addSourceBuffer(type);' +
+      '  r.push(t(function () { sb.timestampOffset = Infinity }),' +
+      '    t(function () { sb.timestampOffset = NaN }),' +
+      '    t(function () { sb.appendWindowStart = -1 }),' +
+      '    t(function () { sb.appendWindowStart = -Infinity }),' +
+      '    t(function () { sb.appendWindowEnd = NaN }),' +
+      '    t(function () { sb.appendWindowEnd = 0 }),' +
+      '    sb.buffered === sb.buffered,' +
+      '    t(function () { sb.appendBuffer(new Uint8Array(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer)) }));' +
+      '  sb.appendBuffer(new ArrayBuffer(0));' +
+      '  r.push(sb.updating, t(function () { sb.mode = "sequence" }),' +
+      '    t(function () { sb.timestampOffset = 1 }),' +
+      '    t(function () { sb.appendWindowStart = 1 }),' +
+      '    t(function () { sb.appendWindowEnd = 9 }),' +
+      '    t(function () { ms.duration = 9 }));' +
+      '  sb.onupdateend = function () {' +
+      '    ms.endOfStream();' +
+      '    r.push(ms.readyState);' +
+      '    sb.timestampOffset = 2;' +
+      '    r.push(ms.readyState, sb.timestampOffset);' +
+      '    ms.removeSourceBuffer(sb);' +
+      '    r.push(t(function () { sb.mode = "segments" }),' +
+      '      t(function () { sb.timestampOffset = 3 }),' +
+      '      t(function () { return sb.buffered }),' +
+      '      t(function () { ms.removeSourceBuffer(sb) }),' +
+      '      t(function () { Object.getOwnPropertyDescriptor(MediaSource.prototype, "onsourceopen").set.call({}, null) }));' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  };' +
+      '});' +
+      'v.src = URL.createObjectURL(ms);' +
+      '</script>',
+    {
+      network: true,
+      canPlayType: (type) => (/mpegurl|^video\/mp4/i.test(type) ? 'maybe' : ''),
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text, doc.logs.join('\n'));
+  assert.deepEqual(JSON.parse(text), [
+    'InvalidStateError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    true,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'ended',
+    'open',
+    2,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'NotFoundError',
+    'TypeError',
+  ]);
+});
+
 /** A page's clip, as Apple's product pages fetch and append one: `bytes` a
  *  chunk at a time, each after the last's `updateend`, and the stream ended
  *  in a `finally`. `r` is what it heard. */
