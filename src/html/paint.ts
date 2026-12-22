@@ -10206,6 +10206,8 @@ function paintFlowBackgrounds(
     if (!takes(part, child)) continue;
     if (layered(box, child) || onLine(box, child)) continue;
     if (CLAMPED.has(child)) continue;
+    // a frame is painted whole in the last pass (`layered`)
+    if (framed.any && FRAME_ROOTS.has(child)) continue;
     if (child.isFloat) {
       pass.floats.boxes.push(child);
       // a line-clamp container cuts its floats at its content box's foot
@@ -10344,6 +10346,12 @@ function paintFlowLines(
     if (!takes(part, child)) continue;
     if (layered(box, child) || onLine(box, child) || child.isFloat) continue;
     if (CLAMPED.has(child)) continue;
+    if (framed.any && FRAME_ROOTS.has(child)) {
+      // through its turn, as a layer is painted (`paintPositioned`)
+      if (turns(child)) paintTransformed(ctx, child, options);
+      else paintBox(ctx, child, options);
+      continue;
+    }
     if (flowFlex(box, child, options)) {
       if (!intersects(child, options)) continue;
       paintFlexItems(ctx, child, options);
@@ -13839,6 +13847,13 @@ function pushClip(
  */
 export function layered(parent: Box, child: Box): boolean {
   if (child.outOfFlow) return true;
+  // A frame is drawn through its turn, which makes it a stacking context of
+  // what it holds, but a writing mode makes no layer of its context's: the
+  // frame is painted whole in its root's flow, among the lines, as an
+  // inline-block is (`paintFlowLines`). As a layer it went over a positioned
+  // box before its root, which Chrome, Firefox and Safari draw over it
+  // (WPT's border-spacing-vlr-003).
+  if (framed.any && FRAME_ROOTS.has(child)) return false;
   const style = child.style;
   // a flex item with a `z-index` is a stacking context, positioned or not
   // (CSS Flexbox 5.4), and a grid's

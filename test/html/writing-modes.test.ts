@@ -2895,3 +2895,27 @@ metric(
     }
   },
 );
+
+metric(
+  'a vertical flow is painted in its root’s flow, under a positioned box before it, and the box takes the pointer',
+  async () => {
+    // a writing mode makes no layer (CSS Writing Modes 4): the frame the
+    // flow is turned in is painted where a block of the flow is, and a
+    // positioned box earlier in the document is over it (WPT's
+    // css-writing-modes/border-spacing-vlr-003)
+    const { result, node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div id="over" style="position:absolute;left:0;top:0;width:50px;' +
+        'height:50px;background:#00ff00"></div>' +
+        '<div style="writing-mode:vertical-lr">' +
+        '<div id="under" style="width:50px;height:50px;background:#ff0000">' +
+        '</div></div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const [r, g] = await pixelAt(result.ctx, abs.x + 25, abs.y + 25);
+    assert.deepStrictEqual([r, g], [0, 255], 'the positioned box is over');
+    assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
+  },
+);

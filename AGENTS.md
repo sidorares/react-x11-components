@@ -14246,6 +14246,15 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **A frame is no layer of its root's context** (`layered`): its turn is a
+  transform, which makes it a stacking context of what it holds, but a
+  writing mode makes none outside it, so the flow passes paint it whole
+  among the lines, as an inline-block, through its turn
+  (`paintFlowLines`), and the hit test keys it there. As a layer it went
+  over a positioned box before its root. **Anything new that paints or
+  hit-tests a flow's children handles a frame before it asks what kind of
+  box a child is**: a frame may be a table, a flex box or a grid, and taken
+  for one of the flow it is painted without its turn.
 - **What is physical about a box is drawn level with the page**
   (`sidesTurned`, which `levelOf` and `paintBorders` ask): a background's
   images and gradients, and the light on an `inset` or an `outset` border,
