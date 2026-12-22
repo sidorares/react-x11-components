@@ -107,3 +107,29 @@ metric(
     assert.equal(bold.style.fontWeight, 700, "the UA's ::cue(b)");
   },
 );
+
+metric(
+  ':past and :future match an object by the timestamp before it, against the clock',
+  async () => {
+    // what the realm hands over for `<00:01><b>a</b><00:05><b>b</b>` at 3s
+    const { cues } = await shown(
+      [
+        cue({
+          nodes: [
+            { n: 'b', p: 1, k: [{ t: 'a' }] },
+            { n: 'b', p: 2, k: [{ t: 'b' }] },
+            { n: 'i', k: [{ t: 'c' }] },
+          ],
+        }),
+      ],
+      '::cue(:past) { color: rgb(0, 128, 0) } ::cue(b:future) { color: rgb(0, 0, 255) }',
+    );
+    const [past, future, none] = cues[0].inner.children.filter(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(past.style.color, '#008000');
+    assert.equal(future.style.color, '#0000ff');
+    // no timestamp before it: neither
+    assert.equal(none.style.color, 'white');
+  },
+);

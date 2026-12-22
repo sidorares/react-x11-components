@@ -13312,7 +13312,12 @@ stayed where that layout put it. And **`::cue` and `::cue()` take only
 WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
 (`cueStyleFor`, `cueNodeStyleFor`); a `::cue(selector)` rule is filed
 under its argument (`cue-node`), which a cue's objects are matched against
-as elements in no namespace that stand for them.
+as elements in no namespace that stand for them. `:past` and `:future`
+are written as attributes no cue's text can set (`[-rx-past]`,
+`[-rx-future]`), which `cueNodes` puts on an object from the last timestamp
+before it against the clock: **anything new a `::cue()` pseudo-class reads
+is carried in the JSON the same way**, since what `renderCues` hands over
+changes, and so is drawn again, only as that JSON does.
 
 **A video is core's `<video>`, mounted over the box, and never drawn
 here** (`media.ts`, `videos.ts`; core's `docs/architecture/video.md`, 8.2).

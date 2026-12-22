@@ -1701,7 +1701,13 @@ function splitPseudoElement(rule: StyleRule): {
   // objects are matched against, whatever element it is of
   const cue = /::cue\(\s*([^]*?)\s*\)$/i.exec(rule.selector);
   if (cue && cue[1]) {
-    return { which: 'cue-node', rule: { ...rule, selector: cue[1] } };
+    // `:past` and `:future` (WebVTT 8.2.2) are which side of the clock an
+    // object's timestamp is, which the builder writes on its stand-in as
+    // an attribute no cue's text can set (`cueNodes`)
+    const selector = cue[1]
+      .replace(/:past(?![\w-])/gi, '[-rx-past]')
+      .replace(/:future(?![\w-])/gi, '[-rx-future]');
+    return { which: 'cue-node', rule: { ...rule, selector } };
   }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;

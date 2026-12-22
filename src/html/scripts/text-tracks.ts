@@ -1208,8 +1208,12 @@ export function installTextTracks(D: TextTrackDeps): {
   /** Cue text as WebVTT Node Objects (WebVTT 6.4), as JSON the host builds
    *  a cue's boxes from: a text's `t`, an object's name `n`, classes `c`,
    *  annotation `a` and children `k`. */
-  const cueNodes = (text: string): Any[] => {
+  const cueNodes = (text: string, now: number): Any[] => {
     const root: Any[] = [];
+    // the last timestamp before where the walk is, in pre-order, which an
+    // object is in the past or the future by against the clock (WebVTT
+    // 8.2.2): `p` 1 for the past, 2 for the future
+    let stamp: number | null = null;
     const stack: { name: string; kids: Any[] }[] = [{ name: '', kids: root }];
     const top = () => stack[stack.length - 1];
     for (const token of cueTokens(text)) {
@@ -1221,6 +1225,7 @@ export function installTextTracks(D: TextTrackDeps): {
         const node: Any = { n: token.name, k: [] };
         if (token.classes.length) node.c = token.classes;
         if (token.annotation) node.a = token.annotation;
+        if (stamp !== null && stamp !== now) node.p = stamp < now ? 1 : 2;
         top().kids.push(node);
         stack.push({ name: token.name, kids: node.k });
       } else if (token.kind === 'end') {
@@ -1230,6 +1235,9 @@ export function installTextTracks(D: TextTrackDeps): {
           stack.pop();
           stack.pop();
         }
+      } else {
+        const at = timestamp(token.value, 0);
+        if (at && at[1] === token.value.length) stamp = at[0];
       }
     }
     return root;
@@ -1639,6 +1647,7 @@ export function installTextTracks(D: TextTrackDeps): {
     if (!m) return;
     const shown: Any[] = [];
     let showing = 0;
+    const { time } = D.clock(media);
     for (const track of m.tracks) {
       const s = trackState(track);
       if (s.mode !== 'showing') continue;
@@ -1656,7 +1665,7 @@ export function installTextTracks(D: TextTrackDeps): {
         const v = vttState(cue);
         shown.push({
           id: cueState(cue).order,
-          nodes: cueNodes(v.text),
+          nodes: cueNodes(v.text, time),
           vertical: v.vertical,
           snap: v.snapToLines,
           line: v.line === 'auto' ? null : v.line,
