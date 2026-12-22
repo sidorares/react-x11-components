@@ -427,6 +427,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
   NodeIterators,
@@ -1454,6 +1455,14 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** The text a range of the document holds as a selection serializes it
+   *  (`HtmlViewNode.selectionText`). */
+  selectionText?(
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+  ): string | null;
   /** What `:target` is where the URL's fragment names no element and a text
    *  directive matched (`HtmlViewNode.textTarget`). */
   textTarget?(): Element | null;
@@ -7872,6 +7881,7 @@ export class DomHost {
     this._unwatchStorage?.();
     this._unwatchStorage = null;
     this._codecsHeld?.dispose();
+    this._imageDecodersHeld?.dispose();
     this._unwatchCookies?.();
     this._unwatchCookies = null;
     this._transportsMade?.dispose();
@@ -11941,6 +11951,24 @@ export class DomHost {
       'selectedText',
       function (op, a, b, c, d) {
         return this._handle.selectedText?.() ?? null;
+      },
+    ],
+    // the text a range of this document holds as a selection serializes it
+    // (`Selection.toString()`): null where the view cannot say
+    [
+      'selectionText',
+      function (op, a, b, c, d) {
+        const sc = this._node(a);
+        const ec = this._node(c);
+        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        return (
+          this._handle.selectionText?.(
+            sc,
+            Number(b) || 0,
+            ec,
+            Number(d) || 0,
+          ) ?? null
+        );
       },
     ],
     // the page's selection, drawn as the reader's is
@@ -16322,6 +16350,14 @@ export class DomHost {
       'codec',
       function (op, a, b, c, d) {
         return this._codecs().op(text(a), b, c, d);
+      },
+    ],
+    // a page's `ImageDecoder` (`image-decoding.ts`): its bytes as they come,
+    // read for their frames, and a frame decoded told by `__imageDecoder`
+    [
+      'imageDecoder',
+      function (op, a, b, c, d) {
+        return this._imageDecoders().op(text(a), b, c, d);
       },
     ],
     // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
@@ -24399,6 +24435,17 @@ export class DomHost {
   }
 
   private _codecsHeld: PageCodecs | null = null;
+  private _imageDecodersHeld: PageImageDecoders | null = null;
+  /** A page's `ImageDecoder`s' bytes and frames (`image-decoding.ts`). */
+  private _imageDecoders(): PageImageDecoders {
+    return (this._imageDecodersHeld ??= new PageImageDecoders(
+      (ask, kind, said) => {
+        if (!this._disposed) {
+          this.entries?.call('__imageDecoder', [ask, kind, said]);
+        }
+      },
+    ));
+  }
   /** The host's half of a page's WebCodecs codecs, made as it is first
    *  asked for: what it tells is held with everything else of a frozen
    *  document's. */

@@ -2269,6 +2269,8 @@ export function makeHtmlHandle(
     importedCss: (href) => nodeRef.current?.importedCss(href) ?? null,
     selectionPoints: () => nodeRef.current?.selectionPoints() ?? null,
     selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? '',
+    selectionText: (sc, so, ec, eo) =>
+      nodeRef.current?.selectionText(sc, so, ec, eo) ?? null,
     selectPoints: (points) => nodeRef.current?.selectPoints(points),
     setCaret: (point) => nodeRef.current?.setCaret(point),
     movedPoint: (node, offset, granularity, back, within) =>
