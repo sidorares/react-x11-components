@@ -2,7 +2,10 @@
 // `image-set()` option's `type()` ask before anything is fetched, answered
 // as the store decodes (`resources.ts`). A module of its own, with nothing
 // imported, because the cascade asks it as an `image-set()` is computed and
-// `resources.ts` reaches the cascade through `svg.ts`.
+// `resources.ts` reaches the cascade through `svg.ts`. `jxl.ts` imports
+// nothing either.
+
+import { jxlDecodes } from './jxl.js';
 
 /** The types every runtime decodes: SVG and GIF here (`svg.ts`, `gif.ts`),
  *  and core's ladder the rest — PNG and JPEG in ntk, WebP through the
@@ -55,6 +58,8 @@ export function decodesImageType(type: string): boolean {
   const essence = type.split(';')[0].trim().toLowerCase();
   if (!essence) return true;
   if (DECODED.has(essence)) return true;
+  // a JPEG XL, once its optional decoder has been found (`jxl.ts`)
+  if (essence === 'image/jxl') return jxlDecodes();
   const g = globalThis as {
     Bun?: { Image?: unknown };
     process?: { platform?: string };

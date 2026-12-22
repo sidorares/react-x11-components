@@ -149,6 +149,11 @@ Image bytes may be PNG, JPEG, WebP, GIF, BMP or SVG, and under Bun whatever
 else `Bun.Image` reads; nothing names the type, so each is told apart by
 its bytes. A BMP is read here, 1 to 32 bits a pixel with a palette or bit
 fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
+A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
+(`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
+decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
+it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
+Progressive decoding and an animated JPEG XL's frames are not there yet.
 Everything but GIF, BMP and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a

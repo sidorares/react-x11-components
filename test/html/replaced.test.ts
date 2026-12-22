@@ -19,6 +19,7 @@ import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
+import { isJxl, jxlToPng } from '../../src/html/jxl.js';
 import {
   drawsForeignObjects,
   forgetDrawings,
@@ -610,6 +611,24 @@ test('an SVG image is sized by what its document says, and a PNG still decodes',
   assert.deepStrictEqual(size('r'), [400, 200]);
   assert.deepStrictEqual(size('w'), [50, 100]);
   assert.deepStrictEqual(size('p'), [10, 10]);
+});
+
+test('a JPEG XL is decoded by its optional decoder, and sized by what it holds', async () => {
+  // WPT's green-32x32.jxl, a bare codestream of 28 bytes
+  const jxl = new Uint8Array(
+    Buffer.from('/wpHQCQIBAEARABLGIsVgF38/wDOVacAgCSqPw==', 'base64'),
+  );
+  assert.ok(isJxl(jxl));
+  const png = await jxlToPng(jxl);
+  assert.deepStrictEqual([...png.slice(1, 4)], [0x50, 0x4e, 0x47], 'a PNG');
+  const { el } = await renderWithBytes(
+    '<style>body{margin:0}img{display:block}</style><img id="g" src="g.jxl">',
+    { 'g.jxl': jxl },
+  );
+  await waitFor(() => {
+    const box = boxOf(el, 'g');
+    assert.deepStrictEqual([box.width, box.height], [32, 32]);
+  });
 });
 
 test('an object is its image once its data is one, and its content until then', async () => {
@@ -1438,9 +1457,11 @@ test("a source's type is one the decoders here read, parameters and case aside",
     else delete g.Bun;
   });
   delete g.Bun;
-  for (const type of ['image/avif', 'image/jxl', 'webp']) {
+  for (const type of ['image/avif', 'webp']) {
     assert.ok(!decodesImageType(type), `${type} does not, under Node`);
   }
+  // JPEG XL, wherever its optional decoder is installed, as it is here
+  assert.ok(decodesImageType('image/jxl'), 'a JPEG XL, by jxl-oxide');
   // `Bun.Image`, found as core's ladder finds it: BMP everywhere, and AVIF
   // where macOS's ImageIO decodes it — never JPEG XL, which Bun sniffs for
   // itself and turns down
@@ -1450,7 +1471,7 @@ test("a source's type is one the decoders here read, parameters and case aside",
     'darwin';
   assert.ok(decodesImageType('image/bmp'), 'a BMP under Bun');
   assert.strictEqual(decodesImageType('image/avif'), darwin);
-  assert.ok(!decodesImageType('image/jxl'));
+  assert.ok(decodesImageType('image/jxl'), 'a JPEG XL is decoded here first');
 });
 
 /** A document whose images are answered from `images` — at once, or, with

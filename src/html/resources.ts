@@ -28,6 +28,7 @@ import {
   webpAnimation,
 } from './animated.js';
 import { readApng } from './apng.js';
+import { isJxl, jxlToPng } from './jxl.js';
 import { readAnimatedWebP } from './webp.js';
 import {
   crcsMended,
@@ -1274,6 +1275,14 @@ function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
         width: gif.width,
         height: gif.height,
         data: canvas.at(0),
+      });
+    }
+    // a JPEG XL, as the PNG its decoder makes of it (`jxl.ts`)
+    if (isJxl(bytes)) {
+      return jxlToPng(bytes).then((png) => {
+        const image = decodeImage(png);
+        if (!image) throw new Error('a JPEG XL no decoder here reads');
+        return image;
       });
     }
     // a BMP, which the ladder reads only under Bun (`bmp.ts`)
