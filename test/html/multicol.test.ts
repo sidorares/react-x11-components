@@ -1835,6 +1835,25 @@ test('the items of a flex row are each cut where the columns end', async () => {
   ]);
 });
 
+test('the room a flex row leaves between its items is cut by the columns as room is, and an item at the end of its line stays there', async () => {
+  // single-line-row-flex-fragmentation-043: the line is 280px tall, one
+  // item at its start and one at its end, with nothing between them. The
+  // room went with no unit, and the item at its end stood in the second
+  // column's top, under the first
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m"><div style="display:flex;height:280px">' +
+      '<div id="a" style="contain:size;width:10px;height:40px;' +
+      'align-self:start"></div><div id="b" style="contain:size;width:10px;' +
+      'height:40px;align-self:end"></div></div></div>',
+    200,
+  );
+  const el = view(node);
+  const m = boxOf(el, 'm');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x - m.x, b.y - m.y], [60, 40]);
+});
+
 test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
   const { node } = await render(
     '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +

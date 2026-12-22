@@ -13676,7 +13676,11 @@ box's is (`place`, `cutIntoColumns`), and one that fits its first column no
 longer ends the layout there; what an `overflow: clip` box holds stays in
 the column that box ends in (`stays`). **A flex box its
 items size has no room to cut below them** (`sizedByItems`): that is their
-margins and its padding, which a break drops. And **forced breaks are read
+margins and its padding, which a break drops. **What a single-line flex
+box's items leave between them is room** (`flexRoom`), cut as a box with
+nothing in it is, so an item aligned to the end of a tall line stays down it;
+between a multi-line one's lines is the gap a break truncates, as it does a
+margin, and taken for room 27 multi-line tests fell. And **forced breaks are read
 from the passive record** (`forces`, `style.passive['break-before']`): a
 break before a box's first unit is one before every box it is first in, a
 break after its last is one before the next sibling of each it is last
