@@ -104,6 +104,16 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import {
+  VirtualAuthenticator,
+  base64url,
+  fromBase64url,
+} from '../../src/html/webauthn.js';
+import type {
+  AuthenticatorProtocol,
+  AuthenticatorTransport,
+  VirtualCredential,
+} from '../../src/html/webauthn.js';
 import type {
   HtmlDocumentHop,
   FakeMediaDevices,
@@ -320,6 +330,9 @@ interface Current {
   orientation: HtmlScreenOrientation | null;
   /** The virtual sensors `create_virtual_sensor` made, by type. */
   sensors: Map<string, VirtualSensor>;
+  /** The virtual authenticators `add_virtual_authenticator` made, first
+   *  made first (WebAuthn 3, 11.3). */
+  authenticators: VirtualAuthenticator[];
   /** The virtual pressure sources `create_virtual_pressure_source` made,
    *  and what watches each source, made or not. */
   pressure: Map<
@@ -1022,6 +1035,8 @@ function Tab(props: {
             return () => void page.geolocationWatches.delete(listener);
           },
         },
+        // none, until `add_virtual_authenticator` attaches one
+        authenticators: () => page.authenticators,
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1363,6 +1378,122 @@ const MEDIA_PERMISSIONS: Record<string, 'camera' | 'microphone' | 'display'> = {
   'display-capture': 'display',
 };
 
+/** Bytes of what WebDriver's WebAuthn commands write as base64url, which
+ *  some tests write as plain base64 (`btoa`). */
+const wdBytes = (v: unknown): Uint8Array => {
+  if (typeof v !== 'string') throw new Error('invalid argument');
+  const bytes = fromBase64url(v.replace(/\+/g, '-').replace(/\//g, '_'));
+  if (!bytes) throw new Error('invalid argument');
+  return bytes;
+};
+
+/** WebAuthn's WebDriver commands (WebAuthn 3, 11.3–11.11), on a page's
+ *  virtual authenticators. */
+async function webauthnCommand(
+  authenticators: VirtualAuthenticator[],
+  ask: Record<string, any>, // eslint-disable-line @typescript-eslint/no-explicit-any
+): Promise<string> {
+  if (ask.op === 'add') {
+    const c = ask.config ?? {};
+    const protocols = ['ctap1/u2f', 'ctap2', 'ctap2_1'];
+    const transports = [
+      'usb',
+      'nfc',
+      'ble',
+      'smart-card',
+      'hybrid',
+      'internal',
+    ];
+    if (!protocols.includes(c.protocol) || !transports.includes(c.transport)) {
+      throw new Error('invalid argument');
+    }
+    const a = new VirtualAuthenticator({
+      protocol: c.protocol as AuthenticatorProtocol,
+      transport: c.transport as AuthenticatorTransport,
+      hasResidentKey: c.hasResidentKey === true,
+      hasUserVerification: c.hasUserVerification === true,
+      isUserConsenting: c.isUserConsenting !== false,
+      isUserVerified: c.isUserVerified === true,
+      extensions: Array.isArray(c.extensions) ? c.extensions.map(String) : [],
+      defaultBackupEligibility: c.defaultBackupEligibility === true,
+      defaultBackupState: c.defaultBackupState === true,
+    });
+    authenticators.push(a);
+    return JSON.stringify(a.id);
+  }
+  const a = authenticators.find((x) => x.id === ask.authenticator);
+  if (!a) throw new Error('invalid argument: no such authenticator');
+  if (ask.op === 'remove') {
+    authenticators.splice(authenticators.indexOf(a), 1);
+    return '{}';
+  }
+  if (ask.op === 'addCredential') {
+    const c = ask.credential ?? {};
+    const credential: VirtualCredential = {
+      credentialId: wdBytes(c.credentialId),
+      isResidentCredential: c.isResidentCredential === true,
+      rpId: String(c.rpId ?? ''),
+      privateKey: wdBytes(c.privateKey),
+      userHandle: c.userHandle ? wdBytes(c.userHandle) : null,
+      signCount: Number(c.signCount ?? 0),
+      largeBlob: c.largeBlob ? wdBytes(c.largeBlob) : null,
+      backupEligibility: c.backupEligibility ?? a.defaultBackupEligibility,
+      backupState: c.backupState ?? a.defaultBackupState,
+      userName: String(c.userName ?? ''),
+      userDisplayName: String(c.userDisplayName ?? ''),
+    };
+    try {
+      await a.addCredential(credential);
+    } catch (error) {
+      throw new Error(`invalid argument: ${(error as Error).message}`);
+    }
+    return '{}';
+  }
+  if (ask.op === 'getCredentials') {
+    return JSON.stringify(
+      a.credentials().map((c) => ({
+        credentialId: base64url(c.credentialId),
+        isResidentCredential: c.isResidentCredential,
+        rpId: c.rpId,
+        privateKey: base64url(c.privateKey),
+        ...(c.userHandle ? { userHandle: base64url(c.userHandle) } : {}),
+        signCount: c.signCount,
+        ...(c.largeBlob ? { largeBlob: base64url(c.largeBlob) } : {}),
+        backupEligibility: c.backupEligibility,
+        backupState: c.backupState,
+        userName: c.userName,
+        userDisplayName: c.userDisplayName,
+      })),
+    );
+  }
+  if (ask.op === 'removeCredential') {
+    if (!a.removeCredential(wdBytes(ask.credentialId))) {
+      throw new Error('invalid argument: no such credential');
+    }
+    return '{}';
+  }
+  if (ask.op === 'removeAllCredentials') {
+    a.removeAllCredentials();
+    return '{}';
+  }
+  if (ask.op === 'setUserVerified') {
+    a.isUserVerified = ask.isUserVerified === true;
+    return '{}';
+  }
+  if (ask.op === 'setCredentialProperties') {
+    if (
+      !a.setCredentialProperties(
+        wdBytes(ask.credentialId),
+        ask.properties ?? {},
+      )
+    ) {
+      throw new Error('invalid argument: no such credential');
+    }
+    return '{}';
+  }
+  throw new Error('invalid argument');
+}
+
 async function driver(what: string, body: string | null): Promise<string> {
   if (what === 'minimize' || what === 'restore') {
     // a driver is across a socket, and a page's next microtask is before it
@@ -1503,6 +1634,10 @@ async function driver(what: string, body: string | null): Promise<string> {
       return '{}';
     }
     throw new Error('invalid argument');
+  }
+  if (what === 'webauthn') {
+    if (!current) throw new Error('no document');
+    return webauthnCommand(current.authenticators, JSON.parse(body ?? '{}'));
   }
   if (what === 'sensor') {
     const ask = JSON.parse(body ?? '{}') as {
@@ -2066,6 +2201,7 @@ async function render(
     orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
+    authenticators: [],
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2340,6 +2476,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
+    authenticators: [],
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
