@@ -11835,8 +11835,17 @@ export class HtmlViewNode extends Node {
               ((align === 'start' || align === 'justify') && rtl)
             ? right
             : left;
+      // at the right edge, inside it, as Blink keeps an empty block's
+      // caret within its content box (WPT's
+      // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
+      const inside = x === right ? Math.max(left, right - CARET_WIDTH * s) : x;
       const at = throughTransforms(
-        { x, y: block.y + block.borderTop + block.padTop, width: 0, height },
+        {
+          x: inside,
+          y: block.y + block.borderTop + block.padTop,
+          width: 0,
+          height,
+        },
         block,
       );
       const by = drawnAtViewport(block) ? shift : null;

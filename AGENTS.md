@@ -2953,6 +2953,13 @@ the content box, and the border box is at least the room and the padding;
 under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
+**An empty editing host is a line tall** (`emptyHostLine`, in a block's
+flow layout): its strut's height, where nothing in its flow gives it any, as
+Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
+keeps it as it was. Where it holds no text the page's caret stands at its
+content box's start, and at its right edge inside it (`_caretPlace`), not
+past it.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
