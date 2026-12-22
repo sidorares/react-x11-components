@@ -1454,6 +1454,17 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** `window.find()`'s search (`HtmlViewNode.findText`). */
+  findText?(
+    query: string,
+    from: { node: AnyNode; offset: number } | null,
+    options: {
+      caseSensitive: boolean;
+      backwards: boolean;
+      wrap: boolean;
+      wholeWord: boolean;
+    },
+  ): [AnyNode, number, AnyNode, number] | null;
   /** What `:target` is where the URL's fragment names no element and a text
    *  directive matched (`HtmlViewNode.textTarget`). */
   textTarget?(): Element | null;
@@ -11939,6 +11950,34 @@ export class DomHost {
       'selectedText',
       function (op, a, b, c, d) {
         return this._handle.selectedText?.() ?? null;
+      },
+    ],
+    // `window.find()`: the query, then where the search starts, as JSON —
+    // `[id, offset]` or null — and its four flags; the match as JSON
+    // `[startId, offset, endId, offset]`, or '' for none
+    [
+      'findText',
+      function (op, a, b, c, d) {
+        let from: { node: AnyNode; offset: number } | null = null;
+        try {
+          const at = JSON.parse(text(b)) as [number, number] | null;
+          const node = at ? this._node(at[0]) : null;
+          if (at && node) from = { node, offset: at[1] };
+        } catch {}
+        const flags = Number(c) || 0;
+        const found = this._handle.findText?.(text(a), from, {
+          caseSensitive: !!(flags & 1),
+          backwards: !!(flags & 2),
+          wrap: !!(flags & 4),
+          wholeWord: !!(flags & 8),
+        });
+        if (!found) return '';
+        return JSON.stringify([
+          this.idOf(found[0]),
+          found[1],
+          this.idOf(found[2]),
+          found[3],
+        ]);
       },
     ],
     // the page's selection, drawn as the reader's is

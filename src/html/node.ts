@@ -12661,6 +12661,75 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** `window.find()`'s search (HTML's legacy `find`, as Blink and Gecko
+   *  run it): the next place after `from` — before it, going back — where
+   *  the document's drawn text holds `query`, as DOM points, passing over
+   *  what is inert (HTML 6.3: as though absent for find-in-page); null for
+   *  none. */
+  findText(
+    query: string,
+    from: { node: AnyNode; offset: number } | null,
+    options: {
+      caseSensitive: boolean;
+      backwards: boolean;
+      wrap: boolean;
+      wholeWord: boolean;
+    },
+  ): [AnyNode, number, AnyNode, number] | null {
+    this._settle();
+    const tree = this._tree;
+    if (!tree || !query) return null;
+    const fold = (t: string) => (options.caseSensitive ? t : t.toLowerCase());
+    const text = fold(tree.text);
+    const needle = fold(query);
+    const inert = inertTest();
+    const at = from ? unitOfPoint(tree, from.node, from.offset) : null;
+    const word = /[\p{L}\p{N}_]/u;
+    const fits = (i: number): boolean => {
+      if (
+        options.wholeWord &&
+        (word.test(text[i - 1] ?? '') ||
+          word.test(text[i + needle.length] ?? ''))
+      ) {
+        return false;
+      }
+      const start = pointOfUnit(tree, i);
+      const end = pointOfUnit(tree, i + needle.length, true);
+      if (!start || !end) return false;
+      for (const p of [start.node.parent, end.node.parent]) {
+        if (p && isElement(p) && inert(p)) return false;
+      }
+      return true;
+    };
+    const search = (lo: number, hi: number): number => {
+      if (options.backwards) {
+        for (let i = text.lastIndexOf(needle, hi - needle.length); i >= lo;) {
+          if (fits(i)) return i;
+          i = i > 0 ? text.lastIndexOf(needle, i - 1) : -1;
+        }
+      } else {
+        for (let i = text.indexOf(needle, lo); i >= 0;) {
+          if (i + needle.length > hi) break;
+          if (fits(i)) return i;
+          i = text.indexOf(needle, i + 1);
+        }
+      }
+      return -1;
+    };
+    let found = options.backwards
+      ? search(0, at ?? text.length)
+      : search(at ?? 0, text.length);
+    if (found < 0 && options.wrap && at !== null) {
+      found = options.backwards
+        ? search(at, text.length)
+        : search(0, at + needle.length - 1);
+    }
+    if (found < 0) return null;
+    const start = pointOfUnit(tree, found)!;
+    const end = pointOfUnit(tree, found + needle.length, true)!;
+    return [start.node, start.offset, end.node, end.offset];
+  }
+
   /** What an assistive technology is told of an element — its computed
    *  role and its accessible name (`accessibility.ts`) — of the document
    *  as it is now, laid out first; null with no document. */

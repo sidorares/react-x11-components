@@ -48055,6 +48055,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // HTML's legacy `find()`, a window's alone
+    'find',
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
@@ -67109,6 +67111,41 @@ export function installDom(
     value: 'Window',
     configurable: true,
   });
+  // HTML's legacy `find()` (Blink's and Gecko's): the next place the
+  // document's drawn text holds the string, after the selection — before
+  // it, going back — selected, and whether there was one. No dialog is
+  // shown, and frames are not searched
+  define(
+    'find',
+    function find(
+      string?: Any,
+      caseSensitive?: Any,
+      backwards?: Any,
+      wrapAround?: Any,
+      wholeWord?: Any,
+    ) {
+      const query = string === undefined ? '' : str(string);
+      if (!query) return false;
+      const range = selection._range;
+      const from = range
+        ? backwards
+          ? [range.startContainer._id, range.startOffset]
+          : [range.endContainer._id, range.endOffset]
+        : null;
+      const flags =
+        (caseSensitive ? 1 : 0) |
+        (backwards ? 2 : 0) |
+        (wrapAround ? 4 : 0) |
+        (wholeWord ? 8 : 0);
+      const said = str(
+        call('findText', query, JSON.stringify(from), flags) ?? '',
+      );
+      if (!said) return false;
+      const [sc, so, ec, eo] = JSON.parse(said);
+      selection.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
+      return true;
+    },
+  );
   define('getSelection', function getSelection() {
     return selection;
   });

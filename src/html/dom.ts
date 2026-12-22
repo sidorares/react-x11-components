@@ -2029,13 +2029,15 @@ export function blockedByModal(el: Element): boolean {
   return true;
 }
 
-/** The modal dialog that blocks the document a node is in (HTML 6.3): the
- *  last modal one in its top layer, a popover in it blocking nothing. Null
- *  where none does. */
+/** What blocks the document a node is in (HTML 6.3): the last modal dialog
+ *  or fullscreen element in its top layer, a popover in it blocking
+ *  nothing — what is outside a fullscreen element is inert, as Blink and
+ *  Gecko have it (WPT's inert-with-fullscreen-element). Null where none
+ *  does. */
 export function modalBlockerOf(node: AnyNode): Element | null {
   const layer = topLayerOf(node);
   for (let i = layer.length - 1; i >= 0; i -= 1) {
-    if (isModal(layer[i])) return layer[i];
+    if (isModal(layer[i]) || isFullscreen(layer[i])) return layer[i];
   }
   return null;
 }
