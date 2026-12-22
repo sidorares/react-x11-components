@@ -9116,6 +9116,15 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+  An offline context renders (`renderQuantum`, from `renderOn`): its
+  destination's input pulled through `processNode` a quantum at a time,
+  each input mixed by `inputBus`, each parameter's values by `paramValues`,
+  which reads what is connected to it through the parameter's own
+  `inputs`. **Anything that connects a node to a parameter adds it to the
+  parameter's `inputs`**, as `connect` does, or the render never hears it.
+  The cycles are worked out once a stretch of render (`mutedCycles`), so
+  a node a cycle holds with no delay is silent, and a delay that breaks one
+  reads before it is fed (`delayRead`, `delayFeed`).
   A context is its document's: a frame window's own constructor notes the
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is

@@ -11,8 +11,9 @@
 // **Nothing is heard.** Core has no audio output, so a context's
 // `destination` plays nowhere, and every node a context makes keeps the
 // state Web Audio gives it — its parameters and their automation, its
-// connections, a scheduled source's start, stop and `ended` — while
-// processing nothing but what a destination's track renders. That is the
+// connections, a scheduled source's start, stop and `ended`. A realtime
+// context processes nothing but what a destination's track renders; an
+// `OfflineAudioContext` renders its graph (`renderQuantum`). That is the
 // posture a page that feature-detects `AudioContext` is owed: the whole
 // API, never a stub that throws, and silence where a browser with no
 // speakers would have silence. `decodeAudioData` reads WAV and rejects
@@ -136,6 +137,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     log10,
     PI,
     fround,
+    sqrt,
   } = Math;
   const TOKEN = Object.freeze(Object.create(null));
   /** The largest finite float, which an unbounded parameter is held to. */
@@ -311,7 +313,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   }
 
   /** A parameter's value at a time, from its automation (Web Audio 1.6.1.3). */
-  const valueAt = (p: Any, t: number): number => {
+  const valueAt = (p: Any, t: number): number =>
+    min(p.maxValue, max(p.minValue, automatedAt(p, t)));
+  /** What its automation comes to at a time, before its inputs are added and
+   *  the sum is held to its nominal range. */
+  const automatedAt = (p: Any, t: number): number => {
     let value = p.intrinsic;
     let prev: ParamEvent | null = null;
     let prevValue = value;
@@ -358,9 +364,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       prev = e;
       prevValue = value;
     }
-    return min(p.maxValue, max(p.minValue, value));
+    return value;
   };
 
+  /** A start time, or the context's time where it has gone by. */
+  const past = (p: Any, t: number): number =>
+    p.owner ? max(t, timeOf(p.owner.context)) : t;
   const insertEvent = (p: Any, e: ParamEvent): void => {
     const at = p.events.findIndex((x: ParamEvent) => x.time > e.time);
     if (at < 0) p.events.push(e);
@@ -423,7 +432,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const v = float(value);
       const t = finite(startTime, 'double value');
       if (t < 0) throw rangeError('startTime must not be negative.');
-      insertEvent(p, { kind: 'set', time: t, value: v });
+      // a time gone by is now (Web Audio 1, 1.6.2)
+      insertEvent(p, { kind: 'set', time: past(p, t), value: v });
       return this;
     }
     linearRampToValueAtTime(value: Any, endTime: Any): Any {
@@ -450,7 +460,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const k = float(timeConstant);
       if (t < 0) throw rangeError('startTime must not be negative.');
       if (k < 0) throw rangeError('timeConstant must not be negative.');
-      insertEvent(p, { kind: 'target', time: t, value: v, timeConstant: k });
+      insertEvent(p, {
+        kind: 'target',
+        time: past(p, t),
+        value: v,
+        timeConstant: k,
+      });
       return this;
     }
     setValueCurveAtTime(values: Any, startTime: Any, duration: Any): Any {
@@ -469,8 +484,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       if (t < 0) throw rangeError('startTime must not be negative.');
       if (d <= 0) throw rangeError('duration must be positive.');
-      const end = t + d;
-      if (p.events.some((e: ParamEvent) => e.time > t && e.time < end)) {
+      const start = past(p, t);
+      const end = start + d;
+      if (p.events.some((e: ParamEvent) => e.time > start && e.time < end)) {
         throw domError(
           'The curve overlaps an event already scheduled.',
           'NotSupportedError',
@@ -478,7 +494,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       insertEvent(p, {
         kind: 'curve',
-        time: t,
+        time: start,
         value: curve[curve.length - 1],
         curve,
         duration: d,
@@ -531,6 +547,19 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return self;
   };
   const paramSlot = (p: Any): Any => apply(wmGet, slots, [p]);
+  /** An `AudioBuffer`'s content acquired (Web Audio 1, 1.4, "acquire the
+   *  content"): a copy of each channel, which nothing the page does to the
+   *  buffer after reaches; none at all where a channel's data was
+   *  detached, as a transfer of it does, which is silence. */
+  const acquire = (buffer: Any): Any => {
+    const b = apply(wmGet, slots, [buffer]);
+    const channels: Any[] = [];
+    for (const channel of b.channels) {
+      if (channel.length !== b.length) return null;
+      channels.push(new F32(channel));
+    }
+    return { channels, length: b.length, sampleRate: b.sampleRate };
+  };
 
   // --- nodes ------------------------------------------------------------------------
 
@@ -658,7 +687,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
             'InvalidAccessError',
           );
         }
-        n.connections.push({ to: p, output: out, input: -1 });
+        if (!n.connections.some((c: Any) => c.to === p && c.output === out)) {
+          n.connections.push({ to: p, output: out, input: -1 });
+        }
+        // what a render reads the parameter's input from
+        (p.inputs ??= new Set()).add(n);
         graphChanged(n.context);
         return undefined;
       }
@@ -1042,6 +1075,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       if (v !== null) n.bufferSet = true;
       n.buffer = v;
+      if (n.start !== null) n.content = v === null ? null : acquire(v);
       scheduleEnd(n);
     }
     get playbackRate(): Any {
@@ -1087,6 +1121,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         n.length = d;
       }
       super.start(when);
+      if (n.buffer) n.content = acquire(n.buffer);
     }
   }
 
@@ -1819,6 +1854,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }
       }
       n.buffer = v;
+      n.content = v === null ? null : acquire(v);
     }
     get normalize(): boolean {
       return slotOf(this, 'convolver').normalize;
@@ -3169,6 +3205,914 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return new P((resolve: Any) => c.suspends.set(frame, resolve));
     }
   }
+  // --- the offline render (Web Audio 1, 2.4) -------------------------------
+
+  /** How many frames a render quantum is. */
+  const QUANTUM = 128;
+  /** A bus: a quantum's samples, a channel each. */
+  type Bus = Any[];
+  const busOf = (channels: number): Bus => {
+    const bus: Bus = [];
+    for (let i = 0; i < channels; i += 1) bus.push(new F32(QUANTUM));
+    return bus;
+  };
+  const SPEAKERS = [1, 2, 4, 6];
+  /** `input` added into `out`, up- or down-mixed to its channels as a
+   *  node's channel interpretation has it (Web Audio 1, 1.5.5). */
+  const mixInto = (out: Bus, input: Bus, interpretation: string): void => {
+    const from = input.length;
+    const to = out.length;
+    const addTo = (o: Any, x: Any, k = 1): void => {
+      for (let i = 0; i < QUANTUM; i += 1) o[i] += x[i] * k;
+    };
+    if (
+      from === to ||
+      interpretation === 'discrete' ||
+      !SPEAKERS.includes(from) ||
+      !SPEAKERS.includes(to)
+    ) {
+      // channel for channel, what is left over dropped or left silent
+      for (let ch = 0; ch < min(from, to); ch += 1) addTo(out[ch], input[ch]);
+      return;
+    }
+    const h = sqrt(0.5);
+    if (from < to) {
+      if (from === 1) {
+        if (to === 6) addTo(out[2], input[0]);
+        else {
+          addTo(out[0], input[0]);
+          addTo(out[1], input[0]);
+        }
+      } else {
+        // stereo or quad into what has more: its channels where they are
+        for (let ch = 0; ch < from; ch += 1) addTo(out[ch], input[ch]);
+      }
+      return;
+    }
+    // down: what the speakers' layouts make of it
+    const [l, r, a, b, c, d] = input;
+    if (to === 1) {
+      if (from === 2) {
+        addTo(out[0], l, 0.5);
+        addTo(out[0], r, 0.5);
+      } else if (from === 4) {
+        for (const x of [l, r, a, b]) addTo(out[0], x, 0.25);
+      } else {
+        addTo(out[0], l, h);
+        addTo(out[0], r, h);
+        addTo(out[0], a);
+        addTo(out[0], c, 0.5);
+        addTo(out[0], d, 0.5);
+      }
+    } else if (to === 2) {
+      if (from === 4) {
+        addTo(out[0], l, 0.5);
+        addTo(out[0], a, 0.5);
+        addTo(out[1], r, 0.5);
+        addTo(out[1], b, 0.5);
+      } else {
+        addTo(out[0], l);
+        addTo(out[0], a, h);
+        addTo(out[0], c, h);
+        addTo(out[1], r);
+        addTo(out[1], a, h);
+        addTo(out[1], d, h);
+      }
+    } else {
+      // 5.1 into quad
+      addTo(out[0], l);
+      addTo(out[0], a, h);
+      addTo(out[1], r);
+      addTo(out[1], a, h);
+      addTo(out[2], c);
+      addTo(out[3], d);
+    }
+  };
+
+  /** A node's sources into one input, and the bus of each it reads. */
+  const sourcesOf = (
+    n: Any,
+    input: number,
+    outputsOf: (m: Any) => Bus[],
+  ): Bus[] => {
+    const buses: Bus[] = [];
+    for (const m of n.inputs) {
+      for (const link of m.connections) {
+        if (link.to === n && link.input === input) {
+          const bus = outputsOf(m)[link.output];
+          if (bus) buses.push(bus);
+        }
+      }
+    }
+    return buses;
+  };
+  /** An input's bus, its sources mixed to its computed number of channels
+   *  (Web Audio 1, 1.5.4), or null where nothing is connected. */
+  const inputBus = (
+    n: Any,
+    input: number,
+    outputsOf: (m: Any) => Bus[],
+  ): Bus | null => {
+    const buses = sourcesOf(n, input, outputsOf);
+    if (!buses.length) return null;
+    let most = 1;
+    for (const bus of buses) most = max(most, bus.length);
+    const channels =
+      n.mode === 'max'
+        ? most
+        : n.mode === 'clamped-max'
+          ? min(most, n.count)
+          : n.count;
+    const out = busOf(channels);
+    for (const bus of buses) mixInto(out, bus, n.interpretation);
+    return out;
+  };
+
+  /** A parameter's values over a quantum (Web Audio 1, 1.6.3): its
+   *  automation, and what is connected to it mixed down to one channel,
+   *  added, the sum held to its nominal range; once per quantum where it
+   *  is `k-rate`. */
+  const paramValues = (
+    p: Any,
+    frame0: number,
+    rate: number,
+    outputsOf: (m: Any) => Bus[],
+  ): Any => {
+    const out = new F32(QUANTUM);
+    let input: Any = null;
+    if (p.inputs?.size) {
+      const mono = busOf(1);
+      for (const m of p.inputs) {
+        for (const link of m.connections) {
+          if (link.to !== p) continue;
+          const bus = outputsOf(m)[link.output];
+          if (bus) mixInto(mono, bus, 'speakers');
+        }
+      }
+      input = mono[0];
+    }
+    const k = p.rate === 'k-rate';
+    if (!p.events.length && !input) {
+      out.fill(min(p.maxValue, max(p.minValue, p.intrinsic)));
+      return out;
+    }
+    for (let i = 0; i < QUANTUM; i += 1) {
+      if (k && i > 0) {
+        out[i] = out[0];
+        continue;
+      }
+      const v =
+        (p.events.length ? automatedAt(p, (frame0 + i) / rate) : p.intrinsic) +
+        (input ? input[i] : 0);
+      // what is no number is its default (Web Audio 1, 1.6.3)
+      out[i] = v !== v ? p.defaultValue : min(p.maxValue, max(p.minValue, v));
+    }
+    return out;
+  };
+
+  /** Whether a scheduled source plays at a frame: at or after its start,
+   *  and before its stop. */
+  const playsAt = (n: Any, frame: number, rate: number): boolean =>
+    n.start !== null &&
+    frame >= n.start * rate - 1e-6 &&
+    (n.stop === null || frame < n.stop * rate - 1e-6);
+
+  /** One period of a waveform its Fourier coefficients make, up to
+   *  `harmonics` of them, kept by the wave and the count. */
+  const TABLE = 4096;
+  const tables = new WeakMap<object, Map<number, Any>>();
+  const BASIC: Record<string, object> = {};
+  const waveTable = (n: Any, harmonics: number): Any => {
+    const key = n.type === 'custom' ? n.wave : (BASIC[n.type] ??= {});
+    let byCount = tables.get(key);
+    if (!byCount) tables.set(key, (byCount = new Map()));
+    let table = byCount.get(harmonics);
+    if (table) return table;
+    table = new F32(TABLE);
+    const real: number[] = [];
+    const imag: number[] = [];
+    for (let k = 1; k <= harmonics; k += 1) {
+      let a = 0;
+      let b = 0;
+      if (n.type === 'custom') {
+        a = n.wave.real[k] ?? 0;
+        b = n.wave.imag[k] ?? 0;
+      } else if (n.type === 'square') b = k % 2 ? 4 / (k * PI) : 0;
+      else if (n.type === 'sawtooth') b = ((k % 2 ? 1 : -1) * 2) / (k * PI);
+      else if (n.type === 'triangle') {
+        b = k % 2 ? (8 * sin((k * PI) / 2)) / (k * PI) ** 2 : 0;
+      }
+      real.push(a);
+      imag.push(b);
+    }
+    let peak = 0;
+    for (let i = 0; i < TABLE; i += 1) {
+      const x = (2 * PI * i) / TABLE;
+      let v = 0;
+      for (let k = 1; k <= harmonics; k += 1) {
+        if (real[k - 1]) v += real[k - 1] * cos(k * x);
+        if (imag[k - 1]) v += imag[k - 1] * sin(k * x);
+      }
+      table[i] = v;
+      peak = max(peak, abs(v));
+    }
+    // a custom wave is normalized where it asked to be, and the built-in
+    // ones always are (Web Audio 1, 1.30)
+    const normalize = n.type !== 'custom' || n.wave.normalize;
+    if (normalize && peak > 0) {
+      for (let i = 0; i < TABLE; i += 1) table[i] /= peak;
+    }
+    byCount.set(harmonics, table);
+    return table;
+  };
+
+  /** What a node puts out over a quantum: a bus for each output. */
+  const processNode = (
+    n: Any,
+    frame0: number,
+    rate: number,
+    outputsOf: (m: Any) => Bus[],
+  ): Bus[] => {
+    const silence = (): Bus[] => {
+      const outs: Bus[] = [];
+      for (let o = 0; o < n.shape.outputs; o += 1) outs.push(busOf(1));
+      return outs;
+    };
+    const values = (p: Any): Any =>
+      paramValues(paramSlot(p), frame0, rate, outputsOf);
+    if (n.constant) {
+      const offset = values(n.offset);
+      const out = busOf(1);
+      for (let i = 0; i < QUANTUM; i += 1) {
+        if (playsAt(n, frame0 + i, rate)) out[0][i] = offset[i];
+      }
+      return [out];
+    }
+    if (n.oscillator) {
+      const frequency = values(n.frequency);
+      const detune = values(n.detune);
+      const out = busOf(1);
+      const nyquist = rate / 2;
+      n.phase ??= 0;
+      for (let i = 0; i < QUANTUM; i += 1) {
+        if (!playsAt(n, frame0 + i, rate)) continue;
+        let f = frequency[i] * pow(2, detune[i] / 1200);
+        if (!(abs(f) < nyquist)) f = 0;
+        if (n.type === 'sine') out[0][i] = sin(2 * PI * n.phase);
+        else {
+          const harmonics = f
+            ? max(1, min(TABLE / 2, floor(nyquist / abs(f))))
+            : 1;
+          // a band of harmonics a power of two wide, so few tables are made
+          const band = 2 ** floor(Math.log2(harmonics));
+          const table = waveTable(n, band);
+          const at = (n.phase - floor(n.phase)) * TABLE;
+          const i0 = floor(at);
+          const frac = at - i0;
+          out[0][i] =
+            table[i0 % TABLE] * (1 - frac) + table[(i0 + 1) % TABLE] * frac;
+        }
+        n.phase += f / rate;
+        n.phase -= floor(n.phase);
+      }
+      return [out];
+    }
+    if (n.bufferSource) {
+      const b = n.content;
+      if (!b) return [busOf(1)];
+      const out = busOf(b.channels.length);
+      const speed =
+        valueAt(paramSlot(n.playbackRate), frame0 / rate) *
+        pow(2, valueAt(paramSlot(n.detune), frame0 / rate) / 1200);
+      const step = (speed * b.sampleRate) / rate;
+      const length = b.length;
+      const duration = length / b.sampleRate;
+      const loopStart =
+        n.loopStart > 0 && n.loopStart < duration ? n.loopStart : 0;
+      const loopEnd =
+        n.loopEnd > 0 && n.loopEnd > loopStart && n.loopEnd < duration
+          ? n.loopEnd
+          : duration;
+      const ls = loopStart * b.sampleRate;
+      const le = loopEnd * b.sampleRate;
+      for (let i = 0; i < QUANTUM; i += 1) {
+        const frame = frame0 + i;
+        if (n.done || !playsAt(n, frame, rate)) continue;
+        if (n.pos === undefined) {
+          // where it starts in the buffer, and how far into its first
+          // frame its start falls (Web Audio 1, 1.9.5, sub-sample accuracy)
+          n.pos = n.offset * b.sampleRate;
+          if (n.loop && n.pos >= le) n.pos = ls;
+          n.pos += (frame - n.start * rate) * step;
+          n.played = 0;
+        }
+        if (n.length !== null && n.played >= n.length * b.sampleRate - 1e-9) {
+          n.done = true;
+          continue;
+        }
+        let pos = n.pos;
+        if (n.loop && le > ls) {
+          while (pos >= le) pos -= le - ls;
+          while (pos < ls && step < 0) pos += le - ls;
+        } else if (pos < 0 || pos >= length) {
+          n.done = true;
+          continue;
+        }
+        const i0 = floor(pos);
+        const frac = pos - i0;
+        let i1 = i0 + 1;
+        if (n.loop && le > ls && i1 >= le) i1 = floor(ls) + (i1 - ceil(le));
+        for (let ch = 0; ch < out.length; ch += 1) {
+          const data = b.channels[ch];
+          const a = data[i0] ?? 0;
+          const next = i1 < length ? data[i1] : 0;
+          out[ch][i] = frac ? a + (next - a) * frac : a;
+        }
+        n.pos = pos + step;
+        n.played += abs(step);
+      }
+      return [out];
+    }
+    if (n.splitter) {
+      const input = inputBus(n, 0, outputsOf);
+      const outs: Bus[] = [];
+      for (let o = 0; o < n.shape.outputs; o += 1) {
+        const bus = busOf(1);
+        if (input && input[o]) bus[0].set(input[o]);
+        outs.push(bus);
+      }
+      return outs;
+    }
+    if (n.merger) {
+      const out = busOf(n.shape.inputs);
+      for (let k = 0; k < n.shape.inputs; k += 1) {
+        const input = inputBus(n, k, outputsOf);
+        if (input) out[k].set(input[0]);
+      }
+      return [out];
+    }
+    const input = n.shape.inputs ? inputBus(n, 0, outputsOf) : null;
+    if (n.gainNode) {
+      const gain = values(n.gain);
+      if (!input) return [busOf(1)];
+      for (const channel of input) {
+        for (let i = 0; i < QUANTUM; i += 1) channel[i] *= gain[i];
+      }
+      return [input];
+    }
+    if (n.delayNode) {
+      const delay = values(n.delayTime);
+      const bus = input ?? busOf(1);
+      const size = delayRing(n, bus.length, rate);
+      const out = busOf(bus.length);
+      for (let i = 0; i < QUANTUM; i += 1) {
+        const back = delay[i] * rate;
+        const at = n.write - back;
+        const i0 = floor(at);
+        const frac = at - i0;
+        for (let ch = 0; ch < bus.length; ch += 1) {
+          const ring = n.ring[ch];
+          ring[n.write % size] = bus[ch][i];
+          const a = ring[((i0 % size) + size) % size];
+          const c2 = ring[(((i0 + 1) % size) + size) % size];
+          out[ch][i] = a + (c2 - a) * frac;
+        }
+        n.write += 1;
+      }
+      return [out];
+    }
+    if (n.stereo) {
+      const pan = values(n.pan);
+      const out = busOf(2);
+      if (!input) return [out];
+      for (let i = 0; i < QUANTUM; i += 1) {
+        const x = pan[i];
+        if (input.length === 1) {
+          const g = ((x + 1) / 2) * (PI / 2);
+          out[0][i] = input[0][i] * cos(g);
+          out[1][i] = input[0][i] * sin(g);
+        } else if (x <= 0) {
+          const g = (x + 1) * (PI / 2);
+          out[0][i] = input[0][i] + input[1][i] * cos(g);
+          out[1][i] = input[1][i] * sin(g);
+        } else {
+          const g = x * (PI / 2);
+          out[0][i] = input[0][i] * cos(g);
+          out[1][i] = input[1][i] + input[0][i] * sin(g);
+        }
+      }
+      return [out];
+    }
+    if (n.shaper) {
+      if (!input) return [busOf(1)];
+      const curve = n.curve;
+      if (!curve || !curve.length) return [input];
+      const last = curve.length - 1;
+      for (const channel of input) {
+        for (let i = 0; i < QUANTUM; i += 1) {
+          const v = (last * (channel[i] + 1)) / 2;
+          if (v <= 0) channel[i] = curve[0];
+          else if (v >= last) channel[i] = curve[last];
+          else {
+            const k = floor(v);
+            channel[i] = curve[k] + (curve[k + 1] - curve[k]) * (v - k);
+          }
+        }
+      }
+      return [input];
+    }
+    if (n.biquad) {
+      const frequency = values(n.frequency);
+      const detune = values(n.detune);
+      const q = values(n.Q);
+      const gain = values(n.gain);
+      const bus = input ?? busOf(1);
+      if (!n.state || n.state.length !== bus.length) {
+        n.state = bus.map(() => new F32(4));
+      }
+      const out = busOf(bus.length);
+      let coef: number[] = [];
+      let key = '';
+      for (let i = 0; i < QUANTUM; i += 1) {
+        const f = frequency[i] * pow(2, detune[i] / 1200);
+        const k = `${f} ${q[i]} ${gain[i]}`;
+        if (k !== key) {
+          key = k;
+          coef = biquadCoefficients(n.type, f / (rate / 2), q[i], gain[i]);
+        }
+        const [b0, b1, b2, a1, a2] = coef;
+        for (let ch = 0; ch < bus.length; ch += 1) {
+          // x1, x2, y1, y2
+          const st = n.state[ch];
+          const x = bus[ch][i];
+          const y = b0 * x + b1 * st[0] + b2 * st[1] - a1 * st[2] - a2 * st[3];
+          st[1] = st[0];
+          st[0] = x;
+          st[3] = st[2];
+          st[2] = y;
+          out[ch][i] = y;
+        }
+      }
+      return [out];
+    }
+    if (n.iir) {
+      const bus = input ?? busOf(1);
+      const b = n.feedforward;
+      const a = n.feedback;
+      const order = max(b.length, a.length);
+      if (!n.history || n.history.length !== bus.length) {
+        n.history = bus.map(() => ({
+          x: new Float64Array(order),
+          y: new Float64Array(order),
+          at: 0,
+        }));
+      }
+      const out = busOf(bus.length);
+      for (let ch = 0; ch < bus.length; ch += 1) {
+        const h = n.history[ch];
+        for (let i = 0; i < QUANTUM; i += 1) {
+          const x = bus[ch][i];
+          let y = b[0] * x;
+          for (let k = 1; k < order; k += 1) {
+            const back = (h.at - k + order * 2) % order;
+            if (k < b.length) y += b[k] * h.x[back];
+            if (k < a.length) y -= a[k] * h.y[back];
+          }
+          y /= a[0];
+          h.x[h.at] = x;
+          h.y[h.at] = y;
+          h.at = (h.at + 1) % order;
+          out[ch][i] = y;
+        }
+      }
+      return [out];
+    }
+    if (n.convolver) {
+      const b = n.content;
+      if (!b) return [busOf(1)];
+      const response: Any[] = b.channels;
+      const bus = input ?? busOf(1);
+      // a stereo input, or a mono one where the response is more than mono
+      // (Web Audio 1, 1.19.4)
+      const inputs =
+        bus.length === 1 && response.length > 1 ? [bus[0], bus[0]] : bus;
+      const scale = n.normalize ? convolverScale(b) : 1;
+      const m = b.length;
+      // a long response is convolved a partition at a time in frequency
+      if (m > 256) return [partitioned(n, b, inputs, scale)];
+      if (
+        !n.past ||
+        n.past.length !== inputs.length ||
+        n.past[0].length !== m + QUANTUM
+      ) {
+        n.past = inputs.map(() => new F32(m + QUANTUM));
+      }
+      // what each input was, its last `m` frames before this quantum's
+      const x = inputs.map((channel: Any, k: number) => {
+        const past = n.past[k];
+        past.copyWithin(0, QUANTUM);
+        past.set(channel, m);
+        return past;
+      });
+      const fir = (signal: Any, h: Any, out: Any): void => {
+        for (let i = 0; i < QUANTUM; i += 1) {
+          let y = 0;
+          for (let k = 0; k < m; k += 1) {
+            if (h[k]) y += h[k] * signal[m + i - k];
+          }
+          out[i] += y * scale;
+        }
+      };
+      let out: Bus;
+      if (response.length === 1) {
+        out = busOf(x.length);
+        for (let ch = 0; ch < x.length; ch += 1)
+          fir(x[ch], response[0], out[ch]);
+      } else if (response.length === 2) {
+        out = busOf(2);
+        fir(x[0], response[0], out[0]);
+        fir(x[1], response[1], out[1]);
+      } else {
+        out = busOf(2);
+        fir(x[0], response[0], out[0]);
+        fir(x[1], response[2], out[0]);
+        fir(x[0], response[1], out[1]);
+        fir(x[1], response[3], out[1]);
+      }
+      return [out];
+    }
+    if (n.analyser) return [input ?? busOf(1)];
+    return silence();
+  };
+  /** An in-place radix-2 FFT of `re` and `im`, of a power-of-two length;
+   *  `inverse` runs it the other way, scaled by the length. */
+  const fft = (re: Any, im: Any, inverse: boolean): void => {
+    const size = re.length;
+    for (let i = 1, j = 0; i < size; i += 1) {
+      let bit = size >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        let t = re[i];
+        re[i] = re[j];
+        re[j] = t;
+        t = im[i];
+        im[i] = im[j];
+        im[j] = t;
+      }
+    }
+    for (let len = 2; len <= size; len <<= 1) {
+      const angle = ((inverse ? 2 : -2) * PI) / len;
+      const wr = cos(angle);
+      const wi = sin(angle);
+      for (let i = 0; i < size; i += len) {
+        let cr = 1;
+        let ci = 0;
+        for (let k = 0; k < len / 2; k += 1) {
+          const a = i + k;
+          const b = a + len / 2;
+          const tr = re[b] * cr - im[b] * ci;
+          const ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr;
+          im[b] = im[a] - ti;
+          re[a] += tr;
+          im[a] += ti;
+          const nr = cr * wr - ci * wi;
+          ci = cr * wi + ci * wr;
+          cr = nr;
+        }
+      }
+    }
+    if (inverse) {
+      for (let i = 0; i < size; i += 1) {
+        re[i] /= size;
+        im[i] /= size;
+      }
+    }
+  };
+  /**
+   * A convolver's output where its response is long: uniformly partitioned
+   * overlap-save, the response cut into quanta each transformed once
+   * (`n.parts`, by the content it acquired), and each quantum of input
+   * transformed with the one before it into a line of the last few, whose
+   * products with the partitions are summed and transformed back.
+   */
+  const partitioned = (n: Any, b: Any, inputs: Bus, scale: number): Bus => {
+    const size = QUANTUM * 2;
+    const F64 = Float64Array;
+    if (n.partsOf !== b) {
+      n.partsOf = b;
+      const count = ceil(b.length / QUANTUM);
+      n.parts = b.channels.map((h: Any) => {
+        const parts: Any[] = [];
+        for (let p = 0; p < count; p += 1) {
+          const re = new F64(size);
+          const im = new F64(size);
+          for (let k = 0; k < QUANTUM; k += 1) re[k] = h[p * QUANTUM + k] ?? 0;
+          fft(re, im, false);
+          parts.push([re, im]);
+        }
+        return parts;
+      });
+      n.line = null;
+    }
+    const count = n.parts[0].length;
+    if (!n.line || n.line.length !== inputs.length) {
+      n.line = inputs.map(() => ({
+        last: new F64(QUANTUM),
+        spectra: [] as Any[],
+      }));
+    }
+    // each input's spectrum of its last two quanta, newest first
+    for (let k = 0; k < inputs.length; k += 1) {
+      const l = n.line[k];
+      const re = new F64(size);
+      const im = new F64(size);
+      re.set(l.last, 0);
+      for (let i = 0; i < QUANTUM; i += 1) re[QUANTUM + i] = inputs[k][i];
+      l.last.set(inputs[k]);
+      fft(re, im, false);
+      l.spectra.unshift([re, im]);
+      if (l.spectra.length > count) l.spectra.length = count;
+    }
+    const convolve = (k: number, h: Any[], out: Any): void => {
+      const spectra = n.line[k].spectra;
+      const re = new F64(size);
+      const im = new F64(size);
+      for (let p = 0; p < spectra.length; p += 1) {
+        const [xr, xi] = spectra[p];
+        const [hr, hi] = h[p];
+        for (let i = 0; i < size; i += 1) {
+          re[i] += xr[i] * hr[i] - xi[i] * hi[i];
+          im[i] += xr[i] * hi[i] + xi[i] * hr[i];
+        }
+      }
+      fft(re, im, true);
+      for (let i = 0; i < QUANTUM; i += 1) out[i] += re[QUANTUM + i] * scale;
+    };
+    const parts = n.parts;
+    if (parts.length === 1) {
+      const out = busOf(inputs.length);
+      for (let k = 0; k < inputs.length; k += 1) convolve(k, parts[0], out[k]);
+      return out;
+    }
+    const out = busOf(2);
+    if (parts.length === 2) {
+      convolve(0, parts[0], out[0]);
+      convolve(1, parts[1], out[1]);
+    } else {
+      convolve(0, parts[0], out[0]);
+      convolve(1, parts[2], out[0]);
+      convolve(0, parts[1], out[1]);
+      convolve(1, parts[3], out[1]);
+    }
+    return out;
+  };
+  /** A response's normalization (Web Audio 1, 1.19.2, "calculate
+   *  normalization scale"): its RMS power's reciprocal, calibrated. */
+  const convolverScale = (b: Any): number => {
+    let power = 0;
+    for (const channel of b.channels) {
+      for (let i = 0; i < b.length; i += 1) power += channel[i] * channel[i];
+    }
+    power = sqrt(power / (b.channels.length * b.length));
+    if (!(power >= 0.000125)) power = 0.000125;
+    let scale = (1 / power) * 0.00125 * (44100 / b.sampleRate);
+    if (b.channels.length === 4) scale *= 0.5;
+    return scale;
+  };
+  /** A biquad filter's coefficients, `b0 b1 b2 a1 a2` with `a0` divided
+   *  out, at a frequency as a fraction of Nyquist (Web Audio 1, 1.13.2,
+   *  and the Audio EQ Cookbook its formulas come from), with the limits of
+   *  each type where its formula has none. */
+  const biquadCoefficients = (
+    type: string,
+    freq: number,
+    q: number,
+    gain: number,
+  ): number[] => {
+    const norm = (
+      b0: number,
+      b1: number,
+      b2: number,
+      a0: number,
+      a1: number,
+      a2: number,
+    ): number[] => [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+    const f = min(1, max(0, freq));
+    const A = pow(10, gain / 40);
+    const w0 = PI * f;
+    const k = cos(w0);
+    if (type === 'lowpass' || type === 'highpass') {
+      if (f >= 1) return type === 'lowpass' ? [1, 0, 0, 0, 0] : [0, 0, 0, 0, 0];
+      if (f <= 0 && type === 'highpass') return [1, 0, 0, 0, 0];
+      const alpha = sin(w0) / (2 * pow(10, q / 20));
+      const beta = type === 'lowpass' ? (1 - k) / 2 : (1 + k) / 2;
+      const sign = type === 'lowpass' ? 1 : -1;
+      return norm(beta, sign * 2 * beta, beta, 1 + alpha, -2 * k, 1 - alpha);
+    }
+    if (type === 'lowshelf' || type === 'highshelf') {
+      const low = type === 'lowshelf';
+      if (f >= 1) return [low ? A * A : 1, 0, 0, 0, 0];
+      if (f <= 0) return [low ? 1 : A * A, 0, 0, 0, 0];
+      const alpha = 0.5 * sin(w0) * sqrt(2);
+      const k2 = 2 * sqrt(A) * alpha;
+      const p = A + 1;
+      const m = A - 1;
+      return low
+        ? norm(
+            A * (p - m * k + k2),
+            2 * A * (m - p * k),
+            A * (p - m * k - k2),
+            p + m * k + k2,
+            -2 * (m + p * k),
+            p + m * k - k2,
+          )
+        : norm(
+            A * (p + m * k + k2),
+            -2 * A * (m + p * k),
+            A * (p + m * k - k2),
+            p - m * k + k2,
+            2 * (m - p * k),
+            p - m * k - k2,
+          );
+    }
+    // the rest are a band around the frequency
+    if (!(f > 0 && f < 1)) {
+      return type === 'bandpass' ? [0, 0, 0, 0, 0] : [1, 0, 0, 0, 0];
+    }
+    if (!(q > 0)) {
+      if (type === 'bandpass') return [1, 0, 0, 0, 0];
+      if (type === 'peaking') return [A * A, 0, 0, 0, 0];
+      if (type === 'notch') return [0, 0, 0, 0, 0];
+      return [-1, 0, 0, 0, 0];
+    }
+    const alpha = sin(w0) / (2 * q);
+    if (type === 'bandpass') {
+      return norm(alpha, 0, -alpha, 1 + alpha, -2 * k, 1 - alpha);
+    }
+    if (type === 'peaking') {
+      return norm(
+        1 + alpha * A,
+        -2 * k,
+        1 - alpha * A,
+        1 + alpha / A,
+        -2 * k,
+        1 - alpha / A,
+      );
+    }
+    if (type === 'notch') {
+      return norm(1, -2 * k, 1, 1 + alpha, -2 * k, 1 - alpha);
+    }
+    return norm(1 - alpha, -2 * k, 1 + alpha, 1 + alpha, -2 * k, 1 - alpha);
+  };
+  /** A delay's ring sized for its channels, kept across quanta. */
+  const delayRing = (n: Any, channels: number, rate: number): number => {
+    const size = ceil(paramSlot(n.delayTime).maxValue * rate) + QUANTUM * 2;
+    if (!n.ring || n.ring.length !== channels) {
+      const ring: Any[] = [];
+      for (let ch = 0; ch < channels; ch += 1) {
+        ring.push(n.ring?.[ch] ?? new F32(size));
+      }
+      n.ring = ring;
+      n.write ??= 0;
+    }
+    return size;
+  };
+  /** What a delay in a cycle puts out: what it holds, a quantum back at
+   *  least, read before it is fed this quantum's input (`delayFeed`). */
+  const delayRead = (
+    n: Any,
+    frame0: number,
+    rate: number,
+    outputsOf: (m: Any) => Bus[],
+  ): Bus[] => {
+    const delay = paramValues(paramSlot(n.delayTime), frame0, rate, outputsOf);
+    const channels = n.ring?.length ?? 1;
+    const size = delayRing(n, channels, rate);
+    const out = busOf(channels);
+    for (let i = 0; i < QUANTUM; i += 1) {
+      const back = max(QUANTUM, delay[i] * rate);
+      const at = n.write + i - back;
+      const i0 = floor(at);
+      const frac = at - i0;
+      for (let ch = 0; ch < channels; ch += 1) {
+        const ring = n.ring[ch];
+        const a = ring[((i0 % size) + size) % size];
+        const b = ring[(((i0 + 1) % size) + size) % size];
+        out[ch][i] = a + (b - a) * frac;
+      }
+    }
+    return [out];
+  };
+  const delayFeed = (n: Any, bus: Bus, rate: number): void => {
+    const size = delayRing(n, max(bus.length, n.ring?.length ?? 1), rate);
+    for (let i = 0; i < QUANTUM; i += 1) {
+      for (let ch = 0; ch < n.ring.length; ch += 1) {
+        n.ring[ch][(n.write + i) % size] = bus[ch]?.[i] ?? 0;
+      }
+    }
+    n.write += QUANTUM;
+  };
+  /**
+   * The nodes a cycle with no delay in it holds, which put out silence
+   * (Web Audio 1, 2.4: "a cycle ... without a DelayNode is muted"), found
+   * as the strongly connected components of the graph that reaches its
+   * destination.
+   */
+  const mutedCycles = (c: Any): Set<Any> & { delays: Set<Any> } => {
+    const muted = new Set<Any>() as Set<Any> & { delays: Set<Any> };
+    muted.delays = new Set<Any>();
+    const index = new Map<Any, number>();
+    const low = new Map<Any, number>();
+    const stack: Any[] = [];
+    const on = new Set<Any>();
+    let next = 0;
+    const sources = (n: Any): Any[] => {
+      const out: Any[] = [...n.inputs];
+      // and what feeds its parameters
+      for (const key of Object.keys(n)) {
+        const v = n[key];
+        if (v && typeof v === 'object' && isA(v, 'param')) {
+          const p = paramSlot(v);
+          if (p.inputs) out.push(...p.inputs);
+        }
+      }
+      return out;
+    };
+    const visit = (n: Any): void => {
+      index.set(n, next);
+      low.set(n, next);
+      next += 1;
+      stack.push(n);
+      on.add(n);
+      for (const m of sources(n)) {
+        if (!index.has(m)) {
+          visit(m);
+          low.set(n, min(low.get(n)!, low.get(m)!));
+        } else if (on.has(m)) low.set(n, min(low.get(n)!, index.get(m)!));
+      }
+      if (low.get(n) === index.get(n)) {
+        const part: Any[] = [];
+        let m: Any;
+        do {
+          m = stack.pop();
+          on.delete(m);
+          part.push(m);
+        } while (m !== n);
+        const loops = part.length > 1 || sources(n).includes(n);
+        if (loops && !part.some((x) => x.delayNode)) {
+          for (const x of part) muted.add(x);
+        } else if (loops) {
+          // a delay that breaks a cycle reads what it holds before it is
+          // fed, so a quantum at least (Web Audio 1, 1.17)
+          for (const x of part) if (x.delayNode) muted.delays.add(x);
+        }
+      }
+    };
+    visit(apply(wmGet, slots, [c.destination]));
+    return muted;
+  };
+
+  /** A quantum of a context's render: its destination's input, pulled
+   *  through the graph from what reaches it. A node in a cycle that no
+   *  delay breaks gives silence. */
+  const renderQuantum = (
+    c: Any,
+    frame0: number,
+    muted: Set<Any> & { delays: Set<Any> },
+  ): Bus => {
+    const memo = new Map<Any, Bus[]>();
+    const busy = new Set<Any>();
+    const outputsOf = (m: Any): Bus[] => {
+      let outs = memo.get(m);
+      if (outs) return outs;
+      if (busy.has(m) || muted.has(m)) {
+        outs = [];
+        for (let o = 0; o < m.shape.outputs; o += 1) outs.push(busOf(1));
+        return outs;
+      }
+      busy.add(m);
+      outs = muted.delays.has(m)
+        ? delayRead(m, frame0, c.sampleRate, outputsOf)
+        : processNode(m, frame0, c.sampleRate, outputsOf);
+      busy.delete(m);
+      memo.set(m, outs);
+      return outs;
+    };
+    const d = apply(wmGet, slots, [c.destination]);
+    const out = busOf(c.channels);
+    const input = inputBus(d, 0, outputsOf);
+    if (input) mixInto(out, input, d.interpretation);
+    // and the delays in cycles fed what reached them this quantum
+    for (const m of muted.delays) {
+      if (memo.has(m)) {
+        delayFeed(m, inputBus(m, 0, outputsOf) ?? busOf(1), c.sampleRate);
+      }
+    }
+    return out;
+  };
+
   /**
    * An offline context's render, from where it is to its next suspension
    * or its end (Web Audio 1, 1.3.3). It renders silence, so all it does is
@@ -3186,6 +4130,23 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     for (const frame of c.suspends.keys()) {
       if (frame >= at && frame < next) next = frame;
     }
+    // each quantum from where it is to there, into what it renders
+    if (!c.out) {
+      c.out = [];
+      for (let ch = 0; ch < c.channels; ch += 1) c.out.push(new F32(c.length));
+    }
+    const muted = mutedCycles(c);
+    for (let frame = at; frame < next; frame += QUANTUM) {
+      const bus = renderQuantum(c, frame, muted);
+      const count = min(QUANTUM, c.length - frame);
+      if (count <= 0) break;
+      for (let ch = 0; ch < c.channels; ch += 1) {
+        c.out[ch].set(
+          count === QUANTUM ? bus[ch] : bus[ch].subarray(0, count),
+          frame,
+        );
+      }
+    }
     c.time = next / c.sampleRate;
     endRendered(c);
     const suspended = c.suspends.get(next);
@@ -3201,6 +4162,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       length: c.length,
       sampleRate: c.sampleRate,
     });
+    const rendered = apply(wmGet, slots, [buffer]);
+    for (let ch = 0; ch < c.channels; ch += 1) {
+      rendered.channels[ch].set(c.out[ch]);
+    }
+    c.out = null;
     setState(c, 'closed');
     c.rendered(buffer);
     fire(

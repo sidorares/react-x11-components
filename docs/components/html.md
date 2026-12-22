@@ -2171,10 +2171,20 @@ them, and to another peer the host can reach.
   An analyser hears what reaches it through gains from a
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
-  Audio's windowed transform, smoothed. Nothing else on a path is
-  rendered, an `OfflineAudioContext` renders silence, its `length` frames
-  of it a task after `startRendering`, with `complete`, stopping where
-  `suspend(time)` asked it to until `resume()`,
+  Audio's windowed transform, smoothed.
+  An `OfflineAudioContext` renders its graph, a quantum of 128 frames at a
+  time, pulled from its destination with each input's channels mixed as
+  Web Audio 1, 1.5.5 has them: constant sources, oscillators from
+  band-limited tables, buffer sources at their rate and detune with their
+  loops, offsets and durations, gains, delays, biquad and IIR filters,
+  stereo panners, wave shapers, channel splitters and mergers, and each
+  `AudioParam`'s automation with what is connected to it added.
+  A cycle with no delay in it is silent, and a delay in a cycle reads what
+  it holds a quantum back at least.
+  A panner, a convolver, a compressor, a worklet's processor and a script
+  processor put out silence there yet.
+  It renders a task after `startRendering`, with `complete`, stopping where
+  `suspend(time)` asked it to until `resume()`.
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
   browser gives what it cannot decode, and nothing is heard, since core has
   no audio output.
