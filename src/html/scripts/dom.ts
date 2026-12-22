@@ -66703,6 +66703,10 @@ export function installDom(
       const limits = name === 'Memory' || name === 'Table';
       return new Proxy(descriptor, {
         get(target: Any, key: PropertyKey): Any {
+          // a runtime that reads `minimum` itself, as V8 in Node 22 does,
+          // is handed none: it is read here, as `initial`, and read beside
+          // that too it would be both
+          if (key === 'minimum' && limits) return undefined;
           let value = Reflect.get(target, key);
           if (key === 'initial' && limits) {
             // `minimum` stands for `initial`, and never beside it
