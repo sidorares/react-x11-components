@@ -88,7 +88,7 @@ test("a form in a frame's document navigates the frame", async () => {
   );
 });
 
-test("a frame given a srcdoc after it loaded shows it, and a step back to it shows it again, where about:srcdoc was fetched", async () => {
+test('a frame given a srcdoc after it loaded shows it, and a step back to it shows it again, where about:srcdoc was fetched', async () => {
   // WPT's content-security-policy/inheritance/iframe-srcdoc-history-
   // inheritance: the navigation the attribute starts reached the host as
   // the address about:srcdoc, which it went to fetch, and the frame showed
