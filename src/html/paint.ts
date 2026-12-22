@@ -200,6 +200,8 @@ import {
   columned,
   DRAWING_SCALE,
   BROKEN_BY,
+  CUT_BLOCKS,
+  CUT_PIECES,
   FADED_BLOCKS,
   GENERATED_FROM,
   PAINT_ORDER,
@@ -1965,6 +1967,24 @@ export function paintCapture(
   bars = null;
   try {
     paintBox(ctx, box, painted);
+    // an inline box broken around blocks is all its pieces and the blocks
+    // that broke it, which stand beside its first piece in the tree
+    // (`breakAround`): a capture of it is of all of them, in the order
+    // they are in the flow
+    if (box.kind === 'inline' && box.cut) {
+      const parts = [
+        ...(CUT_BLOCKS.get(box) ?? []),
+        ...(CUT_PIECES.get(box) ?? []),
+      ];
+      const captured = painted.captured;
+      const own: PaintOptions = captured?.size
+        ? {
+            ...painted,
+            captured: new Set([...captured].filter((b) => !parts.includes(b))),
+          }
+        : painted;
+      for (const part of parts) paintBox(ctx, part, own);
+    }
     // the bars of the scroll containers in it, over it, as the document's
     // are over the document
     paintScrollBars(ctx, tree, painted, box);
@@ -1996,6 +2016,16 @@ function capturedAround(box: Box, options: PaintOptions): boolean {
   if (!captured?.size) return false;
   const top = options.captureTop;
   if (box === top) return false;
+  // a later piece of an inline box broken around blocks, and a block that
+  // broke it, are of the box it captures, beside it in the tree
+  if (top?.cut) {
+    if (
+      CUT_BLOCKS.get(top)?.includes(box) ||
+      CUT_PIECES.get(top)?.includes(box)
+    ) {
+      return false;
+    }
+  }
   for (let at = box.parent; at && at !== top; at = at.parent) {
     if (captured.has(at)) return true;
   }

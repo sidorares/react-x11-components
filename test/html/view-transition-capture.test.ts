@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { cleanup } from 'react-x11/test';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import type { SurfaceLike } from '../../src/html/surfaces.js';
-import { metric, render, view } from './harness.js';
+import { metric, pixelsIn, render, view } from './harness.js';
 import {
   captureClipRect,
   groupTransform,
@@ -181,7 +181,15 @@ interface Captured {
   _vt: {
     entries: Map<
       string,
-      { old: { dense?: boolean; inkWidth: number; inkHeight: number } }
+      {
+        old: {
+          dense?: boolean;
+          inkX: number;
+          inkY: number;
+          inkWidth: number;
+          inkHeight: number;
+        };
+      }
     >;
   } | null;
 }
@@ -245,6 +253,47 @@ metric(
       made[0].matrices.some((m) => m[0] === 0 && m[3] === 0),
       JSON.stringify(made[0].matrices),
     );
+    el.transitionEnd();
+  },
+);
+
+metric(
+  'an inline box broken around a block is captured whole, its pieces and the block in its image and none of them left in the root’s',
+  async () => {
+    // WPT css-view-transitions/inline-with-block-child-old and -new: the
+    // block and the box's last piece stand beside its first piece in the
+    // tree (`breakAround`), and the capture was of the first line alone
+    const { node } = await render(
+      '<style>body{margin:0;font:20px/1 sans-serif}' +
+        'span{view-transition-name:t}.b{width:100px;height:40px;background:#00ff00}</style>' +
+        '<div style="width:250px">x<span>Before<div class="b"></div>After</span></div>',
+      400,
+    );
+    const el = view(node);
+    el.transitionCaptureOld();
+    const old = (el as unknown as Captured)._vt!.entries.get('t')!.old;
+    // its first line, the 40px block and its last line
+    assert.ok(old.inkHeight >= 80, String(old.inkHeight));
+    assert.ok(old.inkWidth >= 100, String(old.inkWidth));
+    // and the block painted in it, where the root's capture, which holds
+    // it in the tree, had taken it for its own and left it out
+    const full = (
+      el as unknown as {
+        _vt: {
+          entries: Map<
+            string,
+            { old: { surface: { getContext(k: string): unknown } } }
+          >;
+        };
+      }
+    )._vt.entries.get('t')!.old;
+    const px = await pixelsIn(full.surface.getContext('2d'), {
+      x: 50 - old.inkX,
+      y: 40 - old.inkY,
+      width: 1,
+      height: 1,
+    });
+    assert.deepEqual([...px], [0, 255, 0, 255]);
     el.transitionEnd();
   },
 );
