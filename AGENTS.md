@@ -5484,6 +5484,15 @@ to the top of the top layer (`setFullscreen`), and a frame's document the
 realm shows goes into its own top layer (`_inShownDocument`, as a popover's
 does), while a request whose document stopped being fully active before its
 update is refused.
+An element of a frame's document the realm runs takes each frame up from it
+fullscreen in the document above, the outermost first, so that document hears
+it first (Fullscreen 2's fullscreenElements), and those frames are marked
+(`fullscreenForFrame`). An exit goes up through the marked frames while each
+document has one fullscreen element (`collectToUnfullscreen`), and where that
+reaches the top-level document, all of the fullscreen goes, the documents
+below included. **Anything new that makes an element fullscreen goes through
+that chain**, or a frame's fullscreen leaves the page beside it.
+A frame's document in another realm makes nothing fullscreen above it yet.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
@@ -9657,7 +9666,11 @@ not before. Three things are load-bearing:
   chooses a `<picture>`'s source for no width, and the page's view, mounted
   after it, asks and tells every image again. **Anything new that mounts a
   view of its own over a frame says so through `framesFollowed`**, or the
-  frame's `load` waits for a view that never says anything.
+  frame's `load` waits for a view that never says anything. A frame sent to
+  `about:blank` waits too, though there is nothing to fetch: told at once, a
+  page that measured what it put in the frame from `onload` read no box,
+  since no view had laid it out. **Anything new that puts a document of the
+  realm's in a frame owes its `load` through `_loadsOwed`.**
 - **An address given to an `<object>` or an `<embed>` during the parse is
   `loadFrames`' to find** (`_framesLoaded`). Loaded as it is set, its `load`
   comes before the first layout, and before the image that sizes it: a page
