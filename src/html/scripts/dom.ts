@@ -45,6 +45,7 @@ import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
+import type { installPayment } from './payment.js';
 import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
@@ -143,6 +144,7 @@ export function installDom(
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
   credentialsApi: typeof installCredentials,
+  paymentApi: typeof installPayment,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -68700,6 +68702,34 @@ export function installDom(
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placeCredentials();
+  // --- payments -------------------------------------------------------------------
+  //
+  // `payment.ts`: the Payment Request API, which no payment handler answers.
+  const PAYMENT = paymentApi({
+    EventTarget,
+    Event,
+    DOMException,
+    idlAttributes,
+    handlerProperty,
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    active: () => !document._unloaded && call('fullyActive') !== false,
+    hasTransientActivation: () => hasTransientActivation(),
+    consumeActivation: () => consumeActivation(),
+    uuid: () => G.crypto.randomUUID(),
+  });
+  /** `payment.ts`'s interfaces: a secure window's alone. */
+  const placePayment = (): void => {
+    for (const name of PAYMENT.names) delete G[name];
+    const made = PAYMENT.interfaces(
+      workerGlobal,
+      call('secureContext') === true,
+    );
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placePayment();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -71471,6 +71501,7 @@ export function installDom(
       } else placeSensors();
       placePressure(service);
       placeCredentials();
+      placePayment();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's

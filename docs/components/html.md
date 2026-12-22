@@ -5653,6 +5653,19 @@ What passes goes to a wallet, of which there is none here, so only its signal en
 `userAgentAllowsProtocol()` is true of OpenID4VP's three presentation protocols, `org-iso-mdoc` and `openid4vci`.
 `conditional` mediation waits for an autofill choice that is never shown, so only its signal ends it.
 
+### Payment Request
+
+`PaymentRequest`, `PaymentResponse`, `PaymentRequestUpdateEvent` and `PaymentMethodChangeEvent` (Payment Request) are a secure window's.
+No payment handler is reached: a wallet, a card sheet and Apple Pay are each a platform's, and none is here.
+So a request is checked as it is made, as the specification checks it, and then no method is supported:
+
+- the constructor refuses no methods (`TypeError`), an identifier that is neither standardized nor an https URL, or one given twice (`RangeError`), data that is no object or will not serialize as JSON, or serializes to more than a mebibyte (`TypeError`), a currency that is not three letters (`RangeError`), an amount that is not digits, and a total below zero (`TypeError`), and duplicate shipping option ids where shipping is requested (`TypeError`);
+- `secure-payment-confirmation`'s data is checked by its own steps (Secure Payment Confirmation, 4.1), and it must be the only method;
+- `canMakePayment()` answers false;
+- `show()` needs the user's activation (`SecurityError`, as Chromium has it) and a fully active document, applies an update it was handed, and then rejects with `NotSupportedError`, which an `abort()` before that turns to `AbortError`.
+
+No `PaymentResponse` is ever made, and `updateWith()` refuses every event a page can hold, none being the user agent's.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
