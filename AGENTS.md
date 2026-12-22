@@ -8025,7 +8025,12 @@ closes a way out a DOM binding opens by accident:
   (`namesUnheard`), and a `Proxy` a page puts on the window's chain keeps such a
   script from running (`namesWatched`), which is `ownData`'s shape again: told
   from anything else without asking it. Anything new on that path keeps to all
-  of these. A page's request is made a hop at a time in `_fetchFor`, so **anything
+  of these. **The window's are its named properties object, under
+  `Window.prototype`** (Web IDL 3.7.4, `windowNames`' `own`), which a frame's
+  window of this realm inherits too, past a named object of its own above
+  `Window.prototype`: so the page's answers nothing while a frame's is asked
+  (`pageNamesQuiet`), and an index is a frame only on a read whose receiver is
+  the window, as `has` cannot tell the window from `Window.prototype`. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
