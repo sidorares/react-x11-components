@@ -589,8 +589,13 @@ export function installTextTracks(D: TextTrackDeps): {
         );
       }
       const start = Number(startTime);
+      // the end is an `unrestricted double`: a cue may last for ever, but
+      // not end at NaN or before all time
       const end = Number(endTime);
-      if (!Number.isFinite(start) || !Number.isFinite(end)) {
+      if (
+        !Number.isFinite(start) ||
+        !(end === Infinity || Number.isFinite(end))
+      ) {
         throw new TypeError(
           "Failed to construct 'VTTCue': The provided double value is non-finite.",
         );
@@ -624,8 +629,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).vertical;
     }
     set vertical(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['', 'rl', 'lr']);
-      if (value !== null) vttState(this).vertical = value;
+      if (value !== null) state.vertical = value;
     }
     get snapToLines(): boolean {
       return vttState(this).snapToLines;
@@ -643,8 +649,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).lineAlign;
     }
     set lineAlign(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['start', 'center', 'end']);
-      if (value !== null) vttState(this).lineAlign = value;
+      if (value !== null) state.lineAlign = value;
     }
     get position(): number | 'auto' {
       return vttState(this).position;
@@ -663,8 +670,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).positionAlign;
     }
     set positionAlign(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['line-left', 'center', 'line-right', 'auto']);
-      if (value !== null) vttState(this).positionAlign = value;
+      if (value !== null) state.positionAlign = value;
     }
     get size(): number {
       return vttState(this).size;
@@ -683,8 +691,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).align;
     }
     set align(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['start', 'center', 'end', 'left', 'right']);
-      if (value !== null) vttState(this).align = value;
+      if (value !== null) state.align = value;
     }
     get text(): string {
       return vttState(this).text;
@@ -752,13 +761,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return regionState(this).lines;
     }
     set lines(v: Any) {
+      // an `unsigned long`, ToUint32's: what is not finite is 0
       const n = Number(v);
-      if (!Number.isFinite(n)) {
-        throw new TypeError(
-          "Failed to set the 'lines' property on 'VTTRegion': Value is not of type 'unsigned long'.",
-        );
-      }
-      regionState(this).lines = Math.trunc(n) >>> 0;
+      regionState(this).lines = Number.isFinite(n) ? Math.trunc(n) >>> 0 : 0;
     }
     get regionAnchorX(): number {
       return regionState(this).regionAnchorX;
@@ -788,8 +793,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return regionState(this).scroll;
     }
     set scroll(v: Any) {
+      const state = regionState(this);
       const value = enumIn(v, ['', 'up']);
-      if (value !== null) regionState(this).scroll = value;
+      if (value !== null) state.scroll = value;
     }
   }
 
@@ -946,7 +952,10 @@ export function installTextTracks(D: TextTrackDeps): {
           line = parsePercent(pos);
           snap = false;
         } else if (/^-?\d+(\.\d+)?$/.test(pos)) {
-          line = Number(pos);
+          // `-0` is the line 0, which the attribute reads as +0
+          line = Number(pos) + 0;
+          // past the largest double is no number the attribute can hold
+          if (!Number.isFinite(line)) line = null;
         }
         if (line === null) continue;
         s.line = line;
@@ -983,8 +992,9 @@ export function installTextTracks(D: TextTrackDeps): {
 
   /** A WebVTT file's cues, or null where it is no WebVTT file. */
   const parseVtt = (input: string): Any[] | null => {
-    let text = input.replace(/\u0000/g, '�');
-    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    const text = input.replace(/\u0000/g, '�');
+    // the BOM was the decoder's to take off (WebVTT 6.1, step 1): a second
+    // is no signature
     const lines = text.split(/\r\n|\r|\n/);
     const head = lines[0] ?? '';
     if (!/^WEBVTT([ \t].*)?$/.test(head)) return null;
@@ -1016,7 +1026,10 @@ export function installTextTracks(D: TextTrackDeps): {
       }
       const first = block[0];
       if (/^NOTE($|[ \t])/.test(first)) continue;
-      if (!seenCue && /^(STYLE|REGION)[ \t]*$/.test(first)) {
+      // a block whose second line holds an arrow is a cue's, which its
+      // timings may then fail, and never a region's (WebVTT 6.1, "collect a
+      // WebVTT block")
+      if (!seenCue && !arrow && /^(STYLE|REGION)[ \t]*$/.test(first)) {
         if (first.startsWith('REGION')) {
           const region = new VTTRegion();
           for (const line of block.slice(1)) {
@@ -1481,6 +1494,29 @@ export function installTextTracks(D: TextTrackDeps): {
       for (const media of watched) sync(media);
     }, 0);
   };
+
+  // an interface's attributes and operations are enumerable, and its
+  // objects say their interface's name (Web IDL 3.7.6, 3.7.7, 3.7.3), which
+  // a class's members and objects do not
+  for (const [made, tag] of [
+    [VTTCue, 'VTTCue'],
+    [VTTRegion, 'VTTRegion'],
+  ] as const) {
+    const proto = (made as Any).prototype;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(proto, name)!;
+      if (d.enumerable) continue;
+      d.enumerable = true;
+      Object.defineProperty(proto, name, d);
+    }
+    if (!Object.prototype.hasOwnProperty.call(proto, Symbol.toStringTag)) {
+      Object.defineProperty(proto, Symbol.toStringTag, {
+        value: tag,
+        configurable: true,
+      });
+    }
+  }
 
   return {
     interfaces: {

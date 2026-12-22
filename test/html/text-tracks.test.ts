@@ -89,6 +89,110 @@ test("VTTCue's settings take what they may and refuse the rest", async () => {
   ]);
 });
 
+test('VTTCue and VTTRegion convert as Web IDL does, and check what they are called on first', async () => {
+  // an end time of Infinity is a cue that lasts, `lines` is ToUint32's, an
+  // enumerated setter on another object throws before it reads the value,
+  // and the members are enumerable and the objects say their names
+  const out = await inPage(
+    '',
+    `var threw = function (fn) {
+       try { fn(); return ''; } catch (e) { return e.name; }
+     };
+     var r = new VTTRegion();
+     var lines = [Infinity, NaN, -1].map(function (v) {
+       r.lines = v;
+       return r.lines;
+     });
+     var vertical = Object.getOwnPropertyDescriptor(VTTCue.prototype, 'vertical');
+     return [
+       new VTTCue(0, Infinity, '').endTime,
+       threw(function () { new VTTCue(0, NaN, ''); }),
+       threw(function () { new VTTCue(0, -Infinity, ''); }),
+       lines,
+       threw(function () { vertical.set.call({}, 'bogus'); }),
+       vertical.enumerable,
+       String(new VTTCue(0, 0, '')),
+       String(r),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    null, // Infinity through JSON
+    'TypeError',
+    'TypeError',
+    [0, 0, 4294967295],
+    'TypeError',
+    true,
+    '[object VTTCue]',
+    '[object VTTRegion]',
+  ]);
+});
+
+test("a WebVTT file's region block ends where a cue's arrow starts one, and line:-0 is 0", async () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    'REGION',
+    'id:foo lines:1',
+    '',
+    'REGION',
+    '--->',
+    'id:foo lines:4',
+    '',
+    '00:00:00.000 --> 00:00:01.000 region:foo',
+    'a',
+    '',
+    '00:00:00.000 --> 00:00:01.000 line:-0',
+    'b',
+    '',
+    `00:00:00.000 --> 00:00:01.000 line:1${'0'.repeat(309)}`,
+    'c',
+  ].join('\n');
+  const logs: string[] = [];
+  const result = await renderX11(
+    h(Html, {
+      source: `<!doctype html><video><track id="t" src="cues.vtt" default></video><script>
+        var t = document.getElementById('t');
+        t.onload = function () {
+          var cues = Array.from(t.track.cues);
+          console.log('out ' + JSON.stringify(cues.map(function (c) {
+            return [c.text, c.region && c.region.lines, String(1 / c.line)];
+          })));
+        };
+        t.onerror = function () { console.log('out "error"'); };
+      </script>`,
+      partial: false,
+      baseUrl: PAGE,
+      onResource: () => null,
+      scripts: {
+        log: (level: string, text: string) => void logs.push(text),
+        fetch: async (request: { url: string }) => ({
+          url: request.url,
+          status: request.url.endsWith('cues.vtt') ? 200 : 404,
+          statusText: '',
+          redirected: false,
+          headers: [['content-type', 'text/vtt']] as [string, string][],
+          body: request.url.endsWith('cues.vtt') ? vtt : '',
+        }),
+      },
+    }),
+    FONTS ? { width: 200, height: 120, fonts: FONTS } : { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('out ')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const line = logs.find((l) => l.startsWith('out '));
+  assert.ok(line, `no answer in:\n${logs.join('\n')}`);
+  result.unmount();
+  // the second REGION block is a failed cue, so foo keeps lines:1; `-0`
+  // is +0, and a line past the largest double is no line: auto
+  assert.deepEqual(JSON.parse(line.slice(4)), [
+    ['a', 1, 'NaN'],
+    ['b', null, 'Infinity'],
+    ['c', null, 'NaN'],
+  ]);
+});
+
 test("a <track>'s WebVTT file is parsed into cues, and a default track is chosen", async () => {
   const vtt = [
     '﻿WEBVTT header text',
