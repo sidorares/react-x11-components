@@ -1295,6 +1295,20 @@ metric(
   },
 );
 
+test("the first line's strut is its ::first-line's font and line height, not the block's", async () => {
+  // The line's root inline box takes the ::first-line style, as Chrome
+  // sets it. The strut was the larger of the two, so a first line set
+  // smaller kept the block's height (css-pseudo/first-line-line-height-002)
+  const { node } = await render(
+    '<style>#d{font:24px/2em monospace;width:200px}' +
+      '#d::first-line{font-size:16px;line-height:1em}</style>' +
+      '<div id="d">first line<br>second line</div>',
+  );
+  const lines = linesOf(view(node), 'd');
+  assert.strictEqual(lines[0].height, 16, 'the first line');
+  assert.strictEqual(lines[1].height, 48, "the block's after it");
+});
+
 metric(
   '::first-line paints its background image and gradient, not only its colour',
   async () => {
