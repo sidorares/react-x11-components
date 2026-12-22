@@ -2819,7 +2819,7 @@ function useDocumentEvents(
     return at && at.element === target ? at.which : undefined;
   };
   const mouse = (ev: X11MouseEvent<DrawnNode>): DomEventInit => ({
-    ...(isTouch(ev) && { pointerType: 'touch' as const }),
+    ...(isTouch(ev) && { pointerType: 'touch' as const, ...contactOf(ev) }),
     ...documentPoint(ev, view.current?.getClientRects()[0]),
     screenX: ev.screenX,
     screenY: ev.screenY,
@@ -3359,6 +3359,23 @@ function isTouch(ev: { nativeEvent?: unknown }): boolean {
     (ev.nativeEvent as { pointerType?: string } | undefined)?.pointerType ===
     'touch'
   );
+}
+
+/** What the backend says of a finger's contact (core's `nativeEvent`): its
+ *  size, device pixels as the event's other measures are, made the
+ *  logical ones a page reads, and its pressure, where it says them. */
+function contactOf(ev: {
+  nativeEvent?: unknown;
+  target?: unknown;
+}): Pick<DomEventInit, 'width' | 'height' | 'pressure'> {
+  const native = ev.nativeEvent as
+    { width?: number; height?: number; pressure?: number } | undefined;
+  const scale = (ev.target as DrawnNode | null)?.scale ?? 1;
+  const out: Pick<DomEventInit, 'width' | 'height' | 'pressure'> = {};
+  if (Number(native?.width) > 0) out.width = Number(native!.width) / scale;
+  if (Number(native?.height) > 0) out.height = Number(native!.height) / scale;
+  if (Number(native?.pressure) > 0) out.pressure = Number(native!.pressure);
+  return out;
 }
 
 /** What a finger's speed as it lets go is read across. */

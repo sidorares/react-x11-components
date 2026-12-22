@@ -1742,6 +1742,7 @@ const keysDown = new Set<number>();
 
 function releaseActions(): void {
   touching = false;
+  contact = {};
   const server = harness?.server;
   if (!server) return;
   for (const button of buttonsDown) server.injectButton(button, false);
@@ -1766,6 +1767,10 @@ type Server = NonNullable<RenderX11Result['server']>;
  * turn as the pixels it was asked to scroll.
  */
 let touching = false;
+/** What the finger's action says of its contact (WebDriver's pointer
+ *  action `width`, `height` and `pressure`), which its events carry as a
+ *  backend's do. */
+let contact: { width?: number; height?: number; pressure?: number } = {};
 const TAGGED = new Set(['mousedown', 'mouseup', 'mousemove']);
 /** The pixels the turn just injected is to say it scrolled, which the
  *  window's next `wheel` carries in notches of core's 48px
@@ -1783,7 +1788,7 @@ function tagInput(win: unknown): void {
   const emit = w.emit;
   w.emit = function (name: string, ev: unknown, ...rest: unknown[]) {
     if (touching && TAGGED.has(name) && ev && typeof ev === 'object') {
-      Object.assign(ev, { pointerType: 'touch', touchId: 1 });
+      Object.assign(ev, { pointerType: 'touch', touchId: 1, ...contact });
     }
     if (name === 'wheel' && wheelOwed && ev && typeof ev === 'object') {
       Object.assign(ev, {
@@ -1844,6 +1849,10 @@ async function perform(
       if (isFinger(source) && type !== 'pause') {
         touching = true;
         if (type === 'pointerUp') lifted = true;
+        contact = {};
+        for (const key of ['width', 'height', 'pressure'] as const) {
+          if (typeof a[key] === 'number') contact[key] = a[key] as number;
+        }
       }
       if (type === 'pause') {
         await wait(Math.min(Number(a.duration ?? 0), 2000));
