@@ -490,6 +490,31 @@ function floatUnit(float: Box, from: Box, into: Gathered): void {
 }
 
 /**
+ * Whether a float is broken as a block in the flow is, its content gathered
+ * as a block's: one that holds something to break between, and nothing that
+ * overflows it, in a box that sets no lines beside it, which a float set whole beside them would keep
+ * apart (CSS Fragmentation 3, 4.1: a float is no monolithic box). Set
+ * whole, a float taller than its column ran past its foot, and what went
+ * on below it in a flex item stood at the top of the next column (WPT's
+ * css-break/float-001 and flexbox/single-line-column-flex-fragmentation-013).
+ */
+function floatBreaks(box: Box, float: Box): boolean {
+  return (
+    !box.lines?.length &&
+    float.kind === 'block' &&
+    !whole(float) &&
+    !sliceable(float) &&
+    // and what it holds ends inside it: one its content overflows goes
+    // whole, its margins with it (WPT's css-break/float-015.tentative)
+    float.children.every(
+      (c) =>
+        !flows(c) ||
+        c.y + c.height <= float.contentY + float.contentHeight + EPS,
+    )
+  );
+}
+
+/**
  * Room in the flow that nothing stands in and no margin makes: what
  * clearance moved a box or a line down by. A break drops a margin beside
  * it (CSS Fragmentation 3, 5.2) and not this, which the columns take as
@@ -658,10 +683,11 @@ function gather(
       under = Math.max(under, child.y + child.height);
     }
     if (child.isFloat && !child.outOfFlow) {
-      floatUnit(child, box, into);
-      continue;
-    }
-    if (!flows(child)) continue;
+      if (!floatBreaks(box, child)) {
+        floatUnit(child, box, into);
+        continue;
+      }
+    } else if (!flows(child)) continue;
     // what overflows a grid item's area takes no part in where the columns
     // break: the grid breaks between its rows, and an item that reaches
     // past the row it is in is cut into the columns after as overflow is,

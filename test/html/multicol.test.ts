@@ -1835,6 +1835,23 @@ test('the items of a flex row are each cut where the columns end', async () => {
   ]);
 });
 
+test('a float that holds something to break between, in a box that sets no lines, is broken as a block is', async () => {
+  // css-break/float-001: a float 200px tall holding a block 160px tall,
+  // which went whole and ran past the first column's foot
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m" style="columns:2"><div id="f" style="float:left;' +
+      'width:100%;height:200px"><div id="c" style="height:160px"></div>' +
+      '</div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(piecesAt(el, 'c', 'm'), [
+    [0, 0, 50, 100],
+    [50, 0, 50, 60],
+  ]);
+});
+
 test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
   const { node } = await render(
     '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
