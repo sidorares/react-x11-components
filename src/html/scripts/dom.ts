@@ -69644,14 +69644,56 @@ export function installDom(
       define('ImageCapture', ImageCapture);
     }
     for (const name of Object.getOwnPropertyNames(rtc)) define(name, rtc[name]);
+    /** A frame's window's `mediaDevices`, which is the page's as long as
+     *  the frame's document is fully active, and after it, as Media
+     *  Capture's steps have it, a `getUserMedia` that has rejected already
+     *  with an `InvalidStateError` and an `enumerateDevices` that never
+     *  settles: the frame taken out keeps the object a page held. */
+    const frameDevices = new WeakMap<object, Any>();
+    const frameMediaDevices = (nav: object, docOf: () => Any): Any => {
+      let made = frameDevices.get(nav);
+      if (made) return made;
+      const page: Any = media.mediaDevices;
+      made = Object.create(page);
+      const active = (): boolean => {
+        const doc = docOf();
+        return !!doc && activeToTheTop(doc);
+      };
+      const own = (name: string, fn: Any): void => {
+        Object.defineProperty(made, name, {
+          value: fn,
+          writable: true,
+          configurable: true,
+        });
+      };
+      for (const name of ['getUserMedia', 'getDisplayMedia']) {
+        own(name, function (this: Any, ...args: Any[]) {
+          if (!active()) {
+            return Promise.reject(
+              new DOMException(
+                'The document is not fully active.',
+                'InvalidStateError',
+              ),
+            );
+          }
+          return reflectApply(page[name], page, args);
+        });
+      }
+      own('enumerateDevices', function (this: Any) {
+        if (!active()) return new Promise(() => {});
+        return reflectApply(page.enumerateDevices, page, []);
+      });
+      frameDevices.set(nav, made);
+      return made;
+    };
     if (media.mediaDevices) {
       // an attribute of `Navigator`'s, as Web IDL has one: on its prototype,
       // and called on anything but this navigator a `TypeError`
       const get = function (this: Any) {
-        if (!NAVIGATOR_DOCS.has(this)) {
-          throw new TypeError('Illegal invocation');
-        }
-        return media.mediaDevices;
+        const docOf = NAVIGATOR_DOCS.get(this);
+        if (!docOf) throw new TypeError('Illegal invocation');
+        if (this === navigator) return media.mediaDevices;
+        return frameMediaDevices(this, docOf);
       };
       Object.defineProperty(get, 'name', { value: 'get mediaDevices' });
       Object.defineProperty(Object.getPrototypeOf(navigator), 'mediaDevices', {
