@@ -697,6 +697,39 @@ function bytesAnswer(
   };
 }
 
+test('a WebAssembly memory, table, global and tag say the type they were made with, and a minimum stands for initial', async () => {
+  // the JS API's type reflection: `type()` on each, `minimum` for
+  // `initial` but never both, `funcref` for `anyfunc`, a memory's and a
+  // table's minimum what they hold now
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var m = new WebAssembly.Memory({ minimum: 1, maximum: 4 });' +
+      'm.grow(1);' +
+      'r.push(JSON.stringify(m.type()), m instanceof WebAssembly.Memory, m.constructor === WebAssembly.Memory);' +
+      'try { new WebAssembly.Memory({ initial: 1, minimum: 1 }); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'r.push(JSON.stringify(new WebAssembly.Table({ element: "funcref", minimum: 2 }).type()));' +
+      'r.push(JSON.stringify(new WebAssembly.Global({ value: "i64", mutable: true }).type()));' +
+      'r.push(JSON.stringify(new WebAssembly.Tag({ parameters: ["i32", "f64"] }).type()));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    [
+      '{"minimum":2,"maximum":4,"shared":false}',
+      true,
+      true,
+      'TypeError',
+      '{"minimum":2,"element":"funcref"}',
+      '{"mutable":true,"value":"i64"}',
+      '{"parameters":["i32","f64"]}',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page compiles WebAssembly, streamed from its fetch, reads a body as its bytes, and is refused with errors of its own', async () => {
   const every = new Uint8Array(256).map((_, i) => i);
   const doc = await hosted(

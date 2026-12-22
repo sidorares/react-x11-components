@@ -2014,6 +2014,14 @@ them, and to another peer the host can reach.
   and `senderCaptureTimeOffset`, which is 0, since the system that
   captured a frame is the one sending it. video-orientation is offered and
   answered, and written into no packet.
+- **A WebAssembly memory, table, global and tag say their type**
+  (the JS API's type reflection proposal, which Firefox and Safari ship):
+  `type()` gives the limits, the element, the value and mutability, or the
+  parameters each was made with, a memory's and a table's minimum being
+  what it holds now.
+  A memory's or a table's descriptor may name `minimum` for `initial`, but
+  not both, and `funcref` is taken where the runtime knows only `anyfunc`.
+  One an instance exported says what can be read of it alone.
 - **A track is transferable** (Media Capture Extensions): to a frame of
   the page's agent cluster, to a dedicated worker, or to itself with
   `structuredClone`, where the track made of it reaches its source back

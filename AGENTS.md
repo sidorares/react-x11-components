@@ -8026,6 +8026,12 @@ closes a way out a DOM binding opens by accident:
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
+- **WebAssembly's type reflection keeps what a constructor was handed**
+  (`reflected`, `madeWith`): a memory's, a table's, a global's and a tag's
+  constructor is a proxy whose construct trap keeps the descriptor, which
+  no native object says, and which the prototype names as its
+  `constructor`. So **anything new that constructs one of them inside the
+  facade asks the proxy, `wasmTypes[name]`, or it has no `type()`**.
 - **Cross-origin isolation is "logical" at most, and that is a decision**
   (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
   host's isolate, so only a process counts, and no process here qualifies yet:
