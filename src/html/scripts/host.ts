@@ -18616,7 +18616,16 @@ export class DomHost {
     else this._frameSources.delete(frame);
     this._carryStorageAccess(frame, url, source, how === 'reload');
     this._frameDocument(frame);
-    this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    // `about:srcdoc` is its `srcdoc`, as it loads (HTML 4.8.5, "process the
+    // iframe attributes", and a step back to an entry of it): never an
+    // address to fetch
+    if (
+      url === 'about:srcdoc' &&
+      frame.name === 'iframe' &&
+      'srcdoc' in frame.attribs
+    ) {
+      this._frameSent.delete(frame);
+    } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
     // an `about:blank` takes the origin and the base URL of the document
     // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
     // the initiator origin snapshot and the about base URL): the frame's own
