@@ -234,7 +234,7 @@ import type {
   MaskTyper,
 } from './layout/boxes.js';
 import type { SelectionStyle } from './css/cascade.js';
-import type { DrawingUnits } from './css/shapes.js';
+import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import type { Element } from './dom.js';
 import {
   imageUrlOf,
@@ -553,6 +553,10 @@ export interface PaintOptions {
     contentArea?: boolean;
   } | null;
   selectionColor: string | null;
+  /** What the page's selection gives the SVG text elements of a drawing it
+   *  holds all the text of, by element (`svgSelectionPaint`): laid over the
+   *  drawing's shape styles (`paintSvg`). Absent or null for none. */
+  svgSelection?: ((svg: Element) => Map<Element, ShapeStyle> | null) | null;
   /** The custom highlights over the document's text (CSS Highlight API
    *  1), the lowest priority first: each a document range in code units
    *  and its name's `::highlight()` styler. Painted as a selection is,
@@ -20561,6 +20565,27 @@ export function svgDraws(box: Box, options: PaintOptions): boolean {
   );
 }
 
+/** A drawing's shape styles with what the page's selection gives the text
+ *  elements it holds all of laid over them (`svgSelection`), and in the key
+ *  a raster of the drawing is kept by. */
+function withSelected(
+  shapes: ShapeStyles | null,
+  picked: Map<Element, ShapeStyle> | null,
+): ShapeStyles | null {
+  if (!picked?.size) return shapes;
+  const of = new Map(shapes?.of ?? []);
+  const said: string[] = [];
+  for (const [el, style] of picked) {
+    of.set(el, { ...of.get(el), ...style });
+    said.push(JSON.stringify(style));
+  }
+  return {
+    of,
+    used: shapes?.used ?? null,
+    key: `${shapes?.key ?? ''}|selected:${picked.size}:${said.join()}`,
+  };
+}
+
 function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (!box.el) return;
   const x = Math.round(box.contentX + options.originX);
@@ -20575,7 +20600,10 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
   let drawing = inlineDrawing(box.el);
-  const shapes = options.shapeStyler?.(box) ?? null;
+  const shapes = withSelected(
+    options.shapeStyler?.(box) ?? null,
+    box.el ? (options.svgSelection?.(box.el) ?? null) : null,
+  );
   // the documents its `<use>`s, and its elements' `url()`s, its rules' among
   // them, name an element of, an icon sprite's, asked for where they are
   // not in, whose arrival paints the box again; one that is in for the
