@@ -123,6 +123,7 @@ import {
   mediaMatches,
   namespaceAt,
   parseMediaQuery,
+  parseStylesheet,
   readIdent,
   specificityOf,
   startsIdent,
@@ -1669,6 +1670,14 @@ const DECORATION_PROPS = new Set([
  *  of their rules is passed over. */
 const CUE_PROPERTIES =
   /^(?:color|opacity|visibility|text-shadow|line-height|white-space|text-combine-upright|ruby-position|text-decoration|background|outline|font)(?:-|$)|^--/;
+
+/** The element a track's STYLE blocks match `::cue`'s originating element
+ *  against: no name, namespace, attribute or parent (`_embeddedInto`). */
+const EMBEDDED_ORIGIN = (() => {
+  const el = new DomElement('', {});
+  el.namespace = '';
+  return el;
+})();
 
 const CUE_ONLY = new WeakMap<Declaration[], Declaration[]>();
 const CUE_NODE_ONLY = new WeakMap<Declaration[], Declaration[]>();
@@ -11004,13 +11013,15 @@ export class Cascade {
     /** The cue's root as `::cue(selector)` matches it: `*`, `:root`, and
      *  `#id` of the cue's identifier (WebVTT 8.2.1). */
     root: Element | null = null,
+    /** The CSS of its track's STYLE blocks. */
+    styles: readonly string[] = [],
   ): ComputedStyle {
     const width = this._viewportWidth;
     const height = this._viewportHeight;
     this._viewportWidth = video.width;
     this._viewportHeight = video.height;
     try {
-      return this._cueStyle(el, elementStyle, root);
+      return this._cueStyle(el, elementStyle, root, styles);
     } finally {
       this._viewportWidth = width;
       this._viewportHeight = height;
@@ -11021,6 +11032,7 @@ export class Cascade {
     el: Element,
     elementStyle: ComputedStyle,
     root: Element | null,
+    styles: readonly string[],
   ): ComputedStyle {
     const index = this._pseudo.cue;
     const candidates: Candidate[] = [];
@@ -11036,6 +11048,7 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('cue')) {
       this._scopedInto(el, 'cue', candidates);
     }
+    if (styles.length) this._embeddedInto(styles, root, true, candidates);
     candidates.sort(byCascade);
     return this._computeStyle(
       el,
@@ -11060,6 +11073,7 @@ export class Cascade {
     node: Element,
     parent: ComputedStyle,
     video: { width: number; height: number },
+    styles: readonly string[] = [],
   ): ComputedStyle {
     const width = this._viewportWidth;
     const height = this._viewportHeight;
@@ -11069,6 +11083,7 @@ export class Cascade {
       const index = this._pseudo['cue-node'];
       const candidates: Candidate[] = [];
       if (index.size > 0) this._matchInto(index, node, candidates);
+      if (styles.length) this._embeddedInto(styles, node, false, candidates);
       candidates.sort(byCascade);
       return this._computeStyle(
         el,
@@ -11082,6 +11097,101 @@ export class Cascade {
       this._viewportWidth = width;
       this._viewportHeight = height;
     }
+  }
+
+  /**
+   * The rules of a track's STYLE blocks a cue's root (`root`, where the
+   * rule may have no argument) or one of its objects takes, as candidates
+   * past the page's at their level, normal or `!important` (WPT's
+   * embedded_style_cascade_priority and its layer twin). The compound
+   * before `::cue` is matched against an element with no name, namespace,
+   * attribute or parent, which the cue's pseudo-elements stand on: so
+   * `:not(video)::cue` and `*|*::cue(b)` match, and `video::cue` or
+   * `* ::cue(i)` do not (WebVTT 6.1's "hypothetical document").
+   */
+  private _embeddedInto(
+    styles: readonly string[],
+    stand: Element | null,
+    root: boolean,
+    out: Candidate[],
+  ): void {
+    const width = this.viewportWidth / this.scale;
+    const height = this.viewportHeight / this.scale;
+    for (const text of styles) {
+      for (const rule of this._embeddedRules(text)) {
+        const cue = /^([^]*?)::cue(?:\(\s*([^]*?)\s*\))?$/i.exec(
+          rule.selector.replace(/^\s+|\s+$/g, ''),
+        );
+        if (!cue) continue;
+        const [, origin, arg] = cue;
+        if (arg === undefined ? !root : !stand) continue;
+        if (
+          !mediaMatches(
+            rule.media,
+            width,
+            this.preferredScheme,
+            height,
+            this.scale,
+            this.reducedMotion,
+            this.scripting,
+            this.screen,
+            this.display,
+          )
+        ) {
+          continue;
+        }
+        // white space before `::cue` is a descendant combinator: `* ::cue`
+        // is the pseudo-element of an element inside another
+        const of = /\s$/.test(origin) && origin.trim() ? `${origin}*` : origin;
+        if (of.trim() && !this._embeddedMatch(of, EMBEDDED_ORIGIN)) continue;
+        if (arg !== undefined && !this._embeddedMatch(arg, stand!)) continue;
+        const at = out.length;
+        pushRule(out, rule, Origin.Author);
+        for (let i = at; i < out.length; i += 1) {
+          const c = cueOnly(out[i], arg !== undefined);
+          // the far end of its level: an outer context's normal
+          // declarations win, and an inner one's `!important` ones
+          out[i] = {
+            ...c,
+            context: c.origin === Origin.AuthorImportant ? 1 : -1,
+          };
+        }
+      }
+    }
+  }
+
+  private readonly _embeddedSheets = new Map<string, StyleRule[]>();
+  private readonly _embeddedMatchers = new Map<
+    string,
+    ((el: Element) => boolean) | null
+  >();
+
+  private _embeddedRules(text: string): StyleRule[] {
+    let rules = this._embeddedSheets.get(text);
+    if (!rules) {
+      // a URL in one is a `data:` URL, or nothing: no STYLE block fetches
+      // (WebVTT 6.1, and WPT's embedded_style_urls), so a declaration
+      // naming another is dropped as one that does not parse
+      rules = parseStylesheet(text).rules.map((rule) => {
+        const kept = rule.declarations.filter(
+          (d) => !/url\(\s*(?!['"]?\s*data:)/i.test(d.value),
+        );
+        return kept.length === rule.declarations.length
+          ? rule
+          : { ...rule, declarations: kept };
+      });
+      this._embeddedSheets.set(text, rules);
+    }
+    return rules;
+  }
+
+  private _embeddedMatch(selector: string, el: Element): boolean {
+    let match = this._embeddedMatchers.get(selector);
+    if (match === undefined) {
+      match = this._compile(selector);
+      this._embeddedMatchers.set(selector, match);
+    }
+    return !!match && match(el);
   }
 
   backdropStyleFor(el: Element, elementStyle: ComputedStyle): ComputedStyle {
