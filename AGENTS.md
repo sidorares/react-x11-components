@@ -2330,6 +2330,11 @@ widget draws in reads its colours from the theme in force, or from
 `fieldChrome`'s scheme**, never from `look` directly, and the UA sheet's
 control rules name system colours rather than the look's values, so a
 control the page styles builds on its scheme's colours as well.
+An element's `accent-color` is its widget's accent the same way
+(`ControlRect.accent`, `accented`): a theme over the palette in force, a
+translucent one made opaque over its scheme's `Canvas` as Chrome draws it
+(`accentOf`). It is an inherited passive property, so it is read from
+`passiveInherited`, never `passive`, which reads it as unset.
 **A control `field-sizing: content` sizes is measured from what it holds**
 (`sizedByContent`, CSS Basic UI 4, 5.1): a field's value or its placeholder,
 a text area's lines, the option a drop-down shows. What is typed lives in

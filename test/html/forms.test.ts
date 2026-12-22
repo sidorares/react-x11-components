@@ -308,6 +308,46 @@ test("a hint no rule colours is the palette's muted ink, and Chrome's in the oth
   );
 });
 
+test("a checkbox's accent-color is the accent its widget is drawn in, a translucent one over the canvas", async () => {
+  // CSS UI 4, 6.1. Ignored, every checked box was the palette's accent,
+  // whatever the page said (WPT's css-ui/accent-color-checkbox-checked-001)
+  const { node } = await render(
+    '<input type=checkbox checked style="accent-color: red">' +
+      '<input type=checkbox checked style="accent-color: rgba(0, 0, 255, 0.5)">' +
+      '<input type=checkbox checked>',
+  );
+  const el = view(node);
+  await waitFor(() =>
+    assert.strictEqual(
+      (el as unknown as { _controls: unknown[] })._controls.length,
+      3,
+    ),
+  );
+  const accents = (
+    el as unknown as { _controls: { accent?: string }[] }
+  )._controls.map((r) => r.accent);
+  assert.deepStrictEqual(accents, [
+    'rgb(255, 0, 0)',
+    'rgb(128, 128, 255)',
+    undefined,
+  ]);
+  // and the checked well is filled with it
+  const fills: string[] = [];
+  const walk = (n: { props?: { style?: unknown }; children?: unknown[] }) => {
+    const style = Object.assign(
+      {},
+      ...[n.props?.style].flat(Infinity).filter(Boolean),
+    ) as Record<string, unknown>;
+    if (typeof style.backgroundColor === 'string') {
+      fills.push(style.backgroundColor);
+    }
+    for (const c of n.children ?? []) walk(c as typeof n);
+  };
+  walk(screen.getByTestName('doc') as never);
+  assert.ok(fills.includes('rgb(255, 0, 0)'), 'red well');
+  assert.ok(fills.includes('rgb(128, 128, 255)'), 'the blue over white');
+});
+
 test("a control in the scheme the palette is not is Chrome's control in that scheme", async () => {
   // Hacker News names no colour scheme, so Chrome draws its comment box
   // and its submit button light on a dark desktop: `normal` is the

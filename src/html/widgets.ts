@@ -2209,12 +2209,12 @@ function renderControl(
           // accessibility tree
           ...(ariaHidden(el) && { 'aria-hidden': true }),
         },
-        browser
+        browser || rect.accent
           ? h(
               ThemeProvider,
               {
-                value: BROWSER_CONTROLS[browser],
-                colorScheme: browser,
+                value: accented(browser && BROWSER_CONTROLS[browser], rect),
+                ...(browser && { colorScheme: browser }),
                 style: FILL,
               },
               widget,
@@ -2224,6 +2224,27 @@ function renderControl(
     ),
   );
   return mounted;
+}
+
+/**
+ * The palette a control's widget is drawn in where it is not the palette in
+ * force: a browser's for the other colour scheme, and the element's
+ * `accent-color` as its accent (CSS UI 4, 6.1), which a checkbox, a radio
+ * button and a range draw what is checked or filled in. Ignored, every
+ * checkbox was the palette's blue (WPT's css-ui/accent-color-checkbox-
+ * checked-001).
+ */
+function accented(
+  palette: BrowserPalette | false | null,
+  rect: ControlRect,
+): Partial<Theme> {
+  if (!rect.accent) return palette || {};
+  return {
+    ...(palette || {}),
+    accent: rect.accent,
+    accentHover: rect.accent,
+    accentActive: rect.accent,
+  };
 }
 
 /**
