@@ -1280,8 +1280,15 @@ function mountable(box: Box, filters = true): boolean {
     if (matrix && evenScaleOf(matrix) === null) return false;
     if (at.style.clipPath || masked(at.style)) return false;
     // a filter is run over the pixels the document draws, which a player
-    // over them is not
-    if (filters && at.style.filter !== null) return false;
+    // over them is not, and so is a blend with what is under it (WPT's
+    // compositing/mix-blend-mode-iframe-parent): a frame that blends is
+    // drawn as a picture by the document, as one under a filter is
+    if (
+      filters &&
+      (at.style.filter !== null || at.style.mixBlendMode !== 'normal')
+    ) {
+      return false;
+    }
   }
   return true;
 }
