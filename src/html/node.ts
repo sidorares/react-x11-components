@@ -97,13 +97,14 @@ import type {
 } from './scripts/scripted.js';
 import {
   findTextDirective,
+  foldQuery,
   parseTextDirectives,
   searchTextOf,
   splitFragment,
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { compareDocumentPosition, findOne } from 'domutils';
+import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
 import type { InvalidateReason } from '../internal/invalidate.js';
@@ -2242,6 +2243,9 @@ export class HtmlViewNode extends Node {
   /** The element the fragment of the document's URL names, `:target`
    *  (`_updateBase`). */
   private _target: Element | null = null;
+  /** What the first text directive's match indicates, where the fragment
+   *  names no element (`_targetFromText`). */
+  private _textTarget: Element | null = null;
   /** The document and fragment `_target` was last found for, which a
    *  change that cannot move it keeps (`targetMayMove`). */
   private _sought: { document: Document; fragment: string } | null = null;
@@ -3901,7 +3905,8 @@ export class HtmlViewNode extends Node {
       sought.fragment === fragment &&
       !targetMayMove(changes, fragment, this._target)
         ? this._target
-        : indicatedElement(this._source.document, fragment);
+        : (indicatedElement(this._source.document, fragment) ??
+          (fragment ? null : this._textTarget));
     this._sought = { document: this._source.document, fragment };
     if (target !== this._target) {
       this._target = target;
@@ -3942,6 +3947,7 @@ export class HtmlViewNode extends Node {
     const doc = this._source.document;
     const had = this._targetText;
     if (had && had.directive === directive && had.document === doc) return;
+    this._textTarget = null;
     const directives = directive ? parseTextDirectives(directive) : [];
     this._targetText = directives.length
       ? {
@@ -3975,11 +3981,23 @@ export class HtmlViewNode extends Node {
    * 3.5.1): what a navigation to the fragment scrolls into view, centred.
    * Sought first, laid out; null where none matched.
    */
+  /** What `:target` is from the first text directive's match, where the
+   *  fragment names no element (`_targetFromText`). */
+  textTarget(): Element | null {
+    return this._textTarget;
+  }
+
   textFragmentElement(): Element | null {
     // nothing to lay out for where the URL has no text directive
     if (!this._targetText?.directives.length) return null;
     this._prepare(this.abs.width || 1);
     this._seekTargetText();
+    // and again where that revealed what a `content-visibility: auto`
+    // element skipped (`_revealForDirectives`), which a layout builds
+    if (this._targetText && !this._targetText.sought) {
+      this._prepare(this.abs.width || 1);
+      this._seekTargetText();
+    }
     const range = this._targetText?.ranges.find(Boolean);
     if (!range) return null;
     let at: AnyNode | null = range.sc;
@@ -4015,7 +4033,63 @@ export class HtmlViewNode extends Node {
       found = true;
     }
     if (t.ranges.every(Boolean)) t.done = true;
-    if (found) this.invalidate();
+    else this._revealForDirectives(t);
+    if (found) {
+      this._targetFromText(t.ranges.find(Boolean)!);
+      this.invalidate();
+    }
+  }
+
+  /** Where the URL's fragment names no element, the first text directive's
+   *  match is what it indicates, and `:target` is the nearest element
+   *  around both of its ends, as Blink and WebKit have it (WPT's
+   *  content-visibility-048 reads it). */
+  private _targetFromText(range: { sc: AnyNode; ec: AnyNode }): void {
+    if (this._target && this._target !== this._textTarget) return;
+    const around = (node: AnyNode | null): Element[] => {
+      const out: Element[] = [];
+      for (let at = node; at; at = at.parent as AnyNode | null) {
+        if (isElement(at)) out.push(at);
+      }
+      return out;
+    };
+    const ends = new Set(around(range.ec));
+    const target = around(range.sc).find((el) => ends.has(el)) ?? null;
+    this._textTarget = target;
+    if (!target || target === this._target) return;
+    this._target = target;
+    const cascade = this._cascade;
+    cascade?.setTarget(target);
+    if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
+  }
+
+  /** What a `content-visibility: auto` element skips is searched too (CSS
+   *  Containment 2, 4.1, which has it "searchable" by find-in-page and text
+   *  fragments): one whose text holds where a directive not found yet
+   *  starts is made relevant to the user, which builds what it holds, and
+   *  the tree after is searched again. */
+  private _revealForDirectives(t: {
+    directives: TextDirective[];
+    ranges: unknown[];
+    sought: BoxTree | null;
+  }): void {
+    if (![...this._autoStates.values()].some(Boolean)) return;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .flatMap((d) => [d.start, d.end ?? ''])
+      .map((part) => foldQuery(part).trim())
+      .filter(Boolean);
+    if (!wanted.length) return;
+    let revealed = false;
+    for (const [el, skipped] of this._autoStates) {
+      if (!skipped) continue;
+      const held = foldQuery(textContent(el));
+      if (!wanted.some((w) => held.includes(w))) continue;
+      // from what it holds, since what is revealed is around that
+      const first = el.children[0] as Element | undefined;
+      if (first && this.revealSkipped(first)) revealed = true;
+    }
+    if (revealed) t.sought = null;
   }
 
   /**
