@@ -2199,6 +2199,9 @@ them, and to another peer the host can reach.
   as its clock goes, heard nowhere, so a processor a page waits on runs.
   A source not started, or played out, is no input of what it feeds, so it
   adds no channels, as Web Audio 1, 1.8 has a node actively processing.
+  An analyser in an offline render analyses what reaches it, down-mixed to
+  mono, whether or not it reaches the destination; a realtime context's
+  analyser hears its streams, as above.
   A panner pans by the source's azimuth from the listener with equal
   power, `HRTF` the same way since no head-related responses are here, at
   the gains of its distance model and its cone.

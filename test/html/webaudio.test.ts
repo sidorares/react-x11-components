@@ -428,6 +428,33 @@ test('a panner pans a source by its azimuth from the listener with equal power, 
   ]);
 });
 
+test('an offline render hands an analyser its input down-mixed to mono, whether or not it reaches the destination', async () => {
+  // Web Audio 1, 1.8: its time-domain data is the newest fftSize frames,
+  // and its frequency data a peak at a sine's bin
+  const r = await said(`
+    const rate = 8192;
+    const ctx = new OfflineAudioContext(1, 1024, rate);
+    const tone = new OscillatorNode(ctx, { frequency: rate / 16 });
+    const analyser = new AnalyserNode(ctx, { fftSize: 64, smoothingTimeConstant: 0 });
+    // stereo into it: the analysis is of the two halved and summed
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    tone.connect(merger, 0, 0);
+    tone.connect(merger, 0, 1);
+    merger.connect(analyser);
+    tone.start();
+    await ctx.startRendering();
+    const wave = new Float32Array(64);
+    analyser.getFloatTimeDomainData(wave);
+    const db = new Float32Array(32);
+    analyser.getFloatFrequencyData(db);
+    let peak = 0;
+    for (let k = 1; k < 32; k += 1) if (db[k] > db[peak]) peak = k;
+    // the newest frames are the last of the quanta rendered
+    out([Math.round(Math.max(...wave) * 1000) / 1000, peak]);
+  `);
+  assert.deepEqual(r, [1, 4]);
+});
+
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
   // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
   // constant fed back through a delay of no time adds itself a quantum on;
