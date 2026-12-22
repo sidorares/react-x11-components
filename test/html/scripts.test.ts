@@ -26538,6 +26538,18 @@ test("Fullscreen's and Pointer Lock's attributes check what they are called on, 
   );
 });
 
+/** A button by its name once it is laid out: one a fullscreen element made
+ *  inert is mounted again as the fullscreen lets go, and on a slow runner a
+ *  press can come before its widget has a rect. */
+async function laidOutButton(name: string): Promise<DrawnNode> {
+  let button: DrawnNode | null = null;
+  await waitFor(() => {
+    button = screen.getByRole('button', { name }) as DrawnNode;
+    assert.ok(button.abs.width > 0, `button ${name} is laid out`);
+  });
+  return button!;
+}
+
 test("a frame's document the page's realm shows has a fullscreen element of its own, and a request whose frame went is refused", async () => {
   // WPT's document-exit-fullscreen-nested-in-direct-fullscreen-iframe and
   // element-request-fullscreen-and-remove-iframe
@@ -26564,7 +26576,7 @@ test("a frame's document the page's realm shows has a fullscreen element of its 
   // the frame fullscreen makes the page's buttons inert for a while, and
   // a widget mounts again as it lets go
   for (const name of ['1', '2']) {
-    await userEvent.click(screen.getByRole('button', { name }) as DrawnNode);
+    await userEvent.click(await laidOutButton(name));
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
@@ -26669,9 +26681,7 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
   // a widget a fullscreen element blocks is mounted again as it lets go,
   // so each press asks for the buttons as they are
   for (let i = 0; i < 4; i += 1) {
-    await userEvent.click(
-      screen.getByRole('button', { name: String(i + 1) }) as DrawnNode,
-    );
+    await userEvent.click(await laidOutButton(String(i + 1)));
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(

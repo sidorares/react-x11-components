@@ -2846,6 +2846,7 @@ export function copyComputedStyle(from: ComputedStyle): ComputedStyle {
   const axis = CLIPPED_AXIS.get(from);
   if (axis) CLIPPED_AXIS.set(out, axis);
   if (INLINE_BEFORE_ABSOLUTE.has(from)) INLINE_BEFORE_ABSOLUTE.add(out);
+  if (INLINIFYING.has(from)) INLINIFYING.add(out);
   return out;
 }
 
@@ -14680,6 +14681,54 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
       return;
     case 'inline-table':
       style.display = 'table';
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * The inline boxes that inlinify what they hold, as a ruby does (CSS Ruby
+ * 1, 2.1): an inline box in a ruby passes it on to its own children, so a
+ * block in a `<b>` in a ruby is inline-level too (WPT's
+ * ruby-inlinize-recursive-simple).
+ */
+export const INLINIFYING = new WeakSet<ComputedStyle>();
+
+/** Whether a style inlinifies the in-flow boxes its children make: a ruby
+ *  container or an internal ruby box, or an inline box in one
+ *  (`INLINIFYING`). */
+export function inlinifiesChildren(parent: ComputedStyle): boolean {
+  return parent.rubyKind !== null || INLINIFYING.has(parent);
+}
+
+/**
+ * Make an in-flow box inline-level, as what a ruby holds is (CSS Display 3,
+ * 2.7, "inlinify"): its outer display inline, and a flow inner display
+ * `flow-root`, so a block is an inline-block, and a table and a flex box
+ * their inline kinds. An inline box goes on inlinifying what it holds. An
+ * out-of-flow box is left as `blockify` made it.
+ */
+export function inlinify(style: ComputedStyle): void {
+  if (
+    style.float !== 'none' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed'
+  ) {
+    return;
+  }
+  switch (style.display) {
+    case 'block':
+      if (style.rubyKind === null) style.display = 'inline-block';
+      return;
+    case 'inline':
+      INLINIFYING.add(style);
+      return;
+    case 'table':
+      style.display = 'inline-table';
+      return;
+    case 'flex':
+      style.display = 'inline-flex';
       return;
     default:
       return;

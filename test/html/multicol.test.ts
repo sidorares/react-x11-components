@@ -953,6 +953,23 @@ test('a float that outlasts the flow beside it is cut where the column ends', as
   assert.deepStrictEqual(at(el, 'b', 'm'), [120, 0, 80, 40], 'and the box');
 });
 
+test('a float that holds something to break between, in a box that sets no lines, is broken as a block is', async () => {
+  // css-break/float-001: a float 200px tall holding a block 160px tall,
+  // which went whole and ran past the first column's foot
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m" style="columns:2"><div id="f" style="float:left;' +
+      'width:100%;height:200px"><div id="c" style="height:160px"></div>' +
+      '</div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(piecesAt(el, 'c', 'm'), [
+    [0, 0, 50, 100],
+    [50, 0, 50, 60],
+  ]);
+});
+
 metric(
   'a line set below a float is a line of its block still, and the room above it is cut',
   async () => {
@@ -1833,6 +1850,25 @@ test('the items of a flex row are each cut where the columns end', async () => {
     [35, 0, 15, 100],
     [60, 0, 15, 50],
   ]);
+});
+
+test('the room a flex row leaves between its items is cut by the columns as room is, and an item at the end of its line stays there', async () => {
+  // single-line-row-flex-fragmentation-043: the line is 280px tall, one
+  // item at its start and one at its end, with nothing between them. The
+  // room went with no unit, and the item at its end stood in the second
+  // column's top, under the first
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m"><div style="display:flex;height:280px">' +
+      '<div id="a" style="contain:size;width:10px;height:40px;' +
+      'align-self:start"></div><div id="b" style="contain:size;width:10px;' +
+      'height:40px;align-self:end"></div></div></div>',
+    200,
+  );
+  const el = view(node);
+  const m = boxOf(el, 'm');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x - m.x, b.y - m.y], [60, 40]);
 });
 
 test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
@@ -2776,6 +2812,22 @@ test('a multicol container its content sizes is balanced over what is positioned
     [50, 0, 25, 100],
     [75, 0, 25, 100],
   ]);
+});
+
+test('a box positioned in a balanced container that fits one column after the container is laid out again keeps no pieces of the first cut', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-084: one column of 63px
+  // of flow, and a box positioned 50px down it 50px tall. Laid out again
+  // 100px tall for how far the box reached, the box fits the column, and
+  // kept the two pieces the first cut made of it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:1;width:100px"><div style="height:50px">' +
+      '</div><div style="position:relative;height:13px"><div id="a" ' +
+      'style="position:absolute;width:100%;height:50px"></div></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'm').height, 100);
+  assert.deepStrictEqual(piecesAt(el, 'a', 'm'), []);
 });
 
 test('a multicol container is laid out once more for what is positioned in it, and no more', async () => {

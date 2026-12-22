@@ -243,7 +243,7 @@ import {
   combinedMarkerRun,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
-import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
+import { marginTrimOf } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -4526,24 +4526,53 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   } else EMPTY_BASE_BASELINES.delete(base);
   let top = base.y;
   let bottom = base.y + base.height;
-  for (const annotation of ruby.annotations) {
-    const position = passiveValue(
-      annotation.style.passiveInherited,
-      'ruby-position',
-    );
+  for (let i = 0; i < ruby.annotations.length; i++) {
+    const annotation = ruby.annotations[i];
+    const position = ruby.positions[i];
     const below = position.includes('under');
-    const y = below ? under : over - annotation.height;
+    // an annotation's margins, borders and padding down the column take
+    // room there, as an interlinear annotation's box does (CSS Ruby 1,
+    // 3.3): its `<rt>` is an inline box in the holder, whose own edges
+    // down a line take none (WPT's interlinear-block-margin-box)
+    const { before, after } = blockEdgesOf(annotation);
+    const y = below ? under + before : over - annotation.height - after;
     translate(annotation, 0, y - annotation.y);
-    if (below) under += annotation.height;
-    else over -= annotation.height;
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y + annotation.height);
+    const extent = before + annotation.height + after;
+    if (below) under += extent;
+    else over -= extent;
+    top = Math.min(top, y - before);
+    bottom = Math.max(bottom, y + annotation.height + after);
   }
   const contentTop = column.y + column.borderTop + column.padTop;
   if (top !== contentTop) {
     for (const child of column.children) translate(child, 0, contentTop - top);
   }
   column.height = bottom - top + column.verticalExtra;
+}
+
+/** The margins, borders and padding an annotation's inline boxes have at
+ *  its top and its bottom: of the `<rt>` the holder holds, or of an `<rtc>`
+ *  and the `<rt>` in it. */
+function blockEdgesOf(annotation: Box): { before: number; after: number } {
+  let before = 0;
+  let after = 0;
+  for (let at: Box | undefined = annotation.children[0]; at;) {
+    if (at.kind !== 'inline') break;
+    // an inline box keeps no margins down its line, so they are read from
+    // its style, a percentage of the annotation's width
+    const width = annotation.contentWidth;
+    before +=
+      (resolveOrNull(at.style.marginTop, width) ?? 0) +
+      at.borderTop +
+      at.padTop;
+    after +=
+      (resolveOrNull(at.style.marginBottom, width) ?? 0) +
+      at.borderBottom +
+      at.padBottom;
+    if (at.style.rubyKind !== 'ruby-text-container') break;
+    at = at.children.find((child) => child.kind === 'inline');
+  }
+  return { before, after };
 }
 
 /**

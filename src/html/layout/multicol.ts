@@ -490,6 +490,31 @@ function floatUnit(float: Box, from: Box, into: Gathered): void {
 }
 
 /**
+ * Whether a float is broken as a block in the flow is, its content gathered
+ * as a block's: one that holds something to break between, and nothing that
+ * overflows it, in a box that sets no lines beside it, which a float set whole beside them would keep
+ * apart (CSS Fragmentation 3, 4.1: a float is no monolithic box). Set
+ * whole, a float taller than its column ran past its foot, and what went
+ * on below it in a flex item stood at the top of the next column (WPT's
+ * css-break/float-001 and flexbox/single-line-column-flex-fragmentation-013).
+ */
+function floatBreaks(box: Box, float: Box): boolean {
+  return (
+    !box.lines?.length &&
+    float.kind === 'block' &&
+    !whole(float) &&
+    !sliceable(float) &&
+    // and what it holds ends inside it: one its content overflows goes
+    // whole, its margins with it (WPT's css-break/float-015.tentative)
+    float.children.every(
+      (c) =>
+        !flows(c) ||
+        c.y + c.height <= float.contentY + float.contentHeight + EPS,
+    )
+  );
+}
+
+/**
  * Room in the flow that nothing stands in and no margin makes: what
  * clearance moved a box or a line down by. A break drops a margin beside
  * it (CSS Fragmentation 3, 5.2) and not this, which the columns take as
@@ -611,6 +636,8 @@ function gather(
     });
     return first && last ? [first, last] : null;
   }
+  // where this box's units start, for the room its items leave
+  const unitsFrom = into.units.length;
   // a forced break after the box before, which comes before this one
   let pending = false;
   // where the item that forces a break after it ends, in a box whose items
@@ -658,10 +685,11 @@ function gather(
       under = Math.max(under, child.y + child.height);
     }
     if (child.isFloat && !child.outOfFlow) {
-      floatUnit(child, box, into);
-      continue;
-    }
-    if (!flows(child)) continue;
+      if (!floatBreaks(box, child)) {
+        floatUnit(child, box, into);
+        continue;
+      }
+    } else if (!flows(child)) continue;
     // what overflows a grid item's area takes no part in where the columns
     // break: the grid breaks between its rows, and an item that reaches
     // past the row it is in is cut into the columns after as overflow is,
@@ -888,10 +916,45 @@ function gather(
     shunning ||= avoidInside === true;
   }
   if (emptyGrid) gridRoom(box.contentY + box.contentHeight);
+  // what a single-line flex container's items leave between them down the
+  // strip is room of its own height a break may fall in, as in a box with nothing in
+  // it (CSS Flexbox 1, 10): an item aligned to the end of a tall line stood
+  // under the one aligned to its start in the next column, with the room
+  // between them gone (WPT's css-break/flexbox/single-line-row-flex-
+  // fragmentation-043). Between a multi-line one's lines is the gap a
+  // break truncates, as it does a margin, and no room
+  if (
+    box.kind === 'flex' &&
+    (box.style.display === 'flex' || box.style.display === 'inline-flex') &&
+    box.style.flexWrap === 'nowrap' &&
+    // a grid has the same kind and display, and breaks between its rows,
+    // whose gaps a break truncates
+    !box.style.grid &&
+    !box.style.columns
+  ) {
+    flexRoom(into, unitsFrom, box);
+  }
   if (laning) laneSets(itemsAt, into, lined, areas);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
+}
+
+/** Room for the stretches of a flex container's strip, from its first unit
+ *  to its last, that none of its units cover. */
+function flexRoom(into: Gathered, from: number, box: Box): void {
+  const units = into.units
+    .slice(from)
+    .filter((u) => u.bottom > u.top + EPS)
+    .sort((a, b) => a.top - b.top);
+  if (units.length < 2) return;
+  let reached = units[0].bottom;
+  const gaps: [number, number][] = [];
+  for (const unit of units.slice(1)) {
+    if (unit.top > reached + EPS) gaps.push([reached, unit.top]);
+    reached = Math.max(reached, unit.bottom);
+  }
+  for (const [top, bottom] of gaps) space(top, bottom, box, into);
 }
 
 /** Where each item of a grid ends its area down the strip, the end of the
@@ -3396,6 +3459,17 @@ export function stripStatic(box: Box): {
  * what is positioned against it, and for an anchor reference to it.
  * `move` moves it, and what it holds, but for `stays`.
  */
+/** Drops the pieces a box, and what it holds in its flow, were cut into. */
+function forgetPieces(box: Box): void {
+  COLUMN_PIECES.delete(box);
+  for (const child of box.children) {
+    if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    forgetPieces(child);
+  }
+}
+
 export function cutIntoColumns(
   box: Box,
   geometry: ColumnGeometry,
@@ -3430,6 +3504,12 @@ export function cutIntoColumns(
   // what runs on, as Blink fragments an out-of-flow box's overflow (WPT's
   // css-break/out-of-flow-in-multicolumn-002)
   if (Math.min(flowReach(box), clip) <= endOf(c) + EPS) {
+    // and none of it in pieces an earlier cut made: a container balanced
+    // over what is positioned in it is laid out a second time, taller
+    // (`stripReach`), where the box cut in two the first time fits one
+    // column, and kept its pieces (WPT's css-break/out-of-flow-in-
+    // multicolumn-084)
+    if (columned.any) forgetPieces(box);
     const dx = geometry.dx(c);
     const dy = geometry.dy(c);
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
