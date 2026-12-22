@@ -203,6 +203,7 @@ async function hosted(
      *  answered with: whether to leave it. */
     prompt?: () => boolean;
     userAgent?: string;
+    globalPrivacyControl?: boolean;
     scheme?: 'light' | 'dark';
     pane?: number;
     scale?: number;
@@ -239,6 +240,7 @@ async function hosted(
   } as Hosted;
   const seams: ScriptsOptions = {
     userAgent: options.userAgent ?? 'test',
+    globalPrivacyControl: options.globalPrivacyControl,
     language: 'en-US',
     viewport: () => ({
       width: 400,
@@ -4284,6 +4286,28 @@ test('navigator.platform is the one the user agent names, in a worker as on the 
   assert.equal(
     (await settled(other, 'out', (t) => t !== '', 15000)).split('|')[0],
     'Linux x86_64',
+  );
+});
+
+test('navigator.globalPrivacyControl is the host’s, in a worker as on the page', async () => {
+  const page =
+    '<p id="out"></p><script>' +
+    "var src = \"postMessage(navigator.globalPrivacyControl + ' ' + Object.hasOwn(WorkerNavigator.prototype, 'globalPrivacyControl'));\";" +
+    'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+    'w.onmessage = function (e) {' +
+    '  document.getElementById("out").textContent = navigator.globalPrivacyControl + "|" + e.data; };' +
+    '</script>';
+  const on = await hosted(page, { globalPrivacyControl: true });
+  assert.equal(
+    await settled(on, 'out', (t) => t !== '', 15000),
+    'true|true true',
+    on.logs.join('\n'),
+  );
+  cleanup();
+  const off = await hosted(page);
+  assert.equal(
+    (await settled(off, 'out', (t) => t !== '', 15000)).split('|')[0],
+    'false',
   );
 });
 

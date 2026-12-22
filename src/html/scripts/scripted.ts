@@ -500,6 +500,12 @@ export interface HtmlScripts {
    *  browser's two agree: `MacIntel` for a Mac's, `Win32` for Windows',
    *  and `Linux x86_64` where it names neither. */
   userAgent?: string;
+  /** `navigator.globalPrivacyControl` (Global Privacy Control): whether
+   *  the user asks sites not to sell or share what they learn of them.
+   *  Default false. A network that sends the page's requests says so with
+   *  `Sec-GPC` where it is told the same (`HtmlNetwork`'s
+   *  `globalPrivacyControl`). */
+  globalPrivacyControl?: boolean;
   /** `navigator.language`. Default the runtime's locale. */
   language?: string;
   /** What a media element's `canPlayType` answers for a MIME type: whether
@@ -1072,6 +1078,7 @@ export function useScriptedHtml(
   const options: ScriptsOptions = {
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
+    globalPrivacyControl: config.globalPrivacyControl === true,
     get charset() {
       return latest.current.props.charset;
     },

@@ -380,6 +380,9 @@ export function useScripts(
     get userAgent() {
       return latest.current.userAgent;
     },
+    get globalPrivacyControl() {
+      return latest.current.globalPrivacyControl;
+    },
     get language() {
       return latest.current.language;
     },

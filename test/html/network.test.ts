@@ -1896,6 +1896,35 @@ test('the User-Agent can be set, and the next request carries the new one', asyn
   );
 });
 
+test('Global Privacy Control is Sec-GPC on every request, from the next one on', async (t) => {
+  // GPC 3: what the user asks of every site goes with every request, a
+  // document's and a resource's alike; none goes where it is off
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers['sec-gpc'] ?? '-'}`);
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<p>ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  assert.equal(network.globalPrivacyControl, false, 'off to begin');
+  await network.document(`${origin}/a`, signal);
+  network.globalPrivacyControl = true;
+  await network.document(`${origin}/b`, signal);
+  await network.resources(`${origin}/b`)({
+    kind: 'image',
+    url: `${origin}/c`,
+    element: new Element('img', {}),
+  });
+  assert.deepEqual(seen, ['/a -', '/b 1', '/c 1']);
+});
+
 test('an observer is told of each request as it goes: a resource, the same from memory, a document and a page fetch', async () => {
   const page = 'https://example.test/page.html';
   const network = new HtmlNetwork({

@@ -5539,6 +5539,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.virtualKeyboard` and `virtualKeyboardPolicy` (VirtualKeyboard API, tentative): no keyboard on the screen, so its rect is empty.
 - `navigator.scheduling.isInputPending()` (WICG, tentative): `false`, since input reaches a page only between its tasks.
 - `navigator.connection` (Network Information, WICG): `unknown`, with no estimate, so the fastest bucket and an unbounded `downlinkMax`.
+- `navigator.globalPrivacyControl` (Global Privacy Control), in a worker too: the user's ask that sites not sell or share what they learn of them, which `scripts.globalPrivacyControl` says (default false). `HtmlNetwork`'s `globalPrivacyControl` sends it as `Sec-GPC: 1` on every request, so a host sets the two together.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
 - `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.

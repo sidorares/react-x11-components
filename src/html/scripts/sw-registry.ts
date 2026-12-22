@@ -783,6 +783,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       get language() {
         return latest().language ?? 'en-US';
       },
+      get globalPrivacyControl() {
+        return (
+          latest().globalPrivacyControl ??
+          registry._keeper.network?.globalPrivacyControl ??
+          false
+        );
+      },
       letGo() {},
       message() {},
       error: (id, message, filename, line, column) => {

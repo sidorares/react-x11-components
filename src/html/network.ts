@@ -293,6 +293,11 @@ export type HtmlTransport = (
 export interface HtmlNetworkOptions {
   /** The `User-Agent` every request carries. Default `HTML_USER_AGENT`. */
   userAgent?: string;
+  /** Global Privacy Control: whether every request carries `Sec-GPC: 1`,
+   *  the user's ask that a site not sell or share what it learns of them.
+   *  Default false. The documents' `navigator.globalPrivacyControl` is
+   *  `<Html scripts>`'s `globalPrivacyControl`, which a host sets the same. */
+  globalPrivacyControl?: boolean;
   /**
    * What keeps the service workers of the documents this network loads: a
    * navigation the scope of one holds is that worker's to answer first. The
@@ -898,6 +903,7 @@ export class HtmlNetwork {
   private _queue: Queued[] = [];
   private _language: string;
   private _userAgent: string;
+  private _gpc: boolean;
   private readonly _transport: HtmlTransport | null;
   /** The compression dictionaries responses registered (RFC 9842). */
   private readonly _dictionaries = new DictionaryStore();
@@ -928,6 +934,7 @@ export class HtmlNetwork {
     this._store = options.httpCache ?? null;
     this._language = acceptLanguage();
     this._userAgent = options.userAgent ?? HTML_USER_AGENT;
+    this._gpc = options.globalPrivacyControl === true;
     this._transport = options.fetch ?? null;
     this._http2 = options.http2 ?? true;
     this._files = options.files ?? true;
@@ -948,6 +955,9 @@ export class HtmlNetwork {
           network.fetcher(scope)(request, signal),
         get userAgent() {
           return network.userAgent;
+        },
+        get globalPrivacyControl() {
+          return network.globalPrivacyControl;
         },
         // a service worker's `cookieStore` is this jar, as its page's is
         get cookies() {
@@ -1096,6 +1106,7 @@ export class HtmlNetwork {
         this._log('websocket', request.url);
         return runtimeSocket(request, events, {
           userAgent: this._userAgent,
+          gpc: this._gpc,
           language: this._language,
           cookies: this._cookies,
           // no document of no origin is same-site with anything
@@ -1120,6 +1131,7 @@ export class HtmlNetwork {
     return {
       options: {
         userAgent: this._userAgent,
+        globalPrivacyControl: this._gpc,
         resourceBytes: this._resourceLimit,
         files: this._files,
         connectTimeout: this._connectTimeout,
@@ -1142,6 +1154,14 @@ export class HtmlNetwork {
   }
   set userAgent(value: string) {
     this._userAgent = value || HTML_USER_AGENT;
+  }
+
+  /** Whether requests carry `Sec-GPC: 1`, from the next one on. */
+  get globalPrivacyControl(): boolean {
+    return this._gpc;
+  }
+  set globalPrivacyControl(value: boolean) {
+    this._gpc = value === true;
   }
 
   /** What makes a request: the transport this was given, or the runtime's
@@ -2303,6 +2323,7 @@ export class HtmlNetwork {
       'user-agent': this._userAgent,
       accept: ACCEPT[module ?? kind],
       'accept-language': this._language,
+      ...(this._gpc && { 'sec-gpc': '1' }),
     };
     const referrer = determineReferrer(page, url, policy);
     if (referrer) headers.referer = referrer;
@@ -2642,6 +2663,7 @@ export class HtmlNetwork {
       'user-agent': this._userAgent,
       accept: ACCEPT.document,
       'accept-language': this._language,
+      ...(this._gpc && { 'sec-gpc': '1' }),
     };
     const posting = post && (scheme === 'http' || scheme === 'https');
     if (options.prefetch) {
@@ -3042,6 +3064,7 @@ export class HtmlNetwork {
     (headers as { [HEADER_CASE]?: Map<string, string> })[HEADER_CASE] =
       caseGiven;
     headers['user-agent'] ??= this._userAgent;
+    if (this._gpc) headers['sec-gpc'] = '1';
     headers['accept-language'] ??= this._language;
     headers.accept ??= '*/*';
     // a frame's request is the frame's, and its site for cookies the page's
@@ -3948,6 +3971,7 @@ function runtimeSocket(
   events: WebSocketEvents,
   options: {
     userAgent: string;
+    gpc: boolean;
     language: string;
     cookies: CookieJar | null;
     site: string | null;
@@ -3985,6 +4009,7 @@ function runtimeSocket(
     origin: request.origin,
     'user-agent': options.userAgent,
     'accept-language': options.language,
+    ...(options.gpc && { 'sec-gpc': '1' }),
   };
   const cookie = jar?.header(request.url, context);
   if (cookie) headers.cookie = utf8Bytes(cookie);

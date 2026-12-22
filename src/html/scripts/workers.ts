@@ -123,6 +123,7 @@ export interface PageWorkersSeams {
   log(level: string, text: string): void;
   userAgent: string;
   language: string;
+  globalPrivacyControl?: boolean;
   /** A worker asked for a connection its frozen document cannot hold
    *  (`freeze`): the document goes, as one the cache drops. */
   letGo(): void;
@@ -164,6 +165,7 @@ export interface WorkerThreadData {
   init: WorkerInit;
   userAgent: string;
   language: string;
+  globalPrivacyControl?: boolean;
   /** The port `importScripts` asks on, and the word it waits on. */
   sync: MessagePort;
   flag: SharedArrayBuffer;
@@ -774,6 +776,7 @@ export class PageWorkers implements PageWorkersLike {
       init,
       userAgent: this._seams.userAgent,
       language: this._seams.language,
+      globalPrivacyControl: this._seams.globalPrivacyControl === true,
       sync: port2,
       flag,
       frozen: this._frozen,
