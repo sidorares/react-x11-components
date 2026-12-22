@@ -28749,15 +28749,13 @@ export function installDom(
     }
     /** What it can be sought to (HTML 4.8.11.9): the whole of a fetched
      *  source once its length is known, since its player reads it by
-     *  ranges; nothing of a stream or a `MediaSource`'s, or before that. */
+     *  ranges; nothing of a stream, or before that. A `MediaSource`'s is
+     *  what the source says. */
     get seekable(): Any {
       const ask = askOf(this);
-      if (
-        ask.stream ||
-        ask.source ||
-        ask.ready < 1 ||
-        !Number.isFinite(ask.duration)
-      ) {
+      // a `MediaSource`'s is its own (MSE's extension of `seekable`)
+      if (ask.source) return MSE.seekable(ask.source);
+      if (ask.stream || ask.ready < 1 || !Number.isFinite(ask.duration)) {
         return noTimeRanges;
       }
       return oneTimeRange(0, ask.duration);
