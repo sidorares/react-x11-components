@@ -17,6 +17,7 @@ import {
 import { encoderPicture } from '../../src/html/scripts/encoder-picture.js';
 import { opusFrames, opusJoin } from '../../src/html/opus-packets.js';
 import { FONTS, findById, h } from './harness.js';
+import { gifBytes } from '../gif-fixture.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -79,6 +80,79 @@ async function said(doc: Page): Promise<unknown> {
     assert.ok(Date.now() < deadline, 'the page said nothing');
   }
 }
+
+test("an ImageDecoder reads a GIF's frames from a buffer and from a stream, and decodes each to a VideoFrame", async () => {
+  // WebCodecs 10; WPT's image-decoder and image-decoder-animated-zero-delay
+  const gif = gifBytes({
+    width: 2,
+    height: 2,
+    palette: [
+      [255, 0, 0],
+      [0, 0, 255],
+      [0, 0, 0],
+      [0, 0, 0],
+    ],
+    frames: [
+      { pixels: [0, 0, 0, 0], delay: 3 },
+      { pixels: [1, 1, 1, 1], delay: 4 },
+    ],
+    loops: 5,
+  });
+  const doc = await page(
+    `var bytes = Uint8Array.from(${JSON.stringify([...gif])});` +
+      'var r = [await ImageDecoder.isTypeSupported("image/gif"), await ImageDecoder.isTypeSupported("image/avif")];' +
+      'var d = new ImageDecoder({ data: bytes, type: "image/gif" });' +
+      'await d.tracks.ready;' +
+      'var t = d.tracks.selectedTrack;' +
+      'r.push(d.tracks.length, d.tracks.selectedIndex, t.animated, t.frameCount, t.repetitionCount);' +
+      'for (var i = 0; i < 2; i++) {' +
+      '  var f = (await d.decode({ frameIndex: i })).image;' +
+      '  var px = new Uint8Array(f.allocationSize());' +
+      '  await f.copyTo(px);' +
+      '  r.push(f.codedWidth, f.timestamp, f.duration, px[0], px[2]);' +
+      '}' +
+      'try { await d.decode({ frameIndex: 2 }) } catch (e) { r.push(e.name) }' +
+      'await d.completed;' +
+      // a stream, a byte at a time: frames counted as they end
+      'var feed;' +
+      'var s = new ImageDecoder({ type: "image/gif", data: new ReadableStream({ start: function (c) { feed = c } }) });' +
+      'feed.enqueue(bytes.slice(0, bytes.length - 1));' +
+      'await s.tracks.ready;' +
+      'r.push(s.tracks.selectedTrack.frameCount, s.complete);' +
+      'var late = s.decode({ frameIndex: 5 });' +
+      's.close();' +
+      'try { await late } catch (e) { r.push(e.name, s.type, s.tracks.length) }' +
+      'var bad = new ImageDecoder({ data: bytes, type: "junk/type" });' +
+      'try { await bad.decode() } catch (e) { r.push(e.name) }' +
+      'out(r);',
+  );
+  assert.deepEqual(await said(doc), [
+    true,
+    false,
+    1,
+    0,
+    true,
+    2,
+    5,
+    2,
+    0,
+    30000,
+    255,
+    0,
+    2,
+    30000,
+    40000,
+    0,
+    255,
+    'RangeError',
+    2,
+    false,
+    'AbortError',
+    '',
+    0,
+    'NotSupportedError',
+  ]);
+});
 
 test('a frame of I420 bytes says what it is, and copies itself out as it was laid out', async () => {
   const doc = await page(`

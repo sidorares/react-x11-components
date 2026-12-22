@@ -2313,6 +2313,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   What libavcodec decodes comes out interleaved (`f32`), as Chromium's
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
+  `ImageDecoder` decodes PNG, animated PNG, JPEG (turned by its EXIF
+  orientation), GIF and WebP, still or animated, from a buffer or a stream,
+  frames counted as their data arrives, each to an RGBA `VideoFrame`; AVIF
+  is unsupported, and nothing decodes to YUV.
+  An RGB JPEG (Adobe APP14 transform 0) decodes with the wrong colours,
+  since `jpeg-js`, which ntk decodes JPEG with, takes it for YCbCr, and an
+  `<img>` of one is the same.
 - **`navigator.mediaSession` keeps what a page says it plays, and shows it
   nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
   alone.

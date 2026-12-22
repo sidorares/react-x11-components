@@ -427,6 +427,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
   NodeIterators,
@@ -7891,6 +7892,7 @@ export class DomHost {
     this._unwatchStorage?.();
     this._unwatchStorage = null;
     this._codecsHeld?.dispose();
+    this._imageDecodersHeld?.dispose();
     this._unwatchCookies?.();
     this._unwatchCookies = null;
     this._transportsMade?.dispose();
@@ -16387,6 +16389,14 @@ export class DomHost {
         return this._codecs().op(text(a), b, c, d);
       },
     ],
+    // a page's `ImageDecoder` (`image-decoding.ts`): its bytes as they come,
+    // read for their frames, and a frame decoded told by `__imageDecoder`
+    [
+      'imageDecoder',
+      function (op, a, b, c, d) {
+        return this._imageDecoders().op(text(a), b, c, d);
+      },
+    ],
     // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
     // whose errors are told, and what opens a key
     [
@@ -24462,6 +24472,17 @@ export class DomHost {
   }
 
   private _codecsHeld: PageCodecs | null = null;
+  private _imageDecodersHeld: PageImageDecoders | null = null;
+  /** A page's `ImageDecoder`s' bytes and frames (`image-decoding.ts`). */
+  private _imageDecoders(): PageImageDecoders {
+    return (this._imageDecodersHeld ??= new PageImageDecoders(
+      (ask, kind, said) => {
+        if (!this._disposed) {
+          this.entries?.call('__imageDecoder', [ask, kind, said]);
+        }
+      },
+    ));
+  }
   /** The host's half of a page's WebCodecs codecs, made as it is first
    *  asked for: what it tells is held with everything else of a frozen
    *  document's. */

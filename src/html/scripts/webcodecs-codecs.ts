@@ -1907,7 +1907,546 @@ export function installWebCodecsCodecs(
     configurable: true,
   });
 
+  // --- ImageDecoder (WebCodecs 10) ------------------------------------------
+  //
+  // The model is here and the decoding is the host's, as for the codecs: what
+  // the page hands over goes to the host a chunk at a time (`imageDecoder`'s
+  // `data`), which answers with the image's track as far as what came says
+  // it, and a frame asked for is decoded there and told by `__imageDecoder`.
+  // Decodes are answered one after another, in the order they were asked.
+
+  /** What a frame ask waits on, by the ask's number. */
+  const imageWaiting = new Map<number, (kind: string, said: Any) => void>();
+  let imageAsks = 0;
+  let imageDecoders = 0;
+  entry('__imageDecoder', () => {
+    const [ask, kind, said] = input() as [number, string, Any];
+    const settle = imageWaiting.get(ask);
+    imageWaiting.delete(ask);
+    settle?.(kind, said);
+    return true;
+  });
+  const TRACK_TOKEN = {};
+  const imageClosed = (where: string): Any =>
+    new DOMException(
+      `${where}: The decoder has been closed.`,
+      'InvalidStateError',
+    );
+
+  class ImageTrack {
+    constructor(token: Any = undefined, decoder: Any = null) {
+      if (token !== TRACK_TOKEN) throw new TypeError('Illegal constructor');
+      slots.set(this, {
+        what: 'ImageTrack',
+        decoder,
+        animated: false,
+        frameCount: 0,
+        repetitionCount: 0,
+      });
+    }
+    get animated(): boolean {
+      return slotOf(this, 'ImageTrack').animated;
+    }
+    get frameCount(): number {
+      return slotOf(this, 'ImageTrack').frameCount;
+    }
+    get repetitionCount(): number {
+      return slotOf(this, 'ImageTrack').repetitionCount;
+    }
+    get selected(): boolean {
+      const t = slotOf(this, 'ImageTrack');
+      const d = t.decoder && slots.get(t.decoder);
+      return !!d && !d.closed && d.selected === this;
+    }
+    /** WebCodecs 10.7: selecting a track aborts what waits on the one
+     *  selected before, and unselecting the selected one leaves none. */
+    set selected(v: Any) {
+      const t = slotOf(this, 'ImageTrack');
+      const d = t.decoder && slots.get(t.decoder);
+      if (!d || d.closed) return;
+      const on = !!v;
+      if (on === (d.selected === this)) return;
+      d.selected = on ? this : null;
+      abortDecodes(
+        d,
+        new DOMException('Aborted by a track change.', 'AbortError'),
+      );
+    }
+  }
+  webIdl(ImageTrack, 'ImageTrack');
+
+  class ImageTrackList {
+    constructor(token: Any = undefined, decoder: Any = null) {
+      if (token !== TRACK_TOKEN) throw new TypeError('Illegal constructor');
+      let resolve: Any;
+      let reject: Any;
+      const ready = new P((ok: Any, no: Any) => {
+        resolve = ok;
+        reject = no;
+      });
+      ready.catch(() => {});
+      slots.set(this, {
+        what: 'ImageTrackList',
+        decoder,
+        items: [] as Any[],
+        ready,
+        resolve,
+        reject,
+        settled: false,
+      });
+    }
+    get length(): number {
+      return slotOf(this, 'ImageTrackList').items.length;
+    }
+    /** A promise-typed attribute: on what is no track list, a rejection
+     *  (Web IDL 3.7.6). */
+    get ready(): Any {
+      try {
+        return slotOf(this, 'ImageTrackList').ready;
+      } catch (error) {
+        return P.reject(error);
+      }
+    }
+    get selectedIndex(): number {
+      const l = slotOf(this, 'ImageTrackList');
+      const d = slots.get(l.decoder);
+      return d && d.selected ? l.items.indexOf(d.selected) : -1;
+    }
+    get selectedTrack(): Any {
+      const l = slotOf(this, 'ImageTrackList');
+      const d = slots.get(l.decoder);
+      return (d && d.selected) || null;
+    }
+  }
+  webIdl(ImageTrackList, 'ImageTrackList');
+  // `length` is an attribute here, which `webIdl` passes over as a
+  // function's own
+  Object.defineProperty(ImageTrackList.prototype, 'length', {
+    ...Object.getOwnPropertyDescriptor(ImageTrackList.prototype, 'length'),
+    enumerable: true,
+  });
+  /** A track list's indexed getter: its tracks as its own numbered
+   *  properties. */
+  const listTracks = (list: Any): void => {
+    const { items } = slotOf(list, 'ImageTrackList');
+    for (let i = items.length; i in list; i++) delete list[i];
+    items.forEach((item: Any, i: number) =>
+      Object.defineProperty(list, i, {
+        value: item,
+        enumerable: true,
+        configurable: true,
+      }),
+    );
+  };
+
+  /** Rejects every decode waiting, and starts none of them. */
+  const abortDecodes = (d: Any, error: Any): void => {
+    const queue = d.queue.splice(0);
+    d.epoch++;
+    for (const q of queue) q.reject(error);
+  };
+
+  /** WebCodecs 10.2.4, "close ImageDecoder": everything waiting rejected
+   *  with `error`, the tracks gone, the host let go. */
+  const closeDecoder = (d: Any, error: Any): void => {
+    if (d.closed) return;
+    d.closed = true;
+    d.type = '';
+    d.selected = null;
+    abortDecodes(d, error);
+    const list = slots.get(d.tracks);
+    for (const t of list.items) slots.get(t).decoder = null;
+    list.items = [];
+    listTracks(d.tracks);
+    if (!list.settled) {
+      list.settled = true;
+      list.reject(error);
+    }
+    if (!d.completeSettled) {
+      d.completeSettled = true;
+      d.rejectCompleted(error);
+    }
+    d.reader?.cancel?.().catch?.(() => {});
+    d.reader = null;
+    try {
+      call('imageDecoder', 'close', d.id);
+    } catch {}
+  };
+
+  /** What the host says of the bytes so far: the track made, or brought
+   *  up to date, and what waits on it gone on with. */
+  const told = (d: Any, info: Any): void => {
+    if (d.closed) return;
+    if (info.status === 'error') {
+      closeDecoder(
+        d,
+        new DOMException('The image could not be decoded.', 'EncodingError'),
+      );
+      return;
+    }
+    if (info.status === 'ready') {
+      d.delays = info.delays;
+      d.decodable = Number(info.decodable) || 0;
+      const list = slots.get(d.tracks);
+      let track = list.items[0];
+      if (!track) {
+        track = new (ImageTrack as Any)(TRACK_TOKEN, d.self);
+        list.items.push(track);
+        listTracks(d.tracks);
+        d.selected = track;
+      }
+      const t = slots.get(track);
+      t.frameCount = info.delays.length;
+      t.animated = !!info.animated;
+      t.repetitionCount =
+        info.repetition === null ? Infinity : Number(info.repetition);
+      if (!list.settled) {
+        list.settled = true;
+        list.resolve(undefined);
+      }
+    }
+    if (d.complete && !d.completeSettled) {
+      if (info.status === 'pending') {
+        closeDecoder(
+          d,
+          new DOMException('The image could not be decoded.', 'EncodingError'),
+        );
+        return;
+      }
+      d.completeSettled = true;
+      d.resolveCompleted(undefined);
+    }
+    runDecodes(d);
+  };
+
+  /** Hands the host a chunk and hears what it makes of the bytes. */
+  const feed = (d: Any, bytes: Uint8Array | null, complete: boolean): void => {
+    if (d.closed) return;
+    if (complete) d.complete = true;
+    let info: Any;
+    try {
+      info = JSON.parse(
+        String(
+          call(
+            'imageDecoder',
+            'data',
+            d.id,
+            bytes ? base64OfBytes(bytes) : '',
+            (complete ? '1' : '0') + d.type,
+          ),
+        ),
+      );
+    } catch {
+      info = { status: 'error' };
+    }
+    told(d, info);
+  };
+
+  /** The decode at the head of the queue, where what it asks for is there:
+   *  one at a time, in order (WebCodecs 10.2.4, "decode"). */
+  const runDecodes = (d: Any): void => {
+    if (d.closed || d.busy || !d.queue.length) return;
+    const head = d.queue[0];
+    // nothing is decoded before the tracks are established
+    if (!slots.get(d.tracks).settled) return;
+    if (!d.selected) {
+      d.queue.shift();
+      head.reject(
+        new DOMException(
+          "Failed to execute 'decode' on 'ImageDecoder': No track is selected.",
+          'InvalidStateError',
+        ),
+      );
+      runDecodes(d);
+      return;
+    }
+    const count = slots.get(d.selected).frameCount;
+    if (head.index >= count) {
+      if (!d.complete) return;
+      d.queue.shift();
+      head.reject(
+        new RangeError(
+          `Failed to execute 'decode' on 'ImageDecoder': Frame index ${head.index} is out of range.`,
+        ),
+      );
+      runDecodes(d);
+      return;
+    }
+    // a frame that has not all come yet is waited for
+    if (head.index >= d.decodable && !d.complete) return;
+    d.busy = true;
+    const epoch = d.epoch;
+    const ask = ++imageAsks;
+    imageWaiting.set(ask, (kind: string, said: Any) => {
+      d.busy = false;
+      if (d.closed || d.epoch !== epoch || d.queue[0] !== head) {
+        runDecodes(d);
+        return;
+      }
+      if (kind !== 'frame') {
+        closeDecoder(
+          d,
+          new DOMException('The image could not be decoded.', 'EncodingError'),
+        );
+        return;
+      }
+      d.queue.shift();
+      let timestamp = 0;
+      for (let i = 0; i < head.index; i++) timestamp += d.delays[i] * 1000;
+      const animated = slots.get(d.selected).animated;
+      const w = Number(said.width);
+      const h = Number(said.height);
+      const image = data.make({
+        what: 'VideoFrame',
+        resFormat: 'RGBA',
+        resWidth: w,
+        resHeight: h,
+        layout: [{ offset: 0, stride: w * 4 }],
+        format: 'RGBA',
+        codedWidth: w,
+        codedHeight: h,
+        visible: { x: 0, y: 0, width: w, height: h },
+        displayWidth: w,
+        displayHeight: h,
+        timestamp,
+        duration: animated ? d.delays[head.index] * 1000 : null,
+        colorSpace: {
+          primaries: 'bt709',
+          transfer: 'iec61966-2-1',
+          matrix: 'rgb',
+          fullRange: true,
+        },
+        rotation: 0,
+        flip: false,
+        metadata: {},
+        data: bytesOfBase64(String(said.data)),
+      });
+      head.resolve({ image, complete: true });
+      runDecodes(d);
+    });
+    try {
+      call('imageDecoder', 'frame', d.id, `${ask},${head.index}`);
+    } catch {
+      imageWaiting.delete(ask);
+      d.busy = false;
+      closeDecoder(
+        d,
+        new DOMException('The image could not be decoded.', 'EncodingError'),
+      );
+    }
+  };
+
+  /** Reads a page's stream into the decoder, a chunk at a time. */
+  const pump = async (d: Any, reader: Any): Promise<void> => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (d.closed) return;
+        if (done) {
+          feed(d, null, true);
+          return;
+        }
+        const tag = toTag(value);
+        const bytes =
+          tag === 'ArrayBuffer' || tag === 'SharedArrayBuffer'
+            ? new Uint8Array(value.slice(0))
+            : ArrayBuffer.isView(value)
+              ? new Uint8Array(
+                  (value as ArrayBufferView).buffer.slice(
+                    (value as ArrayBufferView).byteOffset,
+                    (value as ArrayBufferView).byteOffset +
+                      (value as ArrayBufferView).byteLength,
+                  ),
+                )
+              : null;
+        if (!bytes) {
+          closeDecoder(
+            d,
+            new DOMException('A chunk is not a BufferSource.', 'EncodingError'),
+          );
+          return;
+        }
+        feed(d, bytes, false);
+      }
+    } catch (error) {
+      if (!d.closed) {
+        closeDecoder(
+          d,
+          new DOMException('The stream could not be read.', 'EncodingError'),
+        );
+      }
+    }
+  };
+
+  const supportedImageType = (type: string): boolean => {
+    try {
+      return call('imageDecoder', 'supports', type) === true;
+    } catch {
+      return false;
+    }
+  };
+
+  class ImageDecoder {
+    constructor(init: Any) {
+      const where = "Failed to construct 'ImageDecoder'";
+      if (arguments.length < 1) {
+        throw fail(where, '1 argument required, but only 0 present.');
+      }
+      const opts = dictionary(init, where, 'ImageDecoderInit');
+      if (opts.type === undefined)
+        throw required(where, 'type', 'ImageDecoderInit');
+      const type = String(opts.type);
+      if (opts.data === undefined)
+        throw required(where, 'data', 'ImageDecoderInit');
+      const source = opts.data;
+      const isStream =
+        isObject(source) &&
+        typeof source.getReader === 'function' &&
+        toTag(source) === 'ReadableStream';
+      let bytes: Uint8Array | null = null;
+      if (!isStream) {
+        const buffer = bufferOf(source);
+        if (!buffer) {
+          throw fail(
+            where,
+            "Failed to read the 'data' property from 'ImageDecoderInit': The provided value is not of type '(AllowSharedBufferSource or ReadableStream)'.",
+          );
+        }
+        if (buffer.detached) {
+          throw fail(where, 'The provided data has been detached.');
+        }
+        bytes = new Uint8Array(buffer.bytes);
+      } else if (source.locked) {
+        throw fail(where, 'The provided stream is locked.');
+      }
+      // a valid MIME type, as `type` must be (WebCodecs 10.2.2)
+      if (
+        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\s*;.*)?$/.test(
+          type.trim(),
+        )
+      ) {
+        throw fail(
+          where,
+          `The type provided ('${type}') is not a valid MIME type.`,
+        );
+      }
+      let resolveCompleted: Any;
+      let rejectCompleted: Any;
+      const completed = new P((ok: Any, no: Any) => {
+        resolveCompleted = ok;
+        rejectCompleted = no;
+      });
+      completed.catch(() => {});
+      const d: Any = {
+        what: 'ImageDecoder',
+        self: this,
+        id: ++imageDecoders,
+        type,
+        closed: false,
+        complete: false,
+        completeSettled: false,
+        completed,
+        resolveCompleted,
+        rejectCompleted,
+        selected: null,
+        delays: [],
+        decodable: 0,
+        queue: [] as Any[],
+        busy: false,
+        epoch: 0,
+        reader: null,
+        tracks: null,
+      };
+      slots.set(this, d);
+      d.tracks = new (ImageTrackList as Any)(TRACK_TOKEN, this);
+      const supported = supportedImageType(type);
+      if (isStream) d.reader = source.getReader();
+      task(() => {
+        if (d.closed) return;
+        if (!supported) {
+          closeDecoder(
+            d,
+            new DOMException(
+              `The type provided ('${type}') is not supported.`,
+              'NotSupportedError',
+            ),
+          );
+          return;
+        }
+        if (bytes) feed(d, bytes, true);
+        else void pump(d, d.reader);
+      });
+    }
+    get type(): string {
+      return slotOf(this, 'ImageDecoder').type;
+    }
+    get complete(): boolean {
+      return slotOf(this, 'ImageDecoder').complete;
+    }
+    get completed(): Any {
+      try {
+        return slotOf(this, 'ImageDecoder').completed;
+      } catch (error) {
+        return P.reject(error);
+      }
+    }
+    get tracks(): Any {
+      return slotOf(this, 'ImageDecoder').tracks;
+    }
+    decode(options: Any = undefined): Any {
+      let d: Any;
+      try {
+        d = slotOf(this, 'ImageDecoder');
+      } catch (error) {
+        return P.reject(error);
+      }
+      const where = "Failed to execute 'decode' on 'ImageDecoder'";
+      let index = 0;
+      try {
+        const opts = dictionary(options, where, 'ImageDecodeOptions');
+        if (opts.frameIndex !== undefined) {
+          index = enforced(opts.frameIndex, where, 'frameIndex');
+        }
+      } catch (error) {
+        return P.reject(error);
+      }
+      if (d.closed) return P.reject(imageClosed(where));
+      return new P((resolve: Any, reject: Any) => {
+        d.queue.push({ index, resolve, reject });
+        runDecodes(d);
+      });
+    }
+    reset(): void {
+      const d = slotOf(this, 'ImageDecoder');
+      if (d.closed) return;
+      abortDecodes(d, new DOMException('Aborted by reset().', 'AbortError'));
+    }
+    close(): void {
+      const d = slotOf(this, 'ImageDecoder');
+      closeDecoder(d, new DOMException('Aborted by close().', 'AbortError'));
+    }
+    static isTypeSupported(type: Any): Any {
+      if (arguments.length < 1) {
+        return P.reject(
+          new TypeError(
+            "Failed to execute 'isTypeSupported' on 'ImageDecoder': 1 argument required, but only 0 present.",
+          ),
+        );
+      }
+      return P.resolve(supportedImageType(String(type)));
+    }
+  }
+  webIdl(ImageDecoder, 'ImageDecoder');
+
   return {
-    interfaces: { AudioDecoder, AudioEncoder, VideoDecoder, VideoEncoder },
+    interfaces: {
+      AudioDecoder,
+      AudioEncoder,
+      VideoDecoder,
+      VideoEncoder,
+      ImageDecoder,
+      ImageTrackList,
+      ImageTrack,
+    },
   };
 }

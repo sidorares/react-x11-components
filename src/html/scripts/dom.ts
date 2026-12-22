@@ -8704,6 +8704,7 @@ export function installDom(
       // a fullscreen request or exit a frame's events made, for the next
       // update's fullscreen steps
       fullscreenTasks.length > 0 ||
+      fullscreenEvents.length > 0 ||
       framesWaiting() ||
       // a CSS animation the cascade holds play-pending, which a frame
       // brings to where the cascade started it (`applyCss`)
@@ -38833,9 +38834,18 @@ export function installDom(
       if (!el.isConnected) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
+    // the fullscreen element taken out exits the document's fullscreen:
+    // the rest of it at the next update, all of it, as "fully exit
+    // fullscreen" has it, and its event told there, at the document since
+    // the element is gone (Fullscreen 2, the removing steps)
     if (top && !top.isConnected) {
-      fullscreenEvents.push(['fullscreenchange', top]);
-      wantFrame();
+      atFullscreenFrame(() => {
+        for (const el of fullscreenStack.splice(0)) {
+          call('fullscreen', el._id, false);
+        }
+        afterFullscreenOp = null;
+        fullscreenEvents.push(['fullscreenchange', top]);
+      });
     }
   };
   /** What a request or an exit does at the next rendering update, as part
@@ -38855,13 +38865,10 @@ export function installDom(
    *  what waited for it done, then each pending event fired at its element
    *  where that is still in this document, and else at the document. */
   const runFullscreenSteps = (): void => {
-    for (const task of fullscreenTasks.splice(0)) {
-      try {
-        task();
-      } catch (error) {
-        report(error);
-      }
-    }
+    // what earlier updates' tasks made pending is told first, and what this
+    // one's make is told at the next: a request's promise settles before its
+    // event, so a page that awaits the request and then listens hears it,
+    // as Blink tells it
     for (const [type, el] of fullscreenEvents.splice(0)) {
       const ev = new Event(type, { bubbles: true, composed: true });
       ev.isTrusted = true;
@@ -38869,6 +38876,13 @@ export function installDom(
         el.isConnected && el.ownerDocument === document ? el : document,
         ev,
       );
+    }
+    for (const task of fullscreenTasks.splice(0)) {
+      try {
+        task();
+      } catch (error) {
+        report(error);
+      }
     }
   };
   /** The fullscreen element ready check's half that is the element's own
