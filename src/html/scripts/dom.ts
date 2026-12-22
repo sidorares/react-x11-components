@@ -12511,6 +12511,9 @@ export function installDom(
       });
     }
     get pointerLockElement(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return pointerLockElementOf(this);
     }
     get host(): Any {
@@ -35364,9 +35367,15 @@ export function installDom(
       return wrap(Number(call('create', 'fragment', '', this._id)));
     }
     get pointerLockElement(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return pointerLockElementOf(this);
     }
     exitPointerLock(): void {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       const el = pointerLocked();
       if (el && el.ownerDocument === this) unlockPointer(el);
     }
@@ -36535,7 +36544,7 @@ export function installDom(
     'replaceWith',
     'slot',
   ]);
-  unscopable(Document, ['append', 'prepend', 'replaceChildren']);
+  unscopable(Document, ['append', 'prepend', 'replaceChildren', 'fullscreen']);
   unscopable(DocumentFragment, ['append', 'prepend', 'replaceChildren']);
   unscopable(CharacterData, ['after', 'before', 'remove', 'replaceWith']);
   unscopable(DocumentType, ['after', 'before', 'remove', 'replaceWith']);
@@ -38731,8 +38740,6 @@ export function installDom(
     'stalled',
     'suspend',
     'waiting',
-    'fullscreenchange',
-    'fullscreenerror',
     'transitionrun',
     'transitionstart',
     'transitionend',
@@ -38788,6 +38795,28 @@ export function installDom(
     Object.defineProperty(Document.prototype, name, { enumerable: true });
   }
   handlerProperty(Document.prototype, 'readystatechange');
+  // Fullscreen 2's handlers are Element's and Document's, and no window's,
+  // each checking what it is called on
+  for (const type of ['fullscreenchange', 'fullscreenerror']) {
+    for (const Kind of [Element, Document]) {
+      const get = function (this: Any): Any {
+        if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+        return handlerOf(this, type) ?? null;
+      };
+      const set = function (this: Any, fn: Any): void {
+        if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+        setHandler(this, type, typeof fn === 'function' ? fn : null);
+      };
+      Object.defineProperty(get, 'name', { value: `get on${type}` });
+      Object.defineProperty(set, 'name', { value: `set on${type}` });
+      Object.defineProperty(Kind.prototype, `on${type}`, {
+        get,
+        set,
+        configurable: true,
+        enumerable: true,
+      });
+    }
+  }
   handlerProperty(Document.prototype, 'pointerlockchange');
   handlerProperty(Document.prototype, 'pointerlockerror');
   Object.defineProperty(Document.prototype, 'onvisibilitychange', {

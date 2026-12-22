@@ -26426,6 +26426,32 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   );
 });
 
+test("Fullscreen's and Pointer Lock's attributes check what they are called on, and the fullscreen handlers are Element's and Document's", async () => {
+  // WPT's fullscreen and pointerlock idlharness
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], d = Object.getOwnPropertyDescriptor;' +
+      'var throws = function (f) { try { f(); return false; } catch (e) { return e instanceof TypeError; } };' +
+      'r.push(throws(function () { return Document.prototype.fullscreenElement; }));' +
+      'r.push(throws(function () { return ShadowRoot.prototype.pointerLockElement; }));' +
+      'r.push(d(Document.prototype, "fullscreen").set.length, d(Document.prototype, "fullscreen").get.name);' +
+      'document.fullscreen = 1; r.push(document.fullscreen);' +
+      'r.push("onfullscreenchange" in Element.prototype, "onfullscreenchange" in window);' +
+      'r.push(d(Element.prototype, "requestFullscreen").enumerable, Element.prototype.requestFullscreen.length);' +
+      'r.push(Document.prototype[Symbol.unscopables].fullscreen === true);' +
+      'Element.prototype.requestFullscreen.call(null).catch(function (e) {' +
+      '  r.push(e.name);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|1|get fullscreen|false|true|false|true|0|true|TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a frame's document the page's realm shows has a fullscreen element of its own, and a request whose frame went is refused", async () => {
   // WPT's document-exit-fullscreen-nested-in-direct-fullscreen-iframe and
   // element-request-fullscreen-and-remove-iframe
