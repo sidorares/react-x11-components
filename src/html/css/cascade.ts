@@ -14529,8 +14529,12 @@ export class Cascade {
       return true;
     };
     // the user agent's rules are for what it knows: in an XML document a
-    // `<div>` in no namespace is an inline box like any name nobody knows
-    const unknown = this.xml && tagOf(el) === '';
+    // `<div>` in no namespace is an inline box like any name nobody knows,
+    // and so, in any document, is a `<button>` a script made in a namespace
+    // none of its languages is (WPT's css-ui/appearance-auto-non-html-
+    // namespace-001), which the HTML sheet's rules framed as a button
+    const unknown =
+      (this.xml || (el as Element).namespace !== undefined) && tagOf(el) === '';
     const consider = (bucket: IndexedRule[] | undefined): void => {
       if (!bucket) return;
       for (const indexed of bucket) {
