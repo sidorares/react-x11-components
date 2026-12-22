@@ -4180,7 +4180,8 @@ The active cues of a video's showing subtitles and captions are drawn over it, a
 
 `::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
 `::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
-Not yet: a vertical cue, regions, ruby, and the line-by-line text direction of a cue in another script.
+A cue in a region is laid out in it: a box its width wide and its lines tall, at Chromium's 5.33vh a line where WebVTT has 6vh, its region anchor on its viewport anchor, holding its cues from its bottom up with their lines broken greedily; the video cuts off what of a region is past it.
+Not yet: a vertical cue, a region's `scroll: up`, `::cue-region`, ruby, and the line-by-line text direction of a cue in another script.
 A cue's text is in no selection.
 
 **A document has its named properties** (HTML 3.1.5): `document.foo` is the

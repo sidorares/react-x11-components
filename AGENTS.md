@@ -13332,7 +13332,13 @@ WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
 under its argument (`cue-node`), which a cue's objects are matched against
 as elements in no namespace that stand for them, under a stand-in for the
 cue's root at the top of an XML document of its own, so `:root` holds of
-it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). `:past` and `:future`
+it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). A
+cue in a region is a block in its region's flow (`regionOf`), and the
+regions are in a box over the video that clips (`CUE_REGIONS`, queued
+against the video as `CUE_BOXES` are): cues in no region draw their
+overflow past the video, as the text-shadow references have it, and a
+region past it is cut off, as `regionanchor_y_50_percent` has it, so **only
+a region's cues are clipped**. `:past` and `:future`
 are written as attributes no cue's text can set (`[-rx-past]`,
 `[-rx-future]`), which `cueNodes` puts on an object from the last timestamp
 before it against the clock: **anything new a `::cue()` pseudo-class reads

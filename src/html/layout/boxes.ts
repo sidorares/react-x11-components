@@ -6002,6 +6002,64 @@ class Builder {
       own.outlineStyle = 'none';
       return own;
     };
+    // each region a cue is shown in, by its number (WebVTT 7.2): a box as
+    // wide as its width, as tall as its lines, its region
+    // anchor on its viewport anchor, which cuts off what overflows it and
+    // holds its cues in its flow from its bottom up, the last at the bottom
+    const regions = new Map<number, Box>();
+    // and the area they are in, the video's content box, which cuts off a
+    // region past the video (WPT's regionanchor_y_50_percent, whose cue is
+    // below it): only regions', since a cue in none draws its overflow
+    let area: Box | null = null;
+    const areaOf = (from: ComputedStyle): Box => {
+      if (area) return area;
+      const own = grounded(from);
+      own.display = 'block';
+      own.position = 'absolute';
+      own.left = 0;
+      own.top = 0;
+      own.width = { pct: 100 };
+      own.height = { pct: 100 };
+      own.overflowX = 'clip';
+      own.overflowY = 'clip';
+      own.opacity = 1;
+      own.visibility = 'visible';
+      area = new Box('block', null, own);
+      placeInFlow(area, own, video);
+      video.append(area);
+      CUE_REGIONS.add(area);
+      return area;
+    };
+    const regionOf = (
+      region: NonNullable<ShownCue['region']>,
+      from: ComputedStyle,
+    ): Box => {
+      let box = regions.get(region.key);
+      if (box) return box;
+      const own = grounded(from);
+      const width = (region.width / 100) * size.width;
+      // a line of a region is Chromium's 5.33vh (`kLineHeight` in its
+      // vtt_region.cc), where WebVTT 7.2 has 6vh: the references are drawn
+      // in Chrome
+      const height = region.lines * 0.0533 * size.height;
+      own.display = 'block';
+      own.position = 'absolute';
+      own.left = (region.vx / 100) * size.width - (region.rx / 100) * width;
+      own.top = (region.vy / 100) * size.height - (region.ry / 100) * height;
+      own.width = width;
+      own.height = height;
+      own.overflowX = 'clip';
+      own.overflowY = 'clip';
+      own.alignContentText = 'unsafe end';
+      own.opacity = 1;
+      own.visibility = 'visible';
+      box = new Box('block', null, own);
+      const into = areaOf(from);
+      placeInFlow(box, own, into);
+      into.append(box);
+      regions.set(region.key, box);
+      return box;
+    };
     for (const cue of cues) {
       const place = cuePlacement(cue);
       // the cue's root, in no namespace, which `::cue(*)`, `::cue(:root)`
@@ -6029,13 +6087,25 @@ class Builder {
       own.textWrapStyle = 'balance';
       own.textAlign = cue.align;
       own.userSelect = 'none';
-      own.left = { pct: place.x };
-      own.width = { pct: place.size };
-      own.top = place.y === null ? 0 : { pct: place.y };
-      const box = new Box('block', null, own);
-      placeInFlow(box, own, video);
-      video.append(box);
-      CUE_BOXES.set(box, { cue, y: place.y });
+      let box: Box;
+      if (cue.region) {
+        // in its region's flow, as wide as it, its lines broken greedily
+        // as the references have them
+        own.position = 'static';
+        own.textWrapStyle = 'auto';
+        const region = regionOf(cue.region, cueStyle);
+        box = new Box('block', null, own);
+        placeInFlow(box, own, region);
+        region.append(box);
+      } else {
+        own.left = { pct: place.x };
+        own.width = { pct: place.size };
+        own.top = place.y === null ? 0 : { pct: place.y };
+        box = new Box('block', null, own);
+        placeInFlow(box, own, video);
+        video.append(box);
+        CUE_BOXES.set(box, { cue, y: place.y });
+      }
       const root = new Box('inline', null, cueStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
@@ -8073,6 +8143,10 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
  *  asks for a box's images by the element it is drawn for
  *  (`_requestBackgrounds`). */
 export const CUE_VIDEOS = new WeakMap<Box, Element>();
+
+/** The box over a video the regions its cues are shown in are laid out in
+ *  (`_cues`), positioned against it as its cue boxes are. */
+export const CUE_REGIONS = new WeakSet<Box>();
 
 export const CUE_BOXES = new WeakMap<
   Box,
