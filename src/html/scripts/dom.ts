@@ -31884,6 +31884,15 @@ export function installDom(
             );
             return `anchored(${query})`;
           }
+          // and a scroll-state container's (CSS Conditional 5, 3.2.6): its
+          // features and their values are keywords, all in lower case
+          if (fn === 'scroll-state' && !/:\s*\)*\s*$/.test(part.inner)) {
+            const query = serializeQueryIn(part.inner, false).replace(
+              /[A-Za-z][\w-]*/g,
+              (w) => w.toLowerCase(),
+            );
+            return `scroll-state(${query})`;
+          }
           return `${part.name}(${part.inner})`;
         }
         return `(${serializeQueryIn(part.inner, inStyle)})`;
