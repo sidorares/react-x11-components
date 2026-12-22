@@ -7077,6 +7077,9 @@ class Builder {
     if (!box || box.textEnd !== this._length || !box.text.endsWith(' ')) {
       return;
     }
+    // a space combined upright is in its cell, which the line does not end
+    // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
+    if (combinesUpright(box.style)) return;
     box.text = box.text.slice(0, -1);
     box.textEnd -= 1;
     this._length -= 1;
@@ -9405,3 +9408,12 @@ const RUBY_BLOCK_STYLES = new WeakMap<
   AnonymousStyle,
   WeakMap<ComputedStyle, Map<string, ComputedStyle>>
 >();
+
+/** Whether a text's characters are combined into one upright cell
+ *  (`text-combine-upright`), which only a vertical line sets. */
+function combinesUpright(style: ComputedStyle): boolean {
+  return (
+    style.textCombineUpright !== 'none' &&
+    (style.writingMode === 'vertical-rl' || style.writingMode === 'vertical-lr')
+  );
+}
