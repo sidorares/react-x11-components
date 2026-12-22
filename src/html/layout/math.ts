@@ -988,6 +988,20 @@ function layoutMathBox(
   const inner = box.width - box.horizontalExtra;
   const centred = role === 'fraction' || role === 'underover';
   settle(box, content, centred ? (inner - content.width) / 2 : 0, inner);
+  // a fraction's bar is as wide as its content box, whatever its numerator
+  // and its denominator come to (3.3.2)
+  if (role === 'fraction' && inner !== content.width) {
+    const marks = MATH_MARKS.get(box);
+    if (marks) {
+      const ox = box.borderLeft + box.padLeft;
+      MATH_MARKS.set(
+        box,
+        marks.map((mark) =>
+          mark.kind === 'rect' ? { ...mark, x: ox, width: inner } : mark,
+        ),
+      );
+    }
+  }
   // a token's text is its own line, laid out as wide as it is, which
   // `settle` moves nothing of: right to left, its right edge is at the
   // content box's, the inline-start, whether the box is wider than it or it

@@ -243,6 +243,23 @@ metric(
   },
 );
 
+metric(
+  'a fraction’s bar is as wide as its content box, whatever its width',
+  async () => {
+    // MathML Core 3.3.2: the bar spans the content box, not the numerator
+    // and denominator centred in it
+    const { node } = await render(
+      '<style>mfrac { padding: 0 }</style><math><mfrac id=f style="width: 150px">' +
+        '<mspace width="10px" height="10px"/><mspace width="10px" height="10px"/></mfrac></math>',
+    );
+    const f = boxIn(node, 'f');
+    const bar = (MATH_MARKS.get(f) ?? []).find((m) => m.kind === 'rect');
+    assert.ok(bar, 'a bar is drawn');
+    assert.ok(Math.abs(bar.x) < 0.01, `from the content box's start: ${bar.x}`);
+    assert.ok(Math.abs(bar.width - 150) < 0.01, `as wide as it: ${bar.width}`);
+  },
+);
+
 metric('linethickness="0" draws no bar', async () => {
   const { node } = await render(
     '<math><mfrac id=f linethickness=0><mi>a</mi><mi>b</mi></mfrac></math>',
