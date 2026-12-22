@@ -302,7 +302,8 @@ test('an offline context runs, suspends where it was asked to, resumes, and ends
     'TypeError',
     'InvalidStateError',
     'InvalidStateError',
-    'suspended',
+    // running as startRendering returns, and told so a task later
+    'running',
     'statechange running 0',
     'suspended at 256 suspended',
     'InvalidStateError InvalidStateError',
@@ -395,6 +396,43 @@ test('a context renders in quanta of its renderSizeHint, which is checked as Web
     'NotSupportedError',
     [0, 0.25, 0.25, 0],
     [0, 0.25, 0.25, 0],
+  ]);
+});
+
+test('an offline context renders a chunk at a time, each its own frames, and close aborts what is queued', async () => {
+  // incremental rendering: a chunk is rounded up to whole quanta and cut to
+  // what is left of a length, a null length has no end, and a render asked
+  // for once every frame is taken is an InvalidStateError
+  const r = await said(`
+    const make = (length) =>
+      new OfflineAudioContext({ length, sampleRate: 8000, renderSizeHint: 100 });
+    const ctx = make(450);
+    const ramp = new AudioBuffer({ length: 450, sampleRate: 8000 });
+    ramp.getChannelData(0).set(Float32Array.from({ length: 450 }, (_, i) => i));
+    const source = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    source.connect(ctx.destination);
+    source.start();
+    const chunks = [ctx.startRendering(150), ctx.startRendering(), ];
+    const refused = await settles(ctx.startRendering(1));
+    const buffers = await Promise.all(chunks);
+    const shape = buffers.map((b) => [b.length, b.getChannelData(0)[0], b.getChannelData(0)[b.length - 1]]);
+    const open = make(null);
+    const first = (await open.startRendering()).length;
+    const queued = settles(open.startRendering(5));
+    await open.close();
+    out([shape, refused, ctx.state, open.length, first, await queued, open.state]);
+  `);
+  assert.deepEqual(r, [
+    [
+      [200, 0, 199],
+      [250, 200, 449],
+    ],
+    'InvalidStateError',
+    'closed',
+    null,
+    100,
+    'AbortError',
+    'closed',
   ]);
 });
 
