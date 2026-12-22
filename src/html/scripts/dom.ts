@@ -38872,6 +38872,43 @@ export function installDom(
    *  element, and the documents' stacks are kept apart by each element's
    *  document (`fullscreenOf`). */
   const fullscreenStack: Any[] = [];
+  /** The frame elements that went fullscreen for a request in the document
+   *  they hold, and not for one of their own: their iframe fullscreen flag
+   *  (Fullscreen 2), which "collect documents to unfullscreen" goes up
+   *  through. */
+  const fullscreenForFrame = new WeakSet<Any>();
+  /** A document's frame element, where the page's realm holds it. */
+  const fullscreenContainer = (doc: Any): Any =>
+    doc === document ? null : wrap(Number(call('frameElement', doc._id)));
+  /** Whether a document's top layer has exactly one fullscreen element
+   *  (Fullscreen 2, "simple fullscreen document"). */
+  const simpleFullscreen = (doc: Any): boolean => {
+    fullscreenOf(doc);
+    return (
+      fullscreenStack.filter((el) => el.ownerDocument === doc).length === 1
+    );
+  };
+  /** Fullscreen 2, "collect documents to unfullscreen": the document, and
+   *  up through each frame that went fullscreen only for the document it
+   *  holds, while each is a simple fullscreen document. */
+  const collectToUnfullscreen = (doc: Any): Any[] => {
+    const docs = [doc];
+    for (let depth = 0; depth < 64; depth++) {
+      const last = docs[docs.length - 1];
+      if (!simpleFullscreen(last)) break;
+      const frame = fullscreenContainer(last);
+      if (!frame || !fullscreenForFrame.has(frame)) break;
+      docs.push(frame.ownerDocument);
+    }
+    return docs;
+  };
+  /** Takes an element out of its document's fullscreen. */
+  const unfullscreen = (el: Any): void => {
+    const at = fullscreenStack.lastIndexOf(el);
+    if (at >= 0) fullscreenStack.splice(at, 1);
+    fullscreenForFrame.delete(el);
+    call('fullscreen', el._id, false);
+  };
   /** A document's fullscreen element: its last in the stack that the host
    *  still has fullscreen. */
   const fullscreenOf = (doc: Any): Any => {
@@ -39048,14 +39085,29 @@ export function installDom(
             reject(new TypeError('Fullscreen request denied.'));
             return;
           }
-          // one already fullscreen is told nothing of it again
-          if (fullscreenOf(pending) !== el) {
-            call('fullscreen', el._id, true);
-            const at = fullscreenStack.indexOf(el);
-            if (at >= 0) fullscreenStack.splice(at, 1);
-            fullscreenStack.push(el);
+          // the element and each frame up from it, the outermost first, so
+          // a document's event is told before the one of the document it
+          // holds; one already its document's fullscreen element is told
+          // nothing of it again (Fullscreen 2, step 9's fullscreenElements)
+          const chain = [el];
+          for (let depth = 0; depth < 64; depth++) {
+            const frame = fullscreenContainer(
+              chain[chain.length - 1].ownerDocument,
+            );
+            if (!frame) break;
+            chain.push(frame);
+          }
+          for (const at of chain.reverse()) {
+            const doc = at.ownerDocument;
+            if (fullscreenOf(doc) === at) continue;
+            call('fullscreen', at._id, true);
+            const was = fullscreenStack.indexOf(at);
+            if (was >= 0) fullscreenStack.splice(was, 1);
+            fullscreenStack.push(at);
+            if (at === el) fullscreenForFrame.delete(at);
+            else fullscreenForFrame.add(at);
             afterFullscreenOp = fullscreenGone;
-            fullscreenEvents.push(['fullscreenchange', el, pending]);
+            fullscreenEvents.push(['fullscreenchange', at, doc]);
           }
           resolve(undefined);
         });
@@ -39122,12 +39174,54 @@ export function installDom(
           // at the next update, where an exit before it may have left
           // nothing to exit (Fullscreen 2, "exit fullscreen")
           atFullscreenFrame(() => {
-            const el = fullscreenOf(doc);
-            if (el) {
-              fullscreenStack.splice(fullscreenStack.lastIndexOf(el), 1);
-              call('fullscreen', el._id, false);
-              fullscreenEvents.push(['fullscreenchange', el, doc]);
+            if (!fullscreenOf(doc)) {
+              resolve(undefined);
+              return;
             }
+            // up through the frames that went fullscreen for it alone, and
+            // all of the top-level document's fullscreen where that is
+            // reached and simple (Fullscreen 2, "exit fullscreen")
+            let from = doc;
+            let resize = false;
+            const docs = collectToUnfullscreen(doc);
+            const top = docs[docs.length - 1];
+            if (!fullscreenContainer(top) && simpleFullscreen(top)) {
+              from = top;
+              resize = true;
+            }
+            const exitDocs = collectToUnfullscreen(from);
+            // the documents below it with a fullscreen element exit all of
+            // it
+            const below = new Set<Any>();
+            for (const el of fullscreenStack) {
+              const d = el.ownerDocument;
+              for (let at = d, depth = 0; at && depth < 64; depth++) {
+                const frame = fullscreenContainer(at);
+                if (!frame) break;
+                at = frame.ownerDocument;
+                if (at === from) {
+                  below.add(d);
+                  break;
+                }
+              }
+            }
+            for (const exitDoc of exitDocs) {
+              const el = fullscreenOf(exitDoc);
+              if (!el) continue;
+              fullscreenEvents.push(['fullscreenchange', el, exitDoc]);
+              if (!resize) unfullscreen(el);
+              else
+                for (const any of fullscreenStack.slice())
+                  if (any.ownerDocument === exitDoc) unfullscreen(any);
+            }
+            for (const d of below) {
+              const el = fullscreenOf(d);
+              if (!el) continue;
+              fullscreenEvents.push(['fullscreenchange', el, d]);
+              for (const any of fullscreenStack.slice())
+                if (any.ownerDocument === d) unfullscreen(any);
+            }
+            if (!fullscreenStack.length) afterFullscreenOp = null;
             resolve(undefined);
           });
         });

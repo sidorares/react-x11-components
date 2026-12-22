@@ -461,6 +461,7 @@ import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
+  framed,
   frameTurn,
   FRAMES,
   frameModeOf,
@@ -30775,7 +30776,10 @@ function deepestAt(
         z,
         (order += 1),
       ];
-    } else if (child.parent?.kind === 'flex') {
+    } else if (
+      child.parent?.kind === 'flex' ||
+      (framed.any && FRAME_ROOTS.has(child))
+    ) {
       // A flex item is painted whole among the lines, in its turn (CSS
       // Flexbox 5.4), as an inline-block is. Keyed with the blocks, it was
       // under the background of a block after it that a negative margin

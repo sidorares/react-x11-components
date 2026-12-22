@@ -511,3 +511,29 @@ metric(
     assert.equal(d.width, 30);
   },
 );
+
+metric(
+  'an annotation is placed by its container’s ruby-position, an <rt>’s own counting for nothing',
+  async () => {
+    // ruby-position applies to annotation containers (CSS Ruby 1, 3.1): an
+    // `<rtc>`, or the anonymous one a bare `<rt>` is in, which inherits the
+    // ruby's (WPT's ruby-position)
+    const { node } = await render(
+      '<p id=o style="font: 20px/3 sans-serif">' +
+        '<ruby style="ruby-position:over">a<rt style="ruby-position:under">' +
+        'b</rt></ruby></p>' +
+        '<p id=u style="font: 20px/3 sans-serif">' +
+        '<ruby style="ruby-position:over">a<rtc style="ruby-position:under">' +
+        '<rt style="ruby-position:over">b</rt></rtc></ruby></p>',
+    );
+    // from the base's top: over the base's text where the ruby says over,
+    // under it where the `<rtc>` says under, whatever the `<rt>` says
+    const from = (id: string) => {
+      const [column] = columnsIn(boxIn(view(node), id)).map(parts);
+      return column.annotations[0].y - column.base.y;
+    };
+    const over = from('o');
+    const under = from('u');
+    assert.ok(over < under, `over at ${over}, under at ${under}`);
+  },
+);

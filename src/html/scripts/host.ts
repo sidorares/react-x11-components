@@ -19638,7 +19638,14 @@ export class DomHost {
         if (!src && this.entries && this._loadsFrame(frame)) {
           this.entries.call('__ensureFrameSession', [this.idOf(frame)]);
         }
-        loaded();
+        // a blank one's `load` waits for the view that draws it, as a
+        // fetched one's does (`_frameLoaded`): told first, a page that
+        // measured what it put in the frame from `onload` read no box,
+        // since no view had laid it out
+        const blank = !src && this._frames.get(frame);
+        if (blank && this._waitsForView(frame)) {
+          this._loadsOwed.set(blank, loaded);
+        } else loaded();
       }, 0);
       return;
     }

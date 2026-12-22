@@ -26538,6 +26538,18 @@ test("Fullscreen's and Pointer Lock's attributes check what they are called on, 
   );
 });
 
+/** A button by its name once it is laid out: one a fullscreen element made
+ *  inert is mounted again as the fullscreen lets go, and on a slow runner a
+ *  press can come before its widget has a rect. */
+async function laidOutButton(name: string): Promise<DrawnNode> {
+  let button: DrawnNode | null = null;
+  await waitFor(() => {
+    button = screen.getByRole('button', { name }) as DrawnNode;
+    assert.ok(button.abs.width > 0, `button ${name} is laid out`);
+  });
+  return button!;
+}
+
 test("a frame's document the page's realm shows has a fullscreen element of its own, and a request whose frame went is refused", async () => {
   // WPT's document-exit-fullscreen-nested-in-direct-fullscreen-iframe and
   // element-request-fullscreen-and-remove-iframe
@@ -26549,7 +26561,7 @@ test("a frame's document the page's realm shows has a fullscreen element of its 
       'var change = function (on) { return new Promise(function (go) { on.addEventListener("fullscreenchange", go, { once: true }); }); };' +
       'buttons[0].onclick = function () {' +
       '  d.body.requestFullscreen().then(function () { return change(d); }).then(function () {' +
-      '    r.push(d.fullscreenElement === d.body, document.fullscreenElement);' +
+      '    r.push(d.fullscreenElement === d.body, document.fullscreenElement === f);' +
       '    return d.exitFullscreen();' +
       '  }).then(function () { return change(d); }).then(function () { r.push(d.fullscreenElement); });' +
       '};' +
@@ -26561,15 +26573,74 @@ test("a frame's document the page's realm shows has a fullscreen element of its 
       '};' +
       '</script>',
   );
-  const buttons = screen.getAllByRole('button') as DrawnNode[];
-  for (const button of buttons) {
-    await userEvent.click(button);
+  // the frame fullscreen makes the page's buttons inert for a while, and
+  // a widget mounts again as it lets go
+  for (const name of ['1', '2']) {
+    await userEvent.click(await laidOutButton(name));
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'true|||TypeError',
+    'true|true||TypeError',
     doc.logs.join('\n'),
+  );
+});
+
+test("an element of a frame's document that goes fullscreen takes its frame fullscreen in the document above, which hears it first, and an exit of the frame's document's only one exits both", async () => {
+  // WPT's element-request-fullscreen-and-exit-iframe and
+  // document-exit-fullscreen-nested-in-iframe (Fullscreen 2's
+  // fullscreenElements, and "collect documents to unfullscreen")
+  const doc = await hosted(
+    '<p id="out"></p><input type="button" value="1">' +
+      '<script>' +
+      'var f = document.createElement("iframe"); f.allowFullscreen = true; document.body.appendChild(f);' +
+      'var d = f.contentDocument, r = [];' +
+      'document.addEventListener("fullscreenchange", function (e) { r.push("top:" + (e.target === f)); });' +
+      'd.addEventListener("fullscreenchange", function () { r.push("frame"); });' +
+      'var wait = function () { return new Promise(function (go) { setTimeout(go, 200); }); };' +
+      'document.querySelector("input").onclick = function () {' +
+      '  d.body.requestFullscreen().then(wait).then(function () {' +
+      '    r.push(document.fullscreenElement === f, d.fullscreenElement === d.body);' +
+      '    return d.exitFullscreen();' +
+      '  }).then(wait).then(function () {' +
+      '    r.push(document.fullscreenElement, d.fullscreenElement);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'top:true|frame|true|true|top:true|frame||',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a frame sent to about:blank hears load once its document is laid out, so what the page puts in it from onload has a box', async () => {
+  // WPT's element-request-fullscreen-and-exit-iframe clicks a button it
+  // puts in such a frame from its load, which had no box to be clicked
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe></iframe>' +
+      '<script>' +
+      'var f = document.querySelector("iframe");' +
+      'f.onload = function () {' +
+      '  var b = f.contentDocument.createElement("button"); b.textContent = "x";' +
+      '  f.contentDocument.body.appendChild(b);' +
+      '  document.getElementById("out").textContent = String(b.getClientRects().length);' +
+      '};' +
+      'f.src = "about:blank";' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '1',
+    logs.join('\n'),
   );
 });
 
@@ -26610,9 +26681,7 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
   // a widget a fullscreen element blocks is mounted again as it lets go,
   // so each press asks for the buttons as they are
   for (let i = 0; i < 4; i += 1) {
-    await userEvent.click(
-      screen.getByRole('button', { name: String(i + 1) }) as DrawnNode,
-    );
+    await userEvent.click(await laidOutButton(String(i + 1)));
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(

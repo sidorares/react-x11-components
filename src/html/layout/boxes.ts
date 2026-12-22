@@ -7077,6 +7077,9 @@ class Builder {
     if (!box || box.textEnd !== this._length || !box.text.endsWith(' ')) {
       return;
     }
+    // a space combined upright is in its cell, which the line does not end
+    // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
+    if (combinesUpright(box.style)) return;
     box.text = box.text.slice(0, -1);
     box.textEnd -= 1;
     this._length -= 1;
@@ -9125,6 +9128,11 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
 export interface RubyColumn {
   base: Box;
   annotations: Box[];
+  /** Each annotation's `ruby-position`: its annotation container's, an
+   *  `<rtc>`'s or, for a `<rt>` with none, the anonymous one's, which
+   *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
+   *  1, 3.1; WPT's ruby-position). */
+  positions: string[];
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
@@ -9213,8 +9221,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       }
     }
     const annotations: Box[] = [];
+    const positions: string[] = [];
     for (const unit of levels) {
       if (!unit?.length) continue;
+      const first = unit[0];
+      const container =
+        first.style.rubyKind === 'ruby-text-container'
+          ? first
+          : first.parent?.style.rubyKind === 'ruby-text-container'
+            ? first.parent
+            : ruby;
+      positions.push(
+        passiveValue(container.style.passiveInherited, 'ruby-position'),
+      );
       const holder = new Box(
         'block',
         null,
@@ -9229,7 +9248,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       box.append(holder);
       annotations.push(holder);
     }
-    RUBY_COLUMNS.set(box, { base, annotations });
+    RUBY_COLUMNS.set(box, { base, annotations, positions });
     made.push(box);
     return box;
   };
@@ -9405,3 +9424,12 @@ const RUBY_BLOCK_STYLES = new WeakMap<
   AnonymousStyle,
   WeakMap<ComputedStyle, Map<string, ComputedStyle>>
 >();
+
+/** Whether a text's characters are combined into one upright cell
+ *  (`text-combine-upright`), which only a vertical line sets. */
+function combinesUpright(style: ComputedStyle): boolean {
+  return (
+    style.textCombineUpright !== 'none' &&
+    (style.writingMode === 'vertical-rl' || style.writingMode === 'vertical-lr')
+  );
+}

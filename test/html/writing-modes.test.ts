@@ -929,6 +929,29 @@ metric(
 );
 
 metric(
+  'an inline-block whose last child is a vertical flow takes its baseline from its line, clipped or not',
+  async () => {
+    // the legacy rule that stands a block that clips on its bottom margin
+    // edge is for a block in its parent's writing mode: a flow in another
+    // has no baseline along the line (CSS Writing Modes 4, 4.3.2; WPT's
+    // css-writing-modes/baseline-with-orthogonal-flow-001)
+    const { node } = await render(
+      PAGE +
+        '<style>.ib{display:inline-block}' +
+        '.v{writing-mode:vertical-rl;height:60px}</style>' +
+        '<span id="a">aaa</span> ' +
+        '<div class="ib"><span id="b">bbb</span><div class="v">vvv</div></div> ' +
+        '<div class="ib"><span id="c">ccc</span>' +
+        '<div class="v" style="overflow:hidden">ooo</div></div>',
+    );
+    const el = view(node);
+    const a = rectOf(el, 'a').y;
+    assert.ok(Math.abs(rectOf(el, 'b').y - a) < 0.5, 'bbb on the line');
+    assert.ok(Math.abs(rectOf(el, 'c').y - a) < 0.5, 'ccc on the line');
+  },
+);
+
+metric(
   'a table header cell set vertically is a line wide and as tall as its text, and turned half round reads up the page',
   async () => {
     const { node } = await render(
@@ -1188,6 +1211,26 @@ metric(
     walk((el as unknown as { _tree: { root: never } })._tree.root);
     const wide = cells.find((c) => c.glyph.width > c.glyph.height);
     assert.ok(wide, 'a composition wider than it is tall');
+  },
+);
+
+metric(
+  'a space combined upright is a cell of an em, mid-line and at its end alike',
+  async () => {
+    // a composition is one cell, which no line breaks inside or ends in, so
+    // its space neither hangs nor is taken off (CSS Writing Modes 4, 9.1.1;
+    // WPT's css-writing-modes/tcy-white-space-processing-003)
+    const { node } = await render(
+      PAGE +
+        '<style>span{display:inline-block;writing-mode:vertical-rl;' +
+        'font:20px/1 sans-serif}b{text-combine-upright:all;' +
+        'font-weight:normal}</style>' +
+        '<span id="v">あ<b> </b>あ<b> </b></span>' +
+        '<span id="pre" style="white-space:pre">あ<b> </b>あ<b> </b></span>',
+    );
+    const el = view(node);
+    assert.ok(Math.abs(rectOf(el, 'v').height - 80) < 0.5, 'four ems');
+    assert.ok(Math.abs(rectOf(el, 'pre').height - 80) < 0.5, 'and as pre');
   },
 );
 
@@ -2893,5 +2936,29 @@ metric(
         id,
       );
     }
+  },
+);
+
+metric(
+  'a vertical flow is painted in its root’s flow, under a positioned box before it, and the box takes the pointer',
+  async () => {
+    // a writing mode makes no layer (CSS Writing Modes 4): the frame the
+    // flow is turned in is painted where a block of the flow is, and a
+    // positioned box earlier in the document is over it (WPT's
+    // css-writing-modes/border-spacing-vlr-003)
+    const { result, node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div id="over" style="position:absolute;left:0;top:0;width:50px;' +
+        'height:50px;background:#00ff00"></div>' +
+        '<div style="writing-mode:vertical-lr">' +
+        '<div id="under" style="width:50px;height:50px;background:#ff0000">' +
+        '</div></div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const [r, g] = await pixelAt(result.ctx, abs.x + 25, abs.y + 25);
+    assert.deepStrictEqual([r, g], [0, 255], 'the positioned box is over');
+    assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );
