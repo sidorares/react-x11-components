@@ -3775,7 +3775,186 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     if (n.analyser) return [input ?? busOf(1)];
     if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
+    if (n.panner) return processPanner(n, input, values);
     return silence();
+  };
+  /**
+   * A panner's quantum (Web Audio 1, 1.26 and 6): the source's azimuth from
+   * the listener, panned with equal power, and the gains of its distance
+   * model and its cone, each frame where a position or an orientation moves
+   * over the quantum. `HRTF` is panned with equal power too, since no
+   * head-related responses are here.
+   */
+  const processPanner = (
+    n: Any,
+    input: Bus | null,
+    values: (p: Any) => Any,
+  ): Bus[] => {
+    const out = busOf(2);
+    if (!input) return [out];
+    const l = apply(wmGet, slots, [n.context.listener]);
+    const read = (owner: Any, keys: string[]): Any[] =>
+      keys.map((k) => values(owner[k]));
+    const [px, py, pz, ox, oy, oz] = read(n, [
+      'positionX',
+      'positionY',
+      'positionZ',
+      'orientationX',
+      'orientationY',
+      'orientationZ',
+    ]);
+    const [lx, ly, lz, fx, fy, fz, ux, uy, uz] = read(l, [
+      'positionX',
+      'positionY',
+      'positionZ',
+      'forwardX',
+      'forwardY',
+      'forwardZ',
+      'upX',
+      'upY',
+      'upZ',
+    ]);
+    const all = [px, py, pz, ox, oy, oz, lx, ly, lz, fx, fy, fz, ux, uy, uz];
+    let still = true;
+    for (const v of all) {
+      for (let i = 1; i < QUANTUM && still; i += 1) still = v[i] === v[0];
+    }
+    let azimuth = 0;
+    let gain = 1;
+    for (let i = 0; i < QUANTUM; i += 1) {
+      if (i === 0 || !still) {
+        const at = (v: Any): number => v[i];
+        const [az] = azimuthElevation(
+          [at(px), at(py), at(pz)],
+          [at(lx), at(ly), at(lz)],
+          [at(fx), at(fy), at(fz)],
+          [at(ux), at(uy), at(uz)],
+        );
+        azimuth = az;
+        const dx = at(px) - at(lx);
+        const dy = at(py) - at(ly);
+        const dz = at(pz) - at(lz);
+        gain =
+          distanceGain(n, sqrt(dx * dx + dy * dy + dz * dz)) *
+          coneGain(
+            n,
+            [at(px), at(py), at(pz)],
+            [at(ox), at(oy), at(oz)],
+            [at(lx), at(ly), at(lz)],
+          );
+      }
+      // equal power over [-90, 90], what is behind folded to the front
+      let az = azimuth;
+      if (az > 90) az = 180 - az;
+      else if (az < -90) az = -180 - az;
+      if (input.length === 1) {
+        const x = ((az + 90) / 180) * (PI / 2);
+        out[0][i] = input[0][i] * cos(x) * gain;
+        out[1][i] = input[0][i] * sin(x) * gain;
+      } else if (az <= 0) {
+        const x = ((az + 90) / 90) * (PI / 2);
+        out[0][i] = (input[0][i] + input[1][i] * cos(x)) * gain;
+        out[1][i] = input[1][i] * sin(x) * gain;
+      } else {
+        const x = (az / 90) * (PI / 2);
+        out[0][i] = input[0][i] * cos(x) * gain;
+        out[1][i] = (input[1][i] + input[0][i] * sin(x)) * gain;
+      }
+    }
+    return [out];
+  };
+  type Vec = number[];
+  const dot = (a: Vec, b: Vec): number =>
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a: Vec, b: Vec): Vec => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const norm = (a: Vec): Vec => {
+    const m = sqrt(dot(a, a));
+    return m ? [a[0] / m, a[1] / m, a[2] / m] : [0, 0, 0];
+  };
+  /** A source's azimuth and elevation from the listener, in degrees (Web
+   *  Audio 1, 6.2's "Azimuth and Elevation"). */
+  const azimuthElevation = (
+    source: Vec,
+    listener: Vec,
+    forward: Vec,
+    upward: Vec,
+  ): [number, number] => {
+    const toSource = norm([
+      source[0] - listener[0],
+      source[1] - listener[1],
+      source[2] - listener[2],
+    ]);
+    if (!toSource[0] && !toSource[1] && !toSource[2]) return [0, 0];
+    const right = cross(forward, upward);
+    if (!dot(right, right)) return [0, 0];
+    const r = norm(right);
+    const front = norm(forward);
+    const up = cross(r, front);
+    const along = dot(toSource, up);
+    const projected = norm([
+      toSource[0] - up[0] * along,
+      toSource[1] - up[1] * along,
+      toSource[2] - up[2] * along,
+    ]);
+    const clampCos = (x: number): number => min(1, max(-1, x));
+    let azimuth = (180 * Math.acos(clampCos(dot(projected, r)))) / PI;
+    if (dot(projected, front) < 0) azimuth = 360 - azimuth;
+    azimuth = azimuth >= 0 && azimuth <= 270 ? 90 - azimuth : 450 - azimuth;
+    let elevation = 90 - (180 * Math.acos(clampCos(dot(toSource, up)))) / PI;
+    if (elevation > 90) elevation = 180 - elevation;
+    else if (elevation < -90) elevation = -180 - elevation;
+    return [azimuth, elevation];
+  };
+  /** A panner's distance gain by its model (Web Audio 1, 6.3). */
+  const distanceGain = (n: Any, distance: number): number => {
+    const ref = n.refDistance;
+    const rolloff = n.rolloffFactor;
+    if (n.distanceModel === 'linear') {
+      const most = n.maxDistance;
+      const d = min(max(distance, ref), most);
+      if (most === ref) return 1;
+      return 1 - (min(rolloff, 1) * (d - ref)) / (most - ref);
+    }
+    const d = max(distance, ref);
+    const gain =
+      n.distanceModel === 'exponential'
+        ? pow(d / ref, -rolloff)
+        : ref / (ref + rolloff * (d - ref));
+    // a reference distance of 0 makes no number of it, which is no gain
+    return Number.isFinite(gain) ? gain : 0;
+  };
+  /** A panner's cone gain (Web Audio 1, 6.4). */
+  const coneGain = (
+    n: Any,
+    source: Vec,
+    orientation: Vec,
+    listener: Vec,
+  ): number => {
+    if (
+      (!orientation[0] && !orientation[1] && !orientation[2]) ||
+      (n.coneInnerAngle === 360 && n.coneOuterAngle === 360)
+    ) {
+      return 1;
+    }
+    const toListener = norm([
+      listener[0] - source[0],
+      listener[1] - source[1],
+      listener[2] - source[2],
+    ]);
+    const angle = abs(
+      (180 * Math.acos(min(1, max(-1, dot(toListener, norm(orientation)))))) /
+        PI,
+    );
+    const inner = abs(n.coneInnerAngle) / 2;
+    const outer = abs(n.coneOuterAngle) / 2;
+    if (angle <= inner) return 1;
+    if (angle >= outer) return n.coneOuterGain;
+    const x = (angle - inner) / (outer - inner);
+    return 1 - x + n.coneOuterGain * x;
   };
   /**
    * A quantum of an `AudioWorkletNode`'s processor (Web Audio 1, 1.32.4.3):

@@ -398,6 +398,36 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a panner pans a source by its azimuth from the listener with equal power, and holds it to its distance model and its cone', async () => {
+  // Web Audio 1, 6: a source on the listener's right at a distance of 2,
+  // by the inverse model with a reference of 1, is all in the right channel
+  // at half its level; a source facing away beyond its cone is at its outer
+  // gain
+  const r = await said(`
+    const rate = 8000;
+    const render = async (options) => {
+      const ctx = new OfflineAudioContext(2, 128, rate);
+      const source = new ConstantSourceNode(ctx);
+      const panner = new PannerNode(ctx, options);
+      source.connect(panner).connect(ctx.destination);
+      source.start();
+      const b = await ctx.startRendering();
+      return [b.getChannelData(0)[0], b.getChannelData(1)[0]].map((x) => Math.round(x * 1e4) / 1e4);
+    };
+    out([
+      await render({ positionX: 2 }),
+      await render({ positionX: -1 }),
+      await render({ positionZ: -1, orientationZ: -1, coneInnerAngle: 10, coneOuterAngle: 20, coneOuterGain: 0.25 }),
+    ]);
+  `);
+  const half = Math.round(Math.SQRT1_2 * 0.25 * 1e4) / 1e4;
+  assert.deepEqual(r, [
+    [0, 0.5],
+    [1, 0],
+    [half, half],
+  ]);
+});
+
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
   // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
   // constant fed back through a delay of no time adds itself a quantum on;
