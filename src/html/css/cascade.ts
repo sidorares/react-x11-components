@@ -1184,6 +1184,10 @@ type PseudoElement =
   | 'slider-track'
   | 'file-selector-button'
   | 'backdrop'
+  | 'cue'
+  // a cue's WebVTT Node Objects, `::cue(selector)`, filed under the
+  // selector in its parentheses, which a node is matched against
+  | 'cue-node'
   | 'scroll-marker'
   | 'scroll-marker-group'
   | ScrollButton
@@ -1222,7 +1226,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1660,6 +1664,30 @@ const DECORATION_PROPS = new Set([
  * matches `p`; `p ::before` and `p > ::before` have nothing left of their
  * last compound and match any child, `p *` and `p > *`.
  */
+/** The properties `::cue` and `::cue()` take (WebVTT 8.2.1), each a name
+ *  or the start of a shorthand's longhands' names; every other declaration
+ *  of their rules is passed over. */
+const CUE_PROPERTIES =
+  /^(?:color|opacity|visibility|text-shadow|line-height|white-space|text-combine-upright|ruby-position|text-decoration|background|outline|font)(?:-|$)|^--/;
+
+const CUE_ONLY = new WeakMap<Declaration[], Declaration[]>();
+/** A candidate of a cue's rule with only what a cue takes of it. */
+function cueOnly(c: Candidate): Candidate {
+  let kept = CUE_ONLY.get(c.declarations);
+  if (!kept) {
+    kept = c.declarations.filter((d) => CUE_PROPERTIES.test(d.prop));
+    CUE_ONLY.set(c.declarations, kept);
+  }
+  if (kept.length === c.declarations.length) return c;
+  // `only` names a declaration by its place, which the filter moved; one
+  // it dropped leaves the candidate nothing
+  if (c.only < 0) return { ...c, declarations: kept };
+  const only = kept.indexOf(c.declarations[c.only]);
+  return only < 0
+    ? { ...c, declarations: [], only: -1 }
+    : { ...c, declarations: kept, only };
+}
+
 function splitPseudoElement(rule: StyleRule): {
   which: PseudoElement | 'highlight' | 'scroll-button';
   rule: StyleRule;
@@ -1669,6 +1697,12 @@ function splitPseudoElement(rule: StyleRule): {
   /** And the states after it, `enabled` or `disabled`, each. */
   states?: readonly string[];
 } | null {
+  // `::cue(selector)` (WebVTT 8.2.1): its argument is what a cue's node
+  // objects are matched against, whatever element it is of
+  const cue = /::cue\(\s*([^]*?)\s*\)$/i.exec(rule.selector);
+  if (cue && cue[1]) {
+    return { which: 'cue-node', rule: { ...rule, selector: cue[1] } };
+  }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
   const head = rule.selector.slice(0, m.index);
@@ -5746,6 +5780,8 @@ export class Cascade {
     'slider-track': new RuleIndex(true),
     'file-selector-button': new RuleIndex(true),
     backdrop: new RuleIndex(true),
+    cue: new RuleIndex(true),
+    'cue-node': new RuleIndex(true),
     'scroll-marker': new RuleIndex(true),
     'scroll-marker-group': new RuleIndex(true),
     'scroll-button-block-start': new RuleIndex(true),
@@ -10937,6 +10973,89 @@ export class Cascade {
     );
     if (style.content === 'normal' || style.content === 'none') return null;
     return style;
+  }
+
+  /**
+   * The style of a media element's `::cue` (WebVTT 8.2.1): what the rules
+   * for it make of the cue's text, inheriting from the element, which the
+   * builder gives the root of each cue it shows (`_cues` in boxes.ts). Its
+   * `vw` and `vh` are the video's (WebVTT 7.4), so the default `5vh` is a
+   * twentieth of the video's height, and not of the window's: `video` is
+   * its size in device pixels, which the viewport stands at while it is
+   * computed.
+   */
+  cueStyleFor(
+    el: Element,
+    elementStyle: ComputedStyle,
+    video: { width: number; height: number },
+  ): ComputedStyle {
+    const width = this._viewportWidth;
+    const height = this._viewportHeight;
+    this._viewportWidth = video.width;
+    this._viewportHeight = video.height;
+    try {
+      return this._cueStyle(el, elementStyle);
+    } finally {
+      this._viewportWidth = width;
+      this._viewportHeight = height;
+    }
+  }
+
+  private _cueStyle(el: Element, elementStyle: ComputedStyle): ComputedStyle {
+    const index = this._pseudo.cue;
+    const candidates: Candidate[] = [];
+    if (index.size > 0 && index.reaches(el)) {
+      this._matchInto(index, el, candidates);
+    }
+    if (this._scoped && this._scopedPseudos.has('cue')) {
+      this._scopedInto(el, 'cue', candidates);
+    }
+    candidates.sort(byCascade);
+    return this._computeStyle(
+      el,
+      elementStyle,
+      false,
+      candidates.map(cueOnly),
+      false,
+      null,
+    );
+  }
+
+  /**
+   * The style of one of a cue's WebVTT Node Objects (WebVTT 8.2.1): what
+   * the `::cue(selector)` rules whose selector matches `node` make of it,
+   * inheriting from `parent`. `node` stands for the object — its name
+   * (`c`, `i`, `b`, `u`, `v`, `lang`, `ruby`, `rt`), its classes, a voice's
+   * `voice` and a language's `lang` — in a tree of its own, and `el` is the
+   * video it is shown over. Its `vw` and `vh` are the video's.
+   */
+  cueNodeStyleFor(
+    el: Element,
+    node: Element,
+    parent: ComputedStyle,
+    video: { width: number; height: number },
+  ): ComputedStyle {
+    const width = this._viewportWidth;
+    const height = this._viewportHeight;
+    this._viewportWidth = video.width;
+    this._viewportHeight = video.height;
+    try {
+      const index = this._pseudo['cue-node'];
+      const candidates: Candidate[] = [];
+      if (index.size > 0) this._matchInto(index, node, candidates);
+      candidates.sort(byCascade);
+      return this._computeStyle(
+        el,
+        parent,
+        false,
+        candidates.map(cueOnly),
+        false,
+        null,
+      );
+    } finally {
+      this._viewportWidth = width;
+      this._viewportHeight = height;
+    }
   }
 
   backdropStyleFor(el: Element, elementStyle: ComputedStyle): ComputedStyle {

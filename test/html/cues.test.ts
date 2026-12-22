@@ -1,0 +1,109 @@
+// The cues a video shows, drawn over it (WebVTT 7.2 and 7.4;
+// `_cues` in src/html/layout/boxes.ts and `layoutCues` in layout/block.ts):
+// what the realm hands the host (`MEDIA_CUES`) laid out as boxes in the
+// video's box, `::cue` and `::cue()` styling them. The realm's half is
+// `text-tracks.test.ts`'s, and WPT's webvtt/rendering holds the rest.
+import assert from 'node:assert/strict';
+import { afterEach } from 'node:test';
+import { act, cleanup } from 'react-x11/test';
+
+import { MEDIA_CUES } from '../../src/html/dom.js';
+import type { ShownCue } from '../../src/html/dom.js';
+import { findById, metric, render, view } from './harness.js';
+
+afterEach(cleanup);
+
+const cue = (over: Partial<ShownCue>): ShownCue => ({
+  id: 1,
+  nodes: [{ t: 'xx' }],
+  vertical: '',
+  snap: true,
+  line: null,
+  lineAlign: 'start',
+  position: null,
+  positionAlign: 'auto',
+  size: 100,
+  align: 'center',
+  autoLine: -1,
+  ...over,
+});
+
+/** A 320 by 180 video showing `cues`, and where each cue's box is laid out
+ *  from the video's top left, with what it holds. */
+async function shown(cues: ShownCue[], sheet = '') {
+  const { node } = await render(
+    '<style>body { margin: 0 } video { display: block; width: 320px; height: 180px }' +
+      `::cue { font: 10px/1 monospace; } ${sheet}</style><video id="v"></video>`,
+  );
+  const el = view(node);
+  const video = findById(el.document, 'v')!;
+  Object.defineProperty(video, MEDIA_CUES, { value: cues, configurable: true });
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: video, attributeName: '-rx-cues' },
+    ]),
+  );
+  await act();
+  const root = (el as unknown as { _tree: { root: Any } })._tree.root;
+  type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const find = (box: Any): Any =>
+    box.el === video ? box : box.children.map(find).find(Boolean);
+  const box = find(root);
+  return {
+    video: box,
+    cues: box.children.map((c: Any) => ({
+      x: Math.round(c.x - box.x),
+      y: Math.round(c.y - box.y),
+      width: Math.round(c.width),
+      height: Math.round(c.height),
+      inner: c.children[0],
+    })),
+  };
+}
+
+metric(
+  'a cue is a box over the video, placed and sized by its settings',
+  async () => {
+    const { cues } = await shown([
+      // centred, the whole width, on the last line
+      cue({ id: 1 }),
+      // `align:start`: from the middle, half the width, on the line above
+      cue({ id: 2, align: 'start' }),
+      // `position:20%; size:30%`, centred on it, its line 50% down
+      cue({ id: 3, position: 20, size: 30, snap: false, line: 50 }),
+    ]);
+    assert.deepEqual(
+      cues.map(({ x, y, width, height }: Record<string, number>) => [
+        x,
+        y,
+        width,
+        height,
+      ]),
+      [
+        [0, 170, 320, 10],
+        [160, 160, 160, 10],
+        [16, 90, 96, 10],
+      ],
+    );
+  },
+);
+
+metric(
+  "::cue styles a cue's text and ::cue() its objects, with only what a cue takes",
+  async () => {
+    const { cues } = await shown(
+      [cue({ nodes: [{ t: 'a ' }, { n: 'b', c: ['x'], k: [{ t: 'b' }] }] })],
+      '::cue { color: rgb(0, 128, 0); display: block; margin-left: 50px } ::cue(b.x) { color: rgb(0, 0, 255) }',
+    );
+    const root = cues[0].inner;
+    assert.equal(root.style.color, '#008000');
+    // `display` and `margin` are not a cue's to take
+    assert.equal(root.kind, 'inline');
+    assert.equal(root.style.marginLeft, 0);
+    const bold = root.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(bold.style.color, '#0000ff');
+    assert.equal(bold.style.fontWeight, 700, "the UA's ::cue(b)");
+  },
+);

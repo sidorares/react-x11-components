@@ -17,7 +17,8 @@
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
 import { frameSizingIntrinsic } from '../frame-sizing.js';
-import type { ChildNode, Element, ParentNode, Text } from 'domhandler';
+import type { ChildNode, ParentNode, Text } from 'domhandler';
+import { Element } from 'domhandler';
 
 import type { TextRun } from '../../richtext/index.js';
 import {
@@ -46,7 +47,9 @@ import {
   isMathMLElement,
   isQuirksDocument,
   placeholderSize,
+  mediaCues,
 } from '../dom.js';
+import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
 import {
@@ -5807,6 +5810,12 @@ class Builder {
     this._ws = after(flow, this._ws, this._ws);
     this._lettered = letteredAfterFlow(flow, this._lettered, this._lettered);
     if (flow === 'atomic') this._abandonLetter();
+    // the cues a video shows, over it (WebVTT 7.2): boxes it holds, laid out
+    // against its content box (`layoutCues` in block.ts)
+    if (tag === 'video') {
+      const cues = mediaCues(el);
+      if (cues) this._cues(el, box, style, cues);
+    }
 
     if (content) {
       // asked for, and built again as it arrives, as generated content's
@@ -5953,6 +5962,114 @@ class Builder {
     // A control's value is the widget's, not the document's: putting it in
     // the selection index would make Ctrl+A copy the contents of every text
     // field, which no document viewer does.
+  }
+
+  /**
+   * The boxes of the cues a video shows (WebVTT 7.2, "obtain a set of CSS
+   * boxes"): for each a block positioned in the video's box, `::cue`'s
+   * text style with no ground of its own, placed and sized by the cue's
+   * settings as percentages of the video where they need no layout, and in
+   * it the cue's text as an inline box of `::cue`'s style, its WebVTT Node
+   * Objects inline boxes in that. Where its lines snap, its block position
+   * is layout's (`layoutCues` in block.ts), from the first line's height.
+   * The text is no part of a selection, as in a browser.
+   */
+  private _cues(
+    el: Element,
+    video: Box,
+    style: ComputedStyle,
+    cues: readonly ShownCue[],
+  ): void {
+    const ws = this._ws;
+    const lettered = this._lettered;
+    const letter = this._firstLetter;
+    this._firstLetter = null;
+    // the video's size, as its style gives it, else HTML's 300 by 150
+    const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+    const size = {
+      width: typeof style.width === 'number' ? style.width : 300 * scale,
+      height: typeof style.height === 'number' ? style.height : 150 * scale,
+    };
+    const cueStyle = this._options.cascade.cueStyleFor(el, style, size);
+    const grounded = (from: ComputedStyle): ComputedStyle => {
+      const own = copyStyle(from);
+      own.backgroundColor = null;
+      own.backgroundColorSource = null;
+      own.backgroundImage = null;
+      own.backgroundGradient = null;
+      own.backgroundImages = null;
+      own.backgroundImageText = null;
+      own.outlineStyle = 'none';
+      return own;
+    };
+    for (const cue of cues) {
+      const place = cuePlacement(cue);
+      const own = grounded(cueStyle);
+      own.display = 'block';
+      own.position = 'absolute';
+      own.unicodeBidi = 'plaintext';
+      own.overflowWrap = 'break-word';
+      own.textWrapStyle = 'balance';
+      own.textAlign = cue.align;
+      own.userSelect = 'none';
+      own.left = { pct: place.x };
+      own.width = { pct: place.size };
+      own.top = place.y === null ? 0 : { pct: place.y };
+      const box = new Box('block', null, own);
+      placeInFlow(box, own, video);
+      video.append(box);
+      CUE_BOXES.set(box, { cue, y: place.y });
+      const root = new Box('inline', null, cueStyle);
+      box.append(root);
+      // its ground's images asked for, as any box's are
+      if (namesImages(cueStyle)) this._backgrounds.push(root);
+      this._ws = 'start';
+      this._cueNodes(el, root, cueStyle, cue.nodes, null, size);
+      this._endLine();
+    }
+    this._ws = ws;
+    this._lettered = lettered;
+    this._firstLetter = letter;
+  }
+
+  /**
+   * A cue's WebVTT Node Objects as inline boxes, each of the style its
+   * `::cue(selector)` rules give it (`cueNodeStyleFor`), the UA's making an
+   * italic object italic and so on, and its text by its white space. An
+   * object is matched as an element of its name, its classes, a voice's
+   * `voice` and a language's `lang`, in a tree of the cue's own (`parent`).
+   */
+  private _cueNodes(
+    el: Element,
+    into: Box,
+    style: ComputedStyle,
+    nodes: readonly CueNode[],
+    parent: Element | null,
+    size: { width: number; height: number },
+  ): void {
+    for (const node of nodes) {
+      if (node.t !== undefined) {
+        this._textNode(node.t, into, style, el);
+        continue;
+      }
+      const attribs: Record<string, string> = {};
+      if (node.c?.length) attribs.class = node.c.join(' ');
+      if (node.n === 'v') attribs.voice = node.a ?? '';
+      if (node.n === 'lang') attribs.lang = node.a ?? '';
+      const stand = new Element(node.n ?? 'c', attribs);
+      // in no namespace, as a WebVTT Node Object is: `::cue(|b)` matches it
+      stand.namespace = '';
+      stand.parent = parent;
+      if (parent) parent.children.push(stand);
+      const own = copyStyle(
+        this._options.cascade.cueNodeStyleFor(el, stand, style, size),
+      );
+      own.display = 'inline';
+      const box = new Box('inline', null, own);
+      into.append(box);
+      if (namesImages(own)) this._backgrounds.push(box);
+      this._cueNodes(el, box, own, node.k ?? [], stand, size);
+    }
   }
 
   /** Whether what is built in `into` goes in a frame: `_orthogonal` holds
@@ -7923,6 +8040,56 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
  * Flexbox 1, 4; CSS Grid 2, 6.1), which Chrome lays out as an item like any
  * other and whose `float` it still computes as given.
  */
+/** Each cue box a video holds (`_cues`), with the cue it shows and where
+ *  its block position is a percentage of the video's, null where its lines
+ *  snap and layout places it. */
+export const CUE_BOXES = new WeakMap<
+  Box,
+  { cue: ShownCue; y: number | null }
+>();
+
+/**
+ * Where a cue sits across the video and how wide it is, and where down it
+ * where its lines do not snap, each a percentage of the video's (WebVTT
+ * 7.2, steps 1 to 6, for a horizontal cue): its position, the computed one
+ * where it is `auto`, and its size held to the most the position leaves
+ * room for, placed by its position alignment.
+ */
+export function cuePlacement(cue: ShownCue): {
+  x: number;
+  size: number;
+  y: number | null;
+} {
+  const position =
+    cue.position ??
+    (cue.align === 'left' ? 0 : cue.align === 'right' ? 100 : 50);
+  // its computed position alignment, the base direction left to right
+  const align =
+    cue.positionAlign !== 'auto'
+      ? cue.positionAlign
+      : cue.align === 'left' || cue.align === 'start'
+        ? 'line-left'
+        : cue.align === 'right' || cue.align === 'end'
+          ? 'line-right'
+          : 'center';
+  const most =
+    align === 'line-left'
+      ? 100 - position
+      : align === 'line-right'
+        ? position
+        : position <= 50
+          ? position * 2
+          : (100 - position) * 2;
+  const size = Math.min(cue.size, most);
+  const x =
+    align === 'line-left'
+      ? position
+      : align === 'line-right'
+        ? position - size
+        : position - size / 2;
+  return { x, size, y: cue.snap ? null : (cue.line ?? 100) };
+}
+
 function placeInFlow(box: Box, style: ComputedStyle, into: Box): void {
   if (style.position === 'absolute' || style.position === 'fixed') {
     box.outOfFlow = true;

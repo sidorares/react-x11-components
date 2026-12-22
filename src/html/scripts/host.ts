@@ -117,6 +117,7 @@ import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import {
   PLACEHOLDER_SIZE,
+  MEDIA_CUES,
   attachShadow,
   placeholderSize,
   parseFragment,
@@ -16395,6 +16396,32 @@ export class DomHost {
         if (b === undefined || b === null) return this._featureAllowed(text(a));
         const doc = this._node(b);
         return doc instanceof Document && this._featureAllowed(text(a), doc);
+      },
+    ],
+    // the cues a media element shows changed (`text-tracks.ts`): kept on
+    // the element, and told as a change of an attribute nothing has, which
+    // builds its box with them (WebVTT 7.1)
+    [
+      'mediaCues',
+      function (op, a, b, c, d) {
+        const el = this._node(a);
+        if (!(el instanceof Element)) return null;
+        let cues: unknown = null;
+        try {
+          cues = JSON.parse(text(b));
+        } catch {
+          return null;
+        }
+        Object.defineProperty(el, MEDIA_CUES, {
+          value: Array.isArray(cues) && cues.length ? cues : null,
+          configurable: true,
+        });
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-cues',
+        });
+        return null;
       },
     ],
     // whether the document's media may not play now: its frame says so
