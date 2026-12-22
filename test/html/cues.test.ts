@@ -210,3 +210,37 @@ test("the images a cue's ground and its objects' grounds name are asked for", as
   await act();
   assert.deepEqual([...asked].sort(), ['b.png', 'cue.png']);
 });
+
+metric(
+  'a cue in a region is laid out in its region, which its anchors place and the video cuts off',
+  async () => {
+    const region = (over: object) => ({
+      key: 1,
+      width: 50,
+      lines: 3,
+      rx: 0,
+      ry: 100,
+      vx: 0,
+      vy: 100,
+      ...over,
+    });
+    // 50% wide, its bottom left on the video's: the cue at its bottom, as
+    // wide as it
+    const { video } = await shown([cue({ region: region({}) })]);
+    type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const area = video.children.find((c: Any) => c.style.overflowX === 'clip');
+    const [box] = area.children;
+    const [cueBox] = box.children;
+    assert.deepEqual(
+      [box.x - video.x, box.width, Math.round(box.y + box.height - video.y)],
+      [0, 160, 180],
+    );
+    assert.equal(cueBox.width, 160);
+    assert.equal(
+      Math.round(cueBox.y + cueBox.height),
+      Math.round(box.y + box.height),
+    );
+    // the area the regions are in is the video's, so a region past it is cut
+    assert.deepEqual([area.width, area.height], [320, 180]);
+  },
+);
