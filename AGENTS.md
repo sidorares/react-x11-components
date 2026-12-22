@@ -13533,6 +13533,17 @@ widget** (`blockedByModal`): a widget is a node over the document, which
 the backdrop is drawn under, so the page's fields would be drawn over the
 backdrop and over the dialog where the two meet.
 
+**What blocks a document is its last modal dialog or fullscreen element**
+(`modalBlockerOf`): what is outside a fullscreen element is inert, as Blink
+and Gecko have it, though `:modal`'s and a dialog's placement go by
+`isModal` alone. **`window.find()` searches the text the document draws**
+(`HtmlViewNode.findText`, the `findText` op): from the end of the
+selection — its start, going back — case aside unless asked, passing over
+what is inert, and selects what it finds. The window's own document alone
+yet: a frame's window has no `find`, and a press on a button collapses the
+page's selection where Blink leaves it, so a find after one starts past
+everything.
+
 **Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
 `isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An
 inert element is as though absent for what the pointer is on, and the walk

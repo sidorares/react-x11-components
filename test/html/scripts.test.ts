@@ -26553,8 +26553,10 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
   // element already in the top layer out and adding it again (WPT's
   // fullscreen-reordering)
   const doc = await hosted(
-    '<p id="out"></p><div id="host"></div><div id="a"></div><div id="b"></div>' +
-      '<input type="button" value="1"><input type="button" value="2"><input type="button" value="3"><input type="button" value="4">' +
+    // a press while an element is fullscreen is in it, since what is
+    // outside it is inert
+    '<p id="out"></p><div id="host"></div><input type="button" value="1"><input type="button" value="2">' +
+      '<div id="a"><input type="button" value="3"></div><div id="b"><input type="button" value="4"></div>' +
       '<script>' +
       'var host = document.getElementById("host"), a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
       'var root = host.attachShadow({ mode: "open" }); root.innerHTML = "<div id=inner></div>";' +
@@ -26579,14 +26581,37 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
       '};' +
       '</script>',
   );
-  const buttons = screen.getAllByRole('button') as DrawnNode[];
-  for (const button of buttons) {
-    await userEvent.click(button);
+  // a widget a fullscreen element blocks is mounted again as it lets go,
+  // so each press asks for the buttons as they are
+  for (let i = 0; i < 4; i += 1) {
+    await userEvent.click(
+      screen.getByRole('button', { name: String(i + 1) }) as DrawnNode,
+    );
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'true|true|||true|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('window.find() selects the next place the document draws a string, from the selection on, and passes over what is inert', async () => {
+  // HTML's legacy find(), as Blink and Gecko run it: WPT's inert/inert-and-
+  // find-flat-tree and inert-with-modal-dialog-003 call it, where the
+  // window had no find at all
+  const doc = await hosted(
+    '<p id="out"></p><p>find me here</p><div inert>find me not</div><p>and FIND me</p>' +
+      '<script>' +
+      'var r = [find("find me"), String(getSelection()), find("find me"), String(getSelection()), find("find me")];' +
+      'getSelection().removeAllRanges();' +
+      'r.push(find("me not"), find("FIND", true), String(getSelection()));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|find me|true|FIND me|false|false|true|FIND',
     doc.logs.join('\n'),
   );
 });
@@ -26598,8 +26623,10 @@ test('a fullscreen request settles before its fullscreenchange, and the fullscre
   // the one under it fullscreen until the change is told, at the document
   // (WPT's remove-last)
   const doc = await hosted(
-    '<p id="out"></p><div id="first"><div id="last"></div></div>' +
-      '<input type="button" id="b" value="go"><input type="button" id="c" value="again">' +
+    // the second press is in the fullscreen element, since what is outside
+    // it is inert
+    '<p id="out"></p><input type="button" id="b" value="go">' +
+      '<div id="first"><input type="button" id="c" value="again"><div id="last"></div></div>' +
       '<script>' +
       'var first = document.getElementById("first"), last = document.getElementById("last"), r = [];' +
       'var change = function () { return new Promise(function (go) { document.addEventListener("fullscreenchange", go, { once: true }); }); };' +
