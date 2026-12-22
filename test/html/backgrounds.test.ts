@@ -2192,7 +2192,7 @@ test('an image-set() takes the least dense option at or above the scale, else th
     set('b', `image-set('b.png' 2dppx, 'r.png' 96dpi)`) +
     set('c', `image-set('r.png' 1x, 'b.png' 75.6dpcm)`) +
     // a type this cannot decode is passed over, whatever its density
-    set('d', `image-set('g.jxl' type('image/jxl') 2x, 'r.png' 1x)`) +
+    set('d', `image-set('g.jp2' type('image/jp2') 2x, 'r.png' 1x)`) +
     set(
       'e',
       `image-set('b.png' type('IMAGE/PNG') 2x, 'r.png' type('image/png'))`,

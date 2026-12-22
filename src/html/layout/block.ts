@@ -19,6 +19,7 @@ import {
   topLayerOrder,
   flatParentOf,
 } from '../dom.js';
+import type { ShownCue } from '../dom.js';
 import { capturedAsNew } from '../transition.js';
 import {
   AUTO,
@@ -172,6 +173,7 @@ import type { Columns, SpannedRows } from './multicol.js';
 import {
   BOX_RAISES,
   Box,
+  CUE_BOXES,
   CLAMP_ESCAPES,
   clampBox,
   CLAMP_CUT,
@@ -2247,6 +2249,15 @@ function layoutDocumentPass(
   // containing block's layout ends, and those a positioned box holds with
   // it — so an anchor is laid out before a box anchored to it that comes
   // first in the tree, as CSS Anchor Positioning 1, 2.3 has it acceptable
+  // the cues a video shows, against its content box, after the flow that
+  // placed it (WebVTT 7.2)
+  for (const video of tree.media) {
+    for (const child of video.children) {
+      if (CUE_BOXES.has(child)) {
+        ctx.positioned.push({ box: child, containing: video });
+      }
+    }
+  }
   const finish = tree.anchors ? finishOrder(root) : null;
   if (finish) inFinishOrder(ctx.positioned, 0, finish);
   for (let i = 0; i < ctx.positioned.length; i += 1) {
@@ -2293,6 +2304,7 @@ function layoutDocumentPass(
       );
     }
   }
+  for (const video of tree.media) layoutCues(video, ctx);
   if (unseen) {
     UNSEEN.set(tree, unseen);
     if (!SET_ASIDE.has(tree)) {
@@ -13991,6 +14003,122 @@ function viewportInRootFrame(
  *  box's is the initial containing block, the viewport at the document's
  *  top (CSS 2.1 10.1), not the box of the element the root box stands in
  *  for, inside its margins and its border (`layoutDocument`). */
+/**
+ * Where a video's cues sit down it (WebVTT 7.2, steps 9 to 12, for
+ * horizontal cues), once each is laid out at its percentages: one whose
+ * lines snap stands on the line its `line` names — from the bottom where it
+ * is negative, `auto` its track's — in steps of its first line's height,
+ * and moves a step at a time, the way it was going and then the other,
+ * until it overlaps no cue placed before it and is inside the video; one
+ * whose lines do not snap stands at its percentage by its line alignment,
+ * and is moved inside the video.
+ */
+function layoutCues(video: Box, ctx: LayoutContext): void {
+  const placed: Box[] = [];
+  // where each cue shown before was put, from the video's top: one still
+  // shown keeps its place (WebVTT 7.1, "rules for updating the display",
+  // a cue's boxes reused), and a cue that went is forgotten
+  const before = video.el ? CUE_PLACES.get(video.el) : undefined;
+  const now = new Map<string, number>();
+  // a place is kept for the cue as it was, in the video as it was: a
+  // script that moves a cue, or a video of another size, places it anew
+  const keyOf = (cue: ShownCue): string =>
+    `${cb.width}x${cb.height} ${cue.id} ${cue.line} ${cue.lineAlign} ${cue.snap} ${cue.position} ${cue.positionAlign} ${cue.size} ${cue.align} ${cue.vertical}`;
+  const cb = paddingRectOf(video, ctx.viewportWidth, ctx.viewportHeight);
+  const top = cb.y;
+  const bottom = cb.y + cb.height;
+  const overlaps = (y: number, box: Box): boolean =>
+    placed.some(
+      (other) =>
+        y < other.y + other.height &&
+        other.y < y + box.height &&
+        box.x < other.x + other.width &&
+        other.x < box.x + box.width,
+    );
+  const inside = (y: number, box: Box): boolean =>
+    y >= top - 0.5 && y + box.height <= bottom + 0.5;
+  for (const box of video.children) {
+    const shown = CUE_BOXES.get(box);
+    if (!shown) continue;
+    const { cue } = shown;
+    let y: number;
+    let hidden = false;
+    // and of the height it was, which a face arriving moves
+    const key = `${keyOf(cue)} ${Math.round(box.height * 64)}`;
+    const kept = before?.get(key);
+    if (kept !== undefined) {
+      y = top + kept;
+    } else if (shown.y === null) {
+      const step = box.lines?.[0]?.height || box.height || 1;
+      const line = cue.line ?? cue.autoLine;
+      const up = line < 0;
+      const start = up
+        ? bottom + (line + 1) * step - box.height
+        : top + line * step;
+      y = start;
+      let direction = up ? -step : step;
+      let switched = false;
+      for (let tries = 0; tries < 10000; tries += 1) {
+        if (inside(y, box) && !overlaps(y, box)) break;
+        const next = y + direction;
+        const out =
+          direction < 0 ? next < top - 0.5 : next + box.height > bottom + 0.5;
+        if (!out) {
+          y = next;
+          continue;
+        }
+        // out of the video the way it was going: the other way from where
+        // it started, once, and a cue that fits neither way is not shown
+        if (switched) {
+          hidden = true;
+          break;
+        }
+        switched = true;
+        direction = -direction;
+        y = start;
+      }
+    } else {
+      const at = top + ((shown.y ?? 100) / 100) * cb.height;
+      y =
+        cue.lineAlign === 'center'
+          ? at - box.height / 2
+          : cue.lineAlign === 'end'
+            ? at - box.height
+            : at;
+      y = Math.max(top, Math.min(y, bottom - box.height));
+      // and where it overlaps a cue placed before it, the nearest place
+      // inside the video it overlaps none at: just above or below one
+      if (overlaps(y, box)) {
+        let best: number | null = null;
+        for (const other of placed) {
+          for (const at of [other.y - box.height, other.y + other.height]) {
+            if (!inside(at, box) || overlaps(at, box)) continue;
+            if (best === null || Math.abs(at - y) < Math.abs(best - y)) {
+              best = at;
+            }
+          }
+        }
+        if (best !== null) y = best;
+      }
+    }
+    if (hidden) {
+      // with no lines to draw, which is all a cue draws, until the next
+      // layout lays it out again
+      box.lines = [];
+      box.height = 0;
+      continue;
+    }
+    translate(box, 0, y - box.y);
+    placed.push(box);
+    now.set(key, y - top);
+  }
+  if (video.el) CUE_PLACES.set(video.el, now);
+}
+
+/** Where a video's cues were put, by the video and each cue's number
+ *  (`layoutCues`). */
+const CUE_PLACES = new WeakMap<Element, Map<string, number>>();
+
 function paddingRectOf(
   containing: Box,
   viewportWidth: number,

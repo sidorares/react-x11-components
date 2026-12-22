@@ -149,6 +149,11 @@ Image bytes may be PNG, JPEG, WebP, GIF, BMP or SVG, and under Bun whatever
 else `Bun.Image` reads; nothing names the type, so each is told apart by
 its bytes. A BMP is read here, 1 to 32 bits a pixel with a palette or bit
 fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
+A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
+(`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
+decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
+it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
+Progressive decoding and an animated JPEG XL's frames are not there yet.
 Everything but GIF, BMP and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a
@@ -4150,8 +4155,8 @@ content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
 
-**A media element's text tracks are state a page reads, and nothing draws a
-cue** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
+**A media element's text tracks are state a page reads, and a video's
+subtitles and captions are drawn over it** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
 `TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
 `TrackEvent` are the standard's, and a `<track>` loads its WebVTT file once
 its track is wanted — its `mode` set, or a `default` track chosen a task
@@ -4164,8 +4169,18 @@ element's clock as it plays, and nothing is active while it shows its poster
 load. A cue added where the clock is is active as `addCue` returns, a seek
 misses no cue on the way, and a cue that ends before it starts exits after
 it enters. A `<track>` whose `src` changes while it loads, or goes, is told
-`error`, as Chromium tells it. Captions are not rendered over the video,
-`::cue` styles nothing, and in-band tracks are none.
+`error`, as Chromium tells it. In-band tracks are none.
+
+The active cues of a video's showing subtitles and captions are drawn over it, as WebVTT 7.2 lays them out:
+
+- each is a box positioned against the video's content box, across and as wide as its position, size and alignment say;
+- one whose lines snap stands on the line `line` names, the last for `auto`, in steps of its first line's height, and moves a step at a time to overlap no cue placed before it, or is not shown where it fits nowhere;
+- one whose lines do not snap stands at its percentage by its line alignment, inside the video, and moves to the nearest place it overlaps nothing;
+- a cue still shown keeps its place as others come and go, until its settings or the video's size change.
+
+`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes), with only the properties WebVTT 8.2.1 lets them take; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
+Not yet: a vertical cue, regions, `:past` and `:future`, ruby, and the line-by-line text direction of a cue in another script.
+A cue's text is in no selection.
 
 **A document has its named properties** (HTML 3.1.5): `document.foo` is the
 `<img>`, `<form>`, `<embed>`, `<object>` or `<iframe>` named `foo`, an

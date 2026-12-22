@@ -1251,6 +1251,15 @@ layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 transceiver's `options.simulcast`. **Anything new a layer sends goes through
 `_sendVideo`**, which writes its MID and rid where werift would.
 
+`src/html/jxl.ts` is a JPEG XL's shape of it: `jxl-oxide-wasm`, a decoder
+in Rust compiled to WebAssembly, is an **optional peer** and a
+devDependency, loaded the first time a JPEG XL arrives, its types written
+out. Its own initializer fetches its WebAssembly by URL, which no runtime's
+`fetch` does of a file, so the loader resolves the file (`import.meta.resolve`)
+and hands its bytes to `initSync`. **A frame's `encodeToPng()` consumes it**,
+and a `free()` after it throws, which failed every decode. What it makes is a
+PNG, which goes on to the ladder as any PNG does (`decodeImage`).
+
 `publicSuffixList()` in `src/html/cookies.ts` is the fourth: `tldts`, the
 Public Suffix List with its private domains, is an **optional peer** and a
 devDependency, loaded the first time a host asks for the list and handed
@@ -13280,6 +13289,27 @@ held: **anything new that takes an element out of what a build styles takes
 its style with it, and those of its shadow trees** (`forgetStyles`). A host
 moved into a `<g>` kept the style of everything in its tree, and what a slot
 took there inherited from it.
+
+**A video's cues are boxes its replaced box holds** (`_cues` in
+`layout/boxes.ts`, `layoutCues` in `layout/block.ts`, WebVTT 7.2). The realm
+hands the host what a media element shows as JSON whenever it changes
+(`renderCues` in `text-tracks.ts`, the `mediaCues` op), which the host keeps
+on the element (`MEDIA_CUES`) and tells as a change of `-rx-cues`; the
+builder hangs a positioned block per cue off the video's box, and paint
+reaches them as it reaches any positioned box. Four things are load-bearing.
+**A replaced box is walked by no flow**, so `layoutDocument` queues each
+video's cue boxes (`CUE_BOXES`) into the positioned boxes itself, against
+the video, and anything new that hangs boxes off a replaced box queues them
+the same way. **`renderCues` runs inside time marching on, before what it
+tells**, since a page takes its screenshot from a `cuechange` or a `seeked`
+listener. **A cue keeps its place while it is shown**, by a key that holds
+its settings, the video's size and its own height (`CUE_PLACES`): kept by
+the cue alone, one placed before a face arrived or the video took its size
+stayed where that layout put it. And **`::cue` and `::cue()` take only
+WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
+(`cueStyleFor`, `cueNodeStyleFor`); a `::cue(selector)` rule is filed
+under its argument (`cue-node`), which a cue's objects are matched against
+as elements in no namespace that stand for them.
 
 **A video is core's `<video>`, mounted over the box, and never drawn
 here** (`media.ts`, `videos.ts`; core's `docs/architecture/video.md`, 8.2).

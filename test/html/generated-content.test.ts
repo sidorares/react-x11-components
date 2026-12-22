@@ -1570,7 +1570,7 @@ test("generated content's image-set() is the option the scale chooses, as large 
     // no option this decodes: an image that draws nothing and takes no
     // room, and the declaration stands, as in Chrome, Firefox and WebKit
     "#c::before{content:'xxxx'}" +
-    `#c::before{content:image-set('a.jxl' type('image/jxl'))}` +
+    `#c::before{content:image-set('a.jp2' type('image/jp2'))}` +
     '</style><span id="a"></span><span id="b"></span><span id="c"></span>';
   const images = { 'small.png': SMALL, 'large.png': LARGE };
   // what each ::before holds: an image's size, or text
