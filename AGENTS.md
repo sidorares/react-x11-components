@@ -14546,6 +14546,15 @@ makes the room and keeps the marks by their `LineText`
 `text-emphasis-style` are read from the passive records, though they are
 laid out by.
 
+**What a ruby holds is inlinified as its style is computed** (`inlinify`,
+after `blockify`; CSS Ruby 1, 2.1): a block an inline-block, a table and a
+flex box their inline kinds, and an inline box in the ruby goes on
+inlinifying what it holds (`INLINIFYING`), so a block in a `<b>` in a ruby
+is inline-level too. The mark is kept by the style, so **anything new that
+copies a style a child is computed from carries `INLINIFYING`**, as
+`copyComputedStyle` does, or a ruby's grandchildren are blocks after a
+style was kept.
+
 **A formula is laid out in the box tree's blocks, by MathML Core's
 algorithm for each element** (`layout/math.ts`, `layout/math-boxes.ts`). A
 MathML element of `display: math`, `inline math` or `block math` is a block
