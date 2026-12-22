@@ -5654,6 +5654,18 @@ on its other side.
 which side it rebalances**, or a half starts or ends in a space that
 collapses.
 
+**A selection reads as the text it draws, not as its range's text**
+(`Selection.toString()` through the `selectionText` op and
+`HtmlViewNode.selectionText`): `innerText`'s steps (`renderedText`) over
+what the range holds, a text node at either end sliced to its part, with
+white space as drawn, line breaks between blocks, and nothing inert or
+that `user-select: none` keeps out, as all three engines serialize it. The
+user's own selection and its copy are core's, and keep inert text in them
+(WPT's inert-node-is-not-highlighted holds that). **Anything new that
+serializes part of the document for a page bounds `renderedText` with its
+`part` and `skip` seams**, and a range's own `toString()` stays its raw
+text, as the DOM has it.
+
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
 `rangeHere`). The engines add a range an editing host in a shadow root is

@@ -22,6 +22,11 @@ export interface RenderedTextSeams {
   tree: BoxTree;
   /** The style the build gave an element, or null where it gave none. */
   styleOf(element: Element): ComputedStyle | null;
+  /** For a range's text (`Selection.toString()`): the part of a text node
+   *  the range holds, as DOM offsets — `true` for all of it, null for none
+   *  — and whether a text node is no part of what a selection takes. */
+  part?(node: Text): [number, number] | true | null;
+  skip?(node: Text): boolean;
 }
 
 /** An item of the list the steps make: a string, a required line break
@@ -280,6 +285,13 @@ export function renderedText(
       if (style && TABLE_PARTS.has(style.display) && !node.data.trim()) {
         return;
       }
+      let slice: [number, number] | null = null;
+      if (seams.part) {
+        if (seams.skip?.(node)) return;
+        const part = seams.part(node);
+        if (part === null) return;
+        if (part !== true) slice = part;
+      }
       const list = sources.get(node);
       if (list && !replacedAround(node)) {
         const collapses =
@@ -290,6 +302,12 @@ export function renderedText(
         let text = '';
         for (const s of list) {
           text += tree.text.slice(s.start, Math.min(s.end, tree.text.length));
+        }
+        // part of the node, as it is written, its white space collapsed
+        // where the drawn text's is
+        if (slice) {
+          text = node.data.slice(slice[0], slice[1]);
+          if (collapses) text = text.replace(/[ \t\n\r\f]+/g, ' ');
         }
         // a space the line took back at its end leaves the node's range a
         // unit into what follows it (`TextSource`)
