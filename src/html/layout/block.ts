@@ -5918,7 +5918,7 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   // containment, as under size containment (CSS Containment 3, 3.2): its
   // `contain-intrinsic` size that way, which is down the page here, is all
   // its content comes to, at its widest and its narrowest alike
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     const held = intrinsicContained(box, 'height') ?? 0;
     return clampHeight(box, held + box.verticalExtra) - box.verticalExtra;
   }
@@ -7908,7 +7908,7 @@ export const CELL_CONTENT = new WeakMap<Box, number>();
 export function finishHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment: but a grid's rows,
   // which are there with nothing in them (`emptyGrid`)
-  if (contained(box, CONTAIN_SIZE)) {
+  if (heightContained(box)) {
     contentHeight =
       intrinsicContained(box, 'height') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.height : undefined) ??
@@ -8962,7 +8962,7 @@ function exactInner(box: Box, fonts: FontsLike): number | null {
   // there with nothing in them. CodeMirror's layers are `contain: size`
   // boxes in its scroller's row, and refused, they had the scroller probed
   // at no width, which laid every line of the editor out a character a line
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     if (box.style.grid || box.style.columns !== 0) return null;
     return intrinsicContained(box, 'width') ?? 0;
   }
@@ -9038,7 +9038,7 @@ function exactContribution(
     style.lineClamp !== null ||
     style.columns !== 0 ||
     style.visibility === 'collapse' ||
-    (child.kind === 'replaced' && contained(child, CONTAIN_WIDTH)) ||
+    (child.kind === 'replaced' && widthContained(child)) ||
     (framed.any && FRAMES.has(child))
   ) {
     return null;
@@ -9658,7 +9658,7 @@ function flexItems(box: Box): boolean {
   return (
     (display === 'flex' || display === 'inline-flex') &&
     !box.style.grid &&
-    !contained(box, CONTAIN_WIDTH) &&
+    !widthContained(box) &&
     !(framed.any && FRAMES.has(box))
   );
 }
@@ -10035,7 +10035,7 @@ export function intrinsicWidth(
   // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2) —
   // but a grid's tracks, and a multicol container's columns, which are
   // there with nothing in them
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
@@ -14821,11 +14821,35 @@ function holds3d(box: Box): boolean {
  *  `inline-size`. */
 const CONTAIN_WIDTH = CONTAIN_SIZE | CONTAIN_INLINE_SIZE;
 
+/** Whether a box's inline size is the height it is laid out at: an
+ *  orthogonal flow's root, which its parent lays out across its lines
+ *  (CSS Writing Modes 4, 7.3), whose `inline-size` containment holds its
+ *  height and not its width (CSS Containment 3, 3.2). */
+const inlineDown = (box: Box): boolean => framed.any && FRAMES.has(box);
+
+/** Whether size containment holds a box's width: `size`, and `inline-size`
+ *  where its inline axis is across. */
+export function widthContained(box: Box): boolean {
+  return (
+    contained(box, CONTAIN_SIZE) ||
+    (!inlineDown(box) && contained(box, CONTAIN_INLINE_SIZE))
+  );
+}
+
+/** Whether size containment holds a box's height: `size`, and
+ *  `inline-size` where its inline axis is down (`inlineDown`). */
+export function heightContained(box: Box): boolean {
+  return (
+    contained(box, CONTAIN_SIZE) ||
+    (inlineDown(box) && contained(box, CONTAIN_INLINE_SIZE))
+  );
+}
+
 /** The content width a box's size containment gives it — its
  *  `contain-intrinsic-inline-size`, or none — or null where its width is
  *  not contained: what a MathML box is laid out as, whatever it holds. */
 export function containedWidth(box: Box): number | null {
-  if (!contained(box, CONTAIN_WIDTH)) return null;
+  if (!widthContained(box)) return null;
   return intrinsicContained(box, 'width') ?? 0;
 }
 

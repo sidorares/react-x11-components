@@ -853,6 +853,22 @@ metric(
   },
 );
 
+test('inline-size containment of an orthogonal flow holds its height, which is its inline size, and not its width', async () => {
+  const { node } = await render(
+    '<div id="a" style="writing-mode:vertical-rl;contain:inline-size;width:fit-content;' +
+      'border:solid;border-width:50px 0"><div style="width:100px;height:100px"></div></div>' +
+      '<div id="b" style="contain:inline-size;width:fit-content;float:left">' +
+      '<div style="width:100px;height:30px"></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual(
+    [a.width, a.height, b.width, b.height],
+    [100, 100, 0, 30],
+  );
+});
+
 test("contain computes to what was declared, with nothing of content-visibility's", async () => {
   const { node } = await render(
     '<div id="a" style="contain:layout paint style"></div>' +
