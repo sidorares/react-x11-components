@@ -12315,6 +12315,10 @@ before anything is read, and null from `compileFor` paints the box as it
 is, where `'none'` — a region of no area, a filter of no primitive — paints
 nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
+**And a region is a fraction of the box with what it holds**
+(`FILTER_REFERENCE`, noted in `boundsOf`): its border box and its children's
+bounds, as Blink's `FilterReferenceBox` takes the stacking children, so a
+child moved out of its box is not cut at a tenth of the box past it.
 **A `<filter>` that gives back its source is no filter** (`passesThrough`):
 one `url()` whose primitives are all blurs of no deviation, with a region and
 subregions that hold all the box draws, paints the box as unfiltered, since a
@@ -13321,7 +13325,9 @@ stayed where that layout put it. And **`::cue` and `::cue()` take only
 WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
 (`cueStyleFor`, `cueNodeStyleFor`); a `::cue(selector)` rule is filed
 under its argument (`cue-node`), which a cue's objects are matched against
-as elements in no namespace that stand for them. `:past` and `:future`
+as elements in no namespace that stand for them, under a stand-in for the
+cue's root at the top of an XML document of its own, so `:root` holds of
+it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). `:past` and `:future`
 are written as attributes no cue's text can set (`[-rx-past]`,
 `[-rx-future]`), which `cueNodes` puts on an object from the last timestamp
 before it against the clock: **anything new a `::cue()` pseudo-class reads

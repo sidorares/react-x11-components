@@ -984,6 +984,13 @@ function boundsOf(
   let y1 = own ? box.y : Infinity;
   let x2 = own ? box.x + box.width : -Infinity;
   let y2 = own ? box.y + box.height : -Infinity;
+  // the border box and the bounds of what it holds, which a `<filter>`'s
+  // region is a fraction of (`FILTER_REFERENCE`)
+  const referenced = own && filterNamesGraph(box);
+  let rx1 = x1;
+  let ry1 = y1;
+  let rx2 = x2;
+  let ry2 = y2;
   // How far down the content reaches, for the document's height: the
   // border box, and every box and line under it, but not past a box that
   // clips what it holds — where the scrollable overflow ends. Out-of-flow
@@ -1182,7 +1189,21 @@ function boundsOf(
     y1 = Math.min(y1, child.boundsY);
     x2 = Math.max(x2, child.boundsX + child.boundsWidth);
     y2 = Math.max(y2, child.boundsY + child.boundsHeight);
+    if (referenced) {
+      rx1 = Math.min(rx1, child.boundsX);
+      ry1 = Math.min(ry1, child.boundsY);
+      rx2 = Math.max(rx2, child.boundsX + child.boundsWidth);
+      ry2 = Math.max(ry2, child.boundsY + child.boundsHeight);
+    }
   }
+  if (referenced) {
+    FILTER_REFERENCE.set(box, {
+      x: rx1 - box.x,
+      y: ry1 - box.y,
+      width: rx2 - rx1,
+      height: ry2 - ry1,
+    });
+  } else FILTER_REFERENCE.delete(box);
   // An atomic on a line is the box's, or an inline box's in it, so the walk
   // above has its bounds already: walked from its line as well, an
   // inline-block in an inline-block was walked twice a level, and twenty of
@@ -5088,6 +5109,24 @@ function filterElementOf(box: Box, url: string): Element | null {
 }
 
 /**
+ * A box's reference box for a `<filter>` its `filter` names, from its own
+ * corner: its border box and the bounds of all it holds, as Blink takes the
+ * bounding box with the stacking children (`FilterReferenceBox`). A region
+ * and an `objectBoundingBox` length are fractions of it; of the border box
+ * alone, a filter on a box around a scaled child cut the child to half of
+ * where it is drawn (WPT's filter-effects/filter-region-transformed-child-001).
+ */
+const FILTER_REFERENCE = new WeakMap<
+  Box,
+  { x: number; y: number; width: number; height: number }
+>();
+
+/** Whether a box's `filter` names a `<filter>` by a `url()`. */
+function filterNamesGraph(box: Box): boolean {
+  return !!box.style.filter?.some((f) => f.fn === 'url');
+}
+
+/**
  * The `<filter>` a `url()` step names compiled for `box`, whose border box
  * is drawn with its corner at (`ex`, `ey`): its user space is the border
  * box's, from that corner, in CSS pixels, and its bounding box the border
@@ -5104,11 +5143,22 @@ function compileFor(
   if (!el) return null;
   const ids = documentIds(box);
   const s = scale > 0 ? scale : 1;
+  const ref = FILTER_REFERENCE.get(box) ?? {
+    x: 0,
+    y: 0,
+    width: box.width,
+    height: box.height,
+  };
   return compileFilter(
     el,
     {
       matrix: [s, 0, 0, s, ex, ey],
-      bbox: { x: 0, y: 0, width: box.width / s, height: box.height / s },
+      bbox: {
+        x: ref.x / s,
+        y: ref.y / s,
+        width: ref.width / s,
+        height: ref.height / s,
+      },
       viewport: [box.width / s, box.height / s],
       color: box.style.color,
       em: box.style.fontSize / s,

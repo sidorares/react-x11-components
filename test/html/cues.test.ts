@@ -133,3 +133,29 @@ metric(
     assert.equal(none.style.color, 'white');
   },
 );
+
+metric(
+  '::cue(selector) matches the cue itself as its root: *, :root and #id of its identifier',
+  async () => {
+    const { cues } = await shown(
+      [
+        cue({ id: 1, ident: 'foo', nodes: [{ n: 'c', k: [{ t: 'a' }] }] }),
+        cue({ id: 2, nodes: [{ t: 'b' }] }),
+      ],
+      '::cue(#foo) { color: rgb(0, 128, 0) } ::cue(:root) { text-shadow: 1px 1px red }' +
+        // an object's opacity is no engine's
+        ' ::cue(*) { opacity: 0.2 } ::cue(:not(:root)) { font-style: italic }',
+    );
+    const [foo, plain] = cues.map((c: { inner: Any }) => c.inner);
+    type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    assert.equal(foo.style.color, '#008000');
+    assert.equal(plain.style.color, 'white');
+    assert.ok(foo.style.textShadow?.length, 'the root is :root');
+    assert.equal(foo.style.opacity, 1);
+    assert.equal(foo.style.fontStyle, 'normal', 'the root is not :not(:root)');
+    const object = foo.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(object.style.fontStyle, 'italic', 'an object is not the root');
+  },
+);

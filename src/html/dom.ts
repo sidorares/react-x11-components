@@ -107,6 +107,8 @@ export interface CueNode {
 export interface ShownCue {
   /** The cue's own number, which it keeps while it is shown. */
   id: number;
+  /** Its identifier, where it has one, which `::cue(#id)` matches. */
+  ident?: string;
   nodes: CueNode[];
   vertical: '' | 'rl' | 'lr';
   snap: boolean;

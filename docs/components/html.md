@@ -4178,7 +4178,7 @@ The active cues of a video's showing subtitles and captions are drawn over it, a
 - one whose lines do not snap stands at its percentage by its line alignment, inside the video, and moves to the nearest place it overlaps nothing;
 - a cue still shown keeps its place as others come and go, until its settings or the video's size change.
 
-`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes), with only the properties WebVTT 8.2.1 lets them take; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
+`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
 `::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
 Not yet: a vertical cue, regions, ruby, and the line-by-line text direction of a cue in another script.
 A cue's text is in no selection.
@@ -10581,7 +10581,9 @@ has its header row at the left with the rows under it.
   keeps, with room for its ellipsis on the last; lines made a piece at a time,
   beside a float, after an indent or in fonts of more than one size, are
   balanced as Blink balances them, each line's room narrowed alike, a float
-  keeping the line the unbalanced lines placed it on; and `text-pretty`, a
+  keeping the line the unbalanced lines placed it on, and a paragraph whose
+  spaces are kept, its own or a span's, `pre` or `pre-wrap`, not balanced, as
+  Chromium leaves it; and `text-pretty`, a
   paragraph's last word kept off a line of its own where Chrome keeps it off —
   see [the decisions](#the-decisions))
 - `line-clamp` (CSS Overflow 4: a line-clamp container shows the first lines
