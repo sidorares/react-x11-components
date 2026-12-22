@@ -3843,80 +3843,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       return [bus];
     }
-    if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
     if (n.script) return processScript(n, input, frame0, rate);
+    if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
     return silence();
-  };
-  /**
-   * A script processor's quantum (Web Audio 1, 1.34): its input kept until
-   * a block of `bufferSize` is full, when `audioprocess` is told it with an
-   * output buffer to fill, at once, within the render; what it fills plays
-   * two blocks after the input began, as browsers have it.
-   */
-  const processScript = (
-    n: Any,
-    input: Bus | null,
-    frame0: number,
-    rate: number,
-  ): Bus[] => {
-    const size = n.bufferSize;
-    const ins = max(1, n.inputChannels);
-    const outs = max(1, n.outputChannels);
-    if (!n.block) {
-      n.block = busOfSize(ins, size);
-      n.filled = 0;
-      n.ring = busOfSize(outs, size * 4);
-    }
-    const bus = input ?? busOf(ins);
-    for (let ch = 0; ch < ins; ch += 1) {
-      if (bus[ch]) n.block[ch].set(bus[ch], n.filled);
-    }
-    const ringSize = size * 4;
-    const out = busOf(outs);
-    for (let ch = 0; ch < outs; ch += 1) {
-      const ring = n.ring[ch];
-      const at = frame0 % ringSize;
-      out[ch].set(ring.subarray(at, at + QUANTUM));
-      ring.fill(0, at, at + QUANTUM);
-    }
-    n.filled += QUANTUM;
-    if (n.filled >= size) {
-      const start = frame0 + QUANTUM - size;
-      n.filled = 0;
-      const inputBuffer = new AudioBuffer({
-        numberOfChannels: ins,
-        length: size,
-        sampleRate: rate,
-      });
-      const ib = apply(wmGet, slots, [inputBuffer]);
-      for (let ch = 0; ch < ins; ch += 1) ib.channels[ch].set(n.block[ch]);
-      const outputBuffer = new AudioBuffer({
-        numberOfChannels: outs,
-        length: size,
-        sampleRate: rate,
-      });
-      fire(
-        n.self,
-        new AudioProcessingEvent('audioprocess', {
-          playbackTime: (start + size * 2) / rate,
-          inputBuffer,
-          outputBuffer,
-        }),
-      );
-      const ob = apply(wmGet, slots, [outputBuffer]);
-      const to = (start + size * 2) % ringSize;
-      for (let ch = 0; ch < outs; ch += 1) {
-        const data = ob.channels[ch];
-        if (data.length !== size) continue;
-        n.ring[ch].set(data, to);
-      }
-    }
-    return [out];
-  };
-  const busOfSize = (channels: number, size: number): Bus => {
-    const bus: Bus = [];
-    for (let i = 0; i < channels; i += 1) bus.push(new F32(size));
-    return bus;
   };
   /**
    * A quantum of an `AudioWorkletNode`'s processor (Web Audio 1, 1.32.4.3):
@@ -4358,6 +4287,77 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return out;
   };
 
+  /**
+   * A script processor's quantum (Web Audio 1, 1.34): its input kept until
+   * a block of `bufferSize` is full, when `audioprocess` is told it with an
+   * output buffer to fill, at once, within the render; what it fills plays
+   * two blocks after the input began, as browsers have it.
+   */
+  const processScript = (
+    n: Any,
+    input: Bus | null,
+    frame0: number,
+    rate: number,
+  ): Bus[] => {
+    const size = n.bufferSize;
+    const ins = max(1, n.inputChannels);
+    const outs = max(1, n.outputChannels);
+    if (!n.block) {
+      n.block = busOfSize(ins, size);
+      n.filled = 0;
+      n.ring = busOfSize(outs, size * 4);
+    }
+    const bus = input ?? busOf(ins);
+    for (let ch = 0; ch < ins; ch += 1) {
+      if (bus[ch]) n.block[ch].set(bus[ch], n.filled);
+    }
+    const ringSize = size * 4;
+    const out = busOf(outs);
+    for (let ch = 0; ch < outs; ch += 1) {
+      const ring = n.ring[ch];
+      const at = frame0 % ringSize;
+      out[ch].set(ring.subarray(at, at + QUANTUM));
+      ring.fill(0, at, at + QUANTUM);
+    }
+    n.filled += QUANTUM;
+    if (n.filled >= size) {
+      const start = frame0 + QUANTUM - size;
+      n.filled = 0;
+      const inputBuffer = new AudioBuffer({
+        numberOfChannels: ins,
+        length: size,
+        sampleRate: rate,
+      });
+      const ib = apply(wmGet, slots, [inputBuffer]);
+      for (let ch = 0; ch < ins; ch += 1) ib.channels[ch].set(n.block[ch]);
+      const outputBuffer = new AudioBuffer({
+        numberOfChannels: outs,
+        length: size,
+        sampleRate: rate,
+      });
+      fire(
+        n.self,
+        new AudioProcessingEvent('audioprocess', {
+          playbackTime: (start + size * 2) / rate,
+          inputBuffer,
+          outputBuffer,
+        }),
+      );
+      const ob = apply(wmGet, slots, [outputBuffer]);
+      const to = (start + size * 2) % ringSize;
+      for (let ch = 0; ch < outs; ch += 1) {
+        const data = ob.channels[ch];
+        if (data.length !== size) continue;
+        n.ring[ch].set(data, to);
+      }
+    }
+    return [out];
+  };
+  const busOfSize = (channels: number, size: number): Bus => {
+    const bus: Bus = [];
+    for (let i = 0; i < channels; i += 1) bus.push(new F32(size));
+    return bus;
+  };
   /**
    * A realtime context's render, where it has worklet nodes, whose
    * processors a page waits on: each quantum its clock has reached, as the
