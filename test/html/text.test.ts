@@ -1780,6 +1780,30 @@ metric('a paragraph of more than six lines is not balanced', async () => {
   assert.deepStrictEqual(widths('b'), widths('a'));
 });
 
+metric(
+  "a paragraph whose spaces are kept, its own or a span's, is not balanced",
+  async () => {
+    // Chromium's bisect, which balances, is off where kept spaces hang or not
+    // by where a line ends (WebVTT's white-space_pre-wrap_wrapped)
+    const heading =
+      'Build desktop interfaces in React and ship them to every platform today';
+    const { node } = await render(
+      '<style>body{margin:0}h2{width:360px;font-size:24px;margin:0}</style>' +
+        `<h2 id="ragged">${heading}</h2>` +
+        `<h2 id="own" style="text-wrap:balance;white-space:pre-wrap">${heading}</h2>` +
+        `<h2 id="span" style="text-wrap:balance"><span style="white-space:pre-wrap">${heading}</span></h2>`,
+    );
+    const el = view(node);
+    const widths = (id: string) =>
+      (boxOf(el, id) as unknown as { lines: { width: number }[] }).lines.map(
+        (l) => Math.round(l.width),
+      );
+    assert.ok(widths('ragged').length > 1);
+    assert.deepStrictEqual(widths('own'), widths('ragged'));
+    assert.deepStrictEqual(widths('span'), widths('ragged'));
+  },
+);
+
 // `text-wrap: pretty` is Chrome's: its score line breaker, over a
 // paragraph's last four lines, where they end on a short word alone. Each
 // paragraph below is set in a box as wide as all but its last word on one
