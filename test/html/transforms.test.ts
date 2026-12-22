@@ -574,6 +574,29 @@ metric(
   },
 );
 
+metric(
+  'what a transformed box holds past its last fragment is transformed about a fragment of no size at the top of its column',
+  async () => {
+    // WPT's css-break/transform-012 to -016: the box ends 20px into the
+    // second column, and what it holds goes on into the third, where the
+    // box has a fragment of no block size at the column's top. Scaled to
+    // half from each fragment's top, the third column's content is drawn
+    // in its column's top half, where it was not drawn at all
+    const { result } = await render(
+      PAGE +
+        '<div style="columns:3;column-fill:auto;gap:0;width:150px;' +
+        'height:100px;background:#ff0000"><div style="transform:scaleY(0.5);' +
+        'transform-origin:top left;height:120px"><div style="position:absolute;' +
+        'top:100px;width:100%;height:200px;background:#0000ff"></div></div>' +
+        '</div>',
+    );
+    await act();
+    await expectPixel(result.ctx, 75, 25, BLUE);
+    await expectPixel(result.ctx, 125, 25, BLUE);
+    await expectPixel(result.ctx, 125, 75, '#ff0000');
+  },
+);
+
 metric('an inline icon turned a quarter points the other way', async () => {
   // GitHub's menu buttons hold a triangle pointing right, turned to point
   // down with `transform: rotate(90deg)`, and it pointed right

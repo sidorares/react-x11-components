@@ -13691,6 +13691,17 @@ that paints a table part in a cell paints it a cell's piece at a time**,
 or a row's background spans the columns between, and a broken table
 returned before its parts were painted at all.
 
+**A transformed box the columns broke is transformed a fragment at a time,
+each about its own origin, and what it holds past its last fragment is a
+fragment of no block size at the top of each column it reaches**
+(`overflowPieces`, CSS Fragmentation 3, 4.1). A box the columns did not
+break is one piece, and its absolute boxes may still be cut into the columns
+after it. Those columns are found by the pieces of what the box holds, put
+back across by where the first of them stands from the box's, or with the
+box where they share no column. So **anything new that paints a transformed
+box in columns goes through `overflowPieces`**, or what overflows it into a
+later column is not drawn at all, being in no fragment's region.
+
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):
 it is laid out after the flow, against the strip, by which time
