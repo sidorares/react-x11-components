@@ -512,6 +512,8 @@ test(
       out.push(list.conditionText, list.containerName, list.conditions.length);
       out.push(rule('@container NAMe   (inline-sizE  < 1300px ) {}').conditionText);
       out.push(rule('@container (100px>WIDTH>10px) {}').conditionText);
+      out.push(rule('@container scroll-STate(  ( stuck: BOTTOM) OR ( STUCK: inline-START  )) {}').conditionText);
+      out.push(rule('@container scroll-state(        stuck:top) {}').conditionText);
       var one = rule('@container card (width=100px) {}');
       out.push(JSON.stringify(one.conditions), one.conditions === one.conditions);
       out.push(Object.keys(Object.getPrototypeOf(one)).indexOf('containerName') >= 0);
@@ -530,6 +532,10 @@ test(
       4,
       'NAMe (inline-size < 1300px)',
       '(100px > width > 10px)',
+      // a scroll-state() query's keywords in lower case and its spaces
+      // collapsed (WPT's at-container-*-serialization)
+      'scroll-state((stuck: bottom) or (stuck: inline-start))',
+      'scroll-state(stuck: top)',
       '[{"name":"card","query":"(width = 100px)"}]',
       true,
       true,
