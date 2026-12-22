@@ -611,6 +611,8 @@ function gather(
     });
     return first && last ? [first, last] : null;
   }
+  // where this box's units start, for the room its items leave
+  const unitsFrom = into.units.length;
   // a forced break after the box before, which comes before this one
   let pending = false;
   // where the item that forces a break after it ends, in a box whose items
@@ -888,10 +890,42 @@ function gather(
     shunning ||= avoidInside === true;
   }
   if (emptyGrid) gridRoom(box.contentY + box.contentHeight);
+  // what a single-line flex container's items leave between them down the
+  // strip is room of its own height a break may fall in, as in a box with nothing in
+  // it (CSS Flexbox 1, 10): an item aligned to the end of a tall line stood
+  // under the one aligned to its start in the next column, with the room
+  // between them gone (WPT's css-break/flexbox/single-line-row-flex-
+  // fragmentation-043). Between a multi-line one's lines is the gap a
+  // break truncates, as it does a margin, and no room
+  if (
+    box.kind === 'flex' &&
+    (box.style.display === 'flex' || box.style.display === 'inline-flex') &&
+    box.style.flexWrap === 'nowrap' &&
+    !box.style.columns
+  ) {
+    flexRoom(into, unitsFrom, box);
+  }
   if (laning) laneSets(itemsAt, into, lined, areas);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
+}
+
+/** Room for the stretches of a flex container's strip, from its first unit
+ *  to its last, that none of its units cover. */
+function flexRoom(into: Gathered, from: number, box: Box): void {
+  const units = into.units
+    .slice(from)
+    .filter((u) => u.bottom > u.top + EPS)
+    .sort((a, b) => a.top - b.top);
+  if (units.length < 2) return;
+  let reached = units[0].bottom;
+  const gaps: [number, number][] = [];
+  for (const unit of units.slice(1)) {
+    if (unit.top > reached + EPS) gaps.push([reached, unit.top]);
+    reached = Math.max(reached, unit.bottom);
+  }
+  for (const [top, bottom] of gaps) space(top, bottom, box, into);
 }
 
 /** Where each item of a grid ends its area down the strip, the end of the
