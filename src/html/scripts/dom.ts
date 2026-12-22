@@ -38890,12 +38890,9 @@ export function installDom(
    *  against it, and on a shadow root only where that comes to one in its
    *  tree and its host is connected. */
   const fullscreenElementOf = (self: Any): Any => {
-<<<<<<< HEAD
     if (!(self instanceof Document) && !(self instanceof ShadowRoot)) {
       throw new TypeError('Illegal invocation');
     }
-=======
->>>>>>> origin/master
     if (self instanceof ShadowRoot) {
       if (!self.host?.isConnected) return null;
       const el = fullscreenOf(self.ownerDocument);
@@ -39101,12 +39098,9 @@ export function installDom(
     },
     fullscreen: {
       get(this: Any): boolean {
-<<<<<<< HEAD
         if (!(this instanceof Document)) {
           throw new TypeError('Illegal invocation');
         }
-=======
->>>>>>> origin/master
         return !!fullscreenOf(this);
       },
       configurable: true,
@@ -39116,12 +39110,9 @@ export function installDom(
       /** Fullscreen 2, `exitFullscreen()`: the fullscreen element out, the
        *  one before it fullscreen again where there is one. */
       value(this: Any): Promise<void> {
-<<<<<<< HEAD
         if (!(this instanceof Document)) {
           return Promise.reject(new TypeError('Illegal invocation'));
         }
-=======
->>>>>>> origin/master
         const doc = this;
         return new Promise<void>((resolve, reject) => {
           if (!fullscreenOf(doc)) {
