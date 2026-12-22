@@ -27525,6 +27525,23 @@ export function installDom(
     }, el);
     mediaDetach(ask);
   };
+  /** HTML 4.8.11.5's resource fetch algorithm, for a resource some of
+   *  which has been read: a connection lost after media data came is
+   *  `MEDIA_ERR_NETWORK`, data that is corrupted `MEDIA_ERR_DECODE`, the
+   *  network idle and the resource kept. */
+  const mediaBroke = (el: Any, load: number, code: 2 | 3): void => {
+    const ask = askOf(el);
+    if (ask.load !== load) return;
+    mediaUnwatch(ask);
+    ask.error = new MediaError(code);
+    ask.network = 1;
+    mediaSync(el);
+    mediaTask(() => {
+      if (ask.load !== load) return;
+      fireMedia(el, 'error');
+      mediaDelay(el, false);
+    }, el);
+  };
   /** Three seconds from now, `stalled`, where nothing comes before
    *  (HTML 4.8.11.5, "is currently stalled"). */
   const mediaWatch = (el: Any): void => {
@@ -27576,7 +27593,13 @@ export function installDom(
           if (ask.load === load) fireMedia(el, 'durationchange');
         });
       },
-      failed: () => mediaFailed(el, load),
+      // MSE 3.3, end of stream with an error: before the element has its
+      // metadata the dedicated media source failure steps, after it a
+      // network error or corrupted data
+      failed: (error?: string) =>
+        error && ask.ready >= 1
+          ? mediaBroke(el, load, error === 'network' ? 2 : 3)
+          : mediaFailed(el, load),
       metadata(duration: number, width: number, height: number): void {
         ask.duration = duration;
         ask.width = width;
@@ -28755,15 +28778,13 @@ export function installDom(
     }
     /** What it can be sought to (HTML 4.8.11.9): the whole of a fetched
      *  source once its length is known, since its player reads it by
-     *  ranges; nothing of a stream or a `MediaSource`'s, or before that. */
+     *  ranges; nothing of a stream, or before that. A `MediaSource`'s is
+     *  what the source says. */
     get seekable(): Any {
       const ask = askOf(this);
-      if (
-        ask.stream ||
-        ask.source ||
-        ask.ready < 1 ||
-        !Number.isFinite(ask.duration)
-      ) {
+      // a `MediaSource`'s is its own (MSE's extension of `seekable`)
+      if (ask.source) return MSE.seekable(ask.source);
+      if (ask.stream || ask.ready < 1 || !Number.isFinite(ask.duration)) {
         return noTimeRanges;
       }
       return oneTimeRange(0, ask.duration);
@@ -38869,9 +38890,12 @@ export function installDom(
    *  against it, and on a shadow root only where that comes to one in its
    *  tree and its host is connected. */
   const fullscreenElementOf = (self: Any): Any => {
+<<<<<<< HEAD
     if (!(self instanceof Document) && !(self instanceof ShadowRoot)) {
       throw new TypeError('Illegal invocation');
     }
+=======
+>>>>>>> origin/master
     if (self instanceof ShadowRoot) {
       if (!self.host?.isConnected) return null;
       const el = fullscreenOf(self.ownerDocument);
@@ -39077,9 +39101,12 @@ export function installDom(
     },
     fullscreen: {
       get(this: Any): boolean {
+<<<<<<< HEAD
         if (!(this instanceof Document)) {
           throw new TypeError('Illegal invocation');
         }
+=======
+>>>>>>> origin/master
         return !!fullscreenOf(this);
       },
       configurable: true,
@@ -39089,9 +39116,12 @@ export function installDom(
       /** Fullscreen 2, `exitFullscreen()`: the fullscreen element out, the
        *  one before it fullscreen again where there is one. */
       value(this: Any): Promise<void> {
+<<<<<<< HEAD
         if (!(this instanceof Document)) {
           return Promise.reject(new TypeError('Illegal invocation'));
         }
+=======
+>>>>>>> origin/master
         const doc = this;
         return new Promise<void>((resolve, reject) => {
           if (!fullscreenOf(doc)) {
@@ -48287,6 +48317,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // HTML's legacy `find()`, a window's alone
+    'find',
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
@@ -67361,6 +67393,43 @@ export function installDom(
     value: 'Window',
     configurable: true,
   });
+  // HTML's legacy `find()` (Blink's and Gecko's): the next place the
+  // document's drawn text holds the string, after the selection — before
+  // it, going back — selected, and whether there was one. No dialog is
+  // shown, and frames are not searched
+  define(
+    'find',
+    function find(
+      string?: Any,
+      caseSensitive?: Any,
+      backwards?: Any,
+      wrapAround?: Any,
+      wholeWord?: Any,
+    ) {
+      const query = string === undefined ? '' : str(string);
+      if (!query) return false;
+      // the range as the selection has it now (`getRangeAt`), which a
+      // `setBaseAndExtent()` before this one leaves to be made
+      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+      const from = range
+        ? backwards
+          ? [range.startContainer._id, range.startOffset]
+          : [range.endContainer._id, range.endOffset]
+        : null;
+      const flags =
+        (caseSensitive ? 1 : 0) |
+        (backwards ? 2 : 0) |
+        (wrapAround ? 4 : 0) |
+        (wholeWord ? 8 : 0);
+      const said = str(
+        call('findText', query, JSON.stringify(from), flags) ?? '',
+      );
+      if (!said) return false;
+      const [sc, so, ec, eo] = JSON.parse(said);
+      selection.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
+      return true;
+    },
+  );
   define('getSelection', function getSelection() {
     return selection;
   });

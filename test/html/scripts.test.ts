@@ -72,6 +72,7 @@ import {
 } from '../../src/html/scripts/page-channels.js';
 import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
+import { fmp4Init } from '../fmp4-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
 import type { HtmlNavigationSource } from '../../src/html/popups.js';
@@ -8876,6 +8877,91 @@ for (const network of [true, false]) {
     assert.deepEqual(doc.fetched, [], 'nothing asks a network for the blob');
   });
 }
+
+for (const [error, code] of [
+  ['network', 2],
+  ['decode', 3],
+] as const) {
+  test(`endOfStream('${error}') once the element has its metadata is MEDIA_ERR_${error === 'network' ? 'NETWORK' : 'DECODE'}, and with no buffer at all the duration is 0`, async () => {
+    // WPT's mediasource-errors and mediasource-endofstream: MSE 3.3's end
+    // of stream algorithm, HTML 4.8.11.5's network error and corrupted data
+    const init = fmp4Init({
+      kind: 'video',
+      timescale: 90000,
+      duration: 180000,
+    });
+    const doc = await hosted(
+      '<video id="v"></video><p id="out"></p><script>' +
+        `var INIT = ${JSON.stringify([...init])};` +
+        'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+        'var empty = new MediaSource(), w = document.createElement("video");' +
+        'empty.addEventListener("sourceopen", function () {' +
+        '  empty.duration = 2; empty.endOfStream(); r.push("empty:" + empty.duration);' +
+        '});' +
+        'w.src = URL.createObjectURL(empty);' +
+        'ms.addEventListener("sourceopen", function () {' +
+        '  var sb = ms.addSourceBuffer(\'video/mp4;codecs="avc1.4d401f"\');' +
+        '  v.addEventListener("loadedmetadata", function () {' +
+        '    r.push("metadata:" + v.readyState);' +
+        `    ms.endOfStream("${error}");` +
+        '  });' +
+        '  v.addEventListener("error", function () {' +
+        '    r.push(v.error.code, v.networkState, ms.readyState);' +
+        '    setTimeout(function () { document.getElementById("out").textContent = JSON.stringify(r) }, 0);' +
+        '  });' +
+        '  sb.appendBuffer(Uint8Array.from(INIT));' +
+        '});' +
+        'v.src = URL.createObjectURL(ms);' +
+        '</script>',
+      {
+        network: true,
+        canPlayType: (type) =>
+          /mpegurl|^video\/mp4/i.test(type) ? 'maybe' : '',
+      },
+    );
+    const text = await settled(doc, 'out', (t) => t !== '');
+    assert.ok(text, doc.logs.join('\n'));
+    assert.deepEqual(JSON.parse(text), [
+      'empty:0',
+      'metadata:1',
+      code,
+      1,
+      'ended',
+    ]);
+  });
+}
+
+test("a MediaSource's element can seek in all of a finite stream, and in an infinite one's live seekable range", async () => {
+  // WPT's mediasource-seekable and mediasource-liveseekable
+  const doc = await hosted(
+    '<video id="v"></video><p id="out"></p><script>' +
+      'function seek() { var s = v.seekable, out = [];' +
+      '  for (var i = 0; i < s.length; i++) out.push(s.start(i) + "-" + s.end(i));' +
+      '  return out.join(",") || "none" }' +
+      'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+      'ms.addEventListener("sourceopen", function () {' +
+      '  r.push(seek());' +
+      '  ms.duration = Infinity;' +
+      '  r.push(seek());' +
+      '  ms.setLiveSeekableRange(1, 2);' +
+      '  r.push(seek());' +
+      '  ms.clearLiveSeekableRange();' +
+      '  r.push(seek());' +
+      '  ms.duration = 5;' +
+      '  r.push(seek());' +
+      '  document.getElementById("out").textContent = JSON.stringify(r);' +
+      '});' +
+      'v.src = URL.createObjectURL(ms);' +
+      '</script>',
+    {
+      network: true,
+      canPlayType: (type) => (/mpegurl|^video\/mp4/i.test(type) ? 'maybe' : ''),
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text, doc.logs.join('\n'));
+  assert.deepEqual(JSON.parse(text), ['none', 'none', '1-2', 'none', '0-5']);
+});
 
 test("a SourceBuffer's attributes and a MediaSource's methods make MSE's checks: removed, updating, closed, a double that is not finite, and ended opened again", async () => {
   // WPT's mediasource-timestamp-offset, -appendwindow, -sourcebuffer-mode,
@@ -26493,8 +26579,10 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
   // element already in the top layer out and adding it again (WPT's
   // fullscreen-reordering)
   const doc = await hosted(
-    '<p id="out"></p><div id="host"></div><div id="a"></div><div id="b"></div>' +
-      '<input type="button" value="1"><input type="button" value="2"><input type="button" value="3"><input type="button" value="4">' +
+    // a press while an element is fullscreen is in it, since what is
+    // outside it is inert
+    '<p id="out"></p><div id="host"></div><input type="button" value="1"><input type="button" value="2">' +
+      '<div id="a"><input type="button" value="3"></div><div id="b"><input type="button" value="4"></div>' +
       '<script>' +
       'var host = document.getElementById("host"), a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
       'var root = host.attachShadow({ mode: "open" }); root.innerHTML = "<div id=inner></div>";' +
@@ -26519,14 +26607,37 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
       '};' +
       '</script>',
   );
-  const buttons = screen.getAllByRole('button') as DrawnNode[];
-  for (const button of buttons) {
-    await userEvent.click(button);
+  // a widget a fullscreen element blocks is mounted again as it lets go,
+  // so each press asks for the buttons as they are
+  for (let i = 0; i < 4; i += 1) {
+    await userEvent.click(
+      screen.getByRole('button', { name: String(i + 1) }) as DrawnNode,
+    );
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'true|true|||true|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('window.find() selects the next place the document draws a string, from the selection on, and passes over what is inert', async () => {
+  // HTML's legacy find(), as Blink and Gecko run it: WPT's inert/inert-and-
+  // find-flat-tree and inert-with-modal-dialog-003 call it, where the
+  // window had no find at all
+  const doc = await hosted(
+    '<p id="out"></p><p>find me here</p><div inert>find me not</div><p>and FIND me</p>' +
+      '<script>' +
+      'var r = [find("find me"), String(getSelection()), find("find me"), String(getSelection()), find("find me")];' +
+      'getSelection().removeAllRanges();' +
+      'r.push(find("me not"), find("FIND", true), String(getSelection()));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|find me|true|FIND me|false|false|true|FIND',
     doc.logs.join('\n'),
   );
 });
@@ -26538,8 +26649,10 @@ test('a fullscreen request settles before its fullscreenchange, and the fullscre
   // the one under it fullscreen until the change is told, at the document
   // (WPT's remove-last)
   const doc = await hosted(
-    '<p id="out"></p><div id="first"><div id="last"></div></div>' +
-      '<input type="button" id="b" value="go"><input type="button" id="c" value="again">' +
+    // the second press is in the fullscreen element, since what is outside
+    // it is inert
+    '<p id="out"></p><input type="button" id="b" value="go">' +
+      '<div id="first"><input type="button" id="c" value="again"><div id="last"></div></div>' +
       '<script>' +
       'var first = document.getElementById("first"), last = document.getElementById("last"), r = [];' +
       'var change = function () { return new Promise(function (go) { document.addEventListener("fullscreenchange", go, { once: true }); }); };' +
