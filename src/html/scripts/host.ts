@@ -1798,6 +1798,8 @@ export interface HostSeams {
   ): void;
   userAgent: string;
   language: string;
+  /** `navigator.globalPrivacyControl`. */
+  globalPrivacyControl?: boolean;
   /** The label of the encoding the host decoded the document from. */
   charset?: string;
   /** What a media element's `canPlayType` answers: whether what plays the
@@ -14958,7 +14960,7 @@ export class DomHost {
     [
       'navigator',
       function (op, a, b, c, d) {
-        return `${this._seams.userAgent}\u0000${this._seams.language}`;
+        return `${this._seams.userAgent}\u0000${this._seams.language}\u0000${this._seams.globalPrivacyControl ? 1 : 0}`;
       },
     ],
     // whether the page's requests reach a network, which a media element

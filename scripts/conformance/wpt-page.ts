@@ -282,6 +282,13 @@ export const DRIVER = `(function () {
   internal.get_virtual_sensor_information = function (type) {
     return post('sensor', { op: 'info', type: String(type) });
   };
+  // Global Privacy Control's WebDriver commands (GPC, 5)
+  internal.get_global_privacy_control = function () {
+    return post('gpc', {});
+  };
+  internal.set_global_privacy_control = function (gpc) {
+    return post('gpc', { gpc: gpc });
+  };
   // WebAuthn's virtual authenticators (WebAuthn 3, 11): the runner's
   // \`devices.authenticators\`
   internal.add_virtual_authenticator = function (config) {

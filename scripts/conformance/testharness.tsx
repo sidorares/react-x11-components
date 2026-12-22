@@ -298,6 +298,8 @@ interface Current {
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
+  /** Its network, whose `globalPrivacyControl` WebDriver sets. */
+  network: HtmlNetwork;
   /** Its devices, which `set_permission` changes. */
   media: FakeMediaDevices;
   /** What it may do, which `set_permission` changes: whatever it has not
@@ -930,6 +932,11 @@ function Tab(props: {
       sentBy: doc.sentBy,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
       serviceWorkers: network.serviceWorkers ?? false,
+      // what WebDriver's Set Global Privacy Control set, which the network
+      // sends as `Sec-GPC`
+      get globalPrivacyControl() {
+        return network.globalPrivacyControl;
+      },
       session,
       navigate: (url, how, post, name, source) => {
         // a window of its own, beside this one
@@ -1635,6 +1642,16 @@ async function driver(what: string, body: string | null): Promise<string> {
     }
     throw new Error('invalid argument');
   }
+  if (what === 'gpc') {
+    if (!current) throw new Error('no document');
+    // WebDriver's Get and Set Global Privacy Control (GPC, 5)
+    const ask = JSON.parse(body ?? '{}') as { gpc?: unknown };
+    if (ask.gpc !== undefined) {
+      if (typeof ask.gpc !== 'boolean') throw new Error('invalid argument');
+      current.network.globalPrivacyControl = ask.gpc;
+    }
+    return JSON.stringify({ gpc: current.network.globalPrivacyControl });
+  }
   if (what === 'webauthn') {
     if (!current) throw new Error('no document');
     return webauthnCommand(current.authenticators, JSON.parse(body ?? '{}'));
@@ -2185,6 +2202,7 @@ async function render(
     errors: [],
     loaded: false,
     cookies,
+    network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
     media: fakeMediaDevices({ permission: 'prompt' }),
@@ -2460,6 +2478,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     errors: [],
     loaded: false,
     cookies,
+    network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
     media: fakeMediaDevices({ permission: 'prompt' }),

@@ -826,6 +826,9 @@ export class ScriptRunner {
             get userAgent() {
               return _options.userAgent;
             },
+            get globalPrivacyControl() {
+              return _options.globalPrivacyControl;
+            },
             get language() {
               return _options.language;
             },
@@ -1069,6 +1072,7 @@ export class ScriptRunner {
           log: (level, text) => options.log(level, text),
           userAgent: options.userAgent,
           language: options.language,
+          globalPrivacyControl: options.globalPrivacyControl,
           keySecrets: this.host.keySecretsOf(),
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),

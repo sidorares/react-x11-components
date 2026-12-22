@@ -167,6 +167,9 @@ export interface HtmlServiceWorkerNetwork {
     signal: AbortSignalLike,
   ): Promise<FetchResponse>;
   readonly userAgent: string;
+  /** Whether the network sends `Sec-GPC`, which a service worker's
+   *  `navigator.globalPrivacyControl` says where its page's does not. */
+  readonly globalPrivacyControl?: boolean;
   /** What a service worker's `cookieStore` reads and writes: the jar the
    *  network sends with, or none. */
   readonly cookies?: HtmlDocumentCookies | null;

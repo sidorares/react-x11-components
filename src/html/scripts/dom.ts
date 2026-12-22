@@ -55324,7 +55324,9 @@ export function installDom(
     }
   }
 
-  const [userAgent, language] = String(call('navigator')).split('\u0000');
+  const [userAgent, language, privacy] = String(call('navigator')).split(
+    '\u0000',
+  );
   // The platform the user agent names, as a browser's own two always agree:
   // a page that reads one and then the other is told of one machine.
   // Chrome's strings, and Linux's where the agent names none of them.
@@ -56232,6 +56234,8 @@ export function installDom(
     }),
     language,
     languages: [language],
+    // Global Privacy Control, the host's to say (`globalPrivacyControl`)
+    globalPrivacyControl: privacy === '1',
     onLine: true,
     get cookieEnabled(): boolean {
       return call('cookie', 'enabled') === true;
@@ -71458,6 +71462,22 @@ export function installDom(
         'taintEnabled',
       ]) {
         delete was[name];
+      }
+      // `WorkerNavigator includes GlobalPrivacyControl`: its own, not the
+      // window's interface's
+      {
+        const gpc = Object.getOwnPropertyDescriptor(
+          was,
+          'globalPrivacyControl',
+        );
+        if (gpc) {
+          delete was.globalPrivacyControl;
+          Object.defineProperty(
+            WorkerNavigator.prototype,
+            'globalPrivacyControl',
+            gpc,
+          );
+        }
       }
       placeStorage();
       placeLocks();

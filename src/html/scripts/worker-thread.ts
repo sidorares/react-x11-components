@@ -93,6 +93,7 @@ const {
   init,
   userAgent,
   language,
+  globalPrivacyControl,
   sync,
   flag,
   frozen,
@@ -356,6 +357,7 @@ const seams: HostSeams = {
   devices: { pressure: pressureThrough },
   userAgent,
   language,
+  globalPrivacyControl,
   secureContext: init.secure,
   crossOriginIsolation: init.isolated ? 'logical' : 'none',
 };
