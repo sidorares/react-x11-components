@@ -26402,6 +26402,50 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   );
 });
 
+test("a shadow root's fullscreenElement is the fullscreen element retargeted against it, and one fullscreen again goes to the top", async () => {
+  // DocumentOrShadowRoot's fullscreenElement (WPT's
+  // shadowroot-fullscreen-element), and "fullscreen an element" taking an
+  // element already in the top layer out and adding it again (WPT's
+  // fullscreen-reordering)
+  const doc = await hosted(
+    '<p id="out"></p><div id="host"></div><div id="a"></div><div id="b"></div>' +
+      '<input type="button" value="1"><input type="button" value="2"><input type="button" value="3"><input type="button" value="4">' +
+      '<script>' +
+      'var host = document.getElementById("host"), a = document.getElementById("a"), b = document.getElementById("b"), r = [];' +
+      'var root = host.attachShadow({ mode: "open" }); root.innerHTML = "<div id=inner></div>";' +
+      'var inner = root.getElementById("inner"), buttons = document.querySelectorAll("input");' +
+      'var change = function () { return new Promise(function (go) { document.addEventListener("fullscreenchange", go, { once: true }); }); };' +
+      'buttons[0].onclick = function () {' +
+      '  inner.requestFullscreen().then(change).then(function () {' +
+      '    r.push(root.fullscreenElement === inner, document.fullscreenElement === host);' +
+      '    return document.exitFullscreen();' +
+      '  }).then(change).then(function () { r.push(root.fullscreenElement, document.fullscreenElement); });' +
+      '};' +
+      'buttons[1].onclick = function () { a.requestFullscreen(); };' +
+      'buttons[2].onclick = function () { b.requestFullscreen(); };' +
+      'buttons[3].onclick = function () {' +
+      '  a.requestFullscreen().then(change).then(function () {' +
+      '    r.push(document.fullscreenElement === a);' +
+      '    return document.exitFullscreen();' +
+      '  }).then(change).then(function () {' +
+      '    r.push(document.fullscreenElement === b);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  const buttons = screen.getAllByRole('button') as DrawnNode[];
+  for (const button of buttons) {
+    await userEvent.click(button);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|||true|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a fullscreen request settles before its fullscreenchange, and the fullscreen element taken out exits all of the fullscreen at the next update', async () => {
   // Fullscreen 2, "run the fullscreen steps" and the removing steps: a page
   // that awaits its request and then listens hears the change (WPT's
