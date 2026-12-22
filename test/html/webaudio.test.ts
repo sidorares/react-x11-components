@@ -398,6 +398,32 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
+  // Web Audio 1, 1.34: a block of 256 frames, input a constant 0.25, the
+  // handler adding 1; the first 512 frames are silence, the rest 1.25, and
+  // each event's playbackTime is where what it fills plays
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(1, 1024, rate);
+    const source = new ConstantSourceNode(ctx, { offset: 0.25 });
+    const script = ctx.createScriptProcessor(256, 1, 1);
+    const times = [];
+    script.onaudioprocess = (e) => {
+      times.push(e.playbackTime * rate);
+      const input = e.inputBuffer.getChannelData(0);
+      const output = e.outputBuffer.getChannelData(0);
+      for (let k = 0; k < output.length; k += 1) output[k] = input[k] + 1;
+    };
+    source.connect(script).connect(ctx.destination);
+    source.start();
+    const b = await ctx.startRendering();
+    const data = b.getChannelData(0);
+    out([data.slice(0, 512).every((x) => x === 0), data.slice(512).every((x) => x === 1.25),
+      times, typeof AudioProcessingEvent]);
+  `);
+  assert.deepEqual(r, [true, true, [512, 768, 1024, 1280], 'function']);
+});
+
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
   // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
   // constant fed back through a delay of no time adds itself a quantum on;

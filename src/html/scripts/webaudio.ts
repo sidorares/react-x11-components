@@ -2098,8 +2098,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   };
 
   /** `createScriptProcessor`'s node, deprecated in Web Audio and kept by
-   *  every browser: it is handed no audio here, so `audioprocess` never
-   *  fires. */
+   *  every browser: a render hands it its input a block at a time, and it
+   *  plays what `audioprocess` writes two blocks on (`processScript`). */
   class ScriptProcessorNode extends AudioNode {
     get bufferSize(): number {
       return slotOf(this, 'script').bufferSize;
@@ -2558,7 +2558,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       const node = new ScriptProcessorNode(TOKEN);
-      makeNode(
+      const n = makeNode(
         node,
         c,
         SHAPE(1, 1, ins || 1, 'explicit', {
@@ -2568,8 +2568,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         {
           script: true,
           bufferSize: size || 1024,
+          inputChannels: ins,
+          outputChannels: outs,
         },
       );
+      // a realtime context runs it as its clock goes
+      (c.scripts ??= new Set()).add(n);
+      if (c.realtime) realtimePump(c);
       return node;
     }
     /** Decodes nothing yet: what it is handed is refused as a browser
@@ -3044,6 +3049,43 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   }
 
   /** What an offline rendering ends with (Web Audio 1, 1.4.2). */
+  /** What a script processor's `audioprocess` carries (Web Audio 1, 1.34):
+   *  its block of input, the buffer it is to fill, and when what it fills
+   *  plays. */
+  class AudioProcessingEvent extends Event {
+    _playbackTime: number;
+    _inputBuffer: Any;
+    _outputBuffer: Any;
+    constructor(type: Any, init: Any = undefined) {
+      if (arguments.length < 2) {
+        throw typeError(
+          `Failed to construct 'AudioProcessingEvent': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      const d = dict(init, 'AudioProcessingEventInit');
+      for (const key of ['inputBuffer', 'outputBuffer']) {
+        if (!isA(d[key], 'audioBuffer')) {
+          throw typeError(
+            `Failed to construct 'AudioProcessingEvent': member ${key} is not of type 'AudioBuffer'.`,
+          );
+        }
+      }
+      super(type, init);
+      this._playbackTime = finite(d.playbackTime, 'double value');
+      this._inputBuffer = d.inputBuffer;
+      this._outputBuffer = d.outputBuffer;
+    }
+    get playbackTime(): number {
+      return this._playbackTime;
+    }
+    get inputBuffer(): Any {
+      return this._inputBuffer;
+    }
+    get outputBuffer(): Any {
+      return this._outputBuffer;
+    }
+  }
+
   class OfflineAudioCompletionEvent extends Event {
     _renderedBuffer: Any;
     constructor(type: Any, init: Any = undefined) {
@@ -3775,7 +3817,79 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     if (n.analyser) return [input ?? busOf(1)];
     if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
+    if (n.script) return processScript(n, input, frame0, rate);
     return silence();
+  };
+  /**
+   * A script processor's quantum (Web Audio 1, 1.34): its input kept until
+   * a block of `bufferSize` is full, when `audioprocess` is told it with an
+   * output buffer to fill, at once, within the render; what it fills plays
+   * two blocks after the input began, as browsers have it.
+   */
+  const processScript = (
+    n: Any,
+    input: Bus | null,
+    frame0: number,
+    rate: number,
+  ): Bus[] => {
+    const size = n.bufferSize;
+    const ins = max(1, n.inputChannels);
+    const outs = max(1, n.outputChannels);
+    if (!n.block) {
+      n.block = busOfSize(ins, size);
+      n.filled = 0;
+      n.ring = busOfSize(outs, size * 4);
+    }
+    const bus = input ?? busOf(ins);
+    for (let ch = 0; ch < ins; ch += 1) {
+      if (bus[ch]) n.block[ch].set(bus[ch], n.filled);
+    }
+    const ringSize = size * 4;
+    const out = busOf(outs);
+    for (let ch = 0; ch < outs; ch += 1) {
+      const ring = n.ring[ch];
+      const at = frame0 % ringSize;
+      out[ch].set(ring.subarray(at, at + QUANTUM));
+      ring.fill(0, at, at + QUANTUM);
+    }
+    n.filled += QUANTUM;
+    if (n.filled >= size) {
+      const start = frame0 + QUANTUM - size;
+      n.filled = 0;
+      const inputBuffer = new AudioBuffer({
+        numberOfChannels: ins,
+        length: size,
+        sampleRate: rate,
+      });
+      const ib = apply(wmGet, slots, [inputBuffer]);
+      for (let ch = 0; ch < ins; ch += 1) ib.channels[ch].set(n.block[ch]);
+      const outputBuffer = new AudioBuffer({
+        numberOfChannels: outs,
+        length: size,
+        sampleRate: rate,
+      });
+      fire(
+        n.self,
+        new AudioProcessingEvent('audioprocess', {
+          playbackTime: (start + size * 2) / rate,
+          inputBuffer,
+          outputBuffer,
+        }),
+      );
+      const ob = apply(wmGet, slots, [outputBuffer]);
+      const to = (start + size * 2) % ringSize;
+      for (let ch = 0; ch < outs; ch += 1) {
+        const data = ob.channels[ch];
+        if (data.length !== size) continue;
+        n.ring[ch].set(data, to);
+      }
+    }
+    return [out];
+  };
+  const busOfSize = (channels: number, size: number): Bus => {
+    const bus: Bus = [];
+    for (let i = 0; i < channels; i += 1) bus.push(new F32(size));
+    return bus;
   };
   /**
    * A quantum of an `AudioWorkletNode`'s processor (Web Audio 1, 1.32.4.3):
@@ -4228,7 +4342,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     c.pumping = true;
     c.channels ??= apply(wmGet, slots, [c.destination]).count;
     const tick = (): void => {
-      if (c.state !== 'running' || !c.worklets?.size || !live(c)) {
+      if (
+        c.state !== 'running' ||
+        (!c.worklets?.size && !c.scripts?.size) ||
+        !live(c)
+      ) {
         c.pumping = false;
         return;
       }
@@ -4311,6 +4429,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   idl({
     OfflineAudioContext,
     OfflineAudioCompletionEvent,
+    AudioProcessingEvent,
     AudioWorkletNode,
     AudioParamMap,
   });
@@ -4350,6 +4469,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioContext,
     OfflineAudioContext,
     OfflineAudioCompletionEvent,
+    AudioProcessingEvent,
     AudioWorkletNode,
     AudioParamMap,
     AudioNode,

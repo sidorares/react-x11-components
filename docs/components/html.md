@@ -2199,7 +2199,11 @@ them, and to another peer the host can reach.
   as its clock goes, heard nowhere, so a processor a page waits on runs.
   A source not started, or played out, is no input of what it feeds, so it
   adds no channels, as Web Audio 1, 1.8 has a node actively processing.
-  A panner, a compressor and a script processor put out silence there yet.
+  A script processor is told `audioprocess` with each block of its input
+  as the render reaches it, and what the handler writes plays two blocks
+  after that input began, as browsers have it; a realtime context runs one
+  as its clock goes.
+  A panner and a compressor put out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a

@@ -9140,7 +9140,14 @@ connection meets that first.
   strings and numbers alone. Every worklet node runs whatever reaches the
   destination (`c.worklets`), and a realtime context that holds one renders
   as its clock goes (`realtimePump`); **a realtime context with no worklet
-  node renders nothing**, so a page's `AudioContext` costs no timer.
+  node and no script processor renders nothing**, so a page's
+  `AudioContext` costs no timer.
+  A script processor's `audioprocess` is told inside the render, from
+  `processScript`, a block at a time, and what its handler writes is kept
+  in a ring and played two blocks after that input began, as browsers
+  have it. **Anything that renders reaches a script processor's
+  `processScript` once a quantum, in order**, or its blocks and the
+  ring's place come apart.
   A scheduled source is an input only for a quantum it plays part of
   (`playedAt`, Web Audio 1, 1.8), so one not started or played out adds no
   channels: **anything new that is a scheduled source sets `playedAt`** for
