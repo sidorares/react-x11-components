@@ -5343,6 +5343,36 @@ metric(
 );
 
 metric(
+  'a switch draws a foreignObject whose requiredExtensions names the namespaces the document draws there, and passes over one naming another',
+  async (t) => {
+    withForeignObjects(t);
+    // SVG 1.1, 5.8.4: HTML and MathML are drawn in an object, so naming
+    // their namespaces holds, as WPT's mathml required-extensions-2 asks
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="80"><switch>' +
+        '<foreignObject width="160" height="40" ' +
+        'requiredExtensions="http://www.w3.org/1998/Math/MathML">' +
+        '<div style="background:#00ff00;height:40px"></div></foreignObject>' +
+        '<rect width="160" height="40" fill="#ff0000"/>' +
+        '</switch><switch>' +
+        '<foreignObject y="40" width="160" height="40" ' +
+        'requiredExtensions="http://example.com/unknown">' +
+        '<div style="background:#ff0000;height:40px"></div></foreignObject>' +
+        '<rect y="40" width="160" height="40" fill="#0000ff"/>' +
+        '</switch></svg>',
+      200,
+    );
+    await expectPixel(result.ctx, 80, 20, '#00ff00', {
+      message: 'the object a known extension asks for',
+    });
+    await expectPixel(result.ctx, 80, 60, '#0000ff', {
+      message: 'the fallback after one an unknown extension asks for',
+    });
+  },
+);
+
+metric(
   'where SvgView hands no foreignObject over, none is built, and a switch draws its fallback',
   async (t) => {
     // an ntk from before the hook (sidorares/ntk#549): an object draws
