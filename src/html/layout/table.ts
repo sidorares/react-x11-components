@@ -542,7 +542,14 @@ function cellsAgain(
 ): ((i: number, height: number, natural: number) => number | null) | null {
   const specified =
     table.style.height !== AUTO || table.style.heightKeyword !== null;
-  if (!specified && !grid.cells.some((cell) => ownHeight(cell.box))) {
+  // an orthogonal cell's lines run down its row, so a row that made it
+  // taller gave its lines more room, which its `text-align` shares out
+  // (CSS Writing Modes 4, 7.3; WPT's table-cell-align-006)
+  const orthogonal = (box: Box): boolean => framed.any && FRAMES.has(box);
+  if (
+    !specified &&
+    !grid.cells.some((cell) => ownHeight(cell.box) || orthogonal(cell.box))
+  ) {
     return null;
   }
   const { widths, spacing } = columns;
@@ -553,14 +560,19 @@ function cellsAgain(
     const box = cell.box;
     const grown = height > natural + 0.01;
     const own = ownHeight(box);
-    if (!(own || (specified && grown))) return null;
-    if (!percentHeightsIn(box)) return null;
-    // a replaced box takes its percentages of a height the cell sets in
-    // both layouts, as Blink has it (`CalculateReplacedChildPercentageSize`),
-    // and laid out again here, a canvas `height: 200%` in a cell 50px tall
-    // its row made 100 was 200 tall (WPT's
-    // percent-height-replaced-in-percent-cell-003)
-    if (own && percentReplacedIn(box)) return null;
+    const turned = orthogonal(box);
+    if (turned) {
+      if (!grown) return null;
+    } else {
+      if (!(own || (specified && grown))) return null;
+      if (!percentHeightsIn(box)) return null;
+      // a replaced box takes its percentages of a height the cell sets in
+      // both layouts, as Blink has it
+      // (`CalculateReplacedChildPercentageSize`), and laid out again here, a
+      // canvas `height: 200%` in a cell 50px tall its row made 100 was 200
+      // tall (WPT's percent-height-replaced-in-percent-cell-003)
+      if (own && percentReplacedIn(box)) return null;
+    }
     const inner = Math.max(0, height - box.verticalExtra);
     // what it holds took its percentages of this height already
     if (Math.abs(percentBaseInside(box) - inner) < 0.01) return null;
