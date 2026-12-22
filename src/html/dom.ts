@@ -92,6 +92,8 @@ export function placeholderSize(
  *  text's `t`, or an object's name `n` (`c`, `i`, `b`, `u`, `ruby`, `rt`,
  *  `v`, `lang`), classes `c`, annotation `a` and children `k`. */
 export interface CueNode {
+  /** Which side of the clock its timestamp is: 1 the past, 2 the future. */
+  p?: 1 | 2;
   t?: string;
   n?: string;
   c?: string[];

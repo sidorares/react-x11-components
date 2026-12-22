@@ -6056,6 +6056,8 @@ class Builder {
       if (node.c?.length) attribs.class = node.c.join(' ');
       if (node.n === 'v') attribs.voice = node.a ?? '';
       if (node.n === 'lang') attribs.lang = node.a ?? '';
+      if (node.p === 1) attribs['-rx-past'] = '';
+      else if (node.p === 2) attribs['-rx-future'] = '';
       const stand = new Element(node.n ?? 'c', attribs);
       // in no namespace, as a WebVTT Node Object is: `::cue(|b)` matches it
       stand.namespace = '';
