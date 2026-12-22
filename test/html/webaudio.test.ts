@@ -436,6 +436,15 @@ test('an offline context renders a chunk at a time, each its own frames, and clo
   ]);
 });
 
+test('a context’s destination has one input and one output, as Web Audio’s table has it', async () => {
+  const r = await said(`
+    const offline = new OfflineAudioContext(1, 128, 8000);
+    const d = offline.destination;
+    out([d.numberOfInputs, d.numberOfOutputs, name(() => d.connect())]);
+  `);
+  assert.deepEqual(r, [1, 1, 'TypeError']);
+});
+
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
   // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
   // retrospective-setValueAtTime have them
