@@ -953,6 +953,23 @@ test('a float that outlasts the flow beside it is cut where the column ends', as
   assert.deepStrictEqual(at(el, 'b', 'm'), [120, 0, 80, 40], 'and the box');
 });
 
+test('a float that holds something to break between, in a box that sets no lines, is broken as a block is', async () => {
+  // css-break/float-001: a float 200px tall holding a block 160px tall,
+  // which went whole and ran past the first column's foot
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m" style="columns:2"><div id="f" style="float:left;' +
+      'width:100%;height:200px"><div id="c" style="height:160px"></div>' +
+      '</div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(piecesAt(el, 'c', 'm'), [
+    [0, 0, 50, 100],
+    [50, 0, 50, 60],
+  ]);
+});
+
 metric(
   'a line set below a float is a line of its block still, and the room above it is cut',
   async () => {

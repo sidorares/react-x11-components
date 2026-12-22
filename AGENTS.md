@@ -13686,6 +13686,11 @@ break before a box's first unit is one before every box it is first in, a
 break after its last is one before the next sibling of each it is last
 in, and a forced break inside a box that cannot break is none. Size
 containment is monolithic (`whole`), as CSS Containment 2, 3.1 has it.
+**A float that holds something to break between, and nothing that overflows
+it, in a box that sets no lines, is gathered as a block is** (`floatBreaks`),
+since a float is no monolithic box: set whole, one taller than its column ran
+past its foot. Beside lines it still goes whole, set with them, and one its
+content overflows goes whole with its margins (float-015.tentative).
 **No break falls inside a box's border or padding**: a box cut where it
 holds nothing is its start edges, the room between and its end edges, the
 edges whole (`edgedSlices`), and a box with something in it has its start
