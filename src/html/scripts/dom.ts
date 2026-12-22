@@ -28751,12 +28751,9 @@ export function installDom(
      *  ranges; nothing of a stream or a `MediaSource`'s, or before that. */
     get seekable(): Any {
       const ask = askOf(this);
-      if (
-        ask.stream ||
-        ask.source ||
-        ask.ready < 1 ||
-        !Number.isFinite(ask.duration)
-      ) {
+      // a `MediaSource`'s is its own (MSE's extension of `seekable`)
+      if (ask.source) return MSE.seekable(ask.source);
+      if (ask.stream || ask.ready < 1 || !Number.isFinite(ask.duration)) {
         return noTimeRanges;
       }
       return oneTimeRange(0, ask.duration);

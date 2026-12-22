@@ -8877,6 +8877,38 @@ for (const network of [true, false]) {
   });
 }
 
+test("a MediaSource's element can seek in all of a finite stream, and in an infinite one's live seekable range", async () => {
+  // WPT's mediasource-seekable and mediasource-liveseekable
+  const doc = await hosted(
+    '<video id="v"></video><p id="out"></p><script>' +
+      'function seek() { var s = v.seekable, out = [];' +
+      '  for (var i = 0; i < s.length; i++) out.push(s.start(i) + "-" + s.end(i));' +
+      '  return out.join(",") || "none" }' +
+      'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+      'ms.addEventListener("sourceopen", function () {' +
+      '  r.push(seek());' +
+      '  ms.duration = Infinity;' +
+      '  r.push(seek());' +
+      '  ms.setLiveSeekableRange(1, 2);' +
+      '  r.push(seek());' +
+      '  ms.clearLiveSeekableRange();' +
+      '  r.push(seek());' +
+      '  ms.duration = 5;' +
+      '  r.push(seek());' +
+      '  document.getElementById("out").textContent = JSON.stringify(r);' +
+      '});' +
+      'v.src = URL.createObjectURL(ms);' +
+      '</script>',
+    {
+      network: true,
+      canPlayType: (type) => (/mpegurl|^video\/mp4/i.test(type) ? 'maybe' : ''),
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text, doc.logs.join('\n'));
+  assert.deepEqual(JSON.parse(text), ['none', 'none', '1-2', 'none', '0-5']);
+});
+
 /** A page's clip, as Apple's product pages fetch and append one: `bytes` a
  *  chunk at a time, each after the last's `updateend`, and the stream ended
  *  in a `finally`. `r` is what it heard. */
