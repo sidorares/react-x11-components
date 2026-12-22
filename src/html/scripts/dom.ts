@@ -38974,7 +38974,11 @@ export function installDom(
         // error, is told at that update (Fullscreen 2, step 8)
         atFullscreenFrame(() => {
           if (!error) fullscreenRequested = false;
-          if (el.ownerDocument !== pending || !fullscreenReady(el)) {
+          if (
+            el.ownerDocument !== pending ||
+            !documentFullyActive(pending) ||
+            !fullscreenReady(el)
+          ) {
             error = true;
           }
           if (error) {
