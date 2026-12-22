@@ -6688,7 +6688,11 @@ closes a way out a DOM binding opens by accident:
   The host follows only a navigation of the window to another document there,
   and says so itself: a `javascript:` URL, a `download` and another target are
   the realm's (`navigateTo`), under its policies, and handed to the seam each
-  went past them. **What reads as a window through a proxy goes through `seen`**:
+  went past them. What a page writes into a window's `about:blank` is put
+  in its place with no load of its own (`writeWindow`), so `close()` runs
+  the declarative refresh there, which otherwise runs at a document's
+  `load`: **anything new a document does as it loads is done for a written
+  `about:blank` at its `close()` too**. **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an

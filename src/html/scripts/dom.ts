@@ -35609,6 +35609,11 @@ export function installDom(
       refuseMarkupInsertion(this, 'close');
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.wrote(this);
+        // a window's `about:blank` has completely loaded already, and what
+        // is written there is put in its place with no load of its own, so
+        // a refresh the markup declares runs from here (HTML 4.2.5.3, the
+        // refresh state's "shared declarative refresh steps")
+        declarativeRefresh(document, pageSession.session, navigation);
         return;
       }
       if (this._written == null) return;
