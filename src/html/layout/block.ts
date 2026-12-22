@@ -14057,6 +14057,10 @@ function layoutCues(video: Box, ctx: LayoutContext): void {
     const shown = CUE_BOXES.get(box);
     if (!shown) continue;
     const { cue } = shown;
+    if (cue.vertical) {
+      placeVerticalCue(box, shown, cb, placed);
+      continue;
+    }
     let y: number;
     let hidden = false;
     // and of the height it was, which a face arriving moves
@@ -14129,6 +14133,78 @@ function layoutCues(video: Box, ctx: LayoutContext): void {
     now.set(key, y - top);
   }
   if (video.el) CUE_PLACES.set(video.el, now);
+}
+
+/**
+ * A vertical cue across the video (WebVTT 7.2): its lines are columns, a
+ * step its first line's height in its frame. `rl` grows left, a line of 0
+ * at the right and a negative one counted from the left, the `auto` line
+ * last; `lr` the other way. It steps away from the cues placed before it
+ * as a horizontal one does, and one that fits neither way is not shown.
+ */
+function placeVerticalCue(
+  box: Box,
+  shown: { cue: ShownCue; y: number | null },
+  cb: CbRect,
+  placed: Box[],
+): void {
+  const { cue } = shown;
+  const left = cb.x;
+  const right = cb.x + cb.width;
+  const overlaps = (x: number): boolean =>
+    placed.some(
+      (other) =>
+        x < other.x + other.width &&
+        other.x < x + box.width &&
+        box.y < other.y + other.height &&
+        other.y < box.y + box.height,
+    );
+  const inside = (x: number): boolean =>
+    x >= left - 0.5 && x + box.width <= right + 0.5;
+  let x: number;
+  if (shown.y === null) {
+    const frame = box.children[0];
+    const step = frame?.lines?.[0]?.height || box.width || 1;
+    const line = cue.line ?? cue.autoLine;
+    const rl = cue.vertical === 'rl';
+    const fromRight = rl ? line >= 0 : line < 0;
+    const start = fromRight
+      ? right - (line >= 0 ? line : -line - 1) * step - box.width
+      : left + (line >= 0 ? line : -line - 1) * step;
+    x = start;
+    // away from the side it is counted from
+    let direction = fromRight ? -step : step;
+    let switched = false;
+    for (let tries = 0; tries < 10000; tries += 1) {
+      if (inside(x) && !overlaps(x)) break;
+      const next = x + direction;
+      const out =
+        direction < 0 ? next < left - 0.5 : next + box.width > right + 0.5;
+      if (!out) {
+        x = next;
+        continue;
+      }
+      if (switched) {
+        box.lines = [];
+        box.width = 0;
+        return;
+      }
+      switched = true;
+      direction = -direction;
+      x = start;
+    }
+  } else {
+    const at = left + (shown.y / 100) * cb.width;
+    x =
+      cue.lineAlign === 'center'
+        ? at - box.width / 2
+        : cue.lineAlign === 'end'
+          ? at - box.width
+          : at;
+    x = Math.max(left, Math.min(x, right - box.width));
+  }
+  translate(box, x - box.x, 0);
+  placed.push(box);
 }
 
 /** Where a video's cues were put, by the video and each cue's number

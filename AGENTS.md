@@ -13333,6 +13333,10 @@ under its argument (`cue-node`), which a cue's objects are matched against
 as elements in no namespace that stand for them, under a stand-in for the
 cue's root at the top of an XML document of its own, so `:root` holds of
 it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). A
+vertical cue box is an orthogonal flow's root (`_orthogonal`, which
+`_finish` frames) and is placed across the video by `placeVerticalCue`, and
+a cue's `ruby` is fixed up as an element's is (`CUE_RUBIES`, since the
+fix-up takes a ruby only with an element otherwise). A
 track's STYLE blocks come with each of its cues as text (`ShownCue.styles`)
 and are matched by `_embeddedInto`, never filed in the cascade's indexes:
 they are no sheet of the document's, and reach that track's cues alone, so

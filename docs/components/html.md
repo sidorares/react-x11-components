@@ -4182,7 +4182,8 @@ The active cues of a video's showing subtitles and captions are drawn over it, a
 A WebVTT file's STYLE blocks style its own track's cues, over the page's rules, normal and `!important` alike; the element under `::cue` is matched as one with no name, namespace, attribute or parent, so `video::cue` styles nothing, and a URL in one that is no `data:` URL is none. A STYLE line in the header, with no blank line before it, starts one too, as Chromium reads it.
 `::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
 A cue in a region is laid out in it: a box its width wide and its lines tall, at Chromium's 5.33vh a line where WebVTT has 6vh, its region anchor on its viewport anchor, holding its cues from its bottom up with their lines broken greedily; the video cuts off what of a region is past it.
-Not yet: a vertical cue, a region's `scroll: up`, `::cue-region`, ruby, and the line-by-line text direction of a cue in another script.
+A vertical cue runs down the video in `vertical-rl` or `vertical-lr`, its size and position down it and its lines across it, an `auto` line at the left for `rl` and the right for `lr`, and its `ruby` objects are a ruby's, their annotations half the size.
+Not yet: a region's `scroll: up`, `::cue-region`, and the line-by-line text direction of a cue in another script.
 A cue's text is in no selection.
 
 **A document has its named properties** (HTML 3.1.5): `document.foo` is the
