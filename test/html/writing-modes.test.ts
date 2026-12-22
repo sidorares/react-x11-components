@@ -2895,3 +2895,26 @@ metric(
     }
   },
 );
+
+metric(
+  'a vertical table cell its row made taller sets its lines in all of that height',
+  async () => {
+    // its lines run down the row, so the row's height is its inline size,
+    // which its text-align shares out (CSS Writing Modes 4, 7.3; WPT's
+    // css-writing-modes/table-cell-align-006)
+    const { node } = await render(
+      PAGE +
+        '<table style="border-spacing:0;font:20px/1 sans-serif"><tr>' +
+        '<td style="height:100px;padding:0"></td>' +
+        '<td style="writing-mode:vertical-rl;text-align:end;padding:0">' +
+        '<span id="end">ab</span></td>' +
+        '<td style="writing-mode:vertical-rl;text-align:center;padding:0">' +
+        '<span id="middle">ab</span></td></tr></table>',
+    );
+    const el = view(node);
+    const end = rectOf(el, 'end');
+    assert.ok(Math.abs(end.y + end.height - 100) < 1, `${end.y}`);
+    const middle = rectOf(el, 'middle');
+    assert.ok(Math.abs(middle.y + middle.height / 2 - 50) < 1, `${middle.y}`);
+  },
+);
