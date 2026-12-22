@@ -22853,6 +22853,9 @@ export class HtmlViewNode extends Node {
      *  `scroll-snap-align` says where it is one of its areas, and a
      *  container that does not snap too (`lineUp`). */
     target: Element | null = null,
+    /** Whether the page named the alignment the target comes in with,
+     *  which a container that does not snap keeps (`SnapScroll.named`). */
+    named = false,
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
@@ -22874,7 +22877,7 @@ export class HtmlViewNode extends Node {
       box,
       to.x === undefined ? state.x : to.x * s + state.originX,
       to.y === undefined ? state.y : to.y * s + state.originY,
-      relative ? { from: { x: state.x, y: state.y } } : {},
+      relative ? { from: { x: state.x, y: state.y }, named } : { named },
       target,
     );
     // a scroll into view of what the container shows as it is moves
@@ -22911,7 +22914,7 @@ export class HtmlViewNode extends Node {
       this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
       return at;
     }
-    const lone = aim && this._snapContainerOf(box, aim);
+    const lone = aim && !scroll.named && this._snapContainerOf(box, aim);
     return lone ? lineUp(lone, aim, x, y) : { x, y };
   }
 
@@ -23773,6 +23776,8 @@ export class HtmlViewNode extends Node {
     y: number,
     target: Element | null = null,
     relative = false,
+    /** Whether the page named the alignment `target` comes in with. */
+    named = false,
   ): void {
     const pane = this._pane();
     if (!pane) return;
@@ -23781,6 +23786,8 @@ export class HtmlViewNode extends Node {
       Math.max(0, y),
       target,
       relative,
+      undefined,
+      named,
     );
     const zoom = this._scale / (pane.scale || 1);
     pane.scrollTo({ x: to.x * zoom, y: to.y * zoom });
@@ -23811,6 +23818,8 @@ export class HtmlViewNode extends Node {
      *  where it says nothing, which a scroll the same task made earlier
      *  may not have moved yet. */
     from?: { x: number; y: number },
+    /** Whether the page named the alignment `target` comes in with. */
+    named = false,
   ): { x: number; y: number } {
     this._prepare(this.abs.width || 1);
     this._scrolledBy.add(this._source.document);
@@ -23824,7 +23833,7 @@ export class HtmlViewNode extends Node {
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      relative && began ? { from: began } : {},
+      relative && began ? { from: began, named } : { named },
       target,
     );
     return { x: at.x / s, y: at.y / s };
@@ -23844,7 +23853,7 @@ export class HtmlViewNode extends Node {
       this._noteViewportSnap(at);
       return at;
     }
-    const lone = aim && this._viewportSnap(aim);
+    const lone = aim && !scroll.named && this._viewportSnap(aim);
     return lone ? lineUp(lone, aim, x, y) : this._inViewportReach(x, y);
   }
 

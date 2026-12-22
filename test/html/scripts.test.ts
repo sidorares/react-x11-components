@@ -26139,6 +26139,32 @@ test('a target scrolled into view by scrollIntoView(), focus() or the URL fragme
   assert.strictEqual(doc.text('out'), '100|100|100', doc.logs.join('\n'));
 });
 
+test('scrollIntoView() with a block or an inline alignment the page names brings the target in so, its scroll-snap-align aside', async () => {
+  // WPT's scroll-target-align-005 and -006: the target's 10px scroll margin
+  // and the container's 10px scroll padding hold, its `center` does not
+  const box = (id: string) =>
+    `<div class="c" id="${id}"><div></div><div></div><div></div><div></div>` +
+    `<div></div><div></div><div></div><div class="t" id="t${id}"></div>` +
+    '<div></div><div></div><div></div><div></div><div></div></div>';
+  const doc = await hosted(
+    '<p id="out"></p><style>body { margin: 0 } .c { height: 80px; overflow: auto;' +
+      ' scroll-padding-top: 10px; scroll-padding-bottom: 10px } .c > * { display: block; height: 20px }' +
+      ' .t { scroll-margin-top: 10px; scroll-margin-bottom: 10px; scroll-snap-align: center }</style>' +
+      box('a') +
+      box('b') +
+      box('c') +
+      '<script>var r = [];' +
+      'document.getElementById("ta").scrollIntoView({ block: "start" }); r.push(document.getElementById("a").scrollTop);' +
+      'document.getElementById("tb").scrollIntoView({ block: "end" }); r.push(document.getElementById("b").scrollTop);' +
+      'document.getElementById("tc").scrollIntoView({ behavior: "instant" }); r.push(document.getElementById("c").scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  // 140 - 10 - 10 at the start, 160 + 10 + 10 - 80 at the end, and centred
+  // where it names neither, as before: 130 to 170 about the middle of 10 to 70
+  assert.strictEqual(doc.text('out'), '120|100|110', doc.logs.join('\n'));
+});
+
 test('scrollBy() on a snapping root is a scroll with a direction, which rests at the next snap position the way it went', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>html { scroll-snap-type: y mandatory }' +

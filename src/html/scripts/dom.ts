@@ -14351,6 +14351,13 @@ export function installDom(
         inline,
         false,
         arg && typeof arg === 'object' ? arg.behavior : undefined,
+        // an alignment the page names is the one it is brought in with,
+        // its `scroll-snap-align` aside (CSS Scroll Snap 1, 6.2)
+        !!(
+          arg &&
+          typeof arg === 'object' &&
+          (arg.block !== undefined || arg.inline !== undefined)
+        ),
       );
     }
     /** `scrollIntoView` as the focusing steps run it, and as it is
@@ -14362,6 +14369,9 @@ export function installDom(
       inline: string,
       quiet: boolean,
       behavior?: Any,
+      /** Whether the page named the alignment, which no snap area's own
+       *  lines it up over. */
+      named = false,
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
@@ -14486,7 +14496,9 @@ export function installDom(
       // rest at the snap position nearest where it brought the element, as
       // Chromium and Firefox have it, so a focus centred in a carousel
       // rests on the slide nearest the middle
-      const lined = quiet ? undefined : this._id;
+      // and an alignment the page named goes as the id negated, which no
+      // container that snaps passes over and every other one does
+      const lined = quiet ? undefined : named ? -this._id : this._id;
       // up to its own document's root, whose scroll is its viewport's
       const root = this.ownerDocument.documentElement;
       for (let at = this.parentElement; at; at = at.parentElement) {
