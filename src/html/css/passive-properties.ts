@@ -12,7 +12,7 @@
 // its parent or the initial style changes neither.
 
 import { readString, scrollMarkerGroup } from './grammars.js';
-import { parseMathNumberWith } from './calc.js';
+import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
@@ -521,6 +521,99 @@ const inherited = (initial: string, take: Take): PassiveProperty => ({
   take,
 });
 
+/** `dynamic-range-limit`'s keywords, in the order a computed mix names
+ *  them (CSS Color HDR 1, 5.1). */
+const RANGE_LIMITS = ['standard', 'constrained', 'no-limit'] as const;
+
+/**
+ * `dynamic-range-limit` (CSS Color HDR 1, 5.1): a keyword, or
+ * `dynamic-range-limit-mix()` of two or more limits — a keyword or another
+ * mix — each with a percentage from 0% to 100%, a math function of one
+ * among them, and not all of them 0%. Kept as written, its keywords in
+ * lower case; null where it is none. `weigh` reads a percentage, which
+ * `take` has no element's units for and asks only to be one.
+ */
+function rangeLimit(
+  value: string,
+  weigh: (w: string) => number | null,
+): { text: string; weights: number[] } | null {
+  const v = value.trim();
+  const word = RANGE_LIMITS.indexOf(v.toLowerCase() as never);
+  if (word >= 0) {
+    const weights = [0, 0, 0];
+    weights[word] = 1;
+    return { text: RANGE_LIMITS[word], weights };
+  }
+  const m = /^dynamic-range-limit-mix\(([\s\S]*)\)$/i.exec(v);
+  if (!m) return null;
+  // its arguments, at the commas outside any function
+  const args: string[] = [];
+  let depth = 0;
+  let arg = '';
+  for (const c of m[1]) {
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    if (c === ',' && depth === 0) {
+      args.push(arg);
+      arg = '';
+    } else arg += c;
+  }
+  args.push(arg);
+  if (args.length < 2) return null;
+  const texts: string[] = [];
+  const sum = [0, 0, 0];
+  let total = 0;
+  for (const a of args) {
+    const parts = topLevel(a);
+    if (parts.length !== 2) return null;
+    const limit = rangeLimit(parts[0], weigh);
+    const p = weigh(parts[1]);
+    if (!limit || p === null || !(p >= 0 && p <= 100)) return null;
+    texts.push(
+      `${limit.text} ${/\(/.test(parts[1]) ? parts[1] : parts[1].toLowerCase()}`,
+    );
+    for (let i = 0; i < 3; i += 1) sum[i] += limit.weights[i] * p;
+    total += p;
+  }
+  if (!(total > 0)) return null;
+  return {
+    text: `dynamic-range-limit-mix(${texts.join(', ')})`,
+    weights: sum.map((w) => w / total),
+  };
+}
+
+/** A percentage of a mix: a percentage token, or a math function of one,
+ *  in percent; null where it is neither. */
+function rangeWeight(w: string, lengths?: (t: string) => number | null) {
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(w)) {
+    return Number(w.slice(0, -1));
+  }
+  if (!/^[a-z-]+\(/i.test(w) || !w.includes('%')) return null;
+  const f = parseMathFactor(w, lengths);
+  return f === null ? null : f * 100;
+}
+
+/** What a `dynamic-range-limit` computes to: its weights, each keyword's
+ *  share of the whole, a keyword alone where it has all of it, and a mix of
+ *  those with any share in the order `RANGE_LIMITS` has them. */
+function rangeLimitComputed(taken: string, ctx: UnitContext): string {
+  const read = rangeLimit(taken, (w) =>
+    rangeWeight(w, (token) => {
+      const len = parseLength(token, ctx);
+      return typeof len === 'number' ? len / ctx.scale : null;
+    }),
+  );
+  if (!read) return taken;
+  const kept = RANGE_LIMITS.map((name, i) => ({
+    name,
+    share: Math.round(read.weights[i] * 1e6) / 1e4,
+  })).filter((k) => k.share > 0);
+  if (kept.length === 1) return kept[0].name;
+  return `dynamic-range-limit-mix(${kept
+    .map((k) => `${k.name} ${num(k.share)}%`)
+    .join(', ')})`;
+}
+
 /** Each passive property by name. */
 export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
   Object.create(null),
@@ -663,6 +756,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       ),
       computed: (v: string, ctx: UnitContext) =>
         v === 'normal' || v === 'auto' ? v : positionComputed(v, ctx),
+    },
+    // how bright what is drawn may be past SDR white (CSS Color HDR 1, 5.1),
+    // which nothing here draws past
+    'dynamic-range-limit': {
+      ...inherited(
+        'no-limit',
+        // its lengths are the element's, so any will do to say a math
+        // function is a percentage
+        (v) => rangeLimit(v, (w) => rangeWeight(w, () => 16))?.text ?? null,
+      ),
+      computed: rangeLimitComputed,
     },
     'offset-rotate': {
       ...own('auto', (v) => {

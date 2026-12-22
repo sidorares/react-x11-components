@@ -7975,6 +7975,7 @@ engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
+`dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
 otherwise cost every read of.

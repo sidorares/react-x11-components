@@ -540,3 +540,38 @@ test('text-fit computes without consistent, nothing after none and a calculation
     'shrink per-line-all 60%',
   ]);
 });
+
+test('dynamic-range-limit computes a mix to its shares, a keyword where one has them all, and inherits', async () => {
+  // WPT's css-color-hdr answers
+  const page = await scriptedPage(
+    `<div id="a"><p id="b"></p></div><script>
+    var a = document.getElementById('a'), b = document.getElementById('b');
+    var out = [getComputedStyle(a).dynamicRangeLimit];
+    ['standard',
+     'dynamic-range-limit-mix(no-limit 80%, standard 60%, constrained 60%)',
+     'dynamic-range-limit-mix(no-limit 100%, standard 0%)',
+     'dynamic-range-limit-mix(dynamic-range-limit-mix(standard 10%, no-limit 30%) 20%, standard 80%)',
+     'dynamic-range-limit-mix(no-limit 0%, standard 0%)'].forEach(function (v) {
+      a.style.dynamicRangeLimit = '';
+      a.style.dynamicRangeLimit = v;
+      out.push(a.style.dynamicRangeLimit, getComputedStyle(b).dynamicRangeLimit);
+    });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'no-limit',
+    'standard',
+    'standard',
+    'dynamic-range-limit-mix(no-limit 80%, standard 60%, constrained 60%)',
+    'dynamic-range-limit-mix(standard 30%, constrained 30%, no-limit 40%)',
+    'dynamic-range-limit-mix(no-limit 100%, standard 0%)',
+    'no-limit',
+    'dynamic-range-limit-mix(dynamic-range-limit-mix(standard 10%, no-limit 30%) 20%, standard 80%)',
+    'dynamic-range-limit-mix(standard 85%, no-limit 15%)',
+    '',
+    'no-limit',
+  ]);
+});
