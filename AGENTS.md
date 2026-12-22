@@ -9009,6 +9009,21 @@ connection meets that first.
   realm refuses another origin's certificate first, as the specification
   has it, and `PagePeers` leaves it out of what a connection is made with
   (`CERTIFICATE_ORIGINS`), since a page can talk its realm round.
+- **A `MediaRecorder` is the page's state over the host's recording**
+  (`mediarecorder.ts`, `recorders.ts`): the realm keeps the state and fires
+  every event in a task of its own, and the host reads the tracks' sources
+  (`PageSources.read`), codes them with the encoders a peer connection's
+  sender uses and writes WebM (`webm-writer.ts`), handing each part through
+  `__recorder` and saying `done` after the last. **The order the host tells
+  is the order the page hears**: a stop's last `data` comes before its
+  `done`, so anything new the host tells a recorder goes through the same
+  `_tell`, never around it. The header is written with the first frame, or
+  once the page has been told the recording started (`started`), so a part
+  asked for before either is empty, as `requestData()` straight after
+  `start()` has to be. **What `isTypeSupported` says yes to is what the
+  host codes**: a type naming a codec the recorder knows and cannot code is
+  turned down as it is made, and one naming a codec too new to know only once
+  recording starts, which MediaRecorder-mimetype holds to.
 - **An encoded transform's frames go to its worker and back**
   (`encoded-transform.ts`, `peers.ts`'s `tf` and `tfAsk`, WebRTC Encoded
   Transform). A side with a transform packetizes and decodes nothing of its
