@@ -5493,6 +5493,12 @@ reaches the top-level document, all of the fullscreen goes, the documents
 below included. **Anything new that makes an element fullscreen goes through
 that chain**, or a frame's fullscreen leaves the page beside it.
 A frame's document in another realm makes nothing fullscreen above it yet.
+Their members are Web IDL's: an attribute or an operation called on what
+is not a `Document`, a `ShadowRoot` or an `Element` throws, or rejects
+where it returns a promise, and `onfullscreenchange` and
+`onfullscreenerror` are Element's and Document's alone, not the global
+handlers', so no window has them. **Anything new on those interfaces
+checks what it is called on**, as WPT's idlharness asks of every member.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's

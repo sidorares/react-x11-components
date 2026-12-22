@@ -12511,6 +12511,9 @@ export function installDom(
       });
     }
     get pointerLockElement(): Any {
+      if (!(this instanceof ShadowRoot)) {
+        throw new TypeError('Illegal invocation');
+      }
       return pointerLockElementOf(this);
     }
     get host(): Any {
@@ -14068,6 +14071,9 @@ export function installDom(
     // Pointer Lock 2, `requestPointerLock()`: core can neither confine the
     // pointer nor hide it, so a lock is the page's alone (`pointerLock`)
     requestPointerLock(options?: Any): Any {
+      if (!(this instanceof Element)) {
+        return Promise.reject(new TypeError('Illegal invocation'));
+      }
       return requestPointerLock(this, options);
     }
     setPointerCapture(pointerId: Any): void {
@@ -35385,9 +35391,15 @@ export function installDom(
       return wrap(Number(call('create', 'fragment', '', this._id)));
     }
     get pointerLockElement(): Any {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       return pointerLockElementOf(this);
     }
     exitPointerLock(): void {
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       const el = pointerLocked();
       if (el && el.ownerDocument === this) unlockPointer(el);
     }
@@ -36556,7 +36568,7 @@ export function installDom(
     'replaceWith',
     'slot',
   ]);
-  unscopable(Document, ['append', 'prepend', 'replaceChildren']);
+  unscopable(Document, ['append', 'prepend', 'replaceChildren', 'fullscreen']);
   unscopable(DocumentFragment, ['append', 'prepend', 'replaceChildren']);
   unscopable(CharacterData, ['after', 'before', 'remove', 'replaceWith']);
   unscopable(DocumentType, ['after', 'before', 'remove', 'replaceWith']);
@@ -38752,8 +38764,6 @@ export function installDom(
     'stalled',
     'suspend',
     'waiting',
-    'fullscreenchange',
-    'fullscreenerror',
     'transitionrun',
     'transitionstart',
     'transitionend',
@@ -38808,7 +38818,32 @@ export function installDom(
   ]) {
     Object.defineProperty(Document.prototype, name, { enumerable: true });
   }
+  Object.defineProperty(Element.prototype, 'requestPointerLock', {
+    enumerable: true,
+  });
   handlerProperty(Document.prototype, 'readystatechange');
+  // Fullscreen 2's handlers are Element's and Document's, and no window's,
+  // each checking what it is called on
+  for (const type of ['fullscreenchange', 'fullscreenerror']) {
+    for (const Kind of [Element, Document]) {
+      const get = function (this: Any): Any {
+        if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+        return handlerOf(this, type) ?? null;
+      };
+      const set = function (this: Any, fn: Any): void {
+        if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+        setHandler(this, type, typeof fn === 'function' ? fn : null);
+      };
+      Object.defineProperty(get, 'name', { value: `get on${type}` });
+      Object.defineProperty(set, 'name', { value: `set on${type}` });
+      Object.defineProperty(Kind.prototype, `on${type}`, {
+        get,
+        set,
+        configurable: true,
+        enumerable: true,
+      });
+    }
+  }
   handlerProperty(Document.prototype, 'pointerlockchange');
   handlerProperty(Document.prototype, 'pointerlockerror');
   Object.defineProperty(Document.prototype, 'onvisibilitychange', {
@@ -38892,6 +38927,9 @@ export function installDom(
    *  against it, and on a shadow root only where that comes to one in its
    *  tree and its host is connected. */
   const fullscreenElementOf = (self: Any): Any => {
+    if (!(self instanceof Document) && !(self instanceof ShadowRoot)) {
+      throw new TypeError('Illegal invocation');
+    }
     if (self instanceof ShadowRoot) {
       if (!self.host?.isConnected) return null;
       const el = fullscreenOf(self.ownerDocument);
@@ -38996,6 +39034,9 @@ export function installDom(
      *  popovers it is not in hidden, as a modal dialog hides them, and it
      *  the fullscreen element. */
     value(this: Any, options?: Any): Promise<void> {
+      if (!(this instanceof Element)) {
+        return Promise.reject(new TypeError('Illegal invocation'));
+      }
       const el = this;
       // `FullscreenOptions`' `navigationUI` is an enumeration, which a value
       // outside it fails to convert to (Web IDL 3.2.18)
@@ -39073,6 +39114,7 @@ export function installDom(
       });
     },
     writable: true,
+    enumerable: true,
     configurable: true,
   });
   Object.defineProperty(ShadowRoot.prototype, 'fullscreenElement', {
@@ -39095,6 +39137,9 @@ export function installDom(
        *  feature, which its frames' `allow` and its response's
        *  `Permissions-Policy` decide on the host. */
       get(this: Any): boolean {
+        if (!(this instanceof Document)) {
+          throw new TypeError('Illegal invocation');
+        }
         // a document Picture-in-Picture window shows nothing fullscreen
         // (Document Picture-in-Picture, 2.4)
         if (WINDOWS?.pictureInPicture()) return false;
@@ -39105,6 +39150,9 @@ export function installDom(
     },
     fullscreen: {
       get(this: Any): boolean {
+        if (!(this instanceof Document)) {
+          throw new TypeError('Illegal invocation');
+        }
         return !!fullscreenOf(this);
       },
       configurable: true,
@@ -39114,6 +39162,9 @@ export function installDom(
       /** Fullscreen 2, `exitFullscreen()`: the fullscreen element out, the
        *  one before it fullscreen again where there is one. */
       value(this: Any): Promise<void> {
+        if (!(this instanceof Document)) {
+          return Promise.reject(new TypeError('Illegal invocation'));
+        }
         const doc = this;
         return new Promise<void>((resolve, reject) => {
           if (!fullscreenOf(doc)) {
@@ -39176,8 +39227,42 @@ export function installDom(
         });
       },
       writable: true,
+      enumerable: true,
       configurable: true,
     },
+  });
+
+  // named and sized as Web IDL has an attribute's getter and an operation,
+  // and each of the attributes `[LegacyLenientSetter]`, whose setter does
+  // nothing (Web IDL 3.7.6)
+  for (const [Kind, name] of [
+    [Document, 'fullscreenEnabled'],
+    [Document, 'fullscreen'],
+    [Document, 'fullscreenElement'],
+    [ShadowRoot, 'fullscreenElement'],
+  ] as const) {
+    const d = Object.getOwnPropertyDescriptor(Kind.prototype, name)!;
+    Object.defineProperty(d.get, 'name', { value: `get ${name}` });
+    const set = function (this: Any, _value: Any): void {
+      if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+    };
+    Object.defineProperty(set, 'name', { value: `set ${name}` });
+    Object.defineProperty(Kind.prototype, name, { set });
+  }
+  const operations = [
+    [Document.prototype, 'exitFullscreen'],
+    [Element.prototype, 'requestFullscreen'],
+    [Element.prototype, 'requestPointerLock'],
+  ] as const;
+  for (const [proto, name] of operations) {
+    const fn = (proto as Any)[name];
+    Object.defineProperty(fn, 'name', { value: name });
+    if (name !== 'exitFullscreen') {
+      Object.defineProperty(fn, 'length', { value: 0 });
+    }
+  }
+  Object.defineProperty(ShadowRoot.prototype, 'pointerLockElement', {
+    enumerable: true,
   });
 
   // --- Picture-in-Picture -----------------------------------------------------------
