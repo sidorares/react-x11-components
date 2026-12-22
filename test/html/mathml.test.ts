@@ -145,6 +145,30 @@ metric('a formula is a box of its own, its elements MathML’s', async () => {
   assert.ok(math.width > 0 && math.height > 0);
 });
 
+metric(
+  'block math centres its content in its content box, a width of its own or none, and safely where the content is wider',
+  async () => {
+    // MathML Core 2.1.1, and Chromium's safe centring: what does not fit
+    // starts at the inline start, where a scroll reaches all of it
+    const { node } = await render(
+      '<math display="block" style="width: 100px"><mspace id=w width="20px" height="10px"/></math>' +
+        '<math display="block" style="width: 10px"><mspace id=o width="40px" height="10px"/></math>',
+    );
+    const w = boxIn(node, 'w');
+    const o = boxIn(node, 'o');
+    const wide = w.parent!;
+    const narrow = o.parent!;
+    assert.ok(
+      Math.abs(w.x + w.width / 2 - (wide.x + wide.width / 2)) < 0.5,
+      'centred in a width of its own',
+    );
+    assert.ok(
+      Math.abs(o.x - narrow.x) < 0.5,
+      'wider than its box, at its start',
+    );
+  },
+);
+
 metric('display: math on an element that is not MathML is flow', async () => {
   const { node } = await render(
     '<div id=b style="display: block math">a<br>b</div>' +
