@@ -398,6 +398,34 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('an oscillator past Nyquist is silent, and a buffer source’s rate takes what is connected to its parameters', async () => {
+  // Web Audio 1, 1.27 and 1.9.4: detune takes the oscillator over Nyquist
+  // from frame 128 on; a constant source of 0.5 into playbackRate, whose
+  // own value is 0, plays the buffer at half speed
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(1, 256, rate);
+    const tone = new OscillatorNode(ctx, { frequency: 1000 });
+    tone.detune.setValueAtTime(2400, 128 / rate);
+    tone.connect(ctx.destination);
+    tone.start();
+    const toneOut = await ctx.startRendering();
+    const second = new OfflineAudioContext(1, 128, rate);
+    const buffer = new AudioBuffer({ length: 4, sampleRate: rate });
+    buffer.getChannelData(0).set([0, 1, 2, 3]);
+    const source = new AudioBufferSourceNode(second, { buffer, playbackRate: 0 });
+    const half = new ConstantSourceNode(second, { offset: 0.5 });
+    half.connect(source.playbackRate);
+    source.connect(second.destination);
+    half.start();
+    source.start();
+    const played = await second.startRendering();
+    out([toneOut.getChannelData(0).slice(128).every((x) => x === 0),
+      toneOut.getChannelData(0)[1] !== 0, Array.from(played.getChannelData(0).slice(0, 4))]);
+  `);
+  assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
+});
+
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
   // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
   // constant fed back through a delay of no time adds itself a quantum on;
