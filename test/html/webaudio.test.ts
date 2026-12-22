@@ -398,6 +398,41 @@ test('a context renders in quanta of its renderSizeHint, which is checked as Web
   ]);
 });
 
+test('a context’s playback stats hold still within a task and move after an await', async () => {
+  // Web Audio 1, AudioPlaybackStats: the same object each read, all 0
+  // before it plays, and a read's numbers kept until a microtask
+  const r = await said(`
+    const ctx = new AudioContext();
+    const stats = ctx.playbackStats;
+    const before = stats.toJSON();
+    await new Promise((go) => setTimeout(go, 200));
+    const played = stats.totalDuration;
+    const start = performance.now();
+    while (performance.now() - start < 60);
+    const held = stats.totalDuration === played;
+    await Promise.resolve();
+    const moved = stats.totalDuration > played;
+    out([ctx.playbackStats === stats, Object.values(before), played > 0, held, moved,
+      Object.keys(stats.toJSON()), Object.prototype.toString.call(stats)]);
+  `);
+  assert.deepEqual(r, [
+    true,
+    [0, 0, 0, 0, 0, 0],
+    true,
+    true,
+    true,
+    [
+      'underrunDuration',
+      'underrunEvents',
+      'totalDuration',
+      'averageLatency',
+      'minimumLatency',
+      'maximumLatency',
+    ],
+    '[object AudioPlaybackStats]',
+  ]);
+});
+
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
   // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
   // retrospective-setValueAtTime have them

@@ -2217,6 +2217,8 @@ them, and to another peer the host can reach.
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed.
+  An `AudioContext`'s `playbackStats` is the time it has played, with no
+  underrun and its base latency, a read's numbers held until a microtask.
   A context's render quantum is the `renderSizeHint` it was made with, a
   number from 1 to six seconds of frames, else 128 (`renderQuantumSize`, the
   worklet scope's too), and a script processor's buffer a whole number of
