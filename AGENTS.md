@@ -5778,6 +5778,17 @@ coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
 
+**What the page selected is drawn by its text, and drawn again as its live
+range moves** (`_syncSelection`, at each flush). `<Html>` keeps a selection
+as places in the document's text, so a change to the tree left the drawn
+selection on whatever text came to be there, while the range itself had
+moved: WPT's first-letter-of-html-root-refcrash highlighted text its range no
+longer held. Only a range whose points are the ones drawn is followed
+(`_drawnRange`), so a composed range from one tree into another stays as
+`setDocumentSelection` drew it, and the reader's selection, once the page
+reads it (`documentSelection`), is the page's from there. **Anything new that
+draws the page's selection sets `_drawnPoints`**.
+
 **A selection keeps a composed range beside its range** (`_composedLive`,
 `LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a
 shadow tree and the document, or two shadow trees — collapses the range at
