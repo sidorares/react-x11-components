@@ -10502,7 +10502,9 @@ parser's trees is not true here. Nine things are load-bearing.
 - **The user agent's rules are for what it knows** (`_matchInto`'s `unknown`). An
   author's `div {}` reaches a `<div>` in no namespace, as in a browser with no
   `@namespace`, and the user agent's does not. A sharing key tells such a name
-  from a known one (`\u0002`).
+  from a known one (`\u0002`). The same holds in an HTML document of an
+  element a script made in a namespace none of the three languages is: a
+  `<button>` in another namespace took the HTML sheet's border.
 - **A selector's case is the document's.** `Cascade`'s `xml` compiles every
   selector with `xmlMode`, whose `getName` is `localNameOf`, and a page's own
   queries do the same (`XML_QUERY`, kept apart in `_xmlQueries`). Anything new
