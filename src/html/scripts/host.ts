@@ -4376,7 +4376,7 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure'];
+const WORKER_FEATURES = ['compute-pressure', 'serial'];
 
 /** Whether a node is a template or in one's content, which is the
  *  template's children here: an inert document's, which runs nothing. */
