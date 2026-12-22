@@ -450,6 +450,34 @@ metric(
 );
 
 metric(
+  'a block a ruby holds is an inline-block, and so is one in an inline box in it',
+  async () => {
+    // CSS Ruby 1, 2.1, and CSS Display 3, 2.7: what a ruby holds is
+    // inlinified, its outer display inline and a flow inner display
+    // `flow-root`, through the inline boxes in it (WPT's
+    // ruby-inlinize-blocks-001 and ruby-inlinize-recursive-simple)
+    const { node } = await render(
+      '<div style="font: 20px/1 sans-serif">' +
+        '<ruby>a<div id=d style="width:30px;height:30px">b</div>c</ruby>' +
+        '<ruby><b><span id=s style="display:block">x</span></b>' +
+        '<rt><div id=t>y</div></rt></ruby>' +
+        '<ruby><div id=f style="float:left">z</div></ruby></div>',
+    );
+    const el = view(node);
+    const display = (id: string) =>
+      el.computedStyle(findById(el.document, id)!)!.display;
+    assert.equal(display('d'), 'inline-block');
+    assert.equal(display('s'), 'inline-block');
+    assert.equal(display('t'), 'inline-block');
+    // a float is out of the flow, and stays a block
+    assert.equal(display('f'), 'block');
+    // laid out at its own size, on the line beside the base's text
+    const d = boxIn(el, 'd');
+    assert.equal(d.width, 30);
+  },
+);
+
+metric(
   'a base with nothing in its flow is a line of its strut, the annotation over it',
   async () => {
     // as a base of a no-break space is: Blink and Gecko make an empty base
@@ -507,5 +535,31 @@ metric(
     const over = from('o');
     const under = from('u');
     assert.ok(over < under, `over at ${over}, under at ${under}`);
+  },
+);
+
+metric(
+  'an annotation’s padding, border and margin down the column take room there',
+  async () => {
+    // an interlinear annotation is a box in the column's block axis (CSS
+    // Ruby 1, 3.3), and its `<rt>`'s edges there move it off the base
+    // (WPT's interlinear-block-margin-box)
+    const gap = async (rt: string) => {
+      const { node } = await render(
+        `<p id=p style="font: 20px/3 sans-serif"><ruby>a<rt style="${rt}">` +
+          'b</rt></ruby></p>',
+      );
+      const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+      return column.base.y - column.annotations[0].y;
+    };
+    const plain = await gap('');
+    for (const [rt, by] of [
+      ['padding-bottom: 5px', 5],
+      ['border-bottom: 7px solid transparent', 7],
+      ['margin-bottom: 11px', 11],
+    ] as const) {
+      const moved = await gap(rt);
+      assert.ok(Math.abs(moved - plain - by) < 0.01, `${rt}: ${moved - plain}`);
+    }
   },
 );

@@ -13701,6 +13701,11 @@ break before a box's first unit is one before every box it is first in, a
 break after its last is one before the next sibling of each it is last
 in, and a forced break inside a box that cannot break is none. Size
 containment is monolithic (`whole`), as CSS Containment 2, 3.1 has it.
+**A float that holds something to break between, and nothing that overflows
+it, in a box that sets no lines, is gathered as a block is** (`floatBreaks`),
+since a float is no monolithic box: set whole, one taller than its column ran
+past its foot. Beside lines it still goes whole, set with them, and one its
+content overflows goes whole with its margins (float-015.tentative).
 **No break falls inside a box's border or padding**: a box cut where it
 holds nothing is its start edges, the room between and its end edges, the
 edges whole (`edgedSlices`), and a box with something in it has its start
@@ -13740,6 +13745,12 @@ it is laid out after the flow, against the strip, by which time
 `moveNested` has moved the rest of the container. So **anything new that
 cuts an out-of-flow box into columns after the flow calls it after**, or
 the box stands in one column past the foot of the outer one.
+**A box the columns move whole keeps no pieces an earlier cut made of it**
+(`forgetPieces`): a container balanced over what is positioned in it is laid
+out a second time, taller (`stripReach`), and a box cut in two the first time
+fits one column the second. Kept, its pieces drew it in two columns. So
+**anything new that places a box in one column without cutting it drops its
+`COLUMN_PIECES` first**.
 
 **A positioned box is in the columns by its containing block, never by
 where it stands in the box tree** (`inColumns`). The columns move a box out
@@ -14597,6 +14608,15 @@ makes the room and keeps the marks by their `LineText`
 (`EMPHASIS_MARKS`) for paint. `ruby-position`, `ruby-align` and
 `text-emphasis-style` are read from the passive records, though they are
 laid out by.
+
+**What a ruby holds is inlinified as its style is computed** (`inlinify`,
+after `blockify`; CSS Ruby 1, 2.1): a block an inline-block, a table and a
+flex box their inline kinds, and an inline box in the ruby goes on
+inlinifying what it holds (`INLINIFYING`), so a block in a `<b>` in a ruby
+is inline-level too. The mark is kept by the style, so **anything new that
+copies a style a child is computed from carries `INLINIFYING`**, as
+`copyComputedStyle` does, or a ruby's grandchildren are blocks after a
+style was kept.
 
 **A formula is laid out in the box tree's blocks, by MathML Core's
 algorithm for each element** (`layout/math.ts`, `layout/math-boxes.ts`). A

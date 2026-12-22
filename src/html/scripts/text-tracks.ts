@@ -27,6 +27,10 @@ export interface TextTrackDeps {
   fetch(url: string, init: unknown): Promise<unknown>;
   /** The document a cue's HTML is made in. */
   document(): unknown;
+  /** Text with HTML's character references in it decoded, as HTML's
+   *  tokenizer decodes them in its data state (WebVTT 6.4, "HTML character
+   *  reference in data state"). */
+  decodeReferences(text: string): string;
   /** Whether a node is a media element, and a `<track>`. */
   isMedia(node: unknown): boolean;
   isTrack(node: unknown): boolean;
@@ -1053,93 +1057,179 @@ export function installTextTracks(D: TextTrackDeps): {
 
   // --- a cue's text as HTML (WebVTT 6.4) -----------------------------------
 
-  const ENTITIES: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    lrm: '‎',
-    rlm: '‏',
-    nbsp: ' ',
-    quot: '"',
-    apos: "'",
-  };
-  const decode = (s: string): string =>
-    s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (whole, name: string) => {
-      if (name[0] === '#') {
-        const code =
-          name[1] === 'x' || name[1] === 'X'
-            ? parseInt(name.slice(2), 16)
-            : parseInt(name.slice(1), 10);
-        return Number.isFinite(code) && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : whole;
-      }
-      return ENTITIES[name] ?? whole;
-    });
+  /** A run of text with its character references decoded: only one that
+   *  holds a `&` crosses to the host. */
+  const decode = (text: string): string =>
+    text.includes('&') ? D.decodeReferences(text) : text;
 
+  /** A timestamp as WebVTT's timestamp tag names it (WebVTT 6.4): hours,
+   *  minutes, seconds and milliseconds, the hours two digits at least. */
+  const timestampText = (value: number): string => {
+    const ms = Math.round(value * 1000);
+    const pad = (n: number, width: number): string =>
+      String(n).padStart(width, '0');
+    return (
+      pad(Math.floor(ms / 3600000), 2) +
+      ':' +
+      pad(Math.floor(ms / 60000) % 60, 2) +
+      ':' +
+      pad(Math.floor(ms / 1000) % 60, 2) +
+      '.' +
+      pad(ms % 1000, 3)
+    );
+  };
+
+  type CueToken =
+    | { kind: 'text'; value: string }
+    | {
+        kind: 'start';
+        name: string;
+        classes: string[];
+        annotation: string | null;
+      }
+    | { kind: 'end'; name: string }
+    | { kind: 'timestamp'; value: string };
+
+  /** The tokens of cue text, by WebVTT's cue text tokenizer (WebVTT 6.4). */
+  const cueTokens = (text: string): CueToken[] => {
+    const out: CueToken[] = [];
+    const space = (c: string): boolean =>
+      c === ' ' || c === '\t' || c === '\n' || c === '\f';
+    let at = 0;
+    const n = text.length;
+    while (at < n) {
+      if (text[at] !== '<') {
+        // the data state: text up to the next tag
+        const lt = text.indexOf('<', at);
+        const end = lt < 0 ? n : lt;
+        out.push({ kind: 'text', value: decode(text.slice(at, end)) });
+        at = end;
+        continue;
+      }
+      at += 1;
+      // the tag state
+      const c = text[at];
+      if (c === '/') {
+        at += 1;
+        let name = '';
+        while (at < n && text[at] !== '>') name += text[at++];
+        if (at < n) at += 1;
+        out.push({ kind: 'end', name });
+        continue;
+      }
+      if (c !== undefined && c >= '0' && c <= '9') {
+        let value = '';
+        while (at < n && text[at] !== '>') value += text[at++];
+        if (at < n) at += 1;
+        out.push({ kind: 'timestamp', value });
+        continue;
+      }
+      let name = '';
+      const classes: string[] = [];
+      let annotation: string | null = null;
+      let state: 'name' | 'class' | 'annotation' = 'name';
+      let buffer = '';
+      if (c === '.') {
+        state = 'class';
+        at += 1;
+      } else if (c !== undefined && space(c)) {
+        state = 'annotation';
+        at += 1;
+      }
+      for (; at < n; at += 1) {
+        const ch = text[at];
+        if (ch === '>') break;
+        if (state === 'name') {
+          if (space(ch)) state = 'annotation';
+          else if (ch === '.') state = 'class';
+          else name += ch;
+        } else if (state === 'class') {
+          if (space(ch)) {
+            classes.push(buffer);
+            buffer = '';
+            state = 'annotation';
+          } else if (ch === '.') {
+            classes.push(buffer);
+            buffer = '';
+          } else buffer += ch;
+        } else buffer += ch;
+      }
+      if (at < n) at += 1;
+      if (state === 'class') classes.push(buffer);
+      if (state === 'annotation') {
+        annotation = decode(buffer)
+          .replace(/^[ \t\n\f]+|[ \t\n\f]+$/g, '')
+          .replace(/[ \t\n\f]+/g, ' ');
+      }
+      out.push({
+        kind: 'start',
+        name,
+        classes: classes.filter(Boolean),
+        annotation,
+      });
+    }
+    return out;
+  };
+
+  /** The element each WebVTT tag makes, by its name. */
+  const CUE_TAGS: Record<string, string> = {
+    c: 'span',
+    i: 'i',
+    b: 'b',
+    u: 'u',
+    ruby: 'ruby',
+    rt: 'rt',
+    v: 'span',
+    lang: 'span',
+  };
+
+  /** Cue text as a document fragment, by WebVTT's cue text parsing rules
+   *  and its rules for constructing the DOM (WebVTT 6.4, 6.5). */
   const cueFragment = (text: string): Any => {
     const doc: Any = D.document();
     const fragment = doc.createDocumentFragment();
-    const stack: Any[] = [fragment];
-    const TAGS: Record<string, string> = {
-      c: 'span',
-      i: 'i',
-      b: 'b',
-      u: 'u',
-      ruby: 'ruby',
-      rt: 'rt',
-      v: 'span',
-      lang: 'span',
-    };
-    const open: string[] = [];
+    // each node made and the WebVTT name it is of
+    const names = new Map<Any, string>();
+    let current: Any = fragment;
+    const parentOf = (node: Any): Any => node.parentNode ?? fragment;
     // an empty cue is one empty text node
     if (text === '') fragment.appendChild(doc.createTextNode(''));
-    let at = 0;
-    while (at < text.length) {
-      const lt = text.indexOf('<', at);
-      const chunk = text.slice(at, lt < 0 ? text.length : lt);
-      if (chunk)
-        stack[stack.length - 1].appendChild(doc.createTextNode(decode(chunk)));
-      if (lt < 0) break;
-      const gt = text.indexOf('>', lt);
-      const tag = text.slice(lt + 1, gt < 0 ? text.length : gt);
-      at = gt < 0 ? text.length : gt + 1;
-      if (tag.startsWith('/')) {
-        // an end tag's name is all of it, as WebVTT's tokenizer reads it:
-        // `</ b>` closes no `<b>`
-        const name = tag.slice(1);
-        const where = open.lastIndexOf(name);
-        if (where >= 0) {
-          open.length = where;
-          stack.length = where + 1;
+    for (const token of cueTokens(text)) {
+      if (token.kind === 'text') {
+        current.appendChild(doc.createTextNode(token.value));
+      } else if (token.kind === 'start') {
+        const html = CUE_TAGS[token.name];
+        if (!html) continue;
+        if (token.name === 'rt' && names.get(current) !== 'ruby') continue;
+        const el = doc.createElement(html);
+        if (token.classes.length) {
+          el.setAttribute('class', token.classes.join(' '));
         }
-        continue;
-      }
-      if (/^\d/.test(tag)) {
-        // a timestamp inside the cue: a processing instruction
-        const stamp = timestamp(tag, 0);
-        if (stamp) {
-          stack[stack.length - 1].appendChild(
-            doc.createProcessingInstruction('timestamp', tag),
+        if (token.name === 'v')
+          el.setAttribute('title', token.annotation ?? '');
+        if (token.name === 'lang') {
+          el.setAttribute('lang', token.annotation ?? '');
+        }
+        names.set(el, token.name);
+        current.appendChild(el);
+        current = el;
+      } else if (token.kind === 'end') {
+        const at = names.get(current);
+        if (at !== undefined && at === token.name) current = parentOf(current);
+        else if (token.name === 'ruby' && at === 'rt') {
+          current = parentOf(parentOf(current));
+        }
+      } else {
+        const stamp = timestamp(token.value, 0);
+        if (stamp && stamp[1] === token.value.length) {
+          current.appendChild(
+            doc.createProcessingInstruction(
+              'timestamp',
+              timestampText(stamp[0]),
+            ),
           );
         }
-        continue;
       }
-      const space = tag.search(/[ \t\n\f]/);
-      const head = space < 0 ? tag : tag.slice(0, space);
-      const annotation = space < 0 ? '' : tag.slice(space + 1).trim();
-      const [name, ...classes] = head.split('.');
-      const html = TAGS[name];
-      if (!html) continue;
-      if (name === 'rt' && open[open.length - 1] !== 'ruby') continue;
-      const el = doc.createElement(html);
-      const cls = classes.filter(Boolean).join(' ');
-      if (cls) el.className = cls;
-      if (name === 'v' && annotation) el.title = decode(annotation);
-      if (name === 'lang' && annotation) el.lang = annotation;
-      stack[stack.length - 1].appendChild(el);
-      stack.push(el);
-      open.push(name);
     }
     return fragment;
   };

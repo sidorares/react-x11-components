@@ -68717,6 +68717,7 @@ export function installDom(
       fetch: (url: string, init: Any) =>
         fetch(url, { ...init, [DESTINATION]: 'track', [INITIATOR]: 'track' }),
       document: () => document,
+      decodeReferences: (text: string) => str(call('decodeReferences', text)),
       isMedia: (node: Any) => node instanceof HTMLMediaElement,
       isTrack: (node: Any) => node instanceof HTMLTrackElement,
       clock: (media: Any) => {
