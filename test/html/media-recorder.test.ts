@@ -84,7 +84,16 @@ test('MediaRecorder records a canvas track as WebM, in the order of events the s
     };
     `,
   )) as Record<string, unknown>;
-  assert.deepEqual(out.types, [true, true, true, true, true, false, false, false]);
+  assert.deepEqual(out.types, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+  ]);
   // a codec too new to know is turned down only once recording starts
   assert.deepEqual(out.made, [
     'NotSupportedError',
