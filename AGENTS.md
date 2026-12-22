@@ -8010,11 +8010,18 @@ closes a way out a DOM binding opens by accident:
   (`agentCluster()`, the `agentCluster` op): a `WebAssembly.Module` (`J`) and a
   track (`T`) cross a string with the sender's key in it, and the receiver makes
   them again only under its own, else a `messageerror`. A module crosses as the
-  bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate` and
-  the streaming forms; one from the constructor has none, and crosses all the
-  same, since a module's serialization never fails: where it lands it is a
-  `messageerror`, whatever cluster that is. Within a realm (`structuredClone`)
-  it is still a `DataCloneError`.
+  bytes it was compiled from (`wasmBytes`), kept by `compile`, `instantiate`,
+  the streaming forms and the constructor, which a proxy stands for
+  (`ModuleKept`, the prototype's `constructor` as well); one past `WASM_KEPT`
+  has none, and crosses all the same, since a module's serialization never
+  fails: where it lands it is a `messageerror`. **A module is
+  serializable and never transferable, and no store keeps one**: a transfer
+  list that names one, or a `Memory`, is a `DataCloneError`, and so is a
+  store's clone (`cloningForStorage`). A `BroadcastChannel`'s message has no
+  transfer list and is still a message (`serializingMessage`), read across
+  a key that compares its module's cluster (`broadcastAcross`): **anything
+  new that serializes a message with no transfer list says so**, or a module
+  in it is taken for a store's.
   **An origin-keyed document's `document.domain` relaxes nothing**
   (`_setDomain`): the setter checks its value, throws what it would throw, and
   sets nothing, so two such documents of a site never link. Anything new that

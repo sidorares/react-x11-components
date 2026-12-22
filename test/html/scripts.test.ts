@@ -771,6 +771,71 @@ test('a page compiles WebAssembly, streamed from its fetch, reads a body as its 
   );
 });
 
+test('WebAssembly takes only application/wasm to stream, reads imports after instantiate returns, transfers and stores no module, and a constructor’s module crosses a BroadcastChannel', async () => {
+  // WebAssembly JS API and Web API: a parameter on the type is a refusal;
+  // a buffer's instance is made in a later job; a module or a memory is no
+  // transferable and no store's; a namespace's operations are enumerable,
+  // an optional argument in no length; and a module made with the
+  // constructor is made again on another channel of its agent cluster
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);' +
+      'var d = Object.getOwnPropertyDescriptor(WebAssembly, "compile");' +
+      'r.push(d.enumerable, WebAssembly.instantiate.length, WebAssembly.instantiateStreaming.length);' +
+      'var made = new WebAssembly.Module(bytes);' +
+      'r.push(made.constructor === WebAssembly.Module, made instanceof WebAssembly.Module);' +
+      'try { postMessage("x", "*", [made]); r.push("posted"); } catch (e) { r.push(e.name); }' +
+      'try { postMessage("x", "*", [new WebAssembly.Memory({ initial: 1 })]); r.push("posted"); } catch (e) { r.push(e.name); }' +
+      'var read = false;' +
+      'var p = WebAssembly.instantiate(bytes, { get m() { read = true; return {}; } });' +
+      'r.push(read);' +
+      'var heard = new BroadcastChannel("wasm");' +
+      'var said = new BroadcastChannel("wasm");' +
+      'var got = new Promise(function (ok) { heard.onmessage = function (e) { ok(e.data instanceof WebAssembly.Module); }; });' +
+      'said.postMessage(made);' +
+      'p.then(function () { return got; })' +
+      '.then(function (g) { r.push(g);' +
+      '  return WebAssembly.compileStreaming(fetch("typed.wasm")); })' +
+      '.then(function () { r.push("compiled"); }, function (e) { r.push(e.name); })' +
+      '.then(function () { return new Promise(function (ok) {' +
+      '  var open = indexedDB.open("wasm"); open.onupgradeneeded = function () { open.result.createObjectStore("s"); };' +
+      '  open.onsuccess = function () { var store = open.result.transaction("s", "readwrite").objectStore("s");' +
+      '    try { store.put(made, "m"); ok("stored"); } catch (e) { ok(e.name); } }; }); })' +
+      '.then(function (stored) { r.push(stored); document.getElementById("out").textContent = r.join("|"); })' +
+      '.catch(function (e) { document.getElementById("out").textContent = "failed: " + e; });' +
+      '</script>',
+    {
+      answer: (request) =>
+        request.url.endsWith('/typed.wasm')
+          ? bytesAnswer(
+              request,
+              'application/wasm;charset=UTF-8',
+              Uint8Array.from(ADD_WASM),
+            )
+          : null,
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    [
+      true,
+      1,
+      1,
+      true,
+      true,
+      'DataCloneError',
+      'DataCloneError',
+      false,
+      true,
+      'TypeError',
+      'DataCloneError',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 nodeTest(
   'where a page’s import() would reach the host, no engine is made',
   () => {

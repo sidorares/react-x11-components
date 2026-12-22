@@ -46308,7 +46308,7 @@ export function installDom(
    */
   /** The bytes each `WebAssembly.Module` this realm compiled was made of,
    *  which it crosses to another realm as (`structuredCopy`, `serializeClone`).
-   *  A module made with the constructor has none, and is no clone's. */
+   *  One larger than `WASM_KEPT` has none, and is no clone's. */
   const wasmBytes = new WeakMap<object, Uint8Array>();
   /** Where another realm of this agent cluster keeps the bytes of the
    *  modules a message from it holds, while it is copied (`__message`). */
@@ -46333,6 +46333,10 @@ export function installDom(
     wasmBytes.set(module, bytes);
     return module;
   };
+  /** Whether `serializeClone` serializes a message with no transfer list,
+   *  a `BroadcastChannel`'s, which a module crosses as any message does,
+   *  where with none it is a store's (`forStorage`). */
+  let serializingMessage = false;
   /** Whether `structuredCopy` copies for a store (HTML 2.7.3, `forStorage`),
    *  which IndexedDB's clones are. */
   let cloningForStorage = false;
@@ -46473,6 +46477,14 @@ export function installDom(
     // serialization steps): a copy within one agent cluster, which a realm
     // of one origin-domain with this one is
     if (tag === 'WebAssembly.Module') {
+      // no store keeps one (WebAssembly JS API, serialization steps:
+      // forStorage throws), IndexedDB's among them
+      if (cloningForStorage) {
+        throw new DOMException(
+          'A WebAssembly.Module cannot be serialized for storage.',
+          'DataCloneError',
+        );
+      }
       out = moduleOf(wasmBytes.get(value) ?? foreignWasm?.(value) ?? null);
       seen.set(value, out);
       return out;
@@ -46704,6 +46716,10 @@ export function installDom(
         item === windowTarget ||
         tag === '[object Window]' ||
         tag === '[object SharedArrayBuffer]' ||
+        // a compiled module and a memory are serializable, never
+        // transferable (WebAssembly JS API, 4.2 and 4.4)
+        tag === '[object WebAssembly.Module]' ||
+        tag === '[object WebAssembly.Memory]' ||
         Array.isArray(item) ||
         Object.getPrototypeOf(item) === Object.prototype
       ) {
@@ -47367,7 +47383,7 @@ export function installDom(
       // from, which only one of that cluster makes it again in. No store
       // keeps one (WebAssembly JS API, serialization steps)
       if (tag === 'WebAssembly.Module') {
-        if (!transfer) {
+        if (!transfer && !serializingMessage) {
           throw new DOMException(
             'A WebAssembly.Module could not be cloned.',
             'DataCloneError',
@@ -47566,6 +47582,13 @@ export function installDom(
     }
     return { data: remake(parsed, byWire, across), ports: [] };
   };
+  /** What a `BroadcastChannel`'s message is read across: no wire, and an
+   *  agent cluster to compare a module's with, as a realm's (`r`) or, in a
+   *  worker, a thread's, whose cluster is its owner's. */
+  const broadcastAcross = (): Across => ({
+    key: workerLocation ? 'tbc' : 'rbc',
+    send: () => {},
+  });
   const deserializeClone = (text: string): Any =>
     remake(JSON.parse(text), new Map());
   /** A property made an object's own, as structured deserialization makes
@@ -56499,7 +56522,14 @@ export function installDom(
         );
       }
       if (this._owner && !activeToTheTop(this._owner)) return;
-      call('bcPost', this._id, serializeClone(message));
+      serializingMessage = true;
+      let text: string;
+      try {
+        text = serializeClone(message);
+      } finally {
+        serializingMessage = false;
+      }
+      call('bcPost', this._id, text);
     }
     close(): void {
       if (this._closed) return;
@@ -56510,7 +56540,10 @@ export function installDom(
     _receive(text: string): void {
       let data: Any;
       try {
-        data = deserializeClone(text);
+        // what a module it carries was posted from is compared with this
+        // realm's agent cluster, as a realm's message is (`J`): made again
+        // within one, a `messageerror` outside it
+        data = remake(JSON.parse(text), new Map(), broadcastAcross());
       } catch {
         dispatch(this, trusted(new MessageEvent('messageerror', {})));
         return;
@@ -66497,7 +66530,8 @@ export function installDom(
         value: fn,
         writable: true,
         configurable: true,
-        enumerable: false,
+        // a namespace's operations are enumerable (Web IDL 3.13.1)
+        enumerable: true,
       });
     // where the document's policies let WebAssembly be compiled
     // (`'wasm-unsafe-eval'`): a refusal rejects with a `CompileError`
@@ -66515,6 +66549,37 @@ export function installDom(
       }
       return module;
     };
+    // the constructor keeps what a module is made of too, so one made with
+    // `new WebAssembly.Module` crosses to another realm as a compiled one
+    // does: a proxy whose construct trap is the constructor's, with its
+    // `NewTarget`, and which the prototype names as its constructor
+    const ModuleKept: Any = new Proxy(Module, {
+      construct(target: Any, args: Any[], newTarget: Any): Any {
+        const module: Any = Reflect.construct(
+          target,
+          args,
+          newTarget === ModuleKept ? target : newTarget,
+        );
+        const bytes = args[0];
+        const view = ArrayBuffer.isView(bytes)
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : new Uint8Array(bytes);
+        if (view.byteLength <= WASM_KEPT) wasmBytes.set(module, view.slice());
+        return module;
+      },
+    });
+    Object.defineProperty(wasm, 'Module', {
+      value: ModuleKept,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    Object.defineProperty(Module.prototype, 'constructor', {
+      value: ModuleKept,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
     const compile = (bytes: Any, own = false): Promise<Any> =>
       new Promise((ok) => {
         cspOf?.ensureWasm();
@@ -66525,8 +66590,16 @@ export function installDom(
         if (source instanceof Module) ok(new Instance(source, imports));
         else {
           cspOf?.ensureWasm();
+          // compiled now, and instantiated once it is, in a job of its
+          // own, so a getter of the imports runs after this returns, as
+          // WebAssembly JS API's "asynchronously instantiate" has it
           const module = compiled(source);
-          ok({ module, instance: new Instance(module, imports) });
+          ok(
+            Promise.resolve().then(() => ({
+              module,
+              instance: new Instance(module, imports),
+            })),
+          );
         }
       });
     const bytesOf = async (source: Any, name: string): Promise<Any> => {
@@ -66536,9 +66609,11 @@ export function installDom(
           `WebAssembly.${name}(): Argument 0 must be provided and must be a Response or Response promise`,
         );
       }
+      // the header's whole value, but for HTTP tab or space either side,
+      // matched without regard to case, so a parameter is a refusal
+      // (WebAssembly Web API, "process a potential WebAssembly response")
       const type = (response.headers.get('content-type') ?? '')
-        .split(';')[0]
-        .trim()
+        .replace(/^[\t ]+|[\t ]+$/g, '')
         .toLowerCase();
       if (type !== 'application/wasm') {
         throw new TypeError(
@@ -66555,15 +66630,22 @@ export function installDom(
     method('compile', function compile_(bytes: Any) {
       return compile(bytes);
     });
-    method('instantiate', function instantiate_(source: Any, imports?: Any) {
-      return instantiate(source, imports);
-    });
+    // an optional argument counts in no `length` (Web IDL 3.7.6)
+    method(
+      'instantiate',
+      function instantiate_(source: Any, imports: Any = undefined) {
+        return instantiate(source, imports);
+      },
+    );
     method('compileStreaming', async function compileStreaming(source: Any) {
       return compile(await bytesOf(source, 'compileStreaming'), true);
     });
     method(
       'instantiateStreaming',
-      async function instantiateStreaming(source: Any, imports?: Any) {
+      async function instantiateStreaming(
+        source: Any,
+        imports: Any = undefined,
+      ) {
         const module = await compile(
           await bytesOf(source, 'instantiateStreaming'),
           true,
