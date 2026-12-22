@@ -9145,6 +9145,10 @@ connection meets that first.
   (`playedAt`, Web Audio 1, 1.8), so one not started or played out adds no
   channels: **anything new that is a scheduled source sets `playedAt`** for
   each quantum it plays, or nothing it feeds hears it.
+  An analyser is pulled whether or not it reaches the destination
+  (`c.pulled`), and in an offline context `heardWave` reads what the render
+  handed it (`n.recent`); a realtime context's still reads the host's
+  stream samples, since nothing renders a stream's source there.
   A context is its document's: a frame window's own constructor notes the
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is
