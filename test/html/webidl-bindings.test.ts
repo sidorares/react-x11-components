@@ -84,3 +84,24 @@ test('a DOMException is made and read with no builtin a page replaced', async ()
     ]),
   );
 });
+
+test("each copy of an attribute is its own accessor functions: a mixin's on each interface it is in, an event handler's on each that has it", async () => {
+  assert.equal(
+    await said(`
+      const accessor = (Kind, name, part) => Object.getOwnPropertyDescriptor(Kind.prototype, name)[part];
+      const el = document.createElement('div');
+      el.append(document.createElement('span'));
+      const children = accessor(Element, 'children', 'get');
+      const out = [
+        children !== accessor(Document, 'children', 'get'),
+        children !== accessor(DocumentFragment, 'children', 'get'),
+        accessor(HTMLElement, 'onclick', 'set') !== accessor(Document, 'onclick', 'set'),
+        children.name, children.length, accessor(HTMLElement, 'onclick', 'set').length,
+        String(children).includes('[native code]'),
+        children.call(el).length,
+      ];
+      console.log('out', JSON.stringify(out));
+    `),
+    JSON.stringify([true, true, true, 'get children', 0, 1, true, 1]),
+  );
+});

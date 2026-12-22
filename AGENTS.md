@@ -7062,7 +7062,11 @@ closes a way out a DOM binding opens by accident:
   never a class's between it and its parent: ParentNode's `children` was,
   Shady DOM's copy off `Element.prototype` was nothing, and YouTube's
   stamper stamped its masthead twice. **A new mixin is copied onto its
-  interfaces**, as ParentNode is after `XMLDocument`. And what no script
+  interfaces**, as ParentNode is after `XMLDocument`, and each copy is its
+  own accessor functions: a pass before the native-code walk makes every
+  copy of a getter or a setter after the first again around it (Web IDL
+  3.7.6), so a copy defined by sharing the descriptor is right, and only
+  one defined after that pass shares its functions. And what no script
   can make is stood in for by what keeps the comparisons a page makes:
   `document.all` is `NaN`, falsy and equal to nothing, since polymer-resin
   passes a falsy value through only where it is not `document.all`, and
