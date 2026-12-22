@@ -5455,6 +5455,18 @@ as its own style comes to an `overlay` of `none` (`leftTopLayer`), since
 nothing styles a backdrop that has no box, and one run out kept a frame
 asked for at every turn for as long as the document stood.
 
+**A fullscreen request or exit takes effect at the next rendering update**
+(`atFullscreenFrame`, Fullscreen 2): what is checked as it is asked is
+checked again there, the element made fullscreen or let go of then, and its
+`fullscreenchange` or `fullscreenerror` fired from "run the fullscreen
+steps" (`runFullscreenSteps`, in `runFrame` after the CSS events and before
+the animation frame callbacks), where `fullscreenElement` changed at once
+and the event came a task later. A second request before that update is
+refused, as Blink and Gecko refuse it, and one for the fullscreen element
+tells nothing. **Anything new that changes the fullscreen element queues on
+`atFullscreenFrame` and pushes to `fullscreenEvents`**, and `nextFrame`
+asks for the frame a task queued there needs.
+
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
 `CloseWatcher`, an open dialog and a showing auto or hint popover each take a
