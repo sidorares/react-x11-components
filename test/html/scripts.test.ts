@@ -72,6 +72,7 @@ import {
 } from '../../src/html/scripts/page-channels.js';
 import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
+import { fmp4Init } from '../fmp4-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
 import type { HtmlNavigationSource } from '../../src/html/popups.js';
@@ -8874,6 +8875,59 @@ for (const network of [true, false]) {
       'closed',
     ]);
     assert.deepEqual(doc.fetched, [], 'nothing asks a network for the blob');
+  });
+}
+
+for (const [error, code] of [
+  ['network', 2],
+  ['decode', 3],
+] as const) {
+  test(`endOfStream('${error}') once the element has its metadata is MEDIA_ERR_${error === 'network' ? 'NETWORK' : 'DECODE'}, and with no buffer at all the duration is 0`, async () => {
+    // WPT's mediasource-errors and mediasource-endofstream: MSE 3.3's end
+    // of stream algorithm, HTML 4.8.11.5's network error and corrupted data
+    const init = fmp4Init({
+      kind: 'video',
+      timescale: 90000,
+      duration: 180000,
+    });
+    const doc = await hosted(
+      '<video id="v"></video><p id="out"></p><script>' +
+        `var INIT = ${JSON.stringify([...init])};` +
+        'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+        'var empty = new MediaSource(), w = document.createElement("video");' +
+        'empty.addEventListener("sourceopen", function () {' +
+        '  empty.duration = 2; empty.endOfStream(); r.push("empty:" + empty.duration);' +
+        '});' +
+        'w.src = URL.createObjectURL(empty);' +
+        'ms.addEventListener("sourceopen", function () {' +
+        '  var sb = ms.addSourceBuffer(\'video/mp4;codecs="avc1.4d401f"\');' +
+        '  v.addEventListener("loadedmetadata", function () {' +
+        '    r.push("metadata:" + v.readyState);' +
+        `    ms.endOfStream("${error}");` +
+        '  });' +
+        '  v.addEventListener("error", function () {' +
+        '    r.push(v.error.code, v.networkState, ms.readyState);' +
+        '    setTimeout(function () { document.getElementById("out").textContent = JSON.stringify(r) }, 0);' +
+        '  });' +
+        '  sb.appendBuffer(Uint8Array.from(INIT));' +
+        '});' +
+        'v.src = URL.createObjectURL(ms);' +
+        '</script>',
+      {
+        network: true,
+        canPlayType: (type) =>
+          /mpegurl|^video\/mp4/i.test(type) ? 'maybe' : '',
+      },
+    );
+    const text = await settled(doc, 'out', (t) => t !== '');
+    assert.ok(text, doc.logs.join('\n'));
+    assert.deepEqual(JSON.parse(text), [
+      'empty:0',
+      'metadata:1',
+      code,
+      1,
+      'ended',
+    ]);
   });
 }
 
