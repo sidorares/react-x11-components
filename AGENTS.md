@@ -5484,6 +5484,15 @@ to the top of the top layer (`setFullscreen`), and a frame's document the
 realm shows goes into its own top layer (`_inShownDocument`, as a popover's
 does), while a request whose document stopped being fully active before its
 update is refused.
+An element of a frame's document the realm runs takes each frame up from it
+fullscreen in the document above, the outermost first, so that document hears
+it first (Fullscreen 2's fullscreenElements), and those frames are marked
+(`fullscreenForFrame`). An exit goes up through the marked frames while each
+document has one fullscreen element (`collectToUnfullscreen`), and where that
+reaches the top-level document, all of the fullscreen goes, the documents
+below included. **Anything new that makes an element fullscreen goes through
+that chain**, or a frame's fullscreen leaves the page beside it.
+A frame's document in another realm makes nothing fullscreen above it yet.
 Their members are Web IDL's: an attribute or an operation called on what
 is not a `Document`, a `ShadowRoot` or an `Element` throws, or rejects
 where it returns a promise, and `onfullscreenchange` and
@@ -9663,7 +9672,11 @@ not before. Three things are load-bearing:
   chooses a `<picture>`'s source for no width, and the page's view, mounted
   after it, asks and tells every image again. **Anything new that mounts a
   view of its own over a frame says so through `framesFollowed`**, or the
-  frame's `load` waits for a view that never says anything.
+  frame's `load` waits for a view that never says anything. A frame sent to
+  `about:blank` waits too, though there is nothing to fetch: told at once, a
+  page that measured what it put in the frame from `onload` read no box,
+  since no view had laid it out. **Anything new that puts a document of the
+  realm's in a frame owes its `load` through `_loadsOwed`.**
 - **An address given to an `<object>` or an `<embed>` during the parse is
   `loadFrames`' to find** (`_framesLoaded`). Loaded as it is set, its `load`
   comes before the first layout, and before the image that sizes it: a page
@@ -13691,6 +13704,17 @@ that paints a table part in a cell paints it a cell's piece at a time**,
 or a row's background spans the columns between, and a broken table
 returned before its parts were painted at all.
 
+**A transformed box the columns broke is transformed a fragment at a time,
+each about its own origin, and what it holds past its last fragment is a
+fragment of no block size at the top of each column it reaches**
+(`overflowPieces`, CSS Fragmentation 3, 4.1). A box the columns did not
+break is one piece, and its absolute boxes may still be cut into the columns
+after it. Those columns are found by the pieces of what the box holds, put
+back across by where the first of them stands from the box's, or with the
+box where they share no column. So **anything new that paints a transformed
+box in columns goes through `overflowPieces`**, or what overflows it into a
+later column is not drawn at all, being in no fragment's region.
+
 **What is positioned in a multicol container whose rows the columns about
 it cut is set on in those columns too** (`intoOuterColumns`, `ROWS_CUT`):
 it is laid out after the flow, against the strip, by which time
@@ -14222,6 +14246,15 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **A frame is no layer of its root's context** (`layered`): its turn is a
+  transform, which makes it a stacking context of what it holds, but a
+  writing mode makes none outside it, so the flow passes paint it whole
+  among the lines, as an inline-block, through its turn
+  (`paintFlowLines`), and the hit test keys it there. As a layer it went
+  over a positioned box before its root. **Anything new that paints or
+  hit-tests a flow's children handles a frame before it asks what kind of
+  box a child is**: a frame may be a table, a flex box or a grid, and taken
+  for one of the flow it is painted without its turn.
 - **What is physical about a box is drawn level with the page**
   (`sidesTurned`, which `levelOf` and `paintBorders` ask): a background's
   images and gradients, and the light on an `inset` or an `outset` border,
