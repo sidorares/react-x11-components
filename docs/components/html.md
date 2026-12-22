@@ -1938,6 +1938,9 @@ them, and to another peer the host can reach.
   that, one entry a kind with no id, no group and no label, and no
   speaker. Firefox and Safari wait for a capture whatever was granted, and
   Meet, given no ids, joins a call with no camera and no microphone.
+  A frame's `mediaDevices` is the page's while its document is fully
+  active; after it, `getUserMedia` has rejected already with an
+  `InvalidStateError` and `enumerateDevices` never settles.
   **With none**, a page lists no device, as on a machine with none. A
   secure context's only, as `[SecureContext]` has it.
   `coreMediaDevices(app)` is the machine's own, over react-x11's media

@@ -112,6 +112,28 @@ test('enumerateDevices tells a document granted a kind of device about it before
   ]);
 });
 
+test('a frame’s mediaDevices, its frame taken out, rejects getUserMedia at once and never settles enumerateDevices', async () => {
+  // Media Capture: a document that is not fully active gets an
+  // `InvalidStateError` from getUserMedia, already rejected, and device
+  // enumeration that cannot proceed
+  const logs = await run(`
+    const frame = document.createElement('iframe');
+    document.documentElement.appendChild(frame);
+    const devices = frame.contentWindow.navigator.mediaDevices;
+    log('kept', (await devices.enumerateDevices()).length > 0);
+    frame.remove();
+    let rejected = 'not yet';
+    devices.getUserMedia({ audio: true }).catch((e) => { rejected = e.name; });
+    await Promise.resolve();
+    log('gum', rejected);
+    let state = 'pending';
+    devices.enumerateDevices().then(() => { state = 'resolved'; });
+    await navigator.mediaDevices.enumerateDevices();
+    log('enumerate', state);
+  `);
+  expect(logs, ['kept|true', 'gum|InvalidStateError', 'enumerate|pending']);
+});
+
 test('getUserMedia: what no device can meet is an OverconstrainedError naming it, and what it can is met', async () => {
   const logs = await run(`
     async function tryIt(c) {
