@@ -1671,12 +1671,19 @@ const CUE_PROPERTIES =
   /^(?:color|opacity|visibility|text-shadow|line-height|white-space|text-combine-upright|ruby-position|text-decoration|background|outline|font)(?:-|$)|^--/;
 
 const CUE_ONLY = new WeakMap<Declaration[], Declaration[]>();
-/** A candidate of a cue's rule with only what a cue takes of it. */
-function cueOnly(c: Candidate): Candidate {
-  let kept = CUE_ONLY.get(c.declarations);
+const CUE_NODE_ONLY = new WeakMap<Declaration[], Declaration[]>();
+/** A candidate of a cue's rule with only what a cue takes of it; of a
+ *  `::cue(selector)` rule (`node`), not its `opacity`, which no engine
+ *  gives an object (WPT's not_allowed_properties). */
+function cueOnly(c: Candidate, node = false): Candidate {
+  const cache = node ? CUE_NODE_ONLY : CUE_ONLY;
+  let kept = cache.get(c.declarations);
   if (!kept) {
-    kept = c.declarations.filter((d) => CUE_PROPERTIES.test(d.prop));
-    CUE_ONLY.set(c.declarations, kept);
+    kept = c.declarations.filter(
+      (d) =>
+        CUE_PROPERTIES.test(d.prop) && !(node && d.prop.startsWith('opacity')),
+    );
+    cache.set(c.declarations, kept);
   }
   if (kept.length === c.declarations.length) return c;
   // `only` names a declaration by its place, which the filter moved; one
@@ -10994,24 +11001,37 @@ export class Cascade {
     el: Element,
     elementStyle: ComputedStyle,
     video: { width: number; height: number },
+    /** The cue's root as `::cue(selector)` matches it: `*`, `:root`, and
+     *  `#id` of the cue's identifier (WebVTT 8.2.1). */
+    root: Element | null = null,
   ): ComputedStyle {
     const width = this._viewportWidth;
     const height = this._viewportHeight;
     this._viewportWidth = video.width;
     this._viewportHeight = video.height;
     try {
-      return this._cueStyle(el, elementStyle);
+      return this._cueStyle(el, elementStyle, root);
     } finally {
       this._viewportWidth = width;
       this._viewportHeight = height;
     }
   }
 
-  private _cueStyle(el: Element, elementStyle: ComputedStyle): ComputedStyle {
+  private _cueStyle(
+    el: Element,
+    elementStyle: ComputedStyle,
+    root: Element | null,
+  ): ComputedStyle {
     const index = this._pseudo.cue;
     const candidates: Candidate[] = [];
     if (index.size > 0 && index.reaches(el)) {
       this._matchInto(index, el, candidates);
+    }
+    const nodes = this._pseudo['cue-node'];
+    if (root && nodes.size > 0) {
+      const ofRoot: Candidate[] = [];
+      this._matchInto(nodes, root, ofRoot);
+      for (const c of ofRoot) candidates.push(cueOnly(c, true));
     }
     if (this._scoped && this._scopedPseudos.has('cue')) {
       this._scopedInto(el, 'cue', candidates);
@@ -11021,7 +11041,7 @@ export class Cascade {
       el,
       elementStyle,
       false,
-      candidates.map(cueOnly),
+      candidates.map((c) => cueOnly(c)),
       false,
       null,
     );
@@ -11054,7 +11074,7 @@ export class Cascade {
         el,
         parent,
         false,
-        candidates.map(cueOnly),
+        candidates.map((c) => cueOnly(c, true)),
         false,
         null,
       );

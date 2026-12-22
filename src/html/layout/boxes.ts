@@ -18,7 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import { frameSizingIntrinsic } from '../frame-sizing.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
-import { Element } from 'domhandler';
+import { Document, Element } from 'domhandler';
 
 import type { TextRun } from '../../richtext/index.js';
 import {
@@ -49,6 +49,7 @@ import {
   placeholderSize,
   mediaCues,
 } from '../dom.js';
+import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
@@ -5990,7 +5991,6 @@ class Builder {
       width: typeof style.width === 'number' ? style.width : 300 * scale,
       height: typeof style.height === 'number' ? style.height : 150 * scale,
     };
-    const cueStyle = this._options.cascade.cueStyleFor(el, style, size);
     const grounded = (from: ComputedStyle): ComputedStyle => {
       const own = copyStyle(from);
       own.backgroundColor = null;
@@ -6004,6 +6004,23 @@ class Builder {
     };
     for (const cue of cues) {
       const place = cuePlacement(cue);
+      // the cue's root, in no namespace, which `::cue(*)`, `::cue(:root)`
+      // and `::cue(#id)` of its identifier match, and its objects are in
+      const stand = new Element('-rx-cue', cue.ident ? { id: cue.ident } : {});
+      stand.namespace = '';
+      // a document above it, of XML's, where an element at the top is the
+      // root whatever its name (`isRootElement`, which `:root` asks); set
+      // in the map alone, since `markXmlDocument` turns XML's paths on for
+      // the process
+      const doc = new Document([stand]);
+      stand.parent = doc;
+      XML_DOCUMENTS.set(doc, 'application/xml');
+      const cueStyle = this._options.cascade.cueStyleFor(
+        el,
+        style,
+        size,
+        stand,
+      );
       const own = grounded(cueStyle);
       own.display = 'block';
       own.position = 'absolute';
@@ -6024,7 +6041,7 @@ class Builder {
       // its ground's images asked for, as any box's are
       if (namesImages(cueStyle)) this._backgrounds.push(root);
       this._ws = 'start';
-      this._cueNodes(el, root, cueStyle, cue.nodes, null, size);
+      this._cueNodes(el, root, cueStyle, cue.nodes, stand, size);
       this._endLine();
     }
     this._ws = ws;
