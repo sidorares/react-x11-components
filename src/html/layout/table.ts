@@ -42,6 +42,7 @@ import { firstAlignedBaselineIn } from './inline.js';
 import type { FontsLike } from './inline.js';
 import { tableGrid } from './grid.js';
 import { FRAMES, frameTurn, framed, reflects, turnsUp } from './writing.js';
+import { MATH_ROLES, mathml } from './math-boxes.js';
 import type { Cell, TableGrid } from './grid.js';
 
 /**
@@ -1247,6 +1248,13 @@ function fixedColumns(
 function measureCell(box: Box, ctx: LayoutContext): void {
   if (box.intrinsicMaxContent >= 0) return;
   box.intrinsicMaxContent = measureIntrinsicWidth(box, ctx, Infinity);
+  // a MathML table's cell lays its children out in a row, which wraps
+  // nowhere: it is as narrow as it is wide (MathML Core, 3.5.3), where its
+  // words would say each child's width
+  if (mathml.any && MATH_ROLES.get(box) === 'cell') {
+    box.intrinsicMinContent = box.intrinsicMaxContent;
+    return;
+  }
   // where its words say it exactly, read from the layout just made
   box.intrinsicMinContent =
     (ctx.fonts && exactMinContent(box, ctx.fonts, ctx.stopping)) ??

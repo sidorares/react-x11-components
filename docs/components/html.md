@@ -10768,7 +10768,8 @@ document's order there, which a selection across it shows.
 - `<munder>`, `<mover>`, `<munderover>`, with `accent`, `accentunder` and
   limits that move to scripts in compact style
 - `<mtable>`, `<mtr>` and `<mtd>` as a CSS table, `columnspan` and `rowspan`
-  among it, set on the math axis about its middle
+  among it, set on the math axis about its middle, a cell as narrow as its
+  row is wide, since a row wraps nowhere
 - `display: math`, `inline math` and `block math`, `math-style`,
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
