@@ -7598,7 +7598,7 @@ function paintContent(
   const clips = clipsOverflow(box);
   // a table's captions are outside the table box that clips, and painted
   // before it does
-  const table = clips && box.kind === 'table';
+  const table = clips && captionsOutside(box);
   // a stacking context's descendants with a negative `z-index`, over its
   // background and under everything else in it (CSS 2.1 Appendix E), and
   // under its clip: but a table's, which may be in a caption
@@ -9959,6 +9959,14 @@ function flowFlex(parent: Box, child: Box, options: PaintOptions): boolean {
   return !(options.negative && NEGATIVE.has(child));
 }
 
+/** Whether a table's captions are outside what it clips: `overflow` clips
+ *  the table box (the CSS 2.1 errata, 11.1.1), and paint containment the
+ *  table wrapper box, its principal box, captions and all (CSS Containment
+ *  2, 3.4). */
+function captionsOutside(box: Box): boolean {
+  return box.kind === 'table' && !contained(box, CONTAIN_PAINT);
+}
+
 /** Which of a box's children a pass over its flow takes: all of them, or,
  *  of a table that clips, either its captions alone, which are outside the
  *  table box and its clip (the CSS 2.1 errata, 11.1.1), or all but them. */
@@ -10158,7 +10166,7 @@ function paintClippedBackgrounds(
   clips: readonly Box[],
   pass: BackgroundPass,
 ): void {
-  const table = box.kind === 'table';
+  const table = captionsOutside(box);
   if (table) paintFlowBackgrounds(ctx, box, options, clips, CAPTIONS, pass);
   const clip = flowClip(box, options);
   if (!clip) return;
@@ -10289,7 +10297,7 @@ function paintFlowLines(
         child,
         options,
         inner,
-        inner !== clips && child.kind === 'table' ? GRID : ALL_PARTS,
+        inner !== clips && captionsOutside(child) ? GRID : ALL_PARTS,
         outlines,
       );
       if (inner !== clips) popFlowClip(ctx, options, true);
@@ -10365,7 +10373,7 @@ function enterFlowClip(
   clips: readonly Box[],
   outlines: Later,
 ): readonly Box[] | null {
-  if (box.kind === 'table') {
+  if (captionsOutside(box)) {
     paintFlowLines(ctx, box, options, clips, CAPTIONS, outlines);
   }
   const clip = flowClip(box, options);
@@ -10690,24 +10698,31 @@ function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
   // margin is from and then by the margin, its rounded corners moving out
   // with it as a spread moves them
   const margin = style.overflowClipMargin * (options.scale ?? 1);
-  const bt = box.borderTop;
-  const br = box.borderRight;
-  const bb = box.borderBottom;
-  const bl = box.borderLeft;
-  const [it, ir, ib, il] = edgeInsets(box, style.overflowClipBox);
+  // a paint-contained table clips at its wrapper box, its captions in it,
+  // which has no border or padding of its own (CSS Containment 2, 3.4)
+  const wrapper = painted && box.kind === 'table';
+  const bt = wrapper ? 0 : box.borderTop;
+  const br = wrapper ? 0 : box.borderRight;
+  const bb = wrapper ? 0 : box.borderBottom;
+  const bl = wrapper ? 0 : box.borderLeft;
+  const [it, ir, ib, il] = wrapper
+    ? [0, 0, 0, 0]
+    : edgeInsets(box, style.overflowClipBox);
   const t = bt - it + margin;
   const r = br - ir + margin;
   const b = bb - ib + margin;
   const l = bl - il + margin;
   const left = box.x + options.originX + bl;
-  const top = frameY(box) + options.originY + bt;
+  const top = (wrapper ? box.y : frameY(box)) + options.originY + bt;
   const width = box.width - bl - br;
-  const height = frameHeight(box) - bt - bb;
+  const height = (wrapper ? box.height : frameHeight(box)) - bt - bb;
   let x = Math.round(left - l);
   let y = Math.round(top - t);
   let w = Math.round(left + width + r) - x;
   let h = Math.round(top + height + b) - y;
-  const corners = cornersOf(style, box.width, frameHeight(box));
+  const corners = wrapper
+    ? null
+    : cornersOf(style, box.width, frameHeight(box));
   let radii = corners
     ? spreadCorners(
         insetCorners(corners, bt, br, bb, bl),
@@ -11644,7 +11659,7 @@ export function clipFor(
   let below = box;
   for (let at = box.parent; at?.parent; below = at, at = at.parent) {
     const applies =
-      !(at.kind === 'table' && below.kind === 'table-caption') &&
+      !(captionsOutside(at) && below.kind === 'table-caption') &&
       escaping.every((o) => holds(at, containingBlockOf(o)));
     if (applies) {
       if (clipsOverflow(at)) {
@@ -15000,7 +15015,12 @@ function flexItem(box: Box): boolean {
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
   // a caption is outside the table box that clips (`paintContent`)
-  if (box.kind === 'table-caption' && from && from !== context) {
+  if (
+    box.kind === 'table-caption' &&
+    from &&
+    from !== context &&
+    captionsOutside(from)
+  ) {
     from = from.parent;
   }
   if (box.outOfFlow) {

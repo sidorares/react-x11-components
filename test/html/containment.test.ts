@@ -831,6 +831,28 @@ metric('paint containment clips what overflows', async () => {
   await expectPixel(ctx, 40, 10, '#ff0000', { message: 'clipped' });
 });
 
+metric(
+  'paint containment on a table clips at its wrapper box, its captions in it',
+  async () => {
+    // the table wrapper box is its principal box (CSS Containment 2, 3.4),
+    // where `overflow` clips the table box and leaves its captions outside
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ff0000;width:100px;height:100px}</style>' +
+        '<div style="display:table;table-layout:fixed;width:20px;contain:paint;border:2px solid #00ff00">' +
+        '<div style="display:table-caption;width:20px;height:20px">' +
+        '<div style="width:60px;height:20px;background:#0000ff"></div></div>' +
+        '<div style="display:table-cell;height:10px"></div></div>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#0000ff', {
+      message: 'the caption, inside',
+    });
+    await expectPixel(ctx, 40, 10, '#ff0000', { message: 'past the wrapper' });
+    await expectPixel(ctx, 23, 25, '#00ff00', { message: 'the border' });
+  },
+);
+
 test('inline-size containment of an orthogonal flow holds its height, which is its inline size, and not its width', async () => {
   const { node } = await render(
     '<div id="a" style="writing-mode:vertical-rl;contain:inline-size;width:fit-content;' +
