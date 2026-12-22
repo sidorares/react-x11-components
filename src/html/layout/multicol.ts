@@ -3459,6 +3459,17 @@ export function stripStatic(box: Box): {
  * what is positioned against it, and for an anchor reference to it.
  * `move` moves it, and what it holds, but for `stays`.
  */
+/** Drops the pieces a box, and what it holds in its flow, were cut into. */
+function forgetPieces(box: Box): void {
+  COLUMN_PIECES.delete(box);
+  for (const child of box.children) {
+    if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    forgetPieces(child);
+  }
+}
+
 export function cutIntoColumns(
   box: Box,
   geometry: ColumnGeometry,
@@ -3493,6 +3504,12 @@ export function cutIntoColumns(
   // what runs on, as Blink fragments an out-of-flow box's overflow (WPT's
   // css-break/out-of-flow-in-multicolumn-002)
   if (Math.min(flowReach(box), clip) <= endOf(c) + EPS) {
+    // and none of it in pieces an earlier cut made: a container balanced
+    // over what is positioned in it is laid out a second time, taller
+    // (`stripReach`), where the box cut in two the first time fits one
+    // column, and kept its pieces (WPT's css-break/out-of-flow-in-
+    // multicolumn-084)
+    if (columned.any) forgetPieces(box);
     const dx = geometry.dx(c);
     const dy = geometry.dy(c);
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });

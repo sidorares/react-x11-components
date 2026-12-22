@@ -13730,6 +13730,12 @@ it is laid out after the flow, against the strip, by which time
 `moveNested` has moved the rest of the container. So **anything new that
 cuts an out-of-flow box into columns after the flow calls it after**, or
 the box stands in one column past the foot of the outer one.
+**A box the columns move whole keeps no pieces an earlier cut made of it**
+(`forgetPieces`): a container balanced over what is positioned in it is laid
+out a second time, taller (`stripReach`), and a box cut in two the first time
+fits one column the second. Kept, its pieces drew it in two columns. So
+**anything new that places a box in one column without cutting it drops its
+`COLUMN_PIECES` first**.
 
 **A positioned box is in the columns by its containing block, never by
 where it stands in the box tree** (`inColumns`). The columns move a box out
