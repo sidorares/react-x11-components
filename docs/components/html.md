@@ -2206,7 +2206,10 @@ them, and to another peer the host can reach.
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
   as its clock goes.
-  A panner and a compressor put out silence there yet.
+  A panner pans by the source's azimuth from the listener with equal
+  power, `HRTF` the same way since no head-related responses are here, at
+  the gains of its distance model and its cone.
+  A compressor puts out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
