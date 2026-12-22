@@ -26320,6 +26320,26 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   );
 });
 
+test('window.find() selects the next place the document draws a string, from the selection on, and passes over what is inert', async () => {
+  // HTML's legacy find(), as Blink and Gecko run it: WPT's inert/inert-and-
+  // find-flat-tree and inert-with-modal-dialog-003 call it, where the
+  // window had no find at all
+  const doc = await hosted(
+    '<p id="out"></p><p>find me here</p><div inert>find me not</div><p>and FIND me</p>' +
+      '<script>' +
+      'var r = [find("find me"), String(getSelection()), find("find me"), String(getSelection()), find("find me")];' +
+      'getSelection().removeAllRanges();' +
+      'r.push(find("me not"), find("FIND", true), String(getSelection()));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|find me|true|FIND me|false|false|true|FIND',
+    doc.logs.join('\n'),
+  );
+});
+
 test('the fullscreen element matches :modal, and taken out of the document it exits fullscreen and tells fullscreenchange', async () => {
   // Selectors 4, 9.5; Fullscreen 2, the removing steps. WPT's
   // modal-pseudo-class, invalidation/fullscreen-pseudo-class-in-has and
