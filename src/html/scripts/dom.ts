@@ -69349,6 +69349,9 @@ export function installDom(
       isTrack: media.internals.isTrack,
       sourceOf: media.internals.sourceOf,
       bytesOfBase64,
+      mediaPolicy: () =>
+        (mediaPolicyHolds ??= bridge('mediaHidden', true) === true),
+      mediaHidden: () => mediaHeldHidden(),
       audioWorklet: (rate: number) => worklets?.make('audio', rate) ?? null,
       workletRegistered: (worklet: Any, name: string) =>
         !!worklets?.registered(worklet, name),

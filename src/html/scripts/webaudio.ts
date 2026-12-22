@@ -58,6 +58,11 @@ export interface WebAudioDeps {
   sourceOf?(track: unknown): number;
   /** Bytes from base64, as the host hands an analyser its samples. */
   bytesOfBase64?(text: string): Uint8Array;
+  /** Whether the document's frame turns `media-playback-while-not-visible`
+   *  off, asked once, and whether a frame around it is hidden now (`dom.ts`'s
+   *  `mediaHeldHidden`, WICG's iframe media pausing). */
+  mediaPolicy?(): boolean;
+  mediaHidden?(): boolean;
   /** A context's `audioWorklet`, made the first time it is asked for, at
    *  its sample rate (`worklets.ts`); null where the realm has none. */
   audioWorklet?(sampleRate: number): unknown;
@@ -286,6 +291,29 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    *  done (its control thread state, Web Audio 1, 1.2.3). */
   const closing = (c: Any): boolean =>
     c.state === 'closed' || c.control === 'closed';
+
+  /** Whether the document's media is held now: its frame's policy turns
+   *  `media-playback-while-not-visible` off, and a frame around it is not
+   *  rendered. */
+  const heldHidden = (): boolean => !!D.mediaPolicy?.() && !!D.mediaHidden?.();
+  /** A context under that policy follows its frame (WICG's iframe media
+   *  pausing, Chrome's `interrupted` state): one that runs is interrupted
+   *  while the frame is hidden, and runs again as it shows. Asked a tenth
+   *  of a second at a time, and only where the policy holds, which is
+   *  rare, until the context closes. */
+  const watchHidden = (c: Any): void => {
+    if (!D.mediaPolicy?.()) return;
+    const look = (): void => {
+      if (c.state === 'closed' || c.control === 'closed') return;
+      const hidden = !!D.mediaHidden?.();
+      if (hidden && c.state === 'running') setState(c, 'interrupted');
+      else if (!hidden && c.state === 'interrupted' && !c.suspendedByPage) {
+        setState(c, 'running');
+      }
+      setTimer(look, 100);
+    };
+    setTimer(look, 100);
+  };
 
   // --- its document ------------------------------------------------------------------
 
@@ -2967,12 +2995,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.owner = owner;
       c.baseLatency = 128 / rate;
       // allowed to start, as a context is where a page may play: it runs
-      // once the task that made it is done, and says so (Web Audio 1.2.1)
+      // once the task that made it is done, and says so (Web Audio 1.2.1),
+      // or is interrupted where its frame holds it hidden
       setTimer(() => {
         if (c.state === 'suspended' && !c.suspendedByPage && !closing(c)) {
-          setState(c, 'running');
+          setState(c, heldHidden() ? 'interrupted' : 'running');
         }
       }, 0);
+      watchHidden(c);
     }
     get baseLatency(): number {
       return slotOf(this, 'context').baseLatency;
@@ -3000,6 +3030,17 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       c.suspendedByPage = false;
+      // a frame hidden around one its policy holds: interrupted, until the
+      // frame shows, and the page told it cannot run now
+      if (heldHidden()) {
+        if (c.state === 'suspended') setState(c, 'interrupted');
+        return P.reject(
+          domError(
+            "The AudioContext is interrupted: its frame's permissions policy disallows 'media-playback-while-not-visible'.",
+            'InvalidStateError',
+          ),
+        );
+      }
       return new P((resolve: Any) =>
         setTimer(() => {
           resolve(undefined);
@@ -3024,7 +3065,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return new P((resolve: Any) =>
         setTimer(() => {
           resolve(undefined);
-          if (c.state === 'running' && !closing(c)) setState(c, 'suspended');
+          if (
+            (c.state === 'running' || c.state === 'interrupted') &&
+            !closing(c)
+          ) {
+            setState(c, 'suspended');
+          }
         }, 0),
       );
     }

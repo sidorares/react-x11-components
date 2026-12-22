@@ -1311,6 +1311,38 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
+  // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
+  // `allow` turns `media-playback-while-not-visible` off
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      `<iframe id="f" allow="media-playback-while-not-visible 'none'" src="f.html"></iframe>` +
+      '<script>' +
+      'var seen = [], f = document.getElementById("f");' +
+      'addEventListener("message", function (e) {' +
+      '  seen.push(e.data);' +
+      '  if (e.data === "running" && seen.length === 1) f.style.display = "none";' +
+      '  if (e.data === "interrupted") f.style.display = "block";' +
+      '  if (seen.length === 3) document.getElementById("out").textContent = seen.join(" ");' +
+      '});' +
+      '</script>',
+    {
+      'f.html':
+        '<script>var c = new AudioContext();' +
+        'c.onstatechange = function () { parent.postMessage(c.state, "*"); };' +
+        '</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'running interrupted running',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's window finds its document's elements by id and name, whether or not its document runs a script", async () => {
   // a frame's document with no script has no realm of its own, and its
   // window, which the page's realm makes, had no named properties
