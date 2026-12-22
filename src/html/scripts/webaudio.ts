@@ -3497,8 +3497,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       for (let i = 0; i < QUANTUM; i += 1) {
         if (!playsAt(n, frame0 + i, rate)) continue;
         n.playedAt = frame0;
-        let f = frequency[i] * pow(2, detune[i] / 1200);
-        if (!(abs(f) < nyquist)) f = 0;
+        const f = frequency[i] * pow(2, detune[i] / 1200);
+        // a computed frequency past Nyquist is silence (Web Audio 1, 1.27)
+        if (!(abs(f) < nyquist)) continue;
         if (n.type === 'sine') out[0][i] = sin(2 * PI * n.phase);
         else {
           const harmonics = f
@@ -3522,9 +3523,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const b = n.content;
       if (!b) return [busOf(1)];
       const out = busOf(b.channels.length);
+      // its computed playback rate, at k-rate, what is connected to either
+      // parameter added (Web Audio 1, 1.9.4)
       const speed =
-        valueAt(paramSlot(n.playbackRate), frame0 / rate) *
-        pow(2, valueAt(paramSlot(n.detune), frame0 / rate) / 1200);
+        values(n.playbackRate)[0] * pow(2, values(n.detune)[0] / 1200);
       const step = (speed * b.sampleRate) / rate;
       const length = b.length;
       const duration = length / b.sampleRate;
