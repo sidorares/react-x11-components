@@ -271,6 +271,20 @@ metric(
   },
 );
 
+test('an empty editing host is a line tall', async () => {
+  // Blink and Gecko give an editing host a line for its caret where it
+  // holds nothing (WPT's css-ui/caret-shape-underscore-empty-001)
+  const { node } = await render(
+    '<style>body{margin:0}div{font:20px/30px sans-serif;width:50px}</style>' +
+      '<div id="e" contenteditable></div><div id="n"></div>' +
+      '<div id="f" contenteditable="false"></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'e').height, 30, 'an editing host');
+  assert.strictEqual(boxOf(el, 'n').height, 0, 'a div');
+  assert.strictEqual(boxOf(el, 'f').height, 0, 'one that is not editable');
+});
+
 test("a hint no rule colours is the palette's muted ink, and Chrome's in the other scheme", async () => {
   // The UA sheet's `::placeholder`, which is what core draws a field's hint
   // in anyway: a document's form and the window's agree. A page in the

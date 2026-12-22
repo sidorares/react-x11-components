@@ -2225,6 +2225,9 @@ them, and to another peer the host can reach.
   number from 1 to six seconds of frames, else 128 (`renderQuantumSize`, the
   worklet scope's too), and a script processor's buffer a whole number of
   them.
+  An `OfflineAudioContext` may render a chunk at a time
+  (`startRendering(chunkSize)`, rounded up to whole quanta), with no length
+  at all where it is made with `length: null`, and `close()` ends it.
   An `OfflineAudioContext` renders its graph, a quantum at a time, pulled from its destination with each input's channels mixed as
   Web Audio 1, 1.5.5 has them: constant sources, oscillators from
   band-limited tables, buffer sources at their rate and detune with their
