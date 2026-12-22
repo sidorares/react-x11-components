@@ -436,6 +436,15 @@ test('an offline context renders a chunk at a time, each its own frames, and clo
   ]);
 });
 
+test('an offline context’s length is null where its options give none, and its sample rate is required', async () => {
+  // OfflineAudioContextOptions: unsigned long? length = null
+  const r = await said(`
+    const ctx = new OfflineAudioContext({ sampleRate: 12345 });
+    out([ctx.length, ctx.sampleRate, name(() => new OfflineAudioContext({ length: 42 }))]);
+  `);
+  assert.deepEqual(r, [null, 12345, 'TypeError']);
+});
+
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
   // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
   // retrospective-setValueAtTime have them

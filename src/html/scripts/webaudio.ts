@@ -3202,16 +3202,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         typeof contextOptions === 'object'
       ) {
         const o = dict(contextOptions, 'OfflineAudioContextOptions');
-        if (o.length === undefined || o.sampleRate === undefined) {
+        if (o.sampleRate === undefined) {
           throw typeError(
-            "Failed to construct 'OfflineAudioContext': required member length or sampleRate is undefined.",
+            "Failed to construct 'OfflineAudioContext': required member sampleRate is undefined.",
           );
         }
         channels = o.numberOfChannels === undefined ? 1 : o.numberOfChannels;
-        // null is a render with no end, rendered a chunk at a time
-        // (incremental rendering, `startRendering(chunkSize)`)
+        // null, its default, is a render with no end, rendered a chunk at a
+        // time (incremental rendering, `startRendering(chunkSize)`)
         frames = o.length;
-        unbounded = frames === null;
+        unbounded = frames === null || frames === undefined;
         rate = o.sampleRate;
         hint = o.renderSizeHint;
       } else {
