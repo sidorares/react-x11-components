@@ -2217,6 +2217,10 @@ them, and to another peer the host can reach.
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed.
+  An `AudioContext`'s `sinkId` is the empty string, the default device, or
+  an `AudioSinkInfo` of `type: 'none'`; `setSinkId()` changes it, and any
+  other device id is a `NotFoundError`, since no output device is
+  enumerated.
   A context's render quantum is the `renderSizeHint` it was made with, a
   number from 1 to six seconds of frames, else 128 (`renderQuantumSize`, the
   worklet scope's too), and a script processor's buffer a whole number of

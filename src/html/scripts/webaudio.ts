@@ -2978,6 +2978,48 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return c;
   };
 
+  /** What a context plays to where that is no device (Web Audio 1,
+   *  AudioSinkInfo): its `type`, `none`, a silent sink. */
+  class AudioSinkInfo {
+    constructor(token: Any = undefined, type: Any = undefined) {
+      if (token !== TOKEN) throw illegalConstructor();
+      apply(wmSet, slots, [this, { sinkInfo: true, type }]);
+    }
+    get type(): string {
+      return slotOf(this, 'sinkInfo').type;
+    }
+  }
+  /**
+   * A `sinkId` as Web IDL reads `(DOMString or AudioSinkOptions)`: an
+   * object is the dictionary, whose `type` is `none` or a `TypeError`, and
+   * anything else a string. What it comes to is a sink id or a type.
+   */
+  const sinkIdOf = (v: Any): { id: string } | { type: string } => {
+    if (v !== null && (typeof v === 'object' || typeof v === 'function')) {
+      const type = v.type;
+      if (type === undefined) {
+        throw typeError(
+          "Failed to read the 'type' property from 'AudioSinkOptions': Required member is undefined.",
+        );
+      }
+      if (String(type) !== 'none') {
+        throw typeError(
+          `The provided value '${String(type)}' is not a valid enum value of type AudioSinkType.`,
+        );
+      }
+      return { type: 'none' };
+    }
+    return { id: String(v) };
+  };
+  /** Whether a sink id names a sink there is: the default device alone,
+   *  the empty string, since no output device is enumerated here (Web
+   *  Audio 1, 1.2.4, step 4). */
+  const sinkFound = (sink: { id: string } | { type: string }): boolean =>
+    !('id' in sink) || sink.id === '';
+  /** What `sinkId` reads for a sink: its id, or an `AudioSinkInfo`. */
+  const sinkValue = (sink: { id: string } | { type: string }): Any =>
+    'id' in sink ? sink.id : new AudioSinkInfo(TOKEN, sink.type);
+
   class AudioContext extends BaseAudioContext {
     constructor(options: Any = undefined) {
       super(TOKEN);
@@ -2992,6 +3034,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           `The provided value '${String(o.latencyHint)}' is not a valid enum value of type AudioContextLatencyCategory.`,
         );
       }
+      const sink = o.sinkId === undefined ? { id: '' } : sinkIdOf(o.sinkId);
       const rate = o.sampleRate === undefined ? 48000 : float(o.sampleRate);
       if (rate < 3000 || rate > 768000) {
         throw domError(
@@ -3004,6 +3047,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.owner = owner;
       c.quantum = quantum;
       // a quantum of output, which a larger quantum makes later
+      // a sink there is not is an `error` a task later, the default device
+      // played to (Web Audio 1, 1.2.1, step 10)
+      const found = sinkFound(sink);
+      c.sink = found ? sink : { id: '' };
+      c.sinkId = sinkValue(c.sink);
+      c.sinkChanges = [];
+      if (!found) setTimer(() => fire(this, new Event('error')), 0);
       c.baseLatency = quantum / rate;
       // allowed to start, as a context is where a page may play: it runs
       // once the task that made it is done, and says so (Web Audio 1.2.1),
@@ -3059,6 +3109,67 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }, 0),
       );
     }
+    get sinkId(): Any {
+      return slotOf(this, 'context').sinkId;
+    }
+    /**
+     * Plays to another sink (Web Audio 1, 1.2.3): one there is not is a
+     * `NotFoundError`, the one it plays to already resolves at once, and
+     * otherwise it changes a task later, a running context suspended
+     * around it, its promise resolved before `sinkchange`. A context
+     * closed before it changes rejects it.
+     */
+    setSinkId(sinkId: Any): Promise<void> {
+      let c: Any;
+      let sink: Any;
+      try {
+        c = slotOf(this, 'context');
+        if (arguments.length < 1) {
+          throw typeError(
+            "Failed to execute 'setSinkId' on 'AudioContext': 1 argument required, but only 0 present.",
+          );
+        }
+        sink = sinkIdOf(sinkId);
+      } catch (error) {
+        return P.reject(error);
+      }
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c)) {
+        return P.reject(
+          domError('The context is closed.', 'InvalidStateError'),
+        );
+      }
+      if (!sinkFound(sink)) {
+        return P.reject(
+          domError(`No audio output device is '${sink.id}'.`, 'NotFoundError'),
+        );
+      }
+      const same =
+        'id' in sink
+          ? 'id' in c.sink && c.sink.id === sink.id
+          : 'type' in c.sink && c.sink.type === sink.type;
+      if (same) return P.resolve(undefined);
+      return new P((resolve: Any, reject: Any) => {
+        const change = { resolve, reject };
+        c.sinkChanges.push(change);
+        setTimer(() => {
+          const at = c.sinkChanges.indexOf(change);
+          if (at < 0) return;
+          c.sinkChanges.splice(at, 1);
+          const wasRunning = c.state === 'running';
+          if (wasRunning) setState(c, 'suspended');
+          c.sink = sink;
+          c.sinkId = sinkValue(sink);
+          resolve(undefined);
+          setTimer(() => {
+            fire(this, new Event('sinkchange'));
+            if (wasRunning && c.state === 'suspended' && !closing(c)) {
+              setState(c, 'running');
+            }
+          }, 0);
+        }, 0);
+      });
+    }
     suspend(): Promise<void> {
       let c: Any;
       try {
@@ -3099,6 +3210,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       c.control = 'closed';
+      for (const change of c.sinkChanges.splice(0)) {
+        change.reject(domError('The context was closed.', 'InvalidStateError'));
+      }
       return new P((resolve: Any) =>
         setTimer(() => {
           resolve(undefined);
@@ -4733,9 +4847,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioWorkletNode,
     AudioParamMap,
   });
+  handler(AudioContext.prototype, 'sinkchange');
+  handler(AudioContext.prototype, 'error');
   idl({
     BaseAudioContext,
     AudioContext,
+    AudioSinkInfo,
     AudioNode,
     AudioParam,
     AudioScheduledSourceNode,
@@ -4767,6 +4884,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   return {
     BaseAudioContext,
     AudioContext,
+    AudioSinkInfo,
     OfflineAudioContext,
     OfflineAudioCompletionEvent,
     AudioProcessingEvent,
