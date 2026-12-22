@@ -2941,13 +2941,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     apply(wmSet, slots, [self, c]);
     const destination = new AudioDestinationNode(TOKEN);
     // a device's has its count from 1 to its most, and an offline one's
-    // is its channels', for good (Web Audio 1, 1.5.4, 1.10)
+    // is its channels', for good (Web Audio 1, 1.5.4, 1.10); one input and
+    // one output, as its table has it, though nothing reads the output
     makeNode(
       destination,
       c,
       SHAPE(
         1,
-        0,
+        1,
         channels,
         'explicit',
         realtime

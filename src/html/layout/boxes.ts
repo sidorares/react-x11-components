@@ -7149,6 +7149,7 @@ class Builder {
     }
     // a word does not run on over the start of a line
     if (this._ws === 'start') this._lettered = false;
+    const wsIn = this._ws;
     let text: string;
     if (ws === 'pre' || ws === 'pre-wrap') {
       text = data;
@@ -7228,10 +7229,29 @@ class Builder {
     // (CSS 2.1 5.12.2): `<p><b>T</b>his` has a bold first letter.
     const [start, end] = letter;
     if (start > 0) this._textBox(text.slice(0, start), into, style, owner);
-    this._letterBox(search, text.slice(start, end), into, style, owner);
-    if (end < text.length) {
-      this._textBox(text.slice(end), into, style, owner);
+    const floated = this._letterBox(
+      search,
+      text.slice(start, end),
+      into,
+      style,
+      owner,
+    ).box.isFloat;
+    let rest = text.slice(end);
+    // a floated letter is no part of the line, so the white space after it
+    // is at the line's start as the white space before it was: it goes, and
+    // the text it ends is no content (WPT's
+    // css-pseudo/first-letter-and-whitespace)
+    if (
+      floated &&
+      start === 0 &&
+      wsIn !== 'content' &&
+      ws !== 'pre' &&
+      ws !== 'pre-wrap'
+    ) {
+      if (rest.charCodeAt(0) === 32) rest = rest.slice(1);
+      if (!rest) this._ws = wsIn;
     }
+    if (rest) this._textBox(rest, into, style, owner);
   }
 
   /** A box of the first letter's style around `text`, in `into`. */

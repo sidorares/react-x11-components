@@ -3055,6 +3055,12 @@ turned from (`UNFRAMED`) on a stand-in with the page's sides, and a
 `vertical-lr` frame's area is the page's mirrored, as its lines are put
 back across after.
 
+**A floated `::first-letter` is no part of the line's white space**
+(`_textNode`, `wsIn`): a space after it, in its text or the next, is at the
+line's start and goes, as one after any float does, where it had been kept
+as after the letter's text. Anything new that splits a text node into boxes
+out of the flow keeps the collapse state the line had before them.
+
 **A first line a `::first-line` restyles stands on that style's strut alone**
 (`firstLineSetting`): the line's root inline box takes the pseudo-element's
 font and line height, as Chrome sets it. The larger of it and the block's kept
