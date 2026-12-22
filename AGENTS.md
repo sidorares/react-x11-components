@@ -2953,6 +2953,13 @@ the content box, and the border box is at least the room and the padding;
 under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
+**An empty editing host is a line tall** (`emptyHostLine`, in a block's
+flow layout): its strut's height, where nothing in its flow gives it any, as
+Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
+keeps it as it was. Where it holds no text the page's caret stands at its
+content box's start, and at its right edge inside it (`_caretPlace`), not
+past it.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
@@ -5794,6 +5801,17 @@ its `color` as the fill where it sets none, as Chrome paints it, laid over
 the drawing's shape styles and in the key a raster is kept by. Only while
 core's range is what it was then (`_pageRangeKey`), so the reader's own
 selection takes it away. Part of a text is not drawn selected yet.
+
+**What the page selected is drawn by its text, and drawn again as its live
+range moves** (`_syncSelection`, at each flush). `<Html>` keeps a selection
+as places in the document's text, so a change to the tree left the drawn
+selection on whatever text came to be there, while the range itself had
+moved: WPT's first-letter-of-html-root-refcrash highlighted text its range no
+longer held. Only a range whose points are the ones drawn is followed
+(`_drawnRange`), so a composed range from one tree into another stays as
+`setDocumentSelection` drew it, and the reader's selection, once the page
+reads it (`documentSelection`), is the page's from there. **Anything new that
+draws the page's selection sets `_drawnPoints`**.
 
 **A selection keeps a composed range beside its range** (`_composedLive`,
 `LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a

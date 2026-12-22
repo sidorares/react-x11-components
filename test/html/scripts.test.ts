@@ -17836,6 +17836,28 @@ test('the page’s selection is the reader’s: getSelection() answers what the 
   assert.equal(surface.selectedText(), '');
 });
 
+test('what the page selected is drawn again where a change to the tree moves its range', async () => {
+  // the document draws a selection by its text, so a range the tree moved
+  // under it drew the text that came to be there: WPT's
+  // css-pseudo/first-letter-of-html-root-refcrash ended with its range round
+  // an element nothing draws, and the text appended after it highlighted
+  const doc = await hosted('<p id="out"></p><p id="t">hello world</p>');
+  const surface = doc.view.parent as unknown as DrawnNode;
+  doc.run(
+    'var t = document.getElementById("t"); getSelection().selectAllChildren(t);',
+  );
+  await settled(doc, 'out', () => surface.selectedText() === 'hello world');
+  // the text goes, the range collapses, and what comes after it is not
+  // selected
+  doc.run(
+    't.firstChild.remove(); t.appendChild(document.createTextNode("later")); ' +
+      'document.getElementById("out").textContent = getSelection().toString() + "|" + t.textContent;',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '|later');
+  await settled(doc, 'out', () => surface.selectedText() === '');
+  assert.equal(surface.selectedText(), '');
+});
+
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
   // past white space the document collapses and on into an element's
   // text, as a caret moved by the arrow keys goes

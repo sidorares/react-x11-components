@@ -4907,6 +4907,7 @@ export class DomHost {
     this._tellChanges();
     // and where the page's caret is, in the tree as it was just told
     this._syncCaret();
+    this._syncSelection();
   }
 
   /** The tree's changes, told to the `<Html>` that draws each document
@@ -12006,6 +12007,8 @@ export class DomHost {
         const key = points?.key ?? '';
         if (key === this._selectionTold) return null;
         this._selectionTold = key;
+        // the reader's selection is the page's from here
+        this._drawnRange = 0;
         return points
           ? JSON.stringify([
               this.idOf(points.sc),
@@ -12091,6 +12094,9 @@ export class DomHost {
         );
         // what the page set is what it has heard of
         this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
+        // and its range, live, is drawn again where it moves (`documentCaret`)
+        this._drawnPoints = points ? points.join(',') : '';
+        this._drawnRange = 0;
         return null;
       },
     ],
@@ -12100,6 +12106,12 @@ export class DomHost {
       'documentCaret',
       function (op, a, b, c, d) {
         this._caret = Number(a) || 0;
+        // the range drawn is this one where its points are what was drawn,
+        // and not a composed range's, from one tree into another
+        this._drawnRange =
+          this._drawnPoints && this._rangeKey(this._caret) === this._drawnPoints
+            ? this._caret
+            : 0;
         return null;
       },
     ],
@@ -18284,6 +18296,47 @@ export class DomHost {
 
   /** The page's selection, the live range by its id (`documentCaret`). */
   private _caret = 0;
+  /** The points the page's selection was drawn from, as ids and offsets,
+   *  and the live range they are of, or 0 (`setDocumentSelection`). */
+  private _drawnPoints = '';
+  private _drawnRange = 0;
+
+  /** A live range's points, as ids and offsets, or '' for none. */
+  private _rangeKey(id: number): string {
+    if (!id) return '';
+    try {
+      const r = this._ranges.get(id);
+      return `${this.idOf(r.sc)},${r.so},${this.idOf(r.ec)},${r.eo}`;
+    } catch {
+      return '';
+    }
+  }
+
+  /** Draw the page's selection again where its live range moved since it
+   *  was drawn: a change to the tree moves the range with no word from the
+   *  page, and the document draws a selection by its text, which moved
+   *  under it (WPT's css-pseudo/first-letter-of-html-root-refcrash, whose
+   *  range ended up round an element nothing draws). */
+  private _syncSelection(): void {
+    if (!this._drawnRange) return;
+    const key = this._rangeKey(this._drawnRange);
+    if (key === this._drawnPoints) return;
+    this._drawnPoints = key;
+    let points = null;
+    if (key) {
+      const r = this._ranges.get(this._drawnRange);
+      if (
+        !(r.sc === r.ec && r.so === r.eo) &&
+        this._inDocument(r.sc) &&
+        this._inDocument(r.ec)
+      ) {
+        points = { sc: r.sc, so: r.so, ec: r.ec, eo: r.eo };
+      }
+    }
+    if (!points) this._drawnRange = 0;
+    this._handle.selectPoints?.(points);
+    this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
+  }
   /** Where `<Html>` was last told its caret is, as a key: the node's id
    *  and the offset, or '' for none. */
   private _caretTold = '';

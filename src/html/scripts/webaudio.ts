@@ -135,6 +135,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const apply: Any = Reflect.apply;
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
+  const objectTag: Any = Object.prototype.toString;
+  /** Whether a view is on a `SharedArrayBuffer`, which a Web IDL buffer
+   *  source without `[AllowShared]` refuses. */
+  const sharedView = (view: Any): boolean =>
+    apply(objectTag, view.buffer, []) === '[object SharedArrayBuffer]';
   const U8: Any = Uint8Array;
   const {
     floor,
@@ -2291,8 +2296,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       bufferOffset: Any = 0,
     ): void {
       const b = slotOf(this, 'audioBuffer');
-      if (!(destination instanceof F32))
-        throw typeError('The destination must be a Float32Array.');
+      if (!(destination instanceof F32) || sharedView(destination))
+        throw typeError(
+          'The destination must be a Float32Array on no SharedArrayBuffer.',
+        );
       const i = +channelNumber >>> 0;
       if (i >= b.channels.length) {
         throw domError('The channel index is out of range.', 'IndexSizeError');
@@ -2308,8 +2315,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       bufferOffset: Any = 0,
     ): void {
       const b = slotOf(this, 'audioBuffer');
-      if (!(source instanceof F32))
-        throw typeError('The source must be a Float32Array.');
+      if (!(source instanceof F32) || sharedView(source))
+        throw typeError(
+          'The source must be a Float32Array on no SharedArrayBuffer.',
+        );
       const i = +channelNumber >>> 0;
       if (i >= b.channels.length) {
         throw domError('The channel index is out of range.', 'IndexSizeError');

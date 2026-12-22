@@ -5554,7 +5554,7 @@ function layoutBoxAt(
     }
   } else {
     if (box.style.columns) forgetColumns(box);
-    finishHeight(box, withFloats);
+    finishHeight(box, emptyHostLine(box, withFloats, ctx.fonts));
   }
   // The margin that escaped through this box's bottom edge becomes part of
   // its own: the parent's flow loop reads `child.marginBottom` for the next
@@ -8009,6 +8009,48 @@ function ratioMinimum(
 /** A table cell's height as its content came to, border box, apart from a
  *  height it sets: what `vertical-align` moves in the cell (`table.ts`). */
 export const CELL_CONTENT = new WeakMap<Box, number>();
+
+/**
+ * An editing host with nothing in its flow is a line tall, its strut's, as
+ * Blink and Gecko give one a line for its caret (`HasLineIfEmpty`; WPT's
+ * css-ui/caret-shape-underscore-empty-001, where an empty `contenteditable`
+ * of a width and a background was no height and drew nothing).
+ */
+function emptyHostLine(
+  box: Box,
+  height: number,
+  fonts: FontsLike | null,
+): number {
+  const el = box.el;
+  if (height !== 0 || !el || !fonts || box.kind !== 'block') return height;
+  if (contained(box, CONTAIN_SIZE)) return height;
+  for (const child of box.children) {
+    if (!child.outOfFlow && !child.isFloat) return height;
+  }
+  if (!editingHost(el)) return height;
+  const strut = strutOf(fonts, box.style);
+  return strut.ascent + strut.descent;
+}
+
+/** Whether `contenteditable` makes an element editable, and not its
+ *  parent: an editing host (HTML 6.8.1). */
+function editingHost(el: Element): boolean {
+  const editable = (at: Element): boolean | null => {
+    const v = at.attribs?.contenteditable;
+    if (v === undefined) return null;
+    const value = v.trim().toLowerCase();
+    if (value === '' || value === 'true' || value === 'plaintext-only') {
+      return true;
+    }
+    return value === 'false' ? false : null;
+  };
+  if (editable(el) !== true) return false;
+  for (let at = el.parent; at && 'attribs' in at; at = at.parent) {
+    const v = editable(at as Element);
+    if (v !== null) return !v;
+  }
+  return true;
+}
 
 export function finishHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment: but a grid's rows,
