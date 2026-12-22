@@ -13322,7 +13322,13 @@ WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
 under its argument (`cue-node`), which a cue's objects are matched against
 as elements in no namespace that stand for them, under a stand-in for the
 cue's root at the top of an XML document of its own, so `:root` holds of
-it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). `:past` and `:future`
+it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). A
+track's STYLE blocks come with each of its cues as text (`ShownCue.styles`)
+and are matched by `_embeddedInto`, never filed in the cascade's indexes:
+they are no sheet of the document's, and reach that track's cues alone, so
+**they are candidates at the far end of their level** (`context` -1 for a
+normal declaration, 1 for an `!important` one), over every rule of the
+page's whatever its layer. `:past` and `:future`
 are written as attributes no cue's text can set (`[-rx-past]`,
 `[-rx-future]`), which `cueNodes` puts on an object from the last timestamp
 before it against the clock: **anything new a `::cue()` pseudo-class reads
