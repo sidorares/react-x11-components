@@ -26426,6 +26426,41 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   );
 });
 
+test("a frame's document the page's realm shows has a fullscreen element of its own, and a request whose frame went is refused", async () => {
+  // WPT's document-exit-fullscreen-nested-in-direct-fullscreen-iframe and
+  // element-request-fullscreen-and-remove-iframe
+  const doc = await hosted(
+    '<p id="out"></p><input type="button" value="1"><input type="button" value="2">' +
+      '<script>' +
+      'var f = document.createElement("iframe"); f.allowFullscreen = true; document.body.appendChild(f);' +
+      'var d = f.contentDocument, r = [], buttons = document.querySelectorAll("input");' +
+      'var change = function (on) { return new Promise(function (go) { on.addEventListener("fullscreenchange", go, { once: true }); }); };' +
+      'buttons[0].onclick = function () {' +
+      '  d.body.requestFullscreen().then(function () { return change(d); }).then(function () {' +
+      '    r.push(d.fullscreenElement === d.body, document.fullscreenElement);' +
+      '    return d.exitFullscreen();' +
+      '  }).then(function () { return change(d); }).then(function () { r.push(d.fullscreenElement); });' +
+      '};' +
+      'buttons[1].onclick = function () {' +
+      '  var p = d.body.requestFullscreen(); f.remove();' +
+      '  p.then(function () { r.push("granted"); }, function (e) { r.push(e.name); }).then(function () {' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  const buttons = screen.getAllByRole('button') as DrawnNode[];
+  for (const button of buttons) {
+    await userEvent.click(button);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|||TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a shadow root's fullscreenElement is the fullscreen element retargeted against it, and one fullscreen again goes to the top", async () => {
   // DocumentOrShadowRoot's fullscreenElement (WPT's
   // shadowroot-fullscreen-element), and "fullscreen an element" taking an

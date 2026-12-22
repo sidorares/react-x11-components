@@ -5480,7 +5480,10 @@ that reads or changes a document's fullscreen element asks `fullscreenOf`
 with that document**, and `fullscreenElement` is retargeted against the
 document or shadow root it is read of (`fullscreenElementOf`), as
 `pointerLockElement` is. An element already fullscreen requested again goes
-to the top of the top layer (`setFullscreen`).
+to the top of the top layer (`setFullscreen`), and a frame's document the
+realm shows goes into its own top layer (`_inShownDocument`, as a popover's
+does), while a request whose document stopped being fully active before its
+update is refused.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
