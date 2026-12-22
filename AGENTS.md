@@ -3055,6 +3055,11 @@ turned from (`UNFRAMED`) on a stand-in with the page's sides, and a
 `vertical-lr` frame's area is the page's mirrored, as its lines are put
 back across after.
 
+**A first line a `::first-line` restyles stands on that style's strut alone**
+(`firstLineSetting`): the line's root inline box takes the pseudo-element's
+font and line height, as Chrome sets it. The larger of it and the block's kept
+a first line set smaller at the block's height.
+
 **A line of a paragraph that may read right to left is laid out from a start
 of the rest** (`startOf` in `layout/inline.ts`, `layout/settled.ts`). An
 engine prepares all it is handed, and ntk shortens only text no letter of
