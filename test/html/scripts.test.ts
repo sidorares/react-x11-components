@@ -17926,6 +17926,30 @@ test('text the user selects in a field is the page’s select event', async (t) 
   );
 });
 
+test("the document's selection reads as the text it draws selected, with white space as drawn and nothing inert or unselectable", async () => {
+  // what all three engines serialize a selection as: WPT's inert/inert-
+  // with-modal-dialog-*, inert-node-is-unselectable and selection/toString-
+  // user-select-none read it, where it was the range's text, white space,
+  // inert text and all
+  const doc = await hosted(
+    '<p id="out"></p><div id="a">one\n   <span inert>two</span>\n   three</div>' +
+      '<div style="user-select: none">four</div><div>five</div>' +
+      '<script>' +
+      'var s = getSelection();' +
+      's.selectAllChildren(document.getElementById("a"));' +
+      'var r = [JSON.stringify(s.toString().trim())];' +
+      's.setBaseAndExtent(document.getElementById("a"), 0, document.body, document.body.childNodes.length);' +
+      'r.push(JSON.stringify(s.toString()));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '"one three"|"one three\\nfive"',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a focused field’s selected text is the document’s selection’s text, what its widget shows of an email typed with white space and all', async (t) => {
   // HTML 4.10.5.1.5 takes an email's white space off its ends in `value`,
   // and leaves what the user typed on screen, which `select()` selects all
