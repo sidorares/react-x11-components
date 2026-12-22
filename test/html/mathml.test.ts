@@ -607,6 +607,22 @@ metric('mtd lays its children out in a row, by columnspan', async () => {
   assert.ok(y.x >= right(x) - 0.01);
 });
 
+metric(
+  'a MathML table cell is as narrow as its row is wide, which wraps nowhere',
+  async () => {
+    // MathML Core 3.5.3: an <mtd> lays its children out as an <mrow> does,
+    // so a column is no narrower than all of them side by side, where its
+    // words, one a child, said the widest of them
+    const { node } = await render(
+      '<style>mtd { padding: 0 }</style><math><mtable><mtr><mtd id=a>' +
+        '<mspace width="10px" height="20px"/><mspace width="10px" height="20px"/>' +
+        '<mspace width="10px" height="20px"/></mtd></mtr></mtable></math>',
+    );
+    const a = boxIn(node, 'a');
+    assert.ok(Math.abs(a.width - 30) < 0.5, `the cell is ${a.width} wide`);
+  },
+);
+
 // --- against Chrome, in STIX Two Math ---------------------------------------
 
 const STIX = '/System/Library/Fonts/Supplemental/STIXTwoMath.otf';
