@@ -901,6 +901,9 @@ function gather(
     box.kind === 'flex' &&
     (box.style.display === 'flex' || box.style.display === 'inline-flex') &&
     box.style.flexWrap === 'nowrap' &&
+    // a grid has the same kind and display, and breaks between its rows,
+    // whose gaps a break truncates
+    !box.style.grid &&
     !box.style.columns
   ) {
     flexRoom(into, unitsFrom, box);
