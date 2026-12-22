@@ -3045,6 +3045,23 @@ function bottomOpen(box: Box): boolean {
   );
 }
 
+/** Whether a list item's marker has a line to stand on: not where the item
+ *  has none, nor where its one line is a phantom one, of an empty inline
+ *  box, no height and nothing on it, which a marker makes a line in a
+ *  browser as it does for an empty item (WPT's css-pseudo/marker-font-
+ *  properties, whose item holds an empty `<span>`). */
+function markerHasLine(box: Box): boolean {
+  const first = firstLineIn(box);
+  if (!first) return false;
+  return !(
+    box.lines?.length === 1 &&
+    box.lines[0] === first &&
+    first.height === 0 &&
+    !first.texts.length &&
+    !first.atomics.length
+  );
+}
+
 /** Whether a text makes no line of its own: white space that collapses
  *  away. A no-break space is not white space to CSS, though `\s` says it
  *  is, and white space that is kept makes a line. */
@@ -5458,7 +5475,7 @@ function layoutBoxAt(
   // of its own face tall: an empty `<li>` is a line tall in a browser, and
   // an inline-block around one sits on its marker's baseline.
   let height = flow.height;
-  if (box.marker && ctx.fonts && !firstLineIn(box)) {
+  if (box.marker && ctx.fonts && !markerHasLine(box)) {
     const own = strutOf(ctx.fonts, box.style);
     // as tall as the marker on it, as a first line with text is
     const room = MARKER_ROOM.get(box);
@@ -6787,15 +6804,13 @@ function layoutMarker(
       set.textFillColor === null
         ? set.color
         : inkColor(set.textFillColor, set.color),
-    ...(marker.style
-      ? {
-          weight: set.fontWeight,
-          style:
-            set.fontStyle === 'normal'
-              ? ('normal' as const)
-              : ('italic' as const),
-        }
-      : null),
+    // and its weight and slant, which a marker inherits from its item
+    // where no rule says otherwise: taken only from a rule of its own, a
+    // bold item's number was set regular (WPT's css-pseudo/marker-inherit-
+    // values)
+    weight: set.fontWeight,
+    style:
+      set.fontStyle === 'normal' ? ('normal' as const) : ('italic' as const),
   };
   // set in a line of the item's own height, so that where the item has no
   // line of its own the marker stands where its first would have been

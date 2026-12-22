@@ -5065,6 +5065,13 @@ answer for no box asks the same. That is asked only of an element with a
 transform: a page reads the styles of a closed dialog's contents by the
 thousand, and each read would walk the ancestors.
 
+**An outside marker is set in the style in force, weight and slant included**
+(`layoutMarker`): its rule's where it has one, its item's where not. Taken
+from a rule alone, a bold item's number was regular. **And it stands on a line
+where its item holds only an empty inline box** (`markerHasLine`): that line is
+a phantom one, of no height, which the marker makes a line in a browser as it
+does for an empty item.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
