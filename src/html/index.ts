@@ -273,6 +273,14 @@ export type {
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
 } from './devices.js';
+// a software authenticator a host attaches through `devices.authenticators`
+export { VirtualAuthenticator } from './webauthn.js';
+export type {
+  AuthenticatorProtocol,
+  AuthenticatorTransport,
+  VirtualAuthenticatorOptions,
+  VirtualCredential,
+} from './webauthn.js';
 import type {
   HtmlDisplay,
   HtmlDisplayFeature,

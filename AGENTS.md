@@ -8848,6 +8848,22 @@ a `DataCloneError`.
   working. Where a store keeps databases past the
   process it answers `keySecret()`, or a key in one opens for that process's
   life and reads back as no record after it.
+- **A WebAuthn ceremony's authenticators are the host's, and none is
+  attached by default** (`HtmlDevices.authenticators`, `src/html/webauthn.ts`,
+  `scripts/credentials.ts`). The realm converts the arguments, checks the
+  relying party, makes the client data and runs the timer and the abort; the
+  host picks an authenticator, makes its keys and signs, through the
+  runtime's `crypto.subtle`, and tells what came of it through `__webauthn`.
+  Three things are load-bearing. **What no authenticator can answer is
+  `NotAllowedError` at once, and only a user who does not consent, or no
+  authenticator at all, leaves a ceremony waiting** (`CeremonyOutcome`'s
+  `wait`), as Chromium's virtual environment has it: WPT's tests give a
+  minute's timeout to requests they expect refused. **A credential's private
+  key is PKCS #8 and its algorithm is read from it** (`importPrivateKey`),
+  which is what WebDriver's `add_credential` hands over. And **the client
+  data is serialized as WebAuthn 5.8.1.1 has it**, by hand, never with
+  `JSON.stringify` of an object, since a page's relying party compares its
+  bytes.
 - **WebTransport's network is a seam whose default opens nothing**
   (`HtmlScripts.webTransport`, `NO_WEBTRANSPORT`, `src/html/transport.ts`).
   The page's API is the facade's (`webtransport.ts`); the host's half is

@@ -5625,6 +5625,34 @@ A record goes to an observer where the state changed, or, with a `sampleInterval
 A worker's observers read the page's source across the thread, and a dedicated worker is held to its owner's `compute-pressure` policy.
 Nothing reaches a document that is hidden, or whose focus is in a frame of another origin.
 
+### Credentials and Web Authentication
+
+`navigator.credentials` (Credential Management), `Credential`, `PasswordCredential`, `FederatedCredential`, `PublicKeyCredential` and its responses (Web Authentication) are a secure window's.
+A ceremony's arguments, its relying-party checks, its client data, its timer and its abort are the page's realm's (`credentials.ts`), and its authenticators are the host's: `devices.authenticators` answers which are attached, first asked first.
+With none, a `create()` or a `get()` waits until its timeout and fails with `NotAllowedError`, as in a browser whose user never touches a key.
+No platform authenticator is reached: Touch ID, Windows Hello and a phone over hybrid are each a platform's, signed, and none is here.
+
+What can be attached is `VirtualAuthenticator` (`src/html/webauthn.ts`), a software authenticator with the options and credentials of WebAuthn's WebDriver extension, which WPT drives through testdriver and an application can hand a page for passkeys kept in software.
+Its keys are the runtime's `crypto.subtle`'s: ES256, EdDSA and RS256 on a CTAP2 authenticator, ES256 alone on a U2F one.
+Its attestation is `none`, or self attestation in the `packed` format where a page asks for any other, since it has no certificate.
+It supports `credProps`, `largeBlob`, `credBlob` and `getCredBlob`, `prf` and `minPinLength`, each where it was made with that extension, and the three signal methods forget and rename its discoverable credentials as Chromium's do.
+
+Which authenticator answers is the first that can: by its attachment, its keeping of discoverable credentials, its verifying of its user, its algorithms and its extensions.
+Where none can, a ceremony fails with `NotAllowedError` at once, as a browser's virtual environment has it, since no user is there to try another key.
+One whose user does not consent (`isUserConsenting: false`) leaves the ceremony waiting for its timeout.
+These are Chromium's where the specification leaves the client a choice:
+
+- an empty `user.id` is taken, and only one past 64 bytes refused;
+- a password and a federated credential are one kind of request, so `get()` of both is not `NotSupportedError`; it answers null, there being nothing stored, behind the user's activation unless its mediation is `silent`;
+- a `PasswordCredential` and a `FederatedCredential` need no `origin`, constructed or created;
+- `credProps` says nothing of `rk` where a CTAP 2.0 authenticator that keeps discoverable credentials was asked for none.
+
+A password or a federated credential is made and stored nowhere, and `store()` keeps nothing.
+`DigitalCredential` (Digital Credentials) and the `digital` member of `get()` and `create()` check a request as a browser does, in its order: an opaque origin is `SecurityError`, a document the `digital-credentials-get` or `-create` policy does not reach `NotAllowedError`, no request, or none of a protocol here, `TypeError`, no user activation `NotAllowedError`, and data that is no JSON `TypeError`.
+What passes goes to a wallet, of which there is none here, so only its signal ends it.
+`userAgentAllowsProtocol()` is true of OpenID4VP's three presentation protocols, `org-iso-mdoc` and `openid4vci`.
+`conditional` mediation waits for an autofill choice that is never shown, so only its signal ends it.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
