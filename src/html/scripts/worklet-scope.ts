@@ -581,6 +581,8 @@ export function workletScope(kind: string, sampleRate: number): void {
    *  `AudioWorkletProcessor` in one construction, or one made outside
    *  any, is a `TypeError`. */
   let pending: Any = null;
+  /** Each processor made, by its port's number. */
+  const instances = new MapOf<number, Any>();
   const PROCESSORS = new WeakMapOf<object, Any>();
   class AudioWorkletProcessor {
     constructor() {
@@ -638,7 +640,7 @@ export function workletScope(kind: string, sampleRate: number): void {
     }
     pending = { port: portOf(Number_(id)) };
     try {
-      construct(ctor, [opts]);
+      apply(mapSet, instances, [Number_(id), construct(ctor, [opts])]);
     } catch (error: Any) {
       pending = null;
       return stringify(described(error));
@@ -670,6 +672,67 @@ export function workletScope(kind: string, sampleRate: number): void {
     } catch {}
     return out;
   };
+  /**
+   * A quantum of a processor's (Web Audio 1, 1.32.4.3, "process"; `__args`:
+   * its port's number, the context's frame, and what it is handed as JSON:
+   * `i` each input's channels, `p` each parameter's values, `o` how many
+   * channels each output has). Its `process` is looked up and called with
+   * frozen arrays of new `Float32Array`s, and the answer is JSON of what it
+   * wrote to each output, `a` whether it asked to be kept, and `e` what it
+   * threw, or that what it has is no function.
+   */
+  hook('__process', () => {
+    const [id, at, given] = args;
+    frame = Number_(at) || 0;
+    const made = apply(mapGet, instances, [Number_(id)]);
+    if (!made) return stringify({ e: { message: 'No processor.' } });
+    let ask: Any;
+    try {
+      ask = parse(String_(given));
+    } catch {
+      return stringify({ e: { message: 'Nothing to process.' } });
+    }
+    const F32 = Float32Array;
+    const freeze = Object.freeze;
+    const inputs = freeze(
+      ask.i.map((channels: Any) =>
+        freeze(channels.map((data: Any) => new F32(data))),
+      ),
+    );
+    const outputs = freeze(
+      ask.o.map((count: Any) => {
+        const out: Any[] = [];
+        for (let k = 0; k < count; k += 1) out.push(new F32(128));
+        return freeze(out);
+      }),
+    );
+    const parameters: Any = {};
+    for (const name of keys(ask.p)) {
+      parameters[name] = new F32(ask.p[name]);
+    }
+    freeze(parameters);
+    let alive: Any;
+    try {
+      const process = made.process;
+      if (typeof process !== 'function') {
+        throw new TypeError("The processor's process is not a function.");
+      }
+      alive = apply(process, made, [inputs, outputs, parameters]);
+    } catch (error: Any) {
+      return stringify({ e: described(error) });
+    }
+    const written: Any[] = [];
+    for (const output of outputs) {
+      const channels: Any[] = [];
+      for (const data of output) {
+        const list: number[] = [];
+        for (let k = 0; k < data.length; k += 1) list.push(data[k]);
+        channels.push(list);
+      }
+      written.push(channels);
+    }
+    return stringify({ o: written, a: !!alive });
+  });
   /** A message to a port of the scope's (`__args`: its number and the
    *  message as a string). */
   hook('__deliver', () => {

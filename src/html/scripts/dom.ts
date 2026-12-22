@@ -69028,6 +69028,8 @@ export function installDom(
         frame: number,
         failed: (message: string) => void,
       ) => worklets?.processor(worklet, name, options, frame, failed) ?? null,
+      workletProcess: (worklet: Any, port: Any, frame: number, given: string) =>
+        worklets?.process(worklet, port, frame, given) ?? null,
       ErrorEvent,
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,

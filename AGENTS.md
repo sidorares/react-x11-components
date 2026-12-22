@@ -9134,6 +9134,17 @@ connection meets that first.
   The cycles are worked out once a stretch of render (`mutedCycles`), so
   a node a cycle holds with no delay is silent, and a delay that breaks one
   reads before it is fed (`delayRead`, `delayFeed`).
+  A worklet node's processor runs in its scope through one synchronous op a
+  quantum (`processWorklet`, the `workletProcess` op, the scope's
+  `__process`), its samples crossing as JSON, since a scope is handed
+  strings and numbers alone. Every worklet node runs whatever reaches the
+  destination (`c.worklets`), and a realtime context that holds one renders
+  as its clock goes (`realtimePump`); **a realtime context with no worklet
+  node renders nothing**, so a page's `AudioContext` costs no timer.
+  A scheduled source is an input only for a quantum it plays part of
+  (`playedAt`, Web Audio 1, 1.8), so one not started or played out adds no
+  channels: **anything new that is a scheduled source sets `playedAt`** for
+  each quantum it plays, or nothing it feeds hears it.
   A context is its document's: a frame window's own constructor notes the
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is
