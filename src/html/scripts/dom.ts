@@ -16346,7 +16346,10 @@ export function installDom(
     for (const part of URL_PARTS) {
       Object.defineProperty(Kind.prototype, part, {
         get(this: Any): string {
-          return urlParts(this.href)?.[part] ?? '';
+          const parts = urlParts(this.href);
+          // a link with no URL is of the protocol `:` alone (4.6.6)
+          if (!parts) return part === 'protocol' ? ':' : '';
+          return parts[part] ?? '';
         },
         ...(part !== 'origin' && {
           set(this: Any, v: Any) {
