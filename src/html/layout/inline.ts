@@ -2371,6 +2371,7 @@ function linesOf(
     if (
       style.textWrapStyle === 'balance' &&
       layoutOptions.maxWidth !== undefined &&
+      !keepsSpacesWithin(block) &&
       (!cut || (clamped && wraps(style))) &&
       style.textAlign !== 'justify' &&
       // as many lines as the clamp shows, a line the ellipsis displaced
@@ -11565,6 +11566,29 @@ function inkBeyond(runs: TextRun[], offset: number): boolean {
 
 // --- style questions --------------------------------------------------------
 
+/**
+ * Whether a block's spaces are kept (`pre`, `pre-wrap`, `break-spaces`),
+ * its own or an inline box's on its lines, which balancing leaves alone, as
+ * Chromium's does (`is_bisect_line_break_disabled_`): kept spaces hang or
+ * not by where a line ends, so a narrower room is no measure of the lines.
+ */
+function keepsSpacesWithin(block: Box): boolean {
+  const keeps = (box: Box): boolean => {
+    const ws = box.style.whiteSpace;
+    return ws === 'pre' || ws === 'pre-wrap' || box.style.breakSpaces;
+  };
+  const kept = (box: Box): boolean => {
+    for (const child of box.children) {
+      if (child.kind !== 'inline' && child.kind !== 'text') continue;
+      if (keeps(child) || (child.kind === 'inline' && kept(child))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return keeps(block) || kept(block);
+}
+
 function wraps(style: ComputedStyle): boolean {
   return style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
 }
@@ -11735,6 +11759,7 @@ function balancedLines(
   if (
     style.textWrapStyle !== 'balance' ||
     !wraps(style) ||
+    keepsSpacesWithin(block) ||
     style.textAlign === 'justify' ||
     !(options.width > 0) ||
     !Number.isFinite(options.width)

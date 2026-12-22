@@ -10581,7 +10581,9 @@ has its header row at the left with the rows under it.
   keeps, with room for its ellipsis on the last; lines made a piece at a time,
   beside a float, after an indent or in fonts of more than one size, are
   balanced as Blink balances them, each line's room narrowed alike, a float
-  keeping the line the unbalanced lines placed it on; and `text-pretty`, a
+  keeping the line the unbalanced lines placed it on, and a paragraph whose
+  spaces are kept, its own or a span's, `pre` or `pre-wrap`, not balanced, as
+  Chromium leaves it; and `text-pretty`, a
   paragraph's last word kept off a line of its own where Chrome keeps it off —
   see [the decisions](#the-decisions))
 - `line-clamp` (CSS Overflow 4: a line-clamp container shows the first lines
