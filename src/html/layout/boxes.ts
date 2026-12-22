@@ -6088,6 +6088,12 @@ class Builder {
       own.textWrapStyle = 'balance';
       own.textAlign = cue.align;
       own.userSelect = 'none';
+      const vertical =
+        cue.vertical === 'rl'
+          ? 'vertical-rl'
+          : cue.vertical === 'lr'
+            ? 'vertical-lr'
+            : null;
       let box: Box;
       if (cue.region) {
         // in its region's flow, as wide as it, its lines broken greedily
@@ -6099,13 +6105,25 @@ class Builder {
         placeInFlow(box, own, region);
         region.append(box);
       } else {
-        own.left = { pct: place.x };
-        own.width = { pct: place.size };
-        own.top = place.y === null ? 0 : { pct: place.y };
+        if (vertical) {
+          // a vertical cue (WebVTT 7.2): its position and size are down the
+          // video, its lines across it, and it is the root of an orthogonal
+          // flow, which `_finish` frames
+          own.writingMode = vertical;
+          own.top = { pct: place.x };
+          own.height = { pct: place.size };
+          own.left = place.y === null ? 0 : { pct: place.y };
+          own.width = 'auto';
+        } else {
+          own.left = { pct: place.x };
+          own.width = { pct: place.size };
+          own.top = place.y === null ? 0 : { pct: place.y };
+        }
         box = new Box('block', null, own);
         placeInFlow(box, own, video);
         video.append(box);
         CUE_BOXES.set(box, { cue, y: place.y });
+        if (vertical) this._orthogonal.push(box);
       }
       // its opacity is the cue box's, which fades it as one group: on the
       // root inline box too, the text would be faded twice
@@ -6165,7 +6183,24 @@ class Builder {
         this._options.cascade.cueNodeStyleFor(el, stand, style, size, styles),
       );
       own.display = 'inline';
+      // a ruby and its annotation are a ruby's (WebVTT 7.4: `ruby`, `rt`),
+      // which the fix-up pairs into columns (`fixUpRuby`), and an
+      // annotation is half the size, its lines `normal` and unbroken, as
+      // the UA sheet has an `<rt>`, where no `::cue()` rule says otherwise
+      if (node.n === 'ruby') {
+        own.rubyKind = 'ruby';
+        own.flowRoot = false;
+      } else if (node.n === 'rt') {
+        own.rubyKind = 'ruby-text';
+        if (own.fontSize === style.fontSize) {
+          own.fontSize = style.fontSize / 2;
+          own.textSize = style.textSize / 2;
+        }
+        if (own.lineHeight === style.lineHeight) own.lineHeight = 'normal';
+        own.whiteSpace = 'nowrap';
+      }
       const box = new Box('inline', null, own);
+      if (node.n === 'ruby') CUE_RUBIES.add(box);
       into.append(box);
       if (namesImages(own)) {
         this._backgrounds.push(box);
@@ -8146,6 +8181,10 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
 /** Each cue box a video holds (`_cues`), with the cue it shows and where
  *  its block position is a percentage of the video's, null where its lines
  *  snap and layout places it. */
+/** A cue's ruby objects' boxes, which the fix-up pairs as an element's
+ *  (`fixUpOwn`), though they are no element's. */
+const CUE_RUBIES = new WeakSet<Box>();
+
 /** The video a cue's boxes are drawn over, by each box whose ground names
  *  an image: they are no element's, nor any pseudo-element's, and the view
  *  asks for a box's images by the element it is drawn for
@@ -8603,7 +8642,10 @@ function fixUp(box: Box, anonymous: AnonymousStyle): void {
 
 /** `fixUp` of a box whose children have had theirs. */
 function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
-  if (box.style.rubyKind === 'ruby' && box.el !== null) {
+  if (
+    box.style.rubyKind === 'ruby' &&
+    (box.el !== null || CUE_RUBIES.has(box))
+  ) {
     fixUpRuby(box, anonymous);
   } else if (
     box.kind !== 'text' &&

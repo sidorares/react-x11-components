@@ -212,6 +212,29 @@ test("the images a cue's ground and its objects' grounds name are asked for", as
 });
 
 metric(
+  'a vertical cue runs down the video, its auto line at the left for rl and the right for lr',
+  async () => {
+    const { cues } = await shown([
+      cue({ id: 1, vertical: 'rl', size: 50, nodes: [{ t: 'ab' }] }),
+      cue({
+        id: 2,
+        vertical: 'lr',
+        size: 50,
+        nodes: [{ t: 'ab' }],
+        autoLine: -1,
+      }),
+    ]);
+    const [rl, lr] = cues;
+    // its size is down the video, centred where its position is 50%
+    assert.deepEqual([rl.y, rl.height], [45, 90]);
+    assert.equal(rl.x, 0);
+    assert.equal(lr.x + lr.width, 320);
+    // a column of its line's width, its text set down it
+    assert.ok(rl.width < rl.height, `${rl.width} by ${rl.height}`);
+  },
+);
+
+metric(
   'a cue in a region is laid out in its region, which its anchors place and the video cuts off',
   async () => {
     const region = (over: object) => ({
