@@ -161,6 +161,35 @@ metric(
   },
 );
 
+metric(
+  "a track's STYLE blocks style its cues over the page's rules, matched as WebVTT's document has them",
+  async () => {
+    const styles = [
+      // over the page's, normal and !important alike
+      '::cue { color: rgb(0, 128, 0) } ::cue(b) { color: rgb(0, 0, 255) !important }',
+      // the element under ::cue has no name, namespace, attribute or parent
+      ':not(video)::cue { text-decoration: underline } video::cue { font-style: italic }' +
+        ' * ::cue(b) { font-style: italic }',
+      // and a URL that is no data: URL is none
+      "::cue { background-image: url('x.png') }",
+    ];
+    const { cues } = await shown(
+      [cue({ styles, nodes: [{ t: 'a ' }, { n: 'b', k: [{ t: 'b' }] }] })],
+      '::cue { color: red } ::cue(b) { color: red !important }',
+    );
+    const root = cues[0].inner;
+    assert.equal(root.style.color, '#008000');
+    assert.ok(root.style.textDecorationLine.includes('underline'));
+    assert.equal(root.style.fontStyle, 'normal');
+    assert.equal(root.style.backgroundImage, null);
+    const bold = root.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(bold.style.color, '#0000ff');
+    assert.equal(bold.style.fontStyle, 'normal');
+  },
+);
+
 test("the images a cue's ground and its objects' grounds name are asked for", async () => {
   const { asked, el } = await renderAsking(
     '<style>video { display: block; width: 320px; height: 180px }' +

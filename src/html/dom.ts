@@ -109,6 +109,8 @@ export interface ShownCue {
   id: number;
   /** Its identifier, where it has one, which `::cue(#id)` matches. */
   ident?: string;
+  /** The CSS of its track's STYLE blocks, which style its cues alone. */
+  styles?: string[];
   /** The region it is shown in, by a number its region's cues share, with
    *  its width, its lines and its anchors, percentages (WebVTT 7.2). */
   region?: {
