@@ -5463,9 +5463,15 @@ steps" (`runFullscreenSteps`, in `runFrame` after the CSS events and before
 the animation frame callbacks), where `fullscreenElement` changed at once
 and the event came a task later. A second request before that update is
 refused, as Blink and Gecko refuse it, and one for the fullscreen element
-tells nothing. **Anything new that changes the fullscreen element queues on
-`atFullscreenFrame` and pushes to `fullscreenEvents`**, and `nextFrame`
-asks for the frame a task queued there needs.
+tells nothing. The events a task pushes are told at the update after it,
+so a request's promise settles before its event, as Blink has it: a page
+that awaits the request and then listens hears the change, and a
+rejection's `catch` has run when `fullscreenerror` comes. The fullscreen
+element taken out of the document leaves the top layer at once and the rest
+of the fullscreen at the next update, its event at the document (the
+removing steps, `fullscreenGone`). **Anything new that changes the
+fullscreen element queues on `atFullscreenFrame` and pushes to
+`fullscreenEvents`**, and `nextFrame` asks for the frame either needs.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's

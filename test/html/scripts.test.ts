@@ -26324,7 +26324,8 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
       true,
       null,
       false,
-      'fs,fs',
+      // the exit's own event comes at the update after its promise settles
+      'fs',
     ],
     doc.logs.join('\n'),
   );
@@ -26355,7 +26356,9 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'error|TypeError',
+    // the promise rejects before `fullscreenerror` is told (WPT's
+    // element-request-fullscreen-timing)
+    'TypeError',
     'no press yet',
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
@@ -26392,6 +26395,44 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'after request null|change true|rect TypeError|1',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a fullscreen request settles before its fullscreenchange, and the fullscreen element taken out exits all of the fullscreen at the next update', async () => {
+  // Fullscreen 2, "run the fullscreen steps" and the removing steps: a page
+  // that awaits its request and then listens hears the change (WPT's
+  // fullscreen-pseudo-class), and removing the fullscreen element leaves
+  // the one under it fullscreen until the change is told, at the document
+  // (WPT's remove-last)
+  const doc = await hosted(
+    '<p id="out"></p><div id="first"><div id="last"></div></div>' +
+      '<input type="button" id="b" value="go"><input type="button" id="c" value="again">' +
+      '<script>' +
+      'var first = document.getElementById("first"), last = document.getElementById("last"), r = [];' +
+      'var change = function () { return new Promise(function (go) { document.addEventListener("fullscreenchange", go, { once: true }); }); };' +
+      'document.getElementById("b").onclick = function () {' +
+      '  first.requestFullscreen().then(change).then(function () { r.push(document.fullscreenElement === first); });' +
+      '};' +
+      'document.getElementById("c").onclick = function () {' +
+      '  last.requestFullscreen().then(change).then(function () {' +
+      '    last.remove();' +
+      '    r.push(document.fullscreenElement === first);' +
+      '    return change();' +
+      '  }).then(function (e) {' +
+      '    r.push(document.fullscreenElement, e.target === document);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  const [go, again] = screen.getAllByRole('button') as DrawnNode[];
+  await userEvent.click(go);
+  await new Promise((r) => setTimeout(r, 300));
+  await userEvent.click(again);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true||true',
     doc.logs.join('\n'),
   );
 });
