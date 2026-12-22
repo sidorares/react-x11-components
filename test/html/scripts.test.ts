@@ -26290,6 +26290,36 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
   );
 });
 
+test('a fullscreen request takes effect at the next rendering update, and an svg shape is refused', async () => {
+  // Fullscreen 2, requestFullscreen() and "run the fullscreen steps": the
+  // element is fullscreen, and its event told, as part of the next
+  // animation frame task, and the ready check takes an HTML element, an
+  // <svg> or a <math>. WPT's fullscreen/api/document-fullscreen-element and
+  // -svg-rect read each
+  const doc = await hosted(
+    '<p id="out"></p><div id="fs"></div><svg><rect id="rect" width="10" height="10"/></svg>' +
+      '<input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), r = [], changes = 0;' +
+      'document.addEventListener("fullscreenchange", function () { changes += 1; r.push("change " + (document.fullscreenElement === fs)); });' +
+      'document.getElementById("b").onclick = function () {' +
+      '  var p = fs.requestFullscreen();' +
+      '  r.push("after request " + document.fullscreenElement);' +
+      '  p.then(function () {' +
+      '    return document.getElementById("rect").requestFullscreen();' +
+      '  }).then(function () { r.push("rect ok"); }, function (e) { r.push("rect " + e.name); })' +
+      '  .then(function () { r.push(changes); document.getElementById("out").textContent = r.join("|"); });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'after request null|change true|rect TypeError|1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('the fullscreen element matches :modal, and taken out of the document it exits fullscreen and tells fullscreenchange', async () => {
   // Selectors 4, 9.5; Fullscreen 2, the removing steps. WPT's
   // modal-pseudo-class, invalidation/fullscreen-pseudo-class-in-has and

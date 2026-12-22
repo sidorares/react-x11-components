@@ -8580,6 +8580,9 @@ export function installDom(
     } catch (error) {
       report(error);
     }
+    // then the fullscreen steps (HTML 8.1.7.3, "run the fullscreen steps"),
+    // before the animation frame callbacks
+    runFullscreenSteps();
     // the callbacks in a task of their own, after this one's microtasks —
     // a finished promise, a ready one — and the events it queued: "update
     // animations and send events" checkpoints before them (Web Animations
@@ -8698,6 +8701,9 @@ export function installDom(
       scrollOwed ||
       scrollsOwed ||
       cssOwed ||
+      // a fullscreen request or exit a frame's events made, for the next
+      // update's fullscreen steps
+      fullscreenTasks.length > 0 ||
       framesWaiting() ||
       // a CSS animation the cascade holds play-pending, which a frame
       // brings to where the cascade started it (`applyCss`)
@@ -38827,23 +38833,60 @@ export function installDom(
       if (!el.isConnected) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
-    if (top && !top.isConnected)
-      fullscreenEvent(top, 'fullscreenchange', () => {});
+    if (top && !top.isConnected) {
+      fullscreenEvents.push(['fullscreenchange', top]);
+      wantFrame();
+    }
   };
-  /** `fullscreenchange` or `fullscreenerror`, in a task of its own, at the
-   *  element where it is still in the document, and at the document where
-   *  it is not (Fullscreen 2, "run the fullscreen steps"). */
-  const fullscreenEvent = (el: Any, type: string, then: () => void): void => {
-    setTimer(
-      () => {
-        const ev = new Event(type, { bubbles: true, composed: true });
-        ev.isTrusted = true;
-        dispatch(el.isConnected ? el : document, ev);
-        then();
-      },
-      0,
-      [],
-      false,
+  /** What a request or an exit does at the next rendering update, as part
+   *  of its animation frame task (Fullscreen 2, `requestFullscreen()` and
+   *  "exit fullscreen"), and the document's list of pending fullscreen
+   *  events, which that update's "run the fullscreen steps" fires. */
+  const fullscreenTasks: (() => void)[] = [];
+  const fullscreenEvents: [string, Any][] = [];
+  /** Whether a request waits for the next update, which another request
+   *  made before it is refused for, as Blink and Gecko refuse it. */
+  let fullscreenRequested = false;
+  const atFullscreenFrame = (task: () => void): void => {
+    fullscreenTasks.push(task);
+    wantFrame();
+  };
+  /** Fullscreen 2, "run the fullscreen steps", in the rendering update:
+   *  what waited for it done, then each pending event fired at its element
+   *  where that is still in this document, and else at the document. */
+  const runFullscreenSteps = (): void => {
+    for (const task of fullscreenTasks.splice(0)) {
+      try {
+        task();
+      } catch (error) {
+        report(error);
+      }
+    }
+    for (const [type, el] of fullscreenEvents.splice(0)) {
+      const ev = new Event(type, { bubbles: true, composed: true });
+      ev.isTrusted = true;
+      dispatch(
+        el.isConnected && el.ownerDocument === document ? el : document,
+        ev,
+      );
+    }
+  };
+  /** The fullscreen element ready check's half that is the element's own
+   *  (Fullscreen 2, 4): an HTML element, an `<svg>` or a `<math>`, in the
+   *  document, and no showing popover or modal dialog, in a document that
+   *  may use the feature. */
+  const fullscreenReady = (el: Any): boolean => {
+    const ns = el.namespaceURI;
+    return (
+      (ns === 'http://www.w3.org/1999/xhtml' ||
+        (ns === 'http://www.w3.org/2000/svg' && el.localName === 'svg') ||
+        (ns === 'http://www.w3.org/1998/Math/MathML' &&
+          el.localName === 'math')) &&
+      el.isConnected &&
+      !popoverShowing(el) &&
+      !(el instanceof HTMLDialogElement && isModalDialog(el)) &&
+      call('featureAllowed', 'fullscreen', el.ownerDocument._id) === true &&
+      !WINDOWS?.pictureInPicture()
     );
   };
   Object.defineProperty(Element.prototype, 'requestFullscreen', {
@@ -38852,32 +38895,62 @@ export function installDom(
      *  window has no transient activation; else the activation spent, the
      *  popovers it is not in hidden, as a modal dialog hides them, and it
      *  the fullscreen element. */
-    value(this: Any): Promise<void> {
+    value(this: Any, options?: Any): Promise<void> {
       const el = this;
-      return new Promise<void>((resolve, reject) => {
-        const refused =
-          !el.isConnected ||
-          popoverShowing(el) ||
-          (el instanceof HTMLDialogElement && isModalDialog(el)) ||
-          // the fullscreen element ready check: its document may use the
-          // feature (Fullscreen 2, 4)
-          call('featureAllowed', 'fullscreen', el.ownerDocument._id) !== true ||
-          !!WINDOWS?.pictureInPicture() ||
-          !hasTransientActivation();
-        if (refused) {
-          fullscreenEvent(el, 'fullscreenerror', () =>
-            reject(new TypeError('Fullscreen request denied.')),
+      // `FullscreenOptions`' `navigationUI` is an enumeration, which a value
+      // outside it fails to convert to (Web IDL 3.2.18)
+      if (options !== undefined && options !== null) {
+        if (typeof options !== 'object' && typeof options !== 'function') {
+          return Promise.reject(
+            new TypeError(
+              "Failed to execute 'requestFullscreen' on 'Element': The provided value is not of type 'FullscreenOptions'.",
+            ),
           );
-          return;
         }
-        consumeActivation();
-        hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
-        call('fullscreen', el._id, true);
-        const at = fullscreenStack.indexOf(el);
-        if (at >= 0) fullscreenStack.splice(at, 1);
-        fullscreenStack.push(el);
-        afterFullscreenOp = fullscreenGone;
-        fullscreenEvent(el, 'fullscreenchange', () => resolve(undefined));
+        const ui = options.navigationUI;
+        if (ui !== undefined && !['auto', 'show', 'hide'].includes(str(ui))) {
+          return Promise.reject(
+            new TypeError(
+              `Failed to execute 'requestFullscreen' on 'Element': Failed to read the 'navigationUI' property from 'FullscreenOptions': The provided value '${str(ui)}' is not a valid enum value of type FullscreenNavigationUI.`,
+            ),
+          );
+        }
+      }
+      const pending = el.ownerDocument;
+      return new Promise<void>((resolve, reject) => {
+        let error =
+          !fullscreenReady(el) ||
+          fullscreenRequested ||
+          !hasTransientActivation();
+        if (!error) {
+          consumeActivation();
+          hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
+          fullscreenRequested = true;
+        }
+        // the rest as part of the next animation frame task, where the
+        // element is checked again, and its fullscreen change, or the
+        // error, is told at that update (Fullscreen 2, step 8)
+        atFullscreenFrame(() => {
+          if (!error) fullscreenRequested = false;
+          if (el.ownerDocument !== pending || !fullscreenReady(el)) {
+            error = true;
+          }
+          if (error) {
+            fullscreenEvents.push(['fullscreenerror', el]);
+            reject(new TypeError('Fullscreen request denied.'));
+            return;
+          }
+          // one already fullscreen is told nothing of it again
+          if (fullscreenNow() !== el) {
+            call('fullscreen', el._id, true);
+            const at = fullscreenStack.indexOf(el);
+            if (at >= 0) fullscreenStack.splice(at, 1);
+            fullscreenStack.push(el);
+            afterFullscreenOp = fullscreenGone;
+            fullscreenEvents.push(['fullscreenchange', el]);
+          }
+          resolve(undefined);
+        });
       });
     },
     writable: true,
@@ -38912,14 +38985,21 @@ export function installDom(
        *  one before it fullscreen again where there is one. */
       value(): Promise<void> {
         return new Promise<void>((resolve, reject) => {
-          const el = fullscreenNow();
-          if (!el) {
+          if (!fullscreenNow()) {
             reject(new TypeError('Document not active'));
             return;
           }
-          fullscreenStack.pop();
-          call('fullscreen', el._id, false);
-          fullscreenEvent(el, 'fullscreenchange', () => resolve(undefined));
+          // at the next update, where an exit before it may have left
+          // nothing to exit (Fullscreen 2, "exit fullscreen")
+          atFullscreenFrame(() => {
+            const el = fullscreenNow();
+            if (el) {
+              fullscreenStack.pop();
+              call('fullscreen', el._id, false);
+              fullscreenEvents.push(['fullscreenchange', el]);
+            }
+            resolve(undefined);
+          });
         });
       },
       writable: true,
