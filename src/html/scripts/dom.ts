@@ -72684,6 +72684,50 @@ export function installDom(
     return true;
   });
 
+  // Each copy of an attribute is its own accessor functions (Web IDL 3.7.6):
+  // a mixin's members are copied onto each interface it is in, and an event
+  // handler attribute onto every interface that has it, so a getter the
+  // facade defined once was one function on `Element`, `Document` and
+  // `DocumentFragment`. Each copy after the first is made again around the
+  // function it was, before the walk below marks them native.
+  {
+    const seenAccessors = new WeakSet<Any>();
+    const copyOf = (fn: Any): Any => {
+      const made = {
+        accessor(this: Any, ...args: Any[]) {
+          return reflectApply(fn, this, args);
+        },
+      }.accessor;
+      Object.defineProperty(made, 'name', { value: fn.name });
+      Object.defineProperty(made, 'length', { value: fn.length });
+      return made;
+    };
+    const prototypesSeen = new WeakSet<Any>([Function.prototype]);
+    for (const key of Object.getOwnPropertyNames(G)) {
+      if (key.startsWith('__')) continue;
+      const d = Object.getOwnPropertyDescriptor(G, key);
+      const proto = typeof d?.value === 'function' ? d.value.prototype : null;
+      if (!proto || typeof proto !== 'object' || prototypesSeen.has(proto)) {
+        continue;
+      }
+      prototypesSeen.add(proto);
+      for (const name of Object.getOwnPropertyNames(proto)) {
+        const own = Object.getOwnPropertyDescriptor(proto, name);
+        if (!own || !own.configurable || 'value' in own) continue;
+        let changed = false;
+        for (const part of ['get', 'set'] as const) {
+          const fn = own[part];
+          if (typeof fn !== 'function') continue;
+          if (seenAccessors.has(fn)) {
+            own[part] = copyOf(fn);
+            changed = true;
+          } else seenAccessors.add(fn);
+        }
+        if (changed) Object.defineProperty(proto, name, own);
+      }
+    }
+  }
+
   // --- native-code `toString` ------------------------------------------------
   //
   // A built-in function reports `function name() { [native code] }` from
