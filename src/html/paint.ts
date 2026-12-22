@@ -3394,10 +3394,10 @@ function overflowPieces(
   pieces: readonly ColumnPiece[],
 ): readonly ColumnPiece[] {
   const last = pieces[pieces.length - 1];
-  let extra: ColumnPiece[] | null = null;
+  const extra: ColumnPiece[] = [];
   const seen = (x: number): boolean =>
     pieces.some((p) => Math.abs(p.x - x) < 0.5) ||
-    !!extra?.some((p) => Math.abs(p.x - x) < 0.5);
+    extra.some((p) => Math.abs(p.x - x) < 0.5);
   const walk = (at: Box, depth: number): void => {
     if (depth > 8) return;
     for (const child of at.children) {
@@ -3420,7 +3420,7 @@ function overflowPieces(
             const x = o.x - across;
             // a column after the box's last
             if (x <= last.x + 0.5 || seen(x)) continue;
-            (extra ??= []).push({
+            extra.push({
               x,
               y: o.y,
               width: last.width,
@@ -3435,7 +3435,7 @@ function overflowPieces(
     }
   };
   walk(box, 0);
-  if (!extra) return pieces;
+  if (!extra.length) return pieces;
   return [...pieces, ...extra.sort((a, b) => a.x - b.x)];
 }
 
