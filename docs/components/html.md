@@ -6065,7 +6065,11 @@ things about it are decisions:
   `'none'` (WICG's iframe media pausing, tentative), it pauses, and `play()`
   is turned down with `NotAllowedError`, while a frame around its document
   is `display: none`, `visibility: hidden` or of no size; scrolled out of
-  view counts as shown. The source is fetched through
+  view counts as shown. An `AudioContext` under the same policy is
+  `interrupted` while the frame is hidden, and runs again as it shows, as
+  Chrome's is: one that runs is interrupted, one the page suspended stays
+  so, and a `resume()` while hidden rejects with `InvalidStateError` and
+  leaves it interrupted. The source is fetched through
   `scripts.fetch`. The host reads the container's head, MP4,
   WebM, MP3, WAV or Ogg, for the duration and the video's size, and
   `64 KiB` past it, then lets the rest go: the player fetches what it
