@@ -382,6 +382,7 @@ import {
   fittedFace,
   intrinsicsOf,
   textFade,
+  CUE_VIDEOS,
 } from './layout/boxes.js';
 import type {
   Box,
@@ -5163,7 +5164,7 @@ export class HtmlViewNode extends Node {
   private _requestBackgrounds(tree: BoxTree): void {
     for (const box of tree.backgrounds) {
       // a pseudo-element's are its element's
-      const element = box.el ?? GENERATED_FROM.get(box);
+      const element = box.el ?? GENERATED_FROM.get(box) ?? CUE_VIDEOS.get(box);
       if (!element) continue;
       // each layer's, where there is more than one
       // only painted, each of them: no box's size waits on one

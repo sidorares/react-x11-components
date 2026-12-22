@@ -6046,7 +6046,10 @@ class Builder {
       const root = new Box('inline', null, rootStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
-      if (namesImages(cueStyle)) this._backgrounds.push(root);
+      if (namesImages(cueStyle)) {
+        this._backgrounds.push(root);
+        CUE_VIDEOS.set(root, el);
+      }
       this._ws = 'start';
       this._cueNodes(el, root, cueStyle, cue.nodes, stand, size, cue.styles);
       this._endLine();
@@ -6094,7 +6097,10 @@ class Builder {
       own.display = 'inline';
       const box = new Box('inline', null, own);
       into.append(box);
-      if (namesImages(own)) this._backgrounds.push(box);
+      if (namesImages(own)) {
+        this._backgrounds.push(box);
+        CUE_VIDEOS.set(box, el);
+      }
       this._cueNodes(el, box, own, node.k ?? [], stand, size, styles);
     }
   }
@@ -8070,6 +8076,12 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
 /** Each cue box a video holds (`_cues`), with the cue it shows and where
  *  its block position is a percentage of the video's, null where its lines
  *  snap and layout places it. */
+/** The video a cue's boxes are drawn over, by each box whose ground names
+ *  an image: they are no element's, nor any pseudo-element's, and the view
+ *  asks for a box's images by the element it is drawn for
+ *  (`_requestBackgrounds`). */
+export const CUE_VIDEOS = new WeakMap<Box, Element>();
+
 export const CUE_BOXES = new WeakMap<
   Box,
   { cue: ShownCue; y: number | null }
