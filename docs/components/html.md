@@ -2145,6 +2145,22 @@ them, and to another peer the host can reach.
   peer's, so it reaches nothing a page could not draw already.
   `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
   `TypeError`, as Image Capture has it.
+- **`MediaRecorder` records a stream as WebM** (MediaStream Recording,
+  `src/html/scripts/mediarecorder.ts` in the page and `recorders.ts` on the
+  host), its video as VP8 or VP9 and its audio as Opus, by the codecs a
+  peer connection sends with, the file written a part at a time as each
+  `dataavailable` is due.
+  `isTypeSupported` says yes to `video/webm`, `video/x-matroska` and
+  `video/matroska` with `vp8`, `vp9` and `opus`, and to the same audio types
+  with `opus`, and no to anything else, MP4, H.264, AV1 and HEVC among them:
+  a recorder is made with those only where the type names a codec too new to
+  know, which fails with `NotSupportedError` once it starts.
+  With no `mimeType`, it records `video/webm;codecs=vp8`, adding `opus` where
+  the stream has audio, or `audio/webm;codecs=opus`.
+  Its states, checks and events are the specification's; a track added to or
+  taken out of the stream while it records fails it with
+  `InvalidModificationError`, and its last track ending stops it.
+  Audio is recorded mono.
 - **Web Audio is the whole API, and silent** (`src/html/scripts/webaudio.ts`):
   an `AudioContext` and every node Web Audio 1 has a factory for, their
   `AudioParam`s with their automation, connections and their errors, a
