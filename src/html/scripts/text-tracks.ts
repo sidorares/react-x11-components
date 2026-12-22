@@ -259,6 +259,9 @@ export function installTextTracks(D: TextTrackDeps): {
      *  readyState). */
     ready: number;
     cues: Any[];
+    /** The CSS of its WebVTT file's STYLE blocks, which style its cues
+     *  alone (WebVTT 6.1, 7.2). */
+    styles: string[];
     cueList: Any;
     activeList: Any;
     /** Whether a script or the selection has set its mode: a `default`
@@ -397,6 +400,7 @@ export function installTextTracks(D: TextTrackDeps): {
       media,
       ready: 0,
       cues: [],
+      styles: [],
       cueList: null,
       activeList: null,
       chosen: false,
@@ -1000,7 +1004,8 @@ export function installTextTracks(D: TextTrackDeps): {
     }
   };
 
-  /** A WebVTT file's cues, or null where it is no WebVTT file. */
+  /** A WebVTT file's cues, or null where it is no WebVTT file; with the
+   *  CSS of its STYLE blocks as the array's `styles`. */
   const parseVtt = (input: string): Any[] | null => {
     const text = input.replace(/\u0000/g, '�');
     // the BOM was the decoder's to take off (WebVTT 6.1, step 1): a second
@@ -1009,11 +1014,31 @@ export function installTextTracks(D: TextTrackDeps): {
     const head = lines[0] ?? '';
     if (!/^WEBVTT([ \t].*)?$/.test(head)) return null;
     const cues: Any[] = [];
+    const styles: string[] = [];
+    (cues as Any).styles = styles;
     const regions = new Map<string, Any>();
     let i = 1;
     // the header, to the first blank line, unless a cue's timings come
     // first
     while (i < lines.length && lines[i] !== '' && !lines[i].includes('-->')) {
+      // a STYLE line in it starts a style sheet, to a blank line or a
+      // cue's timings, as Chromium reads one: WPT's embedded_style_urls and
+      // embedded_style_selectors write NOTE, STYLE and their cues with no
+      // blank line between, where WebVTT 6.1 reads the lot as the header
+      if (/^STYLE[ \t]*$/.test(lines[i])) {
+        const sheet: string[] = [];
+        i += 1;
+        while (
+          i < lines.length &&
+          lines[i] !== '' &&
+          !lines[i].includes('-->')
+        ) {
+          sheet.push(lines[i]);
+          i += 1;
+        }
+        styles.push(sheet.join('\n'));
+        continue;
+      }
       i += 1;
     }
     let seenCue = false;
@@ -1052,6 +1077,8 @@ export function installTextTracks(D: TextTrackDeps): {
           // one of none is found by a cue's `region:` of none, which no
           // cue's settings can say
           regions.set(regionState(region).id, region);
+        } else {
+          styles.push(block.slice(1).join('\n'));
         }
         continue;
       }
@@ -1360,6 +1387,7 @@ export function installTextTracks(D: TextTrackDeps): {
             if (s.load !== load) return;
             const cues = parseVtt(body);
             if (!cues) return failed();
+            s.styles = (cues as Any).styles;
             for (const cue of cues) {
               cueState(cue).track = track;
               s.cues.push(cue);
@@ -1392,6 +1420,7 @@ export function installTextTracks(D: TextTrackDeps): {
     s.load = loads += 1;
     for (const c of s.cues) cueState(c).track = null;
     s.cues.length = 0;
+    s.styles = [];
     s.ready = 0;
     if (s.mode !== 'disabled' && s.media) startLoad(track);
   };
@@ -1666,6 +1695,7 @@ export function installTextTracks(D: TextTrackDeps): {
         shown.push({
           id: cueState(cue).order,
           ...(cueState(cue).id ? { ident: cueState(cue).id } : {}),
+          ...(s.styles.length ? { styles: s.styles } : {}),
           nodes: cueNodes(v.text, time),
           vertical: v.vertical,
           snap: v.snapToLines,

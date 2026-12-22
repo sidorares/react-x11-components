@@ -9,7 +9,8 @@ import { act, cleanup } from 'react-x11/test';
 
 import { MEDIA_CUES } from '../../src/html/dom.js';
 import type { ShownCue } from '../../src/html/dom.js';
-import { findById, metric, render, view } from './harness.js';
+import { findById, metric, render, renderAsking, view } from './harness.js';
+import { test } from 'node:test';
 
 afterEach(cleanup);
 
@@ -159,3 +160,53 @@ metric(
     assert.equal(object.style.fontStyle, 'italic', 'an object is not the root');
   },
 );
+
+metric(
+  "a track's STYLE blocks style its cues over the page's rules, matched as WebVTT's document has them",
+  async () => {
+    const styles = [
+      // over the page's, normal and !important alike
+      '::cue { color: rgb(0, 128, 0) } ::cue(b) { color: rgb(0, 0, 255) !important }',
+      // the element under ::cue has no name, namespace, attribute or parent
+      ':not(video)::cue { text-decoration: underline } video::cue { font-style: italic }' +
+        ' * ::cue(b) { font-style: italic }',
+      // and a URL that is no data: URL is none
+      "::cue { background-image: url('x.png') }",
+    ];
+    const { cues } = await shown(
+      [cue({ styles, nodes: [{ t: 'a ' }, { n: 'b', k: [{ t: 'b' }] }] })],
+      '::cue { color: red } ::cue(b) { color: red !important }',
+    );
+    const root = cues[0].inner;
+    assert.equal(root.style.color, '#008000');
+    assert.ok(root.style.textDecorationLine.includes('underline'));
+    assert.equal(root.style.fontStyle, 'normal');
+    assert.equal(root.style.backgroundImage, null);
+    const bold = root.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(bold.style.color, '#0000ff');
+    assert.equal(bold.style.fontStyle, 'normal');
+  },
+);
+
+test("the images a cue's ground and its objects' grounds name are asked for", async () => {
+  const { asked, el } = await renderAsking(
+    '<style>video { display: block; width: 320px; height: 180px }' +
+      ' ::cue { background-image: url(cue.png) } ::cue(b) { background-image: url(b.png) }' +
+      '</style><video id="v"></video>',
+    {},
+  );
+  const video = findById(el.document, 'v')!;
+  Object.defineProperty(video, MEDIA_CUES, {
+    value: [cue({ nodes: [{ t: 'a ' }, { n: 'b', k: [{ t: 'b' }] }] })],
+    configurable: true,
+  });
+  await act(() =>
+    el.touchDocument([
+      { type: 'attributes', target: video, attributeName: '-rx-cues' },
+    ]),
+  );
+  await act();
+  assert.deepEqual([...asked].sort(), ['b.png', 'cue.png']);
+});

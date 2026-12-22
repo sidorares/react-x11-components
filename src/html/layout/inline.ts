@@ -8582,10 +8582,11 @@ function firstLineSetting(
     items: restyled,
     base,
     lineHeight,
-    strut: strut && {
-      ascent: Math.max(strut.ascent, own.ascent),
-      descent: Math.max(strut.descent, own.descent),
-    },
+    // the line's root inline box in the `::first-line`'s font and line
+    // height, as Chrome sets it, and not the larger of that and the
+    // block's: a first line set smaller kept the block's height (WPT's
+    // css-pseudo/first-line-line-height-002)
+    strut: strut && own,
     lifts: new Lifts(fonts, style, of),
     boxed: { fonts, styleOf: of },
     justify: justify && {

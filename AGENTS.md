@@ -3055,6 +3055,11 @@ turned from (`UNFRAMED`) on a stand-in with the page's sides, and a
 `vertical-lr` frame's area is the page's mirrored, as its lines are put
 back across after.
 
+**A first line a `::first-line` restyles stands on that style's strut alone**
+(`firstLineSetting`): the line's root inline box takes the pseudo-element's
+font and line height, as Chrome sets it. The larger of it and the block's kept
+a first line set smaller at the block's height.
+
 **A line of a paragraph that may read right to left is laid out from a start
 of the rest** (`startOf` in `layout/inline.ts`, `layout/settled.ts`). An
 engine prepares all it is handed, and ntk shortens only text no letter of
@@ -12319,6 +12324,11 @@ nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`FILTER_REFERENCE`, noted in `boundsOf`): its border box and its children's
 bounds, as Blink's `FilterReferenceBox` takes the stacking children, so a
 child moved out of its box is not cut at a tenth of the box past it.
+**A `<filter>` that gives back its source is no filter** (`passesThrough`):
+one `url()` whose primitives are all blurs of no deviation, with a region and
+subregions that hold all the box draws, paints the box as unfiltered, since a
+filtered box is drawn from a surface its own size, which a transform around
+it scales up soft. That is the cause left for any other filter under a scale.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
 a second read would land a round trip apart from the first; one that names
@@ -13322,7 +13332,13 @@ WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
 under its argument (`cue-node`), which a cue's objects are matched against
 as elements in no namespace that stand for them, under a stand-in for the
 cue's root at the top of an XML document of its own, so `:root` holds of
-it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). `:past` and `:future`
+it alone and `#id` is the cue's identifier (`cueStyleFor`'s `root`). A
+track's STYLE blocks come with each of its cues as text (`ShownCue.styles`)
+and are matched by `_embeddedInto`, never filed in the cascade's indexes:
+they are no sheet of the document's, and reach that track's cues alone, so
+**they are candidates at the far end of their level** (`context` -1 for a
+normal declaration, 1 for an `!important` one), over every rule of the
+page's whatever its layer. `:past` and `:future`
 are written as attributes no cue's text can set (`[-rx-past]`,
 `[-rx-future]`), which `cueNodes` puts on an object from the last timestamp
 before it against the clock: **anything new a `::cue()` pseudo-class reads
