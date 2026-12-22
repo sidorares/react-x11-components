@@ -2020,6 +2020,16 @@ them, and to another peer the host can reach.
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+- **A WebAssembly module is serializable, never transferable**
+  (WebAssembly JS API, 4.2): posted to a frame of the page's agent
+  cluster, a dedicated worker or another `BroadcastChannel` of it, or
+  cloned with `structuredClone`, it is made again of the bytes it was
+  compiled from, a module the constructor made among them.
+  A shared worker, a service worker or a window of another cluster hears a
+  `messageerror`; a transfer list naming a module or a `Memory`, and a
+  store such as IndexedDB, is a `DataCloneError`.
+  `compileStreaming` and `instantiateStreaming` take a response whose
+  `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
   transient activation it rejects with an `InvalidStateError`, and a page
   may prefer but not require — `video: false`, `advanced`, a `min` or an
