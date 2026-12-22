@@ -4746,6 +4746,7 @@ function paintFiltered(
 ): boolean {
   const colour = colourOf(box.style.filter!);
   if (!runsOverPixels(colour)) return false;
+  if (passesThrough(box)) return false;
   const kept = filteredFor(
     ctx,
     box,
@@ -4762,6 +4763,46 @@ function paintFiltered(
     drawFiltered(ctx, box, options, through, kept, opacity, blend);
   }
   return true;
+}
+
+/**
+ * Whether a box's `filter`, one `url()`, gives back what it is handed: every
+ * primitive of its `<filter>` a Gaussian blur of no deviation, which is its
+ * input (Filter Effects 1, 15.17), of the source, with a region and
+ * subregions that hold all the box draws. Such a box is drawn as though
+ * unfiltered: filtered, it was drawn from a surface of its own size, which a
+ * transform around it scaled up soft (WPT's filter-effects/filter-scale-001).
+ */
+function passesThrough(box: Box): boolean {
+  const list = box.style.filter!;
+  if (list.length !== 1 || list[0].fn !== 'url') return false;
+  const made = compileFor(box, list[0].url, list[0].scale, 0, 0);
+  if (made === null || made === 'none' || !made.primitives.length) {
+    return false;
+  }
+  const ink = {
+    x: box.boundsX - box.x,
+    y: box.boundsY - box.y,
+    width: box.boundsWidth,
+    height: box.boundsHeight,
+  };
+  const holds = (r: { x: number; y: number; width: number; height: number }) =>
+    r.x <= ink.x + 0.5 &&
+    r.y <= ink.y + 0.5 &&
+    r.x + r.width >= ink.x + ink.width - 0.5 &&
+    r.y + r.height >= ink.y + ink.height - 0.5;
+  if (!holds(made.region)) return false;
+  return made.primitives.every(
+    (p) =>
+      p.kind === 'fegaussianblur' &&
+      p.params.sdx === 0 &&
+      p.params.sdy === 0 &&
+      // of the source, or of what an earlier one, as unchanging, made
+      (p.inputs[0] === 'SourceGraphic' ||
+        p.inputs[0] == null ||
+        typeof p.inputs[0] === 'number') &&
+      holds(p.sub),
+  );
 }
 
 /** What a filter runs over: the box and what it holds, with its own
