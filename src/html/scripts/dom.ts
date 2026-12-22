@@ -26815,7 +26815,12 @@ export function installDom(
      *  3.1): a frame each time it changes, at most `frameRequestRate` a
      *  second where it is given, and only at `requestFrame()` where it is
      *  0. Its pixels are the host's copy of the canvas's. */
-    captureStream(frameRequestRate?: Any): Any {
+    // its argument is optional, so the operation's length is 0
+    captureStream(...args: Any[]): Any {
+      if (!(this instanceof HTMLCanvasElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      const frameRequestRate = args[0];
       let rate: number | null = null;
       if (frameRequestRate !== undefined) {
         rate = +frameRequestRate;
@@ -26916,6 +26921,9 @@ export function installDom(
     duration: number;
     width: number;
     height: number;
+    /** The kinds of track its source holds as its container says, `v` and
+     *  `a`, or '' where it said nothing (`mediaHeard`). */
+    kinds: string;
     src: string;
     error: Any;
     seeking: boolean;
@@ -27046,6 +27054,7 @@ export function installDom(
         duration: NaN,
         width: 0,
         height: 0,
+        kinds: '',
         src: '',
         error: null,
         seeking: false,
@@ -27201,6 +27210,7 @@ export function installDom(
     const ask = askOf(el);
     if (ask.paused === false) playingMedia.add(el);
     else playingMedia.delete(el);
+    captureSync(el);
     const runs = mediaRuns(ask);
     if (!runs && ask.since !== null) {
       ask.time = mediaTime(ask);
@@ -27640,6 +27650,7 @@ export function installDom(
     a: string,
     b: string,
     c: string,
+    d?: string,
   ): void => {
     const ask = askOf(el);
     if (ask.load !== load || ask.network !== 2) return;
@@ -27660,7 +27671,9 @@ export function installDom(
       ask.duration = Number(a);
       ask.width = Number(b);
       ask.height = Number(c);
+      ask.kinds = String(d ?? '');
       mediaReady(el, 1);
+      captureSync(el);
     } else if (kind === 'data') {
       mediaReady(el, 2);
     } else if (kind === 'enough') {
@@ -28351,6 +28364,7 @@ export function installDom(
         });
       }
       ask.duration = NaN;
+      ask.kinds = '';
     }
     mediaStreamStop(el);
     // step 8, but where a stream is what it loads, whose rate is 1 and no
@@ -28366,7 +28380,73 @@ export function installDom(
     ask.autoplaying = true;
     if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
     ask.player = false;
+    captureSync(el);
     mediaSelect(el);
+  };
+  /**
+   * What a media element's `captureStream()`s hold (Media Capture from DOM
+   * Elements, 2): a track of each kind its source holds while it has one
+   * and has not ended, added to each stream with `addtrack`; ended and
+   * removed with `removetrack` as playback ends or the source goes, and
+   * made anew as it plays again. The tracks carry no frames: what the
+   * element plays is the platform's player's (`elementSource`).
+   */
+  interface Capture {
+    streams: Any[];
+    /** The kinds the tracks are of now, and the tracks. */
+    kinds: string;
+    tracks: Any[];
+    /** How many changes wait for their task: one after them waits too, so
+     *  the streams change in the order the source did. */
+    queued: number;
+  }
+  const captures = new WeakMap<object, Capture>();
+  const capturedKinds = (el: Any): string => {
+    const ask = askOf(el);
+    if (ask.ended || ask.ready < 1 || ask.network === 0) return '';
+    if (ask.stream) {
+      if (!streamsOf) return '';
+      return (
+        (streamsOf.active(ask.stream, 'video') ? 'v' : '') +
+        (streamsOf.active(ask.stream, 'audio') ? 'a' : '')
+      );
+    }
+    if (ask.kinds) return ask.kinds;
+    return ask.width > 0 ? 'v' : el instanceof HTMLAudioElement ? 'a' : '';
+  };
+  const captureSync = (el: Any): void => {
+    const c = captures.get(el);
+    if (!c || !streamsOf) return;
+    const kinds = capturedKinds(el);
+    if (kinds === c.kinds) return;
+    const ask = askOf(el);
+    const old = c.tracks;
+    c.tracks = [];
+    c.kinds = kinds;
+    // a track ends before it is removed (2, "A captured MediaStreamTrack
+    // ends when playback ends")
+    for (const track of old) streamsOf.end(track, true);
+    for (const kind of ['v', 'a']) {
+      if (!kinds.includes(kind)) continue;
+      const name = kind === 'v' ? 'video' : 'audio';
+      const source = call('mdElement', name, `${ask.width}x${ask.height}`);
+      if (typeof source !== 'number') continue;
+      c.tracks.push(streamsOf.track(name, source, '', false));
+    }
+    // the streams change at once where nothing ended, and where tracks
+    // did, in a task of their own after each has told it
+    const into = c.tracks;
+    const streams = c.streams.slice();
+    const change = (): void => {
+      for (const stream of streams) streamsOf.changeTracks(stream, old, into);
+    };
+    if (old.length || c.queued) {
+      c.queued += 1;
+      mediaTask(() => {
+        c.queued -= 1;
+        change();
+      });
+    } else change();
   };
   class MediaError {
     static readonly MEDIA_ERR_ABORTED = 1;
@@ -28812,6 +28892,30 @@ export function installDom(
       }
       return textTracksOf.add(this, kind, label, language);
     }
+    /** Media Capture from DOM Elements, 2: a stream of what it plays. */
+    captureStream(): Any {
+      if (!(this instanceof HTMLMediaElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (!streamsOf) {
+        throw new DOMException(
+          "Failed to execute 'captureStream' on 'HTMLMediaElement': The media element cannot be captured.",
+          'NotSupportedError',
+        );
+      }
+      let c = captures.get(this);
+      if (!c) {
+        c = { streams: [], kinds: '', tracks: [], queued: 0 };
+        captures.set(this, c);
+      }
+      // brought up to date for the streams it had, then the new one holds
+      // what it captures from the start
+      captureSync(this);
+      const stream = streamsOf.stream(streamsOf.uuid());
+      c.streams.push(stream);
+      if (c.tracks.length) streamsOf.changeTracks(stream, [], c.tracks);
+      return stream;
+    }
     get audioTracks(): Any {
       return trackListOf(this, AudioTrackList);
     }
@@ -28913,6 +29017,13 @@ export function installDom(
     canPlayType(type: Any): string {
       return String(call('canPlayType', str(type)));
     }
+  }
+  // a Web IDL operation is enumerable (3.7.7), where a class's method is not
+  for (const proto of [
+    HTMLMediaElement.prototype,
+    HTMLCanvasElement.prototype,
+  ]) {
+    Object.defineProperty(proto, 'captureStream', { enumerable: true });
   }
   // where a page asks to play it on another device (Remote Playback API):
   // an IDL attribute, so enumerable and checked
@@ -71542,9 +71653,9 @@ export function installDom(
 
   // what the host's read of a media element's source came to
   entry('__media', () => {
-    const [id, load, kind, a, b, c] = input();
+    const [id, load, kind, a, b, c, d] = input();
     const el = wrap(id);
-    if (el) mediaHeard(el, Number(load), String(kind), a, b, c);
+    if (el) mediaHeard(el, Number(load), String(kind), a, b, c, d);
     return true;
   });
 

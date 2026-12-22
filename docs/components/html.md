@@ -2131,6 +2131,16 @@ them, and to another peer the host can reach.
   here draws other canvases and a stream's video, never an image of
   another origin, so none is tainted and none is refused with a
   `SecurityError`.
+- **A media element's `captureStream()`** (Media Capture from DOM
+  Elements, 2) holds a track of each kind its source holds, as its
+  container names them: an MP4's track handlers, a WebM's track types, and
+  audio for an MP3, a WAVE and an Ogg file.
+  The tracks come with the element's metadata, end with its playback and
+  are removed from the stream in a task after, and new ones come as it
+  plays again or loads another source; a stream is played the same way, by
+  the kinds of its live tracks.
+  They carry no frames and no samples: what the element plays is the
+  platform's player's, which hands the page none.
 - **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
   in `src/html/scripts/dom.ts`), a secure context's.
   `grabFrame()` waits for the next frame the track's source hands out, as a

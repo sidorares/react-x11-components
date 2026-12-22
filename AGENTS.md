@@ -9087,6 +9087,15 @@ connection meets that first.
   everything else; and **anything new a source does when it is listened to
   again leaves its clock and its watches as they were** (`toneSource`'s
   `begun`, `canvasSource`'s `unwatch`).
+- **A media element's capture follows its own state** (`captureSync`, from
+  `mediaSync`, `mediaLoad` and the metadata in `mediaHeard`): the kinds its
+  source holds, `MediaInfo.tracks` from the container, while it has
+  metadata and has not ended. A track that ends is told so, and the streams
+  change in a task after it; a change behind a queued one waits too, so
+  the streams change in the order the source did. **Anything new that
+  changes what a media element has loaded, or whether it ended, ends in
+  `mediaSync`**, or a capture of it keeps tracks of what it no longer
+  plays. Its tracks carry nothing, since the player is the platform's.
 - **A media element plays a stream as Media Capture 6.2 has it, and
   `<Html>` mounts what plays it from what the page tells the host**
   (`mediaStreamPlay` in `dom.ts`, the `mediaStream` op, `showStream`): the

@@ -20,8 +20,9 @@ await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
-/** An MP4 of `seconds` whose `moov` is first, and some media after it. */
-function mp4(seconds: number): Uint8Array {
+/** An MP4 of `seconds` whose `moov` is first, and some media after it:
+ *  a track for each handler in `handlers`, or one that names none. */
+function mp4(seconds: number, handlers: string[] = []): Uint8Array {
   const u32 = (n: number) => [
     (n >>> 24) & 255,
     (n >>> 16) & 255,
@@ -39,7 +40,24 @@ function mp4(seconds: number): Uint8Array {
   tkhd.splice(76, 8, ...u32(320 * 65536), ...u32(240 * 65536));
   const head = [
     ...box('ftyp', [...'isom'].map((c) => c.charCodeAt(0)).concat(0, 0, 2, 0)),
-    ...box('moov', [...box('mvhd', mvhd), ...box('trak', box('tkhd', tkhd))]),
+    ...box('moov', [
+      ...box('mvhd', mvhd),
+      ...(handlers.length ? handlers : ['']).flatMap((handler) =>
+        box('trak', [
+          ...box('tkhd', handler === 'soun' ? new Array(84).fill(0) : tkhd),
+          ...(handler
+            ? box(
+                'mdia',
+                box('hdlr', [
+                  ...new Array(8).fill(0),
+                  ...[...handler].map((c) => c.charCodeAt(0)),
+                  ...new Array(13).fill(0),
+                ]),
+              )
+            : []),
+        ]),
+      ),
+    ]),
     ...u32(50_008),
     ...[...'mdat'].map((c) => c.charCodeAt(0)),
   ];
@@ -52,7 +70,11 @@ function mp4(seconds: number): Uint8Array {
  *  `broken.mp4` fails a moment later, as WPT's `delayed-broken-video.py`
  *  does. What the page logs with `out` is the answer. */
 async function page(body: string, fetched: string[] = []): Promise<unknown> {
-  const clip = mp4(4);
+  const clips: Record<string, Uint8Array> = {
+    'clip.mp4': mp4(4),
+    'av.mp4': mp4(0.3, ['vide', 'soun']),
+    'a.mp4': mp4(0.3, ['soun']),
+  };
   const logs: string[] = [];
   const result = await renderX11(
     h(Html, {
@@ -64,7 +86,9 @@ async function page(body: string, fetched: string[] = []): Promise<unknown> {
           void logs.push(`${level}: ${text}`),
         fetch: async (request: FetchRequest) => {
           fetched.push(request.url);
-          const ok = request.url.endsWith('/clip.mp4');
+          const clip =
+            clips[request.url.slice(request.url.lastIndexOf('/') + 1)];
+          const ok = !!clip;
           if (!ok) await new Promise((r) => setTimeout(r, 60));
           return {
             url: request.url,
@@ -182,6 +206,59 @@ test('preload="none" suspends before fetching anything, and play() goes on', asy
   );
   assert.deepEqual(told, ['suspend', 1, 0, 2, 'meta']);
   assert.equal(fetched.filter((u) => u.endsWith('clip.mp4')).length, 1);
+});
+
+test("captureStream() holds a track of each kind its source's container names, ended and removed with the playback and made anew as it plays again", async () => {
+  // Media Capture from DOM Elements, 2: a track ends before it is removed,
+  // in a task of its own; a stream asked for later holds the tracks at once
+  const out = await page(
+    `<script>${OUT}
+       var v = document.createElement('video');
+       var r = [];
+       var stream = v.captureStream();
+       stream.onaddtrack = function (e) { r.push('add ' + e.track.kind); };
+       stream.onremovetrack = function (e) {
+         r.push('remove ' + e.track.kind + ' ' + e.track.readyState);
+       };
+       v.onended = function () {
+         r.push('ended');
+         setTimeout(function () {
+           r.push(stream.getTracks().length, stream.active);
+           v.play();
+           setTimeout(function () {
+             r.push(stream.getTracks().length);
+             var a = document.createElement('audio');
+             a.src = 'a.mp4';
+             a.onloadedmetadata = function () {
+               r.push(a.captureStream().getTracks().map(function (t) {
+                 return t.kind;
+               }));
+               out(r);
+             };
+           }, 50);
+         }, 50);
+       };
+       v.onloadedmetadata = function () {
+         r.push(stream.getVideoTracks().length, stream.getAudioTracks().length);
+         v.play();
+       };
+       v.src = 'av.mp4';</script>`,
+  );
+  assert.deepEqual(out, [
+    'add video',
+    'add audio',
+    1,
+    1,
+    'ended',
+    'remove video ended',
+    'remove audio ended',
+    0,
+    false,
+    'add video',
+    'add audio',
+    2,
+    ['audio'],
+  ]);
 });
 
 test("the document's load waits for a media element still choosing its source", async () => {
