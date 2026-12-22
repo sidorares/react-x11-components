@@ -1133,6 +1133,10 @@ export function installDom(
    *  properties, which is its text a word at a time, so none is asked about
    *  (`ScriptEngine.exec`). */
   let namesUnheard = false;
+  /** Whether a frame's window of this realm's is being asked for a name,
+   *  which the page's named properties object, which the frame's window
+   *  inherits through `Window.prototype`, answers nothing for. */
+  let pageNamesQuiet = false;
   /** What another origin's script threw, told as HTML has it (8.1.4.6): that
    *  something was, with nothing of it, which never reaches this realm. */
   const reportMuted = (): void => {
@@ -20075,7 +20079,13 @@ export function installDom(
    *  document may run no script of its own; null where the runtime refuses
    *  the proxy (`namedAccessWorks`). Set below, with what it reads. */
   let windowNames:
-    ((base: Any, docOf: () => Any, framesOf: () => Any[]) => Any) | null = null;
+    | ((
+        base: Any,
+        docOf: () => Any,
+        framesOf: () => Any[],
+        own?: boolean,
+      ) => Any)
+    | null = null;
   /** The window each frame's document has (HTML 7.2.2), made as it is
    *  first reached. */
   const frameWindows = new WeakMap<object, Any>();
@@ -67165,17 +67175,26 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
-  windowNames = (base: Any, docOf: () => Any, framesOf: () => Any[]): Any => {
+  windowNames = (
+    base: Any,
+    docOf: () => Any,
+    framesOf: () => Any[],
+    /** Whether it is the window's named properties object (Web IDL 3.7.4),
+     *  under `Window.prototype`, where a frame's window has its own above. */
+    own = false,
+  ): Any => {
     const lookup = (key: string | symbol, receiver: Any = null): Any => {
       if (namesUnheard) return undefined;
       if (typeof key !== 'string' || !key || workerLocation) return undefined;
       // an index is a frame's window, ahead of any name, and only on the
-      // window itself: on its prototype a number is a name (HTML 7.2.3.3)
+      // window itself: on its prototype a number is a name (HTML 7.2.3.3).
+      // The named properties object is asked from the window and from
+      // `Window.prototype` alike, and a read names the window it is of
       const first = key.charCodeAt(0);
       if (
         first >= 48 &&
         first <= 57 &&
-        receiver !== named &&
+        (own ? receiver === G : receiver !== named) &&
         `${+key}` === key
       ) {
         const frame = framesOf()[+key];
@@ -67217,30 +67236,76 @@ export function installDom(
     // has not got, another origin's among them, so the builtins are this
     // realm's as it starts, and a handler inherits no trap from
     // `Object.prototype` (`namesUnheard`)
-    const { get: getOf, getOwnPropertyDescriptor: ownOf, has: hasIn } = Reflect;
-    const named: Any = new Proxy(Object.create(base), {
+    const {
+      get: getOf,
+      getOwnPropertyDescriptor: ownOf,
+      has: hasIn,
+      getPrototypeOf: protoOf,
+    } = Reflect;
+    const target = Object.create(base);
+    // what a frame's window inherits passes `Window.prototype`, and the
+    // page's named properties object under it answers nothing while a
+    // frame's window is asked (`pageNamesQuiet`)
+    const above = (fn: () => Any): Any => {
+      if (own) return fn();
+      const was = pageNamesQuiet;
+      pageNamesQuiet = true;
+      try {
+        return fn();
+      } finally {
+        pageNamesQuiet = was;
+      }
+    };
+    const inherited = (key: string | symbol): boolean =>
+      above(() => hasIn(target, key));
+    const unheard = (): boolean => own && pageNamesQuiet;
+    if (own) {
+      Object.defineProperty(target, Symbol.toStringTag, {
+        value: 'WindowProperties',
+        configurable: true,
+      });
+    }
+    const named: Any = new Proxy(target, {
       __proto__: null,
       has: (target: Any, key: string | symbol) =>
-        hasIn(target, key) || lookup(key) !== undefined,
+        inherited(key) || (!unheard() && lookup(key) !== undefined),
       get: (target: Any, key: string | symbol, receiver: Any) =>
-        hasIn(target, key)
+        inherited(key)
           ? getOf(target, key, receiver)
-          : lookup(key, receiver),
+          : unheard()
+            ? undefined
+            : lookup(key, receiver),
+      // a name is visible only where nothing the object inherits has it
+      // (Web IDL 3.10, "named property visibility")
       getOwnPropertyDescriptor: (target: Any, key: string | symbol) => {
-        const own = ownOf(target, key);
-        if (own) return own;
+        if (inherited(key)) return ownOf(target, key);
+        if (unheard()) return undefined;
         const value = lookup(key);
         return value === undefined
           ? undefined
           : { value, writable: true, enumerable: false, configurable: true };
       },
+      // the named properties object takes nothing (Web IDL 3.7.4)
+      ...(own && {
+        defineProperty: () => false,
+        deleteProperty: () => false,
+        preventExtensions: () => false,
+        setPrototypeOf: (target: Any, proto: Any) => proto === protoOf(target),
+      }),
     } as Any);
     return named;
   };
+  // the window's own are its named properties object, between
+  // `Window.prototype` and `EventTarget.prototype` (Web IDL 3.7.4)
   if (namedAccess) {
     Object.setPrototypeOf(
-      G,
-      windowNames(Object.getPrototypeOf(G), () => document, windowFrames),
+      Window.prototype,
+      windowNames(
+        Object.getPrototypeOf(Window.prototype),
+        () => document,
+        windowFrames,
+        true,
+      ),
     );
   }
 
