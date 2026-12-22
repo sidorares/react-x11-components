@@ -593,6 +593,26 @@ test("an opener that sends its window to a javascript: URL is held to its own po
   assert.ok(!s.logs.some((l) => l.includes('heard')));
 });
 
+test("a refresh written into a window's about:blank sends the window where it names", async () => {
+  // WPT's fetch/metadata/generated/element-meta-refresh: what is written
+  // into a window's about:blank is put in its place with no load of its
+  // own, and the refresh ran only at a document's load
+  const s = await scene(
+    pressed(`
+      addEventListener('message', (e) => console.log('heard', e.data));
+      const w = window.open();
+      w.document.open();
+      w.document.write('<meta http-equiv="Refresh" content="0; URL=${APP}r">');
+      w.document.close();
+    `),
+    {
+      [`${APP}r`]: `<!doctype html><script>opener.postMessage('arrived ' + location.href, '*')</script>`,
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('heard'), `arrived ${APP}r`);
+});
+
 test('window.open answers at once with a document a page may write', async () => {
   const s = await scene(
     pressed(`
