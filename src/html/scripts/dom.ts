@@ -27518,6 +27518,23 @@ export function installDom(
     }, el);
     mediaDetach(ask);
   };
+  /** HTML 4.8.11.5's resource fetch algorithm, for a resource some of
+   *  which has been read: a connection lost after media data came is
+   *  `MEDIA_ERR_NETWORK`, data that is corrupted `MEDIA_ERR_DECODE`, the
+   *  network idle and the resource kept. */
+  const mediaBroke = (el: Any, load: number, code: 2 | 3): void => {
+    const ask = askOf(el);
+    if (ask.load !== load) return;
+    mediaUnwatch(ask);
+    ask.error = new MediaError(code);
+    ask.network = 1;
+    mediaSync(el);
+    mediaTask(() => {
+      if (ask.load !== load) return;
+      fireMedia(el, 'error');
+      mediaDelay(el, false);
+    }, el);
+  };
   /** Three seconds from now, `stalled`, where nothing comes before
    *  (HTML 4.8.11.5, "is currently stalled"). */
   const mediaWatch = (el: Any): void => {
@@ -27569,7 +27586,13 @@ export function installDom(
           if (ask.load === load) fireMedia(el, 'durationchange');
         });
       },
-      failed: () => mediaFailed(el, load),
+      // MSE 3.3, end of stream with an error: before the element has its
+      // metadata the dedicated media source failure steps, after it a
+      // network error or corrupted data
+      failed: (error?: string) =>
+        error && ask.ready >= 1
+          ? mediaBroke(el, load, error === 'network' ? 2 : 3)
+          : mediaFailed(el, load),
       metadata(duration: number, width: number, height: number): void {
         ask.duration = duration;
         ask.width = width;
