@@ -509,3 +509,29 @@ metric(
     assert.ok(over < under, `over at ${over}, under at ${under}`);
   },
 );
+
+metric(
+  'an annotation’s padding, border and margin down the column take room there',
+  async () => {
+    // an interlinear annotation is a box in the column's block axis (CSS
+    // Ruby 1, 3.3), and its `<rt>`'s edges there move it off the base
+    // (WPT's interlinear-block-margin-box)
+    const gap = async (rt: string) => {
+      const { node } = await render(
+        `<p id=p style="font: 20px/3 sans-serif"><ruby>a<rt style="${rt}">` +
+          'b</rt></ruby></p>',
+      );
+      const [column] = columnsIn(boxIn(view(node), 'p')).map(parts);
+      return column.base.y - column.annotations[0].y;
+    };
+    const plain = await gap('');
+    for (const [rt, by] of [
+      ['padding-bottom: 5px', 5],
+      ['border-bottom: 7px solid transparent', 7],
+      ['margin-bottom: 11px', 11],
+    ] as const) {
+      const moved = await gap(rt);
+      assert.ok(Math.abs(moved - plain - by) < 0.01, `${rt}: ${moved - plain}`);
+    }
+  },
+);

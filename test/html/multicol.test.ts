@@ -953,6 +953,23 @@ test('a float that outlasts the flow beside it is cut where the column ends', as
   assert.deepStrictEqual(at(el, 'b', 'm'), [120, 0, 80, 40], 'and the box');
 });
 
+test('a float that holds something to break between, in a box that sets no lines, is broken as a block is', async () => {
+  // css-break/float-001: a float 200px tall holding a block 160px tall,
+  // which went whole and ran past the first column's foot
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m" style="columns:2"><div id="f" style="float:left;' +
+      'width:100%;height:200px"><div id="c" style="height:160px"></div>' +
+      '</div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(piecesAt(el, 'c', 'm'), [
+    [0, 0, 50, 100],
+    [50, 0, 50, 60],
+  ]);
+});
+
 metric(
   'a line set below a float is a line of its block still, and the room above it is cut',
   async () => {
@@ -1833,6 +1850,25 @@ test('the items of a flex row are each cut where the columns end', async () => {
     [35, 0, 15, 100],
     [60, 0, 15, 50],
   ]);
+});
+
+test('the room a flex row leaves between its items is cut by the columns as room is, and an item at the end of its line stays there', async () => {
+  // single-line-row-flex-fragmentation-043: the line is 280px tall, one
+  // item at its start and one at its end, with nothing between them. The
+  // room went with no unit, and the item at its end stood in the second
+  // column's top, under the first
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m"><div style="display:flex;height:280px">' +
+      '<div id="a" style="contain:size;width:10px;height:40px;' +
+      'align-self:start"></div><div id="b" style="contain:size;width:10px;' +
+      'height:40px;align-self:end"></div></div></div>',
+    200,
+  );
+  const el = view(node);
+  const m = boxOf(el, 'm');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x - m.x, b.y - m.y], [60, 40]);
 });
 
 test("a flex container's items break however tall its height holds it, and what a break pushes on grows the item", async () => {
