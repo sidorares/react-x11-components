@@ -44,6 +44,7 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
+import type { installSpeech } from './speech.js';
 import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
@@ -141,6 +142,7 @@ export function installDom(
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
+  speechApi: typeof installSpeech,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -68635,6 +68637,49 @@ export function installDom(
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placePressure();
+
+  // --- speech ---------------------------------------------------------------------
+  //
+  // `speech.ts`: the Web Speech API, which speaks through nothing and
+  // recognizes nothing.
+  const SPEECH = speechApi({
+    EventTarget,
+    Event,
+    DOMException,
+    idlAttributes,
+    handlerProperty,
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    activated: () => stickyActivation,
+    hasTransientActivation: () => hasTransientActivation(),
+    now: () => Number(G.performance?.now?.()) || 0,
+  });
+  /** `speech.ts`'s interfaces, and `window.speechSynthesis`: a window's. */
+  const placeSpeech = (): void => {
+    for (const name of SPEECH.names) delete G[name];
+    delete G.speechSynthesis;
+    const made = SPEECH.interfaces(
+      workerGlobal,
+      call('secureContext') === true,
+    );
+    for (const name of Object.keys(made)) define(name, made[name]);
+    if (workerGlobal) return;
+    const get = function () {
+      return SPEECH.synthesis();
+    };
+    Object.defineProperty(get, 'name', { value: 'get speechSynthesis' });
+    Object.defineProperty(G, 'speechSynthesis', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  placeSpeech();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -71405,6 +71450,7 @@ export function installDom(
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
       placePressure(service);
+      placeSpeech();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's

@@ -5625,6 +5625,18 @@ A record goes to an observer where the state changed, or, with a `sampleInterval
 A worker's observers read the page's source across the thread, and a dedicated worker is held to its owner's `compute-pressure` policy.
 Nothing reaches a document that is hidden, or whose focus is in a frame of another origin.
 
+### Speech
+
+The Web Speech API is there, and reaches no machine.
+
+`speechSynthesis`, `SpeechSynthesisUtterance` and their events are any window's.
+Synthesis speaks through nothing: `getVoices()` is empty, and an utterance runs through the queue as one would, `start`, `pause` and `resume` as it is paused and resumed, then `end`, each in a task of its own, with no sound.
+A first `speak()` with no user activation behind the page is refused with a `not-allowed` error, as Chromium refuses it.
+
+`SpeechRecognition`, its events, `SpeechGrammarList` and `SpeechRecognitionPhrase` are a secure window's.
+There is no recognizer: `start()` ends in an `error` event of `service-not-allowed`, then `end`.
+`available()` answers `unavailable` once its language tags are tags, and `install()` false, where the `install-on-device-speech-recognition` policy lets a document ask.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
