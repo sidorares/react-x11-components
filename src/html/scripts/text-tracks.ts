@@ -1665,6 +1665,7 @@ export function installTextTracks(D: TextTrackDeps): {
         const v = vttState(cue);
         shown.push({
           id: cueState(cue).order,
+          ...(cueState(cue).id ? { ident: cueState(cue).id } : {}),
           nodes: cueNodes(v.text, time),
           vertical: v.vertical,
           snap: v.snapToLines,
