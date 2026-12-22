@@ -133,13 +133,22 @@ export function installMse(deps: MseDeps): MseInstalled {
     return s;
   };
 
+  /** Web IDL 3.7.6: an attribute of these interfaces read or set on an
+   *  object that is none of them is a `TypeError`. */
+  const branded = (self: Any): void => {
+    if (!self || typeof self !== 'object' || !apply(wmGet, slots, [self])) {
+      throw illegal();
+    }
+  };
   /** An event handler IDL attribute, which the realm's `EventTarget`
    *  runs from `_handlers` as it dispatches. */
   const handler = (proto: Any, name: string): void => {
     const get = function (this: Any) {
+      branded(this);
       return this._handlers[name] ?? null;
     };
     const set = function (this: Any, fn: Any) {
+      branded(this);
       setHandler(
         this,
         name,
@@ -248,6 +257,47 @@ export function installMse(deps: MseDeps): MseInstalled {
     `Failed to execute '${method}' on 'SourceBuffer': ${message}`;
   const sbInvalid = (method: string, message: string): Any =>
     new DOMException(sbFailed(method, message), 'InvalidStateError');
+  /** A `double` attribute's value (Web IDL 3.2.5): no infinity, no NaN. */
+  const finite = (v: Any, name: string): number => {
+    const n = +v;
+    if (!Number.isFinite(n)) {
+      throw typeError(
+        `Failed to set the '${name}' property on 'SourceBuffer': The provided double value is non-finite.`,
+      );
+    }
+    return n;
+  };
+  /** What an attribute of a buffer asks before it changes (MSE 3.2): the
+   *  buffer still its source's, and nothing under way. */
+  const unchanging = (s: Any, name: string): void => {
+    const context = `Failed to set the '${name}' property on 'SourceBuffer'`;
+    if (s.removed) {
+      throw new DOMException(
+        `${context}: This SourceBuffer has been removed from the parent media source.`,
+        'InvalidStateError',
+      );
+    }
+    if (s.updating) {
+      throw new DOMException(
+        `${context}: This SourceBuffer is still processing an 'appendBuffer' or 'remove' operation.`,
+        'InvalidStateError',
+      );
+    }
+  };
+  /** And `mode` and `timestampOffset` besides: a source that has ended is
+   *  open again (MSE 3.2, steps 3 and 4). */
+  const settable = (s: Any, name: string): void => {
+    unchanging(s, name);
+    reopen(s.source);
+  };
+  /** MSE 3.2 and 3.5: "if the readyState attribute of the parent media source is in
+   *  the 'ended' state": `open`, and `sourceopen` in a task. */
+  const reopen = (source: Any): void => {
+    const media = slotOf(source, 'source');
+    if (media.state !== 'ended') return;
+    media.state = 'open';
+    task(() => fire(source, new Event('sourceopen')));
+  };
 
   class SourceBuffer extends EventTarget {
     constructor(
@@ -284,44 +334,96 @@ export function installMse(deps: MseDeps): MseInstalled {
     get updating(): boolean {
       return slotOf(this, 'sourceBuffer').updating;
     }
+    /** MSE 3.2: none once removed; the same object while what it holds
+     *  is. */
     get buffered(): Any {
-      return timeRanges(slotOf(this, 'sourceBuffer').ranges);
+      const s = slotOf(this, 'sourceBuffer');
+      if (s.removed) {
+        throw new DOMException(
+          "Failed to read the 'buffered' property from 'SourceBuffer': This SourceBuffer has been removed from the parent media source.",
+          'InvalidStateError',
+        );
+      }
+      if (s.bufferedOf !== s.ranges) {
+        s.bufferedOf = s.ranges;
+        s.bufferedRanges = timeRanges(s.ranges);
+      }
+      return s.bufferedRanges;
     }
     get mode(): string {
       return slotOf(this, 'sourceBuffer').mode;
     }
+    /** MSE 3.2, setting `mode`. */
     set mode(v: Any) {
       const s = slotOf(this, 'sourceBuffer');
       const mode = `${v}`;
-      if (mode === 'segments' || mode === 'sequence') s.mode = mode;
+      // an enumeration's attribute ignores what is none of its values
+      if (mode !== 'segments' && mode !== 'sequence') return;
+      settable(s, 'mode');
+      s.mode = mode;
     }
     get timestampOffset(): number {
       return slotOf(this, 'sourceBuffer').offset;
     }
+    /** MSE 3.2, setting `timestampOffset`. */
     set timestampOffset(v: Any) {
-      slotOf(this, 'sourceBuffer').offset = +v;
+      const s = slotOf(this, 'sourceBuffer');
+      const offset = finite(v, 'timestampOffset');
+      settable(s, 'timestampOffset');
+      s.offset = offset;
     }
     get appendWindowStart(): number {
       return slotOf(this, 'sourceBuffer').windowStart;
     }
+    /** MSE 3.2, setting `appendWindowStart`. */
     set appendWindowStart(v: Any) {
-      slotOf(this, 'sourceBuffer').windowStart = +v;
+      const s = slotOf(this, 'sourceBuffer');
+      const start = finite(v, 'appendWindowStart');
+      unchanging(s, 'appendWindowStart');
+      if (start < 0 || start >= s.windowEnd) {
+        throw typeError(
+          `Failed to set the 'appendWindowStart' property on 'SourceBuffer': The value provided (${start}) is outside the range [0, ${s.windowEnd}).`,
+        );
+      }
+      s.windowStart = start;
     }
     get appendWindowEnd(): number {
       return slotOf(this, 'sourceBuffer').windowEnd;
     }
+    /** MSE 3.2, setting `appendWindowEnd`. */
     set appendWindowEnd(v: Any) {
-      slotOf(this, 'sourceBuffer').windowEnd = +v;
+      const s = slotOf(this, 'sourceBuffer');
+      const end = +v;
+      unchanging(s, 'appendWindowEnd');
+      if (end !== end) {
+        throw typeError(
+          "Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided is NaN.",
+        );
+      }
+      if (end <= s.windowStart) {
+        throw typeError(
+          `Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided (${end}) is less than or equal to the minimum value (${s.windowStart}).`,
+        );
+      }
+      s.windowEnd = end;
     }
     /** MSE 3.5, `appendBuffer`: the bytes on the host's side at once, and
      *  what they came to told a task later, as a parser's would be. */
     appendBuffer(data: Any): void {
       const s = slotOf(this, 'sourceBuffer');
       let bytes: Any = null;
+      // a `BufferSource` with no [AllowShared]: a shared buffer is none,
+      // and a detached one holds nothing
       if (isView(data)) {
-        bytes = new Uint8(data.buffer, data.byteOffset, data.byteLength);
+        const tag = apply(classOf, data.buffer, []);
+        if (tag === '[object ArrayBuffer]') {
+          bytes =
+            data.buffer.byteLength === 0 && data.byteLength === 0
+              ? new Uint8(0)
+              : new Uint8(data.buffer, data.byteOffset, data.byteLength);
+        }
       } else if (apply(classOf, data, []) === '[object ArrayBuffer]') {
-        bytes = new Uint8(data);
+        bytes = data.byteLength === 0 ? new Uint8(0) : new Uint8(data);
       }
       if (!bytes) {
         throw typeError(
@@ -344,10 +446,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       const media = slotOf(s.source, 'source');
-      if (media.state === 'ended') {
-        media.state = 'open';
-        task(() => fire(s.source, new Event('sourceopen')));
-      }
+      reopen(s.source);
       // a feed is told the buffer's attributes, which its frames are
       // processed by (MSE 3.5.8), and where the clock is
       const told = parse(
@@ -472,11 +571,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           'NotSupportedError',
         );
       }
-      const media = slotOf(s.source, 'source');
-      if (media.state === 'ended') {
-        media.state = 'open';
-        task(() => fire(s.source, new Event('sourceopen')));
-      }
+      reopen(s.source);
     }
     /** MSE 3.5, `remove`. */
     remove(start: Any, end: Any): void {
@@ -512,6 +607,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           ),
         );
       }
+      reopen(s.source);
       s.updating = true;
       s.removing = true;
       const told = parse(host('mseRemove', s.id, from, to));
@@ -630,6 +726,16 @@ export function installMse(deps: MseDeps): MseInstalled {
         );
       }
       if (s.state !== 'open') throw notOpen(context);
+      if (
+        slotOf(s.buffers, 'list').items.some(
+          (b: Any) => apply(wmGet, slots, [b]).updating === true,
+        )
+      ) {
+        throw new DOMException(
+          `${context}: The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.`,
+          'InvalidStateError',
+        );
+      }
       if (duration === s.duration) return;
       s.duration = duration;
       s.element.durationChanged(duration);
@@ -648,18 +754,23 @@ export function installMse(deps: MseDeps): MseInstalled {
           failed('addSourceBuffer', 'The type provided is empty'),
         );
       }
-      const opened =
-        s.state === 'closed'
-          ? { id: 0 }
-          : parse(
-              host(
-                'mseOpen',
-                named,
-                s.element.id,
-                s.element.src,
-                s.element.time(),
-              ),
-            );
+      // a type nothing takes before a closed source (MSE 3.3, steps 2
+      // and 4)
+      if (s.state === 'closed') {
+        if (host('mseSupports', named) !== true) {
+          throw new DOMException(
+            failed(
+              'addSourceBuffer',
+              `The type provided ('${named}') is unsupported.`,
+            ),
+            'NotSupportedError',
+          );
+        }
+        throw notOpen("Failed to execute 'addSourceBuffer' on 'MediaSource'");
+      }
+      const opened = parse(
+        host('mseOpen', named, s.element.id, s.element.src, s.element.time()),
+      );
       const id = Number(opened.id);
       if (!id) {
         throw new DOMException(
@@ -696,7 +807,10 @@ export function installMse(deps: MseDeps): MseInstalled {
           ),
         );
       }
-      if (held.source !== this) {
+      if (
+        held.source !== this ||
+        !slotOf(s.buffers, 'list').items.includes(sourceBuffer)
+      ) {
         throw new DOMException(
           failed(
             'removeSourceBuffer',
