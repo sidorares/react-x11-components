@@ -8931,6 +8931,38 @@ for (const [error, code] of [
   });
 }
 
+test("a MediaSource's element can seek in all of a finite stream, and in an infinite one's live seekable range", async () => {
+  // WPT's mediasource-seekable and mediasource-liveseekable
+  const doc = await hosted(
+    '<video id="v"></video><p id="out"></p><script>' +
+      'function seek() { var s = v.seekable, out = [];' +
+      '  for (var i = 0; i < s.length; i++) out.push(s.start(i) + "-" + s.end(i));' +
+      '  return out.join(",") || "none" }' +
+      'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+      'ms.addEventListener("sourceopen", function () {' +
+      '  r.push(seek());' +
+      '  ms.duration = Infinity;' +
+      '  r.push(seek());' +
+      '  ms.setLiveSeekableRange(1, 2);' +
+      '  r.push(seek());' +
+      '  ms.clearLiveSeekableRange();' +
+      '  r.push(seek());' +
+      '  ms.duration = 5;' +
+      '  r.push(seek());' +
+      '  document.getElementById("out").textContent = JSON.stringify(r);' +
+      '});' +
+      'v.src = URL.createObjectURL(ms);' +
+      '</script>',
+    {
+      network: true,
+      canPlayType: (type) => (/mpegurl|^video\/mp4/i.test(type) ? 'maybe' : ''),
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text, doc.logs.join('\n'));
+  assert.deepEqual(JSON.parse(text), ['none', 'none', '1-2', 'none', '0-5']);
+});
+
 test("a SourceBuffer's attributes and a MediaSource's methods make MSE's checks: removed, updating, closed, a double that is not finite, and ended opened again", async () => {
   // WPT's mediasource-timestamp-offset, -appendwindow, -sourcebuffer-mode,
   // -buffered, -closed, -removesourcebuffer and -appendbuffer-sharedarraybuffer
@@ -26405,7 +26437,8 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
       true,
       null,
       false,
-      'fs,fs',
+      // the exit's own event comes at the update after its promise settles
+      'fs',
     ],
     doc.logs.join('\n'),
   );
@@ -26436,7 +26469,9 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    'error|TypeError',
+    // the promise rejects before `fullscreenerror` is told (WPT's
+    // element-request-fullscreen-timing)
+    'TypeError',
     'no press yet',
   );
   await userEvent.click(screen.getByRole('button') as DrawnNode);
@@ -26473,6 +26508,44 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'after request null|change true|rect TypeError|1',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a fullscreen request settles before its fullscreenchange, and the fullscreen element taken out exits all of the fullscreen at the next update', async () => {
+  // Fullscreen 2, "run the fullscreen steps" and the removing steps: a page
+  // that awaits its request and then listens hears the change (WPT's
+  // fullscreen-pseudo-class), and removing the fullscreen element leaves
+  // the one under it fullscreen until the change is told, at the document
+  // (WPT's remove-last)
+  const doc = await hosted(
+    '<p id="out"></p><div id="first"><div id="last"></div></div>' +
+      '<input type="button" id="b" value="go"><input type="button" id="c" value="again">' +
+      '<script>' +
+      'var first = document.getElementById("first"), last = document.getElementById("last"), r = [];' +
+      'var change = function () { return new Promise(function (go) { document.addEventListener("fullscreenchange", go, { once: true }); }); };' +
+      'document.getElementById("b").onclick = function () {' +
+      '  first.requestFullscreen().then(change).then(function () { r.push(document.fullscreenElement === first); });' +
+      '};' +
+      'document.getElementById("c").onclick = function () {' +
+      '  last.requestFullscreen().then(change).then(function () {' +
+      '    last.remove();' +
+      '    r.push(document.fullscreenElement === first);' +
+      '    return change();' +
+      '  }).then(function (e) {' +
+      '    r.push(document.fullscreenElement, e.target === document);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  const [go, again] = screen.getAllByRole('button') as DrawnNode[];
+  await userEvent.click(go);
+  await new Promise((r) => setTimeout(r, 300));
+  await userEvent.click(again);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true||true',
     doc.logs.join('\n'),
   );
 });
