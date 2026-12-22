@@ -27398,6 +27398,7 @@ export class HtmlViewNode extends Node {
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       reframe: AnimatedImage.reframe,
+      imagesArrived: this._resources.arrivals,
       framePicture: !this._props().embeddedView
         ? undefined
         : this._vt

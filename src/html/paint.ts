@@ -567,6 +567,10 @@ export interface PaintOptions {
   litReplaced?: ReadonlyMap<Box, readonly string[]>;
   /** A decoded image for an element, when the host has one. */
   imageFor(box: Box): unknown | null;
+  /** How many resources have landed: what is read back of what is painted
+   *  behind a box is kept until one does (`makeBackdrop`), which no change
+   *  to the tree says. */
+  imagesArrived?: number;
   /** An image as a draw whose longest side is `side` device pixels wants
    *  it: a frame of an animation made no larger than that, where it is
    *  large, and any other image itself. */
@@ -5876,7 +5880,17 @@ function makeBackdrop(
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
   const across = Math.max(1, Math.ceil(w / k));
   const down = Math.max(1, Math.ceil(h / k));
-  const pad = Math.ceil((3 * filter.blur) / k);
+  // what each pixel of the surface stands for, across and down: the box
+  // over a whole number of them, where `k` would reach past its far edges
+  // into what is beside it, which the blur then brought in (WPT's
+  // filter-effects/backdrop-filter-boundary)
+  const kx = w / across;
+  const ky = h / down;
+  const kk = (kx + ky) / 2;
+  // and as far out as the blur reaches in those pixels, and one more: one
+  // short, a large blur drew in the transparent past the margin, and what
+  // was behind showed through it (`blur(96px)` there)
+  const pad = Math.ceil((3 * filter.blur) / Math.min(kx, ky)) + 1;
   const outW = across + 2 * pad;
   const outH = down + 2 * pad;
   if (outW > RASTER_SIDE || outH > RASTER_SIDE) return null;
@@ -5898,7 +5912,7 @@ function makeBackdrop(
   const to = out.getContext('2d') as PaintContext & { filter?: string };
   const css = [
     filter.blur > 0
-      ? `blur(${Math.round((filter.blur / k) * 1000) / 1000}px)`
+      ? `blur(${Math.round((filter.blur / kk) * 1000) / 1000}px)`
       : '',
     filter.colours,
   ]
@@ -5917,19 +5931,35 @@ function makeBackdrop(
   let kept: Filtered | null = null;
   if (reading) {
     const key =
+      // and an image that lands after the read is in the next one: kept by
+      // the tree alone, a backdrop over an image read before it came drew
+      // the canvas for good (WPT's filter-effects/backdrop-filter-boundary)
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
+      `${root.imagesArrived ?? 0} ` +
       `${filter.colours} ${filter.blur}`;
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
       return backdropPending(
-        readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
+        readBackdrop(
+          store!,
+          kept,
+          box,
+          x,
+          y,
+          kx,
+          ky,
+          pad,
+          outW,
+          outH,
+          filter.blur,
+        ),
         kept,
         at,
       );
     }
   }
-  const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
+  const matrix: Matrix = [1 / kx, 0, 0, 1 / ky, -x / kx, -y / ky];
   const until = { box, reached: false };
   on.save();
   on.transform(...matrix);
@@ -5990,7 +6020,19 @@ function makeBackdrop(
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
     return backdropPending(
-      readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
+      readBackdrop(
+        store!,
+        kept,
+        box,
+        x,
+        y,
+        kx,
+        ky,
+        pad,
+        outW,
+        outH,
+        filter.blur,
+      ),
       kept,
       at,
     );
@@ -6003,8 +6045,8 @@ function makeBackdrop(
     down,
     x,
     y,
-    width: across * k,
-    height: down * k,
+    width: across * kx,
+    height: down * ky,
   };
 }
 
@@ -6035,7 +6077,8 @@ function readBackdrop(
   box: Box,
   x: number,
   y: number,
-  k: number,
+  kx: number,
+  ky: number,
   pad: number,
   outW: number,
   outH: number,
@@ -6047,7 +6090,7 @@ function readBackdrop(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
   const colour = colourOf(list);
-  const blur = deviation / k;
+  const blur = deviation / ((kx + ky) / 2);
   const matrices = colour?.matrices ?? [];
   const surface = store.filtered(
     kept,
@@ -6061,10 +6104,10 @@ function readBackdrop(
     kept: true,
     across: outW,
     down: outH,
-    x: x - pad * k,
-    y: y - pad * k,
-    width: outW * k,
-    height: outH * k,
+    x: x - pad * kx,
+    y: y - pad * ky,
+    width: outW * kx,
+    height: outH * ky,
   };
 }
 
