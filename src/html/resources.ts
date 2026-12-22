@@ -28,7 +28,6 @@ import {
   webpAnimation,
 } from './animated.js';
 import { readApng } from './apng.js';
-import type { DecodePng } from './apng.js';
 import { readAnimatedWebP } from './webp.js';
 import {
   crcsMended,
@@ -37,8 +36,8 @@ import {
   keyMasked,
 } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
-import type { DecodeStill } from './webp.js';
 import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from './png-colour.js';
+import { pngStills, webpStills } from './image-stills.js';
 import { jpegProfile, profileTransform } from './icc.js';
 import type { ColourTransform } from './icc.js';
 import {
@@ -1243,66 +1242,6 @@ function animatedImage(
   } catch {
     return null;
   }
-}
-
-let stills: Promise<DecodeStill> | null = null;
-
-/** image-in-browser's WebP decoder, for one frame at a time (`stillOf`):
- *  straight RGBA, or null for a frame that does not decode. */
-function webpStills(): Promise<DecodeStill> {
-  stills ??= import('image-in-browser/lib/src/formats/webp-decoder.js').then(
-    ({ WebPDecoder }) =>
-      (bytes: Uint8Array) => {
-        try {
-          const decoded = new WebPDecoder().decode({ bytes, frameIndex: 0 });
-          if (!decoded) return null;
-          const { width, height } = decoded;
-          // order 0 is ChannelOrder.rgba
-          const data = decoded.getBytes({ order: 0 });
-          return data.length === width * height * 4
-            ? { width, height, data }
-            : null;
-        } catch {
-          return null;
-        }
-      },
-  );
-  return stills;
-}
-
-let pngs: Promise<DecodePng> | null = null;
-
-/** image-in-browser's PNG decoder, for one frame of an animated PNG at a
- *  time (`apng.ts`): straight RGBA, or null for a frame that does not
- *  decode. A frame of a palette, of grey or of 16 bits is converted to
- *  8-bit RGBA, its palette's transparency kept. */
-function pngStills(): Promise<DecodePng> {
-  pngs ??= import('image-in-browser/lib/src/formats/png-decoder.js').then(
-    ({ PngDecoder }) =>
-      (bytes: Uint8Array) => {
-        try {
-          const decoded = new PngDecoder().decode({ bytes });
-          if (!decoded) return null;
-          // format 3 is Format.uint8; order 0 is ChannelOrder.rgba
-          const rgba =
-            decoded.format === 3 &&
-            decoded.numChannels === 4 &&
-            !decoded.hasPalette
-              ? decoded
-              : decoded.convert({ format: 3, numChannels: 4, alpha: 255 });
-          const { width, height } = rgba;
-          const data = rgba.getBytes({ order: 0 });
-          if (data.length !== width * height * 4) return null;
-          // a frame is in the space the file's `cICP` names, which every
-          // frame's still carries (`stillOf`)
-          if (pngColourSpace(bytes)) p3ToSrgb(data);
-          return { width, height, data };
-        } catch {
-          return null;
-        }
-      },
-  );
-  return pngs;
 }
 
 /**
