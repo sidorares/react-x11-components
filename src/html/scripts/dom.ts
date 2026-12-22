@@ -66580,6 +66580,144 @@ export function installDom(
   }
   define('matchMedia', matchMedia);
   define('getComputedStyle', getComputedStyle);
+  // WebAssembly's type reflection (the JS API's type reflection proposal,
+  // which Firefox and Safari ship): a memory, a table, a global and a tag
+  // say the type they were made with through `type()`, and a memory's and
+  // a table's descriptor may name its `minimum` where it names `initial`.
+  // The runtime has none of it, so each constructor is a proxy whose
+  // construct trap is the native one's, with its `NewTarget`, and which its
+  // prototype names as its constructor. The native one is handed the
+  // descriptor through a proxy that notes what it reads, so each member is
+  // read once, in the order the runtime reads it, and what `type()` needs
+  // is converted only when it is asked
+  const wasmTypes = G.WebAssembly;
+  if (wasmTypes && typeof wasmTypes === 'object') {
+    const madeWith = new WeakMap<object, Record<string, Any>>();
+    /** The names a constructor's descriptor takes as a string, `funcref`
+     *  read as `anyfunc`, its old name, which is the only one this runtime
+     *  takes for a table's element or a global's value. */
+    const STRING_MEMBER: Record<string, string> = {
+      Table: 'element',
+      Global: 'value',
+    };
+    const noted = (
+      name: string,
+      descriptor: Any,
+      seen: Record<string, Any>,
+    ): Any => {
+      if (descriptor === null || typeof descriptor !== 'object') {
+        return descriptor;
+      }
+      const limits = name === 'Memory' || name === 'Table';
+      return new Proxy(descriptor, {
+        get(target: Any, key: PropertyKey): Any {
+          let value = Reflect.get(target, key);
+          if (key === 'initial' && limits) {
+            // `minimum` stands for `initial`, and never beside it
+            const minimum = Reflect.get(target, 'minimum');
+            if (minimum !== undefined) {
+              if (value !== undefined) {
+                throw new TypeError(
+                  `WebAssembly.${name}(): The properties 'initial' and 'minimum' are not allowed at the same time`,
+                );
+              }
+              value = minimum;
+            }
+          }
+          if (key === STRING_MEMBER[name] && value !== undefined) {
+            // converted here, where the runtime would, so a symbol throws
+            const text = `${value}`;
+            seen[key] = text === 'anyfunc' ? 'funcref' : text;
+            return text === 'funcref' ? 'anyfunc' : text;
+          }
+          if (typeof key === 'string') seen[key] = value;
+          return value;
+        },
+      });
+    };
+    const reflected = (
+      name: string,
+      describe: (made: Any, seen: Record<string, Any>) => Any,
+    ): void => {
+      const Native = wasmTypes[name];
+      if (typeof Native !== 'function') return;
+      const Kept: Any = new Proxy(Native, {
+        construct(target: Any, args: Any[], newTarget: Any): Any {
+          const seen: Record<string, Any> = {};
+          const made: Any = Reflect.construct(
+            target,
+            [noted(name, args[0], seen), ...args.slice(1)],
+            newTarget === Kept ? target : newTarget,
+          );
+          madeWith.set(made, seen);
+          return made;
+        },
+      });
+      Object.defineProperty(wasmTypes, name, {
+        value: Kept,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(Native.prototype, 'constructor', {
+        value: Kept,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(Native.prototype, 'type', {
+        value: {
+          type(this: Any): Any {
+            if (!(this instanceof Native)) {
+              throw new TypeError(
+                `WebAssembly.${name}.type(): Receiver is not a WebAssembly.${name}`,
+              );
+            }
+            return describe(this, madeWith.get(this) ?? {});
+          },
+        }.type,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+    };
+    // its limits, the minimum what it holds now, as it grows
+    reflected('Memory', (made, seen) => {
+      const out: Any = { minimum: made.buffer.byteLength / 65536 };
+      if (seen.maximum !== undefined) out.maximum = Number(seen.maximum);
+      out.shared =
+        'shared' in seen
+          ? !!seen.shared
+          : Object.prototype.toString.call(made.buffer) ===
+            '[object SharedArrayBuffer]';
+      return out;
+    });
+    reflected('Table', (made, seen) => {
+      const out: Any = { minimum: made.length };
+      if (seen.maximum !== undefined) out.maximum = Number(seen.maximum);
+      out.element = seen.element ?? 'funcref';
+      return out;
+    });
+    // `mutable` before `value`, as the proposal's dictionary orders them
+    reflected('Global', (made, seen) => {
+      if ('value' in seen) {
+        return { mutable: !!seen.mutable, value: seen.value };
+      }
+      const v = made.value;
+      return {
+        mutable: false,
+        value:
+          typeof v === 'bigint'
+            ? 'i64'
+            : typeof v === 'number'
+              ? 'f64'
+              : 'externref',
+      };
+    });
+    reflected('Tag', (_made, seen) => ({
+      parameters: Array.from(seen.parameters ?? [], (p: Any) => `${p}`),
+    }));
+  }
   define('btoa', btoa);
   define('atob', atob);
   cssNamespace = {
