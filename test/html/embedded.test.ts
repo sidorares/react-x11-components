@@ -703,7 +703,12 @@ metric(
 /** A document whose host mounts a document of its own in its frame: a
  *  black square at its corner, on nothing. What it was asked, and the
  *  pixels at points of the window. */
-async function framedUnder(frameStyle: string, attributes = '') {
+async function framedUnder(
+  frameStyle: string,
+  attributes = '',
+  /** The page's own style, under the frame. */
+  page = '',
+) {
   const asked: EmbeddedRect[] = [];
   const frame =
     '<style>body{margin:0}</style>' +
@@ -714,7 +719,7 @@ async function framedUnder(frameStyle: string, attributes = '') {
       { style: { width: 300, height: 200 } },
       h(Html, {
         source:
-          '<style>body{margin:0}iframe{border:0;display:block;' +
+          `<style>body{margin:0;${page}}iframe{border:0;display:block;` +
           frameStyle +
           '}</style><iframe id="f" width="100" height="100"' +
           attributes +
@@ -747,6 +752,27 @@ test('a frame under a filter is drawn by the document, through the filter, its m
   assert.strictEqual(rect.veiled, true);
   assert.ok(isNear(await at(5, 5), [128, 128, 128], 8), 'the square, faded');
   assert.ok(isNear(await at(50, 50), [255, 255, 255], 8), 'the page');
+});
+
+test('a frame that blends is drawn by the document, blended, its mount veiled', async () => {
+  // a blend is of the pixels the document draws, which a mount over them is
+  // not: the frame was mounted, its black square unblended over the page
+  // (WPT's compositing/mix-blend-mode-iframe-parent)
+  const { asked, at } = await framedUnder(
+    'mix-blend-mode:difference',
+    '',
+    'background:#ffff00',
+  );
+  const rect = asked.at(-1);
+  assert.ok(rect, 'the frame was asked about');
+  assert.strictEqual(rect.veiled, true);
+  for (let i = 0; i < 40 && !isNear(await at(5, 5), [255, 255, 0], 8); i++) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.ok(
+    isNear(await at(5, 5), [255, 255, 0], 8),
+    'black, the difference from yellow, is yellow',
+  );
 });
 
 test('a filter naming an SVG filter is left off a frame sandboxed into an origin of its own', async () => {

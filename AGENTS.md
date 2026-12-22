@@ -14026,6 +14026,10 @@ frames; one started on an element leaves them as they are.
 the pixels the document draws, which a mount is not, so a frame its filters
 alone keep from being mounted is mounted veiled and the document draws its
 picture in its box (`_filteredFramePicture`), where it drew nothing at all.
+So is a frame that blends, or is in a box that blends (`mountable`): a
+`mix-blend-mode` is of the pixels the document draws too, and a mount over
+them was drawn unblended. A video that blends keeps its poster for the same
+reason.
 A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
 or holding a frame of another origin anywhere in it (`_frameForeign`), is
 left off it, as browsers leave it, and the frame is mounted as though it
