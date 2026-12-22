@@ -8921,7 +8921,9 @@ test("a page's appended VP9 is a clip for the player where it plays that, and is
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.ok(text, doc.logs.join('\n'));
   const heard = JSON.parse(text) as (string | number | boolean)[];
-  assert.deepEqual(heard.slice(0, 4), [1, true, 1, 'updating:true']);
+  // in `activeSourceBuffers` only once its first segment selects a track
+  // (MSE 3.5.7)
+  assert.deepEqual(heard.slice(0, 4), [1, true, 0, 'updating:true']);
   assert.ok(heard.includes('buffered:1'), heard.join(' '));
   assert.ok(heard.includes('loadedmetadata:0.4:1'), heard.join(' '));
   assert.ok(heard.includes('sourceended:ended'), heard.join(' '));
@@ -8932,10 +8934,11 @@ test("a page's appended VP9 is a clip for the player where it plays that, and is
   doc.run(
     'document.getElementById("out").textContent = JSON.stringify([' +
       '  MediaSource.isTypeSupported(\'video/webm;codecs="vp9"\'),' +
-      '  v.videoWidth, v.videoHeight, v.buffered.length, v.buffered.start(0), v.networkState])',
+      '  v.videoWidth, v.videoHeight, v.buffered.length, v.buffered.start(0), v.networkState,' +
+      '  ms.activeSourceBuffers.length, ms.activeSourceBuffers[0] === ms.sourceBuffers[0]])',
   );
   const asked = await settled(doc, 'out', (t) => t.startsWith('[false'));
-  assert.deepEqual(JSON.parse(asked!), [false, 320, 180, 1, 0, 2]);
+  assert.deepEqual(JSON.parse(asked!), [false, 320, 180, 1, 0, 2, 1, true]);
 });
 
 /** What a clip page has heard (`APPENDS`' `r`), logged again until `done`
