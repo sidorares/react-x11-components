@@ -424,6 +424,41 @@ function avoids(value: string | undefined): boolean {
   return value === 'avoid' || value === 'avoid-column';
 }
 
+/** Whether what a block holds runs on past its bottom over the in-flow
+ *  box after it: the flow goes on from the block's bottom, and what it
+ *  holds is overflow that takes no part in where that flow breaks. */
+function overrunBySibling(box: Box): boolean {
+  const parent = box.parent;
+  if (!parent) return false;
+  const siblings = parent.children;
+  const reach = flowReach(box);
+  const bottom = box.y + box.height;
+  if (!(reach > bottom + EPS) || box.lines?.length) return false;
+  // and only one leaf of it, which started inside the block: what has
+  // places to break between past the block's bottom, its own lines or
+  // boxes, is broken where they are (WPT's css-break/break-between-
+  // avoid-011, orphans-in-parallel-flow)
+  let over = 0;
+  for (const child of box.children) {
+    if (child.outOfFlow || child.isFloat || child.kind === 'text') continue;
+    if (child.y + child.height <= bottom + EPS) continue;
+    if (
+      child.y >= bottom - EPS ||
+      child.children.length ||
+      child.lines?.length ||
+      (over += 1) > 1
+    ) {
+      return false;
+    }
+  }
+  for (let i = siblings.indexOf(box) + 1; i < siblings.length; i += 1) {
+    const next = siblings[i];
+    if (next.outOfFlow || next.isFloat || next.kind === 'text') continue;
+    return next.y < reach - EPS;
+  }
+  return false;
+}
+
 /** Make a unit end, for the breaks, no lower than a box it is in. */
 function clipped(unit: Unit, clip: number, stay = Infinity): Unit {
   if (unit.bottom > clip + EPS) {
@@ -569,6 +604,19 @@ function gather(
   // and grow it where a break pushes something of theirs on (WPT's
   // css-break/flexbox/multi-line-row-flex-fragmentation-008)
   if (!box.style.columns && box.parent?.kind === 'flex') {
+    clip = Math.min(clip, box.y + box.height);
+  }
+  // and what one leaf runs on out of a block of a height of its own, over
+  // the box after the block in its flow: the flow goes on from the block's
+  // bottom, and a margin the break drops after it starts the next column
+  // (WPT's css-break/margin-at-break-001)
+  if (
+    !box.style.columns &&
+    box.kind === 'block' &&
+    box.parent?.kind === 'block' &&
+    constrained(box) &&
+    overrunBySibling(box)
+  ) {
     clip = Math.min(clip, box.y + box.height);
   }
   // and what overflows a box that clips it at its end, `overflow: clip`,
@@ -3521,7 +3569,13 @@ export function cutIntoColumns(
   let y1 = Infinity;
   let x2 = -Infinity;
   let y2 = -Infinity;
-  for (let k = c; topOf(k) < Math.min(was.y + was.height, clip) - EPS; k += 1) {
+  // a box of no height keeps a piece in its own column, whatever runs on
+  // out of it: with none it has no rect (WPT's css-break/overflowing-block-003)
+  for (
+    let k = c;
+    k === c || topOf(k) < Math.min(was.y + was.height, clip) - EPS;
+    k += 1
+  ) {
     const from = Math.max(was.y, topOf(k));
     const until = Math.min(was.y + was.height, endOf(k));
     const piece: ColumnPiece = {
@@ -3961,6 +4015,10 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     };
     /** What is left of the height of a box that has one of its own. */
     let left = was.height;
+    const overflowing = span?.[1].below !== undefined && !span[1].stays;
+    /** What is left of the box where it overflows a box that ends it
+     *  sooner for the breaks. */
+    let rest = was.height;
     for (let c = first; c <= last; c += 1) {
       // no further than the box goes: what is gathered of one that holds
       // nothing of its own runs to the next unit of the flow, which may be
@@ -3976,6 +4034,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
           ? hung
           : to.room(c);
       let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // what overflows a box that ends it sooner for the breaks goes on at
+      // the top of the next column with what is left of its height, as a
+      // browser's fragment carries it on: the flow after the box may start
+      // that column lower, past a margin the break dropped, and owes the
+      // overflow nothing (WPT's css-break/margin-at-break-001)
+      if (overflowing && c > first && c === last) {
+        until = Math.max(until, Math.min(foot, from + rest));
+      }
       // a table whose grid starts only in a column after this one ends with
       // its captions here: its border is the grid's (CSS 2.1 17.4)
       const next = to.tops[c + 1];
@@ -4007,6 +4073,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
         height = Math.min(height, left);
         left -= Math.max(0, height);
       }
+      rest -= Math.max(0, height);
       const piece: ColumnPiece = {
         x: was.x + to.dx(c),
         y,

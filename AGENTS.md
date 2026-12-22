@@ -13749,7 +13749,16 @@ and ran down past its column's foot. A box that goes whole for the
 breaks has its overflow cut into the columns after it as an out-of-flow
 box's is (`place`, `cutIntoColumns`), and one that fits its first column no
 longer ends the layout there; what an `overflow: clip` box holds stays in
-the column that box ends in (`stays`). **A flex box its
+the column that box ends in (`stays`).
+A block of a height of its own is clipped so too, but only where one leaf
+that started inside it runs on past its bottom over the in-flow box after it
+(`overrunBySibling`): Chrome breaks between overflowing boxes and lines, so a
+block whose overflow has places to break between is broken there, and every
+block clipped took 25 break and multicol tests down.
+Such a leaf goes on at the top of the next column with what is left of its
+height (`place`'s `rest`), not from where the flow after it took that column
+up past a margin the break dropped.
+**A flex box its
 items size has no room to cut below them** (`sizedByItems`): that is their
 margins and its padding, which a break drops. **What a single-line flex
 box's items leave between them is room** (`flexRoom`), cut as a box with
