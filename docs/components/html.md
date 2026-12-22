@@ -10768,7 +10768,9 @@ document's order there, which a selection across it shows.
   `<a>` and an unknown element, as a row
 - `<mi>`, `<mn>`, `<mo>`, `<mtext>`, `<ms>` and the annotations
 - `<mspace>`, `<mpadded>`
-- `<mfrac>`, with `linethickness`
+- `<mfrac>`, with `linethickness`; an attribute's length is a number with
+  a unit, a percentage or 0, and a math function such as `calc()` is none
+  (MathML Core 2.1.5)
 - `<msqrt>`, `<mroot>`
 - `<msub>`, `<msup>`, `<msubsup>`, `<mmultiscripts>` with `<mprescripts>`
 - `<munder>`, `<mover>`, `<munderover>`, with `accent`, `accentunder` and
