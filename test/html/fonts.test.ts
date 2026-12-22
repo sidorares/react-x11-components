@@ -1218,3 +1218,32 @@ test('font-optical-sizing: none is handed to the text engine with the run, which
   assert.strictEqual(runFor('x', style('b')).opticalSizing, undefined);
   assert.strictEqual(runFor('x', style('c')).opticalSizing, undefined);
 });
+
+metric(
+  'a face only a drawing’s text is set in is asked for, as one an element’s text is set in',
+  async () => {
+    // a drawing's text holds no computed style, so the families its rules
+    // name are wanted as they are mapped (`WebFonts.want`)
+    const asked: string[] = [];
+    await renderX11(
+      h(Html, {
+        source:
+          '<style>@font-face{font-family:OnlyDrawn;src:url(drawn.woff)}' +
+          '@font-face{font-family:Unused;src:url(unused.woff)}' +
+          'text{font-family:OnlyDrawn}</style>' +
+          '<p>text</p><svg width="40" height="40"><text y="20">x</text></svg>',
+        partial: false,
+        baseUrl: 'https://example.test/',
+        onResource: (request: { kind: string; url: string }) => {
+          if (request.kind === 'font') asked.push(request.url);
+          return null;
+        },
+      } as never),
+      { width: 200, height: 100, fonts: FONTS! },
+    );
+    for (let i = 0; i < 10 && !asked.length; i++) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
+    assert.deepStrictEqual(asked, ['https://example.test/drawn.woff']);
+  },
+);

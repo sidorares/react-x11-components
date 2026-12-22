@@ -6338,6 +6338,9 @@ export class Cascade {
   /** The constructor's `quirks`. */
   readonly quirks: boolean;
   private _mapFamilies: ((list: string) => string) | undefined;
+  /** `_mapFamilies` for a drawing's rules, which notes what it maps as
+   *  wanted. */
+  private _shapeFamilies: ((list: string) => string) | undefined;
   /** Whether any declaration has a length in `lh` or `rlh`: only then is
    *  the line height settled ahead of the declarations that read it. */
   /** The element whose style is being computed (`_cascadeStyle`). */
@@ -6526,6 +6529,16 @@ export class Cascade {
     this._families = families;
     this._mapFamilies = families
       ? (list: string) => families.map(list)
+      : undefined;
+    // a drawing's text holds no computed style, so what its rules name is
+    // wanted as it is mapped, or a face only a drawing sets text in is
+    // never asked for
+    this._shapeFamilies = families
+      ? (list: string) => {
+          const mapped = families.map(list);
+          families.want?.(mapped);
+          return mapped;
+        }
       : undefined;
     this.look = look;
     this._documentElement = documentElement;
@@ -13837,7 +13850,7 @@ export class Cascade {
           zoom,
           initial: this.initial,
           systemColors: this._systemColors,
-          families: this._mapFamilies,
+          families: this._shapeFamilies,
         },
       };
       let own: Record<string, string> | null = null;
