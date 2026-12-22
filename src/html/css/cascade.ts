@@ -201,6 +201,8 @@ import {
   applyDeclaration,
   fontQuery,
   blockify,
+  inlinify,
+  inlinifiesChildren,
   holdsItems,
   settleAlign,
   settleButton,
@@ -12906,6 +12908,8 @@ export class Cascade {
       style.float = 'none';
     }
     blockify(style, inFlexContainer || (own && root));
+    // and what a ruby holds is inlinified (CSS Ruby 1, 2.1)
+    if (!root && inlinifiesChildren(parentStyle)) inlinify(style);
     // no box of its own, so what it holds is the items of the box around it
     // (`holdsItems`), but in a `-webkit-box`, which blockifies nothing in a
     // browser and is a flex box here alone
