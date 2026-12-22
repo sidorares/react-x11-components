@@ -8848,6 +8848,13 @@ a `DataCloneError`.
   working. Where a store keeps databases past the
   process it answers `keySecret()`, or a key in one opens for that process's
   life and reads back as no record after it.
+- **A payment request reaches no payment handler** (`scripts/payment.ts`):
+  what it is made of is checked, and then no method is supported.
+  `show()` decides that a task after it returns, once any update it was
+  handed is through (`consult`), since the handlers are consulted in
+  parallel: a page's `abort()` straight after `show()` finds it
+  `interactive`, and an update's error comes before `NotSupportedError`.
+  Telling it at once broke both.
 - **WebTransport's network is a seam whose default opens nothing**
   (`HtmlScripts.webTransport`, `NO_WEBTRANSPORT`, `src/html/transport.ts`).
   The page's API is the facade's (`webtransport.ts`); the host's half is
