@@ -243,7 +243,7 @@ import {
   combinedMarkerRun,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
-import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
+import { marginTrimOf } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -4526,11 +4526,9 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   } else EMPTY_BASE_BASELINES.delete(base);
   let top = base.y;
   let bottom = base.y + base.height;
-  for (const annotation of ruby.annotations) {
-    const position = passiveValue(
-      annotation.style.passiveInherited,
-      'ruby-position',
-    );
+  for (let i = 0; i < ruby.annotations.length; i++) {
+    const annotation = ruby.annotations[i];
+    const position = ruby.positions[i];
     const below = position.includes('under');
     const y = below ? under : over - annotation.height;
     translate(annotation, 0, y - annotation.y);
