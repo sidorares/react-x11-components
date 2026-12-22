@@ -1215,6 +1215,26 @@ metric(
 );
 
 metric(
+  'a space combined upright is a cell of an em, mid-line and at its end alike',
+  async () => {
+    // a composition is one cell, which no line breaks inside or ends in, so
+    // its space neither hangs nor is taken off (CSS Writing Modes 4, 9.1.1;
+    // WPT's css-writing-modes/tcy-white-space-processing-003)
+    const { node } = await render(
+      PAGE +
+        '<style>span{display:inline-block;writing-mode:vertical-rl;' +
+        'font:20px/1 sans-serif}b{text-combine-upright:all;' +
+        'font-weight:normal}</style>' +
+        '<span id="v">あ<b> </b>あ<b> </b></span>' +
+        '<span id="pre" style="white-space:pre">あ<b> </b>あ<b> </b></span>',
+    );
+    const el = view(node);
+    assert.ok(Math.abs(rectOf(el, 'v').height - 80) < 0.5, 'four ems');
+    assert.ok(Math.abs(rectOf(el, 'pre').height - 80) < 0.5, 'and as pre');
+  },
+);
+
+metric(
   'a combined text is set in the order its bidi controls give it',
   async () => {
     const { result, node } = await render(
