@@ -3195,6 +3195,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       let frames: Any;
       let rate: Any;
       let hint: Any;
+      let unbounded = false;
       if (
         arguments.length === 1 &&
         contextOptions !== null &&
@@ -3207,7 +3208,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           );
         }
         channels = o.numberOfChannels === undefined ? 1 : o.numberOfChannels;
+        // null is a render with no end, rendered a chunk at a time
+        // (incremental rendering, `startRendering(chunkSize)`)
         frames = o.length;
+        unbounded = frames === null;
         rate = o.sampleRate;
         hint = o.renderSizeHint;
       } else {
@@ -3221,7 +3225,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         rate = sampleRate;
       }
       const count = +channels >>> 0;
-      const total = +frames >>> 0;
+      const total = unbounded ? 1 : +frames >>> 0;
       const hz = float(rate);
       if (count < 1 || count > 32) {
         throw domError(
@@ -3242,17 +3246,31 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const c = makeContext(this, hz, false, count);
       c.owner = owner;
       c.quantum = quantum;
-      c.length = total;
+      c.length = unbounded ? null : total;
       c.channels = count;
-      c.rendering = null;
+      /** Whether a render was ever asked for, which the first
+       *  `startRendering` turns the context to `running` for. */
+      c.rendering = false;
+      /** The frames the renders asked for so far take up, and each render
+       *  not yet done: where it starts, how many frames, and its promise. */
+      c.committed = 0;
+      c.queue = [];
       /** Its suspensions, each a frame and what resolves its promise. */
       c.suspends = new Map<number, Any>();
       c.paused = false;
     }
-    get length(): number {
+    get length(): number | null {
       return slotOf(this, 'context').length;
     }
-    startRendering(): Promise<Any> {
+    /**
+     * Renders the next `chunkSize` frames, rounded up to whole quanta and
+     * cut to what is left of a length, or with none given what is left, or
+     * a quantum where there is no length (incremental rendering). Each call
+     * is a buffer of its own frames, in the order asked; a call once every
+     * frame is asked for is an `InvalidStateError`, and the context closes
+     * once the last of a length is rendered, after its promise.
+     */
+    startRendering(chunkSize: Any = undefined): Promise<Any> {
       let c: Any;
       try {
         c = slotOf(this, 'context');
@@ -3260,20 +3278,70 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      if (closing(c) || c.rendering) {
+      const left = c.length === null ? Infinity : c.length - c.committed;
+      if (closing(c) || left <= 0) {
         return P.reject(
-          domError('The context has rendered already.', 'InvalidStateError'),
+          domError(
+            closing(c)
+              ? 'The context is closed.'
+              : 'The context has rendered all its frames already.',
+            'InvalidStateError',
+          ),
         );
       }
-      c.rendering = new P((resolve: Any) => {
-        c.rendered = resolve;
-        // it runs, and says so, and only then renders (Web Audio 1, 1.3.3)
-        setTimer(() => {
+      const frames =
+        chunkSize === undefined
+          ? c.length === null
+            ? c.quantum
+            : left
+          : min(left, max(1, ceil((+chunkSize >>> 0) / c.quantum)) * c.quantum);
+      const start = c.committed;
+      c.committed += frames;
+      return new P((resolve: Any, reject: Any) => {
+        c.queue.push({ start, frames, resolve, reject, out: null });
+        if (!c.rendering) {
+          c.rendering = true;
+          // it runs at once, says so a task later, and only then renders
+          // (Web Audio 1, 1.3.3: its control thread state is running)
           setState(c, 'running');
+          setTimer(() => setTimer(() => renderOn(c), 0), 0);
+        } else if (!c.busy) {
           setTimer(() => renderOn(c), 0);
-        }, 0);
+        }
       });
-      return c.rendering;
+    }
+    /** Ends it (incremental rendering): each render not done is an
+     *  `AbortError`, each suspension not reached an `InvalidStateError`,
+     *  and nothing is `complete`. */
+    close(): Promise<void> {
+      let c: Any;
+      try {
+        c = slotOf(this, 'context');
+      } catch (error) {
+        return P.reject(error);
+      }
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c)) {
+        return P.reject(
+          domError('The context is closed.', 'InvalidStateError'),
+        );
+      }
+      c.control = 'closed';
+      const queued = c.queue.splice(0);
+      for (const chunk of queued) {
+        chunk.reject(domError('The context was closed.', 'AbortError'));
+      }
+      const suspends = [...c.suspends.values()];
+      c.suspends.clear();
+      for (const s of suspends) {
+        s.reject(domError('The context was closed.', 'InvalidStateError'));
+      }
+      return new P((resolve: Any) =>
+        setTimer(() => {
+          resolve(undefined);
+          setState(c, 'closed');
+        }, 0),
+      );
     }
     resume(): Promise<void> {
       let c: Any;
@@ -3333,13 +3401,17 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           ? 'A suspension cannot be at a negative time.'
           : frame < at || (frame === at && c.rendering)
             ? `A suspension cannot be at frame ${frame}, which the render has reached.`
-            : frame >= c.length
+            : c.length !== null && frame >= c.length
               ? `A suspension cannot be at frame ${frame}, at or past the end of the render.`
               : c.suspends.has(frame)
                 ? `A suspension is at frame ${frame} already.`
                 : '';
       if (refused) return P.reject(domError(refused, 'InvalidStateError'));
-      return new P((resolve: Any) => c.suspends.set(frame, resolve));
+      return new P((resolve: Any, reject: Any) => {
+        const told: Any = (value: Any) => resolve(value);
+        told.reject = reject;
+        c.suspends.set(frame, told);
+      });
     }
   }
   // --- the offline render (Web Audio 1, 2.4) -------------------------------
@@ -4672,57 +4744,82 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    * `startRendering`'s promise with its buffer. Its time at the end is the
    * end of the last quantum it rendered, its length rounded up to one.
    */
+  /** Renders an offline context's queued renders (`startRendering`), each
+   *  from where the last ended, stopping at a suspension inside one: one at
+   *  where a render ends is the next render's, before its first quantum. */
   const renderOn = (c: Any): void => {
-    if (c.state !== 'running' || c.paused) return;
-    const end = ceil(c.length / c.quantum) * c.quantum;
-    const at = round(c.time * c.sampleRate);
-    let next = end;
-    for (const frame of c.suspends.keys()) {
-      if (frame >= at && frame < next) next = frame;
-    }
-    // each quantum from where it is to there, into what it renders
-    if (!c.out) {
-      c.out = [];
-      for (let ch = 0; ch < c.channels; ch += 1) c.out.push(new F32(c.length));
-    }
-    const muted = mutedCycles(c);
-    for (let frame = at; frame < next; frame += QUANTUM) {
-      const bus = renderQuantum(c, frame, muted);
-      const count = min(QUANTUM, c.length - frame);
-      if (count <= 0) break;
-      for (let ch = 0; ch < c.channels; ch += 1) {
-        c.out[ch].set(
-          count === QUANTUM ? bus[ch] : bus[ch].subarray(0, count),
-          frame,
-        );
+    if (c.state !== 'running' || c.paused || closing(c) || c.busy) return;
+    c.busy = true;
+    try {
+      for (;;) {
+        const chunk = c.queue[0];
+        if (!chunk || closing(c)) return;
+        const q = c.quantum;
+        const chunkEnd = chunk.start + chunk.frames;
+        const stop = ceil(chunkEnd / q) * q;
+        const at = round(c.time * c.sampleRate);
+        let next = stop;
+        for (const frame of c.suspends.keys()) {
+          if (frame >= at && frame < next) next = frame;
+        }
+        // each quantum from where it is to there, into what it renders
+        if (!chunk.out) {
+          chunk.out = [];
+          for (let ch = 0; ch < c.channels; ch += 1) {
+            chunk.out.push(new F32(chunk.frames));
+          }
+        }
+        const muted = mutedCycles(c);
+        for (let frame = at; frame < next; frame += QUANTUM) {
+          const bus = renderQuantum(c, frame, muted);
+          const count = min(QUANTUM, chunkEnd - frame);
+          if (count <= 0) break;
+          for (let ch = 0; ch < c.channels; ch += 1) {
+            chunk.out[ch].set(
+              count === QUANTUM ? bus[ch] : bus[ch].subarray(0, count),
+              frame - chunk.start,
+            );
+          }
+        }
+        c.time = next / c.sampleRate;
+        endRendered(c);
+        const suspended = next < stop ? c.suspends.get(next) : undefined;
+        if (suspended) {
+          c.suspends.delete(next);
+          c.paused = true;
+          suspended(undefined);
+          setState(c, 'suspended');
+          return;
+        }
+        c.queue.shift();
+        const buffer = new AudioBuffer({
+          numberOfChannels: c.channels,
+          length: chunk.frames,
+          sampleRate: c.sampleRate,
+        });
+        const rendered = apply(wmGet, slots, [buffer]);
+        for (let ch = 0; ch < c.channels; ch += 1) {
+          rendered.channels[ch].set(chunk.out[ch]);
+        }
+        chunk.out = null;
+        const last = c.length !== null && chunkEnd >= c.length;
+        // its promise first, which may ask for more, then the close that
+        // the end of its length is
+        chunk.resolve(buffer);
+        if (last) {
+          setState(c, 'closed');
+          fire(
+            c.self,
+            new OfflineAudioCompletionEvent('complete', {
+              renderedBuffer: buffer,
+            }),
+          );
+          return;
+        }
       }
+    } finally {
+      c.busy = false;
     }
-    c.time = next / c.sampleRate;
-    endRendered(c);
-    const suspended = c.suspends.get(next);
-    if (suspended) {
-      c.suspends.delete(next);
-      c.paused = true;
-      suspended(undefined);
-      setState(c, 'suspended');
-      return;
-    }
-    const buffer = new AudioBuffer({
-      numberOfChannels: c.channels,
-      length: c.length,
-      sampleRate: c.sampleRate,
-    });
-    const rendered = apply(wmGet, slots, [buffer]);
-    for (let ch = 0; ch < c.channels; ch += 1) {
-      rendered.channels[ch].set(c.out[ch]);
-    }
-    c.out = null;
-    setState(c, 'closed');
-    c.rendered(buffer);
-    fire(
-      c.self,
-      new OfflineAudioCompletionEvent('complete', { renderedBuffer: buffer }),
-    );
   };
   handler(OfflineAudioContext.prototype, 'complete');
 

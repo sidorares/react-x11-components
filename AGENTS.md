@@ -9221,6 +9221,13 @@ connection meets that first.
   works out frames before a render, reads `c.quantum` or sets `QUANTUM`
   first**, as `renderOn`'s end and `realtimePump` do, or it renders in
   another context's quanta.
+  An offline render is a queue of chunks (`c.queue`, `startRendering`'s
+  incremental form), which `renderOn` renders in one loop while `c.busy`:
+  a page's code run as a chunk's promise resolves — a `then` getter on
+  `AudioBuffer.prototype` — may queue more or close the context, so **a
+  chunk's promise resolves before anything after it**, the close at the end
+  of a length included, and the loop asks again what is queued and whether
+  the context is closing.
   A worklet node's processor runs in its scope through one synchronous op a
   quantum (`processWorklet`, the `workletProcess` op, the scope's
   `__process`), its samples crossing as JSON, since a scope is handed
