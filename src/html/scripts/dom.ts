@@ -67215,7 +67215,9 @@ export function installDom(
     ) {
       const query = string === undefined ? '' : str(string);
       if (!query) return false;
-      const range = selection._range;
+      // the range as the selection has it now (`getRangeAt`), which a
+      // `setBaseAndExtent()` before this one leaves to be made
+      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
       const from = range
         ? backwards
           ? [range.startContainer._id, range.startOffset]
