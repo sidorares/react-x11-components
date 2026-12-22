@@ -1454,6 +1454,9 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** What `:target` is where the URL's fragment names no element and a text
+   *  directive matched (`HtmlViewNode.textTarget`). */
+  textTarget?(): Element | null;
   /** Whether an element is a scrollable region, which `focus()` takes and
    *  Tab does not (`HtmlViewNode.scrollableRegion`). */
   scrollableRegion?(element: Element): boolean;
@@ -17615,7 +17618,16 @@ export class DomHost {
         try {
           fragment = new URL(this._documentUrl(doc)).hash.slice(1);
         } catch {}
-        return indicatedElement(doc, fragment) === el;
+        // and no fragment directive is part of it (`splitFragment`)
+        const directive = fragment.indexOf(':~:');
+        if (directive >= 0) fragment = fragment.slice(0, directive);
+        const named = indicatedElement(doc, fragment);
+        // where it names none, what the first text directive matched
+        // indicates, as the view styles it (`_targetFromText`)
+        if (!named && doc === this.document && !fragment) {
+          return handle().textTarget?.() === el;
+        }
+        return named === el;
       },
       focus: focused,
       'focus-visible': visible,

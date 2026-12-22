@@ -2123,6 +2123,7 @@ export function makeHtmlHandle(
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
+    textTarget: () => nodeRef.current?.textTarget() ?? null,
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],

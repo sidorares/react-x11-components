@@ -12679,6 +12679,17 @@ is taken off before anything reads the fragment: `_updateBase` splits it
 the URL a page's `location` reads. **Anything new that reads `baseUrl`'s
 fragment splits it the same way**, or `#sec:~:text=a` names an element
 called `sec:~:text=a`.
+Where the fragment names no element, `:target` is the nearest element
+around both ends of the first directive's match (`_targetFromText`, kept
+as `_textTarget`, which `_updateBase` falls back to), as Blink and WebKit
+have it, and the realm's `:target` asks the view for it (`textTarget`).
+**What a `content-visibility: auto` element skips is searched too**
+(`_revealForDirectives`): the search reads the text the boxes hold, which
+skipped content has none of, so a section whose DOM text holds a
+directive's start or end not found yet is revealed (`revealSkipped`) and
+the next tree searched again; `textFragmentElement` lays out once more for
+it. `hidden=until-found` is not searched yet: revealing it is the realm's
+(`revealAncestors`, with its `beforematch`).
 The `baseUrl` prop is the URL the document was loaded at, and a host need
 not follow its fragments: the conformance runner does not. So where the
 page's script goes to a fragment of its own document (`location.hash`,
