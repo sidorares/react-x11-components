@@ -1465,6 +1465,14 @@ export interface HandleInternals {
       wholeWord: boolean;
     },
   ): [AnyNode, number, AnyNode, number] | null;
+  /** The text a range of the document holds as a selection serializes it
+   *  (`HtmlViewNode.selectionText`). */
+  selectionText?(
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+  ): string | null;
   /** What `:target` is where the URL's fragment names no element and a text
    *  directive matched (`HtmlViewNode.textTarget`). */
   textTarget?(): Element | null;
@@ -11978,6 +11986,24 @@ export class DomHost {
           this.idOf(found[2]),
           found[3],
         ]);
+      },
+    ],
+    // the text a range of this document holds as a selection serializes it
+    // (`Selection.toString()`): null where the view cannot say
+    [
+      'selectionText',
+      function (op, a, b, c, d) {
+        const sc = this._node(a);
+        const ec = this._node(c);
+        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        return (
+          this._handle.selectionText?.(
+            sc,
+            Number(b) || 0,
+            ec,
+            Number(d) || 0,
+          ) ?? null
+        );
       },
     ],
     // the page's selection, drawn as the reader's is

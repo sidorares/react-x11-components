@@ -12730,6 +12730,56 @@ export class HtmlViewNode extends Node {
     return [start.node, start.offset, end.node, end.offset];
   }
 
+  /** The text a range of the document holds as a selection serializes it
+   *  (`Selection.toString()`): `innerText`'s steps over what the range
+   *  holds, white space as drawn, and nothing inert or that `user-select:
+   *  none` keeps out, as all three engines read it. Null where the
+   *  document has no tree. */
+  selectionText(
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+  ): string | null {
+    this._settle();
+    const tree = this._tree;
+    const root = this._source.document;
+    const top = root.children.find(isElement) as Element | undefined;
+    if (!tree || !top) return null;
+    const inert = inertTest();
+    const styleOf = (el: Element) => tree.styles.get(el)?.style ?? null;
+    return renderedText(top, {
+      tree,
+      styleOf,
+      part: (node) => {
+        const len = node.data.length;
+        // ends before the node starts, or starts after it ends
+        if (comparePoints(ec, eo, node, 0) <= 0) return null;
+        if (comparePoints(sc, so, node, len) >= 0) return null;
+        const start = sc === node ? so : 0;
+        const end = ec === node ? eo : len;
+        return start === 0 && end === len ? true : [start, end];
+      },
+      skip: (node) => {
+        const parent = node.parent;
+        if (!parent || !isElement(parent)) return false;
+        if (inert(parent)) return true;
+        // `user-select: none` keeps out what is in it, up to an element
+        // that says otherwise (CSS UI 4, 6.1: `auto` is its parent's)
+        for (
+          let at: AnyNode | null = parent;
+          at && isElement(at);
+          at = at.parent
+        ) {
+          const select = styleOf(at)?.userSelect;
+          if (select === 'none') return true;
+          if (select && select !== 'auto') return false;
+        }
+        return false;
+      },
+    });
+  }
+
   /** What an assistive technology is told of an element — its computed
    *  role and its accessible name (`accessibility.ts`) — of the document
    *  as it is now, laid out first; null with no document. */
@@ -34825,4 +34875,22 @@ function originOfUrl(url: string | null): string {
   } catch {
     return 'null';
   }
+}
+
+/** DOM 5.2's position of one boundary point relative to another: -1
+ *  before, 0 equal, 1 after. domutils' bits say where the first node is
+ *  relative to the second: following it, or holding it. */
+function comparePoints(a: AnyNode, ao: number, b: AnyNode, bo: number): number {
+  if (a === b) return Math.sign(ao - bo);
+  const pos = compareDocumentPosition(a, b);
+  // a after b in tree order, inside it among them: the other way round
+  if (pos & 4) return -comparePoints(b, bo, a, ao);
+  // a holds b: where b's ancestor that is a's child stands
+  if (pos & 8) {
+    let child: AnyNode = b;
+    while (child.parent && child.parent !== a) child = child.parent;
+    const index = (a as Element).children.indexOf(child as never);
+    return index < ao ? 1 : -1;
+  }
+  return -1;
 }

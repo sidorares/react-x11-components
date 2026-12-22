@@ -2271,6 +2271,8 @@ export function makeHtmlHandle(
     selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? '',
     findText: (query, from, options) =>
       nodeRef.current?.findText(query, from, options) ?? null,
+    selectionText: (sc, so, ec, eo) =>
+      nodeRef.current?.selectionText(sc, so, ec, eo) ?? null,
     selectPoints: (points) => nodeRef.current?.selectPoints(points),
     setCaret: (point) => nodeRef.current?.setCaret(point),
     movedPoint: (node, offset, granularity, back, within) =>
