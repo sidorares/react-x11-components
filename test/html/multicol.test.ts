@@ -1914,6 +1914,28 @@ test('what overflows a flex item is cut into the columns it reaches, and makes n
   assert.strictEqual(piecesAt(el, 'f', 'm').length, 2);
 });
 
+test('what overflows a block of a height of its own makes no break, and goes on at the top of the next column', async () => {
+  // margin-at-break-001: a block 70px tall whose content runs 80px past
+  // it, then a box whose 60px margin crosses the column's foot. The
+  // content decided the break, so the margin was kept in the next column,
+  // and the overflow was cut where that column started, past the margin
+  const { node } = await render(
+    COLS +
+      '<div class="m" id="m"><div style="height:70px"><div id="t" ' +
+      'style="height:150px"></div></div><div style="margin-top:60px">' +
+      '<div id="s" style="height:50px"></div><div id="g" ' +
+      'style="height:50px"></div></div></div>',
+    200,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(piecesAt(el, 't', 'm'), [
+    [0, 0, 25, 100],
+    [25, 0, 25, 50],
+  ]);
+  assert.deepStrictEqual(at(el, 's', 'm'), [25, 0, 25, 50]);
+  assert.deepStrictEqual(at(el, 'g', 'm'), [25, 50, 25, 50]);
+});
+
 test('what overflows a flex item in a flex box that fits its column goes on into the next column', async () => {
   // flex-item-content-overflow-001a: the flex box fits its column and is
   // taken whole for the breaks; its item's content runs 60px past the
