@@ -1810,9 +1810,12 @@ asks crosses to the page process as messages, as its `fetch` does, and
 what becomes of each session and stream comes back the same way. What carries a session is
 `scripts.webTransport`, an `HtmlWebTransport`: handed what the page asked
 to open — the URL, the page's origin, its protocols, its headers, its
-certificate hashes — and the events to tell what becomes of the session,
+certificate hashes, the streams it anticipates the server opening — and
+the events to tell what becomes of the session,
 it answers a session whose streams are written to, read from, reset and
-stopped with the page's application codes. **With none, every session
+stopped with the page's application codes.
+`draining` settles when the server drains the session, and stays pending
+where it closes without draining. **With none, every session
 fails** as one a browser with no network opens: `ready` rejects with a
 `WebTransportError`, a task later. A port a browser does not connect to
 (Fetch's bad ports, `0` among them) is refused before the seam is asked.

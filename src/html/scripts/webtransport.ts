@@ -1158,7 +1158,8 @@ export function installWebTransport(
       dg.pull = null;
       p?.resolve(undefined);
     }
-    t.draining.resolve(undefined);
+    // `draining` settles only for a drain the server asked for: a session
+    // that closes without one leaves it pending, as Chromium has it
     sessions.delete(t.id);
   };
 

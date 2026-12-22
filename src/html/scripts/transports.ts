@@ -79,6 +79,10 @@ interface Session {
    *  the page hears of once it is: a seam may have one first, and a stream
    *  keeps what arrives before it is listened to. */
   early: [WebTransportStreamLike, boolean][];
+  /** Whether the seam told of draining while it was being established,
+   *  which the page hears of once it is: a server may drain the session in
+   *  the same flight as its response, before the seam says it is ready. */
+  drainedEarly: boolean;
 }
 
 interface Stream {
@@ -268,6 +272,7 @@ export class PageTransports {
       waiting: [],
       streams: new Set(),
       early: [],
+      drainedEarly: false,
     };
     this._sessions.set(id, s);
     const url = String(raw.url ?? '');
@@ -375,11 +380,16 @@ export class PageTransports {
             for (const [stream, bidirectional] of s.early.splice(0)) {
               this._incoming(s, stream, bidirectional);
             }
+            if (s.drainedEarly) this._tell('__wtDraining', [id]);
           },
           failed: (message) => {
             void this._snapshot(s).finally(() => fail(String(message)));
           },
           draining: () => {
+            if (s.state === 'connecting') {
+              s.drainedEarly = true;
+              return;
+            }
             if (s.state !== 'connected') return;
             this._tell('__wtDraining', [id]);
           },
