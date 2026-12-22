@@ -3339,7 +3339,21 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // Fragmentation 3, 4.1): turned about the rectangle around its pieces, a
   // box scaled from its bottom drew its second column's content over its
   // first (WPT's css-break/transform-019)
-  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  // one columns did not break is a piece of its own, which what it holds
+  // may still overflow into the columns after
+  const broken = columned.any
+    ? (COLUMN_PIECES.get(box) ?? [
+        {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          wholeY: box.y,
+          wholeHeight: box.height,
+        },
+      ])
+    : undefined;
+  const pieces = broken && overflowPieces(box, broken);
   if (
     pieces &&
     pieces.length > 1 &&
@@ -3365,6 +3379,64 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     }
   }
   paintThrough(ctx, box, options, matrix, null);
+}
+
+/**
+ * A broken box's pieces, and a piece of no height at the top of each column
+ * after its last that what it holds overflows into: a fragment of the box
+ * there, as CSS Fragmentation 3, 4.1 has a transform take its origin from,
+ * where the box has no block size left (WPT's css-break/transform-006 and
+ * -013). What the box holds is found in its column by its own pieces, by
+ * how far across its first piece stands from the box's.
+ */
+function overflowPieces(
+  box: Box,
+  pieces: readonly ColumnPiece[],
+): readonly ColumnPiece[] {
+  const last = pieces[pieces.length - 1];
+  const extra: ColumnPiece[] = [];
+  const seen = (x: number): boolean =>
+    pieces.some((p) => Math.abs(p.x - x) < 0.5) ||
+    extra.some((p) => Math.abs(p.x - x) < 0.5);
+  const walk = (at: Box, depth: number): void => {
+    if (depth > 8) return;
+    for (const child of at.children) {
+      const own = COLUMN_PIECES.get(child);
+      if (own) {
+        // where the child stands across from the box, in a column both are in
+        const both = own.find((o) =>
+          pieces.some((p) => o.x >= p.x - 0.5 && o.x < p.x + p.width - 0.5),
+        );
+        const holder =
+          both &&
+          pieces.find(
+            (p) => both.x >= p.x - 0.5 && both.x < p.x + p.width - 0.5,
+          );
+        // and where they share none, the child stands where the box does
+        // across, as a positioned one with no inset across does
+        if (own.length > 1) {
+          const across = both && holder ? both.x - holder.x : 0;
+          for (const o of own) {
+            const x = o.x - across;
+            // a column after the box's last
+            if (x <= last.x + 0.5 || seen(x)) continue;
+            extra.push({
+              x,
+              y: o.y,
+              width: last.width,
+              height: 0,
+              wholeY: o.y,
+              wholeHeight: 0,
+            });
+          }
+        }
+      }
+      walk(child, depth + 1);
+    }
+  };
+  walk(box, 0);
+  if (!extra.length) return pieces;
+  return [...pieces, ...extra.sort((a, b) => a.x - b.x)];
 }
 
 /**
