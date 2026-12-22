@@ -1220,6 +1220,39 @@ test("a marker is written in its ::marker's text-transform, outside its item or 
   }
 });
 
+test("an outside marker is set in its item's weight and slant, and stands on a line where its item holds only an empty inline box", async () => {
+  // A marker inherits its item's text style. Its face took its weight and
+  // slant only from a ::marker rule of its own, so a bold item's number
+  // was set regular (css-pseudo/marker-inherit-values). And an item that
+  // holds only an empty <span> has one line, a phantom one of no height,
+  // where a browser makes the marker a line as it does for an empty item:
+  // the marker stood on a baseline at the item's top
+  // (css-pseudo/marker-font-properties)
+  const { node } = await render(
+    '<style>ol{line-height:30px;font-size:24px}' +
+      'li{list-style-type:lower-alpha}</style>' +
+      '<ol><li id="bold" style="font-weight:700;font-style:italic">x</li>' +
+      '<li id="empty"></li><li id="span"><span></span></li></ol>',
+  );
+  const el = view(node);
+  type Marked = {
+    height: number;
+    marker: {
+      layout: { lines: { runs: { span: Record<string, unknown> }[] }[] };
+    } | null;
+  };
+  const item = (id: string) => boxOf(el, id) as unknown as Marked;
+  const span = item('bold').marker!.layout.lines[0].runs[0].span;
+  assert.strictEqual(span.weight, 700);
+  assert.strictEqual(span.style, 'italic');
+  assert.ok(item('empty').height > 0, 'an empty item is a line tall');
+  assert.strictEqual(
+    item('span').height,
+    item('empty').height,
+    'and so is one holding an empty span',
+  );
+});
+
 test("a marker's digits are as wide as one another, unless a ::marker rule says how they are set", async () => {
   // CSS Lists 3, 3.1.1: the user agent's sheet gives a `::marker`
   // `font-variant-numeric: tabular-nums`, so the numbers down a list end in

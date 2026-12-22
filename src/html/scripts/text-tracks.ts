@@ -1035,7 +1035,10 @@ export function installTextTracks(D: TextTrackDeps): {
         i += 1;
       }
       const first = block[0];
-      if (/^NOTE($|[ \t])/.test(first)) continue;
+      // a comment, but where an arrow on its second line makes the block a
+      // cue's, the NOTE line its identifier (WebVTT 6.1, "collect a WebVTT
+      // block", which knows no NOTE: a block with no arrow is nothing)
+      if (!arrow && /^NOTE($|[ \t])/.test(first)) continue;
       // a block whose second line holds an arrow is a cue's, which its
       // timings may then fail, and never a region's (WebVTT 6.1, "collect a
       // WebVTT block")

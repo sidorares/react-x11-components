@@ -5070,6 +5070,13 @@ answer for no box asks the same. That is asked only of an element with a
 transform: a page reads the styles of a closed dialog's contents by the
 thousand, and each read would walk the ancestors.
 
+**An outside marker is set in the style in force, weight and slant included**
+(`layoutMarker`): its rule's where it has one, its item's where not. Taken
+from a rule alone, a bold item's number was regular. **And it stands on a line
+where its item holds only an empty inline box** (`markerHasLine`): that line is
+a phantom one, of no height, which the marker makes a line in a browser as it
+does for an empty item.
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
