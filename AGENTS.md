@@ -5484,6 +5484,12 @@ to the top of the top layer (`setFullscreen`), and a frame's document the
 realm shows goes into its own top layer (`_inShownDocument`, as a popover's
 does), while a request whose document stopped being fully active before its
 update is refused.
+Their members are Web IDL's: an attribute or an operation called on what
+is not a `Document`, a `ShadowRoot` or an `Element` throws, or rejects
+where it returns a promise, and `onfullscreenchange` and
+`onfullscreenerror` are Element's and Document's alone, not the global
+handlers', so no window has them. **Anything new on those interfaces
+checks what it is called on**, as WPT's idlharness asks of every member.
 
 **What Escape closes is one stack, the window's close watchers**
 (HTML 6.10, `establishCloseWatcher` in `scripts/dom.ts`). A page's
