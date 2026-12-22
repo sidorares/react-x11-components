@@ -95,6 +95,7 @@ export function installWorklets(deps: WorkletDeps) {
             url,
             credentials,
             sampleRate: scope.sampleRate,
+            quantum: scope.quantum,
           }),
         );
       });
@@ -137,6 +138,7 @@ export function installWorklets(deps: WorkletDeps) {
       JSON.stringify({
         scope: scope.id,
         sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
         port,
         text,
       }),
@@ -150,13 +152,18 @@ export function installWorklets(deps: WorkletDeps) {
   };
 
   /** A worklet of a kind, with a scope of its own. */
-  const make = (kind: 'audio' | 'paint', sampleRate = 0): Any => {
+  const make = (
+    kind: 'audio' | 'paint',
+    sampleRate = 0,
+    quantum = 128,
+  ): Any => {
     const worklet =
       kind === 'audio' ? new AudioWorklet(TOKEN) : new Worklet(TOKEN);
     const scope: Any = {
       id: (scopes += 1),
       kind,
       sampleRate,
+      quantum,
       /** Each name its scope has registered, and a processor's
        *  parameter descriptors. */
       names: new Map<string, Any[]>(),
@@ -212,6 +219,7 @@ export function installWorklets(deps: WorkletDeps) {
       JSON.stringify({
         scope: scope.id,
         sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
         port: id,
         name,
         options: text,
@@ -239,6 +247,7 @@ export function installWorklets(deps: WorkletDeps) {
       JSON.stringify({
         scope: scope.id,
         sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
         port: id,
         frame,
         given,

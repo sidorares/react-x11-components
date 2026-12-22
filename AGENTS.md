@@ -9209,6 +9209,12 @@ connection meets that first.
   The cycles are worked out once a stretch of render (`mutedCycles`), so
   a node a cycle holds with no delay is silent, and a delay that breaks one
   reads before it is fed (`delayRead`, `delayFeed`).
+  A quantum is the context's `renderSizeHint` (`c.quantum`), and the
+  render's `QUANTUM` is a module `let` `renderQuantum` sets from the context
+  it renders, since one renders at a time: **anything that renders, or
+  works out frames before a render, reads `c.quantum` or sets `QUANTUM`
+  first**, as `renderOn`'s end and `realtimePump` do, or it renders in
+  another context's quanta.
   A worklet node's processor runs in its scope through one synchronous op a
   quantum (`processWorklet`, the `workletProcess` op, the scope's
   `__process`), its samples crossing as JSON, since a scope is handed

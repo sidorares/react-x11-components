@@ -19,7 +19,11 @@
 // posts waits in its outbox for the host to take.
 
 /** The worklet's kind, and an audio worklet's context's sample rate. */
-export function workletScope(kind: string, sampleRate: number): void {
+export function workletScope(
+  kind: string,
+  sampleRate: number,
+  quantum: number,
+): void {
   'use strict';
   type Any = any;
   const G: Any = globalThis;
@@ -603,6 +607,8 @@ export function workletScope(kind: string, sampleRate: number): void {
   }
   define('AudioWorkletProcessor', AudioWorkletProcessor);
   define('sampleRate', Number_(sampleRate) || 0);
+  // its context's render quantum size (Web Audio 1, AudioWorkletGlobalScope)
+  define('renderQuantumSize', Number_(quantum) || 128);
   /** The context's frame the scope was last told of, which nothing renders
    *  past. */
   let frame = 0;
@@ -702,7 +708,7 @@ export function workletScope(kind: string, sampleRate: number): void {
     const outputs = freeze(
       ask.o.map((count: Any) => {
         const out: Any[] = [];
-        for (let k = 0; k < count; k += 1) out.push(new F32(128));
+        for (let k = 0; k < count; k += 1) out.push(new F32(ask.n ?? 128));
         return freeze(out);
       }),
     );
