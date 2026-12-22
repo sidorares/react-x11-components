@@ -45,8 +45,8 @@ import type {
   FieldLayout,
   SegmentValues,
 } from './date-fields.js';
-import { fadeColor, rgbaOf } from './css/color.js';
-import { cursorKeyword, inkColor, resolve } from './css/values.js';
+import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
+import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
 import { CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
@@ -154,6 +154,13 @@ export interface ControlRect {
    * as the page around it is. Missing is the palette's.
    */
   colorScheme?: 'light' | 'dark';
+  /**
+   * The element's `accent-color`, as a colour a palette takes, where it is
+   * not `auto` (CSS UI 4, 6.1): what a checkbox, a radio button, a range and
+   * a progress bar draw their checked or filled part in. Missing is the
+   * palette's accent.
+   */
+  accent?: string;
   /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
@@ -415,6 +422,7 @@ export function controlRectsOf(
       fontFamily: box.style.fontFamily,
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
+      ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
         fieldAlign(box.style.textAlign) && {
@@ -1725,4 +1733,26 @@ function gradientInk(style: ComputedStyle): string | null {
     return `rgba(${to(r)}, ${to(g)}, ${to(b)}, ${(a / n).toFixed(3)})`;
   }
   return null;
+}
+
+/** An element's `accent-color` as an opaque `rgb()`, a colour core's
+ *  palette reads, or undefined for `auto` and for what reads as none. */
+export function accentOf(style: ComputedStyle): string | undefined {
+  const written = style.passiveInherited['accent-color'];
+  if (!written || written === 'auto') return undefined;
+  const parsed = parseColor(written);
+  if (!parsed) return undefined;
+  const rgba = rgbaOf(inkColor(parsed, style.color));
+  if (!rgba) return undefined;
+  // a translucent one over the `Canvas` colour of the element's scheme, as
+  // Chrome draws it whatever is behind the control (WPT's css-ui/
+  // transparent-accent-color-001)
+  const a = rgba[3];
+  const ground = rgbaOf(browserSystemColor('canvas', style.colorScheme)) ?? [
+    1, 1, 1, 1,
+  ];
+  const [r, g, b] = [0, 1, 2].map((i) =>
+    Math.round((ground[i] * (1 - a) + rgba[i] * a) * 255),
+  );
+  return `rgb(${r}, ${g}, ${b})`;
 }
