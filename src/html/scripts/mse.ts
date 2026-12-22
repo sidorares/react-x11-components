@@ -80,6 +80,9 @@ export interface MseInstalled {
   detach(source: unknown): void;
   /** What a source has buffered, as a `TimeRanges`. */
   buffered(source: unknown): unknown;
+  /** What its element can seek in, as a `TimeRanges` (MSE's
+   *  extension of `seekable`). */
+  seekable(source: unknown): unknown;
   /** Whether it has `time`, and how far on it has it from there. */
   ahead(source: unknown, time: number): number;
   /** Whether what it holds plays as it is appended (`feeds.ts`), so that
@@ -705,6 +708,8 @@ export function installMse(deps: MseDeps): MseInstalled {
           metadata: false,
           buffers: new SourceBufferList(TOKEN),
           active: new SourceBufferList(TOKEN),
+          /** The live seekable range, `[start, end]`, or none. */
+          live: null,
         },
       ]);
     }
@@ -884,8 +889,8 @@ export function installMse(deps: MseDeps): MseInstalled {
       }
       task(() => element.ended());
     }
-    /** MSE 3.3. Held to its bounds and kept nowhere: `seekable` reads no
-     *  source, and with nothing buffered there is nothing to seek in. */
+    /** MSE 3.3: what an infinite stream's element can seek in, with what
+     *  it has buffered (`seekable`). */
     setLiveSeekableRange(start: Any, end: Any): void {
       const s = slotOf(this, 'source');
       if (arguments.length < 2) {
@@ -919,6 +924,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           ),
         );
       }
+      s.live = [from, to];
     }
     clearLiveSeekableRange(): void {
       const s = slotOf(this, 'source');
@@ -927,6 +933,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           "Failed to execute 'clearLiveSeekableRange' on 'MediaSource'",
         );
       }
+      s.live = null;
     }
     static get canConstructInDedicatedWorker(): boolean {
       return false;
@@ -988,6 +995,26 @@ export function installMse(deps: MseDeps): MseInstalled {
     },
     buffered(source: Any): Any {
       return timeRanges(holds(source));
+    },
+    seekable(source: Any): Any {
+      // MSE's extension of `seekable`: no duration, nothing; a
+      // finite one, all of it; an infinite one, the live seekable range
+      // with what is buffered, or what is buffered from 0
+      const s = slotOf(source, 'source');
+      const duration = s.state === 'closed' ? NaN : s.duration;
+      if (duration !== duration) return timeRanges([]);
+      if (duration !== Infinity) return timeRanges([[0, duration]]);
+      const held = holds(source);
+      if (s.live) {
+        if (!held.length) return timeRanges([[s.live[0], s.live[1]]]);
+        return timeRanges([
+          [
+            Math.min(s.live[0], held[0][0]),
+            Math.max(s.live[1], held[held.length - 1][1]),
+          ],
+        ]);
+      }
+      return timeRanges(held.length ? [[0, held[held.length - 1][1]]] : []);
     },
     ahead(source: Any, time: number): number {
       for (const [start, end] of holds(source)) {
