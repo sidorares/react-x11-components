@@ -681,6 +681,32 @@ test('a render calls a worklet processor’s process with its inputs, parameters
   assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
 });
 
+test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
+  // Web Audio 1, 1.34: a block of 256 frames, input a constant 0.25, the
+  // handler adding 1; the first 512 frames are silence, the rest 1.25, and
+  // each event's playbackTime is where what it fills plays
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(1, 1024, rate);
+    const source = new ConstantSourceNode(ctx, { offset: 0.25 });
+    const script = ctx.createScriptProcessor(256, 1, 1);
+    const times = [];
+    script.onaudioprocess = (e) => {
+      times.push(e.playbackTime * rate);
+      const input = e.inputBuffer.getChannelData(0);
+      const output = e.outputBuffer.getChannelData(0);
+      for (let k = 0; k < output.length; k += 1) output[k] = input[k] + 1;
+    };
+    source.connect(script).connect(ctx.destination);
+    source.start();
+    const b = await ctx.startRendering();
+    const data = b.getChannelData(0);
+    out([data.slice(0, 512).every((x) => x === 0), data.slice(512).every((x) => x === 1.25),
+      times, typeof AudioProcessingEvent]);
+  `);
+  assert.deepEqual(r, [true, true, [512, 768, 1024, 1280], 'function']);
+});
+
 test('a node’s processor is made in its worklet’s scope with its options and a port to it, and the scope’s own port is the worklet’s', async () => {
   // WPT's webaudio audioworkletprocessor-options, processor-construction-port,
   // audioworklet-registerprocessor-constructor, -registerprocessor-dynamic,
