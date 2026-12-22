@@ -505,6 +505,7 @@ import { serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
+import { PageRecorders } from './recorders.js';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import { PagePeers } from './peers.js';
@@ -7892,6 +7893,7 @@ export class DomHost {
     this._unwatchStorage?.();
     this._unwatchStorage = null;
     this._codecsHeld?.dispose();
+    this._recordersHeld?.dispose();
     this._imageDecodersHeld?.dispose();
     this._unwatchCookies?.();
     this._unwatchCookies = null;
@@ -16391,6 +16393,14 @@ export class DomHost {
         return this._codecs().op(text(a), b, c, d);
       },
     ],
+    // a page's `MediaRecorder`s (`recorders.ts`): what they record, told
+    // back a part of the file at a time through `__recorder`
+    [
+      'recorder',
+      function (op, a, b, c, d) {
+        return this._recorders().op(text(a), b, c);
+      },
+    ],
     // a page's `ImageDecoder` (`image-decoding.ts`): its bytes as they come,
     // read for their frames, and a frame decoded told by `__imageDecoder`
     [
@@ -24480,6 +24490,18 @@ export class DomHost {
     return !frame || shadowIncludingRoot(frame) instanceof Document;
   }
 
+  private _recordersHeld: PageRecorders | null = null;
+  /** The host's half of a page's `MediaRecorder`s, made as one first
+   *  starts: what it tells is held with everything else of a frozen
+   *  document's. */
+  private _recorders(): PageRecorders {
+    return (this._recordersHeld ??= new PageRecorders(
+      () => this._sources(),
+      (id, kind, said) => {
+        if (!this._disposed) this.entries?.call('__recorder', [id, kind, said]);
+      },
+    ));
+  }
   private _codecsHeld: PageCodecs | null = null;
   private _imageDecodersHeld: PageImageDecoders | null = null;
   /** A page's `ImageDecoder`s' bytes and frames (`image-decoding.ts`). */

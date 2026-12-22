@@ -44,6 +44,7 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
+import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -139,6 +140,7 @@ export function installDom(
   peripheralApisApi: typeof installPeripheralApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
+  mediaRecorderApi: typeof installMediaRecorder,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -48493,6 +48495,8 @@ export function installDom(
     'RTCDTMFSender',
     'RTCDTMFToneChangeEvent',
     'MediaStream',
+    'MediaRecorder',
+    'BlobEvent',
     'MediaStreamTrack',
     'MediaStreamTrackEvent',
     'MediaDevices',
@@ -68995,6 +68999,42 @@ export function installDom(
     });
     for (const name of Object.getOwnPropertyNames(media.interfaces)) {
       define(name, media.interfaces[name]);
+    }
+    // MediaStream Recording (`mediarecorder.ts`), recorded by the host
+    // (`recorders.ts`): a window's, as `[Exposed=Window]` has it
+    {
+      const internals = media.internals;
+      const streamProto = (media.interfaces.MediaStream as Any).prototype;
+      const trackProto = (media.interfaces.MediaStreamTrack as Any).prototype;
+      const getTracks = streamProto.getTracks;
+      const kindOf = Object.getOwnPropertyDescriptor(trackProto, 'kind')!.get!;
+      const recorder = mediaRecorderApi({
+        call: call as Any,
+        entry: later,
+        input: () => input(),
+        DOMException,
+        EventTarget,
+        Event,
+        ErrorEvent,
+        Blob,
+        setHandler,
+        fire: trusted,
+        later: (fn: () => void) => setTimer(fn, 0, [], false),
+        bytesOfBase64,
+        now: () => now(),
+        isStream: internals.isStream,
+        tracksOf: (stream: Any) =>
+          (Reflect.apply(getTracks, stream, []) as Any[]).map((track) => ({
+            track,
+            kind: Reflect.apply(kindOf, track, []),
+            live: internals.output(track) !== 'ended',
+            source: internals.sourceOf(track),
+          })),
+        watch: internals.watch,
+        alive: () => activeToTheTop(document),
+      });
+      define('MediaRecorder', recorder.MediaRecorder);
+      define('BlobEvent', recorder.BlobEvent);
     }
     // Capture Handle's `setCaptureHandleConfig()` (`peripheral-apis.ts`),
     // a secure context's
