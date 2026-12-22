@@ -55,6 +55,8 @@ async function page(source: string, scripts = true) {
   // what react-x11's Wayland seat puts on the pointer events it emulates of
   // a touch point
   let finger = false;
+  /** What the backend says of the finger's contact, as a seat may. */
+  let contact: Record<string, number> = {};
   const win = result.window as unknown as {
     emit(name: string, ev: unknown, ...rest: unknown[]): boolean;
   };
@@ -66,7 +68,7 @@ async function page(source: string, scripts = true) {
       ev &&
       typeof ev === 'object'
     ) {
-      Object.assign(ev, { pointerType: 'touch', touchId: 1 });
+      Object.assign(ev, { pointerType: 'touch', touchId: 1, ...contact });
     }
     return emit.call(this, name, ev, ...rest);
   };
@@ -83,6 +85,7 @@ async function page(source: string, scripts = true) {
     log,
     view,
     step,
+    contact: (said: Record<string, number>) => void (contact = said),
     el: (id: string) => findById(view.document, id)!,
     /** A finger down at a point, moved through the others a frame apart,
      *  and lifted `rest` ms after its last move: a frame apart on `clock`
@@ -209,6 +212,24 @@ test('a tap is the pointer’s down and up, then the mouse’s events a tap is c
     'click:touch@r1',
   ]);
   assert.equal(scrollTop(p, 's'), 0);
+});
+
+test('what the backend says of a finger’s contact is its pointer’s width, height and pressure while it is down, and a mouse’s is a pixel and a half', async () => {
+  const p = await page(
+    LIST +
+      `<script>for (const n of ['pointerdown', 'pointerup']) document.addEventListener(n, (e) => console.log(n + ':' + e.pointerType + ' ' + [e.width, e.height, Math.round(e.pressure * 100) / 100].join()), true);</script>`,
+  );
+  p.contact({ width: 23, height: 31, pressure: 0.78 });
+  await p.swipe([[50, 50]]);
+  p.contact({});
+  await p.step(50);
+  await p.click(50, 50);
+  assert.deepEqual(p.log, [
+    'pointerdown:touch 23,31,0.78',
+    'pointerup:touch 23,31,0',
+    'pointerdown:mouse 1,1,0.5',
+    'pointerup:mouse 1,1,0',
+  ]);
 });
 
 /** What a page's listeners log of a finger's Touch Events: the type, where

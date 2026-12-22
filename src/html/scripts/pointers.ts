@@ -151,6 +151,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the pointer last pressed or moved is a finger: one pointer
      *  is told at a time, and a finger has no mouse's events but a tap's. */
     touch: boolean;
+    /** What the backend says of the finger's contact as it last pressed or
+     *  moved: its size in CSS pixels and its pressure (Pointer Events 3,
+     *  `width`, `height`, `pressure`), or null where it says nothing. */
+    contact: { width: number; height: number; pressure: number } | null;
     /** What the finger first pressed, which its Touch Events go to for as
      *  long as it is down (Touch Events 2, 5.1, `target`), or null. */
     touchTarget: Any;
@@ -173,6 +177,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     target: null,
     quiet: false,
     clickAt: null,
+    contact: null,
     screenX: null,
     screenY: null,
     seen: -1,
@@ -258,12 +263,30 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     pointerId: state.touch ? TOUCH_ID : MOUSE_ID,
     pointerType: state.touch ? 'touch' : 'mouse',
     isPrimary: true,
-    width: 1,
-    height: 1,
+    width: (state.touch && state.contact?.width) || 1,
+    height: (state.touch && state.contact?.height) || 1,
     persistentDeviceId: 1,
-    // a mouse's is half with a button held and none without (4.1.3)
-    pressure: buttons ? 0.5 : 0,
+    // a mouse's is half with a button held and none without (4.1.3), and a
+    // finger's what the backend says of it while it is down
+    pressure: buttons
+      ? state.touch && state.contact
+        ? state.contact.pressure
+        : 0.5
+      : 0,
   });
+  /** What a finger's event says of its contact, where the backend says. */
+  const contactOf = (e: Any): typeof state.contact => {
+    const width = Number(e.width);
+    const height = Number(e.height);
+    const pressure = Number(e.pressure);
+    return width > 0 || height > 0 || pressure > 0
+      ? {
+          width: width > 0 ? width : 1,
+          height: height > 0 ? height : 1,
+          pressure: pressure > 0 && pressure <= 1 ? pressure : 0.5,
+        }
+      : null;
+  };
 
   interface At {
     init: Any;
@@ -490,6 +513,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   const press = (e: Any, target: Any, mods: Any): boolean => {
     inDocumentOf(target);
     state.touch = e.pointerType === 'touch';
+    state.contact = state.touch ? contactOf(e) : null;
     if (e.type === 'mousedown') {
       state.tapCancelled = false;
       state.touchMoveTold = false;
@@ -707,6 +731,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     const touch = e.pointerType === 'touch';
     if (touch && !state.held) return true;
     state.touch = touch;
+    state.contact = touch ? contactOf(e) : null;
     const real = pointAt({ ...e, button: 0 }, mods);
     const by = movement(real.init.screenX, real.init.screenY);
     const at = locate(real);
