@@ -491,6 +491,26 @@ test("a filter's url() runs the <filter> it names over the box and its region: a
   });
 });
 
+test("a <filter>'s region is a fraction of its box and the bounds of what it holds", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Blink's reference box for an HTML element's filter takes in its
+  // stacking children (`FilterReferenceBox`). Of the border box alone, the
+  // region cut a child moved down out of its box at a tenth of the box past
+  // it (WPT's filter-effects/filter-region-transformed-composited-child-001)
+  const result = await drawn(
+    '<svg width="0" height="0" style="position:absolute">' +
+      '<filter id="swap" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix values="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>' +
+      '</filter></svg>' +
+      '<div style="position:absolute;left:0;top:0;width:40px;height:40px;' +
+      'filter:url(#swap)"><div style="position:absolute;width:40px;' +
+      'height:40px;background:#ff0000;transform:translate(0,40px)"></div></div>',
+  );
+  await waitForPixel(result.ctx, 20, 70, '#0000ff', {
+    message: 'the child, filtered, well past its parent',
+  });
+});
+
 test("a filter's url() runs its <filter> again where the filter changes, and not for any change to the document", async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // glisse's docs touch their tree at every frame of a scroll, and the
