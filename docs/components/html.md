@@ -10761,7 +10761,9 @@ document's order there, which a selection across it shows.
 
 **MathML** (MathML Core), each element laid out by its own algorithm:
 
-- `<math>`, inline or `display="block"`, centred in its line when a block
+- `<math>`, inline or `display="block"`, its content centred in its content
+  box when a block, a width of its own or none, and from its start where
+  it is wider (safe centring)
 - `<mrow>`, `<mstyle>`, `<merror>`, `<mphantom>`, `<semantics>`, `<maction>`,
   `<a>` and an unknown element, as a row
 - `<mi>`, `<mn>`, `<mo>`, `<mtext>`, `<ms>` and the annotations

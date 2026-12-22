@@ -825,10 +825,11 @@ export function layoutMathAt(
     else if (
       box.style.display === 'block' &&
       box.el &&
-      tagOf(box.el) === 'math' &&
-      box.style.width === AUTO
+      tagOf(box.el) === 'math'
     ) {
-      inset = room / 2;
+      // centred safely: content wider than its box starts at its start,
+      // where a scroll can reach all of it, whatever width it is given
+      inset = Math.max(0, room) / 2;
     }
   }
   if (!Number.isFinite(inset)) inset = 0;
