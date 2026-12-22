@@ -55958,7 +55958,17 @@ export function installDom(
         return null;
       }
     },
-    clone: (value: Any) => (G as Any).structuredClone(value),
+    // a notification's data is serialized for storage (Notifications API,
+    // "create a notification": StructuredSerializeForStorage), so what no
+    // store keeps, a module among it, is a `DataCloneError`
+    clone: (value: Any) => {
+      cloningForStorage = true;
+      try {
+        return structuredCopy(value, new Map());
+      } finally {
+        cloningForStorage = false;
+      }
+    },
     hasTransientActivation: () => hasTransientActivation(),
     inServiceWorker: () => SW.inWorker(),
     permission: () => permissionState('notifications'),

@@ -787,6 +787,7 @@ test('WebAssembly takes only application/wasm to stream, reads imports after ins
       'r.push(made.constructor === WebAssembly.Module, made instanceof WebAssembly.Module);' +
       'try { postMessage("x", "*", [made]); r.push("posted"); } catch (e) { r.push(e.name); }' +
       'try { postMessage("x", "*", [new WebAssembly.Memory({ initial: 1 })]); r.push("posted"); } catch (e) { r.push(e.name); }' +
+      'try { new Notification("x", { data: made }); r.push("shown"); } catch (e) { r.push(e.name); }' +
       'var read = false;' +
       'var p = WebAssembly.instantiate(bytes, { get m() { read = true; return {}; } });' +
       'r.push(read);' +
@@ -825,6 +826,7 @@ test('WebAssembly takes only application/wasm to stream, reads imports after ins
       1,
       true,
       true,
+      'DataCloneError',
       'DataCloneError',
       'DataCloneError',
       false,
