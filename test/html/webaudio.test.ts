@@ -319,6 +319,156 @@ test('an offline context runs, suspends where it was asked to, resumes, and ends
   ]);
 });
 
+test('an offline context renders its graph a quantum at a time: sources, gains, delays, parameters with their inputs, and channels mixed as speakers do', async () => {
+  // Web Audio 1, 2.4 and 1.5.5: a constant source through a gain whose
+  // parameter a second source drives, a buffer source played at half speed
+  // through a delay, and a mono source up-mixed into a stereo destination
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(2, 512, rate);
+    const one = new ConstantSourceNode(ctx, { offset: 0.5 });
+    const gain = new GainNode(ctx, { gain: 1 });
+    const drive = new ConstantSourceNode(ctx, { offset: 1 });
+    drive.connect(gain.gain);
+    one.connect(gain).connect(ctx.destination);
+    one.start(64 / rate);
+    one.stop(128 / rate);
+    drive.start();
+    const buffer = new AudioBuffer({ length: 4, sampleRate: rate });
+    buffer.getChannelData(0).set([0, 1, 2, 3]);
+    const source = new AudioBufferSourceNode(ctx, { buffer, playbackRate: 0.5 });
+    // a time a float holds exactly, 250 frames
+    const delay = new DelayNode(ctx, { delayTime: 1 / 32 });
+    source.connect(delay).connect(ctx.destination);
+    source.start();
+    const ramp = new ConstantSourceNode(ctx, { offset: 0 });
+    ramp.offset.setValueAtTime(0, 384 / rate);
+    ramp.offset.linearRampToValueAtTime(1, 388 / rate);
+    ramp.connect(ctx.destination);
+    ramp.start();
+    const b = await ctx.startRendering();
+    const l = b.getChannelData(0);
+    const right = b.getChannelData(1);
+    out([l[63], l[64], l[127], l[128], Array.from(l.slice(250, 258)),
+      Array.from(l.slice(384, 389)), right[64] === l[64]]);
+  `);
+  assert.deepEqual(r, [
+    0,
+    // 0.5 at a gain of 1 plus the 1 driving it
+    1,
+    1,
+    0,
+    // half speed: each frame of the buffer and the halfway point between
+    [0, 0.5, 1, 1.5, 2, 2.5, 3, 1.5],
+    [0, 0.25, 0.5, 0.75, 1],
+    true,
+  ]);
+});
+
+test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
+  // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
+  // retrospective-setValueAtTime have them
+  const r = await said(`
+    const rate = 8000;
+    const ctx = new OfflineAudioContext(1, 256, rate);
+    const source = new ConstantSourceNode(ctx, { offset: 1 });
+    const gain = new GainNode(ctx);
+    gain.gain.value = 0.25;
+    // NaN reaches the parameter through its input, from a buffer's samples
+    const nanBuffer = new AudioBuffer({ length: 256, sampleRate: rate });
+    nanBuffer.getChannelData(0).fill(NaN);
+    const nan = new AudioBufferSourceNode(ctx, { buffer: nanBuffer });
+    nan.connect(gain.gain);
+    source.connect(gain).connect(ctx.destination);
+    source.start();
+    nan.start(64 / rate);
+    const later = new ConstantSourceNode(ctx, { offset: 1 });
+    const step = new GainNode(ctx, { gain: 1 });
+    later.connect(step).connect(ctx.destination);
+    later.start();
+    ctx.suspend(128 / rate).then(() => {
+      // half the time that has gone by: now
+      step.gain.setValueAtTime(3, ctx.currentTime / 2);
+      ctx.resume();
+    });
+    const b = (await ctx.startRendering()).getChannelData(0);
+    out([b[0], b[64], b[127], b[128]]);
+  `);
+  // 0.25 + 1, then the gain's default of 1 + 1, then 1 + 3
+  assert.deepEqual(r, [1.25, 2, 2, 4]);
+});
+
+test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
+  // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
+  // constant fed back through a delay of no time adds itself a quantum on;
+  // an IIR filter of feedforward [0.5, 0.5] averages, and a lowpass biquad
+  // at Nyquist passes its input as it is
+  const r = await said(`
+    const rate = 8000;
+    const render = async (build, length = 384) => {
+      const ctx = new OfflineAudioContext(1, length, rate);
+      build(ctx);
+      return Array.from((await ctx.startRendering()).getChannelData(0));
+    };
+    const cycle = await render((ctx) => {
+      const source = new ConstantSourceNode(ctx);
+      const loop = new GainNode(ctx);
+      source.connect(loop).connect(loop).connect(ctx.destination);
+      source.start();
+    });
+    const delayed = await render((ctx) => {
+      const source = new ConstantSourceNode(ctx, { offset: 1 });
+      const sum = new GainNode(ctx);
+      const delay = new DelayNode(ctx, { delayTime: 0 });
+      source.connect(sum);
+      sum.connect(delay).connect(sum);
+      sum.connect(ctx.destination);
+      source.start();
+    });
+    const averaged = await render((ctx) => {
+      const buffer = new AudioBuffer({ length: 4, sampleRate: rate });
+      buffer.getChannelData(0).set([2, 4, 6, 8]);
+      const source = new AudioBufferSourceNode(ctx, { buffer });
+      const iir = new IIRFilterNode(ctx, { feedforward: [0.5, 0.5], feedback: [1] });
+      source.connect(iir).connect(ctx.destination);
+      source.start();
+    }, 128);
+    const wire = await render((ctx) => {
+      const buffer = new AudioBuffer({ length: 3, sampleRate: rate });
+      buffer.getChannelData(0).set([1, -1, 0.5]);
+      const source = new AudioBufferSourceNode(ctx, { buffer });
+      const lowpass = new BiquadFilterNode(ctx, { frequency: rate / 2 });
+      source.connect(lowpass).connect(ctx.destination);
+      source.start();
+    }, 128);
+    // a response longer than a few quanta, convolved in frequency: an
+    // impulse 300 frames in delays by 300, its scale held at 1
+    const long = await render((ctx) => {
+      const response = new AudioBuffer({ length: 400, sampleRate: rate });
+      response.getChannelData(0)[300] = 1;
+      const buffer = new AudioBuffer({ length: 2, sampleRate: rate });
+      buffer.getChannelData(0).set([1, 0.5]);
+      const source = new AudioBufferSourceNode(ctx, { buffer });
+      const convolver = new ConvolverNode(ctx, { buffer: response, disableNormalization: true });
+      source.connect(convolver).connect(ctx.destination);
+      source.start();
+    }, 512);
+    out([cycle.some((x) => x !== 0), delayed[0], delayed[127], delayed[128],
+      delayed[256], averaged.slice(0, 5), wire.slice(0, 3),
+      long.slice(299, 303).map((x) => Math.round(x * 1e6) / 1e6)]);
+  `);
+  assert.deepEqual(r, [
+    false,
+    1,
+    1,
+    2,
+    3,
+    [1, 3, 5, 7, 4],
+    [1, -1, 0.5],
+    [0, 1, 0.5, 0],
+  ]);
+});
+
 test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
   // WPT's webaudio destination, ctor-channelsplitter, ctor-channelmerger,
   // ctor-dynamicscompressor, ctor-convolver, ctor-panner,
