@@ -65,7 +65,7 @@ export interface WebAudioDeps {
   mediaHidden?(): boolean;
   /** A context's `audioWorklet`, made the first time it is asked for, at
    *  its sample rate (`worklets.ts`); null where the realm has none. */
-  audioWorklet?(sampleRate: number): unknown;
+  audioWorklet?(sampleRate: number, quantum?: number): unknown;
   /** Whether an audio worklet's scope has registered a processor's name. */
   workletRegistered?(worklet: unknown, name: string): boolean;
   /** The parameter descriptors a processor of a name registered with. */
@@ -265,13 +265,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   // --- the clock -------------------------------------------------------------------
 
-  /** A context's time, in render quanta of 128 frames, while it runs: a
+  /** A context's time, in render quanta (`renderQuantumSize`), while it runs: a
    *  device's on the wall clock, and an offline one's where its render has
    *  got to, which no clock moves. */
   const timeOf = (c: Any): number => {
     if (!c.realtime || c.state !== 'running') return c.time;
     const elapsed = (now() - c.since) / 1000;
-    const frames = floor((elapsed * c.sampleRate) / 128) * 128;
+    const frames = floor((elapsed * c.sampleRate) / c.quantum) * c.quantum;
     return c.time + frames / c.sampleRate;
   };
   /** Stops or starts a context's clock where its state changes, and tells
@@ -2504,14 +2504,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return c.state;
     }
     get renderQuantumSize(): number {
-      slotOf(this, 'context');
-      return 128;
+      return slotOf(this, 'context').quantum;
     }
     /** Its worklet's (Web Audio 1, 1.1.2): one a context, made the first
      *  time it is asked for, whose modules no render thread runs. */
     get audioWorklet(): Any {
       const c = slotOf(this, 'context');
-      return (c.worklet ??= D.audioWorklet?.(c.sampleRate) ?? null);
+      return (c.worklet ??= D.audioWorklet?.(c.sampleRate, c.quantum) ?? null);
     }
     createGain(): Any {
       return new GainNode(this);
@@ -2595,6 +2594,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         throw domError(
           'The channel counts are out of range.',
           'IndexSizeError',
+        );
+      }
+      // its buffer is a whole number of the context's quanta, which a
+      // `renderSizeHint` may make no power of two
+      if (size !== 0 && size % c.quantum !== 0) {
+        throw domError(
+          `bufferSize ${size} is no multiple of the render quantum size ${c.quantum}.`,
+          'NotSupportedError',
         );
       }
       const node = new ScriptProcessorNode(TOKEN);
@@ -2923,6 +2930,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       self,
       sampleRate,
       realtime,
+      quantum: 128,
       state: 'suspended',
       time: 0,
       since: now(),
@@ -2991,9 +2999,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           'NotSupportedError',
         );
       }
+      const quantum = renderSize(o.renderSizeHint, rate);
       const c = makeContext(this, rate, true);
       c.owner = owner;
-      c.baseLatency = 128 / rate;
+      c.quantum = quantum;
+      // a quantum of output, which a larger quantum makes later
+      c.baseLatency = quantum / rate;
       // allowed to start, as a context is where a page may play: it runs
       // once the task that made it is done, and says so (Web Audio 1.2.1),
       // or is interrupted where its frame holds it hidden
@@ -3183,6 +3194,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       let channels: Any;
       let frames: Any;
       let rate: Any;
+      let hint: Any;
       if (
         arguments.length === 1 &&
         contextOptions !== null &&
@@ -3197,6 +3209,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         channels = o.numberOfChannels === undefined ? 1 : o.numberOfChannels;
         frames = o.length;
         rate = o.sampleRate;
+        hint = o.renderSizeHint;
       } else {
         if (arguments.length < 3) {
           throw typeError(
@@ -3225,8 +3238,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           'NotSupportedError',
         );
       }
+      const quantum = renderSize(hint, hz);
       const c = makeContext(this, hz, false, count);
       c.owner = owner;
+      c.quantum = quantum;
       c.length = total;
       c.channels = count;
       c.rendering = null;
@@ -3305,8 +3320,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           );
         }
         frame =
-          ceil((finite(suspendTime, 'double value') * c.sampleRate) / 128) *
-          128;
+          ceil(
+            (finite(suspendTime, 'double value') * c.sampleRate) / c.quantum,
+          ) * c.quantum;
       } catch (error) {
         return P.reject(error);
       }
@@ -3328,8 +3344,34 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   }
   // --- the offline render (Web Audio 1, 2.4) -------------------------------
 
-  /** How many frames a render quantum is. */
-  const QUANTUM = 128;
+  /** How many frames a render quantum is: the context's whose quantum is
+   *  rendering (`renderQuantum` sets it), since one renders at a time. */
+  let QUANTUM = 128;
+  /**
+   * A context's render quantum size, from its `renderSizeHint` (Web Audio
+   * 1, AudioContextOptions): `default` and `hardware` are 128, and a number
+   * is an `unsigned long`, honoured where it is at least 1 and no more than
+   * six seconds of frames, and else refused. -1 is the largest `unsigned
+   * long`, which is refused as such.
+   */
+  const renderSize = (hint: Any, rate: number): number => {
+    if (hint === undefined) return 128;
+    if (typeof hint !== 'number') {
+      const name = String(hint);
+      if (name === 'default' || name === 'hardware') return 128;
+      throw typeError(
+        `The provided value '${name}' is not a valid enum value of type AudioContextRenderSizeCategory.`,
+      );
+    }
+    const n = hint >>> 0;
+    if (!Number.isFinite(hint) || n < 1 || n > floor(6 * rate)) {
+      throw domError(
+        `renderSizeHint ${n} is not from 1 to ${floor(6 * rate)} frames.`,
+        'NotSupportedError',
+      );
+    }
+    return n;
+  };
   /** A bus: a quantum's samples, a channel each. */
   type Bus = Any[];
   const busOf = (channels: number): Bus => {
@@ -4116,6 +4158,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         i: inputs.map((bus) => bus.map((channel: Any) => Array.from(channel))),
         p: params,
         o: counts,
+        n: QUANTUM,
       }),
     );
     let answer: Any = null;
@@ -4478,6 +4521,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     frame0: number,
     muted: Set<Any> & { delays: Set<Any> },
   ): Bus => {
+    QUANTUM = c.quantum;
     const memo = new Map<Any, Bus[]>();
     const busy = new Set<Any>();
     const outputsOf = (m: Any): Bus[] => {
@@ -4605,6 +4649,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         c.pumping = false;
         return;
       }
+      QUANTUM = c.quantum;
       const due = floor((timeOf(c) * c.sampleRate) / QUANTUM) * QUANTUM;
       c.frame ??= due;
       if (due - c.frame > QUANTUM * 64) c.frame = due - QUANTUM * 64;
@@ -4629,7 +4674,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    */
   const renderOn = (c: Any): void => {
     if (c.state !== 'running' || c.paused) return;
-    const end = ceil(c.length / 128) * 128;
+    const end = ceil(c.length / c.quantum) * c.quantum;
     const at = round(c.time * c.sampleRate);
     let next = end;
     for (const frame of c.suspends.keys()) {

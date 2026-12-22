@@ -2217,8 +2217,11 @@ them, and to another peer the host can reach.
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed.
-  An `OfflineAudioContext` renders its graph, a quantum of 128 frames at a
-  time, pulled from its destination with each input's channels mixed as
+  A context's render quantum is the `renderSizeHint` it was made with, a
+  number from 1 to six seconds of frames, else 128 (`renderQuantumSize`, the
+  worklet scope's too), and a script processor's buffer a whole number of
+  them.
+  An `OfflineAudioContext` renders its graph, a quantum at a time, pulled from its destination with each input's channels mixed as
   Web Audio 1, 1.5.5 has them: constant sources, oscillators from
   band-limited tables, buffer sources at their rate and detune with their
   loops, offsets and durations, gains, delays, biquad and IIR filters,

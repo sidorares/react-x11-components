@@ -365,6 +365,39 @@ test('an offline context renders its graph a quantum at a time: sources, gains, 
   ]);
 });
 
+test('a context renders in quanta of its renderSizeHint, which is checked as Web Audio checks it', async () => {
+  // Web Audio 1, AudioContextOptions: a number is honoured from 1 to six
+  // seconds of frames, a keyword is 128, and a script processor's buffer is
+  // a whole number of quanta
+  const r = await said(`
+    const sizes = [undefined, 'default', 'hardware', 13, 500].map((hint) =>
+      new OfflineAudioContext({ length: 100, sampleRate: 8000, renderSizeHint: hint })
+        .renderQuantumSize);
+    const refused = [0, -1, 48001].map((hint) => name(() =>
+      new OfflineAudioContext({ length: 100, sampleRate: 8000, renderSizeHint: hint })));
+    const odd = new OfflineAudioContext({ length: 1000, sampleRate: 8000, renderSizeHint: 100 });
+    const processor = name(() => odd.createScriptProcessor(256, 1, 1));
+    // a render of quanta of 100 frames comes to what one of 128 does
+    const render = async (hint) => {
+      const ctx = new OfflineAudioContext({ length: 1000, sampleRate: 8000, renderSizeHint: hint });
+      const one = new ConstantSourceNode(ctx, { offset: 0.25 });
+      one.connect(ctx.destination);
+      one.start(130 / 8000);
+      one.stop(770 / 8000);
+      const data = (await ctx.startRendering()).getChannelData(0);
+      return [data[129], data[130], data[769], data[770]];
+    };
+    out([sizes, refused, processor, await render(100), await render(undefined)]);
+  `);
+  assert.deepEqual(r, [
+    [128, 128, 128, 13, 500],
+    ['NotSupportedError', 'NotSupportedError', 'NotSupportedError'],
+    'NotSupportedError',
+    [0, 0.25, 0.25, 0],
+    [0, 0.25, 0.25, 0],
+  ]);
+});
+
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
   // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
   // retrospective-setValueAtTime have them

@@ -11275,6 +11275,10 @@ export class DomHost {
           credentials: string;
           sampleRate: number;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         void this._worklets()
           .add(
             Number(ask.scope),
@@ -11310,6 +11314,10 @@ export class DomHost {
           options: string;
           frame: number;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         const made = this._worklets().construct(
           Number(ask.scope),
           Number(ask.sampleRate) || 0,
@@ -11338,6 +11346,10 @@ export class DomHost {
           frame: number;
           given: string;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         const said = this._worklets().process(
           Number(ask.scope),
           Number(ask.sampleRate) || 0,
@@ -11360,6 +11372,10 @@ export class DomHost {
           port: number;
           text: string;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         this._worklets().post(
           Number(ask.scope),
           Number(ask.sampleRate) || 0,

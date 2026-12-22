@@ -62,7 +62,11 @@ export type WorkletKind = 'audio' | 'paint';
 
 /** What a worklet's global scope is given, as source text run in it
  *  (`worklet-scope.ts`). */
-function scopeSource(kind: WorkletKind, sampleRate: number): string {
+function scopeSource(
+  kind: WorkletKind,
+  sampleRate: number,
+  quantum = 128,
+): string {
   // with the one name a transpiler may call that the scope does not define,
   // as the facade's source has it (`engine.ts`'s `INSTALL`)
   return `(() => {
@@ -72,7 +76,7 @@ function scopeSource(kind: WorkletKind, sampleRate: number): string {
     };
     (${workletScope.toString()})(${JSON.stringify(kind)}, ${
       Number(sampleRate) || 0
-    });
+    }, ${Number(quantum) || 128});
   })()`;
 }
 
@@ -165,6 +169,16 @@ export class PageWorklets {
   constructor(private readonly _seams: WorkletSeams) {}
 
   /** A worklet's scope, made the first time it is asked for. */
+  /** Each scope's render quantum size, as its context's says it
+   *  (`quantum`), which its global's `renderQuantumSize` is. */
+  private readonly _quanta = new Map<number, number>();
+
+  /** The render quantum size of the context a scope is of, told before
+   *  anything is asked of the scope. */
+  quantum(id: number, size: number): void {
+    this._quanta.set(id, size);
+  }
+
   private _scope(id: number, kind: WorkletKind, sampleRate: number): Scope {
     let scope = this._scopes.get(id);
     if (!scope) {
@@ -186,9 +200,12 @@ export class PageWorklets {
         importModuleDynamically: refuse as never,
       });
       (
-        new vm.Script(scopeSource(kind, sampleRate), {
-          importModuleDynamically: refuse as never,
-        }) as VmScript
+        new vm.Script(
+          scopeSource(kind, sampleRate, this._quanta.get(id) ?? 128),
+          {
+            importModuleDynamically: refuse as never,
+          },
+        ) as VmScript
       ).runInContext(context);
       scope = { context, modules: new Map(), refuse };
       this._scopes.set(id, scope);
