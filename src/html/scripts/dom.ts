@@ -62339,6 +62339,26 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+        // the document's own: what the range holds as the engines serialize
+        // a selection (innerText's steps over it, white space as drawn, and
+        // nothing inert or unselectable), which the view works out
+        const r = this._range;
+        // in the document's own tree: the view's walk follows no shadow
+        // tree, and a range in one keeps its own text
+        if (
+          r &&
+          r.startContainer.getRootNode() === document &&
+          r.endContainer.getRootNode() === document
+        ) {
+          const drawn = call(
+            'selectionText',
+            r.startContainer._id,
+            r.startOffset,
+            r.endContainer._id,
+            r.endOffset,
+          );
+          if (typeof drawn === 'string') return drawn;
+        }
       }
       return this._range ? this._range.toString() : '';
     }
