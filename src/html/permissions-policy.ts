@@ -51,6 +51,7 @@ const SELF: ReadonlySet<string> = new Set([
   'compute-pressure',
   'cross-origin-isolated',
   'deferred-fetch',
+  'digital-credentials-create',
   'digital-credentials-get',
   'display-capture',
   'encrypted-media',

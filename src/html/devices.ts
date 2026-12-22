@@ -10,6 +10,8 @@
 // and no share target. A host that hands one says what it knows, and only
 // that: each member is optional, and one left out is that thing unknown.
 
+import type { VirtualAuthenticator } from './webauthn.js';
+
 /** A battery's status (Battery Status API, 4). A time that is not known is
  *  null, which a page reads as +Infinity. */
 export interface HtmlBatteryStatus {
@@ -58,6 +60,12 @@ export interface HtmlDevices {
    *  page's request that gets past its permission comes to
    *  `POSITION_UNAVAILABLE`. */
   geolocation?: HtmlGeolocation;
+  /** The authenticators attached now (Web Authentication), first asked first:
+   *  software ones, `VirtualAuthenticator`s of `@react-x11/components/html`'s
+   *  WebAuthn module. Absent, or none, there is none attached, and a page's
+   *  `navigator.credentials.create()` or `get()` waits for one until its
+   *  timeout and fails with `NotAllowedError`. */
+  authenticators?(): readonly VirtualAuthenticator[];
 }
 
 /** Where a device is (Geolocation API, `GeolocationCoordinates`): degrees
