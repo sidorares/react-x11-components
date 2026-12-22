@@ -63,10 +63,26 @@ test('a scroll-state() query reads stuck, scrollable, scrolled and snapped', () 
   ]) {
     assert.ok(parseContainerPrelude(ok), ok);
   }
-  // an edge `stuck` cannot be at, a feature nothing knows
-  assert.strictEqual(parseContainerPrelude('scroll-state(stuck: x)'), null);
-  assert.strictEqual(parseContainerPrelude('scroll-state(stuck: up)'), null);
-  assert.strictEqual(parseContainerPrelude('scroll-state(tilted)'), null);
+  // an edge `stuck` cannot be at, a feature nothing knows: `<general-enclosed>`,
+  // which keeps the rule and is unknown (CSS Conditional 5, 3.2)
+  for (const unknown of [
+    'scroll-state(stuck: x)',
+    'scroll-state(stuck: up)',
+    'scroll-state(tilted)',
+    'anchored(fallback < none)',
+    'anchored(fallback: 0)',
+    'anchored(style(fallback: top left))',
+  ]) {
+    assert.strictEqual(
+      parseContainerPrelude(unknown)?.[0].unknown,
+      true,
+      unknown,
+    );
+  }
+  assert.strictEqual(
+    parseContainerPrelude('anchored(fallback: none)')?.[0].unknown,
+    undefined,
+  );
 });
 
 metric(

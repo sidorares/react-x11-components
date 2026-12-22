@@ -150,10 +150,12 @@ export function parseContainerPrelude(
         else axes |= feature.axes;
       } else if (fn === 'scroll-state') {
         scroll = true;
-        if (scrollStateHolds(inner, NO_SCROLL_STATES) === null) valid = false;
+        // what is none of its features is `<general-enclosed>`: the rule
+        // stands, and the condition is unknown (CSS Conditional 5, 3.2)
+        if (scrollStateHolds(inner, NO_SCROLL_STATES) === null) unknown = true;
       } else if (fn === 'anchored') {
         anchored = true;
-        if (anchoredHolds(inner, null) === null) valid = false;
+        if (anchoredHolds(inner, null) === null) unknown = true;
       } else if (fn !== 'style') {
         // and so is a function no query is
         unknown = true;
