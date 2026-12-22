@@ -12311,6 +12311,10 @@ before anything is read, and null from `compileFor` paints the box as it
 is, where `'none'` — a region of no area, a filter of no primitive — paints
 nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
+**And a region is a fraction of the box with what it holds**
+(`FILTER_REFERENCE`, noted in `boundsOf`): its border box and its children's
+bounds, as Blink's `FilterReferenceBox` takes the stacking children, so a
+child moved out of its box is not cut at a tenth of the box past it.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
 a second read would land a round trip apart from the first; one that names
