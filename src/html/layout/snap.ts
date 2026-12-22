@@ -75,6 +75,10 @@ export interface SnapScroll {
    *  within one snapport of where it began before any farther, so that it
    *  skips no area on its way ("choosing snap positions"). */
   page?: boolean;
+  /** A scroll into view whose alignment the page named, which a container
+   *  that does not snap brings its target in with, its own
+   *  `scroll-snap-align` aside (`lineUp`). */
+  named?: boolean;
 }
 
 /** How near a place has to be to snap to it under `proximity`: a third of

@@ -63,10 +63,26 @@ test('a scroll-state() query reads stuck, scrollable, scrolled and snapped', () 
   ]) {
     assert.ok(parseContainerPrelude(ok), ok);
   }
-  // an edge `stuck` cannot be at, a feature nothing knows
-  assert.strictEqual(parseContainerPrelude('scroll-state(stuck: x)'), null);
-  assert.strictEqual(parseContainerPrelude('scroll-state(stuck: up)'), null);
-  assert.strictEqual(parseContainerPrelude('scroll-state(tilted)'), null);
+  // an edge `stuck` cannot be at, a feature nothing knows: `<general-enclosed>`,
+  // which keeps the rule and is unknown (CSS Conditional 5, 3.2)
+  for (const unknown of [
+    'scroll-state(stuck: x)',
+    'scroll-state(stuck: up)',
+    'scroll-state(tilted)',
+    'anchored(fallback < none)',
+    'anchored(fallback: 0)',
+    'anchored(style(fallback: top left))',
+  ]) {
+    assert.strictEqual(
+      parseContainerPrelude(unknown)?.[0].unknown,
+      true,
+      unknown,
+    );
+  }
+  assert.strictEqual(
+    parseContainerPrelude('anchored(fallback: none)')?.[0].unknown,
+    undefined,
+  );
 });
 
 metric(
@@ -496,6 +512,8 @@ test(
       out.push(list.conditionText, list.containerName, list.conditions.length);
       out.push(rule('@container NAMe   (inline-sizE  < 1300px ) {}').conditionText);
       out.push(rule('@container (100px>WIDTH>10px) {}').conditionText);
+      out.push(rule('@container scroll-STate(  ( stuck: BOTTOM) OR ( STUCK: inline-START  )) {}').conditionText);
+      out.push(rule('@container scroll-state(        stuck:top) {}').conditionText);
       var one = rule('@container card (width=100px) {}');
       out.push(JSON.stringify(one.conditions), one.conditions === one.conditions);
       out.push(Object.keys(Object.getPrototypeOf(one)).indexOf('containerName') >= 0);
@@ -514,6 +532,10 @@ test(
       4,
       'NAMe (inline-size < 1300px)',
       '(100px > width > 10px)',
+      // a scroll-state() query's keywords in lower case and its spaces
+      // collapsed (WPT's at-container-*-serialization)
+      'scroll-state((stuck: bottom) or (stuck: inline-start))',
+      'scroll-state(stuck: top)',
       '[{"name":"card","query":"(width = 100px)"}]',
       true,
       true,

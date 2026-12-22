@@ -8877,6 +8877,82 @@ for (const network of [true, false]) {
   });
 }
 
+test("a SourceBuffer's attributes and a MediaSource's methods make MSE's checks: removed, updating, closed, a double that is not finite, and ended opened again", async () => {
+  // WPT's mediasource-timestamp-offset, -appendwindow, -sourcebuffer-mode,
+  // -buffered, -closed, -removesourcebuffer and -appendbuffer-sharedarraybuffer
+  const doc = await hosted(
+    '<video id="v"></video><p id="out"></p><script>' +
+      'function t(f) { try { f(); return "ok" } catch (e) { return e.name } }' +
+      'var r = [], v = document.getElementById("v"), ms = new MediaSource();' +
+      'var type = \'video/mp4;codecs="avc1.42E01E"\';' +
+      'r.push(t(function () { new MediaSource().addSourceBuffer(type) }));' +
+      'ms.addEventListener("sourceopen", function () {' +
+      '  if (r.length > 1) return;' +
+      '  var sb = ms.addSourceBuffer(type);' +
+      '  r.push(t(function () { sb.timestampOffset = Infinity }),' +
+      '    t(function () { sb.timestampOffset = NaN }),' +
+      '    t(function () { sb.appendWindowStart = -1 }),' +
+      '    t(function () { sb.appendWindowStart = -Infinity }),' +
+      '    t(function () { sb.appendWindowEnd = NaN }),' +
+      '    t(function () { sb.appendWindowEnd = 0 }),' +
+      '    sb.buffered === sb.buffered,' +
+      '    t(function () { sb.appendBuffer(new Uint8Array(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer)) }));' +
+      '  sb.appendBuffer(new ArrayBuffer(0));' +
+      '  r.push(sb.updating, t(function () { sb.mode = "sequence" }),' +
+      '    t(function () { sb.timestampOffset = 1 }),' +
+      '    t(function () { sb.appendWindowStart = 1 }),' +
+      '    t(function () { sb.appendWindowEnd = 9 }),' +
+      '    t(function () { ms.duration = 9 }));' +
+      '  sb.onupdateend = function () {' +
+      '    ms.endOfStream();' +
+      '    r.push(ms.readyState);' +
+      '    sb.timestampOffset = 2;' +
+      '    r.push(ms.readyState, sb.timestampOffset);' +
+      '    ms.removeSourceBuffer(sb);' +
+      '    r.push(t(function () { sb.mode = "segments" }),' +
+      '      t(function () { sb.timestampOffset = 3 }),' +
+      '      t(function () { return sb.buffered }),' +
+      '      t(function () { ms.removeSourceBuffer(sb) }),' +
+      '      t(function () { Object.getOwnPropertyDescriptor(MediaSource.prototype, "onsourceopen").set.call({}, null) }));' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  };' +
+      '});' +
+      'v.src = URL.createObjectURL(ms);' +
+      '</script>',
+    {
+      network: true,
+      canPlayType: (type) => (/mpegurl|^video\/mp4/i.test(type) ? 'maybe' : ''),
+    },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.ok(text, doc.logs.join('\n'));
+  assert.deepEqual(JSON.parse(text), [
+    'InvalidStateError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    true,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'ended',
+    'open',
+    2,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'NotFoundError',
+    'TypeError',
+  ]);
+});
+
 /** A page's clip, as Apple's product pages fetch and append one: `bytes` a
  *  chunk at a time, each after the last's `updateend`, and the stream ended
  *  in a `finally`. `r` is what it heard. */
@@ -26163,6 +26239,32 @@ test('a target scrolled into view by scrollIntoView(), focus() or the URL fragme
   assert.strictEqual(doc.text('out'), '100|100|100', doc.logs.join('\n'));
 });
 
+test('scrollIntoView() with a block or an inline alignment the page names brings the target in so, its scroll-snap-align aside', async () => {
+  // WPT's scroll-target-align-005 and -006: the target's 10px scroll margin
+  // and the container's 10px scroll padding hold, its `center` does not
+  const box = (id: string) =>
+    `<div class="c" id="${id}"><div></div><div></div><div></div><div></div>` +
+    `<div></div><div></div><div></div><div class="t" id="t${id}"></div>` +
+    '<div></div><div></div><div></div><div></div><div></div></div>';
+  const doc = await hosted(
+    '<p id="out"></p><style>body { margin: 0 } .c { height: 80px; overflow: auto;' +
+      ' scroll-padding-top: 10px; scroll-padding-bottom: 10px } .c > * { display: block; height: 20px }' +
+      ' .t { scroll-margin-top: 10px; scroll-margin-bottom: 10px; scroll-snap-align: center }</style>' +
+      box('a') +
+      box('b') +
+      box('c') +
+      '<script>var r = [];' +
+      'document.getElementById("ta").scrollIntoView({ block: "start" }); r.push(document.getElementById("a").scrollTop);' +
+      'document.getElementById("tb").scrollIntoView({ block: "end" }); r.push(document.getElementById("b").scrollTop);' +
+      'document.getElementById("tc").scrollIntoView({ behavior: "instant" }); r.push(document.getElementById("c").scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  // 140 - 10 - 10 at the start, 160 + 10 + 10 - 80 at the end, and centred
+  // where it names neither, as before: 130 to 170 about the middle of 10 to 70
+  assert.strictEqual(doc.text('out'), '120|100|110', doc.logs.join('\n'));
+});
+
 test('scrollBy() on a snapping root is a scroll with a direction, which rests at the next snap position the way it went', async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><head><style>html { scroll-snap-type: y mandatory }' +
@@ -26284,6 +26386,36 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
   assert.equal(
     await settled(doc, 'out', (t) => t.startsWith('true')),
     'true|false|full|TypeError|true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a fullscreen request takes effect at the next rendering update, and an svg shape is refused', async () => {
+  // Fullscreen 2, requestFullscreen() and "run the fullscreen steps": the
+  // element is fullscreen, and its event told, as part of the next
+  // animation frame task, and the ready check takes an HTML element, an
+  // <svg> or a <math>. WPT's fullscreen/api/document-fullscreen-element and
+  // -svg-rect read each
+  const doc = await hosted(
+    '<p id="out"></p><div id="fs"></div><svg><rect id="rect" width="10" height="10"/></svg>' +
+      '<input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), r = [], changes = 0;' +
+      'document.addEventListener("fullscreenchange", function () { changes += 1; r.push("change " + (document.fullscreenElement === fs)); });' +
+      'document.getElementById("b").onclick = function () {' +
+      '  var p = fs.requestFullscreen();' +
+      '  r.push("after request " + document.fullscreenElement);' +
+      '  p.then(function () {' +
+      '    return document.getElementById("rect").requestFullscreen();' +
+      '  }).then(function () { r.push("rect ok"); }, function (e) { r.push("rect " + e.name); })' +
+      '  .then(function () { r.push(changes); document.getElementById("out").textContent = r.join("|"); });' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'after request null|change true|rect TypeError|1',
     doc.logs.join('\n'),
   );
 });
