@@ -59,6 +59,44 @@ test('addTextTrack makes a hidden track whose cues keep their order', async () =
   ]);
 });
 
+test("getCueAsHTML builds a cue's text by WebVTT's tokenizer, its references decoded as HTML's are", async () => {
+  // WebVTT 6.4 and 6.5: a reference with no semicolon HTML decodes, classes
+  // and an annotation in a start tag, a `<v>` with no voice, a timestamp
+  // written out in full, and an `</ruby>` that closes its `<rt>`
+  const out = await inPage(
+    '',
+    `var tree = function (node) {
+       return Array.from(node.childNodes).map(function (n) {
+         if (n.nodeType === 3) return JSON.stringify(n.data);
+         if (n.nodeType === 7) return '?' + n.target + ' ' + n.data;
+         var attrs = Array.from(n.attributes).map(function (a) {
+           return a.name + '=' + a.value;
+         }).join(',');
+         return n.localName + '[' + attrs + '](' + tree(n).join(' ') + ')';
+       });
+     };
+     var html = function (text) {
+       return tree(new VTTCue(0, 1, text).getCueAsHTML()).join(' ');
+     };
+     return [
+       html('&amp &copy; &ampx &notin &lt;'),
+       html('a<c.d.e  f   g>b</c>c'),
+       html('<v>x</v><lang en>y'),
+       html('<1:00:13.500>t<00:09.5>'),
+       html('<ruby>a<rt>b</ruby>c'),
+       html('<rt>no ruby'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '"& © &x ¬in <"',
+    '"a" span[class=d e]("b") "c"',
+    'span[title=]("x") span[lang=en]("y")',
+    '?timestamp 01:00:13.500 "t"',
+    'ruby[]("a" rt[]("b")) "c"',
+    '"no ruby"',
+  ]);
+});
+
 test("VTTCue's settings take what they may and refuse the rest", async () => {
   const out = await inPage(
     '',

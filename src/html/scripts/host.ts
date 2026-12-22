@@ -505,6 +505,7 @@ import { serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
+import { Parser } from 'htmlparser2';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import { PagePeers } from './peers.js';
@@ -16389,6 +16390,23 @@ export class DomHost {
       'codec',
       function (op, a, b, c, d) {
         return this._codecs().op(text(a), b, c, d);
+      },
+    ],
+    // WebVTT cue text's character references, decoded as HTML's tokenizer
+    // decodes them in its data state (WebVTT 6.4), by htmlparser2's
+    [
+      'decodeReferences',
+      function (op, a, b, c, d) {
+        let out = '';
+        const parser = new Parser({
+          ontext: (part) => {
+            out += part;
+          },
+        });
+        // a `<` is text here, as the cue's tokenizer read it
+        parser.write(text(a).replace(/</g, '&lt;'));
+        parser.end();
+        return out;
       },
     ],
     // a page's `ImageDecoder` (`image-decoding.ts`): its bytes as they come,
