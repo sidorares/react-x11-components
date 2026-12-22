@@ -6905,6 +6905,11 @@ function childBaseline(
   // that clipped, an empty inline-block's baseline drifted at every layout
   // after its first, and stood it where the last one left that rectangle.
   if (child.kind === 'inline' || child.kind === 'text') return null;
+  // the root of a flow in another writing mode gives none along the line,
+  // clipped or not: the legacy rule for a block that clips is for one in
+  // the box's own writing mode (CSS Writing Modes 4, 4.3.2; WPT's
+  // baseline-with-orthogonal-flow-001)
+  if (framed.any && FRAMES.has(child)) return null;
   // a table is passed over for a block's last baseline (`lastBaselineIn`)
   if (inside === lastBaselineIn && child.kind === 'table') return null;
   // the legacy rule is a block container's last baseline alone (CSS Box
