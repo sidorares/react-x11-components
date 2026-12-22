@@ -1049,6 +1049,10 @@ export interface HtmlHandle {
      *  a fragment's — lined up as its `scroll-snap-align` says where it
      *  is one of the container's snap areas. */
     target?: Element | null,
+    /** Whether the page named the alignment `target` comes in with, which
+     *  a container that does not snap keeps, its `scroll-snap-align`
+     *  aside. */
+    named?: boolean,
   ): { x: number; y: number } | null;
   /** The document's `<title>`, if it had one. */
   readonly title: string | null;
@@ -2210,9 +2214,13 @@ export function makeHtmlHandle(
       y: number,
       target: Element | null,
       relative: boolean,
-    ) => nodeRef.current?.scrollViewport(x, y, target, relative),
-    snapViewport: (x, y, target, relative, from) =>
-      nodeRef.current?.snapViewport(x, y, target, relative, from) ?? { x, y },
+      named?: boolean,
+    ) => nodeRef.current?.scrollViewport(x, y, target, relative, named),
+    snapViewport: (x, y, target, relative, from, named) =>
+      nodeRef.current?.snapViewport(x, y, target, relative, from, named) ?? {
+        x,
+        y,
+      },
     layoutNow: () => nodeRef.current?.layoutNow(),
     elementsAt: (x: number, y: number) =>
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
@@ -2294,8 +2302,10 @@ export function makeHtmlHandle(
       to: { x?: number; y?: number },
       relative?: boolean,
       target?: Element | null,
+      named?: boolean,
     ) =>
-      nodeRef.current?.scrollElementTo(element, to, relative, target) ?? null,
+      nodeRef.current?.scrollElementTo(element, to, relative, target, named) ??
+      null,
     styleWhileOwed: (element, pseudo) =>
       nodeRef.current?.computedStyle(element, pseudo, true) ?? null,
     layoutOwed: () => nodeRef.current?.layoutOwed() ?? false,

@@ -1581,6 +1581,8 @@ export interface HandleInternals {
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
     from?: { x: number; y: number },
+    /** Whether the page named the alignment `target` comes in with. */
+    named?: boolean,
   ): { x: number; y: number };
   /** Where the viewport is scrolled, in CSS pixels, and a scroll of it
    *  where it snaps: what a frame's document with no realm of its own has
@@ -1591,6 +1593,8 @@ export interface HandleInternals {
     y: number,
     target: Element | null,
     relative: boolean,
+    /** Whether the page named the alignment `target` comes in with. */
+    named?: boolean,
   ): void;
   /** What the page's `CSS.registerProperty` registered, as `@property`
    *  rules (`HtmlViewNode.setRegisteredProperties`). */
@@ -13584,7 +13588,9 @@ export class DomHost {
           el,
           { x, y },
           d === true,
-          typeof d === 'number' ? this._element(d) : null,
+          typeof d === 'number' ? this._element(Math.abs(d)) : null,
+          // the target's id negated where the page named the alignment
+          typeof d === 'number' && d < 0,
         );
         return to ? `${to.x / z},${to.y / z}` : '';
       },
@@ -13601,7 +13607,9 @@ export class DomHost {
         const at = this._seams.viewport();
         const x = Math.max(0, (Number(a) || 0) + (at.originX ?? 0));
         const y = Math.max(0, (Number(b) || 0) + (at.originY ?? 0));
-        const target = typeof c === 'number' ? this._element(c) : null;
+        const target =
+          typeof c === 'number' ? this._element(Math.abs(c)) : null;
+        const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
         const relative = d === true || typeof d === 'string';
@@ -13622,6 +13630,7 @@ export class DomHost {
           target,
           relative,
           from,
+          named,
         ) ?? {
           x,
           y,
@@ -14691,7 +14700,9 @@ export class DomHost {
       'viewScrollTo',
       function (op, a, b, c, d) {
         this.flush();
-        const target = typeof d === 'number' ? this._element(d) : null;
+        // the target's id negated where the page named the alignment
+        const target =
+          typeof d === 'number' ? this._element(Math.abs(d)) : null;
         this._fragmentOwed.delete(this._ownerOf(this._node(a)));
         const [x, y, relative] = text(b).split(',');
         this._handle.scrollViewport?.(
@@ -14699,6 +14710,7 @@ export class DomHost {
           Number(y) || 0,
           target,
           relative === '1',
+          typeof d === 'number' && d < 0,
         );
         return null;
       },
