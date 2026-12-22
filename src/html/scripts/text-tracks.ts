@@ -731,6 +731,9 @@ export function installTextTracks(D: TextTrackDeps): {
     scroll: string;
   }
   const REGIONS = new WeakMap<object, RegionState>();
+  /** A number for each region a cue is shown in, which its cues share. */
+  const REGION_KEYS = new WeakMap<object, number>();
+  let regionKeys = 0;
   const regionState = (r: Any): RegionState => {
     const state = REGIONS.get(r);
     if (!state) throw new TypeError('Illegal invocation');
@@ -1670,6 +1673,21 @@ export function installTextTracks(D: TextTrackDeps): {
    *  where they changed. A cue whose `line` is `auto` sits in the line its
    *  track's place among the showing ones gives it (`autoLine`). */
   const SHOWN = new WeakMap<object, string>();
+  /** A region as the host lays it out (WebVTT 7.2). */
+  const shownRegion = (region: Any): Any => {
+    let key = REGION_KEYS.get(region);
+    if (key === undefined) REGION_KEYS.set(region, (key = regionKeys += 1));
+    const r = regionState(region);
+    return {
+      key,
+      width: r.width,
+      lines: r.lines,
+      rx: r.regionAnchorX,
+      ry: r.regionAnchorY,
+      vx: r.viewportAnchorX,
+      vy: r.viewportAnchorY,
+    };
+  };
   const renderCues = (media: Any): void => {
     if (!D.showCues) return;
     const m = MEDIA.get(media);
@@ -1696,6 +1714,7 @@ export function installTextTracks(D: TextTrackDeps): {
           id: cueState(cue).order,
           ...(cueState(cue).id ? { ident: cueState(cue).id } : {}),
           ...(s.styles.length ? { styles: s.styles } : {}),
+          ...(v.region ? { region: shownRegion(v.region) } : {}),
           nodes: cueNodes(v.text, time),
           vertical: v.vertical,
           snap: v.snapToLines,

@@ -111,6 +111,17 @@ export interface ShownCue {
   ident?: string;
   /** The CSS of its track's STYLE blocks, which style its cues alone. */
   styles?: string[];
+  /** The region it is shown in, by a number its region's cues share, with
+   *  its width, its lines and its anchors, percentages (WebVTT 7.2). */
+  region?: {
+    key: number;
+    width: number;
+    lines: number;
+    rx: number;
+    ry: number;
+    vx: number;
+    vy: number;
+  };
   nodes: CueNode[];
   vertical: '' | 'rl' | 'lr';
   snap: boolean;

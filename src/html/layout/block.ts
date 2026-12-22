@@ -174,6 +174,7 @@ import {
   BOX_RAISES,
   Box,
   CUE_BOXES,
+  CUE_REGIONS,
   CLAMP_ESCAPES,
   clampBox,
   CLAMP_CUT,
@@ -2253,7 +2254,7 @@ function layoutDocumentPass(
   // placed it (WebVTT 7.2)
   for (const video of tree.media) {
     for (const child of video.children) {
-      if (CUE_BOXES.has(child)) {
+      if (CUE_BOXES.has(child) || CUE_REGIONS.has(child)) {
         ctx.positioned.push({ box: child, containing: video });
       }
     }
