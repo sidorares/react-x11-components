@@ -3914,6 +3914,7 @@ export function applyDeclaration(
         style.display = 'inline-flex';
       } else if (v === 'flow-root') style.display = 'block';
       else if (v === FLOW_ROOT_ITEM) style.display = 'list-item';
+      else if (v === INLINE_FLOW_ROOT_ITEM) style.display = 'inline-block';
       // the legacy flexible box, a flex box until `settleClamp` has read
       // its orient, and the prefixed spelling of the modern one
       else if (v === '-webkit-box' || v === '-webkit-flex') {
@@ -3924,7 +3925,10 @@ export function applyDeclaration(
       else return;
       style.rubyKind = null;
       style.math = false;
-      style.flowRoot = v === 'flow-root' || v === FLOW_ROOT_ITEM;
+      style.flowRoot =
+        v === 'flow-root' ||
+        v === FLOW_ROOT_ITEM ||
+        v === INLINE_FLOW_ROOT_ITEM;
       style.gridLanes = v === 'grid-lanes' || v === 'inline-grid-lanes';
       style.grid = style.gridLanes || v === 'grid' || v === 'inline-grid';
       style.webkitBox =
@@ -6962,6 +6966,13 @@ const INNER_DISPLAYS = new Set([
  *  `oneDisplay` names it: a `list-item` whose style says `flowRoot`. */
 const FLOW_ROOT_ITEM = 'flow-root list-item';
 
+/** An inline list item that makes a formatting context of its own: an
+ *  inline block to the box tree, whose marker is not drawn yet, and a
+ *  `flowRoot` style that reads back as written. Refused, it stayed inline,
+ *  and took no `::first-letter` (WPT's css-pseudo/first-letter-exclude-
+ *  inline-marker). */
+const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
+
 /** A `math-depth` in the range Blink keeps it in, past which no script
  *  could be told from the one before it anyway. */
 function clampDepth(depth: number): number {
@@ -7006,7 +7017,9 @@ function oneDisplay(value: string): string {
   // the marker's box is a block's, and an inline one is not drawn yet; a
   // list item may be the root of a flow of its own (2.3)
   if (item) {
-    if (outer === 'inline') return value;
+    if (outer === 'inline') {
+      return inner === 'flow-root' ? INLINE_FLOW_ROOT_ITEM : value;
+    }
     if (inner === '' || inner === 'flow') return 'list-item';
     return inner === 'flow-root' ? FLOW_ROOT_ITEM : value;
   }
