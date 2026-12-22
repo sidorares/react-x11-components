@@ -188,8 +188,11 @@ export function mathmlUserAgent(el: Element): Declaration[] | null {
 /** A `<length-percentage>`'s grammar, near enough to refuse what the legacy
  *  MathML values were — `big`, `veryverythickmathspace`, a unitless number
  *  but zero — which MathML Core reads as no value (2.1.3). */
+/** A MathML attribute's `<length-percentage>`: a number with a unit or a
+ *  percentage, or 0, and no math function, which MathML Core leaves out of
+ *  its attributes (2.1.5). */
 const LENGTH_PERCENTAGE =
-  /^\s*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)|[+-]?0*\.?0+|(?:calc|min|max|clamp)\(.*\))\s*$/i;
+  /^\s*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)|[+-]?0*\.?0+)\s*$/i;
 
 export function isLengthPercentage(value: string | undefined): value is string {
   return value !== undefined && LENGTH_PERCENTAGE.test(value);

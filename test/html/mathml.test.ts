@@ -251,6 +251,28 @@ metric('linethickness="0" draws no bar', async () => {
 });
 
 metric(
+  'a math function is no length of a MathML attribute, which keeps its default',
+  async () => {
+    // MathML Core 2.1.5: an attribute's length is a number with a unit or a
+    // percentage, so `linethickness="calc(20px)"` is no thickness at all
+    const { node } = await render(
+      '<math><mfrac id=d><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac>' +
+        '<mfrac id=c linethickness="calc(20px)"><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac>' +
+        '<mfrac id=p linethickness="20px"><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac></math>',
+    );
+    const gap = (id: string) => {
+      const [n, d] = boxIn(node, id).children;
+      return d.y - (n.y + n.height);
+    };
+    assert.ok(
+      Math.abs(gap('c') - gap('d')) < 0.01,
+      `calc() is the default: ${gap('c')} against ${gap('d')}`,
+    );
+    assert.ok(gap('p') > gap('d') + 5, 'a length is a thickness');
+  },
+);
+
+metric(
   'a script is smaller, a superscript raised and a subscript lowered',
   async () => {
     const { node } = await render(
