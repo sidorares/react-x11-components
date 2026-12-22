@@ -9016,7 +9016,7 @@ function slantField(style: ComputedStyle): Pick<DocumentRun, 'slant'> {
 const NO_SLANT: Pick<DocumentRun, 'slant'> = Object.freeze({});
 
 /** One character's advance in a font, kept per font manager. */
-function advanceOf(fonts: FontsLike, font: Face, char: string): number {
+export function advanceOf(fonts: FontsLike, font: Face, char: string): number {
   let kept = ADVANCES.get(fonts);
   if (!kept) ADVANCES.set(fonts, (kept = new Map()));
   const key = `${font.family}|${font.size}|${font.weight}|${font.style}|${font.stretch}|${char}`;

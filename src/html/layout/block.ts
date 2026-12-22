@@ -243,6 +243,8 @@ import {
   breaksBetweenLetters,
   quirkLines,
   combinedMarkerRun,
+  advanceOf,
+  fontOf,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
 import { marginTrimOf } from '../css/passive-properties.js';
@@ -6846,10 +6848,14 @@ function layoutMarker(
         set,
       )
     : plain;
-  const layout = fonts.layout([run], face, {
-    lineHeight: lineHeightMultiplier(fonts, style),
-    direction: style.direction,
-  });
+  const layout = fonts.layout(
+    combined ? [run] : tabbedMarker(run, set, fonts, face),
+    face,
+    {
+      lineHeight: lineHeightMultiplier(fonts, style),
+      direction: style.direction,
+    },
+  );
   marker.layout = layout;
   // a space between it and the content — the one its style's suffix ends
   // in, or its own text's — in its own face: a line measures without the
@@ -6895,6 +6901,48 @@ function layoutMarker(
       floats,
     );
   }
+}
+
+/**
+ * An outside marker's run with each tab in it a space spaced out to the next
+ * stop of its `tab-size`, as a line sets its tabs (`setTabs` in inline.ts),
+ * since no engine draws a tab: a marker's white space is `pre`, and its tabs
+ * were drawn as missing glyphs (WPT's css-pseudo/marker-tab-size). From the
+ * marker's start, which is its line's.
+ */
+function tabbedMarker(
+  run: TextRun,
+  set: ComputedStyle,
+  fonts: FontsLike,
+  face: Omit<TextRun, 'text'>,
+): TextRun[] {
+  const text = run.text;
+  if (!text.includes('\t')) return [run];
+  const font = fontOf(set);
+  const space =
+    advanceOf(fonts, font, ' ') + set.letterSpacing + set.wordSpacing;
+  const every = set.tabSizeIsLength ? set.tabSize : set.tabSize * space;
+  const half = advanceOf(fonts, font, '0') / 2;
+  const runs: TextRun[] = [];
+  let x = 0;
+  const pieces = text.split('\t');
+  pieces.forEach((piece, i) => {
+    if (piece) {
+      runs.push({ ...run, text: piece });
+      x += fonts.layout([{ ...run, text: piece }], face, {}).width;
+    }
+    if (i === pieces.length - 1) return;
+    // the next stop, or the one after where it is less than half a `0` on
+    let stop = every > 0 ? Math.ceil(x / every) * every : x + space;
+    if (every > 0 && stop - x < half) stop += every;
+    runs.push({
+      ...run,
+      text: ' ',
+      letterSpacing: (run.letterSpacing ?? 0) + Math.max(0, stop - x - space),
+    });
+    x = Math.max(stop, x + space);
+  });
+  return runs;
 }
 
 /**

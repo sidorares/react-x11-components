@@ -5072,6 +5072,10 @@ where its item holds only an empty inline box** (`markerHasLine`): that line is
 a phantom one, of no height, which the marker makes a line in a browser as it
 does for an empty item.
 
+**An outside marker's tabs are spaces to the next stop of its `tab-size`**
+(`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
+engine draws a tab, and a marker's white space is `pre`.
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
