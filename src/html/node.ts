@@ -355,6 +355,7 @@ import {
   COLUMN_ROWS,
   BROKEN_BY,
   CUT_BLOCKS,
+  CUT_PIECES,
   FIRST_LINE,
   GENERATED_FROM,
   SCROLL_BUTTON_OF,
@@ -26324,7 +26325,14 @@ export class HtmlViewNode extends Node {
       if (run.phase !== 'live') continue;
       for (const entry of run.entries.values()) {
         const box = entry.el && captureBox(boxes, entry.el, entry.pseudo);
-        if (box) out.add(box);
+        if (!box) continue;
+        out.add(box);
+        // an inline box broken around blocks is in its image whole: its
+        // later pieces and the blocks that broke it are holes too
+        if (box.kind === 'inline' && box.cut) {
+          for (const part of CUT_BLOCKS.get(box) ?? []) out.add(part);
+          for (const part of CUT_PIECES.get(box) ?? []) out.add(part);
+        }
       }
     }
     return out;
@@ -26453,7 +26461,31 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const all =
       box.kind === 'inline' && tree ? this._fragmentsOf(tree, box)?.all : null;
-    return all ?? { x: box.x, y: box.y, width: box.width, height: box.height };
+    const rect = all ?? {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+    };
+    if (!(box.kind === 'inline' && box.cut && tree)) return rect;
+    // an inline box broken around blocks is all its pieces and the blocks
+    // that broke it, which stand beside its first piece (`breakAround`)
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.width;
+    let y1 = rect.y + rect.height;
+    const take = (r: Rect | null | undefined): void => {
+      if (!r || !(r.width > 0 || r.height > 0)) return;
+      x0 = Math.min(x0, r.x);
+      y0 = Math.min(y0, r.y);
+      x1 = Math.max(x1, r.x + r.width);
+      y1 = Math.max(y1, r.y + r.height);
+    };
+    for (const block of CUT_BLOCKS.get(box) ?? []) take(block);
+    for (const piece of CUT_PIECES.get(box) ?? []) {
+      take(this._fragmentsOf(tree, piece)?.all);
+    }
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
   /**
