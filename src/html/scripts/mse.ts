@@ -60,8 +60,9 @@ export interface MseElement {
   /** Where its clock is, which what a full buffer evicts keeps clear of. */
   time(): number;
   durationChanged(duration: number): void;
-  /** The stream ended with nothing to play. */
-  failed(): void;
+  /** The stream ended with nothing to play, or with `error`: `'network'` or
+   *  `'decode'`. */
+  failed(error?: string): void;
   /** The stream's head has been read: its length and its picture's size. */
   metadata(duration: number, width: number, height: number): void;
   /** What is buffered moved. */
@@ -871,19 +872,26 @@ export function installMse(deps: MseDeps): MseInstalled {
       }
       s.state = 'ended';
       const { element } = s;
-      const whole = error === undefined && buffers.length > 0;
       task(() => fire(this, new Event('sourceended')));
-      if (!whole) {
+      if (error !== undefined) {
+        task(() => element.failed(error));
+        return;
+      }
+      if (!buffers.length) {
+        // the duration is where nothing ends, 0; the element, with no
+        // tracks, fails, as Chrome's does, and hears of no new duration
+        s.duration = 0;
         task(() => element.failed());
         return;
       }
+      // the duration change algorithm, to the end of what is buffered
       let end = 0;
       for (const b of buffers) {
         const buffer = apply(wmGet, slots, [b]);
         for (const range of buffer.ranges) end = Math.max(end, range[1]);
         host('mseEnd', buffer.id);
       }
-      if (end > 0 && end !== s.duration) {
+      if (end !== s.duration) {
         s.duration = end;
         element.durationChanged(end);
       }
