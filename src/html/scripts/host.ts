@@ -25670,6 +25670,7 @@ export class DomHost {
             String(head.duration),
             String(head.width),
             String(head.height),
+            head.tracks ?? '',
           );
         }
         if (told < 2 && (reader.received > head.end || complete)) {

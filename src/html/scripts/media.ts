@@ -26,6 +26,9 @@ export interface MediaInfo {
   height: number;
   /** Where the metadata ends, in bytes from the start. */
   end: number;
+  /** The kinds of track it holds, `v` for video and `a` for audio, where
+   *  its container says: what a `captureStream()` captures of it. */
+  tracks?: string;
 }
 /** What a container's head says (`mediaInfoOf`): the info, `'more'`
  *  where it has not all arrived, or null for no container read here. */
@@ -77,6 +80,7 @@ const mp4Head = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
         width: 0,
         height: 0,
         end: at + size,
+        tracks: '',
       };
       for (const box of boxes(at + head, at + size)) {
         if (box.type === 'mvhd') {
@@ -89,12 +93,24 @@ const mp4Head = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
             ? u32(b, box.at + 24) === 0xffffffff
             : length === 0xffffffff;
           if (scale) info.duration = unknown ? Infinity : length / scale;
-        } else if (box.type === 'trak' && !info.width) {
+        } else if (box.type === 'trak') {
           for (const inner of boxes(box.at, box.end)) {
-            if (inner.type !== 'tkhd') continue;
-            const v1 = b[inner.at] === 1;
-            info.width = u32(b, inner.at + (v1 ? 88 : 76)) / 65536;
-            info.height = u32(b, inner.at + (v1 ? 92 : 80)) / 65536;
+            if (inner.type === 'tkhd' && !info.width) {
+              const v1 = b[inner.at] === 1;
+              info.width = u32(b, inner.at + (v1 ? 88 : 76)) / 65536;
+              info.height = u32(b, inner.at + (v1 ? 92 : 80)) / 65536;
+            } else if (inner.type === 'mdia') {
+              // its handler says what kind of track it is
+              for (const media of boxes(inner.at, inner.end)) {
+                if (media.type !== 'hdlr' || media.at + 12 > media.end) {
+                  continue;
+                }
+                const handler = fourCC(b, media.at + 8);
+                const kind =
+                  handler === 'vide' ? 'v' : handler === 'soun' ? 'a' : '';
+                if (kind && !info.tracks!.includes(kind)) info.tracks += kind;
+              }
+            }
           }
         }
       }
@@ -150,6 +166,7 @@ const webmHead = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
   let height = 0;
   let info = false;
   let tracks = false;
+  let kinds = '';
   const segmentEnd = segment.size < 0 ? Infinity : segment.data + segment.size;
   let at = segment.data;
   let end = -1;
@@ -183,9 +200,15 @@ const webmHead = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
       } else {
         tracks = true;
         for (const entry of within(e.data, e.size)) {
-          if (entry.id !== 0xae || width) continue;
+          if (entry.id !== 0xae) continue;
           for (const c of within(entry.data, entry.size)) {
-            if (c.id !== 0xe0) continue;
+            // its TrackType: 1 video, 2 audio
+            if (c.id === 0x83) {
+              const type = uint(c.data, c.size);
+              const kind = type === 1 ? 'v' : type === 2 ? 'a' : '';
+              if (kind && !kinds.includes(kind)) kinds += kind;
+            }
+            if (c.id !== 0xe0 || width) continue;
             for (const v of within(c.data, c.size)) {
               if (v.id === 0xb0) width = uint(v.data, v.size);
               else if (v.id === 0xba) height = uint(v.data, v.size);
@@ -211,6 +234,7 @@ const webmHead = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
     width,
     height,
     end,
+    tracks: kinds,
   };
 };
 
@@ -279,7 +303,7 @@ const mp3Head = (
       : complete && kbps
         ? ((n - at) * 8) / (kbps * 1000)
         : Infinity;
-  return { duration, width: 0, height: 0, end: at + 4 };
+  return { duration, width: 0, height: 0, end: at + 4, tracks: 'a' };
 };
 
 /** RIFF WAVE: the format's byte rate over the data chunk's length. */
@@ -294,7 +318,13 @@ const wavHead = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
       rate = le32(b, at + 16);
     } else if (id === 'data') {
       if (!rate) return null;
-      return { duration: size / rate, width: 0, height: 0, end: at + 8 };
+      return {
+        duration: size / rate,
+        width: 0,
+        height: 0,
+        end: at + 8,
+        tracks: 'a',
+      };
     }
     at += 8 + size + (size & 1);
   }
@@ -323,6 +353,7 @@ const oggHead = (b: Uint8Array, n: number, complete: boolean): MediaHead => {
       width: 0,
       height: 0,
       end: n,
+      tracks: 'a',
     };
   }
   return null;

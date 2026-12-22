@@ -683,6 +683,17 @@ export class PageSources {
         const rate = typeof b === 'string' && b !== '' ? Number(b) : null;
         return this.register(canvasSource(feed, rate));
       }
+      case 'mdElement': {
+        // its kind, and its size as `width x height`
+        const [width, height] = text(b).split('x').map(Number);
+        return this.register(
+          elementSource(
+            a === 'audio' ? 'audio' : 'video',
+            width || 0,
+            height || 0,
+          ),
+        );
+      }
       case 'mdSynth':
         return this.register(synthSource(Number(a) || 48000));
       case 'mdSynthGraph': {
@@ -1419,6 +1430,31 @@ export function canvasSource(
       if (waiting !== null) clearTimeout(waiting);
       waiting = null;
     },
+  };
+}
+
+/**
+ * What a media element's `captureStream()` captures of it (Media Capture
+ * from DOM Elements, 2): a track of each kind its source holds. What the
+ * element plays is the platform's player's, which hands the page no frames
+ * and no samples, so the source makes none: it is live, of the size the
+ * element's metadata said, and the page's realm ends it with the playback.
+ */
+export function elementSource(
+  kind: 'audio' | 'video',
+  width: number,
+  height: number,
+): MediaSourceLike {
+  return {
+    kind,
+    label: '',
+    listen(next) {
+      next.muted(false);
+    },
+    settings: () => (kind === 'video' && width ? { width, height } : {}),
+    capabilities: () => ({}),
+    reconfigure: () => Promise.resolve(false),
+    stop() {},
   };
 }
 
