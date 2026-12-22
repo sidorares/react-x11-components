@@ -947,6 +947,36 @@ metric(
   },
 );
 
+test("an outside marker's tabs are spaces to the next stop of its tab-size", async () => {
+  // A marker's white space is `pre`, and no engine draws a tab, so its tabs
+  // were set as missing glyphs (css-pseudo/marker-tab-size)
+  const { node } = await render(
+    '<style>li{font:20px monospace;list-style-type:"X\\9p"}' +
+      '#small::marker{tab-size:1}</style>' +
+      '<ol><li id="wide">a</li><li id="small">b</li></ol>',
+  );
+  const el = view(node);
+  type Marked = {
+    marker: {
+      layout: {
+        width: number;
+        lines: { runs: { span: { text: string } }[] }[];
+      };
+    } | null;
+  };
+  const marker = (id: string) =>
+    (boxOf(el, id) as unknown as Marked).marker!.layout;
+  for (const id of ['wide', 'small']) {
+    const texts = marker(id).lines[0].runs.map((r) => r.span.text);
+    assert.ok(!texts.some((t) => t.includes('\t')), `${id}: no tab drawn`);
+  }
+  // `X`, then to the eighth space, then `p`; and to the second
+  assert.ok(
+    marker('wide').width > marker('small').width + 4 * 10,
+    `${marker('wide').width} against ${marker('small').width}`,
+  );
+});
+
 test('a gradient list-style-image is the marker, a square an image of no size of its own is given, and computes as background-image writes one', async () => {
   // CSS Lists 3, 3.1 (WPT's list-style-image-gradients and
   // list-style-image-computed)

@@ -5056,6 +5056,10 @@ answer for no box asks the same. That is asked only of an element with a
 transform: a page reads the styles of a closed dialog's contents by the
 thousand, and each read would walk the ancestors.
 
+**An outside marker's tabs are spaces to the next stop of its `tab-size`**
+(`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
+engine draws a tab, and a marker's white space is `pre`.
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
