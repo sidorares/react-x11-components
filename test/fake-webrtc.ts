@@ -635,6 +635,14 @@ export class FakeConnection implements RTCConnectionLike {
           kind: t.kind,
           mid: t.mid,
           ssrc: 1,
+          mediaSourceId: `MS${t.mid}`,
+        });
+        out.push({
+          id: `MS${t.mid}`,
+          type: 'media-source',
+          timestamp: 0,
+          kind: t.kind,
+          trackIdentifier: 'the stack’s own',
         });
       }
       if (t.received instanceof FakeReceived && t.received.frames) {

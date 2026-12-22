@@ -1197,6 +1197,9 @@ test('media a stack carries: a sender reads its track beside the page, and a rem
     log('selected', [...selected.values()].filter(function (x) { return x.type === 'inbound-rtp'; }).length);
     var sender = a.getSenders()[0];
     log('sent', [...(await sender.getStats()).values()].filter(function (x) { return x.type === 'outbound-rtp'; }).length);
+    // a media-source names the sender's track, which the stack cannot know
+    var source = [...(await a.getStats()).values()].find(function (x) { return x.type === 'media-source'; });
+    log('source', source.trackIdentifier === track.id);
     a.close();
     await wait(function () { return remote.muted; });
     log('events', events.join(','));
@@ -1213,6 +1216,7 @@ test('media a stack carries: a sender reads its track beside the page, and a rem
     'local|live|false',
     'metadata|64|48',
     'sources|1234|number|0',
+    'source|true',
     'inbound|true|0',
     'selected|1',
     'sent|1',

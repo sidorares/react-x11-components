@@ -1898,7 +1898,9 @@ packet, as WebRTC Statistics has them live, a closed connection's too.
 A transceiver the page stops keeps both until the description that stops
 it is applied, and a connection has no transport, certificate or candidate
 stats before its first description. Audio a connection receives plays out
-on one `media-playout`, which its inbound-rtp names. A video sender's
+on one `media-playout`, which its inbound-rtp names. A sender's
+media-source names its sender's track, with an audio one's level and energy,
+though its counters are the sender's, not the track's. A video sender's
 outbound-rtp has the quantizer and the PSNR libvpx measured as it
 encoded (`qpSum`, `psnrSum`). What names the hardware that codes a
 stream — `encoderImplementation`, `decoderImplementation`, the two
