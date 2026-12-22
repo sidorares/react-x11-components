@@ -1251,6 +1251,15 @@ layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 transceiver's `options.simulcast`. **Anything new a layer sends goes through
 `_sendVideo`**, which writes its MID and rid where werift would.
 
+`src/html/jxl.ts` is a JPEG XL's shape of it: `jxl-oxide-wasm`, a decoder
+in Rust compiled to WebAssembly, is an **optional peer** and a
+devDependency, loaded the first time a JPEG XL arrives, its types written
+out. Its own initializer fetches its WebAssembly by URL, which no runtime's
+`fetch` does of a file, so the loader resolves the file (`import.meta.resolve`)
+and hands its bytes to `initSync`. **A frame's `encodeToPng()` consumes it**,
+and a `free()` after it throws, which failed every decode. What it makes is a
+PNG, which goes on to the ladder as any PNG does (`decodeImage`).
+
 `publicSuffixList()` in `src/html/cookies.ts` is the fourth: `tldts`, the
 Public Suffix List with its private domains, is an **optional peer** and a
 devDependency, loaded the first time a host asks for the list and handed
