@@ -445,6 +445,30 @@ test('an offline context’s length is null where its options give none, and its
   assert.deepEqual(r, [null, 12345, 'TypeError']);
 });
 
+test('a context’s destination has one input and one output, as Web Audio’s table has it', async () => {
+  const r = await said(`
+    const offline = new OfflineAudioContext(1, 128, 8000);
+    const d = offline.destination;
+    out([d.numberOfInputs, d.numberOfOutputs, name(() => d.connect())]);
+  `);
+  assert.deepEqual(r, [1, 1, 'TypeError']);
+});
+
+test('a buffer copies to and from no view on shared memory, as its arguments take no [AllowShared]', async () => {
+  const r = await said(`
+    const buffer = new AudioBuffer({ length: 4, sampleRate: 8000 });
+    const shared = new Float32Array(
+      new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);
+    const plain = new Float32Array(4);
+    out([
+      name(() => buffer.copyFromChannel(shared, 0)),
+      name(() => buffer.copyToChannel(shared, 0)),
+      name(() => buffer.copyFromChannel(plain, 0)),
+    ]);
+  `);
+  assert.deepEqual(r, ['TypeError', 'TypeError', 'none']);
+});
+
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
   // Web Audio 1, 1.6.2 and 1.6.3, as WPT's nan-param and
   // retrospective-setValueAtTime have them
