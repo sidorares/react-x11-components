@@ -2025,6 +2025,10 @@ them, and to another peer the host can reach.
   A memory's or a table's descriptor may name `minimum` for `initial`, but
   not both, and `funcref` is taken where the runtime knows only `anyfunc`.
   One an instance exported says what can be read of it alone.
+- **A connection fires the legacy `addstream`** (`onaddstream`, which
+  Chromium and Gecko still fire): once for each remote stream a remote
+  description makes, its tracks all in it, before `setRemoteDescription`
+  settles; a stream seen before is no new one.
 - **A track is transferable** (Media Capture Extensions): to a frame of
   the page's agent cluster, to a dedicated worker, or to itself with
   `structuredClone`, where the track made of it reaches its source back

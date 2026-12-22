@@ -693,6 +693,34 @@ test('a remote track’s streams are its msid’s, a source’s where the sectio
   }
 });
 
+test('a remote description that makes a stream fires the legacy addstream with it, once its tracks are in, and a stream seen before is no new one', async () => {
+  // Chromium's and Gecko's `onaddstream`: one event for each remote stream
+  // a description makes, before setRemoteDescription settles
+  const logs = await run(`
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    var one = new MediaStream();
+    a.addTransceiver('audio', { streams: [one] });
+    a.addTransceiver('video', { streams: [one] });
+    var heard = [];
+    b.onaddstream = function (e) {
+      heard.push(e.stream.id === one.id ? 'same id' : 'other', e.stream.getTracks().length, 'onaddstream' in RTCPeerConnection.prototype);
+    };
+    await a.setLocalDescription();
+    await b.setRemoteDescription(a.localDescription);
+    log('added', heard.join(' '));
+    await b.setLocalDescription();
+    await a.setRemoteDescription(b.localDescription);
+    heard = [];
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    log('again', heard.length);
+    a.close(); b.close();
+  `);
+  for (const line of ['added|same id 2 true', 'again|0']) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('streams a sender is given anew reach the far side as a second track event, of the same track', async () => {
   const logs = await run(`
     ${NEGOTIATE}
