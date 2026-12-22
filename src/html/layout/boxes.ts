@@ -9125,6 +9125,11 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
 export interface RubyColumn {
   base: Box;
   annotations: Box[];
+  /** Each annotation's `ruby-position`: its annotation container's, an
+   *  `<rtc>`'s or, for a `<rt>` with none, the anonymous one's, which
+   *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
+   *  1, 3.1; WPT's ruby-position). */
+  positions: string[];
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
@@ -9213,8 +9218,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       }
     }
     const annotations: Box[] = [];
+    const positions: string[] = [];
     for (const unit of levels) {
       if (!unit?.length) continue;
+      const first = unit[0];
+      const container =
+        first.style.rubyKind === 'ruby-text-container'
+          ? first
+          : first.parent?.style.rubyKind === 'ruby-text-container'
+            ? first.parent
+            : ruby;
+      positions.push(
+        passiveValue(container.style.passiveInherited, 'ruby-position'),
+      );
       const holder = new Box(
         'block',
         null,
@@ -9229,7 +9245,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       box.append(holder);
       annotations.push(holder);
     }
-    RUBY_COLUMNS.set(box, { base, annotations });
+    RUBY_COLUMNS.set(box, { base, annotations, positions });
     made.push(box);
     return box;
   };
