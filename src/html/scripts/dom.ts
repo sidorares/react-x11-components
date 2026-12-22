@@ -69219,6 +69219,9 @@ export function installDom(
         };
       },
       pause: (media: Any) => HTMLMediaElement.prototype.pause.call(media),
+      showCues: (media: Any, json: string) => {
+        call('mediaCues', media._id, json);
+      },
     });
     textTracksOf = made.internals;
     for (const name of Object.getOwnPropertyNames(made.interfaces)) {

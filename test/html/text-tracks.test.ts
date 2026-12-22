@@ -1,7 +1,7 @@
 // <Html scripts>' text tracks (HTML 4.8.11.11, WebVTT;
 // `src/html/scripts/text-tracks.ts`): what `addTextTrack` makes, the cues a
 // page adds and their order, a `<track>`'s WebVTT file parsed into cues, and
-// a `default` track chosen. Nothing draws a cue; these are what a page
+// a `default` track chosen. These are what a page
 // reads. WPT's `html/semantics/embedded-content/media-elements/track/`
 // holds the rest, played against real media.
 import assert from 'node:assert/strict';

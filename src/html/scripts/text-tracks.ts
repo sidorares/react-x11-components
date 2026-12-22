@@ -9,8 +9,10 @@
 // engine hands it to the context through `Function.prototype.toString()`,
 // so it closes over nothing.
 //
-// Nothing here draws a cue: the tracks are state a page reads, and what a
-// browser renders over the video is not rendered.
+// The tracks are state a page reads. What a video shows of them, the active
+// cues of its showing subtitles and captions, is handed to the host as JSON
+// as it changes (`renderCues`, the `mediaCues` op), which lays the cues out
+// over the video (`_cues` in layout/boxes.ts, `layoutCues` in block.ts).
 
 /** What `installDom` hands this. */
 export interface TextTrackDeps {
@@ -44,6 +46,10 @@ export interface TextTrackDeps {
   };
   /** A media element paused, as a cue's `pauseOnExit` has it. */
   pause(media: unknown): void;
+  /** What a media element shows of its cues changed: the cues of its
+   *  showing subtitles and captions, as JSON (`ShownCue[]` in
+   *  `src/html/dom.ts`), which the host draws over the video. */
+  showCues?(media: unknown, json: string): void;
 }
 
 export function installTextTracks(D: TextTrackDeps): {
@@ -1196,6 +1202,36 @@ export function installTextTracks(D: TextTrackDeps): {
     lang: 'span',
   };
 
+  /** Cue text as WebVTT Node Objects (WebVTT 6.4), as JSON the host builds
+   *  a cue's boxes from: a text's `t`, an object's name `n`, classes `c`,
+   *  annotation `a` and children `k`. */
+  const cueNodes = (text: string): Any[] => {
+    const root: Any[] = [];
+    const stack: { name: string; kids: Any[] }[] = [{ name: '', kids: root }];
+    const top = () => stack[stack.length - 1];
+    for (const token of cueTokens(text)) {
+      if (token.kind === 'text') {
+        top().kids.push({ t: token.value });
+      } else if (token.kind === 'start') {
+        if (!CUE_TAGS[token.name]) continue;
+        if (token.name === 'rt' && top().name !== 'ruby') continue;
+        const node: Any = { n: token.name, k: [] };
+        if (token.classes.length) node.c = token.classes;
+        if (token.annotation) node.a = token.annotation;
+        top().kids.push(node);
+        stack.push({ name: token.name, kids: node.k });
+      } else if (token.kind === 'end') {
+        const at = top().name;
+        if (stack.length > 1 && at === token.name) stack.pop();
+        else if (token.name === 'ruby' && at === 'rt' && stack.length > 2) {
+          stack.pop();
+          stack.pop();
+        }
+      }
+    }
+    return root;
+  };
+
   /** Cue text as a document fragment, by WebVTT's cue text parsing rules
    *  and its rules for constructing the DOM (WebVTT 6.4, 6.5). */
   const cueFragment = (text: string): Any => {
@@ -1530,6 +1566,9 @@ export function installTextTracks(D: TextTrackDeps): {
         }
       }
     }
+    // what is drawn of the cues follows them as they are now, events or
+    // none, before anything the change tells runs
+    renderCues(media);
     if (!entering.length && !exiting.length && !missed.length) return;
     // a cue that ends while it plays, whose `pauseOnExit` is set, pauses it
     if (
@@ -1584,6 +1623,77 @@ export function installTextTracks(D: TextTrackDeps): {
       for (const media of watched) sync(media);
     }, 0);
   };
+
+  /** The cues a media element shows (WebVTT 7.1, "rules for updating the
+   *  display of WebVTT text tracks"): the active cues of its showing
+   *  subtitles and captions, by track and then by start, told to the host
+   *  where they changed. A cue whose `line` is `auto` sits in the line its
+   *  track's place among the showing ones gives it (`autoLine`). */
+  const SHOWN = new WeakMap<object, string>();
+  const renderCues = (media: Any): void => {
+    if (!D.showCues) return;
+    const m = MEDIA.get(media);
+    if (!m) return;
+    const shown: Any[] = [];
+    let showing = 0;
+    for (const track of m.tracks) {
+      const s = trackState(track);
+      if (s.mode !== 'showing') continue;
+      showing += 1;
+      const kind = s.element ? String(s.element.kind) : s.kind;
+      if (kind !== 'subtitles' && kind !== 'captions') continue;
+      const active = s.cues
+        .filter((cue: Any) => cueState(cue).active && VTT.has(cue))
+        .sort(
+          (a: Any, b: Any) =>
+            cueState(a).start - cueState(b).start ||
+            cueState(a).order - cueState(b).order,
+        );
+      for (const cue of active) {
+        const v = vttState(cue);
+        shown.push({
+          id: cueState(cue).order,
+          nodes: cueNodes(v.text),
+          vertical: v.vertical,
+          snap: v.snapToLines,
+          line: v.line === 'auto' ? null : v.line,
+          lineAlign: v.lineAlign,
+          position: v.position === 'auto' ? null : v.position,
+          positionAlign: v.positionAlign,
+          size: v.size,
+          align: v.align,
+          autoLine: -showing,
+        });
+      }
+    }
+    const json = JSON.stringify(shown);
+    if ((SHOWN.get(media) ?? '[]') === json) return;
+    SHOWN.set(media, json);
+    D.showCues(media, json);
+  };
+  /** A cue's settings changed: what its media element shows is looked at
+   *  again, after the task. */
+  const cueEdited = (cue: Any): void => {
+    const track = CUES.get(cue)?.track;
+    const media = track && TRACKS.get(track)?.media;
+    if (media) D.later(() => renderCues(media), 0);
+  };
+  {
+    const proto = (VTTCue as Any).prototype;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      const d = Object.getOwnPropertyDescriptor(proto, name)!;
+      if (!d.set) continue;
+      const set = d.set;
+      d.set = {
+        [name](this: Any, v: Any) {
+          set.call(this, v);
+          cueEdited(this);
+        },
+      }[name];
+      Object.defineProperty(d.set, 'name', { value: `set ${name}` });
+      Object.defineProperty(proto, name, d);
+    }
+  }
 
   // an interface's attributes and operations are enumerable, and its
   // objects say their interface's name (Web IDL 3.7.6, 3.7.7, 3.7.3), which

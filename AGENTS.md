@@ -13277,6 +13277,27 @@ its style with it, and those of its shadow trees** (`forgetStyles`). A host
 moved into a `<g>` kept the style of everything in its tree, and what a slot
 took there inherited from it.
 
+**A video's cues are boxes its replaced box holds** (`_cues` in
+`layout/boxes.ts`, `layoutCues` in `layout/block.ts`, WebVTT 7.2). The realm
+hands the host what a media element shows as JSON whenever it changes
+(`renderCues` in `text-tracks.ts`, the `mediaCues` op), which the host keeps
+on the element (`MEDIA_CUES`) and tells as a change of `-rx-cues`; the
+builder hangs a positioned block per cue off the video's box, and paint
+reaches them as it reaches any positioned box. Four things are load-bearing.
+**A replaced box is walked by no flow**, so `layoutDocument` queues each
+video's cue boxes (`CUE_BOXES`) into the positioned boxes itself, against
+the video, and anything new that hangs boxes off a replaced box queues them
+the same way. **`renderCues` runs inside time marching on, before what it
+tells**, since a page takes its screenshot from a `cuechange` or a `seeked`
+listener. **A cue keeps its place while it is shown**, by a key that holds
+its settings, the video's size and its own height (`CUE_PLACES`): kept by
+the cue alone, one placed before a face arrived or the video took its size
+stayed where that layout put it. And **`::cue` and `::cue()` take only
+WebVTT 8.2.1's properties** (`cueOnly`), their `vw` and `vh` the video's
+(`cueStyleFor`, `cueNodeStyleFor`); a `::cue(selector)` rule is filed
+under its argument (`cue-node`), which a cue's objects are matched against
+as elements in no namespace that stand for them.
+
 **A video is core's `<video>`, mounted over the box, and never drawn
 here** (`media.ts`, `videos.ts`; core's `docs/architecture/video.md`, 8.2).
 The control rule again — a drawn video is a picture of a video — and the

@@ -88,6 +88,45 @@ export function placeholderSize(
   );
 }
 
+/** A WebVTT Node Object of a cue's text, as the realm hands it over: a
+ *  text's `t`, or an object's name `n` (`c`, `i`, `b`, `u`, `ruby`, `rt`,
+ *  `v`, `lang`), classes `c`, annotation `a` and children `k`. */
+export interface CueNode {
+  t?: string;
+  n?: string;
+  c?: string[];
+  a?: string;
+  k?: CueNode[];
+}
+
+/** A cue a media element shows, with the settings WebVTT 7.2 lays it out
+ *  by; `line` and `position` null for `auto`, and `autoLine` the line an
+ *  `auto` line is (its track's place among the showing ones, negated). */
+export interface ShownCue {
+  /** The cue's own number, which it keeps while it is shown. */
+  id: number;
+  nodes: CueNode[];
+  vertical: '' | 'rl' | 'lr';
+  snap: boolean;
+  line: number | null;
+  lineAlign: 'start' | 'center' | 'end';
+  position: number | null;
+  positionAlign: 'line-left' | 'center' | 'line-right' | 'auto';
+  size: number;
+  align: 'start' | 'center' | 'end' | 'left' | 'right';
+  autoLine: number;
+}
+
+/** The cues a media element shows, on the element, which the realm's host
+ *  sets as they change and the box builder reads (WebVTT 7.1). A
+ *  registered symbol, for the reason `PLACEHOLDER_SIZE` gives. */
+export const MEDIA_CUES = Symbol.for('@react-x11/components/html media cues');
+
+/** What `MEDIA_CUES` holds of a media element: none, mostly. */
+export function mediaCues(el: Element): readonly ShownCue[] | null {
+  return (el as { [MEDIA_CUES]?: ShownCue[] })[MEDIA_CUES] ?? null;
+}
+
 /** The same, where the host runs the document's scripts: a `<noscript>`'s
  *  content is then no part of what is rendered either (HTML 4.12.2), so
  *  the scan asks for none of its images or sheets and hands over none of
