@@ -6020,6 +6020,7 @@ class Builder {
         style,
         size,
         stand,
+        cue.styles,
       );
       const own = grounded(cueStyle);
       own.display = 'block';
@@ -6036,12 +6037,18 @@ class Builder {
       placeInFlow(box, own, video);
       video.append(box);
       CUE_BOXES.set(box, { cue, y: place.y });
-      const root = new Box('inline', null, cueStyle);
+      // its opacity is the cue box's, which fades it as one group: on the
+      // root inline box too, the text would be faded twice
+      const rootStyle =
+        cueStyle.opacity === 1
+          ? cueStyle
+          : { ...copyStyle(cueStyle), opacity: 1 };
+      const root = new Box('inline', null, rootStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
       if (namesImages(cueStyle)) this._backgrounds.push(root);
       this._ws = 'start';
-      this._cueNodes(el, root, cueStyle, cue.nodes, stand, size);
+      this._cueNodes(el, root, cueStyle, cue.nodes, stand, size, cue.styles);
       this._endLine();
     }
     this._ws = ws;
@@ -6063,6 +6070,7 @@ class Builder {
     nodes: readonly CueNode[],
     parent: Element | null,
     size: { width: number; height: number },
+    styles: readonly string[] = [],
   ): void {
     for (const node of nodes) {
       if (node.t !== undefined) {
@@ -6081,13 +6089,13 @@ class Builder {
       stand.parent = parent;
       if (parent) parent.children.push(stand);
       const own = copyStyle(
-        this._options.cascade.cueNodeStyleFor(el, stand, style, size),
+        this._options.cascade.cueNodeStyleFor(el, stand, style, size, styles),
       );
       own.display = 'inline';
       const box = new Box('inline', null, own);
       into.append(box);
       if (namesImages(own)) this._backgrounds.push(box);
-      this._cueNodes(el, box, own, node.k ?? [], stand, size);
+      this._cueNodes(el, box, own, node.k ?? [], stand, size, styles);
     }
   }
 

@@ -109,6 +109,8 @@ export interface ShownCue {
   id: number;
   /** Its identifier, where it has one, which `::cue(#id)` matches. */
   ident?: string;
+  /** The CSS of its track's STYLE blocks, which style its cues alone. */
+  styles?: string[];
   nodes: CueNode[];
   vertical: '' | 'rl' | 'lr';
   snap: boolean;
