@@ -325,6 +325,8 @@ export function installMse(deps: MseDeps): MseInstalled {
           run: 0,
           aborted: 0,
           initialized: false,
+          /** MSE's active flag: in `activeSourceBuffers`. */
+          activeFlag: false,
           init: null,
           mode: 'segments',
           offset: 0,
@@ -499,6 +501,12 @@ export function installMse(deps: MseDeps): MseInstalled {
           fire(this, new Event('updateend'));
           if (media.state === 'open') s.source.endOfStream('decode');
           return;
+        }
+        // MSE 3.5.7, the initialization segment received algorithm: the
+        // first selects its tracks, so the buffer is active from then
+        if ((told.init || told.width !== undefined) && !s.activeFlag) {
+          s.activeFlag = true;
+          addTo(media.active, this);
         }
         if (told.init && !s.initialized) {
           s.initialized = true;
@@ -791,8 +799,9 @@ export function installMse(deps: MseDeps): MseInstalled {
         throw notOpen("Failed to execute 'addSourceBuffer' on 'MediaSource'");
       }
       const buffer = new SourceBuffer(TOKEN, this, id, opened.stream === true);
+      // in `activeSourceBuffers` only once an initialization segment has
+      // selected a track of it (MSE 3.5.7)
       addTo(s.buffers, buffer);
-      addTo(s.active, buffer);
       return buffer;
     }
     /** MSE 3.3. */
