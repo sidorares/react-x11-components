@@ -30,6 +30,18 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import {
+  ceremonyJson,
+  creationRequestOf,
+  fromBase64url,
+  getAssertion,
+  makeCredential,
+  requestRequestOf,
+  signalAllAcceptedCredentials,
+  signalCurrentUserDetails,
+  signalUnknownCredential,
+} from '../webauthn.js';
+import type { CeremonyOutcome } from '../webauthn.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
   faceDescriptor,
@@ -16361,6 +16373,13 @@ export class DomHost {
         return this._geolocation(text(a), text(b));
       },
     ],
+    // a page's Web Authentication ceremonies (`credentials.ts`)
+    [
+      'webauthn',
+      function (op, a, b, c, d) {
+        return this._webauthn(text(a), b, c);
+      },
+    ],
     // how hard the device is working (`pressure.ts`)
     [
       'pressure',
@@ -23666,6 +23685,103 @@ export class DomHost {
   }
 
   private readonly _pressureWatches = new Map<number, () => void>();
+  /** The realm's Web Authentication ceremonies under way, by its number. */
+  private readonly _ceremonies = new Set<number>();
+  /**
+   * Web Authentication on the host (`credentials.ts`, `../webauthn.ts`):
+   * `context` answers where a document's relying party is, `create` and
+   * `get` run a ceremony on the host's authenticators and tell what it came
+   * to through `__webauthn`, `cancel` drops what one would tell, and `uvpaa`,
+   * `conditional` and `signal` are the static methods' halves.
+   */
+  private _webauthn(what: string, a: Primitive, b: Primitive): Primitive {
+    const authenticators = this._seams.devices?.authenticators?.() ?? [];
+    if (what === 'context') {
+      const node =
+        a === undefined || a === null ? null : this._nodes.get(Number(a));
+      const doc = node instanceof Document ? node : this.document;
+      const origin =
+        doc === this.document
+          ? this.originless
+            ? 'null'
+            : this._origin()
+          : this._originOfDocument(doc);
+      const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
+      let host = '';
+      try {
+        host = origin === 'null' ? '' : new URL(origin).hostname;
+      } catch {
+        host = '';
+      }
+      return JSON.stringify({
+        origin,
+        opaque: origin === 'null',
+        host,
+        sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
+        topOrigin: originOf(this.top),
+      });
+    }
+    if (what === 'uvpaa') {
+      return authenticators.some(
+        (x) => x.attachment === 'platform' && x.canVerifyUser,
+      );
+    }
+    if (what === 'conditional') {
+      return authenticators.some(
+        (x) =>
+          x.attachment === 'platform' && x.canVerifyUser && x.canKeepResident,
+      );
+    }
+    if (what === 'cancel') {
+      this._ceremonies.delete(Number(a));
+      return null;
+    }
+    if (what === 'signal') {
+      const r = JSON.parse(text(b));
+      const bytes = (v: string): Uint8Array =>
+        fromBase64url(v) ?? new Uint8Array(0);
+      if (text(a) === 'unknown') {
+        signalUnknownCredential(authenticators, r.rpId, bytes(r.credentialId));
+      } else if (text(a) === 'accepted') {
+        signalAllAcceptedCredentials(
+          authenticators,
+          r.rpId,
+          bytes(r.userId),
+          r.allAcceptedCredentialIds.map(bytes),
+        );
+      } else {
+        signalCurrentUserDetails(
+          authenticators,
+          r.rpId,
+          bytes(r.userId),
+          r.name,
+          r.displayName,
+        );
+      }
+      return null;
+    }
+    if (what !== 'create' && what !== 'get') return null;
+    const id = Number(a);
+    this._ceremonies.add(id);
+    const tell = (said: unknown): void => {
+      if (this._disposed || !this._ceremonies.has(id)) return;
+      if (!(said as { wait?: boolean }).wait) this._ceremonies.delete(id);
+      this.entries?.call('__webauthn', [id, JSON.stringify(said)]);
+    };
+    const run =
+      what === 'create'
+        ? makeCredential(authenticators, creationRequestOf(JSON.parse(text(b))))
+        : getAssertion(authenticators, requestRequestOf(JSON.parse(text(b))));
+    void (run as Promise<CeremonyOutcome<unknown>>).then(
+      (outcome) => tell(ceremonyJson(outcome)),
+      (error: unknown) =>
+        tell({
+          error: 'NotAllowedError',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+    );
+    return null;
+  }
   private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
     const seam = this._seams.devices?.pressure;
     switch (what) {

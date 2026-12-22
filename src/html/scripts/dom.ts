@@ -44,6 +44,7 @@ import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
+import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
 import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
@@ -142,6 +143,7 @@ export function installDom(
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
+  credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   namedAccess: boolean,
   inWorker: boolean,
@@ -68638,6 +68640,68 @@ export function installDom(
   };
   placePressure();
 
+  // --- credentials ----------------------------------------------------------------
+  //
+  // `credentials.ts`: `navigator.credentials` and Web Authentication, its
+  // authenticators the host's (the `webauthn` op and `__webauthn` entry).
+  const CREDENTIALS = credentialsApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    DOMException,
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any) =>
+      call(
+        'featureAllowed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    docId: (doc: Any) => (!doc || doc === document ? undefined : idOf(doc)),
+    hasTransientActivation: () => hasTransientActivation(),
+    consumeActivation: () => consumeActivation(),
+    isSignal: (value: Any) => isSignal(value),
+    aborted: (signal: Any) => signal._aborted === true,
+    reason: (signal: Any) => signal._reason,
+    onAbort: (signal: Any, fn: () => void) => {
+      let live = true;
+      signal._algorithms.push(() => {
+        if (live) fn();
+      });
+      return () => {
+        live = false;
+      };
+    },
+    isForm: (value: Any) =>
+      typeof HTMLFormElement === 'function' && value instanceof HTMLFormElement,
+  });
+  /** `credentials.ts`'s `navigator.credentials` and its interfaces: a secure
+   *  window's alone. */
+  const placeCredentials = (): void => {
+    const secure = call('secureContext') === true;
+    const proto = Object.getPrototypeOf(navigator);
+    CREDENTIALS.place(
+      proto === Object.prototype ? navigator : proto,
+      workerGlobal,
+      secure,
+    );
+    for (const name of CREDENTIALS.names) delete G[name];
+    const made = CREDENTIALS.interfaces(workerGlobal, secure);
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placeCredentials();
   // --- payments -------------------------------------------------------------------
   //
   // `payment.ts`: the Payment Request API, which no payment handler answers.
@@ -71436,6 +71500,7 @@ export function installDom(
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
       placePressure(service);
+      placeCredentials();
       placePayment();
     }
     // a window's and a service worker's alone (Cookie Store API,

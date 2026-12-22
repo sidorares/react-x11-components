@@ -282,6 +282,32 @@ export const DRIVER = `(function () {
   internal.get_virtual_sensor_information = function (type) {
     return post('sensor', { op: 'info', type: String(type) });
   };
+  // WebAuthn's virtual authenticators (WebAuthn 3, 11): the runner's
+  // \`devices.authenticators\`
+  internal.add_virtual_authenticator = function (config) {
+    return post('webauthn', { op: 'add', config: config || {} });
+  };
+  internal.remove_virtual_authenticator = function (id) {
+    return post('webauthn', { op: 'remove', authenticator: id }).then(function () {});
+  };
+  internal.add_credential = function (id, credential) {
+    return post('webauthn', { op: 'addCredential', authenticator: id, credential: credential || {} }).then(function () {});
+  };
+  internal.get_credentials = function (id) {
+    return post('webauthn', { op: 'getCredentials', authenticator: id });
+  };
+  internal.remove_credential = function (id, credentialId) {
+    return post('webauthn', { op: 'removeCredential', authenticator: id, credentialId: credentialId }).then(function () {});
+  };
+  internal.remove_all_credentials = function (id) {
+    return post('webauthn', { op: 'removeAllCredentials', authenticator: id }).then(function () {});
+  };
+  internal.set_user_verified = function (id, uv) {
+    return post('webauthn', { op: 'setUserVerified', authenticator: id, isUserVerified: uv && uv.isUserVerified }).then(function () {});
+  };
+  internal.set_credential_properties = function (id, credentialId, props) {
+    return post('webauthn', { op: 'setCredentialProperties', authenticator: id, credentialId: credentialId, properties: props || {} }).then(function () {});
+  };
   // Compute Pressure's virtual pressure sources (Compute Pressure, 8): the
   // runner's \`devices.pressure\`
   internal.create_virtual_pressure_source = function (source, options) {
