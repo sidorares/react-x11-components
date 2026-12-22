@@ -12319,6 +12319,11 @@ nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`FILTER_REFERENCE`, noted in `boundsOf`): its border box and its children's
 bounds, as Blink's `FilterReferenceBox` takes the stacking children, so a
 child moved out of its box is not cut at a tenth of the box past it.
+**A `<filter>` that gives back its source is no filter** (`passesThrough`):
+one `url()` whose primitives are all blurs of no deviation, with a region and
+subregions that hold all the box draws, paints the box as unfiltered, since a
+filtered box is drawn from a surface its own size, which a transform around
+it scales up soft. That is the cause left for any other filter under a scale.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
 a second read would land a round trip apart from the first; one that names

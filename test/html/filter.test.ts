@@ -491,6 +491,27 @@ test("a filter's url() runs the <filter> it names over the box and its region: a
   });
 });
 
+test('a <filter> that gives back its source is drawn as no filter, sharp under a scale', async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // A blur of no deviation is its input (Filter Effects 1, 15.17). Filtered,
+  // the box was drawn from a surface its own size, which the scale around
+  // it blurred at its edge (WPT's filter-effects/filter-scale-001)
+  const result = await drawn(
+    '<svg width="0" height="0" style="position:absolute">' +
+      '<filter id="none"><feGaussianBlur stdDeviation="0"/></filter></svg>' +
+      '<div style="width:10px;height:10px;transform:scale(8);' +
+      'transform-origin:0 0"><div style="width:10px;height:10px;' +
+      'background:#008000;filter:url(#none)"></div></div>',
+  );
+  await waitForPixel(result.ctx, 40, 40, '#008000', { message: 'drawn' });
+  await expectPixel(result.ctx, 79, 40, '#008000', {
+    message: 'to its edge, not faded there',
+  });
+  await expectPixel(result.ctx, 81, 40, '#ffffff', {
+    message: 'and no further',
+  });
+});
+
 test("a <filter>'s region is a fraction of its box and the bounds of what it holds", async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Blink's reference box for an HTML element's filter takes in its
