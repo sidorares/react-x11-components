@@ -2778,6 +2778,22 @@ test('a multicol container its content sizes is balanced over what is positioned
   ]);
 });
 
+test('a box positioned in a balanced container that fits one column after the container is laid out again keeps no pieces of the first cut', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-084: one column of 63px
+  // of flow, and a box positioned 50px down it 50px tall. Laid out again
+  // 100px tall for how far the box reached, the box fits the column, and
+  // kept the two pieces the first cut made of it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:1;width:100px"><div style="height:50px">' +
+      '</div><div style="position:relative;height:13px"><div id="a" ' +
+      'style="position:absolute;width:100%;height:50px"></div></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'm').height, 100);
+  assert.deepStrictEqual(piecesAt(el, 'a', 'm'), []);
+});
+
 test('a multicol container is laid out once more for what is positioned in it, and no more', async () => {
   // where what it is balanced over moved every time, the document would be
   // laid out again for good: it is laid out twice, and no more
