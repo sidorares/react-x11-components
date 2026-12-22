@@ -88,6 +88,14 @@ export interface WebAudioDeps {
     frame: number,
     failed: (message: string) => void,
   ): unknown;
+  /** A quantum of the processor behind a node's port, its input as JSON
+   *  (`worklet-scope.ts`'s `__process`), and what it answers. */
+  workletProcess?(
+    worklet: unknown,
+    port: unknown,
+    frame: number,
+    given: string,
+  ): string | null;
   /** The page's `ErrorEvent`, which a `processorerror` is. */
   ErrorEvent?: unknown;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
@@ -272,6 +280,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     if (told) setTimer(() => fire(c.self, new Event('statechange')), 0);
     for (const node of c.scheduled) scheduleEnd(node);
     renderAll(c);
+    if (c.realtime && state === 'running') realtimePump(c);
   };
   /** Whether a context is closed, or will be once a `close()` asked for is
    *  done (its control thread state, Web Audio 1, 1.2.3). */
@@ -2727,6 +2736,24 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       // end of this one's, and what its constructor throws its
       // `processorerror` (1.32.4.2)
       const self = this;
+      // and a `process` that throws, as a render reaches it, the same
+      n.failed = (said: string) => {
+        let init: Any = {};
+        try {
+          init = JSON.parse(said);
+        } catch {}
+        fire(
+          self,
+          D.ErrorEvent
+            ? new D.ErrorEvent('processorerror', {
+                message: String(init.message ?? ''),
+                filename: String(init.filename ?? ''),
+                lineno: Number(init.lineno) || 0,
+                colno: Number(init.colno) || 0,
+              })
+            : new Event('processorerror'),
+        );
+      };
       n.port =
         handedText === null
           ? null
@@ -2735,28 +2762,22 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
               processor,
               handedText,
               floor(timeOf(c) * c.sampleRate + 0.5),
-              (said: string) => {
-                let init: Any = {};
-                try {
-                  init = JSON.parse(said);
-                } catch {}
-                fire(
-                  self,
-                  D.ErrorEvent
-                    ? new D.ErrorEvent('processorerror', {
-                        message: String(init.message ?? ''),
-                        filename: String(init.filename ?? ''),
-                        lineno: Number(init.lineno) || 0,
-                        colno: Number(init.colno) || 0,
-                      })
-                    : new Event('processorerror'),
-                );
-              },
+              n.failed,
             );
+      n.processed = !!n.port;
       if (!n.port) {
         const Channel = D.MessageChannel;
         n.port = Channel ? new Channel().port1 : null;
       }
+      // each output's channels as the options give them (1.32.3.1)
+      n.outputCounts = Array.isArray(o.outputChannelCount)
+        ? o.outputChannelCount.map((x: Any) => +x >>> 0)
+        : null;
+      n.alive = true;
+      n.names = [...map.keys()];
+      // its processor runs whatever reaches it, from its context's render
+      (c.worklets ??= new Set()).add(n);
+      if (c.realtime) realtimePump(c);
     }
     get port(): Any {
       return slotOf(this, 'workletNode').port;
@@ -3300,6 +3321,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       for (const link of m.connections) {
         if (link.to === n && link.input === input) {
           const bus = outputsOf(m)[link.output];
+          // a scheduled source counts only for a quantum it plays part of,
+          // its only time actively processing (Web Audio 1, 1.8)
+          if (m.scheduled && m.playedAt !== m.quantum) continue;
           if (bus) buses.push(bus);
         }
       }
@@ -3440,11 +3464,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     };
     const values = (p: Any): Any =>
       paramValues(paramSlot(p), frame0, rate, outputsOf);
+    if (n.scheduled) n.quantum = frame0;
     if (n.constant) {
       const offset = values(n.offset);
       const out = busOf(1);
       for (let i = 0; i < QUANTUM; i += 1) {
-        if (playsAt(n, frame0 + i, rate)) out[0][i] = offset[i];
+        if (playsAt(n, frame0 + i, rate)) {
+          out[0][i] = offset[i];
+          n.playedAt = frame0;
+        }
       }
       return [out];
     }
@@ -3456,6 +3484,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       n.phase ??= 0;
       for (let i = 0; i < QUANTUM; i += 1) {
         if (!playsAt(n, frame0 + i, rate)) continue;
+        n.playedAt = frame0;
         let f = frequency[i] * pow(2, detune[i] / 1200);
         if (!(abs(f) < nyquist)) f = 0;
         if (n.type === 'sine') out[0][i] = sin(2 * PI * n.phase);
@@ -3518,6 +3547,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           n.done = true;
           continue;
         }
+        n.playedAt = frame0;
         const i0 = floor(pos);
         const frac = pos - i0;
         let i1 = i0 + 1;
@@ -3604,11 +3634,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return [out];
     }
     if (n.shaper) {
-      if (!input) return [busOf(1)];
+      // silence, or nothing connected, is shaped too: a curve that is not
+      // 0 at 0 makes something of it, as WPT's silent-inputs holds
       const curve = n.curve;
-      if (!curve || !curve.length) return [input];
+      if (!curve || !curve.length) return [input ?? busOf(1)];
+      const bus = input ?? busOf(1);
       const last = curve.length - 1;
-      for (const channel of input) {
+      for (const channel of bus) {
         for (let i = 0; i < QUANTUM; i += 1) {
           const v = (last * (channel[i] + 1)) / 2;
           if (v <= 0) channel[i] = curve[0];
@@ -3619,7 +3651,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           }
         }
       }
-      return [input];
+      return [bus];
     }
     if (n.biquad) {
       const frequency = values(n.frequency);
@@ -3742,7 +3774,74 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return [out];
     }
     if (n.analyser) return [input ?? busOf(1)];
+    if (n.workletNode) return processWorklet(n, frame0, outputsOf, values);
     return silence();
+  };
+  /**
+   * A quantum of an `AudioWorkletNode`'s processor (Web Audio 1, 1.32.4.3):
+   * each input's channels, an unconnected one none, each parameter's
+   * values, one where they hold over the quantum, and each output's
+   * channels, handed to its `process` in its scope. It is called while it
+   * asks to be kept or something is connected to it; one that throws hears
+   * `processorerror` a task later and puts out silence for good.
+   */
+  const processWorklet = (
+    n: Any,
+    frame0: number,
+    outputsOf: (m: Any) => Bus[],
+    values: (p: Any) => Any,
+  ): Bus[] => {
+    const inputs: Bus[] = [];
+    for (let k = 0; k < n.shape.inputs; k += 1) {
+      inputs.push(inputBus(n, k, outputsOf) ?? []);
+    }
+    const counts: number[] =
+      n.outputCounts ??
+      (n.shape.inputs === 1 && n.shape.outputs === 1
+        ? [max(1, inputs[0].length)]
+        : new Array(n.shape.outputs).fill(1));
+    const silent = (): Bus[] => counts.map((count) => busOf(count));
+    const active = inputs.some((bus) => bus.length);
+    if (!n.processed || n.dead || (!n.alive && !active)) return silent();
+    const map = apply(wmGet, slots, [n.parameters]).entries;
+    const params: Any = {};
+    for (const name of n.names) {
+      const v = values(map.get(name));
+      let same = true;
+      for (let i = 1; i < QUANTUM && same; i += 1) same = v[i] === v[0];
+      params[name] = same ? [v[0]] : Array.from(v);
+    }
+    const said = D.workletProcess?.(
+      n.context.worklet,
+      n.port,
+      frame0,
+      stringify({
+        i: inputs.map((bus) => bus.map((channel: Any) => Array.from(channel))),
+        p: params,
+        o: counts,
+      }),
+    );
+    let answer: Any = null;
+    try {
+      answer = said ? JSON.parse(said) : null;
+    } catch {}
+    if (!answer || answer.e) {
+      n.dead = true;
+      const error = stringify(
+        answer?.e ?? { message: 'The processor failed.' },
+      );
+      setTimer(() => n.failed?.(error), 0);
+      return silent();
+    }
+    n.alive = !!answer.a;
+    return counts.map((count, k) => {
+      const bus = busOf(count);
+      const written = answer.o?.[k] ?? [];
+      for (let ch = 0; ch < count; ch += 1) {
+        if (written[ch]) bus[ch].set(written[ch].slice(0, QUANTUM));
+      }
+      return bus;
+    });
   };
   /** An in-place radix-2 FFT of `re` and `im`, of a power-of-two length;
    *  `inverse` runs it the other way, scaled by the length. */
@@ -4104,6 +4203,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const out = busOf(c.channels);
     const input = inputBus(d, 0, outputsOf);
     if (input) mixInto(out, input, d.interpretation);
+    // every worklet node runs, whether or not its output reaches the
+    // destination (Web Audio 1, 2.4, "render a quantum": each node in the
+    // ordered list)
+    if (c.worklets) for (const m of c.worklets) outputsOf(m);
     // and the delays in cycles fed what reached them this quantum
     for (const m of muted.delays) {
       if (memo.has(m)) {
@@ -4113,6 +4216,35 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return out;
   };
 
+  /**
+   * A realtime context's render, where it has worklet nodes, whose
+   * processors a page waits on: each quantum its clock has reached, as the
+   * clock reaches it, every few milliseconds while it runs. What it renders
+   * is heard nowhere, as nothing here is. A context that falls far behind
+   * goes on from where its clock is.
+   */
+  const realtimePump = (c: Any): void => {
+    if (c.pumping) return;
+    c.pumping = true;
+    c.channels ??= apply(wmGet, slots, [c.destination]).count;
+    const tick = (): void => {
+      if (c.state !== 'running' || !c.worklets?.size || !live(c)) {
+        c.pumping = false;
+        return;
+      }
+      const due = floor((timeOf(c) * c.sampleRate) / QUANTUM) * QUANTUM;
+      c.frame ??= due;
+      if (due - c.frame > QUANTUM * 64) c.frame = due - QUANTUM * 64;
+      if (c.frame < due) {
+        const muted = mutedCycles(c);
+        for (; c.frame < due; c.frame += QUANTUM) {
+          renderQuantum(c, c.frame, muted);
+        }
+      }
+      setTimer(tick, 10);
+    };
+    setTimer(tick, 0);
+  };
   /**
    * An offline context's render, from where it is to its next suspension
    * or its end (Web Audio 1, 1.3.3). It renders silence, so all it does is

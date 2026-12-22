@@ -11311,6 +11311,30 @@ export class DomHost {
         return null;
       },
     ],
+    // a quantum of an audio worklet's processor, as an offline render
+    // reaches it (`worklet-scope.ts`'s `__process`)
+    [
+      'workletProcess',
+      function (op, a, b, c, d) {
+        const ask = JSON.parse(text(a)) as {
+          scope: number;
+          sampleRate: number;
+          port: number;
+          frame: number;
+          given: string;
+        };
+        const said = this._worklets().process(
+          Number(ask.scope),
+          Number(ask.sampleRate) || 0,
+          Number(ask.port),
+          Number(ask.frame) || 0,
+          String(ask.given),
+        );
+        // what it posted as it processed reaches the page
+        this._workletTell(Number(ask.scope));
+        return said;
+      },
+    ],
     // a message to a port of an audio worklet's scope, from the page's end
     [
       'workletPost',

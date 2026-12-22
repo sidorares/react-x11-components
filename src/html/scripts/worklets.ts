@@ -218,7 +218,33 @@ export function installWorklets(deps: WorkletDeps) {
         frame,
       }),
     );
+    PORT_IDS.set(port, id);
     return port;
+  };
+  /** Each processor's port's number, by the page's end of its port. */
+  const PORT_IDS = new WeakMap<object, number>();
+  /** A quantum of the processor behind a node's port, as `__process`
+   *  answers it, or null. */
+  const process = (
+    worklet: Any,
+    port: Any,
+    frame: number,
+    given: string,
+  ): string | null => {
+    const scope = SCOPES.get(worklet);
+    const id = port ? PORT_IDS.get(port) : undefined;
+    if (!scope || id === undefined) return null;
+    const said = host(
+      'workletProcess',
+      JSON.stringify({
+        scope: scope.id,
+        sampleRate: scope.sampleRate,
+        port: id,
+        frame,
+        given,
+      }),
+    );
+    return typeof said === 'string' ? said : null;
   };
 
   /** What the host says a scope posted, and has registered, and a
@@ -287,6 +313,7 @@ export function installWorklets(deps: WorkletDeps) {
     registered,
     params,
     processor,
+    process,
     messages,
   };
 }

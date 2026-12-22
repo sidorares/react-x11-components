@@ -349,6 +349,20 @@ export class PageWorklets {
     };
   }
 
+  /** A quantum of a processor's (`worklet-scope.ts`'s `__process`): what
+   *  it answers, as JSON, or null where its scope is gone or ran out. */
+  process(
+    id: number,
+    sampleRate: number,
+    port: number,
+    frame: number,
+    given: string,
+  ): string | null {
+    const scope = this._scope(id, 'audio', sampleRate);
+    const said = this._hook(scope, '__process', [port, frame, given]);
+    return typeof said === 'string' ? said : null;
+  }
+
   /** A message to a port of an audio worklet's scope: 0 its own, the rest
    *  its processors'. */
   post(id: number, sampleRate: number, port: number, text: string): void {

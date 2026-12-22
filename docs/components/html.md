@@ -2191,8 +2191,15 @@ them, and to another peer the host can reach.
   `AudioParam`'s automation with what is connected to it added.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
-  A panner, a convolver, a compressor, a worklet's processor and a script
-  processor put out silence there yet.
+  An `AudioWorkletNode`'s processor runs there, its `process` called in its
+  scope with each input's channels, an unconnected one none, each
+  parameter's values and its outputs; one that throws is `processorerror`
+  and silence for good.
+  A realtime `AudioContext` that holds a worklet node renders the same way
+  as its clock goes, heard nowhere, so a processor a page waits on runs.
+  A source not started, or played out, is no input of what it feeds, so it
+  adds no channels, as Web Audio 1, 1.8 has a node actively processing.
+  A panner, a compressor and a script processor put out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a

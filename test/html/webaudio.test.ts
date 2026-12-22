@@ -529,6 +529,73 @@ test('each node’s channel count, mode and interpretation take what Web Audio l
   });
 });
 
+test('a render calls a worklet processor’s process with its inputs, parameters and outputs, a realtime context’s as its clock goes, and a process that throws is processorerror and silence', async () => {
+  // Web Audio 1, 1.32.4.3: the processor scales its input by a parameter
+  // that holds over the quantum, so it is handed one value of it; another
+  // throws at its third quantum
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('scale', class extends AudioWorkletProcessor {
+        static get parameterDescriptors() { return [{ name: 'by', defaultValue: 2 }]; }
+        process(inputs, outputs, parameters) {
+          const input = inputs[0][0];
+          const by = parameters.by;
+          if (input) outputs[0][0].set(input.map((x, i) => x * (by.length === 1 ? by[0] : by[i])));
+          this.port.postMessage([currentFrame, inputs.length, inputs[0].length, by.length, Object.isFrozen(inputs)]);
+          return true;
+        }
+      });
+      registerProcessor('count', class extends AudioWorkletProcessor {
+        process(inputs, outputs) {
+          for (const channel of outputs[0]) channel.fill(inputs[0].length);
+          return true;
+        }
+      });
+      registerProcessor('fail', class extends AudioWorkletProcessor {
+        process() {
+          if (currentFrame >= 256) throw new Error('third');
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 512, 8000);
+    await ctx.audioWorklet.addModule(module);
+    const source = new ConstantSourceNode(ctx, { offset: 0.5 });
+    const scale = new AudioWorkletNode(ctx, 'scale');
+    const said = [];
+    scale.port.onmessage = (e) => said.push(e.data);
+    source.connect(scale).connect(ctx.destination);
+    source.start();
+    const fail = new AudioWorkletNode(ctx, 'fail');
+    const failed = new Promise((go) => { fail.onprocessorerror = (e) => go(e.message); });
+    fail.connect(ctx.destination);
+    // a source that has played out is no input of the counter's: a stereo
+    // buffer of 131 frames is two channels for two quanta, then none
+    const counting = new OfflineAudioContext(1, 512, 8000);
+    await counting.audioWorklet.addModule(module);
+    const stereo = new AudioBufferSourceNode(counting, {
+      buffer: new AudioBuffer({ numberOfChannels: 2, length: 131, sampleRate: 8000 }),
+    });
+    stereo.connect(new AudioWorkletNode(counting, 'count')).connect(counting.destination);
+    stereo.start();
+    const counts = (await counting.startRendering()).getChannelData(0);
+    const b = await ctx.startRendering();
+    await new Promise((go) => setTimeout(go, 50));
+    // a realtime context runs it too, as its clock goes, whatever it is
+    // connected to
+    const live = new AudioContext();
+    await live.audioWorklet.addModule(module);
+    await live.resume();
+    const ticking = new AudioWorkletNode(live, 'scale');
+    const ticked = await new Promise((go) => { ticking.port.onmessage = (e) => go(e.data[2]); });
+    await live.close();
+    out([b.getChannelData(0)[0], b.getChannelData(0)[511], said[0], said.length, await failed, ticked,
+      [counts[0], counts[255], counts[256]]]);
+  `);
+  // an unconnected input is no channels
+  assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
+});
+
 test('a node’s processor is made in its worklet’s scope with its options and a port to it, and the scope’s own port is the worklet’s', async () => {
   // WPT's webaudio audioworkletprocessor-options, processor-construction-port,
   // audioworklet-registerprocessor-constructor, -registerprocessor-dynamic,
