@@ -10964,7 +10964,12 @@ load-bearing:
   whether it draws one is asked of the view itself, by drawing an object
   on a context that draws nothing (`drawsForeignObjects`): where it does
   not, no object is built, laid out or drawn, as before, and a `<switch>`
-  draws its fallback. **Nothing here reaches into `SvgView`'s privates**;
+  draws its fallback. A `requiredExtensions` SvgView takes for no
+  extension, so one that names only XHTML's and MathML's namespaces is
+  taken out of the drawing's copy where the hook is there
+  (`extensionsDrawn`), under either spelling of its name, since HTML's
+  parser lower-cases it. **Nothing here reaches into `SvgView`'s
+  privates**;
   the tests stand in for the hook on an ntk without it
   (`withForeignObjects` in `test/html/harness.ts`, as #972's
   `withFieldSelection` stands in for core's), and that stand-in goes when

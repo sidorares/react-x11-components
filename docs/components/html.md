@@ -10106,6 +10106,8 @@ enlarges a drawing enlarges a picture of its labels.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is
 not, as a browser draws draw.io's exports.
+So is one whose `requiredExtensions` names only XHTML's and MathML's
+namespaces, which are what an object draws (SVG 1.1, 5.8.4).
 
 The drawing hands each object over through ntk's `SvgView`, whose hook for it
 is new in [sidorares/ntk#549](https://github.com/sidorares/ntk/pull/549): an

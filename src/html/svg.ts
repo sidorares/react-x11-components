@@ -1587,6 +1587,9 @@ export class SvgDrawing {
   private _servers = false;
   /** Whether a path in it has an error in its data (`pathsToCut`). */
   private _badPaths = false;
+  /** Whether an element in it names the extensions the document draws in a
+   *  `<foreignObject>` (`extensionsHeld`), which the copy says hold. */
+  private _extensions = false;
   /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
    *  which the copy draws through the document (`DrawingFilter`). Null until
    *  asked: a paint asks before the first draw works it out, and a drawing
@@ -2508,6 +2511,7 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._extensions = extensionsHeld(root) && drawsForeignObjects();
       this._hiddenObjects = hiddenObjects(root);
       this._pageSmil =
         !this._standalone &&
@@ -2556,6 +2560,7 @@ export class SvgDrawing {
         this._outside ||
         this._colours ||
         this._badPaths ||
+        this._extensions ||
         this._hiddenObjects ||
         this._servers ||
         this._images ||
@@ -3749,6 +3754,40 @@ function serversToRead(root: Element): boolean {
       if (child.type !== 'tag') continue;
       const local = localName((child as Element).name);
       if (local !== 'foreignobject' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
+/** The namespaces whose content the document draws in a `<foreignObject>`,
+ *  which as a `requiredExtensions` say the extension holds. */
+const DRAWN_EXTENSIONS = new Set([
+  'http://www.w3.org/1999/xhtml',
+  'http://www.w3.org/1998/Math/MathML',
+]);
+/** The name `requiredExtensions` is kept under, by the XML parser and by
+ *  HTML's, which lower-cases it. */
+const EXTENSIONS_NAMES = ['requiredExtensions', 'requiredextensions'];
+/** Whether a `requiredExtensions` names only what the document draws: an
+ *  empty one names nothing, and holds no more than one naming another. */
+function extensionsDrawn(value: string): boolean {
+  const named = value.split(/[\t\n\f\r ]+/).filter(Boolean);
+  return named.length > 0 && named.every((x) => DRAWN_EXTENSIONS.has(x));
+}
+/** Whether an element of the drawing has a `requiredExtensions` that names
+ *  only what the document draws (`extensionsDrawn`). */
+function extensionsHeld(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    for (const name of EXTENSIONS_NAMES) {
+      const value = el.attribs[name];
+      if (value !== undefined && extensionsDrawn(value)) return true;
+    }
+    // a `<foreignObject>`'s own attributes are the drawing's, and what it
+    // holds is not
+    if (localName(el.name) === 'foreignobject') return false;
+    for (const child of el.children) {
+      if (child.type === 'tag' && walk(child as Element)) return true;
     }
     return false;
   };
@@ -4998,6 +5037,19 @@ function copyTree(
     // handed nothing past it (`pathDataPrefix`)
     if (local === 'path' && attribs.d !== undefined) {
       attribs.d = pathDataPrefix(attribs.d);
+    }
+    // an extension a `<foreignObject>` is drawn in is one that holds
+    // (SVG 1.1, 5.8.4): the document draws HTML and MathML there, which
+    // ntk's SvgView, supporting no extension, takes for none
+    // (HTML's parser keeps the name in lower case, as ntk reads it)
+    for (const name of EXTENSIONS_NAMES) {
+      if (
+        attribs[name] !== undefined &&
+        drawsForeignObjects() &&
+        extensionsDrawn(attribs[name])
+      ) {
+        delete attribs[name];
+      }
     }
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
