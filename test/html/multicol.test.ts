@@ -4029,6 +4029,24 @@ test("an element broken across columns has a client rect a fragment: a block's p
   );
 });
 
+test('an element broken across columns reads its width and height as the strip had them, not the rectangle around its pieces', async () => {
+  // CSSOM's used width of a fragmented box is its own, as Chrome answers:
+  // two columns 250px wide holding a 100px block cut in two read 250px by
+  // 100px, where its border box, the union of its pieces, is 500 by 50
+  // (WPT's column-spanner-in-container)
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      '#m{columns:2;column-gap:0;width:500px;height:200px}' +
+      '#b{height:100px}</style></head><body>' +
+      '<div id="m"><div id="b"></div></div></body></html>',
+    600,
+  );
+  const el = view(node);
+  const b = findById(el.document, 'b')!;
+  const style = el.computedStyle(b)!;
+  assert.deepStrictEqual([style.width, style.height], ['250px', '100px']);
+});
+
 test('a box broken across columns goes on past the foot of a column as far as what cannot break in it hangs out of it', async () => {
   // a box taller than the column it stands first in stays there, hanging
   // out, and the box around it has its piece there as tall: Chromium's

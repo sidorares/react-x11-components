@@ -1164,6 +1164,10 @@ export interface HandleInternals {
   /** Whether something of the window around the document has core's focus:
    *  the application's own field, which autofocus leaves it in. */
   focusOutside(): boolean;
+  /** Whether a style sheet the parser made holds the document's scripts
+   *  back now (HTML's "has a style sheet that is blocking scripts"), which
+   *  autofocus waits on. */
+  scriptsBlocked?(): boolean;
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
@@ -7619,6 +7623,10 @@ export class DomHost {
   /** The targets whose `scroll` the realm has told (`scrolls`), whose
    *  `scrollend` the runner owes a frame on. */
   onScrollsTold: ((told: (Element | Document)[]) => void) | null = null;
+  /** A page's scroll of the viewport moved it (`scrollTo`): its `scroll`
+   *  and `scrollend` are owed whatever the pane comes to by its next pass,
+   *  which a scroll there and back in one task leaves where it was. */
+  onViewportScrolled: (() => void) | null = null;
 
   /** The documents this realm runs that owe CSS events (`cssOwed`), which
    *  the `cssEvents` op takes. */
@@ -13997,6 +14005,12 @@ export class DomHost {
           x,
           y,
         };
+        // a move is owed its events though a later one in the same task
+        // takes the viewport back (CSSOM View 4, "perform a scroll", and
+        // 13.1: each scroll that moves it is a pending scroll event target)
+        if (to.x !== at.scrollX || to.y !== at.scrollY) {
+          this.onViewportScrolled?.();
+        }
         this._seams.scrollTo(to.x, to.y);
         return null;
       },
@@ -21901,6 +21915,14 @@ export class DomHost {
     ) {
       done();
       return -1;
+    }
+    // a style sheet that blocks scripts holds the candidates back too, so
+    // that what it styles is what decides which takes the focus (HTML
+    // 6.6.5, step 2; WPT's spin-by-blocking-style-sheet): looked at again
+    // on a timer, since nothing else says it is in
+    if (this._handle.scriptsBlocked?.()) {
+      setTimeout(() => this._wakeForAutofocus(), 30);
+      return 0;
     }
     while (list.length) {
       const el = list.shift()!;

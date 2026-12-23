@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { useForms } from './widgets.js';
+import { madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -136,6 +136,8 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { fontAllowed } from './scripts/script-origin.js';
+import { embedderPolicyOf } from './scripts/coop.js';
+import { trustworthy } from './fetch-metadata.js';
 import type {
   ConsoleProperty,
   ConsoleResult,
@@ -1408,6 +1410,7 @@ const REFERRING = new Set(['img', 'script', 'link']);
  * </box>
  * ```
  */
+
 export function Html(props: HtmlProps): ReactElement {
   if (props.scripts) return h(ScriptedHtml, props);
   // what a document's own policy takes from it, whether or not anything runs
@@ -1478,6 +1481,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     if (!given) return given;
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
+    // what its response's `Cross-Origin-Embedder-Policy` says of its
+    // subresources' cookies (HTML 7.1.4), in a secure context alone
+    const credentialless =
+      !!headers &&
+      !!baseUrl &&
+      embedderPolicyOf(headers, trustworthy(baseUrl)) === 'credentialless';
     return (resource: ResourceRequest) => {
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
@@ -1496,7 +1505,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       const request = policy
         ? { ...resource, referrerPolicy: policy }
         : resource;
-      const asked = opaque ? { ...request, opaqueOrigin: true } : request;
+      const marked = opaque ? { ...request, opaqueOrigin: true } : request;
+      // a `no-cors` request alone: a CORS one, a sheet's or a script's
+      // whose element says how (`crossorigin`), goes by its own mode
+      const asked =
+        credentialless &&
+        !request.cors &&
+        attr(request.element, 'crossorigin') === undefined
+          ? { ...marked, credentialless: true }
+          : marked;
       if (
         request.kind !== 'font' ||
         origin === null ||
@@ -1942,10 +1959,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // what the page hears first, before anything in the document — a
       // widget included — does what it does (`useDocumentEvents`)
       onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // core's press for Space or Enter on a widget, which it makes a
+        // mouse's: a keyboard's click tells a page of no pointer (UI Events,
+        // WPT's keyboard-click-event), and dismisses no popover
+        if (madeUpByCore(ev)) return;
         events.onMouseDownCapture(ev);
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        if (madeUpByCore(ev)) return;
         // what the release lands on is taken before the page hears of it,
         // as a browser hit-tests a release before it dispatches anything:
         // a click listener that makes the label inert still has the label
@@ -2432,6 +2454,7 @@ export function makeHtmlHandle(
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
+    scriptsBlocked: () => nodeRef.current?.scriptsBlocked() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),

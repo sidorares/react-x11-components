@@ -3493,6 +3493,12 @@ the two answered first. A frame the URL took out hears no `load`. So
 **every way such a URL ends tells `ran`**, refused or run, or the frame's
 `load`, and the page's with it, never comes. Its script sees the frame's own
 `frameElement` (`FRAME_OWN`), where the bare name read the page's null.
+A navigation to another document before that task runs takes its place
+(`Session.leftFor`, HTML 7.4.2.2's navigation ID): a link whose `onclick`
+sends its target frame to a `javascript:` URL goes to the link's `href`,
+and **anything new that starts a navigation of a session to another
+document counts in `leftFor`**, as `navigateTo` does. Another `javascript:`
+URL takes no place: a form's and a link's, one after the other, both run.
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
@@ -5508,6 +5514,23 @@ is a page's, and keeps the focus. What the document turns down of a press
 goes in `defaultMouseDown`, as `startsSelectionAt` does, since a press on
 `user-select: none` starts no selection and moves the focus in all three
 engines.
+
+**A press core made up is no pointer's** (`madeUpByCore`). Core makes
+Space or Enter on a widget, and an assistive technology's activation, a
+mouse's press, release and click of count 1 (`synthesizeClick`), whose
+native event is `{ x, y, buttons, keycode: 1, time }` and nothing more. The
+root's capture tells the page no `pointerdown` or `mousedown` for one and
+dismisses no popover, and a widget's click from one is a click of no count
+and no pointer (`pointerId` -1). **Ask by that shape, never by a
+`keycode`**: a real press's native event has one too, the button's number,
+and taken for a key's, every click of the page lost its pointer. And **a
+widget swapped for another while its element has the focus owes the focus
+to the element** (the `gone` and `came` hooks), which the next widget takes
+with nothing told: a `type` changed and a `focus()` in one task put the
+focus in the old widget, and it went with it. Only where the new widget
+comes in the same commit, which a microtask after `gone` says: a field
+whose widget goes for good, under `display: none`, loses its `:focus` as it
+did.
 
 **The top layer has one owner: the markup where nothing runs the
 document, and the engine's DOM where something does** (`top-layer.ts`,
@@ -8538,6 +8561,11 @@ scroll and before the `hashchange` a task on, which only a changed fragment
 tells. A navigation a handler intercepted is no fragment navigation and
 tells neither. Anything new that commits a fragment navigation keeps that
 order.
+Its scroll runs the focusing steps for what it scrolled to (HTML 7.4.6.4,
+`focusFragment`), at once, before `location.hash` returns: the element where
+it is a focusable area, with no scroll of its own, and else what had the
+focus lets it go to the viewport. Only a fragment navigation does, and the
+scroll at a document's load does not yet.
 
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
