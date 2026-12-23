@@ -726,3 +726,18 @@ var tries = 0;
   assert.deepEqual(logs, ['3 true 1 8', 'end']);
   assert.ok(!asked.some((url) => url.includes('written.css')), asked.join(' '));
 });
+
+test("a document type declaration's public ID needs a system literal after it", () => {
+  // XML 1.0, 4.2.2 (WPT's DOMParser-parseFromString-xml-doctype)
+  const strict = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"';
+  const body = '<html><div id="test"/></html>';
+  assert.equal(readProlog(`${strict}>${body}`).wellFormed, false);
+  assert.equal(readProlog(`${strict} "">${body}`).wellFormed, true);
+  assert.equal(readProlog(`${strict} "x">${body}`).wellFormed, true);
+  assert.equal(
+    readProlog(`<!DOCTYPE html SYSTEM "x">${body}`).wellFormed,
+    true,
+  );
+  assert.equal(readProlog(`<!DOCTYPE html SYSTEM>${body}`).wellFormed, false);
+  assert.equal(readProlog(`<!DOCTYPE html>${body}`).wellFormed, true);
+});
