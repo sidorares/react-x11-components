@@ -8108,6 +8108,14 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  What a window or a location of another origin hands out — `postMessage`,
+  `close`, `replace`, the accessors' getters and `href`'s setter — is made
+  once for each of them, named and of the length the IDL gives it, as a
+  realm's CrossOriginPropertyDescriptorMap holds it (HTML 7.2.3.4):
+  `crossOriginWindow` and `crossWindow` write their accessors as getters for
+  that, and `postMessage` is theirs, which forwards to `post()`, never the
+  function `post()` makes. **Anything new handed across origins is made
+  once, by name**.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a

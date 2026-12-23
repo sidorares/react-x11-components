@@ -1311,6 +1311,27 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame of another origin's window and location hand out methods and accessors of the IDL's names and lengths, the same each time", async () => {
+  // HTML 7.2.3.4, CrossOriginPropertyDescriptorMap: WPT's
+  // cross-origin-objects-function-{name,length,caching}
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="https://other.test/f.html" onload="' +
+      'var w = this.contentWindow, d = Object.getOwnPropertyDescriptor;' +
+      "document.getElementById('out').textContent = [w.postMessage.name, w.postMessage.length," +
+      " w.postMessage === w.postMessage, d(w, 'window').get.name, d(w, 'length').get === d(w, 'length').get," +
+      " w.location.replace.name, w.location.replace === w.location.replace, d(w.location, 'href').set.name].join('|')\"></iframe>",
+    { 'f.html': '<script>onmessage = function () {};</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'postMessage|1|true|get window|true|replace|true|set href',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
