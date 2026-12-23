@@ -1466,6 +1466,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `content-visibility` skips the subtree an element is in
+   *  (`HtmlViewNode.skippedContent`). */
+  skippedContent?(element: Element): boolean;
   /** Whether `:hover` matches an element: the pointer is over it or what
    *  it holds, up to an element in the top layer
    *  (`HtmlViewNode.isHovered`). */
@@ -2496,12 +2499,17 @@ const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
  *  module, inline or not, in its shadow trees as much as in its own. A
  *  declarative shadow root's script runs as the parser meets it, and a
  *  document whose one script was in one was taken for one with none, which
- *  no realm of its own was made for. */
+ *  no realm of its own was made for. So is a `<body>` or a `<frameset>`
+ *  with a handler of its window's, an `onload` among them, which runs with
+ *  no user's action: a `data:` page of `<body onload>` alone ran nothing. */
 function hasScripts(doc: Document): boolean {
   const runs = (el: Element) =>
-    tagOf(el) === 'script' &&
-    isStyleOrScript(el) &&
-    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+    (tagOf(el) === 'script' &&
+      isStyleOrScript(el) &&
+      (isClassicScriptType(scriptTypeOf(el)) ||
+        scriptTypeOf(el) === 'module')) ||
+    ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
+      Object.keys(el.attribs).some((name) => name.startsWith('on')));
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
@@ -2839,6 +2847,7 @@ const NODE_READS = new Set([
   'validate',
   'value',
   'visible',
+  'skipped',
   'vtEnd',
   'vtRemaining',
 ]);
@@ -2903,6 +2912,9 @@ function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
+    // a property no browser has is no declaration of the block's, whatever
+    // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
+    if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
     const value = d.custom ? d.value : tidyValue(d.value);
@@ -13878,6 +13890,16 @@ export class DomHost {
     // `checkVisibility`, by whether to ask the opacity and the visibility
     // (`HtmlViewNode.checkVisibility`); a handle without it answers by
     // whether the element has a box
+    // whether `content-visibility` skips where an element is
+    // (`HtmlViewNode.skippedContent`), which a CSS animation's events and
+    // its finish wait out
+    [
+      'skipped',
+      function (op, a) {
+        this.flush();
+        return this._handle.skippedContent?.(this._element(a)) === true;
+      },
+    ],
     [
       'visible',
       function (op, a, b, c, d) {

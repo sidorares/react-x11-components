@@ -56,7 +56,12 @@ export interface ScrollStates {
   stuck: number;
   scrollable: number;
   scrolled: number;
+  /** The axes it is its scroll container's snap target on, as edges: both
+   *  of an axis's (`snapped`). */
+  snapped?: number;
   rtl: boolean;
+  /** Its writing mode, which a logical edge and axis are read in. */
+  writingMode?: string;
   /** For an anchored container, the position option it was placed by
    *  (`ANCHOR_FALLBACK`), null for its own: what `anchored(fallback)`
    *  asks, which layout answers as it answers the rest. */
@@ -302,27 +307,66 @@ export function anchoredHolds(
 }
 
 /** The edges each word of a scroll-state feature names: physical, logical
- *  in a horizontal writing mode, and the two axes. */
-function edgesOf(word: string, rtl: boolean, axes: boolean): number | null {
+ *  by the container's writing mode and direction (CSS Writing Modes 4,
+ *  6.4), and the two axes. */
+function edgesOf(
+  word: string,
+  rtl: boolean,
+  axes: boolean,
+  mode = 'horizontal-tb',
+): number | null {
+  const vertical = mode !== 'horizontal-tb';
+  // the block axis's start, and the inline axis's start and end
+  const blockStart = !vertical
+    ? TOP_EDGE
+    : mode === 'vertical-lr' || mode === 'sideways-lr'
+      ? LEFT_EDGE
+      : RIGHT_EDGE;
+  const blockEnd =
+    blockStart === TOP_EDGE
+      ? BOTTOM_EDGE
+      : blockStart === LEFT_EDGE
+        ? RIGHT_EDGE
+        : LEFT_EDGE;
+  // `sideways-lr` runs its lines from the bottom up
+  const upward = mode === 'sideways-lr';
+  const inlineStart = !vertical
+    ? rtl
+      ? RIGHT_EDGE
+      : LEFT_EDGE
+    : rtl !== upward
+      ? BOTTOM_EDGE
+      : TOP_EDGE;
+  const inlineEnd = !vertical
+    ? rtl
+      ? LEFT_EDGE
+      : RIGHT_EDGE
+    : inlineStart === TOP_EDGE
+      ? BOTTOM_EDGE
+      : TOP_EDGE;
   switch (word) {
     case 'top':
-    case 'block-start':
       return TOP_EDGE;
     case 'bottom':
-    case 'block-end':
       return BOTTOM_EDGE;
     case 'left':
       return LEFT_EDGE;
     case 'right':
       return RIGHT_EDGE;
+    case 'block-start':
+      return blockStart;
+    case 'block-end':
+      return blockEnd;
     case 'inline-start':
-      return rtl ? RIGHT_EDGE : LEFT_EDGE;
+      return inlineStart;
     case 'inline-end':
-      return rtl ? LEFT_EDGE : RIGHT_EDGE;
+      return inlineEnd;
   }
   if (!axes) return null;
-  if (word === 'x' || word === 'inline') return LEFT_EDGE | RIGHT_EDGE;
-  if (word === 'y' || word === 'block') return TOP_EDGE | BOTTOM_EDGE;
+  if (word === 'x') return LEFT_EDGE | RIGHT_EDGE;
+  if (word === 'y') return TOP_EDGE | BOTTOM_EDGE;
+  if (word === 'inline') return inlineStart | inlineEnd;
+  if (word === 'block') return blockStart | blockEnd;
   return null;
 }
 
@@ -332,9 +376,18 @@ function scrollFeatureHolds(text: string, state: ScrollStates): Kleene | null {
   const feature = m[1].toLowerCase();
   const value = m[2]?.toLowerCase();
   if (feature === 'snapped') {
-    if (value === undefined) return false;
-    if (value === 'none') return true;
-    return ['x', 'y', 'block', 'inline', 'both'].includes(value) ? false : null;
+    const snapped = state.snapped ?? 0;
+    if (value === undefined) return snapped !== 0;
+    if (value === 'none') return snapped === 0;
+    if (value === 'both') {
+      return (
+        (snapped & (LEFT_EDGE | RIGHT_EDGE)) !== 0 &&
+        (snapped & (TOP_EDGE | BOTTOM_EDGE)) !== 0
+      );
+    }
+    if (!['x', 'y', 'block', 'inline'].includes(value)) return null;
+    const axis = edgesOf(value, state.rtl, true, state.writingMode);
+    return axis !== null && (snapped & axis) !== 0;
   }
   const bits =
     feature === 'stuck'
@@ -347,7 +400,12 @@ function scrollFeatureHolds(text: string, state: ScrollStates): Kleene | null {
   if (bits === null) return null;
   if (value === undefined) return bits !== 0;
   if (value === 'none') return bits === 0;
-  const edges = edgesOf(value, state.rtl, feature !== 'stuck');
+  const edges = edgesOf(
+    value,
+    state.rtl,
+    feature !== 'stuck',
+    state.writingMode,
+  );
   if (edges === null) return null;
   return (bits & edges) !== 0;
 }

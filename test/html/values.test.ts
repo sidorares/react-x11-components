@@ -6203,6 +6203,23 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
 });
 
+test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
+  // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
+  const { node } = await render(
+    '<body style="margin:0"><div style="animation-range: 100px 450px">' +
+      '<div id="z" style="zoom:2;animation-range:inherit"></div></div></body>',
+  );
+  const style = (
+    boxOf(view(node), 'z') as unknown as {
+      style: ComputedStyle;
+    }
+  ).style;
+  assert.deepStrictEqual(
+    [style.animationRangeStart[0].offset, style.animationRangeEnd[0].offset],
+    [200, 900],
+  );
+});
+
 test('an lh in line-height is the parent’s line height, and a container query reads its container unzoomed', async () => {
   // CSS Values 4, 6.1.1, as an `em` in `font-size` is the parent's size:
   // read as the element's, `2lh` doubled itself in each pass that set it.
@@ -6902,4 +6919,20 @@ test('a container shorthand is kept as its names and its type after a slash, and
   assert.equal(specifiedValue('container', '  FOO  /size'), 'FOO / size');
   assert.equal(specifiedValue('container', 'none / normal'), 'none');
   assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
+});
+
+test("a word no calculation reads makes a property's math function no value of it", async () => {
+  // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
+  // kept as written, a word in one taken for a keyword of another function
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
+  assert.notEqual(
+    specifiedValue('width', 'calc-size(auto, size + 10px)'),
+    null,
+  );
 });

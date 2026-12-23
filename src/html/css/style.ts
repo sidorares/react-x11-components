@@ -508,11 +508,14 @@ function parseClip(
 ): ClipRect | null | undefined {
   const v = value.trim();
   if (/^auto$/i.test(v)) return null;
-  const m = /^rect\(([^)]*)\)$/i.exec(v);
+  // a side may be a math function, whose parentheses and spaces are its own
+  const m = /^rect\((.*)\)$/is.exec(v);
   if (!m) return undefined;
-  const parts = m[1].includes(',')
-    ? m[1].split(',').map((p) => p.trim())
-    : m[1].trim().split(/\s+/);
+  const commas = splitCommas(m[1]);
+  const parts =
+    commas.length > 1
+      ? commas.map((p) => p.trim())
+      : splitValue(m[1].trim()).filter(Boolean);
   if (parts.length !== 4) return undefined;
   const edges: (number | null)[] = [];
   for (const part of parts) {
@@ -3281,6 +3284,11 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     zoomLen(style.perspectiveOrigin[0], r),
     zoomLen(style.perspectiveOrigin[1], r),
   ];
+  // and an animation's range offsets (WPT's zoom/animation-range)
+  const edge = (e: RangeEdge): RangeEdge =>
+    e.offset === 0 ? e : { ...e, offset: zoomLen(e.offset, r) };
+  out.animationRangeStart = style.animationRangeStart.map(edge);
+  out.animationRangeEnd = style.animationRangeEnd.map(edge);
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }
@@ -4556,7 +4564,14 @@ export function applyDeclaration(
     case 'clip-path':
     case '-webkit-clip-path': {
       const path = parseClipPath(value, ctx);
-      if (path !== undefined) style.clipPath = path;
+      // a circle's or an ellipse's centre said only where the value said
+      // it, as its computed value writes it
+      if (path !== undefined) {
+        style.clipPath =
+          path && path.shape === 'basic' && !saysWhere(value)
+            ? { ...path, atGiven: false }
+            : path;
+      }
       return;
     }
     case 'scroll-snap-type': {
