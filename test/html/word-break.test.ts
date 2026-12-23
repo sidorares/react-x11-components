@@ -139,6 +139,28 @@ test('a line breaks between the words of Thai, Lao, Khmer and Myanmar a dictiona
   assert.deepEqual(places('hello', [rule('hello')]), [5]);
 });
 
+test('a line breaks before an opening quote and after a closing one between East Asian characters', () => {
+  // UAX #14 lets a line break beside a quotation mark between two East
+  // Asian characters (LB19a, Unicode 15.1), which `linebreak` predates:
+  // `中“中` and `中”中` had no place to break at all (WPT's
+  // line-break-quotation-double-cjk-001 and -002)
+  for (const [text, at] of [
+    ['中”中', 2],
+    ['中“中', 1],
+    ['中’中', 2],
+    ['中‘中', 1],
+  ] as const) {
+    assert.deepEqual(places(text, [rule(text)]), [at, 3], text);
+  }
+  // and nowhere beside one with a letter on either side, nor under
+  // keep-all or in nowrap text
+  assert.deepEqual(places('中”X', [rule('中”X')]), [3]);
+  assert.deepEqual(places('X“中', [rule('X“中')]), [3]);
+  const kept = '中”中';
+  assert.deepEqual(places(kept, [rule(kept, { wordBreak: 'keep-all' })]), [3]);
+  assert.deepEqual(places(kept, [rule(kept, { wraps: false })]), [3]);
+});
+
 metric('a run of Thai wraps at its words, at no width too', async () => {
   // where the engine found no word, cut a run only where no line held it
   // whole, a grapheme at a time, and at no width left it whole

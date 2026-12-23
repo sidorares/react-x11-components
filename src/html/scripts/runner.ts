@@ -550,6 +550,13 @@ export class ScriptRunner {
       arrival.referrerPolicy = () => this.host.documentReferrerPolicy();
     }
     this.host.onScrollsTold = this._scrollsTold;
+    // once the document has loaded: before then the pane's own move tells
+    // it, as it did, and a scroll there and back as the parse runs is told
+    // a frame after the page's first rendering updates, inside what the
+    // page does next (WPT's scrollend-event-fired-for-scrollIntoView)
+    this.host.onViewportScrolled = () => {
+      if (this._loaded) this.scrolled();
+    };
     // a planned navigation holds `load` as a script on its way does
     // a classic script of a frame's document a script opened, asked for as
     // this document's (`DomHost._frameFetch`)
