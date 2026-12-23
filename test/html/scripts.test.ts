@@ -15869,6 +15869,23 @@ test("location.hash set to the fragment the address has, as parsed, navigates no
   );
 });
 
+test('a fragment scrolls to the element whose id is the fragment as written before the one it percent-decodes to', async () => {
+  // HTML 7.4.6.3, "find a potential indicated element" (WPT's
+  // scroll-frag-percent-encoded)
+  const doc = await hosted(
+    '<p id="out"></p><div id="a%20b"></div><div id="a b"></div><div id="c d"></div>' +
+      '<script>' +
+      'var r = [];' +
+      'Element.prototype.scrollIntoView = function () { r.push(this.id); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "a%20b"; location.hash = "c%20d";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'a%20b|c d');
+});
+
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
   // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
   // WPT's *_too_many_calls tests look for
