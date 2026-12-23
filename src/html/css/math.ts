@@ -94,6 +94,10 @@ class Parser {
   /** How many `progress()`s the text read is in, where a word no
    *  calculation reads is an error and not a keyword of something else. */
   inProgress = 0;
+  /** Whether a word no calculation reads is an error wherever it is: a
+   *  property's value of one math function, which holds no keyword of
+   *  another's (`mathAs`; WPT's calc-invalid-parsing, `calc(7px * up)`). */
+  wordsAreErrors = false;
   constructor(readonly text: string) {}
 
   space(): void {
@@ -290,7 +294,7 @@ class Parser {
       default:
         // a keyword of a function (`size`, an `anchor()`'s side), or
         // nothing: in a `progress()`, which takes none, nothing
-        if (this.inProgress) return null;
+        if (this.inProgress || this.wordsAreErrors) return null;
         throw new Unknown(word[0]);
     }
   }
@@ -1123,6 +1127,7 @@ function mathAs(
   if (!STARTS_WITH_MATH.test(value)) return undefined;
   const text = value.replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
   const parser = new Parser(text);
+  parser.wordsAreErrors = !!expected;
   let node: Node | null;
   try {
     node = parser.math();

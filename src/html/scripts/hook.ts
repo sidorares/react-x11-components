@@ -228,6 +228,25 @@ export async function throughWorker(
     // violation is of, and not at the element that asked (CSP 3, 4.1.2,
     // "create a violation object for request": it has no element)
     if (!doc.csp.request(csp, null)) return null;
+    // and a sheet to its integrity policies, which one with no metadata to
+    // check, or that cannot be checked, violates (SRI 2)
+    if (
+      destination === 'style' &&
+      request.kind === 'stylesheet' &&
+      (doc.integrityPolicy || doc.integrityPolicyReportOnly) &&
+      doc.integrityBlocked(
+        sent,
+        'style',
+        // a sheet's request says nothing of CORS: its link's `crossorigin`
+        // is its mode (HTML 4.6.7.4)
+        request.cors || request.element?.attribs.crossorigin !== undefined
+          ? 'cors'
+          : 'no-cors',
+        request.element?.attribs.integrity ?? '',
+      )
+    ) {
+      return null;
+    }
     // and at each hop a redirect makes, before it is asked for: under a
     // policy, or the insecure requests policy a frame or a worker inherited
     const asked =

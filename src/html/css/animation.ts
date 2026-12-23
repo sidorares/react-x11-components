@@ -558,8 +558,17 @@ export function parseEasing(value: string): Easing | null {
   }
   if (m[1] === 'steps') {
     if (args.length < 1 || args.length > 2) return null;
-    const count = parseNumber(args[0]);
-    if (count === null || !Number.isInteger(count)) return null;
+    // an <integer>: a number token written as one, not `1e1`, or a
+    // calculation, rounded half up (CSS Values 4, 10.9; WPT's
+    // calc-rounds-to-integer)
+    const written = args[0].trim();
+    const read = /^[+-]?\d+$/.test(written)
+      ? Number(written)
+      : /^[a-z-]+\(/i.test(written)
+        ? parseNumber(written)
+        : null;
+    if (read === null || !Number.isFinite(read)) return null;
+    const count = Math.floor(read + 0.5);
     const position = stepPosition(args[1]);
     if (!position) return null;
     if (count < (position === 'jump-none' ? 2 : 1)) return null;

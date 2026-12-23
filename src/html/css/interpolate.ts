@@ -728,8 +728,18 @@ function interpolateShadows(
     const s = from[i] ?? nothingLike(to[i]);
     const t = to[i] ?? nothingLike(from[i]);
     if (s.inset !== t.inset) return undefined;
-    const color = s.color === t.color ? s.color : blend(s.color, t.color, q);
-    if (color === null) return undefined;
+    // in Oklab where an end is no legacy colour (`colorEnd`), else in sRGB
+    const mixed =
+      s.color === t.color
+        ? s.color
+        : inOklab(s.color) || inOklab(t.color)
+          ? mixInOklab(s.color, t.color, q)
+          : blend(s.color, t.color, q);
+    if (mixed === null) return undefined;
+    // one run in Oklab is drawn and read as the sRGB colour it comes to
+    const color = /^oklab\(/i.test(mixed)
+      ? (clippedColor(mixed) ?? mixed)
+      : mixed;
     out.push({
       x: s.x + (t.x - s.x) * q,
       y: s.y + (t.y - s.y) * q,
@@ -785,10 +795,20 @@ export function keywordSizes(
   let out: { was: Partial<ComputedStyle>; now: Partial<ComputedStyle> } | null =
     null;
   for (const [axis, keyField, sizeField] of KEYWORD_SIZE_FIELDS) {
-    // `none`, a limit's, is no size a keyword stands for
-    if (was[axis] === 'none' || now[axis] === 'none') continue;
+    // a limit keeps its keyword, and its `calc-size()`, beside `none`,
+    // where a size keeps them beside `auto` (WPT's interpolate-size-max-
+    // height-interpolation); `none` alone is no size a keyword stands for
+    const max = axis === 'maxWidth' || axis === 'maxHeight';
+    const holder = max ? 'none' : 'auto';
+    if (
+      [was, now].some(
+        (s) => s[axis] === 'none' && !(max && (s[keyField] || s[sizeField])),
+      )
+    ) {
+      continue;
+    }
     const ends = [was, now].map((s) =>
-      s[axis] === 'auto'
+      s[axis] === holder
         ? { keyword: s[keyField], size: s[sizeField] }
         : { len: s[axis] as Len },
     );
@@ -801,7 +821,7 @@ export function keywordSizes(
       if (a.keyword !== b.keyword || !a.size === !b.size) continue;
     }
     const as = (end: (typeof ends)[number]): Partial<ComputedStyle> => ({
-      [axis]: 'auto',
+      [axis]: holder,
       [keyField]: keyword,
       [sizeField]:
         'len' in end
@@ -908,6 +928,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'rotate',
   'scale',
   'passive',
+  // a length run to a percentage is `calc(0% + 10px)` at its start
+  'borderRadius',
+  'borderRadiusY',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,

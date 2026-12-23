@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
@@ -35,6 +36,8 @@ import { parseFilter } from './filter.js';
 import {
   borderImageTakes,
   cascadeTakes,
+  containerNamesOf,
+  containerTypeOf,
   maskShorthandTakes,
   standardName,
 } from './style.js';
@@ -424,6 +427,30 @@ function intrinsicHalves(value: string): [string, string] | null {
   return halves.length === 2 ? [halves[0], halves[1]] : null;
 }
 
+/** A `container` as `el.style` keeps it: its names, or `none`, and its
+ *  type after a slash where it is no `normal`. Null where it is none. */
+function containerSpecified(value: string): string | null {
+  const slash = value.indexOf('/');
+  const names = containerNamesOf(slash < 0 ? value : value.slice(0, slash));
+  if (names === null) return null;
+  const type =
+    slash < 0
+      ? 'normal'
+      : value
+          .slice(slash + 1)
+          .trim()
+          .toLowerCase();
+  const read = containerTypeOf(type);
+  if (read === null) return null;
+  const words = type.split(/\s+/).join(' ');
+  return (
+    (names || 'none') +
+    (read.type === 'normal' && !read.scroll && !read.anchored
+      ? ''
+      : ` / ${words}`)
+  );
+}
+
 export function specifiedValue(
   prop: string,
   value: string,
@@ -488,6 +515,12 @@ export function specifiedValue(
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;
+  // `container` by its grammar, as its longhands come to and with its type
+  // left out where it is `normal` (CSS Conditional 5, 3.3; WPT's
+  // container-parsing): `foo / normal` is `foo`, `FOO/size` `FOO / size`
+  if (name === 'container' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return containerSpecified(value);
+  }
   // a value that is one math function, typed against what the property
   // takes and simplified (`math.ts`), where that can be said
   const math = specifiedMath(name, value);
@@ -774,7 +807,10 @@ export function specifiedValue(
     if (MATH_IN.test(word)) {
       return undefined;
     }
-    return maskShorthandTakes(word, CHECK) ? undefined : null;
+    if (!maskShorthandTakes(word, CHECK)) return null;
+    // kept as its longhands where the layers' grammar reads it
+    // (`mask-shorthand.ts`), and as written where it does not
+    return name === 'mask' && maskTakes(word) ? word : undefined;
   }
   // `clip` (CSS Masking 1, 6.1): `auto`, or `rect()` of four lengths or
   // `auto`, with commas between all of them or none
@@ -1820,6 +1856,7 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'mask') return maskLonghands(value);
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1974,6 +2011,7 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'mask') return maskComposed(longhand);
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);

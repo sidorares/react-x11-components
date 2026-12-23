@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -338,7 +339,7 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar } from '../css/vars.js';
+import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -469,6 +470,8 @@ import {
 } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
+import { integrityViolation } from './integrity-policy.js';
+import type { IntegrityPolicy } from './integrity-policy.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -603,7 +606,7 @@ import {
   basicAuthorization,
   keepAuthEntry,
 } from '../auth-entries.js';
-import { encodePng, taggedColours } from './png.js';
+import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -2493,12 +2496,17 @@ const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
  *  module, inline or not, in its shadow trees as much as in its own. A
  *  declarative shadow root's script runs as the parser meets it, and a
  *  document whose one script was in one was taken for one with none, which
- *  no realm of its own was made for. */
+ *  no realm of its own was made for. So is a `<body>` or a `<frameset>`
+ *  with a handler of its window's, an `onload` among them, which runs with
+ *  no user's action: a `data:` page of `<body onload>` alone ran nothing. */
 function hasScripts(doc: Document): boolean {
   const runs = (el: Element) =>
-    tagOf(el) === 'script' &&
-    isStyleOrScript(el) &&
-    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+    (tagOf(el) === 'script' &&
+      isStyleOrScript(el) &&
+      (isClassicScriptType(scriptTypeOf(el)) ||
+        scriptTypeOf(el) === 'module')) ||
+    ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
+      Object.keys(el.attribs).some((name) => name.startsWith('on')));
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
@@ -2873,8 +2881,10 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBackgrounds(
-    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseMasks(
+    collapseBackgrounds(
+      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+    ),
   )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
@@ -2934,6 +2944,16 @@ function declarationsIn(block: string | null | undefined) {
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
+    }
+    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+    if (d.prop === 'mask') {
+      const specified = specifiedValue('mask', value);
+      if (specified === null) return [];
+      const mask =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : maskLonghands(specified ?? value);
+      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -3246,6 +3266,26 @@ function tidyValue(value: string): string {
 
 /** What a block declares a property as, as `getPropertyValue` reads it: a
  *  shorthand it keeps as its longhands composed from them. */
+/** Whether a shorthand declared with a substitution in it has a longhand
+ *  declared after it, as important as it or more: a name of its own name
+ *  and a dash, which a border shorthand's longhands are (`declarationsIn`
+ *  writes `border-color` out as them). */
+function pendingShorthandOverridden(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+  found: { prop: string; value: string; important: boolean },
+): boolean {
+  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  const at = decls.lastIndexOf(found);
+  const prefix = `${found.prop}-`;
+  for (let i = at + 1; i < decls.length; i += 1) {
+    const d = decls[i];
+    if (d.prop.startsWith(prefix) && (d.important || !found.important)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function declarationValue(
   block: string | null | undefined,
   name: string,
@@ -3253,6 +3293,11 @@ function declarationValue(
   name = blockName(name);
   const decls = declarationsIn(block);
   const found = standingDeclaration(decls, name);
+  // a shorthand whose value waits on a substitution reads as written only
+  // while every longhand of it is still that value (CSSOM 6.7.2): a later
+  // declaration of one, as important or more, leaves it nothing to say
+  // (WPT's variable-reference-shorthands and border-shorthand-keyword)
+  if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
   if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';
@@ -4881,6 +4926,21 @@ export class DomHost {
   }
 
   /** The element a number names, null for none. */
+  /** Whether the document has an element a window's named properties
+   *  find by `name` (HTML 7.2.2.3, "document-tree child navigable target
+   *  name property set" aside): an element with that id, or an `embed`, a
+   *  `form`, an `img` or an `object` of that name. */
+  hasNamedElement(name: string): boolean {
+    if (!name) return false;
+    return !!DomUtils.findOne(
+      (el) =>
+        el.attribs.id === name ||
+        (el.attribs.name === name &&
+          /^(?:embed|form|img|object)$/.test(el.name)),
+      this.document.children,
+      true,
+    );
+  }
   elementById(id: number): Element | null {
     const node = this._nodes.get(id);
     return node instanceof Element ? node : null;
@@ -4948,6 +5008,9 @@ export class DomHost {
     if (!this._changes.length || this._disposed) return;
     const changes = this._changes;
     this._changes = [];
+    if (this._drawnRange && !this._drawnStale) {
+      this._drawnStale = this._textUnderSelection(changes);
+    }
     // past a few thousand, working out what they reach costs what styling
     // everything does
     this._seams.handle.refresh(
@@ -5354,6 +5417,71 @@ export class DomHost {
   /** Where a `report-to` group sends, from the response's
    *  `Reporting-Endpoints` and `Report-To`. */
   reportEndpoints = new Map<string, string>();
+  /** The document's `Integrity-Policy` and `Integrity-Policy-Report-Only`
+   *  (`integrity-policy.ts`), null where it has none. */
+  integrityPolicy: IntegrityPolicy | null = null;
+  integrityPolicyReportOnly: IntegrityPolicy | null = null;
+
+  /**
+   * Whether the document's integrity policies block a request it is about
+   * to make (SRI 2, "should request be blocked by integrity policy"), each
+   * violation, of either, reported first: to each endpoint its policy names,
+   * as an `integrity-violation` report, and to the document's observers.
+   */
+  integrityBlocked(
+    url: string,
+    destination: string,
+    mode: string,
+    integrity: string,
+  ): boolean {
+    let blocked = false;
+    for (const [policy, reportOnly] of [
+      [this.integrityPolicy, false],
+      [this.integrityPolicyReportOnly, true],
+    ] as const) {
+      if (!integrityViolation(policy, url, destination, mode, integrity)) {
+        continue;
+      }
+      if (!reportOnly) blocked = true;
+      const documentURL = reportedUrl(this.url);
+      const body = {
+        documentURL,
+        blockedURL: reportedUrl(url),
+        destination,
+        reportOnly,
+      };
+      for (const name of policy!.endpoints) {
+        const endpoint = endpointUrl(this.reportEndpoints.get(name), this.url);
+        if (!endpoint) continue;
+        this._sendReport(
+          endpoint,
+          JSON.stringify([
+            {
+              type: 'integrity-violation',
+              age: 0,
+              url: documentURL,
+              user_agent: '',
+              body,
+            },
+          ]),
+          'application/reports+json',
+        );
+      }
+      const tell = () => {
+        if (this._disposed) return;
+        this.entries?.call('__queueReport', [
+          'integrity-violation',
+          documentURL,
+          JSON.stringify(body),
+        ]);
+      };
+      // never inside the page's own op: an entry entered inside another
+      // takes the input the outer one has yet to read
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    return blocked;
+  }
   /**
    * The policy its requests' referrers are made under where a request names
    * none (HTML, a policy container's referrer policy): the one its response
@@ -9374,6 +9502,17 @@ export class DomHost {
         return null;
       },
     ],
+    // a text `normalize()` merges into another, which moves the live ranges
+    // in it or just before it there (`Ranges.merged`)
+    [
+      'normalizeMerged',
+      function (op, a, b, c, d) {
+        if (this._ranges.watching) {
+          this._ranges.merged(this._node(a), this._node(b), Number(c));
+        }
+        return null;
+      },
+    ],
     [
       'splitText',
       function (op, a, b, c, d) {
@@ -11717,7 +11856,7 @@ export class DomHost {
     ],
     // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
     // size and its straight RGBA as base64, and the PNG as base64, the
-    // one type every bitmap is had as
+    // one type every bitmap is had as, or the JPEG a quality asks for
     [
       'encodeImage',
       function (op, a, b, c, d) {
@@ -11725,6 +11864,17 @@ export class DomHost {
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
         if (rgba.length !== width * height * 4) return '';
+        // a JPEG at the quality the page asked for, the bitmap made opaque
+        // over black, since the type has no alpha (HTML 4.12.5)
+        const quality = text(d) === '' ? NaN : Number(text(d));
+        if (quality >= 0 && quality <= 1) {
+          const jpeg = encodeJpeg(width, height, rgba, quality);
+          return jpeg
+            ? Buffer.from(jpeg.buffer, jpeg.byteOffset, jpeg.length).toString(
+                'base64',
+              )
+            : '';
+        }
         const png = encodePng(width, height, rgba, c === 'display-p3');
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',
@@ -12015,6 +12165,16 @@ export class DomHost {
           return syntax.trim() === '*'
             ? ''
             : "An initial value must be provided if the syntax is not '*'";
+        }
+        // an initial value is a `<declaration-value>`, and no CSS-wide
+        // keyword, whatever the syntax
+        if (
+          !isDeclarationValue(initial) ||
+          /^\s*(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)\s*$/i.test(
+            initial,
+          )
+        ) {
+          return 'The initial value provided does not parse for the given syntax.';
         }
         if (syntax.trim() !== '*' && !matchesSyntax(initial, syntax)) {
           return 'The initial value provided does not parse for the given syntax.';
@@ -13465,6 +13625,10 @@ export class DomHost {
         if (!this._inDocument(this._element(a))) {
           return send(this._frameStyle(this._element(a), pseudo));
         }
+        // a slot's fallback while light children are assigned to it, which
+        // is no part of the flat tree, and so has no computed style (CSSOM
+        // 9, getComputedStyle; WPT's dir-shadow-39)
+        if (inUsedFallback(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -15237,7 +15401,9 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
       },
     ],
     [
@@ -15563,6 +15729,14 @@ export class DomHost {
       'windowLength',
       function (op, a, b, c, d) {
         return this.windows?.lengthOf(Number(a)) ?? 0;
+      },
+    ],
+    // what a script reached of a window in another virtual browsing context
+    // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
+    [
+      'coopAccess',
+      function (op, a, b, c, d) {
+        return this.windows?.access(Number(a), text(b), !!c) ?? '';
       },
     ],
     [
@@ -18397,6 +18571,9 @@ export class DomHost {
    *  and the live range they are of, or 0 (`setDocumentSelection`). */
   private _drawnPoints = '';
   private _drawnRange = 0;
+  /** Whether the text the page's drawn selection covers changed since it
+   *  was drawn, with no point of its range moving (`_textUnderSelection`). */
+  private _drawnStale = false;
 
   /** A live range's points, as ids and offsets, or '' for none. */
   private _rangeKey(id: number): string {
@@ -18417,8 +18594,9 @@ export class DomHost {
   private _syncSelection(): void {
     if (!this._drawnRange) return;
     const key = this._rangeKey(this._drawnRange);
-    if (key === this._drawnPoints) return;
+    if (key === this._drawnPoints && !this._drawnStale) return;
     this._drawnPoints = key;
+    this._drawnStale = false;
     let points = null;
     if (key) {
       const r = this._ranges.get(this._drawnRange);
@@ -18434,6 +18612,47 @@ export class DomHost {
     this._handle.selectPoints?.(points);
     this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
   }
+  /**
+   * Whether a change put text or nodes in what the page's drawn selection
+   * covers, or took them out: the document draws a selection by places in
+   * its text, which that moves with no point of the range moving, as text
+   * written into an element a range holds whole does (WPT's
+   * highlight-currentcolor-root-implicit-default-002). Between two points
+   * in one node, a change in one of its children from the start's to the
+   * end's; otherwise anything under the node the two points share.
+   */
+  private _textUnderSelection(changes: readonly HtmlChange[]): boolean {
+    let r: { sc: AnyNode; so: number; ec: AnyNode; eo: number };
+    try {
+      r = this._ranges.get(this._drawnRange);
+    } catch {
+      return false;
+    }
+    const ancestors = new Set<AnyNode>();
+    for (let n: AnyNode | null = r.sc; n; n = n.parent) ancestors.add(n);
+    let common: AnyNode | null = r.ec;
+    while (common && !ancestors.has(common)) common = common.parent;
+    if (!common) return false;
+    const one = r.sc === common && r.ec === common;
+    const kids = (common as ParentNode).children ?? [];
+    for (const change of changes) {
+      if (change.type !== 'childList' && change.type !== 'characterData') {
+        continue;
+      }
+      let at: AnyNode | null = change.target;
+      let child: AnyNode | null = null;
+      while (at && at !== common) {
+        child = at;
+        at = at.parent;
+      }
+      if (!at) continue;
+      if (!one || !child) return true;
+      const i = kids.indexOf(child as never);
+      if (i >= r.so && i < r.eo) return true;
+    }
+    return false;
+  }
+
   /** Where `<Html>` was last told its caret is, as a key: the node's id
    *  and the offset, or '' for none. */
   private _caretTold = '';
@@ -19715,6 +19934,10 @@ export class DomHost {
       const owed =
         doc && !this._s.realms.has(doc) && at.includes('#') ? doc : null;
       if (owed) this._fragmentOwed.add(owed);
+      // its window first, where this realm runs its document
+      if (doc && !this._s.realms.has(doc)) {
+        this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+      }
       this.entries.call('__fire', [this.idOf(frame), 'load']);
       this._frameDone(frame);
       if (owed) {
@@ -21835,13 +22058,21 @@ export class DomHost {
       } catch {
         return;
       }
+      const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
         headers: [],
         body: null,
-        mode: 'no-cors',
-        credentials: 'include',
+        // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        // `no-cors` follows its redirects, or none: with no mode for them,
+        // every prefetch of another origin failed to fetch
+        redirect: 'follow',
         destination: '',
         initiator: 'link',
       }).then(
@@ -22428,7 +22659,22 @@ export class DomHost {
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
     const style = this._frameComputed(el, pseudo);
-    return style ? cssomStyle(style, 1, null) : null;
+    if (!style) return null;
+    const read = cssomStyle(style, 1, null);
+    // what a box decides — a used height, a margin a flex box gave — is the
+    // view's that draws the document, where one does (CSSOM 9, resolved
+    // values; WPT's quirks/percentage-height-calculation reads a written
+    // frame's): the rest is the cascade's, current as soon as it is set
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    const view = this._s.drawn.get(top as Document);
+    const used = view?.computedStyle(el, pseudo);
+    if (used) {
+      for (const key of Object.keys(read)) {
+        if (comesFromBox(key) && key in used) read[key] = used[key];
+      }
+    }
+    return read;
   }
 
   /** `_frameStyle`, as the cascade computed it. */
@@ -27382,4 +27628,16 @@ function parsesAsUrl(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether an element is in the fallback of a `<slot>` that has light
+ *  children assigned to it, and so out of the flat tree (CSS Scoping 1,
+ *  2.2), however deep in the fallback. */
+function inUsedFallback(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if (at.name !== 'slot') continue;
+    const root = shadowRootAround(at);
+    if (root && root.assignedTo(at).length) return true;
+  }
+  return false;
 }

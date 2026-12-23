@@ -25,6 +25,7 @@
 // computed-value time, so an attribute a page keeps a token in cannot be
 // sent anywhere by a style sheet (`substituteIn`).
 
+import { parseMathNumber } from './calc.js';
 import { evaluateCondition, styleQuery } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
@@ -121,6 +122,13 @@ const FOLD_DEPTH = 16;
 
 /** A custom property an `@property` rule registered, as the cascade
  *  reads it: whether it inherits, and its initial value, null for none. */
+/** What a custom property's `revert-layer` and `revert-rule` roll back
+ *  to, as written, or undefined for nothing (`customProperties`). */
+export interface CustomReverts {
+  layer: string | undefined;
+  rule: string | undefined;
+}
+
 export interface Registration {
   inherits: boolean;
   initial: string | null;
@@ -154,6 +162,10 @@ export function customProperties(
   compute:
     | ((value: string, syntax: string, name: string) => string | null)
     | null = null,
+  /** What a `revert-layer` and a `revert-rule` a `var()`'s fallback comes
+   *  to roll back to, by property, as the cascade has them: undefined
+   *  where nothing is under, which leaves it its parent's. */
+  reverts: ReadonlyMap<string, CustomReverts> | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
   const taint = (name: string): void => {
@@ -184,6 +196,20 @@ export function customProperties(
     } else if (keyword === 'inherit') {
       out.own.set(name, inherited(name));
     } else if (
+      (keyword === 'revert-layer' || keyword === 'revert-rule') &&
+      reverts?.has(name)
+    ) {
+      // the value the layers, or the rules, under its declaration give,
+      // as one written there gives it (CSS Cascade 5, 7.3.6)
+      const back =
+        reverts.get(name)![keyword === 'revert-layer' ? 'layer' : 'rule'];
+      out.own.set(
+        name,
+        back === undefined || hasVar(back)
+          ? unset(name)
+          : (computed(name, back) ?? unset(name)),
+      );
+    } else if (
       keyword === 'unset' ||
       keyword === 'revert' ||
       keyword === 'revert-layer' ||
@@ -202,7 +228,9 @@ export function customProperties(
     // one with a `var()` in it is computed once it is substituted
     out.own.set(
       name,
-      hasVar(value) ? value : (computed(name, value) ?? unset(name)),
+      hasVar(value) || hasIdentFunction(value)
+        ? value
+        : (computed(name, value) ?? unset(name)),
     );
     if (tainted?.has(name)) taint(name);
   }
@@ -231,7 +259,7 @@ export function customProperties(
     state.set(name, false);
     stack.push(name);
     const raw = out.own.get(name);
-    if (raw && hasVar(raw)) {
+    if (raw && (hasVar(raw) || hasIdentFunction(raw))) {
       // tainted as a whole where anything it was made from was
       const before = taints;
       // an `inherit()` finds the parent's, its own name's where it names
@@ -242,17 +270,23 @@ export function customProperties(
       if (using?.randomItem && ITEM_CALL.test(raw)) {
         using = { ...using, property: name, randomItems: { n: 0 } };
       }
-      const value = substitute(raw, visit, using);
+      let value = substitute(raw, visit, using);
+      // and an `ident()` its substitution brought together, which a custom
+      // property computes to the name it comes to, as any property does
+      // (CSS Values 5, 6.2; WPT's ident-function-taint-animation)
+      if (value !== null && hasIdentFunction(value)) {
+        value = resolveIdentFunctions(value, parseMathNumber);
+      }
       const made = value !== null && !cyclic.has(name);
       // a keyword a fallback left as the whole value is the property's, as
       // one written there is: `--c: var(--none, unset)`
-      if (!(made && wide(name, value))) {
+      if (!(made && wide(name, value!))) {
         // and what is no value of a registered property's syntax is as
         // though it were unset (CSS Properties and Values 1, 2.8), but for
         // one of the universal syntax, which is the guaranteed-invalid
         // value as an unregistered one is (WPT's var-reference-registered-
         // properties-cycles): its initial value and its parent's stay out
-        const kept = made ? computed(name, value) : null;
+        const kept = made ? computed(name, value!) : null;
         const reg = registered?.get(name);
         out.own.set(
           name,
@@ -515,6 +549,12 @@ function identOf(
       name += unescapeName(arg.slice(1, arg.endsWith(arg[0]) ? -1 : undefined));
     } else if (/^[+-]?\d+$/.test(arg)) {
       name += String(Number(arg));
+    } else if (/^ident\(/i.test(arg)) {
+      // one in another's argument is the name it comes to (WPT's
+      // ident-function-substitution)
+      const inner = resolveIdentFunctions(arg, integer);
+      if (inner === null) return null;
+      name += unescapeName(inner);
     } else if (/^[\w-]+\(/.test(arg)) {
       const n = integer(arg);
       if (n === null || !Number.isFinite(n)) return null;
@@ -730,16 +770,24 @@ export function validVars(value: string): boolean {
     const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
     // an `inherit()` may name a property, or nothing: the one declared;
     // an `env()` names a variable, and its indices if it is an array
+    // what an `env()` names is judged as it is substituted, as a `var()`'s
+    // value is: as it is parsed, any head but none, or one with a `{}`
+    // block in it (WPT's css-env/syntax: `env(10px)` is invalid at
+    // computed-value time, `env({})` as it is parsed)
     const named =
       kind === 'inherit'
         ? !name || INHERIT_NAME.test(name)
-        : kind === 'env' && ENV_HEAD.test(name);
-    if (!named && !NAME.test(name)) return false;
+        : kind === 'env' && name !== '' && !/[{}]/.test(name);
+    // and a `var()`'s name may be an `ident()`, read as it is substituted
+    const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
+    if (!named && !made && !NAME.test(name)) return false;
     if (comma >= 0) {
       const fallback = inner.slice(comma + 1);
       if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
         return false;
       }
+      // a bracket in it that nothing closes is no value at all
+      if (unbalanced(fallback)) return false;
       if (hasVar(fallback) && !validVars(fallback)) return false;
     }
     i = close + 1;
@@ -865,6 +913,19 @@ export function substitute(
         replacement =
           env?.environment?.(unescapeName(ident), at) ??
           environmentValue(unescapeName(ident), at);
+      } else if (/^ident\(/i.test(name)) {
+        // a name an `ident()` makes, its own `var()`s first: one that is no
+        // custom property's, or none at all, is a lookup of nothing, which
+        // falls back (CSS Values 5, 6.2; WPT's var-ident-function)
+        const inside = hasVar(name) ? substitute(name, get, env, calls) : name;
+        const made =
+          inside === null
+            ? null
+            : resolveIdentFunctions(inside, parseMathNumber);
+        replacement =
+          made !== null && NAME.test(made)
+            ? get(unescapeName(made))
+            : undefined;
       } else {
         if (!NAME.test(name)) return null;
         replacement = get(unescapeName(name));
@@ -1570,6 +1631,20 @@ export function closeBrackets(value: string): string {
     }
   }
   return open.length ? value + open.reverse().join('') : value;
+}
+
+/**
+ * Whether a value is a `<declaration-value>` (CSS Syntax 3, 4.1): no bad
+ * string or bad URL, no bracket closed that nothing opened, and no `;` or
+ * `!` outside brackets — what a registered property's initial value has
+ * to be (CSS Properties and Values 1, 3.1; WPT's register-property-
+ * syntax-parsing).
+ */
+export function isDeclarationValue(value: string): boolean {
+  if (unbalanced(value)) return false;
+  if (topLevel(value, ';') >= 0 || topLevel(value, '!') >= 0) return false;
+  // an unquoted url() with a quote or a bracket in it is a bad URL
+  return !/(?<![\w-])url\(\s*[^\s'")][^)]*?['"(]/i.test(value);
 }
 
 /** Whether a bracket closes that nothing opened, which no value holds. */

@@ -1762,3 +1762,21 @@ metric(
     }
   },
 );
+
+test("a container query's ratio takes a calculation, held to nought as a number of a ratio is", () => {
+  // CSS Values 4, 10.12 (WPT's aspect-ratio-calc-negative): a `calc()` in
+  // a ratio made the query unknown, where a media query took it
+  const size = { width: 400, height: 200 };
+  const holds = (prelude: string) =>
+    containerHolds(
+      parseContainerPrelude(prelude)![0],
+      size,
+      () => undefined,
+      () => null,
+    );
+  assert.strictEqual(holds('(aspect-ratio > calc(1))'), true);
+  assert.strictEqual(holds('(min-aspect-ratio: calc(-1)/2)'), true);
+  assert.strictEqual(holds('(aspect-ratio > calc(-1))'), true);
+  assert.strictEqual(holds('(aspect-ratio < calc(-1))'), false);
+  assert.strictEqual(holds('(aspect-ratio = calc(4 / 2))'), true);
+});

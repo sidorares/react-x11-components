@@ -311,7 +311,7 @@ function scaleText(t: ComputedStyle['scale']): string {
  *  one, which the length beside it stands in for. `fit-content()` is no
  *  keyword a browser takes on a size, so what it reads is what it reads
  *  where it is refused. */
-function sizeText(
+export function sizeText(
   value: Len | 'none' | 'content',
   keyword: ContentSize | null,
   sized: SizeOf | null,
@@ -340,7 +340,12 @@ function calcSizeText(
       : value === 'content'
         ? value
         : 'auto';
-  return `calc-size(${basis}, ${serializeLinear(sized.size, px / scale, pct)})`;
+  // the sum an interpolation made has both its terms, as Chrome writes
+  // one, a size of none or all of the keyword's among them: `150px +
+  // (0 * size)`, `0px + size` (WPT's interpolate-size-*-interpolation)
+  const plus = serializeLinear(0, px / scale, pct);
+  const times = sized.size === 1 ? 'size' : `(${num(sized.size)} * size)`;
+  return `calc-size(${basis}, ${plus} + ${times})`;
 }
 
 /** `min-width` or `min-height` as a page reads it: `auto` resolves to zero
