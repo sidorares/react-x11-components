@@ -508,11 +508,14 @@ function parseClip(
 ): ClipRect | null | undefined {
   const v = value.trim();
   if (/^auto$/i.test(v)) return null;
-  const m = /^rect\(([^)]*)\)$/i.exec(v);
+  // a side may be a math function, whose parentheses and spaces are its own
+  const m = /^rect\((.*)\)$/is.exec(v);
   if (!m) return undefined;
-  const parts = m[1].includes(',')
-    ? m[1].split(',').map((p) => p.trim())
-    : m[1].trim().split(/\s+/);
+  const commas = splitCommas(m[1]);
+  const parts =
+    commas.length > 1
+      ? commas.map((p) => p.trim())
+      : splitValue(m[1].trim()).filter(Boolean);
   if (parts.length !== 4) return undefined;
   const edges: (number | null)[] = [];
   for (const part of parts) {

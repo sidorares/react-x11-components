@@ -364,6 +364,24 @@ test('an edit a command makes is told as an input alone, its inputType and its d
   );
 });
 
+test('an execCommand made while another runs, from its input event, does nothing and answers false', async () => {
+  // WPT's recursive-exec-command-calls, w3c/editing#200
+  const p = await editor('');
+  assert.deepEqual(
+    await p.run(`
+      e.focus();
+      const answers = [];
+      e.addEventListener('input', () => {
+        answers.push(document.execCommand('insertText', false, 'b'));
+      });
+      document.execCommand('insertText', false, 'a');
+      // and one after it is a command again
+      const again = document.execCommand('insertText', false, 'c');
+      report(e.textContent, answers, again);`),
+    ['ac', [false, false], true],
+  );
+});
+
 test('a bold or a colour the caret holds is carried over to what is typed next, by key or by command', async () => {
   const p = await editor('ab');
   await p.run(`
@@ -410,6 +428,32 @@ test('typed white space stays visible: a space where it would collapse is a no-b
   assert.deepEqual(
     [one, await p.run('report(e.innerHTML)')],
     [['a&nbsp;'], ['a&nbsp; b']],
+  );
+});
+
+test('a line a delete empties keeps a <br> where it stood between blocks, and an inline host emptied keeps none', async () => {
+  // as Blink has it (WPT's insert-br-tag-on-text-node-removal-with-non-
+  // editable-elements and br-tag-not-added-with-inline-root-editable-element)
+  const p = await editor(
+    '<div contenteditable=false>x</div>B<div contenteditable=false>y</div>',
+  );
+  assert.deepEqual(
+    await p.run(`
+      const t = e.childNodes[1];
+      select(t, 1);
+      document.execCommand('delete');
+      const between = e.innerHTML;
+      const host = document.createElement('span');
+      host.setAttribute('contenteditable', '');
+      host.textContent = 'D';
+      document.body.append(host);
+      select(host.firstChild, 1);
+      document.execCommand('delete');
+      report(between, host.innerHTML);`),
+    [
+      '<div contenteditable="false">x</div><br><div contenteditable="false">y</div>',
+      '',
+    ],
   );
 });
 

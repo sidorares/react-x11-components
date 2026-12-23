@@ -90,6 +90,22 @@ metric(
 );
 
 metric(
+  'unicode-bidi: plaintext takes no neutral of an Arabic block for a strong letter',
+  async () => {
+    // UAX #9 P2 goes by bidi class: U+06E9, ARABIC PLACE OF SAJDAH, is ON,
+    // so a paragraph of it and a parenthesis has no strong letter and reads
+    // left to right, and starts at the left (WPT's webvtt
+    // u06E9_no_strong_dir, a cue's paragraph)
+    const { node } = await render(
+      '<style>body{margin:0} div{width:300px;unicode-bidi:plaintext}</style>' +
+        '<div id="a">\u06e9)</div>',
+    );
+    const [a] = linesOf(view(node), 'a');
+    assert.ok(extentOf(a.texts[0])[0] < 1, 'from the left');
+  },
+);
+
+metric(
   "a block's unicode-bidi reaches the text beside a block in it",
   async () => {
     // CSS Writing Modes 3, 2.4.2: an override or `plaintext` on a block
