@@ -634,6 +634,7 @@ export function installDom(
     'scrollState',
     'clientBox',
     'visible',
+    'skipped',
     'value',
     'validity',
     'willValidate',
@@ -8508,6 +8509,16 @@ export function installDom(
     autofocusDone = true;
     wrap(id)?.focus?.();
   };
+  /** Whether a CSS animation or transition is its rule's still, and its
+   *  element is where `content-visibility` skips (`skipped`): one the
+   *  page took over, no longer listed by the cascade, goes on as any. */
+  const skippedNow = (a: Any): boolean => {
+    const owned =
+      (a instanceof CSSAnimation && cssAnimationObjects.get(a._key) === a) ||
+      (a instanceof CSSTransition && cssTransitionObjects.get(a._key) === a);
+    const target = owned ? a.effect?.target : null;
+    return !!target && call('skipped', target._id) === true;
+  };
   const runFrame = (): void => {
     // in the frame: a frame its steps ask for is the next one
     // (`nextFrame`), and not one more beside this
@@ -8590,12 +8601,22 @@ export function installDom(
     // last frame, their finished state updated here, so that what a
     // finished promise's reaction asks of the frame runs in it
     let finishedNow = false;
+    let held = false;
     for (const a of [...dueAnimations]) {
+      // but a CSS animation's or transition's whose element is in a subtree
+      // `content-visibility` skips, which is not updated (CSS Containment
+      // 2, 4.1, as Chromium has it): its `finished` waits until the
+      // subtree is shown again, asked at each frame till then
+      if (skippedNow(a)) {
+        held = true;
+        continue;
+      }
       dueAnimations.delete(a);
       a._updateFinished(false, false);
       a._changed();
       if (a.playState === 'finished') finishedNow = true;
     }
+    if (held) wantFrame();
     removeReplaced();
     cssOwed = false;
     try {
