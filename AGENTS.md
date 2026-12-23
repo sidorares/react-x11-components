@@ -12559,6 +12559,14 @@ then takes as it is. `gradientTile` and `gradientFill` unroll it, and
 `unrolled`**: one period of stops leaves out the hard edge at each period's
 end, which is why `smoothScale` declines a repeating one.
 
+**A `<mask>` the document has is drawn over the box's ink, in its user
+space** (`ELEMENT_MASK_LAYERS`, `maskElementImage`, `maskDrawing`'s `x` and
+`y`): no `mask-clip` or `mask-origin` applies to one (CSS Masking 1, 7.1), so
+its layer is unclipped and placed in the ink rectangle, and the mask is drawn
+there with the border box's corner as its user space's origin, the drawing's
+viewBox moved up and left by as far as the ink reaches. Drawn over the
+border box alone, a mask past it masked away the box's shadow there.
+
 **Mask layers are composited one at a time** (`compositeMask`): a layer
 that is not `add` is painted on a surface of its own and drawn whole over
 the layers below with its operator, since an operator reaches only what a
