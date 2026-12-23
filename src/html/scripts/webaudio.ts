@@ -547,7 +547,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const p = slotOf(this, 'param');
       const t = finite(cancelTime, 'double value');
       if (t < 0) throw rangeError('cancelTime must not be negative.');
-      p.events = p.events.filter((e: ParamEvent) => e.time < t);
+      // what starts at it or after goes, and a curve it falls inside too
+      // (Web Audio 1, 1.6.2)
+      p.events = p.events.filter(
+        (e: ParamEvent) =>
+          e.time < t &&
+          !(e.kind === 'curve' && e.time + (e as Any).duration > t),
+      );
       graphChanged(p.owner.context);
       return this;
     }
