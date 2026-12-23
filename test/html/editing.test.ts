@@ -431,6 +431,32 @@ test('typed white space stays visible: a space where it would collapse is a no-b
   );
 });
 
+test('a line a delete empties keeps a <br> where it stood between blocks, and an inline host emptied keeps none', async () => {
+  // as Blink has it (WPT's insert-br-tag-on-text-node-removal-with-non-
+  // editable-elements and br-tag-not-added-with-inline-root-editable-element)
+  const p = await editor(
+    '<div contenteditable=false>x</div>B<div contenteditable=false>y</div>',
+  );
+  assert.deepEqual(
+    await p.run(`
+      const t = e.childNodes[1];
+      select(t, 1);
+      document.execCommand('delete');
+      const between = e.innerHTML;
+      const host = document.createElement('span');
+      host.setAttribute('contenteditable', '');
+      host.textContent = 'D';
+      document.body.append(host);
+      select(host.firstChild, 1);
+      document.execCommand('delete');
+      report(between, host.innerHTML);`),
+    [
+      '<div contenteditable="false">x</div><br><div contenteditable="false">y</div>',
+      '',
+    ],
+  );
+});
+
 test('Enter puts in a paragraph, Backspace at its start joins it to the one before, and Delete at an end the one after', async () => {
   const p = await editor('<p>abc</p>');
   await p.run('e.focus(); select(e.firstChild.firstChild, 1);');
