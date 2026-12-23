@@ -16826,7 +16826,14 @@ function byCascade(a: Candidate, b: Candidate): number {
     const by = IMPORTANCE[a.origin] - IMPORTANCE[b.origin];
     if (by !== 0) return by;
   }
-  if (a.context !== b.context) {
+  // two shadow trees neither of which holds the other — a `::slotted()`
+  // rule's and the element's own `:host` — go by where they are in
+  // shadow-including tree order, as the context step has it, for which
+  // their depths say nothing (WPT's shadow-cascade-order-001, A4)
+  if (a.tree && b.tree && a.tree !== b.tree) {
+    const by = treeOrder(a.tree, b.tree);
+    if (by !== 0) return a.origin >= Origin.AuthorImportant ? by : -by;
+  } else if (a.context !== b.context) {
     return a.origin >= Origin.AuthorImportant
       ? a.context - b.context
       : b.context - a.context;
@@ -16845,6 +16852,39 @@ function byCascade(a: Candidate, b: Candidate): number {
     if (by !== 0) return by;
   }
   return a.order - b.order;
+}
+
+/**
+ * Where a shadow root is in shadow-including tree order (DOM 4.8): the
+ * place of its host, the root straight after it and before the host's
+ * children, as a list of child indexes from the document down, -1 for a
+ * step into a shadow root.
+ */
+function shadowPath(root: ShadowRoot): number[] {
+  const path: number[] = [-1];
+  let node: Node | ShadowRoot = root.host as unknown as Node;
+  for (;;) {
+    const parent = (node as { parent?: unknown }).parent as
+      { children: unknown[] } | null | undefined;
+    if (!parent) break;
+    path.push(parent.children.indexOf(node));
+    if (parent instanceof ShadowRoot) {
+      path.push(-1);
+      node = parent.host as unknown as Node;
+    } else node = parent as unknown as Node;
+  }
+  return path.reverse();
+}
+
+/** Which of two shadow roots is earlier in shadow-including tree order:
+ *  less than nothing for `a`. A root holding the other is the earlier. */
+function treeOrder(a: ShadowRoot, b: ShadowRoot): number {
+  const pa = shadowPath(a);
+  const pb = shadowPath(b);
+  for (let i = 0; i < Math.min(pa.length, pb.length); i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return pa.length - pb.length;
 }
 
 /** Each origin's place by origin and importance alone: the user agent's;

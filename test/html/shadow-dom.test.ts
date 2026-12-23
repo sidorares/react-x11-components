@@ -588,6 +588,38 @@ test("::part() reaches a part's ::first-line, ::first-letter, ::selection and ::
   }
 });
 
+test('of a ::slotted() rule and a :host one, the earlier tree in shadow-including order wins, and for !important the later', async () => {
+  // CSS Cascade 5, 6.1, "context" (WPT's shadow-cascade-order-001, A4):
+  // the two trees are at one depth, and the :host rule's specificity won
+  const list = (slotted: string, host: string) =>
+    '<my-list><template shadowrootmode="open"><style>' +
+    slotted +
+    '</style><slot></slot></template><my-item id="x"><template ' +
+    'shadowrootmode="open"><style>' +
+    host +
+    '</style><slot></slot></template>item</my-item></my-list>';
+  for (const [source, colour] of [
+    [
+      list('::slotted(my-item) { color: #00ff00 }', ':host { color: #ff0000 }'),
+      '#00ff00',
+    ],
+    [
+      list(
+        '::slotted(my-item) { color: #ff0000 !important }',
+        ':host { color: #00ff00 !important }',
+      ),
+      '#00ff00',
+    ],
+  ]) {
+    const { node } = await render(source);
+    const el = view(node);
+    assert.strictEqual(
+      el.computedStyle(deepById(el.document, 'x')!)?.color,
+      colour === '#00ff00' ? 'rgb(0, 255, 0)' : colour,
+    );
+  }
+});
+
 test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {
   // CSS Cascade 6, 2.5 and CSS Shadow Parts 1: the host compound of
   // `:scope::part(a)` was compiled as no scoped rule's, so its `:scope` was
