@@ -869,6 +869,7 @@ export function writeSession(
       state: typeof e.state === 'string' ? e.state : null,
       navState: typeof e.navState === 'string' ? e.navState : null,
       scroll,
+      ...(e.manual === true ? { manual: true } : {}),
     });
   }
   if (!next.length) return;
