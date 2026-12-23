@@ -3126,6 +3126,16 @@ export function installDom(
     }
     return dispatchNow(target, event);
   };
+  /** A mouse's events a disabled control stops on their way out of what it
+   *  holds: not a pointer's, and not `auxclick`, which every engine tells
+   *  a disabled control too. */
+  const BARRED_MOUSE = new Set([
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'click',
+    'dblclick',
+  ]);
   /** Event Timing 1's event types: what `performance.eventCounts` counts
    *  and what an `event` entry may be of. */
   const TIMED_EVENTS = new Set([
@@ -3168,6 +3178,13 @@ export function installDom(
   ]);
   const dispatchNow = (target: Any, event: Any): boolean => {
     const [path, clear] = pathOf(target, event);
+    // a user's mouse event at what a disabled control holds goes no
+    // further than what it was at, as Chromium has it: the control and
+    // what is around it hear nothing of it (whatwg/html#2368)
+    if (event._trusted && BARRED_MOUSE.has(event._type)) {
+      const at = path.findIndex((step, i) => i > 0 && mouseBarred(step.at));
+      if (at > 0) path.length = at;
+    }
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
@@ -10836,7 +10853,7 @@ export function installDom(
     treeEpoch: () => treeEpoch,
     rawHeard: () => rawUpdateHeard,
     secure: () => call('secureContext') === true,
-    disabled: (el) => el instanceof HTMLElement && isDisabled(el),
+    disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
   });
@@ -15977,6 +15994,13 @@ export function installDom(
    *  `<fieldset>` around it. */
   const isDisabled = (el: Any): boolean =>
     FORM_TAGS.has(el._name) && !!call('disabled', el._id);
+  /** Whether an element is a disabled form control a mouse's events do not
+   *  reach: a form control, or a form-associated custom element, that is
+   *  disabled (HTML 4.10.18.5, whatwg/html#2368). */
+  const mouseBarred = (el: Any): boolean =>
+    el instanceof HTMLElement &&
+    (isDisabled(el) ||
+      (!!customOf.get(el)?.def?.formAssociated && el.matches(':disabled')));
   const FORM_TAGS = new Set([
     'button',
     'input',
@@ -71702,6 +71726,9 @@ export function installDom(
           return false;
         }
         target = POINTERS.clicked(target);
+        // a disabled control hears no click of a mouse's, and no double
+        // click (HTML 4.10.18.5)
+        if (e.type !== 'auxclick' && mouseBarred(target)) return false;
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
         // the mouse's where a press made it, and no pointer's where the
