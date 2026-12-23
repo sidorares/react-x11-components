@@ -6720,6 +6720,32 @@ test("an ident() a custom property's substitution brings together computes to th
   );
 });
 
+test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
+  // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
+  // down, kept as null where they are those across, did not run
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const round = { borderRadius: [20, 20, 20, 20], borderRadiusY: null };
+  const oval = {
+    borderRadius: [10, 10, 10, 10],
+    borderRadiusY: [30, 30, 30, 30],
+  };
+  assert.deepEqual(
+    interpolateField(
+      'borderRadiusY',
+      colorEnd(round, 'borderRadiusY'),
+      colorEnd(oval, 'borderRadiusY'),
+      0.5,
+    ),
+    [25, 25, 25, 25],
+  );
+  assert.deepEqual(
+    interpolateField('borderRadius', [10, 0, 0, 0], [{ pct: 100 }, 0, 0, 0], 0),
+    [{ pct: 0, px: 10 }, 0, 0, 0],
+  );
+});
+
 test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
   // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
   // fallback): it was taken as `unset`, the parent's value

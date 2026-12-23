@@ -2273,6 +2273,23 @@ test('script blocking=render holds animation frames until it loads, then paint t
   );
 });
 
+test('a stylesheet a script put in the head holds no animation frame, unless its blocking says render', async () => {
+  // HTML 3.1.6: only the parser's sheets are implicitly render-blocking,
+  // and taking `blocking` off unblocks one (WPT's
+  // render-blocking/remove-attr-unblocks-rendering)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'var a = document.createElement("link"); a.rel = "stylesheet"; a.href = "slow.css";' +
+      'var b = document.createElement("link"); b.rel = "stylesheet"; b.href = "held.css";' +
+      'b.blocking = "render"; document.head.append(a, b); b.blocking = "";' +
+      'requestAnimationFrame(function () { document.getElementById("out").textContent = "frame"; });' +
+      '</script></head><body><p id="out">-</p></body>',
+    { held },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'frame');
+});
+
 test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
   // Paint Timing 1: a gradient is paint and no content, whitespace is
   // neither, and text that is not displayed is not painted
@@ -20940,6 +20957,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   assert.equal(
     await rootLog(doc, (t) => t.includes('module')),
     'defer:rgb(0, 0, 255) module:rgb(0, 0, 255)',
+  );
+});
+
+test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
+  // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
+  // Range-mutations-normalize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var p = document.createElement("p"), t = document.createTextNode("Hello, world");' +
+      'p.appendChild(t); var rest = t.splitText(5);' +
+      'var a = document.createRange(); a.selectNode(t);' +
+      'var b = document.createRange(); b.setStart(rest, 2); b.setEnd(rest, 4);' +
+      'p.normalize();' +
+      'document.getElementById("out").textContent = [a.toString(), b.toString(),' +
+      '  a.endContainer === t, a.endOffset, b.startContainer === t, b.startOffset].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Hello|wo|true|5|true|7',
   );
 });
 

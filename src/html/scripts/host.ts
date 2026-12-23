@@ -9454,6 +9454,17 @@ export class DomHost {
         return null;
       },
     ],
+    // a text `normalize()` merges into another, which moves the live ranges
+    // in it or just before it there (`Ranges.merged`)
+    [
+      'normalizeMerged',
+      function (op, a, b, c, d) {
+        if (this._ranges.watching) {
+          this._ranges.merged(this._node(a), this._node(b), Number(c));
+        }
+        return null;
+      },
+    ],
     [
       'splitText',
       function (op, a, b, c, d) {
