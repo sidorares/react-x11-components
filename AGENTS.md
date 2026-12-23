@@ -8561,6 +8561,11 @@ scroll and before the `hashchange` a task on, which only a changed fragment
 tells. A navigation a handler intercepted is no fragment navigation and
 tells neither. Anything new that commits a fragment navigation keeps that
 order.
+Its scroll runs the focusing steps for what it scrolled to (HTML 7.4.6.4,
+`focusFragment`), at once, before `location.hash` returns: the element where
+it is a focusable area, with no scroll of its own, and else what had the
+focus lets it go to the viewport. Only a fragment navigation does, and the
+scroll at a document's load does not yet.
 
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
