@@ -6869,9 +6869,12 @@ test("a word no calculation reads makes a property's math function no value of i
   // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
   // kept as written, a word in one taken for a keyword of another function
   const { specifiedValue } = await import('../../src/html/css/specified.js');
-  assert.equal(specifiedValue('width', 'calc(7px * up)'), null);
-  assert.equal(specifiedValue('width', 'min(10px, auto)'), null);
-  assert.equal(specifiedValue('width', 'calc(7px * pi)'), 'calc(21.9911px)');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
   assert.notEqual(
     specifiedValue('width', 'calc-size(auto, size + 10px)'),
     null,
