@@ -850,11 +850,6 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return isEditingHost(node) && isInlineNode(node);
   }
 
-  /** Whether what stood between `prev` and `next` in `parent` was a line of
-   *  its own, a block or nothing either side and one of them there: taken
-   *  out, a `<br>` goes in its place to hold the line, as Blink has it
-   *  (WPT's insert-br-tag-on-text-node-removal-with-non-editable-elements).
-   *  Where nothing is either side, the block's own rule puts one in. */
   /** Whether the active range has an end in `node` or in what it holds:
    *  a deletion that goes on into a block joins the line to it, and leaves
    *  no line of its own (WPT's delete-without-unwrapping-first-line-of-
@@ -869,6 +864,11 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       isDescendant(range.endContainer, node)
     );
   }
+  /** Whether what stood between `prev` and `next` in `parent` was a line of
+   *  its own, a block or nothing either side and one of them there: taken
+   *  out, a `<br>` goes in its place to hold the line, as Blink has it
+   *  (WPT's insert-br-tag-on-text-node-removal-with-non-editable-elements).
+   *  Where nothing is either side, the block's own rule puts one in. */
   function heldALine(prev: Any, next: Any, parent: Any): boolean {
     return (
       !!(prev || next) &&
