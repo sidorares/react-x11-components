@@ -876,6 +876,46 @@ scripted(
 );
 
 scripted(
+  "a frame's location is encoding-parsed in the encoding of the document whose script sets it",
+  async () => {
+    // HTML 7.2.4, relative to the entry settings object (WPT's
+    // location-encoding-parse, on a frame of the page's realm)
+    const asked: string[] = [];
+    const p = await page(
+      LOG +
+        'var f = document.createElement("iframe"), once = false; f.src = "b.html";' +
+        'f.onload = function () { if (once) return; once = true;' +
+        '  f.contentWindow.location.href = "f?\\u00e5"; log("set", "1"); };' +
+        'document.body.appendChild(f);',
+      {
+        charset: 'windows-1252',
+        fetch: async (request) => {
+          asked.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '',
+            type: 'basic',
+          };
+        },
+      },
+    );
+    await p.until('set|');
+    const end = Date.now() + 5000;
+    while (!asked.some((u) => u.includes('/f?')) && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.ok(
+      asked.includes('https://example.test/f?%E5'),
+      `asked for: ${asked.join(' ')}`,
+    );
+  },
+);
+
+scripted(
   'an XMLHttpRequest encoding-parses its URL in a windows-1252 document, where `fetch` parses its own as UTF-8',
   async () => {
     // XHR 3.6.1: `open()` encoding-parses. `send()` goes through `fetch`,

@@ -2236,6 +2236,9 @@ them, and to another peer the host can reach.
   loops, offsets and durations, gains, delays, biquad and IIR filters,
   stereo panners, wave shapers, channel splitters and mergers, and each
   `AudioParam`'s automation with what is connected to it added.
+  A buffer source starts at the frame its start falls in to within a hair,
+  and past its last frame goes on along the line through its last two, as
+  browsers have it, so buffers played one after another meet.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
   A delay puts out the channels of what it is putting out, one of silence
@@ -2248,17 +2251,30 @@ them, and to another peer the host can reach.
   A realtime `AudioContext` that holds a worklet node renders the same way
   as its clock goes, heard nowhere, so a processor a page waits on runs.
   A source not started, or played out, is no input of what it feeds, so it
-  adds no channels, as Web Audio 1, 1.8 has a node actively processing.
+  adds no channels, as Web Audio 1, 1.8 has a node actively processing; nor
+  is a merger nothing actively processing reaches, or a convolver once its
+  response's tail has gone by.
   An analyser in an offline render analyses what reaches it, down-mixed to
   mono, whether or not it reaches the destination; a realtime context's
-  analyser hears its streams, as above.
+  analyser hears its streams, as above, a stream source's being the audio
+  track whose id sorts first, kept for the source's life.
+  A stream source renders its track into its context's graph a quantum at
+  a time, what the host's source gives taken to the context's rate, so a
+  worklet or a script processor after it hears it as an analyser does.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
-  as its clock goes.
+  as its clock goes, connected to anything or to nothing.
+  A media element source plays its element's audio where that is a WAV,
+  from where the element was as it began to play and at its volume, and is
+  silence for anything else and for another origin's audio the page may not
+  read, which is fetched again as the element's `crossorigin` says; a
+  realtime context renders it as its clock goes.
   A panner pans by the source's azimuth from the listener with equal
-  power, `HRTF` the same way since no head-related responses are here, at
-  the gains of its distance model and its cone.
+  power, at the gains of its distance model and its cone; `HRTF` the same
+  way, since no measured head-related responses are here, and then through
+  each ear's pinna as Brown and Duda's structural model has it, so a source
+  above sounds other than one below.
   A compressor puts out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.

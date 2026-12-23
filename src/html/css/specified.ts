@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
@@ -774,7 +775,10 @@ export function specifiedValue(
     if (MATH_IN.test(word)) {
       return undefined;
     }
-    return maskShorthandTakes(word, CHECK) ? undefined : null;
+    if (!maskShorthandTakes(word, CHECK)) return null;
+    // kept as its longhands where the layers' grammar reads it
+    // (`mask-shorthand.ts`), and as written where it does not
+    return name === 'mask' && maskTakes(word) ? word : undefined;
   }
   // `clip` (CSS Masking 1, 6.1): `auto`, or `rect()` of four lengths or
   // `auto`, with commas between all of them or none
@@ -1820,6 +1824,7 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'mask') return maskLonghands(value);
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1974,6 +1979,7 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'mask') return maskComposed(longhand);
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
