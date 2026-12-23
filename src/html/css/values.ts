@@ -914,6 +914,9 @@ const STRETCHES: Readonly<Record<string, number>> = {
 export function parseStretch(
   value: string,
   keywordsOnly = false,
+  /** The element's units, which a length in a calculation is read in:
+   *  `calc(1% * tan(atan2(1em, 1px)))`. */
+  ctx?: UnitContext,
 ): number | null {
   const v = value.trim().toLowerCase();
   if (Object.hasOwn(STRETCHES, v)) return STRETCHES[v];
@@ -925,7 +928,16 @@ export function parseStretch(
     // `calc(50% + 25%)`, which comes to a percentage and nothing more,
     // and below nought comes to nought, as a math function in a range
     // does (CSS Values 4, 10.12)
-    const len = parseMath(v, () => null);
+    const len = parseMath(
+      v,
+      () => null,
+      null,
+      ctx &&
+        ((token) => {
+          const l = parseLength(token, ctx);
+          return typeof l === 'number' ? l / ctx.scale : null;
+        }),
+    );
     if (len !== null && isPct(len) && !len.of && !len.px) {
       pct = Math.max(0, len.pct);
     }

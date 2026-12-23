@@ -2355,6 +2355,21 @@ test("an attr()'s fallback in a {} block is what the block holds, and a block be
   assert.strictEqual(style('three')['font-family'], 'Arial, sans-serif');
 });
 
+test("a font-relative length in a weight or a width is the parent's font's, as one in a font-size is", async () => {
+  // CSS Properties and Values 1, 6.1 and w3c/csswg-drafts#8169: read as
+  // the element's own, the face would be measured in itself (WPT's
+  // font-property-unit-cycles)
+  const { node } = await render(
+    '<div style="font-size: 30px"><p id="t" style="font-size: 10px;' +
+      ' font-weight: calc(1 * tan(atan2(1em, 1px)));' +
+      ' font-stretch: calc(1% * tan(atan2(1em, 1px)))">t</p></div>',
+  );
+  const el = view(node);
+  const style = el.computedStyle(findById(el.document, 't')!)!;
+  assert.strictEqual(Math.round(Number(style['font-weight'])), 30);
+  assert.strictEqual(style['font-stretch'], '30%');
+});
+
 test("a data-* attribute and an input's value no rule reads share a style, and one a rule reads does not", async () => {
   // TodoMVC's rows each have a `data-id` and an `<input value=title>`:
   // kept in the key, no row shared a style, and Speedometer's jQuery steps

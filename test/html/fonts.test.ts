@@ -619,7 +619,8 @@ test('a font feature setting a math function comes to is an integer, rounded and
       ' #c { font-feature-settings: "vert" calc(2 * -3) }' +
       ' #d { font-feature-settings: "liga" 0; font-feature-settings: "vert" calc(1px) }' +
       ' #e { font-size: 10px; font-feature-settings: "salt" calc(1em / 5px) }</style>' +
-      '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p><p id="e">e</p>',
+      '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p>' +
+      '<div style="font-size: 20px"><p id="e">e</p></div>',
   );
   const el = view(node);
   const style = (id: string) =>
@@ -629,7 +630,9 @@ test('a font feature setting a math function comes to is an integer, rounded and
   assert.strictEqual(style('c').fontFeatureSettings, 'vert=0');
   // one that comes to a length is no setting, and the one before stands
   assert.strictEqual(style('d').fontFeatureSettings, 'liga=0');
-  assert.strictEqual(style('e').fontFeatureSettings, 'salt=2');
+  // and an `em` in it is the parent's, as in what else picks the face
+  // (w3c/csswg-drafts#8169, WPT's font-property-unit-cycles)
+  assert.strictEqual(style('e').fontFeatureSettings, 'salt=4');
 });
 
 test('the font-variant longhands, font-kerning and font-feature-settings are read', async () => {
