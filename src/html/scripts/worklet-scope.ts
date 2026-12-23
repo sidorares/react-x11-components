@@ -779,11 +779,20 @@ export function workletScope(
    * channels each output has). Its `process` is looked up and called with
    * frozen arrays of new `Float32Array`s, and the answer is JSON of what it
    * wrote to each output, `a` whether it asked to be kept, and `e` what it
-   * threw, or that what it has is no function.
+   * threw, or that what it has is no function. Once it is done, the scope's
+   * frame is where the next quantum starts, which is the context's, so a
+   * message handled before then reads the frame its context is at.
    */
   hook('__process', () => {
     const [id, at, given] = args;
     frame = Number_(at) || 0;
+    try {
+      return processOne(id, given);
+    } finally {
+      frame = (Number_(at) || 0) + (Number_(quantum) || 128);
+    }
+  });
+  const processOne = (id: Any, given: Any): Any => {
     const made = apply(mapGet, instances, [Number_(id)]);
     if (!made) return stringify({ e: { message: 'No processor.' } });
     let ask: Any;
@@ -832,7 +841,7 @@ export function workletScope(
       written.push(channels);
     }
     return stringify({ o: written, a: !!alive });
-  });
+  };
   /** A message to a port of the scope's (`__args`: its number and the
    *  message as a string). */
   hook('__deliver', () => {

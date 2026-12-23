@@ -1741,6 +1741,45 @@ test('a worklet’s port moves buffers alone: an array or a typed array in its t
   ]);
 });
 
+test("a worklet scope reads its context's frame between quanta, and its quantum's own in process", async () => {
+  // Web Audio 1, AudioWorkletGlobalScope's currentFrame, as WPT's
+  // audioworkletglobalscope-timing-info has it: a message the processor
+  // takes while its context is suspended at frame 128 reads 128, and the
+  // context's time, where it read the last quantum's start
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('timing', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.seen = [];
+          this.port.onmessage = () =>
+            this.port.postMessage({ frame: currentFrame, time: currentTime, seen: this.seen });
+        }
+        process() {
+          this.seen.push(currentFrame);
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 512, 48000);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'timing');
+    node.connect(ctx.destination);
+    let said;
+    ctx.suspend(128 / 48000).then(async () => {
+      said = await new Promise((go) => {
+        node.port.onmessage = (e) => go(e.data);
+        node.port.postMessage('when');
+      });
+      said.context = ctx.currentTime;
+      ctx.resume();
+    });
+    await ctx.startRendering();
+    out([said.frame, said.time === said.context, said.seen]);
+  `);
+  assert.deepEqual(r, [128, true, [0]]);
+});
+
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
   // the scope's own hooks are fixed before any module runs, so this one is
   // put in from outside, standing in for a hook that ever slipped: what it
