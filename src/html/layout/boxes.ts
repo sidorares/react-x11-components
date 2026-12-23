@@ -6085,6 +6085,8 @@ class Builder {
         cue.styles,
       );
       const own = grounded(cueStyle);
+      // its outline the cue box's, round all of it, as Chromium draws it
+      own.outlineStyle = cueStyle.outlineStyle;
       own.display = 'block';
       own.position = 'absolute';
       own.unicodeBidi = 'plaintext';
@@ -6132,9 +6134,9 @@ class Builder {
       // its opacity is the cue box's, which fades it as one group: on the
       // root inline box too, the text would be faded twice
       const rootStyle =
-        cueStyle.opacity === 1
+        cueStyle.opacity === 1 && cueStyle.outlineStyle === 'none'
           ? cueStyle
-          : { ...copyStyle(cueStyle), opacity: 1 };
+          : { ...copyStyle(cueStyle), opacity: 1, outlineStyle: 'none' };
       const root = new Box('inline', null, rootStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
