@@ -17082,10 +17082,22 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // and the axes it is the snap target of its scroll container on (CSS
+    // Conditional 5, 3.2.6's `snapped`), as the last snap chose them
+    let snapped = 0;
+    for (const keys of this._snapped.values()) {
+      for (const k of keys.xs ?? (keys.x ? [keys.x] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= LEFT_EDGE | RIGHT_EDGE;
+      }
+      for (const k of keys.ys ?? (keys.y ? [keys.y] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= TOP_EDGE | BOTTOM_EDGE;
+      }
+    }
     return {
       stuck,
       scrollable,
       scrolled: this._scrolledLast.get(el) ?? 0,
+      snapped,
       rtl: style.direction === 'rtl',
       // which a logical edge is read in: the element's own, since a box in
       // a vertical flow's frame has a turned style
