@@ -1026,6 +1026,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       super(TOKEN);
       const c = contextOf(context, 'OscillatorNode');
       const o = dict(options, 'OscillatorOptions');
+      // a PeriodicWave, which null is not (Web IDL's dictionary member)
+      if (o.periodicWave !== undefined && !isA(o.periodicWave, 'wave')) {
+        throw typeError(
+          "Failed to read the 'periodicWave' property from 'OscillatorOptions': The provided value is not of type 'PeriodicWave'.",
+        );
+      }
       const type =
         o.type === undefined
           ? 'sine'
