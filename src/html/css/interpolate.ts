@@ -693,8 +693,18 @@ function interpolateShadows(
     const s = from[i] ?? nothingLike(to[i]);
     const t = to[i] ?? nothingLike(from[i]);
     if (s.inset !== t.inset) return undefined;
-    const color = s.color === t.color ? s.color : blend(s.color, t.color, q);
-    if (color === null) return undefined;
+    // in Oklab where an end is no legacy colour (`colorEnd`), else in sRGB
+    const mixed =
+      s.color === t.color
+        ? s.color
+        : inOklab(s.color) || inOklab(t.color)
+          ? mixInOklab(s.color, t.color, q)
+          : blend(s.color, t.color, q);
+    if (mixed === null) return undefined;
+    // one run in Oklab is drawn and read as the sRGB colour it comes to
+    const color = /^oklab\(/i.test(mixed)
+      ? (clippedColor(mixed) ?? mixed)
+      : mixed;
     out.push({
       x: s.x + (t.x - s.x) * q,
       y: s.y + (t.y - s.y) * q,
