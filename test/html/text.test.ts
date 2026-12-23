@@ -1358,6 +1358,23 @@ metric(
   },
 );
 
+metric('tabs a pre-wrap line ends on hang past it', async () => {
+  // each kept tab is a space spaced out to its stop, in a run of its own,
+  // and the engine hung only the last run's white space: the first of two
+  // tabs took room, and `X<wbr>X` broke at the `<wbr>` though `XX` fits
+  // (WPT's pre-wrap-tab-005 and -006, over ntk 8.30.6)
+  const { node } = await render(
+    '<style>body{margin:0}div{margin:0;font:10px monospace;width:12.5px;' +
+      'white-space:pre-wrap}</style>' +
+      '<div id="a">X<wbr>X\t\tXX</div><div id="b">X<wbr>X\t  \t\t XX</div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const lines = lineTextsOf(el, id).map((line) => line.replace(/[\s​]/g, ''));
+    assert.deepStrictEqual(lines, ['XX', 'XX'], id);
+  }
+});
+
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:
   // what is between them draws nothing and still breaks the line and goes
