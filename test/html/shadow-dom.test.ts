@@ -514,6 +514,22 @@ test("::slotted() styles what is assigned to a slot, under the page's rules", as
   );
 });
 
+test('an HTML slot alone makes no box, and no ::slotted() matches a slot assigned to a slot', async () => {
+  // HTML 15.3.1 and CSS Scoping 1, 3.2.2 (WPT's slot-non-html-display-value
+  // and slotted-slot): an SVG `<slot>` was `display: contents`, and a slot
+  // flattened into another took that one's `::slotted()` rules
+  const { node } = await render(
+    '<div style="color: #00ff00"><template shadowrootmode="open">' +
+      '<div><template shadowrootmode="open"><style>::slotted(#s) { color: #ff0000 }</style>' +
+      '<slot></slot></template><slot id="s"></slot></div></template></div>' +
+      '<svg><slot id="svg-slot"/></svg>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(deepById(el.document, id)!)!;
+  assert.strictEqual(style('s').color, 'rgb(0, 255, 0)');
+  assert.notStrictEqual(style('svg-slot').display, 'contents');
+});
+
 test("::part() reaches a shadow tree's parts from outside, over the tree's own rules", async () => {
   const { node } = await render(
     '<style>' +

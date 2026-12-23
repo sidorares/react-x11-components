@@ -9134,7 +9134,14 @@ export class Cascade {
         pushRule(out, r.rule, Origin.Author, inner.depth, shadow, proximity);
       }
     }
-    for (let slot = assignedSlot(el); slot; slot = assignedSlot(slot)) {
+    // a slot assigned to a slot is flattened through, and no `::slotted()`
+    // matches it, only what it holds (CSS Scoping 1, 3.2.2)
+    const isSlot = tagOf(el) === 'slot' && !isForeign(el);
+    for (
+      let slot = isSlot ? null : assignedSlot(el);
+      slot;
+      slot = assignedSlot(slot)
+    ) {
       const where = this._treeInfo(slot);
       for (const r of where.rules.slotted) {
         if (
