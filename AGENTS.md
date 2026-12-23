@@ -2490,8 +2490,9 @@ popover shown with an invoker are focus navigation scopes. In each, what has a
 positive `tabindex` goes first, by its value, then the rest in the flat tree's
 order; an owner stands among its parent scope's items by its own `tabindex`, a
 host or a slot with none at 0, and what it holds follows straight after it. A
-popover goes straight after its invoker and what that holds, wherever it is in
-the document. What a host with a negative `tabindex` holds, and a host that
+popover goes straight after its invoker, before what the invoker holds or
+its shadow tree (whatwg/html#12871), wherever it is in the document; after
+an invoker that is no stop, after what that holds. What a host with a negative `tabindex` holds, and a host that
 delegates its focus, are in the order and passed over. The stops stay in the
 document's order, which the binary search for a place that is no stop stands
 on, and `stepFrom` reorders them as it is asked; so **anything new that walks

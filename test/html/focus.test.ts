@@ -222,6 +222,26 @@ test("Tab reaches a showing popover's contents straight after what showed it, an
   }
 });
 
+test('Tab reaches a popover straight after its invoker, before what the invoker holds', () => {
+  // whatwg/html#12871 (WPT's popover-focus-invoker-with-children): the
+  // popover's contents come after the invoker itself, and its children
+  // after them. They came after the invoker's children
+  const { byId, stops, id } = stopsIn(
+    '<div id="src" tabindex="0">src <span id="child" tabindex="0">c</span></div>' +
+      '<button id="after">after</button>' +
+      '<div id="pop" popover><button id="in">in</button></div>',
+  );
+  setPopoverOpen(byId.get('pop')!, true, byId.get('src')!);
+  const order: (string | null)[] = [];
+  let at: string | null = null;
+  for (let n = 0; n < 10; n += 1) {
+    at = id(stepFrom(stops, at === null ? null : byId.get(at)!, false));
+    if (at === null) break;
+    order.push(at);
+  }
+  assert.deepStrictEqual(order, ['src', 'in', 'child', 'after']);
+});
+
 test(':focus matches the hosts of the shadow trees that hold the focused element, and no host a slotted element is in', () => {
   const [root] = parseFragment(
     '<div><div id="outer"><span id="slotted">s</span>' +
