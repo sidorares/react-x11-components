@@ -15860,6 +15860,25 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
+test("a PopStateEvent's state and hasUAVisualTransition are its prototype's attributes", async () => {
+  // HTML 7.4.3: WPT's popstate_event reads hasUAVisualTransition of the
+  // user agent's popstate
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var e = new PopStateEvent("popstate", { state: 5, hasUAVisualTransition: true });' +
+      'var r = [e.state, e.hasUAVisualTransition, new PopStateEvent("popstate").hasUAVisualTransition,' +
+      '  Object.getOwnPropertyNames(e).indexOf("state"), "state" in PopStateEvent.prototype];' +
+      'addEventListener("popstate", function (p) { r.push(p.hasUAVisualTransition);' +
+      '  document.getElementById("out").textContent = r.join("|"); });' +
+      'history.pushState(null, "", "#a"); history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '5|true|false|-1|true|false',
+  );
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
