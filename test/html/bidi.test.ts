@@ -147,6 +147,27 @@ metric(
   },
 );
 
+metric(
+  'unicode-bidi: plaintext gives a paragraph with no strong letter left to right, whatever the paragraphs around it are',
+  async () => {
+    // UAX #9 P3, which the block's direction does not change (WPT's
+    // dir_auto-pre-N-between-Rs)
+    const { node } = await render(
+      '<style>body{margin:0} div{width:300px;unicode-bidi:plaintext;' +
+        'white-space:pre-line}</style>' +
+        '<div id="a">\u05d0\n...!\n\u05d0</div>',
+    );
+    const lines = linesOf(view(node), 'a');
+    assert.strictEqual(lines.length, 3, 'three lines');
+    assert.ok(extentOf(lines[0].texts[0])[1] > 299, 'Hebrew from the right');
+    assert.ok(
+      extentOf(lines[1].texts[0])[0] < 1,
+      'the neutral one from the left',
+    );
+    assert.ok(extentOf(lines[2].texts[0])[1] > 299, 'Hebrew again');
+  },
+);
+
 metric('a right-to-left block starts at the right', async () => {
   // CSS 2.1 10.3.3: the margin that takes the slack is the one at the end,
   // the left one in a right-to-left containing block; 16.1: the indent is

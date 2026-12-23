@@ -41,6 +41,7 @@ import type {
   HtmlHandle,
   ScriptRequest,
 } from '../index.js';
+import { parseIntegrityPolicy } from './integrity-policy.js';
 import { makeHtmlHandle } from '../index.js';
 import {
   blocksParser,
@@ -666,6 +667,20 @@ export class ScriptRunner {
       this.host.csp.upgradeInherited = true;
     }
     this.host.reportEndpoints = reportEndpointsOf(headers);
+    // and what it holds to integrity metadata (SRI 2, "Integrity Policy"):
+    // a header given more than once is one list of its members
+    const joined = (name: string): string | null => {
+      const values = headers
+        .filter(([k]) => k.toLowerCase() === name)
+        .map(([, v]) => v);
+      return values.length ? values.join(', ') : null;
+    };
+    this.host.integrityPolicy = parseIntegrityPolicy(
+      joined('integrity-policy'),
+    );
+    this.host.integrityPolicyReportOnly = parseIntegrityPolicy(
+      joined('integrity-policy-report-only'),
+    );
     // and what its coming reported of a group switch (`WindowSlot.arrives`)
     for (const report of coopReports) {
       this.host.sendReport(
@@ -1655,7 +1670,11 @@ export class ScriptRunner {
     if (request.src) {
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
-        ? Promise.resolve(this._blobSource(request.src))
+        ? Promise.resolve(
+            this._blobScriptAllowed(request.src, request.element)
+              ? this._blobSource(request.src)
+              : null,
+          )
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
@@ -2409,6 +2428,26 @@ export class ScriptRunner {
     );
   }
 
+  /** Whether the document's policies let a script element run the script a
+   *  blob URL names, as one with any other URL is asked (CSP 3, 4.1.2):
+   *  read from the realm, it went past them, and a blob URL matches no
+   *  `'self'` and no `*` (WPT's blob-urls-do-not-match-self and
+   *  script-src-wildcards-disallowed). */
+  private _blobScriptAllowed(url: string, element: Element): boolean {
+    this.host.cspScan(element);
+    if (!this.host.csp.policies.length) return true;
+    return this.host.csp.request(
+      {
+        url,
+        destination: 'script',
+        nonce: this.host.nonceOf(element),
+        integrity: element.attribs.integrity ?? '',
+        parserInserted: !!parserDocumentOf(element),
+      },
+      element,
+    );
+  }
+
   /** The script a blob URL names, read from the realm that made it
    *  (`__blobText`) as the element is connected, since no network has the
    *  URL and a page may revoke it as soon as it has set it: ZoomInfo's tag
@@ -2599,6 +2638,20 @@ export class ScriptRunner {
       parserInserted: !!element && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
+    // and to its integrity policies, which a script with no metadata to
+    // check, or that cannot be checked, violates (SRI 2)
+    if (
+      csp.destination === 'script' &&
+      (this.host.integrityPolicy || this.host.integrityPolicyReportOnly) &&
+      this.host.integrityBlocked(
+        sent,
+        'script',
+        cors ? 'cors' : 'no-cors',
+        csp.integrity ?? '',
+      )
+    ) {
+      return null;
+    }
     // and at each hop a redirect makes, before it is asked for
     const nextHop = this.host.csp.policies.length
       ? (to: string) => {

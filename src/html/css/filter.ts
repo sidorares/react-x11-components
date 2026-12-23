@@ -106,7 +106,8 @@ function filterFunction(
   const arg = m[2].trim();
   if (name in DEFAULT_AMOUNT) {
     if (!arg) return { fn: name as 'grayscale', amount: DEFAULT_AMOUNT[name] };
-    const read = parseFactor(arg);
+    // a length in a calculation, `sign(1em - 1px)`, of the element's units
+    const read = parseFactor(arg, ctx);
     // none of them takes a negative amount, which a math function is
     // clamped from (CSS Values 4, 10.12); and one that is a share of the
     // effect is all of it past 100% (Filter Effects 1, 13.1)
@@ -119,7 +120,7 @@ function filterFunction(
   switch (name) {
     case 'hue-rotate': {
       if (!arg) return { fn: 'hue-rotate', angle: 0 };
-      const angle = parseAngle(arg);
+      const angle = parseAngle(arg, true, ctx);
       return angle === null ? undefined : { fn: 'hue-rotate', angle };
     }
     case 'blur': {

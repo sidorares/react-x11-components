@@ -11,6 +11,8 @@
 
 import { compare, evaluateCondition, styleQuery } from './conditions.js';
 import { fallbackMatches } from './anchor.js';
+import { parseMathNumberWith } from './calc.js';
+import { isMathFunction, parseLength } from './values.js';
 import type { WritingAxes } from './anchor.js';
 import type { Kleene, Registered } from './conditions.js';
 
@@ -471,12 +473,32 @@ function featureHolds(
   return true;
 }
 
-/** A ratio, `16/9` or `16 / 9` or `1.5`; null for anything else. */
+/** A ratio, `16/9` or `16 / 9` or `1.5`, each number a calculation if it
+ *  is one, held to 0 as a `<number [0,∞]>` is (CSS Values 4, 10.12; WPT's
+ *  aspect-ratio-calc-negative), as a media query reads one; null for
+ *  anything else. */
 function ratioOf(text: string): number | null {
-  const m = /^\s*(\d*\.?\d+)\s*(?:\/\s*(\d*\.?\d+)\s*)?$/.exec(text);
-  if (!m) return null;
-  const ratio = Number(m[1]) / (m[2] === undefined ? 1 : Number(m[2]));
+  const parts = splitTopLevel(text, '/');
+  if (parts.length > 2) return null;
+  const [across, down = 1] = parts.map(ratioNumber);
+  if (across === null || down === null) return null;
+  const ratio = across / down;
   return Number.isFinite(ratio) ? ratio : null;
+}
+
+const PLAIN_NUMBER = /^\+?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?$/i;
+const NO_UNITS = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
+
+/** One number of a ratio: a plain one, or a calculation held to 0. */
+function ratioNumber(part: string): number | null {
+  const v = part.trim();
+  if (PLAIN_NUMBER.test(v)) return Number(v);
+  if (!isMathFunction(v)) return null;
+  const n = parseMathNumberWith(v, (token) => {
+    const px = parseLength(token, NO_UNITS);
+    return typeof px === 'number' ? px : null;
+  });
+  return n === null ? null : Math.max(0, n);
 }
 
 /** `text` cut at each `sep` outside brackets and strings. */
