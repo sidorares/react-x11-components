@@ -1806,6 +1806,41 @@ test("a worklet scope's hook is compiled once, however often it is called", asyn
   assert.ok(seen[0] && seen.every((x) => x === seen[0]));
 });
 
+test("a worklet's global scope has Event, a MessageEvent being one", async () => {
+  // DOM 2.2, as WPT's audioworkletglobalscope-event-timestamp has it: an
+  // Event is exposed to every global, and new Event().timeStamp threw a
+  // ReferenceError in a processor's constructor
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('events', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const e = new Event('x', { cancelable: true });
+          e.preventDefault();
+          this.port.onmessage = (m) => this.port.postMessage(m instanceof Event);
+          this.port.postMessage([typeof e.timeStamp, e.timeStamp >= 0, e.type, e.defaultPrevented]);
+        }
+        process() {
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 44100);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'events');
+    const said = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => {
+        said.push(e.data);
+        if (said.length === 1) node.port.postMessage('is it one');
+        else go();
+      };
+    });
+    out(said);
+  `);
+  assert.deepEqual(r, [['number', true, 'x', true], true]);
+});
+
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
   // Web Audio 1, 1.6.2: an event inside a curve's interval, the value
   // setter while one plays, and a curve overlapping one are NotSupportedErrors
