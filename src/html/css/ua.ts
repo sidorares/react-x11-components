@@ -152,7 +152,7 @@ rt {
 
 /* a slot is where what is assigned to it is drawn, and makes no box of its
    own (HTML 15.3.1) */
-slot { display: contents; }
+html|slot { display: contents; }
 
 /* HTML's bidi rules for the two elements that are about it: a <bdi> is
    isolated, its direction its first strong letter's (a hint,
