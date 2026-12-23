@@ -1030,6 +1030,27 @@ test("a page's scripts run in order once it is parsed, and what they change is d
   assert.ok(doc.view.textContent().includes('item 2'), 'drawn');
 });
 
+test("a frame window's DOMParser makes documents at its own document's URL", async () => {
+  // DOM Parsing 2.1: the document of its global, which was the page's for
+  // every frame of the page's realm (WPT's DOMParser-parseFromString-url-
+  // base-about)
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f" src="about:blank"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  var a = new w.DOMParser().parseFromString("x", "text/html");' +
+      '  var b = new DOMParser().parseFromString("x", "text/html");' +
+      '  document.getElementById("out").textContent =' +
+      '    [a.URL, b.URL === document.URL, w.DOMParser === DOMParser].join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'about:blank|true|false',
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
