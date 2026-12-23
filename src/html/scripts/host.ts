@@ -20074,16 +20074,35 @@ export class DomHost {
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
+    const destination = frameDestination(frame);
+    let given: string | null = null;
     if (src) {
       this.cspScan(frame);
+      given = src;
       src = this.csp.upgrade(src);
     }
     // nor one its document's policies refuse (`frame-src`, CSP 3, 4.2.4): it
-    // shows nothing of what it was sent to, and still hears its `load`
-    const destination = frameDestination(frame);
+    // shows nothing of what it was sent to, and still hears its `load`. A
+    // report-only policy is asked of the address before the upgrade, which
+    // reports its violations first (Fetch 4.1, main fetch, step 4; WPT's
+    // upgrade-insecure-requests-reporting)
     if (src && !/^about:/i.test(src)) {
       this.cspScan(frame);
-      if (!this.csp.request({ url: src, destination }, frame)) src = null;
+      const upgrading = given !== null && given !== src;
+      if (upgrading) {
+        this.csp.request({ url: given!, destination }, frame, [], {}, 'report');
+      }
+      if (
+        !this.csp.request(
+          { url: src, destination },
+          frame,
+          [],
+          {},
+          upgrading ? 'enforce' : null,
+        )
+      ) {
+        src = null;
+      }
     }
     // nor, from a secure document, an insecure one (Mixed Content 2, 4.3:
     // a nested navigation is blockable), at the first hop and at each a

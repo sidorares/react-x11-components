@@ -226,8 +226,16 @@ export async function throughWorker(
     };
     // what a request is refused is told at the document, which the
     // violation is of, and not at the element that asked (CSP 3, 4.1.2,
-    // "create a violation object for request": it has no element)
-    if (!doc.csp.request(csp, null)) return null;
+    // "create a violation object for request": it has no element). A
+    // report-only policy is asked of the URL before the upgrade, which
+    // reports its violations first (Fetch 4.1, main fetch, step 4; WPT's
+    // upgrade-insecure-requests-reporting)
+    const upgrading = sent !== request.url;
+    if (upgrading)
+      doc.csp.request({ ...csp, url: request.url }, null, [], {}, 'report');
+    if (!doc.csp.request(csp, null, [], {}, upgrading ? 'enforce' : null)) {
+      return null;
+    }
     // and a sheet to its integrity policies, which one with no metadata to
     // check, or that cannot be checked, violates (SRI 2)
     if (
@@ -256,7 +264,15 @@ export async function throughWorker(
             url: sent,
             nextHop: (to: string) => {
               const upgraded = doc.csp.upgrade(to);
-              return doc.csp.request(csp, null, [upgraded]) ? upgraded : null;
+              if (upgraded === to) {
+                return doc.csp.request(csp, null, [to]) ? to : null;
+              }
+              // the hop as it was given to report-only policies, as the
+              // first request is (WPT's img-src-redirect-upgrade-reporting)
+              doc.csp.request(csp, null, [to], {}, 'report');
+              return doc.csp.request(csp, null, [upgraded], {}, 'enforce')
+                ? upgraded
+                : null;
             },
           }
         : request;

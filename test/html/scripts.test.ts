@@ -1351,6 +1351,27 @@ test("a frame's document with no script hears its window's load, its <body onloa
   );
 });
 
+test("a History member called on a same-origin frame's History acts in the frame", async () => {
+  // HTML 7.4.3, the relevant realm: WPT's history_go_zero_which_document
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html" onload="' +
+      'var h = this.contentWindow.history;' +
+      "History.prototype.pushState.call(h, null, '', '#x');" +
+      "document.getElementById('out').textContent = [this.contentWindow.location.hash," +
+      " location.hash, Object.getOwnPropertyDescriptor(History.prototype, 'length').get.call(h)," +
+      " History.prototype.pushState.length].join('|')\"></iframe>",
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '#x||2|2',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
   // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
   // no realm of its own, having no \`<script>\`, and its handler never ran
@@ -11263,6 +11284,52 @@ test('an attribute node is of its element’s document, and off one of the docum
   assert.equal(doc.text('out'), 'true|true|true|true|true');
 });
 
+test('an attribute node is a Node with no parent and no children, which nothing inserts', async () => {
+  // DOM 4.9 (WPT's attributes-are-nodes)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var p = document.createElement("p"); p.appendChild(document.createElement("i"));' +
+      'var a = document.createAttribute("x");' +
+      'r.push(a instanceof Node, Attr.prototype instanceof Node, a.nodeType === Node.ATTRIBUTE_NODE);' +
+      'function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+      'r.push(name(function () { p.appendChild(a); }), name(function () { p.insertBefore(a, p.firstChild); }),' +
+      ' name(function () { p.replaceChild(a, p.firstChild); }), name(function () { p.append(a); }));' +
+      'r.push(a.parentNode, a.firstChild, a.childNodes.length, a.hasChildNodes(), a.isConnected, a.getRootNode() === a);' +
+      'r.push(p.contains(a), a.isEqualNode(document.createAttribute("x")), p.isEqualNode(a));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|true|true|HierarchyRequestError|HierarchyRequestError|HierarchyRequestError|HierarchyRequestError|||0|false|false|true|false|true|false',
+  );
+});
+
+test('an attribute node is a Node in no tree, which goes in none and roots a range of its own', async () => {
+  // DOM 4.9 and 4.5 (WPT's attributes-are-nodes, Range-attribute-nodes):
+  // it was no Node, so every Node-taking method turned it down with a
+  // TypeError
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var t = function (f) { try { return String(f()); } catch (e) { return e.name; } };' +
+      'var d = document.createElement("div"); d.setAttribute("x", "abc"); var a = d.getAttributeNode("x");' +
+      'r.push(a instanceof Node, Attr.prototype instanceof Node, a.parentNode, a.childNodes.length, a.hasChildNodes());' +
+      'r.push(t(function () { document.body.appendChild(a); }), t(function () { a.appendChild(document.createElement("i")); }));' +
+      'var range = new Range(); range.setStart(a, 0);' +
+      'r.push(range.startContainer === a, range.collapsed, String(range));' +
+      'r.push(t(function () { range.setStart(a, 1); }), t(function () { range.selectNode(a); }));' +
+      'r.push(t(function () { return range.comparePoint(document.body, 0); }), range.intersectsNode(a), range.isPointInRange(document.body, 0));' +
+      'r.push(t(function () { range.insertNode(document.createElement("i")); }), range.cloneRange().startContainer === a);' +
+      'range.setStart(document.body, 0); r.push(range.startContainer === document.body, range.endContainer === document.body);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|true||0|false|HierarchyRequestError|HierarchyRequestError|true|true||IndexSizeError|InvalidNodeTypeError|WrongDocumentError|true|false|HierarchyRequestError|true|true|true',
+  );
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
@@ -15869,6 +15936,23 @@ test("location.hash set to the fragment the address has, as parsed, navigates no
   );
 });
 
+test('a fragment scrolls to the element whose id is the fragment as written before the one it percent-decodes to', async () => {
+  // HTML 7.4.6.3, "find a potential indicated element" (WPT's
+  // scroll-frag-percent-encoded)
+  const doc = await hosted(
+    '<p id="out"></p><div id="a%20b"></div><div id="a b"></div><div id="c d"></div>' +
+      '<script>' +
+      'var r = [];' +
+      'Element.prototype.scrollIntoView = function () { r.push(this.id); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "a%20b"; location.hash = "c%20d";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'a%20b|c d');
+});
+
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
   // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
   // WPT's *_too_many_calls tests look for
@@ -15923,6 +16007,25 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
     (t) => t !== '',
   );
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
+});
+
+test("a PopStateEvent's state and hasUAVisualTransition are its prototype's attributes", async () => {
+  // HTML 7.4.3: WPT's popstate_event reads hasUAVisualTransition of the
+  // user agent's popstate
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var e = new PopStateEvent("popstate", { state: 5, hasUAVisualTransition: true });' +
+      'var r = [e.state, e.hasUAVisualTransition, new PopStateEvent("popstate").hasUAVisualTransition,' +
+      '  Object.getOwnPropertyNames(e).indexOf("state"), "state" in PopStateEvent.prototype];' +
+      'addEventListener("popstate", function (p) { r.push(p.hasUAVisualTransition);' +
+      '  document.getElementById("out").textContent = r.join("|"); });' +
+      'history.pushState(null, "", "#a"); history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '5|true|false|-1|true|false',
+  );
 });
 
 test("a scroll restoration mode is its entry's: pushState and replaceState copy it, and a traversal shows the entry's", async () => {
