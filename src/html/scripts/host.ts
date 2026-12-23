@@ -4875,6 +4875,68 @@ export class DomHost {
    *  the id it asked with (`ScriptRunner.evaluateScript`). */
   remoteSettled: ((id: number, json: string) => void) | null = null;
 
+  /** DOM's "equals" (4.4): the same type, then what that type is compared
+   *  by — a doctype's name and ids, an element's namespace, prefix, local
+   *  name and attributes in any order, a processing instruction's target
+   *  and data, a text's or a comment's data, a document's and a fragment's
+   *  nothing — and their children, each to each. */
+  private _equalNodes(a: AnyNode, b: AnyNode): boolean {
+    const infoA = this._infoOf(a);
+    const infoB = this._infoOf(b);
+    const type = infoA.slice(0, infoA.indexOf('|'));
+    if (type !== infoB.slice(0, infoB.indexOf('|'))) return false;
+    if (type === '10') {
+      const x = this._doctypeOf(a);
+      const y = this._doctypeOf(b);
+      if (x[0] !== y[0] || x[1] !== y[1] || x[2] !== y[2]) return false;
+    } else if (type === '7') {
+      if (infoA !== infoB) return false;
+    } else if (a instanceof Element && b instanceof Element) {
+      if (a.name !== b.name || namespaceOf(a) !== namespaceOf(b)) return false;
+    }
+    if (
+      (a instanceof Text || a instanceof Comment) &&
+      (a as Text).data !== (b as Text).data
+    ) {
+      return false;
+    }
+    if (
+      type === '7' &&
+      (a as ProcessingInstruction).data !== (b as ProcessingInstruction).data
+    ) {
+      return false;
+    }
+    if (a instanceof Element && b instanceof Element) {
+      const keys = Object.keys(a.attribs);
+      const others = Object.keys(b.attribs);
+      if (keys.length !== others.length) return false;
+      const named = (el: Element, name: string): [string, string] => {
+        const ns = attributeNamespaceOf(el, name) ?? '';
+        const colon = name.indexOf(':');
+        return [ns, ns && colon >= 0 ? name.slice(colon + 1) : name];
+      };
+      for (const key of keys) {
+        const [ns, local] = named(a, key);
+        const value = a.attribs[key];
+        if (
+          !others.some((k) => {
+            const [ns2, local2] = named(b, k);
+            return ns2 === ns && local2 === local && b.attribs[k] === value;
+          })
+        ) {
+          return false;
+        }
+      }
+    }
+    const kidsA = 'children' in a ? (a as ParentNode).children : [];
+    const kidsB = 'children' in b ? (b as ParentNode).children : [];
+    if (kidsA.length !== kidsB.length) return false;
+    for (let i = 0; i < kidsA.length; i += 1) {
+      if (!this._equalNodes(kidsA[i], kidsB[i])) return false;
+    }
+    return true;
+  }
+
   /** What a node is, for the wrapper a page is handed of it: its type and
    *  its name, and an element's namespace where it was made in one. */
   private _infoOf(node: AnyNode): string {
@@ -9305,10 +9367,7 @@ export class DomHost {
     [
       'equal',
       function (op, a, b, c, d) {
-        return (
-          DomUtils.getOuterHTML(this._node(a)) ===
-          DomUtils.getOuterHTML(this._node(b))
-        );
+        return this._equalNodes(this._node(a), this._node(b));
       },
     ],
     [

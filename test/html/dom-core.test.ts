@@ -166,6 +166,27 @@ test('Node’s constants are fixed, and two trees have an order', async () => {
   assert.deepEqual(out, [32, false, false, true, 1, 12, true, 1, 32]);
 });
 
+test('isEqualNode compares what DOM compares: namespaces, attributes in any order, a target, and no document’s properties', async () => {
+  const out = await inPage(
+    `var p = document.createElement('div');
+     var q = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+     var r = document.createElementNS('x', 'div');
+     var a = document.createElement('p'), b = document.createElement('p');
+     a.setAttributeNS('n1', 'x', '1'); b.setAttributeNS('n2', 'x', '1');
+     var c = document.createElement('p'), d = document.createElement('p');
+     c.setAttribute('a', '1'); c.setAttribute('b', '2');
+     d.setAttribute('b', '2'); d.setAttribute('a', '1');
+     var x = document.implementation.createDocument(null, 'r');
+     var h1 = document.implementation.createHTMLDocument('t');
+     var h2 = new DOMParser().parseFromString(
+       '<!DOCTYPE html><html><head><title>t</title></head><body></body></html>', 'text/html');
+     return [p.isEqualNode(q), p.isEqualNode(r), a.isEqualNode(b), c.isEqualNode(d),
+       x.createProcessingInstruction('a', 'd').isEqualNode(x.createProcessingInstruction('b', 'd')),
+       h1.isEqualNode(h2)];`,
+  );
+  assert.deepEqual(out, [true, false, false, true, false, true]);
+});
+
 test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
   // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
   const out = await inPage(
