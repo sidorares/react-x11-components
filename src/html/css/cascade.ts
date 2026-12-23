@@ -9693,7 +9693,14 @@ export class Cascade {
     if (!stylesOf) return null;
     for (let at = self ? el : flatParentOf(el); at; at = flatParentOf(at)) {
       const style = stylesOf(at);
-      if (!style) continue;
+      if (!style) {
+        // an element of a drawing has no style of its own here, and one
+        // that declares itself a size container is the container a size
+        // query finds, which takes no size containment and never matches
+        // (WPT's never-match-container)
+        if (query.axes && this._drawingContainer(at, query)) return null;
+        continue;
+      }
       if (
         query.name !== null &&
         !` ${style.containerName} `.includes(` ${query.name} `)
@@ -9713,6 +9720,28 @@ export class Cascade {
       return [at, style];
     }
     return null;
+  }
+
+  /** Whether an element with no style, an SVG one in a drawing, declares
+   *  itself a container a size query would find: its last `container-type`
+   *  or `container` declaration a size one, and its name the query's. */
+  private _drawingContainer(el: Element, query: ContainerQuery): boolean {
+    if (namespaceOf(el) !== SVG_NS) return false;
+    let type = 'normal';
+    let names = '';
+    for (const d of this.declarationsOf(el).normal) {
+      const prop = d.prop.toLowerCase();
+      const v = d.value.trim().toLowerCase();
+      if (prop === 'container-type') type = v;
+      else if (prop === 'container-name') names = v;
+      else if (prop === 'container') {
+        const [n, t] = v.split('/');
+        names = n.trim();
+        type = t?.trim() ?? 'normal';
+      }
+    }
+    if (type !== 'size' && type !== 'inline-size') return false;
+    return query.name === null || ` ${names} `.includes(` ${query.name} `);
   }
 
   /** Whether any rule styles a `::scroll-button()`, whose state the
