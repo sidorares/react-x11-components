@@ -99,6 +99,7 @@ import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
   DICTIONARY_LETTERS,
+  quotedEastAsian,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -4062,7 +4063,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
-      DICTIONARY_LETTERS.test(item.run.text)
+      DICTIONARY_LETTERS.test(item.run.text) ||
+      quotedEastAsian(item.run.text)
     ) {
       return true;
     }
@@ -4215,6 +4217,7 @@ function layoutOwnBreaks(
     ) &&
     // a dictionary's words, which the engine finds none of
     !DICTIONARY_LETTERS.test(text) &&
+    !quotedEastAsian(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
