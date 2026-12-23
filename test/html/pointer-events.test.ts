@@ -792,3 +792,32 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test('Enter or Space on an input button is a click of no pointer and no count, and only the click', async () => {
+  const p = await page(
+    '<form id="f"><input id="b" type="button" value="Go"></form>' +
+      LOGS(['pointerdown', 'mousedown', 'pointerup', 'mouseup']) +
+      `<script>b.addEventListener('click', (e) => console.log('click ' + e.pointerId + ' ' + e.detail + ' ' + e.constructor.name));
+      b.focus();</script>`,
+  );
+  await p.step();
+  await p.key(0xff0d);
+  await p.key(0x20);
+  assert.deepEqual(p.log, [
+    'click -1 0 PointerEvent',
+    'click -1 0 PointerEvent',
+  ]);
+});
+
+test('an input made a button and focused in one task keeps the focus, and Enter clicks it', async () => {
+  const p = await page(
+    '<input id="t">' +
+      `<script>t.addEventListener('click', (e) => console.log('click ' + e.pointerId));
+      t.addEventListener('keydown', (e) => console.log('keydown ' + e.key));
+      t.addEventListener('blur', () => console.log('blur'));
+      t.type = 'button'; t.focus();</script>`,
+  );
+  await p.step();
+  await p.key(0xff0d);
+  assert.deepEqual(p.log, ['keydown Enter', 'click -1']);
+});

@@ -35,9 +35,11 @@ import {
   XK_ESCAPE,
   XK_END,
   XK_HOME,
+  XK_KP_ENTER,
   XK_LEFT,
   XK_PAGE_DOWN,
   XK_PAGE_UP,
+  XK_RETURN,
   XK_RIGHT,
   XK_SPACE,
   XK_TAB,
@@ -55,6 +57,7 @@ import {
   attr,
   flatParentOf,
   isElement,
+  isInputButton,
   isXmlType,
   shadowRootOf,
   tagOf,
@@ -2979,6 +2982,30 @@ function useDocumentEvents(
     ev.preventDefault();
     ev.stopPropagation();
   };
+  /** Enter or Space on an input button's widget, the page having let it
+   *  be: a click of no count and no pointer's, told at the element's point,
+   *  and its activation (HTML 6.5.6), as a stop's key tells it. Left to
+   *  core's button, a key pressed it as a pointer does — a press, a release
+   *  and a click with a count of one — which a page tells apart by its
+   *  `pointerId`, -1 for a keyboard's click. */
+  const buttonKey = (ev: X11KeyboardEvent<DrawnNode>) => {
+    if (!onDomEvent || ev.defaultPrevented || ev.composing) return;
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
+    const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    if (!enter && !space) return;
+    const el = forms.controlOf(ev.target as DrawnNode);
+    if (!el || !isInputButton(el) || isDisabled(el)) return;
+    ev.preventDefault();
+    const point = view.current?.focusPoint(el);
+    const clicked = fire('click', el, {
+      ...modifiersOf(ev),
+      ...(point && { x: point.x, y: point.y }),
+      button: 0,
+      detail: 0,
+    });
+    if (clicked) forms.activate(el);
+  };
   const keyUp = key('keyup');
   /** Whether what is `:active` is so by a held Space, which a release of
    *  the pointer leaves alone. */
@@ -3231,6 +3258,7 @@ function useDocumentEvents(
       spaceActive(ev, true);
       clipboardKey(ev);
       radioKey(ev);
+      buttonKey(ev);
     },
     onKeyUpCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       if (!embedded.contains(ev.target as DrawnNode)) spaceActive(ev, false);

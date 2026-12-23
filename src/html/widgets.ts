@@ -362,14 +362,29 @@ export function useForms(options: FormsOptions): Forms {
   // and its undo. Keyed by position, each move mounted a new one, and a
   // page whose stylesheet landed while someone was typing lost the field
   // from under them. Nor by how many resets there have been: see `press`.
+  /** The element whose widget went with the focus in the commit under
+   *  way, which the next widget mounted for it takes (`gone`, `came`). */
+  const remounting = React.useRef<Element | null>(null);
   const widgets = React.useMemo(
     () =>
       new WidgetBoxes({
         gone: (el) => {
           // a field that unmounts with the focus is forgotten rather than
-          // blurred, and the document is told it went
+          // blurred, and the document is told it went — but not where the
+          // same commit mounts the element another widget, an input whose
+          // `type` became a button: that one takes core's focus (`came`),
+          // which core forgot with the old one and told nothing of
           const node = view.current;
-          if (node?.focusedElement === el) node.setFocus(null);
+          if (node?.focusedElement === el) {
+            remounting.current = el;
+            void Promise.resolve().then(() => {
+              if (remounting.current !== el) return;
+              remounting.current = null;
+              if (view.current?.focusedElement === el) {
+                view.current.setFocus(null);
+              }
+            });
+          }
           // and a select's menu goes with its widget
           if (picker.current === el) pickerChanged(el, false);
         },
@@ -382,6 +397,10 @@ export function useForms(options: FormsOptions): Forms {
           if (field) forms.keepSelection(el, selectionOf(field));
         },
         came: (el) => {
+          if (remounting.current === el) {
+            remounting.current = null;
+            widgets.focus(el);
+          }
           // A menu a script asked for before its widget was mounted, by a
           // core whose select turns out to keep its menu to itself: no
           // menu is down, and `:open` says so.
