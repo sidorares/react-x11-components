@@ -146,6 +146,10 @@ import {
   isRootElement,
   isXmlDocument,
   isXmlType,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
+  showsMedia,
+  setQuirksDocument,
   namespaceOf,
   SVG_NS,
   scriptTypeOf,
@@ -3483,11 +3487,27 @@ export class HtmlViewNode extends Node {
     const released = this._source.setYields(!!props.onParserBlocked);
     this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
+    // an image or a media file served at the top is a document that shows
+    // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
+    const media =
+      !props.document && !!props.contentType && showsMedia(props.contentType);
     const changed = props.document
       ? this._source.adopt(props.document)
-      : props.contentType && isXmlType(props.contentType)
-        ? this._source.setXml(props.source ?? '', props.contentType, complete)
-        : this._source.setSource(props.source ?? '', complete);
+      : media
+        ? this._source.setSource(
+            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+            true,
+          )
+        : props.contentType && isXmlType(props.contentType)
+          ? this._source.setXml(props.source ?? '', props.contentType, complete)
+          : this._source.setSource(props.source ?? '', complete);
+    if (media && changed) {
+      MEDIA_DOCUMENTS.set(
+        this._source.document,
+        props.contentType!.split(';')[0].trim().toLowerCase(),
+      );
+      setQuirksDocument(this._source.document, false);
+    }
     if (changed) setResponseLanguage(this._source.document, props.headers);
     if (changed) {
       // A stream's chunk restyles and builds what it reaches, as a change
