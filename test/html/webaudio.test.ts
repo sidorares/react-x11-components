@@ -623,6 +623,41 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a linear ramp from one value is its default and a ramp of the difference, to the float', async () => {
+  // Web Audio 1, 1.6.4, as WPT's k-rate-audiobuffersource-connections has
+  // it: a playbackRate ramped from 1 to 2 plays as one held at 1 with a
+  // constant source ramped from 0 to 1 added in, sample for sample, where
+  // the step the ramp takes is rounded to a float before it is added
+  const r = await said(`
+    const ctx = new OfflineAudioContext(2, 2000, 8000);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    merger.connect(ctx.destination);
+    const ramp = new AudioBuffer({ length: 2000, sampleRate: 8000 });
+    const data = ramp.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = i / data.length;
+    const ref = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    const tst = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    ref.playbackRate.setValueAtTime(1, 0);
+    ref.playbackRate.linearRampToValueAtTime(2, 0.25);
+    const mod = new ConstantSourceNode(ctx, { offset: 0 });
+    mod.offset.setValueAtTime(0, 0);
+    mod.offset.linearRampToValueAtTime(1, 0.25);
+    mod.connect(tst.playbackRate);
+    ref.connect(merger, 0, 0);
+    tst.connect(merger, 0, 1);
+    ref.start();
+    tst.start();
+    mod.start();
+    const out_ = await ctx.startRendering();
+    const a = out_.getChannelData(0);
+    const b = out_.getChannelData(1);
+    let differ = 0;
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) differ += 1;
+    out(differ);
+  `);
+  assert.equal(r, 0);
+});
+
 test('a ramp whose end has gone by ends now, as a ramp to the time the context is at', async () => {
   // Web Audio 1, 1.6.2, as WPT's retrospective ramps have it
   const r = await said(`
