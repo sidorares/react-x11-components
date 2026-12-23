@@ -14106,6 +14106,38 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('a control whose type changes keeps the focus a script gave it as its widget is swapped, and Enter on it is a click of no pointer', async () => {
+  // WPT's pointerevent_click_is_a_pointerevent?mouse: the focus went into
+  // the text field's widget, which the button's took the place of, and
+  // was forgotten with it; and core makes Enter a mouse's click of count 1,
+  // with a press and a release the page heard (WPT's keyboard-click-event)
+  const doc = await hosted(
+    `<input id="t"><p id="out"></p><script>
+       const r = [];
+       const t = document.getElementById('t');
+       t.addEventListener('click', (e) => r.push('click ' + e.pointerId + ' ' + e.detail));
+       t.addEventListener('focus', () => r.push('focus'));
+       t.addEventListener('blur', () => r.push('blur'));
+       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+         t.addEventListener(type, () => r.push(type));
+       }
+       t.type = 'button';
+       t.focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat('at ' + document.activeElement.id).join('|');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus|at t', doc.logs.join('\n'));
+  await userEvent.key(XK_RETURN);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus|click -1 0|at t', doc.logs.join('\n'));
+});
+
 test('a focused element that is disabled or hidden keeps the focus until the rendering update fixes it up, after its callbacks (HTML 8.1.7.3)', async () => {
   // WPT's focus-fixup-rule-one-no-dialogs: what took the focus for it goes
   // at the render after the change, and the page still has it focused in

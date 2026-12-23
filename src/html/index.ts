@@ -1408,6 +1408,15 @@ const REFERRING = new Set(['img', 'script', 'link']);
  * </box>
  * ```
  */
+/** Whether a press is core's for a key: Space or Enter on a widget, which
+ *  core synthesizes as a mouse's press with the key's event for its native
+ *  one — what has a `keycode` (`synthesizeClick`). */
+function keyboardPress(ev: unknown): boolean {
+  const native = (ev as { nativeEvent?: Record<string, unknown> | null })
+    .nativeEvent;
+  return !!native && 'keycode' in native;
+}
+
 export function Html(props: HtmlProps): ReactElement {
   if (props.scripts) return h(ScriptedHtml, props);
   // what a document's own policy takes from it, whether or not anything runs
@@ -1942,10 +1951,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // what the page hears first, before anything in the document — a
       // widget included — does what it does (`useDocumentEvents`)
       onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // core's press for Space or Enter on a widget, which it makes a
+        // mouse's: a keyboard's click tells a page of no pointer (UI Events,
+        // WPT's keyboard-click-event), and dismisses no popover
+        if (keyboardPress(ev)) return;
         events.onMouseDownCapture(ev);
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        if (keyboardPress(ev)) return;
         // what the release lands on is taken before the page hears of it,
         // as a browser hit-tests a release before it dispatches anything:
         // a click listener that makes the label inert still has the label
