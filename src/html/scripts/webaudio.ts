@@ -4067,12 +4067,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const step = (speed * b.sampleRate) / rate;
       const length = b.length;
       const duration = length / b.sampleRate;
-      const loopStart =
-        n.loopStart > 0 && n.loopStart < duration ? n.loopStart : 0;
-      const loopEnd =
-        n.loopEnd > 0 && n.loopEnd > loopStart && n.loopEnd < duration
-          ? n.loopEnd
-          : duration;
+      // its loop, its start clamped to the buffer and its end to its
+      // duration, and the whole buffer where its end is none or not after
+      // its start (Web Audio 1, 1.9.5, as WPT's negative rates have it)
+      let loopStart = max(0, n.loopStart);
+      let loopEnd = min(duration, n.loopEnd);
+      if (!(n.loopEnd > 0) || !(loopStart < loopEnd)) {
+        loopStart = 0;
+        loopEnd = duration;
+      }
       const ls = loopStart * b.sampleRate;
       // no further than the buffer, which seconds and back can pass by a
       // hair: (65201 / 48000) * 48000 is 65201.00000000001
@@ -4084,7 +4087,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           // where it starts in the buffer, and how far into its first
           // frame its start falls (Web Audio 1, 1.9.5, sub-sample accuracy)
           n.pos = n.offset * b.sampleRate;
-          if (n.loop && n.pos >= le) n.pos = ls;
+          // into its loop the way it plays: forwards from past its end, or
+          // backwards from before its start, at its start; backwards from
+          // past its end it plays down into it; and backwards with no loop
+          // from past the buffer, at its end
+          if (n.loop && step >= 0 && n.pos >= le) n.pos = ls;
+          else if (n.loop && step < 0 && n.pos < ls) n.pos = ls;
+          else if (!n.loop && step < 0 && n.pos > length) n.pos = length;
           n.pos += (frame - n.start * rate) * step;
           // how much of its duration that fraction of a frame already took
           n.played = (frame - n.start * rate) * abs(step);
@@ -4095,8 +4104,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }
         let pos = n.pos;
         if (n.loop && le > ls) {
-          while (pos >= le) pos -= le - ls;
-          while (pos < ls && step < 0) pos += le - ls;
+          // wrapping the way it plays
+          if (step >= 0) while (pos >= le) pos -= le - ls;
+          else while (pos < ls) pos += le - ls;
+        } else if (step < 0 && pos >= length) {
+          // backwards from the buffer's end: silence until it is in it
+          n.pos = pos + step;
+          n.played += abs(step);
+          continue;
         } else if (pos < 0 || pos >= length) {
           n.done = true;
           continue;
