@@ -5657,6 +5657,39 @@ interface Backdrop {
   height: number;
 }
 
+/** What a box's backdrop is filtered by: `backdropFilter`'s, or a list of
+ *  one `url()`, its `<filter>` compiled for the box's border box
+ *  (`backdropUrl`). */
+interface BackdropFilter {
+  colours: string;
+  blur: number;
+  url?: { step: FilterStep; key: string };
+}
+
+/**
+ * A `backdrop-filter` of one `url()` naming a `<filter>` in the document,
+ * compiled for the box's border box as a box's own `filter` is
+ * (`compileFor`), its corner at the read's: run over what is behind the
+ * box where that is read back (Filter Effects 2, 3; WPT's filter-effects/
+ * backdrop-filter-svg and backdrop-filter-reference-filter-mutated). Null
+ * for any other list, and for a url that names no `<filter>`, which has
+ * the list ignored (Filter Effects 1, 4).
+ */
+function backdropUrl(box: Box): BackdropFilter | null {
+  const list = box.style.backdropFilter;
+  if (list?.length !== 1 || list[0].fn !== 'url') return null;
+  const { url, scale } = list[0];
+  const made = compileFor(box, url, scale, 0, 0);
+  if (!made || made === 'none') return null;
+  const version = filterVersion(box, filterElementOf(box, url)!);
+  const key = `${url} ${made.key} ${version} ${box.style.color}`;
+  return {
+    colours: '',
+    blur: 0,
+    url: { step: { kind: 'graph', filter: made, key }, key },
+  };
+}
+
 /** How many pixels across a blur's standard deviation is when what it
  *  blurs is painted for it (`makeBackdrop`): a Gaussian leaves nothing
  *  finer, so painting it finer is work the blur throws away. */
@@ -5691,7 +5724,7 @@ function paintBackdrop(
   // coordinates to the window's (`turnOf`)
   const turn = options.matrix === bp.matrix ? null : turnOf(options, bp.matrix);
   if (turn === undefined) return;
-  const own = backdropFilter(box.style.backdropFilter!);
+  const own = backdropFilter(box.style.backdropFilter!) ?? backdropUrl(box);
   if (!own) return;
   // the border box with each edge on the pixel it falls nearest, as its
   // background's is (`clipArea`), or a box half a pixel down drew half a
@@ -5723,7 +5756,7 @@ function paintBackdrop(
         wy,
         Math.ceil(r.x + r.width) - wx,
         Math.ceil(r.y + r.height) - wy,
-        { colours: own.colours, blur: own.blur * scale },
+        { ...own, blur: own.blur * scale },
         options,
       );
     } else made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options);
@@ -5964,7 +5997,7 @@ function makeBackdrop(
   y: number,
   w: number,
   h: number,
-  filter: { colours: string; blur: number },
+  filter: BackdropFilter,
   at: PaintOptions,
 ): Backdrop | null {
   const root = bp.root;
@@ -6004,7 +6037,14 @@ function makeBackdrop(
   if ('filter' in to) to.filter = css;
   const store = root.filters;
   // where none runs it, what is behind is read back and filtered here
-  const reading = to.filter !== css && !!store && !!on.transform;
+  // a `url()` is its `<filter>` run over the pixels read back, which no
+  // context's `filter` runs
+  const reading =
+    (filter.url ? true : to.filter !== css) && !!store && !!on.transform;
+  if (filter.url && !reading) {
+    for (const s of surfaces) s.destroy?.();
+    return null;
+  }
   if (!on.transform || !to.drawImage || (to.filter !== css && !reading)) {
     for (const s of surfaces) s.destroy?.();
     return null;
@@ -6013,12 +6053,24 @@ function makeBackdrop(
   if (reading) {
     const key =
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
-      `${filter.colours} ${filter.blur}`;
+      `${filter.colours} ${filter.blur} ${filter.url?.key ?? ''}`;
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
       return backdropPending(
-        readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
+        readBackdrop(
+          store!,
+          kept,
+          box,
+          x,
+          y,
+          k,
+          pad,
+          outW,
+          outH,
+          filter.blur,
+          filter.url,
+        ),
         kept,
         at,
       );
@@ -6085,7 +6137,19 @@ function makeBackdrop(
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
     return backdropPending(
-      readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
+      readBackdrop(
+        store!,
+        kept,
+        box,
+        x,
+        y,
+        k,
+        pad,
+        outW,
+        outH,
+        filter.blur,
+        filter.url,
+      ),
       kept,
       at,
     );
@@ -6136,8 +6200,25 @@ function readBackdrop(
   outH: number,
   /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
   deviation: number,
+  /** The `<filter>` a list of one `url()` is, compiled for the box
+   *  (`backdropUrl`). */
+  url?: BackdropFilter['url'],
 ): Backdrop | null {
   if (!kept.raw) return null;
+  if (url) {
+    const surface = store.filtered(kept, [], `graph ${url.key}`, 0, [url.step]);
+    if (!surface) return null;
+    return {
+      surface,
+      kept: true,
+      across: outW,
+      down: outH,
+      x: x - pad * k,
+      y: y - pad * k,
+      width: outW * k,
+      height: outH * k,
+    };
+  }
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );

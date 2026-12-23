@@ -1509,6 +1509,25 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   });
 });
 
+test('where backdrops are read back, a backdrop-filter of one url() is that <filter> run over what is behind the box', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // a url() had the backdrop dropped: no context's filter runs one (WPT's
+  // backdrop-filter-svg)
+  const result = await drawn(
+    '<style>body { margin: 0; background: #ffffff }' +
+      ' div { position: absolute; left: 0; top: 0; width: 40px; height: 40px }' +
+      ' #under { background: #ff00ff } #glass { backdrop-filter: url(#invert) }' +
+      '</style><div id="under"></div><div id="glass"></div>' +
+      '<svg width="0" height="0"><filter id="invert" color-interpolation-filters="sRGB">' +
+      '<feComponentTransfer><feFuncR type="table" tableValues="1 0"/>' +
+      '<feFuncG type="table" tableValues="1 0"/><feFuncB type="table" tableValues="1 0"/>' +
+      '</feComponentTransfer></filter></svg>',
+  );
+  await waitForPixel(result.ctx, 20, 20, '#00ff00', {
+    message: 'magenta, inverted by the <filter>',
+  });
+});
+
 test("a box's filter takes in its backdrop, where the filter and the backdrop are both read back", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Filter Effects 2, 3: the backdrop is part of the box's content, which
