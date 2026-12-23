@@ -1141,10 +1141,8 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
     const box = stack.pop()!;
     if (box.outOfFlow || box.isFloat) continue;
     if (box.kind === 'text') {
-      for (const char of box.text) {
-        if (STRONG_RTL.test(char)) return 'rtl';
-        if (STRONG_LTR.test(char)) return 'ltr';
-      }
+      const found = strongDirection(box.text);
+      if (found) return found;
       continue;
     }
     if (box.kind !== 'inline') continue;
@@ -1212,17 +1210,12 @@ function plaintextParagraphs(
     // one with none is left to right (UAX #9 P3), whatever the block's
     // direction, which its first paragraph may have given it
     let direction: 'ltr' | 'rtl' = 'ltr';
-    find: for (const item of group) {
+    for (const item of group) {
       if (item.kind !== 'text' || item.control) continue;
-      for (const char of item.run.text) {
-        if (STRONG_RTL.test(char)) {
-          direction = 'rtl';
-          break find;
-        }
-        if (STRONG_LTR.test(char)) {
-          direction = 'ltr';
-          break find;
-        }
+      const found = strongDirection(item.run.text);
+      if (found) {
+        direction = found;
+        break;
       }
     }
     if (direction !== own) differs = true;
@@ -1309,14 +1302,19 @@ function layoutParagraphs(
   return cut ? { lines, height: y, width, cut } : { lines, height: y, width };
 }
 
-/** A letter of a right-to-left script: Hebrew, Arabic and their kin (UAX
- *  #9's R and AL), and a letter of any other script, which reads left to
- *  right (L) — and the marks that are strong and no letter, RIGHT-TO-LEFT
- *  MARK and LEFT-TO-RIGHT MARK, which a `dir=auto` paragraph starts with to
- *  say its direction (WPT's text-align-start-009). */
-const STRONG_RTL =
-  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-const STRONG_LTR = /[\p{L}\u200e]/u;
+/** The direction a text's first strong letter gives, by its bidi class
+ *  (UAX #9 P2): L, or R or AL, and null where it has none. A neutral of
+ *  an Arabic or a Hebrew block, U+06E9's place of sajdah among them, is no
+ *  strong letter, where a range of the blocks took it for one. */
+function strongDirection(text: string): 'ltr' | 'rtl' | null {
+  const { getBidiCharTypeName } = bidiJs();
+  for (const letter of text) {
+    const type = getBidiCharTypeName(letter);
+    if (type === 'L') return 'ltr';
+    if (type === 'R' || type === 'AL') return 'rtl';
+  }
+  return null;
+}
 
 function layoutInlineIn(block: Box, options: InlineOptions): InlineResult {
   const result = layoutLines(block, options);
