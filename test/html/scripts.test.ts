@@ -13085,6 +13085,25 @@ test('a selection takes a range in a shadow tree of its document, and none of an
   );
 });
 
+test('a selection a script puts in an editing host focuses it, the same selection as before as well', async () => {
+  // as Chrome and Firefox have it (WPT's selection/contenteditable/collapse)
+  const doc = await hosted(
+    '<button id="b"></button><div contenteditable id="h1"></div>' +
+      '<div contenteditable id="h2"><div contenteditable="false"><div contenteditable id="h3"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], s = getSelection(), b = document.getElementById("b");' +
+      'var at = function (id) { return document.getElementById(id); };' +
+      'b.focus(); s.collapse(at("h1")); r.push(document.activeElement.id);' +
+      's.collapse(at("h2")); r.push(document.activeElement.id);' +
+      's.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.selectAllChildren(at("out")); r.push(document.activeElement.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'h1|h2|h3|h3|b');
+});
+
 test("a frame's selection takes a range the page's realm made at its points, and a frame with no realm has a selection of its own", async () => {
   // WPT's editing helpers make a range with the page's
   // `document.createRange()` and add it to the frame's selection: with a
@@ -18012,6 +18031,21 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|later');
   await settled(doc, 'out', () => surface.selectedText() === '');
   assert.equal(surface.selectedText(), '');
+});
+
+test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
+  // a range round an element keeps its points as the element's text is
+  // replaced, and the document draws a selection by places in its text:
+  // drawn as it was, it covered as much of the new text as the old held
+  // (WPT's highlight-currentcolor-root-implicit-default-002)
+  const doc = await hosted('<p id="out"></p><main id="m">foo</main>');
+  const surface = doc.view.parent as unknown as DrawnNode;
+  doc.run(
+    'var m = document.getElementById("m"), r = new Range(); r.selectNode(m);' +
+      'getSelection().addRange(r); m.textContent = "rgb(0, 128, 0)";',
+  );
+  await settled(doc, 'out', () => surface.selectedText() === 'rgb(0, 128, 0)');
+  assert.equal(surface.selectedText(), 'rgb(0, 128, 0)');
 });
 
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
