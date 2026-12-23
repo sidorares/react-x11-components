@@ -6740,3 +6740,32 @@ test('a declaration value has no bad string or URL, no stray bracket and no top-
     assert.ok(!isDeclarationValue(bad), bad);
   }
 });
+
+test('a shadow in currentColor runs against a shadow of another colour as the colour it is on the element', async () => {
+  // CSS Backgrounds 3, 7.2 (WPT's box-shadow-interpolation): the keyword
+  // mixed with no colour, and the whole list went over at once
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const shadow = (color: string) => [
+    { x: 10, y: 10, blur: 10, spread: 10, color, inset: false },
+  ];
+  const black = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('#000000'),
+  };
+  const ink = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('currentColor'),
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(ink, 'boxShadow'),
+    0.5,
+  ) as { color: string }[] | undefined;
+  assert.ok(mixed, 'it runs');
+  assert.equal(mixed[0].color, '#004000');
+});
