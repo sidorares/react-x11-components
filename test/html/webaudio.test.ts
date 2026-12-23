@@ -659,6 +659,21 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('a grain that starts between frames ends where its duration does, not a frame after', async () => {
+  // Web Audio 1, 1.9.5: sub-sample start, and a duration counted from it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const buffer = new AudioBuffer({ length: 128, sampleRate: 8000 });
+    buffer.getChannelData(0).fill(1);
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    source.connect(ctx.destination);
+    source.start(3.1 / 8000, 0, 34.1 / 8000);
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([data[3], data[4], data[37], data[38]]);
+  `);
+  assert.deepEqual(r, [0, 1, 1, 0]);
+});
+
 test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
   const r = await said(`
     const ctx = new OfflineAudioContext(1, 8000, 8000);
