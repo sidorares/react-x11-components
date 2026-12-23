@@ -12542,6 +12542,12 @@ then takes as it is. `gradientTile` and `gradientFill` unroll it, and
 `unrolled`**: one period of stops leaves out the hard edge at each period's
 end, which is why `smoothScale` declines a repeating one.
 
+**A `<mask>`'s region in the box's bounding box takes a percentage as the
+fraction it stands for** (`maskDrawing`): where its `maskUnits` is
+`objectBoundingBox`, as by default, `x="10%"` is 0.1 of the box, written so
+in the mask's copy, which `SvgView` read as ten boxes, so the mask drew
+nothing.
+
 **Mask layers are composited one at a time** (`compositeMask`): a layer
 that is not `add` is painted on a surface of its own and drawn whole over
 the layers below with its operator, since an operator reaches only what a

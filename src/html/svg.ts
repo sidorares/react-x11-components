@@ -5346,6 +5346,18 @@ export function maskDrawing(
   shapes: ShapeStyles | null = null,
 ): SvgDrawing {
   const attribs: Record<string, string> = { ...mask.attribs, id: MASK_COPY };
+  // its region in the box's bounding box, where `maskUnits` says so, which
+  // it does by default: a percentage there is the fraction it stands for,
+  // which `SvgView` reads as a number of the box (WPT's css-masking/
+  // mask-image-3d, `x="10%"` beside `width="0.8"`, drew nothing)
+  if ((attribs.maskUnits ?? attribs.maskunits) !== 'userSpaceOnUse') {
+    for (const name of ['x', 'y', 'width', 'height']) {
+      const v = attribs[name]?.trim();
+      if (v && /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?%$/i.test(v)) {
+        attribs[name] = String(parseFloat(v) / 100);
+      }
+    }
+  }
   if (type) {
     attribs['mask-type'] = type;
     if (attribs.style) attribs.style += `;mask-type:${type}`;
