@@ -248,11 +248,19 @@ export function customProperties(
       // one written there is: `--c: var(--none, unset)`
       if (!(made && wide(name, value))) {
         // and what is no value of a registered property's syntax is as
-        // though it were unset (CSS Properties and Values 1, 2.8)
+        // though it were unset (CSS Properties and Values 1, 2.8), but for
+        // one of the universal syntax, which is the guaranteed-invalid
+        // value as an unregistered one is (WPT's var-reference-registered-
+        // properties-cycles): its initial value and its parent's stay out
         const kept = made ? computed(name, value) : null;
+        const reg = registered?.get(name);
         out.own.set(
           name,
-          kept !== null ? kept : registered?.has(name) ? unset(name) : null,
+          kept !== null
+            ? kept
+            : reg && (reg.syntax ?? '*').trim() !== '*'
+              ? unset(name)
+              : null,
         );
         if (kept !== null && taints !== before) taint(name);
       }

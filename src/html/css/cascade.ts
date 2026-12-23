@@ -6522,6 +6522,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** What a presentational hint's URL resolves to, against the document's
+   *  base and in its encoding (HTML 2.4.2, "encoding-parse a URL"): a
+   *  `background` attribute's. The node sets it; null leaves it as written. */
+  hintUrl: ((url: string) => string) | null = null;
   /** Whether a `content-visibility: auto` element is not relevant to the
    *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
    *  style is its own alone (`_running`). */
@@ -7963,6 +7967,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (hints.length) {
       // above the user agent's rules, as the cascade has them
@@ -14900,6 +14905,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (
       !this.directionHinted &&
@@ -16926,6 +16932,7 @@ function presentationHints(
   el: Element,
   dimensionSource: ((img: Element) => Element) | null = null,
   frameElement: Element | null = null,
+  hintUrl: ((url: string) => string) | null = null,
 ): Declaration[] {
   const out: Declaration[] = [];
   const tag = tagOf(el);
@@ -17020,7 +17027,8 @@ function presentationHints(
   if (BACKGROUNDS.has(tag)) {
     const background = attr(el, 'background')?.trim();
     if (background) {
-      push('background-image', `url("${background.replace(/["\\\n]/g, '')}")`);
+      const url = hintUrl ? hintUrl(background) : background;
+      push('background-image', `url("${url.replace(/["\\\n]/g, '')}")`);
     }
   }
   if (tag === 'body') {

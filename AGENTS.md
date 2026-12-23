@@ -3440,6 +3440,18 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A document's integrity policies are asked before a script or a sheet is
+asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
+`Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
+as structured fields, hold their destinations to metadata a request can
+check, of a known algorithm and not `no-cors`. A violation of either is an
+`integrity-violation` report to each endpoint its policy names and to the
+page's observers (`__queueReport`), and of the enforced one a network error.
+A script is asked in the runner's `_scriptFrom`, a sheet in `throughWorker`,
+whose request says nothing of CORS, so its link's `crossorigin` is its mode:
+**anything new that fetches a script or a sheet for an element asks
+`integrityBlocked` there too**.
+
 **A script's body is checked before it runs, and reported by hash after**
 (`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
 says, or of another origin's with no CORS, is a network error and runs
@@ -6472,12 +6484,20 @@ an encoding cannot leave as UTF-8 differs, so a URL all ASCII is the
 runtime's parse, and only one with something past it asks the codecs.
 **Anything new that resolves a URL for markup or a page's API goes through
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
-facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
+facade's `encodingParse`** (a `<base>`'s own `href`, `baseHref`, among them), never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
 page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
+
+**A presentational hint's URL is resolved as the markup's are**
+(`Cascade.hintUrl`, which the node sets to its `UrlResolver`): a `background`
+attribute on a `<body>` or a table part is an image of the document's base,
+its query in the document's encoding, and `getComputedStyle` reads it so.
+Written into the hint as it stands, it was resolved by no one and read back
+as written. **Anything new a hint takes from an attribute that is a URL goes
+through `hintUrl`.**
 
 **A page's `URL` and `URLSearchParams` keep their state in slots, and the
 facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
@@ -8219,6 +8239,12 @@ closes a way out a DOM binding opens by accident:
   again only after a network error that is not one, or a source `connect-src`
   turns down tries again for good. Anything new that refuses a page's request
   for a policy throws one.
+- **A `<link rel=prefetch>` is a potential-CORS request that follows its
+  redirects** (`_preloadLink`, HTML 4.6.7.15): its mode is its
+  `crossorigin`'s, and a `PageRequest` with no `redirect` is one `no-cors`
+  refuses at its first hop to another origin, so **anything new the host
+  fetches for a page in `no-cors` says `redirect: 'follow'`**: every prefetch
+  of another origin failed to fetch.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
@@ -10461,7 +10487,7 @@ a `<link>` in a drawing all the same: that is its preload scanner, which goes
 with `doHtmlPreloadScanning=false`, and nothing comes of it. Seven things are
 load-bearing.
 
-- **Only what `MARKED` names says.** All else in a drawing is told by its name,
+- **Only what `MARKED` names says.** Besides an `<mglyph>` or a `<malignmark>` straight in a MathML text integration point, which is MathML's there (the tree construction dispatcher) where a walk up would say HTML: the parser marks it. All else in a drawing is told by its name,
   as it was. Marking everything is no small change: `wrap` picks another class,
   and `sheet` is on the facade's `HTMLStyleElement` alone. **Anything new that
   reads an HTML element by a name a drawing can hold asks `isForeign`, and the
@@ -10592,10 +10618,21 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
 
+**A script's text and an end tag are read on htmlparser2's tokenizer as
+HTML reads them** (`followScriptData`, `script-data.ts`, made on the
+document's parser and the speculative one): `<!--` in a script escapes it, a
+`<script` in that escapes it again, and `</script` ends the element only
+where it is not escaped twice; an end tag's attributes are read, so a quoted
+`>` in one ends nothing; and an end tag the input ends in is dropped, not
+text. Its states are none of htmlparser2's exports, so the patch replaces the
+methods the tokenizer calls for them on the instance and ends each as the one
+it replaced would. **Anything new that reads a script's raw text, or a
+tokenizer's state, on a parser of ours makes that parser with it**, or
+`<script><!--<script></script>-->` ends at its first `</script>` there.
+
 What is left, each against the engines or html5lib's tests: what htmlparser2's
-tokenizer reads otherwise than HTML's, the script data escape states above all
-(`<script><!--<script></script>`), a doctype's ids written with nothing between
-them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
+tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser

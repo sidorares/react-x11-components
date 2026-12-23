@@ -1789,6 +1789,9 @@ export class HtmlViewNode extends Node {
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
   private _urls = new UrlResolver();
+  /** A presentational hint's URL, resolved as the document's markup is
+   *  (`Cascade.hintUrl`), one function for the document's life. */
+  private _hintUrl = (url: string): string => this._urls.resolve(url);
   private _resources: ResourceStore;
   /** The sources the `<img srcset>`s and `<picture>`s have chosen, and what
    *  each shows while its choice is on its way (`srcset.ts`). */
@@ -7471,6 +7474,7 @@ export class HtmlViewNode extends Node {
     cascade.dimensionSource = this._dimensionSource;
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
+    cascade.hintUrl = this._hintUrl;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
     // box takes the size in place and the document is laid out again
@@ -21184,9 +21188,17 @@ export class HtmlViewNode extends Node {
     // restyled and built the whole document: MDN's and GitHub's each spent
     // more than a second of a load on it. A tree that adopted other sheets
     // reaches what one put on the host does.
-    if (change.type === 'shadowRoot') {
+    // and a slot's name, or a host's child's `slot`, which changes what is
+    // assigned where (WPT's shadow-reassign-dynamic-003): a slot drawn as
+    // its fallback, or an element moved to another slot, inherits from
+    // what it is in now
+    const slotting =
+      change.type === 'attributes' && isElement(change.target)
+        ? slottingHost(change.target, change.attributeName)
+        : null;
+    if (change.type === 'shadowRoot' || slotting) {
       if (drawing) return false;
-      const host = change.target;
+      const host = slotting ?? (change.target as Element);
       scope.boxes = true;
       scope.sheets = true;
       scope.targets.add(host);
@@ -35066,4 +35078,23 @@ function pointOrder(an: AnyNode, ao: number, bn: AnyNode, bo: number): number {
   if (i === pa.length) return ao <= index(pb[i]) ? -1 : 1;
   if (i === pb.length) return bo <= index(pa[i]) ? 1 : -1;
   return index(pa[i]) < index(pb[i]) ? -1 : 1;
+}
+
+/**
+ * The shadow host an attribute change reassigns slots in: a `<slot>`'s
+ * `name`, which takes other elements, or a host's child's `slot`, which
+ * goes to another slot. Null for any other change.
+ */
+function slottingHost(
+  el: Element,
+  name: string | null | undefined,
+): Element | null {
+  if (name === 'name' && tagOf(el) === 'slot') {
+    return shadowRootAround(el)?.host ?? null;
+  }
+  if (name === 'slot') {
+    const parent = el.parent;
+    if (parent && isElement(parent) && shadowRootOf(parent)) return parent;
+  }
+  return null;
 }
