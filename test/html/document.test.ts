@@ -1050,6 +1050,42 @@ test('raw text ends with the input, and the document goes on to its body', () =>
   ]);
 });
 
+test("a script's text is escaped by `<!--` and again by `<script` in it, an end tag reads its attributes, and one the input ends in is dropped", () => {
+  // HTML 13.2.5.15 to 13.2.5.33 (html5lib's scriptdata01 and tests16)
+  documentHolds([
+    // escaped twice, the first `</script>` ends nothing
+    [
+      '<!doctype html><script><!--<script>-></script>--></script>Q',
+      'html(head(script("<!--<script>-></script>-->")) body("Q"))',
+    ],
+    // escaped once, it ends the element
+    [
+      '<!doctype html><script><!--a</script>Q',
+      'html(head(script("<!--a")) body("Q"))',
+    ],
+    // `-->` ends the escape, and the second `</script` ends the double one
+    [
+      '<!doctype html><script><!--<script </script </script>Q',
+      'html(head(script("<!--<script </script ")) body("Q"))',
+    ],
+    [
+      '<!doctype html><script><!--<script>--></script>Q',
+      'html(head(script("<!--<script>-->")) body("Q"))',
+    ],
+    // a quoted `>` in an end tag's attributes ends no tag
+    [
+      '<!doctype html>F<script></script a=">" b>Q',
+      'html(head() body("F" script() "Q"))',
+    ],
+    // an end tag the input ends in is no text
+    ['<!doctype html><script></script ', 'html(head(script()) body())'],
+    [
+      '<!doctype html><script><!--<script --></script/',
+      'html(head(script("<!--<script -->")) body())',
+    ],
+  ]);
+});
+
 test('the formatting elements open in a cell, a select or a drawing’s title are theirs', () => {
   documentHolds([
     // the list keeps three alike after its last marker, and lets the

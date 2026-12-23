@@ -25,6 +25,7 @@
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
 import { Parser } from 'htmlparser2';
+import { followScriptData } from './script-data.js';
 import {
   DomHandler,
   Document as DomDocument,
@@ -5344,6 +5345,7 @@ class DocumentParser extends Parser {
       sectionStart: number;
       handleTrailingMarkupDeclaration(endIndex: number): boolean;
     };
+    followScriptData(tokenizer);
     const trailing = tokenizer.handleTrailingMarkupDeclaration;
     tokenizer.handleTrailingMarkupDeclaration = (endIndex: number) => {
       const self = this as unknown as ParserInternals;

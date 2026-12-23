@@ -10579,10 +10579,21 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
 
+**A script's text and an end tag are read on htmlparser2's tokenizer as
+HTML reads them** (`followScriptData`, `script-data.ts`, made on the
+document's parser and the speculative one): `<!--` in a script escapes it, a
+`<script` in that escapes it again, and `</script` ends the element only
+where it is not escaped twice; an end tag's attributes are read, so a quoted
+`>` in one ends nothing; and an end tag the input ends in is dropped, not
+text. Its states are none of htmlparser2's exports, so the patch replaces the
+methods the tokenizer calls for them on the instance and ends each as the one
+it replaced would. **Anything new that reads a script's raw text, or a
+tokenizer's state, on a parser of ours makes that parser with it**, or
+`<script><!--<script></script>-->` ends at its first `</script>` there.
+
 What is left, each against the engines or html5lib's tests: what htmlparser2's
-tokenizer reads otherwise than HTML's, the script data escape states above all
-(`<script><!--<script></script>`), a doctype's ids written with nothing between
-them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
+tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
