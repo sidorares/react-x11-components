@@ -3261,6 +3261,26 @@ function tidyValue(value: string): string {
 
 /** What a block declares a property as, as `getPropertyValue` reads it: a
  *  shorthand it keeps as its longhands composed from them. */
+/** Whether a shorthand declared with a substitution in it has a longhand
+ *  declared after it, as important as it or more: a name of its own name
+ *  and a dash, which a border shorthand's longhands are (`declarationsIn`
+ *  writes `border-color` out as them). */
+function pendingShorthandOverridden(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+  found: { prop: string; value: string; important: boolean },
+): boolean {
+  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  const at = decls.lastIndexOf(found);
+  const prefix = `${found.prop}-`;
+  for (let i = at + 1; i < decls.length; i += 1) {
+    const d = decls[i];
+    if (d.prop.startsWith(prefix) && (d.important || !found.important)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function declarationValue(
   block: string | null | undefined,
   name: string,
@@ -3268,6 +3288,11 @@ function declarationValue(
   name = blockName(name);
   const decls = declarationsIn(block);
   const found = standingDeclaration(decls, name);
+  // a shorthand whose value waits on a substitution reads as written only
+  // while every longhand of it is still that value (CSSOM 6.7.2): a later
+  // declaration of one, as important or more, leaves it nothing to say
+  // (WPT's variable-reference-shorthands and border-shorthand-keyword)
+  if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
   if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';
@@ -4896,6 +4921,21 @@ export class DomHost {
   }
 
   /** The element a number names, null for none. */
+  /** Whether the document has an element a window's named properties
+   *  find by `name` (HTML 7.2.2.3, "document-tree child navigable target
+   *  name property set" aside): an element with that id, or an `embed`, a
+   *  `form`, an `img` or an `object` of that name. */
+  hasNamedElement(name: string): boolean {
+    if (!name) return false;
+    return !!DomUtils.findOne(
+      (el) =>
+        el.attribs.id === name ||
+        (el.attribs.name === name &&
+          /^(?:embed|form|img|object)$/.test(el.name)),
+      this.document.children,
+      true,
+    );
+  }
   elementById(id: number): Element | null {
     const node = this._nodes.get(id);
     return node instanceof Element ? node : null;
@@ -15686,6 +15726,14 @@ export class DomHost {
         return this.windows?.lengthOf(Number(a)) ?? 0;
       },
     ],
+    // what a script reached of a window in another virtual browsing context
+    // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
+    [
+      'coopAccess',
+      function (op, a, b, c, d) {
+        return this.windows?.access(Number(a), text(b), !!c) ?? '';
+      },
+    ],
     [
       'windowFollow',
       function (op, a, b, c, d) {
@@ -19881,6 +19929,10 @@ export class DomHost {
       const owed =
         doc && !this._s.realms.has(doc) && at.includes('#') ? doc : null;
       if (owed) this._fragmentOwed.add(owed);
+      // its window first, where this realm runs its document
+      if (doc && !this._s.realms.has(doc)) {
+        this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+      }
       this.entries.call('__fire', [this.idOf(frame), 'load']);
       this._frameDone(frame);
       if (owed) {

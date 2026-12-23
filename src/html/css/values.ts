@@ -694,6 +694,19 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // runs against an elliptical corner as those numbers (WPT's
   // border-radius-interpolation: `20px` to `10px 30px`)
   if (value === null && key === 'borderRadiusY') return style.borderRadius;
+  // a shadow in `currentColor` runs as the colour it is on the element,
+  // against a shadow of any other (WPT's box-shadow-interpolation): kept
+  // as the keyword, no colour mixed with it and the list went over whole
+  if (
+    key === 'boxShadow' &&
+    Array.isArray(value) &&
+    value.some((s: { color?: string }) => s.color === 'currentColor')
+  ) {
+    const ink = colorEnd(style, 'color');
+    return value.map((s: { color: string }) =>
+      s.color === 'currentColor' ? { ...s, color: ink } : s,
+    );
+  }
   // `currentColor` runs as the colour it is on the element, the initial
   // value of a border's colour among it: kept as the keyword it ran to
   // nothing, and went over at the half-way point (WPT's

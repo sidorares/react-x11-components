@@ -96,9 +96,15 @@ export class FloatContext {
     right = this.right,
     solid = false,
     lines = false,
+    /** How many of the floats, in the order they were placed, are asked. */
+    counted = Infinity,
   ): Band {
     const bottom = y + Math.max(1, height);
-    for (const box of this._boxes) {
+    const boxes =
+      counted < this._boxes.length
+        ? this._boxes.slice(0, counted)
+        : this._boxes;
+    for (const box of boxes) {
       if (box.bottom <= y || box.top >= bottom) continue;
       if (solid && box.right <= box.left) continue;
       let near = box.side === 'left' ? box.right : box.left;
