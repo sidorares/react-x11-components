@@ -20185,6 +20185,8 @@ export function installDom(
     // closes (`webaudio.ts`'s `live`)
     'AudioContext',
     'OfflineAudioContext',
+    // what it parses is at its own document's URL (DOM Parsing 2.1)
+    'DOMParser',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20205,6 +20207,7 @@ export function installDom(
     'BroadcastChannel',
     'AudioContext',
     'OfflineAudioContext',
+    'DOMParser',
   ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -45597,7 +45600,9 @@ export function installDom(
     constructor() {
       // the document of its global, whose URL what it parses is at, which a
       // method of another realm's called on it reads too
-      Object.defineProperty(this, '_document', { value: document });
+      Object.defineProperty(this, '_document', {
+        value: constructingIn ?? document,
+      });
     }
     parseFromString(markup: Any, type: Any): Any {
       markup = trustedString(
@@ -57716,6 +57721,10 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
+    /** How many navigations to another document the session has started,
+     *  which a `javascript:` URL whose task has yet to run gives way to
+     *  where one starts after it (`navigateToJavascript`). */
+    leftFor?: number;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -59123,6 +59132,9 @@ export function installDom(
     doc: Any,
     url: string,
     toTop?: () => void,
+    /** A fragment navigation's, which runs the focusing steps for what it
+     *  scrolled to (`focusFragment`). */
+    focus = false,
   ): boolean => {
     // the fragment as written, and only then percent-decoded (HTML 7.4.6.3,
     // "find a potential indicated element"): `#a%20b` is the element whose
@@ -59140,14 +59152,29 @@ export function installDom(
     const el = find(raw) || (decoded !== raw ? find(decoded) : null);
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
-    if (el?.isConnected) el.scrollIntoView?.();
-    else if (!name || name.toLowerCase() === 'top') {
+    if (el?.isConnected) {
+      el.scrollIntoView?.();
+      if (focus) focusFragment(doc, el);
+    } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`
       // indicates (HTML 7.4.6.4), a frame's document's as much as this one
       if (toTop) toTop();
       else if (doc === document) G.scrollTo?.(0, 0);
     }
     return !!el;
+  };
+  /** The focusing steps for what a fragment navigation scrolled to, with
+   *  the viewport for the fallback (HTML 7.4.6.4, "scroll to the fragment",
+   *  step 3.5): it takes the focus where it is a focusable area, with no
+   *  scroll of its own, and anything else leaves what had the focus to let
+   *  it go to the viewport. */
+  const focusFragment = (doc: Any, el: Any): void => {
+    el.focus?.({ preventScroll: true });
+    if (doc.activeElement === el) return;
+    const held = doc.activeElement;
+    if (held && held !== doc.body && held !== doc.documentElement) {
+      held.blur?.();
+    }
   };
   /** `hashchange`, queued, where the fragment changed. */
   const queueHashChange = (
@@ -59368,6 +59395,11 @@ export function installDom(
         s.ctx.ran?.();
       }
     };
+    // a later navigation of the navigable to another document takes its
+    // place before its task runs (HTML 7.4.2.2, "navigate to a javascript:
+    // URL": the ongoing navigation is no longer its navigation ID), and
+    // another `javascript:` URL does not
+    const left = s.leftFor ?? 0;
     if (now) queueMicrotask(run);
     else {
       call('loadDelayed', true);
@@ -59375,6 +59407,7 @@ export function installDom(
     }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      if ((s.leftFor ?? 0) !== left) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
         // the documents it unloads are not asked first: no `beforeunload`
@@ -59449,6 +59482,9 @@ export function installDom(
     // a `submit()` aimed at a frame is where the frame goes, as every
     // engine has it
     if (!fragment && !downloading) cancelPlanned(s);
+    // and the `javascript:` URL it was sent to before, whose task has yet
+    // to run (`navigateToJavascript`)
+    if (!fragment) s.leftFor = (s.leftFor ?? 0) + 1;
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
@@ -59492,7 +59528,7 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0));
+        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap

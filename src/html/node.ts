@@ -457,7 +457,7 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent } from './layout/multicol.js';
+import { containingParent, stripSize } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -7238,6 +7238,12 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** Whether a sheet holds a script at the end of what is parsed back now,
+   *  which autofocus waits on (HTML 6.6.5). */
+  scriptsBlocked(): boolean {
+    return !this.destroyed && this._blocksScripts(null);
+  }
+
   /** Whether a sheet holds a script back, as `scriptsUnblocked` says. */
   private _blocksScripts(script: Element | null): boolean {
     // until the parse ends every sheet the parser made is the parser's
@@ -13705,9 +13711,12 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a box the columns cut is its size in the strip, not the union of its
+    // pieces across them (WPT's column-spanner-in-container)
+    const strip = columned.any ? stripSize(box) : undefined;
     const used: UsedBox = {
-      width: box.width,
-      height: box.height,
+      width: strip?.width ?? box.width,
+      height: strip?.height ?? box.height,
       margin: usedMargins(box),
       border: [
         box.borderTop,
@@ -17403,7 +17412,10 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(root, scrolledTowards(dx, dy));
+    this._scrolledLast.set(
+      root,
+      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+    );
     return true;
   }
 
@@ -25564,7 +25576,10 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(el, scrolledTowards(to.x - was.x, to.y - was.y));
+    this._scrolledLast.set(
+      el,
+      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+    );
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -28953,14 +28968,15 @@ function focusCandidates(
 }
 
 /** The edges a scroll by `dx` and `dy` went towards: a scroll down is
- *  towards the bottom (`scrolled: bottom`). */
-function scrolledTowards(dx: number, dy: number): number {
-  return (
-    (dy < 0 ? TOP_EDGE : 0) |
-    (dy > 0 ? BOTTOM_EDGE : 0) |
-    (dx < 0 ? LEFT_EDGE : 0) |
-    (dx > 0 ? RIGHT_EDGE : 0)
-  );
+ *  towards the bottom (`scrolled: bottom`). An axis it did not move on
+ *  keeps the way it went last, `was`'s (CSS Conditional 5, 3.2.6: the
+ *  state is per axis; WPT's scroll-state-scrolled-hv). */
+function scrolledTowards(dx: number, dy: number, was = 0): number {
+  const y =
+    dy < 0 ? TOP_EDGE : dy > 0 ? BOTTOM_EDGE : was & (TOP_EDGE | BOTTOM_EDGE);
+  const x =
+    dx < 0 ? LEFT_EDGE : dx > 0 ? RIGHT_EDGE : was & (LEFT_EDGE | RIGHT_EDGE);
+  return x | y;
 }
 
 /** An element that defines timeline triggers: its first box, and each

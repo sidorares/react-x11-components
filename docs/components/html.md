@@ -10709,6 +10709,9 @@ has its header row at the left with the rows under it.
   element in it that asks has its every word cut, and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- a quotation mark between two East Asian characters, which UAX #14 lets a
+  line break beside (LB19a): before an opening quote and after a closing one,
+  as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
 - `vertical-align`
@@ -10754,6 +10757,12 @@ glyphs as the underline is.
 Its bottom is the top of the ascent of the face of the element that set it,
 and a thick one grows up from there, away from the letters, so one line runs
 over whatever smaller or raised text is inside.
+A vertical line's underline goes on its right where `text-underline-position`
+says `right`, or names no side and the element is in Japanese, Korean or
+Mongolian, and on its left otherwise; its overline goes on the side the
+underline leaves (CSS Text Decoration 3, 2.4).
+A line set sideways, by its writing mode or its `text-orientation`, keeps its
+underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under

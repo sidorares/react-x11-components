@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
-import type { FontsLike } from '../../src/html/layout/inline.js';
+import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
 import type {
   PrettyLine,
@@ -793,6 +793,75 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+  },
+);
+
+metric(
+  'a vertical underline goes on the side text-underline-position names, and an overline on the side it leaves',
+  async () => {
+    // a vertical line's under side is its left, where its underline was
+    // drawn whatever `left` or `right` said, and so was a Japanese line's,
+    // which is underlined on the right; an overline goes on the side its
+    // underline leaves (CSS Text Decoration 3, 2.4: WPT's
+    // text-underline-position-vertical and -vertical-ja). Drawn as the
+    // other line is, the frame drawing both from the line's two sides
+    const { node } = await render(
+      '<style>body{margin:0;font:16px sans-serif;writing-mode:vertical-rl}' +
+        '.u{text-decoration:underline red}.o{text-decoration:overline red}' +
+        '</style>' +
+        '<div id="a" class="o" style="text-underline-position:right">abc</div>' +
+        '<div id="b" class="u" style="text-underline-position:left">abc</div>' +
+        '<div id="c" class="u" style="text-underline-position:right">abc</div>' +
+        '<div id="d" class="o" lang="ja">abc</div>' +
+        '<div id="e" class="u" lang="ja" style="text-underline-position:under left">abc</div>' +
+        '<div id="f" class="u" lang="ja">abc</div>' +
+        '<div id="g" class="u" lang="ja" style="writing-mode:horizontal-tb">abc</div>' +
+        '<div id="h" class="u" style="writing-mode:sideways-rl;text-underline-position:right">abc</div>' +
+        '<div id="i" class="u" style="text-orientation:sideways;text-underline-position:right">abc</div>' +
+        '<div id="j" class="u" lang="mn">abc</div>',
+      600,
+    );
+    const el = view(node);
+    // the one run each block sets, wherever its frame holds its lines
+    const runOf = (id: string): TextRun => {
+      const walk = (box: {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: unknown[];
+      }): TextRun | null => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            const runs = lineRuns(text.layout as never, text.layoutLine);
+            if (runs?.length) return runs[0];
+          }
+        }
+        for (const child of box.children) {
+          const found = walk(child as never);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(boxOf(el, id) as never)!;
+    };
+    const sides = (id: string) => {
+      const run = runOf(id);
+      return [!!run.underline, !!run.overline];
+    };
+    assert.deepStrictEqual(
+      sides('a'),
+      [true, false],
+      'an overline to the left',
+    );
+    assert.deepStrictEqual(sides('b'), [true, false], 'an underline left');
+    assert.deepStrictEqual(sides('c'), [false, true], 'an underline right');
+    assert.deepStrictEqual(sides('d'), [true, false], 'Japanese overline');
+    assert.deepStrictEqual(sides('e'), [true, false], 'Japanese, left');
+    assert.deepStrictEqual(sides('f'), [false, true], 'Japanese underline');
+    assert.ok(runOf('f').overlineAscent! > 0, 'on the face that set it');
+    assert.deepStrictEqual(sides('g'), [true, false], 'across, its own side');
+    // set sideways, a line is underlined under it whatever the side
+    assert.deepStrictEqual(sides('h'), [true, false], 'sideways-rl');
+    assert.deepStrictEqual(sides('i'), [true, false], 'text set sideways');
+    assert.deepStrictEqual(sides('j'), [false, true], 'Mongolian underline');
   },
 );
 
