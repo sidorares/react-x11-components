@@ -2984,7 +2984,7 @@ export function installDom(
   let frameTargetOf = (_doc: Any): Any => null;
   const pathOf = (target: Any, event: Any): [PathStep[], boolean] => {
     const related = event._related ?? null;
-    if (!(target instanceof Node)) {
+    if (!(target instanceof Node) || target instanceof Attr) {
       const seen = listenedAs(target);
       return [
         [{ at: target, seen, adjusted: seen, target: seen, related, flags: 0 }],
@@ -11326,6 +11326,17 @@ export function installDom(
     return node;
   };
   const wrapAll = (s: Any): Any[] => idList(s).map(wrap);
+  /** An attribute is a node, and no node's child: one handed to what
+   *  inserts a node is a HierarchyRequestError (DOM 4.2.3, "ensure
+   *  pre-insert validity"), where what it is first decides. */
+  const notAttr = (node: Any): void => {
+    if (node instanceof Attr) {
+      throw new DOMException(
+        'Nodes of type Attr may not be inserted.',
+        'HierarchyRequestError',
+      );
+    }
+  };
   const idOf = (node: Any, what = 'parameter'): number => {
     if (!node || typeof node._id !== 'number') {
       throw new TypeError(`${what} is not of type 'Node'.`);
@@ -11857,18 +11868,22 @@ export function installDom(
     }
     contains(other: Any): boolean {
       if (!other) return false;
+      // an attribute is in no node's children (DOM 4.9)
+      if (other instanceof Attr) return false;
       return !!call('contains', this._id, idOf(other));
     }
     isSameNode(other: Any): boolean {
       return this === other;
     }
     isEqualNode(other: Any): boolean {
+      if (other instanceof Attr) return false;
       return !!other && call('equal', this._id, idOf(other));
     }
     compareDocumentPosition(other: Any): number {
       return Number(call('position', this._id, idOf(other)));
     }
     appendChild(child: Any): Any {
+      notAttr(child);
       call('insert', this._id, idOf(child), 0);
       return child;
     }
@@ -11879,6 +11894,7 @@ export function installDom(
           "Failed to execute 'insertBefore' on 'Node': 2 arguments required.",
         );
       }
+      notAttr(child);
       call('insert', this._id, idOf(child), before == null ? 0 : idOf(before));
       return child;
     }
@@ -11893,6 +11909,7 @@ export function installDom(
       return child;
     }
     replaceChild(child: Any, old: Any): Any {
+      notAttr(child);
       call('replace', this._id, idOf(child), idOf(old));
       return old;
     }
@@ -11999,6 +12016,7 @@ export function installDom(
   /** What `append`, `before` and their kin take: nodes, and strings that
    *  are text. */
   const nodesFrom = (items: Any[]): number => {
+    for (const item of items) notAttr(item);
     if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
     const fragment = Number(call('create', 'fragment', ''));
     for (const item of items) {
@@ -13482,7 +13500,70 @@ export function installDom(
       copy._doc = this.ownerDocument;
       return copy;
     }
+    // a node with no parent and no children (DOM 4.9): what Node would ask
+    // the host of it, which has no such node
+    get parentNode(): Any {
+      return null;
+    }
+    get parentElement(): Any {
+      return null;
+    }
+    get childNodes(): Any {
+      return (this._kids ??= liveList(() => []));
+    }
+    declare _kids: Any;
+    get firstChild(): Any {
+      return null;
+    }
+    get lastChild(): Any {
+      return null;
+    }
+    get nextSibling(): Any {
+      return null;
+    }
+    get previousSibling(): Any {
+      return null;
+    }
+    get isConnected(): boolean {
+      return false;
+    }
+    get baseURI(): string {
+      return this.ownerDocument.baseURI;
+    }
+    hasChildNodes(): boolean {
+      return false;
+    }
+    getRootNode(): Any {
+      return this;
+    }
+    contains(other: Any): boolean {
+      return other === this;
+    }
+    isEqualNode(other: Any): boolean {
+      return (
+        other instanceof Attr &&
+        other.namespaceURI === this.namespaceURI &&
+        other.localName === this.localName &&
+        other.value === this.value
+      );
+    }
+    appendChild(): never {
+      throw new DOMException(
+        'Nodes of type Attr may not have children.',
+        'HierarchyRequestError',
+      );
+    }
+    insertBefore(): never {
+      return this.appendChild();
+    }
+    replaceChild(): never {
+      return this.appendChild();
+    }
+    normalize(): void {}
   }
+  // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
+  Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
     let attrs = attrNodes.get(el);
