@@ -308,6 +308,26 @@ test('a document made by a script is at about:blank', async () => {
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
 });
 
+test('an element’s HTML-ness is its document’s: tagName and a new tag list follow an adoption, and a live list keeps its own', async () => {
+  const out = await inPage(
+    `var x = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'div', null);
+     var t = document.createElement('t');
+     var before = t.tagName;
+     x.documentElement.appendChild(t);
+     var p = document.createElement('div');
+     var c = [document.createElementNS('http://www.w3.org/1999/xhtml', 'a'),
+       document.createElementNS('http://www.w3.org/1999/xhtml', 'A'),
+       document.createElementNS('', 'a'), document.createElementNS('', 'A')];
+     c.forEach(function (e) { p.append(e); });
+     var live = p.getElementsByTagName('A');
+     var at = function (l) { return Array.from(l).map(function (e) { return c.indexOf(e); }).join(); };
+     var first = at(live);
+     x.documentElement.appendChild(p);
+     return [before, t.tagName, first, at(live), at(p.getElementsByTagName('A'))];`,
+  );
+  assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
+});
+
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
   // HTML 8.1.4.4: microtasks wait for the stack to empty. Speedometer's
   // TodoMVC web components app upgrades an app whose constructor appends a
