@@ -39350,7 +39350,11 @@ export function installDom(
         "Failed to construct 'Document': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
       );
     }
-    return madeBlank(wrap(Number(call('newXml', 'application/xml'))));
+    const made = wrap(Number(call('newXml', 'application/xml')));
+    // an XML document whose primary interface is `Document`, and no
+    // `XMLDocument`, which only `createDocument` makes (DOM 4.5)
+    Object.setPrototypeOf(made, Document.prototype);
+    return madeBlank(made);
   } as unknown as Any;
   DocumentConstructor.prototype = Document.prototype;
   Object.setPrototypeOf(DocumentConstructor, Object.getPrototypeOf(Document));

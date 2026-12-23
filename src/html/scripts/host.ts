@@ -23293,8 +23293,13 @@ export class DomHost {
       }
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
-      // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
+      // a query is in the document's encoding (URL's "encoding-parse"): the
+      // node's own document's, one no frame shows among them, a `new
+      // Document()`'s UTF-8 in a page of another encoding
+      const owner = doc ?? (node ? this._ownerOf(node) : null);
+      const encoding = outputEncoding(
+        this._encodingOf(owner instanceof Document ? owner : this.document),
+      );
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
