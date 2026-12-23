@@ -118,6 +118,24 @@ test('a :lang() query goes up from a shadow tree to its host', async () => {
   assert.deepEqual(out, [true, true, true, true, false]);
 });
 
+test('a bare :host in a query asked from inside a shadow tree is its host, and from outside nothing', async () => {
+  // CSS Scoping 1, 3.2.1 (WPT css-shadow/host-dom-001): it matched nothing
+  // wherever it was asked, and `:host(.x)` no more than it does now
+  const out = await inPage(
+    `var host = document.createElement('div');
+     host.className = 'x';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<div><i></i></div>';
+     var div = root.firstElementChild;
+     return [host.matches(':host'), div.matches(':host div'),
+       div.matches(':host > div'), root.querySelector(':host div') === div,
+       root.querySelectorAll(':host i').length,
+       div.matches(':host(.x) div'), document.querySelector(':host div')];`,
+  );
+  assert.deepEqual(out, [false, true, true, true, 1, false, null]);
+});
+
 test("document.head is the root's first <head> child in HTML's namespace, and getElementsByName finds HTML's elements alone", async () => {
   // WPT dom-tree-accessors/document.head-02,
   // document.getElementsByName-namespace
