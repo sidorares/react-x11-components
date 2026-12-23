@@ -2291,6 +2291,19 @@ export class SvgDrawing {
    *  an element a `filter` reaches, its attributes' or its own sheets'.
    *  Such an image is drawn through a `FilterPainter`, which lands what it
    *  filters a paint later, so no raster of it can be kept. */
+  /** Whether what it draws as an image blends inside it: an image is
+   *  composited as one isolated group (CSS Compositing 1, 3.2), so what
+   *  blends in it meets the image and not the page behind it. */
+  blendsAsImage(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+  ): boolean {
+    const own = this._ownPaint(w, h, scale, scheme);
+    return blendsUnder(this._root, this.given?.of ?? own?.shapes?.of ?? null);
+  }
+
   filteredAsImage(
     w: number,
     h: number,

@@ -12460,6 +12460,12 @@ And **`blendsUnder` asks the rules as well as the `style`**, since
 `.layer { mix-blend-mode: plus-lighter }` is written into the copy's
 `style` only as each element is copied, after its group was asked.
 
+**An SVG image is one isolated group** (`drawSvg`, `blendsAsImage`): where
+something in it blends, it is drawn on a surface of its own first, and the
+surface drawn over the page, so what blends meets the image and nothing
+behind it (CSS Compositing 1, 3.2). Drawn straight onto the page, a rect
+that blends `difference` in an `<img>` blended with the white under it.
+
 **A box drawn through a matrix takes the window's backdrop under it**
 (`turnOf`): made for the window's rectangle around the turned border box,
 blurred by the box's blur times its scale, since the filter runs in the

@@ -1933,6 +1933,27 @@ metric(
 );
 
 metric(
+  'what blends in an SVG image meets the image and not the page behind it',
+  async () => {
+    // an image is composited as one isolated group (CSS Compositing 1,
+    // 3.2): a rect that blends `difference` in it is drawn as it is, where
+    // it blended with the page under the image (WPT's css/compositing/svg/
+    // mix-blend-mode-in-svg-image)
+    const blends =
+      `<svg ${SVG_NS} width="20" height="20">` +
+      '<rect width="20" height="20" style="fill:#00ff00;mix-blend-mode:difference"/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}img{display:block}</style>' +
+        '<img src="b.svg" width="20" height="20">',
+      { 'b.svg': svgBytes(blends) },
+    );
+    await expectPixel(result.ctx, 10, 10, '#00ff00', {
+      message: 'green, and not its difference with the white page',
+    });
+  },
+);
+
+metric(
   "a mask-image url's fragment that names a <mask> in its SVG document is that mask",
   async () => {
     // CSS Masking 1, 7.1: the image's document read for the element its
