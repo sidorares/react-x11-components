@@ -600,9 +600,26 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const p = slotOf(this, 'param');
       const t = finite(cancelTime, 'double value');
       if (t < 0) throw rangeError('cancelTime must not be negative.');
-      const held = valueAt(p, t);
-      p.events = p.events.filter((e: ParamEvent) => e.time < t);
-      p.events.push({ kind: 'set', time: t, value: held });
+      // what starts at it or after goes (Web Audio 1, 1.6.2); a ramp under
+      // way at it ends there, at the value it has there, as a ramp of its
+      // kind, and else the value the events kept come to is held
+      const kept = p.events.filter((e: ParamEvent) => e.time < t);
+      const next = p.events.find((e: ParamEvent) => e.time >= t);
+      const ramp =
+        next && (next.kind === 'linear' || next.kind === 'exponential')
+          ? next.kind
+          : null;
+      let held: number;
+      if (ramp) held = valueAt(p, t);
+      else {
+        const all = p.events;
+        p.events = kept;
+        held = valueAt(p, t);
+        p.events = all;
+      }
+      p.events = kept;
+      // a parameter's value is a float, and so is what it holds
+      p.events.push({ kind: ramp ?? 'set', time: t, value: fround(held) });
       graphChanged(p.owner.context);
       return this;
     }
