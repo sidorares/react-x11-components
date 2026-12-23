@@ -6938,6 +6938,12 @@ closes a way out a DOM binding opens by accident:
   hands out is the page's own, so a script that changes what it took from
   a frame changes the page: a frame's script that is written into it never
   runs (core-js's would empty `Object.prototype`).
+  It hears its document's `load` before its frame does (`__frameWindowLoad`,
+  from the host's `loaded`), and its `on…` handlers, a getter's as much as
+  the event's, are its document's `<body>` attributes where no property set
+  one (`handlerElement`): a frame's `<body onload>` ran nowhere. **Anything
+  new that reads a frame window's handler goes through `handlerOf`**, never
+  `_handlers`.
   Its `navigator` is its own all the same (`frameNavigatorOf`), the page's
   members over the same prototype, since a beacon is its document's: sent
   to that document's base, against that document's keepalive quota
