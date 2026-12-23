@@ -24763,7 +24763,11 @@ function paintHighlightShadows(
   options: PaintOptions,
   skip?: ReadonlySet<unknown>,
 ): void {
-  const lit = highlightOptions(options);
+  // the custom highlights', then the selection's, topmost last (CSS Pseudo
+  // 4, 4.2): `::selection`'s own `text-shadow` cast nothing (WPT's
+  // highlight-painting-currentcolor-004a and -004b)
+  const custom = highlightOptions(options);
+  const lit = options.selectionStyler ? [...custom, options] : custom;
   if (!lit.length || !('shadowBlur' in ctx) || !ctx.save || !ctx.restore) {
     return;
   }

@@ -11418,18 +11418,28 @@ export class Cascade {
     const candidates = this._pseudoCandidates(el, 'selection');
     if (!candidates?.length) return parent;
     candidates.sort(byCascade);
-    const { color, background, decorated } = highlightSets(candidates);
-    if (!color && !background && !decorated) return parent;
+    const { color, background, decorated, shadowed } =
+      highlightSets(candidates);
+    if (!color && !background && !decorated && !shadowed) return parent;
     const own = this._computeStyle(el, style, false, candidates);
     const decoration = decorated
       ? highlightDecoration(own)
       : (parent?.decoration ?? null);
+    // its own `text-shadow`, as a custom highlight's (`highlightStyle`),
+    // its `currentColor` the selection's colour (WPT's
+    // highlight-painting-currentcolor-004a and -004b)
+    let shadow = parent?.shadow ?? null;
+    if (shadowed) {
+      shadow = own.textShadow?.length
+        ? { shadows: own.textShadow, color: own.color }
+        : null;
+    }
     if (!color && !background) {
       // lines and no colour: the colours are where the parent had them,
       // and the palette's at the root of the chain, as no rule set either
       return parent
-        ? { ...parent, decoration }
-        : { color: null, background: null, palette: true, decoration };
+        ? { ...parent, decoration, shadow }
+        : { color: null, background: null, palette: true, decoration, shadow };
     }
     const ink = color ? own.color : (parent?.color ?? null);
     return {
@@ -11440,6 +11450,7 @@ export class Cascade {
         ink ?? style.color,
       ),
       decoration,
+      shadow,
     };
   }
 
