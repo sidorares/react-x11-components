@@ -1482,10 +1482,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     // what its response's `Cross-Origin-Embedder-Policy` says of its
     // subresources' cookies (HTML 7.1.4), in a secure context alone
-    const credentialless =
-      !!headers &&
-      !!baseUrl &&
-      embedderPolicyOf(headers, trustworthy(baseUrl)) === 'credentialless';
+    const embedder =
+      headers && baseUrl
+        ? embedderPolicyOf(headers, trustworthy(baseUrl))
+        : 'unsafe-none';
+    const credentialless = embedder === 'credentialless';
     return (resource: ResourceRequest) => {
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
@@ -1507,12 +1508,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       const marked = opaque ? { ...request, opaqueOrigin: true } : request;
       // a `no-cors` request alone: a CORS one, a sheet's or a script's
       // whose element says how (`crossorigin`), goes by its own mode
-      const asked =
-        credentialless &&
-        !request.cors &&
-        attr(request.element, 'crossorigin') === undefined
+      const noCors =
+        !request.cors && attr(request.element, 'crossorigin') === undefined;
+      const asked = !noCors
+        ? marked
+        : credentialless
           ? { ...marked, credentialless: true }
-          : marked;
+          : embedder === 'require-corp'
+            ? { ...marked, requireCorp: true }
+            : marked;
       if (
         request.kind !== 'font' ||
         origin === null ||

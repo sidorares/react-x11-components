@@ -2283,6 +2283,9 @@ export class HtmlNetwork {
         answer.fetched.url,
         answer.fetched.headers,
         (host) => this._siteOf(`https://${host}/`) ?? host,
+        // the document's embedder policy stands in where the response
+        // names none (Fetch 3.7, step 4)
+        asker.requireCorp ? 'require-corp' : 'unsafe-none',
       )
         ? { refused: true }
         : answer,
