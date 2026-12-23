@@ -64344,8 +64344,21 @@ export function installDom(
   /** A command where no field has the focus: made by the specification's
    *  algorithms at the selection, and told as an `input` at the editing
    *  host it changed. */
+  /** Whether a page's `execCommand` is running, the events it tells
+   *  included: one made from inside it does nothing and answers false, as
+   *  Blink and Gecko have it (WPT's recursive-exec-command-calls,
+   *  w3c/editing#200). */
+  let execRunning = false;
   const editingCommand = (doc: Any, name: string, value: string): boolean => {
-    if (doc !== document) return false;
+    if (doc !== document || execRunning) return false;
+    execRunning = true;
+    try {
+      return editingCommandNow(name, value);
+    } finally {
+      execRunning = false;
+    }
+  };
+  const editingCommandNow = (name: string, value: string): boolean => {
     const E = EDITING();
     if (name === 'selectall') {
       if (!E.queryCommandEnabled(name)) return false;

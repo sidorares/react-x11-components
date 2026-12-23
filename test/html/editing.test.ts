@@ -364,6 +364,24 @@ test('an edit a command makes is told as an input alone, its inputType and its d
   );
 });
 
+test('an execCommand made while another runs, from its input event, does nothing and answers false', async () => {
+  // WPT's recursive-exec-command-calls, w3c/editing#200
+  const p = await editor('');
+  assert.deepEqual(
+    await p.run(`
+      e.focus();
+      const answers = [];
+      e.addEventListener('input', () => {
+        answers.push(document.execCommand('insertText', false, 'b'));
+      });
+      document.execCommand('insertText', false, 'a');
+      // and one after it is a command again
+      const again = document.execCommand('insertText', false, 'c');
+      report(e.textContent, answers, again);`),
+    ['ac', [false, false], true],
+  );
+});
+
 test('a bold or a colour the caret holds is carried over to what is typed next, by key or by command', async () => {
   const p = await editor('ab');
   await p.run(`
