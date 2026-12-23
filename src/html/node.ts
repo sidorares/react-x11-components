@@ -13193,6 +13193,19 @@ export class HtmlViewNode extends Node {
       return own ? cssomStyle(own, this._scale, null) : null;
     }
     if (pseudo === 'marker') return this._markerComputed(tree, element, style);
+    // a text field's hint, what its rules make of it, a `::part()`'s among
+    // them, inheriting from the field (CSS Pseudo 4, 4.1)
+    if (
+      pseudo === 'placeholder' &&
+      (tagOf(element) === 'input' || tagOf(element) === 'textarea')
+    ) {
+      const own = cascade.placeholderStyle(element, style);
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
+    }
     // a file input's button, which the widget is handed, and of anything
     // else with none the element's own, as before
     const button =

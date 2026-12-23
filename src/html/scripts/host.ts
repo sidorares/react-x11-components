@@ -1995,6 +1995,7 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'placeholder'
   | 'picker(select)'
   | HighlightPseudo
   | null;
@@ -2009,6 +2010,7 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'marker' ||
     b === 'first-line' ||
     b === 'first-letter' ||
+    b === 'placeholder' ||
     b === 'picker(select)'
   )
     return b;
@@ -13542,7 +13544,9 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' || pseudo === 'picker(select)'
+            pseudo === 'backdrop' ||
+              pseudo === 'picker(select)' ||
+              pseudo === 'placeholder'
               ? null
               : pseudo,
           ) ?? ''
