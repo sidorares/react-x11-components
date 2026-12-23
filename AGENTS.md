@@ -6466,7 +6466,7 @@ an encoding cannot leave as UTF-8 differs, so a URL all ASCII is the
 runtime's parse, and only one with something past it asks the codecs.
 **Anything new that resolves a URL for markup or a page's API goes through
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
-facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
+facade's `encodingParse`** (a `<base>`'s own `href`, `baseHref`, among them), never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
 page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
