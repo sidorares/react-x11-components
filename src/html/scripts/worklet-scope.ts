@@ -51,9 +51,18 @@ export function workletScope(
   const weakGet = WeakMap.prototype.get;
   const weakSet = WeakMap.prototype.set;
   const apply = Reflect.apply;
+  /** WebAssembly's module constructor as the scope begins, which a message
+   *  makes a module again with, and the bytes of each module made so: what
+   *  a module crosses a port as, since nothing reads a module's bytes back
+   *  (\`serializeClone\`'s \`J\`). */
+  const WasmModule: Any = G.WebAssembly?.Module;
+  const MODULE_BYTES = new WeakMapOf<object, Uint8Array>();
   const resolved = Promise.resolve();
   const then = Promise.prototype.then;
   const later = (fn: () => void): void => void apply(then, resolved, [fn]);
+  const dateNow = Date.now;
+  /** The scope's time origin, which an event's time stamp counts from. */
+  const origin = dateNow();
 
   const define = (name: string, value: Any): void =>
     void defineProperty(G, name, {
@@ -302,6 +311,14 @@ export function workletScope(
         return { i, t: 'B', b: base64(new Uint8Array(v)) };
       }
       if (tag === 'SharedArrayBuffer') throw cloneError('A SharedArrayBuffer');
+      if (tag === 'WebAssembly.Module') {
+        // one the scope made itself crosses with no bytes, which is a
+        // \`messageerror\` where it lands, as the page has one it cannot make
+        const bytes = apply(weakGet, MODULE_BYTES, [v]);
+        return bytes
+          ? { i, t: 'J', b: base64(bytes), c: 'w' }
+          : { i, t: 'J', c: 'w' };
+      }
       if (isView(v)) {
         const view: Any = v;
         return {
@@ -388,6 +405,17 @@ export function workletScope(
         case 'B':
           out = unbase64(String_(v.b)).buffer;
           break;
+        case 'J': {
+          // a module made again from its bytes, in the page's agent cluster
+          // the scope is of (WebAssembly JS API, deserialization steps)
+          if (typeof v.b !== 'string' || typeof WasmModule !== 'function') {
+            throw cloneError('A WebAssembly.Module');
+          }
+          const bytes = unbase64(v.b);
+          out = new WasmModule(bytes);
+          apply(weakSet, MODULE_BYTES, [out, bytes]);
+          break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);
@@ -449,17 +477,90 @@ export function workletScope(
     return stringify(out);
   });
 
-  class MessageEvent {
+  /** An event (DOM 2.2), which a worklet's global has as any global does:
+   *  its type, its flags, its time stamp in milliseconds from the scope's
+   *  time origin, and what stops or cancels it. */
+  const EVENT_STATE = new WeakMapOf<object, Any>();
+  const eventState = (event: Any): Any => {
+    const s = apply(weakGet, EVENT_STATE, [event]);
+    if (!s) throw new TypeError('Illegal invocation');
+    return s;
+  };
+  class Event {
     constructor(type: Any, init: Any = undefined) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Event': 1 argument required, but only 0 present.",
+        );
+      }
+      apply(weakSet, EVENT_STATE, [
+        this,
+        {
+          type: String_(type),
+          bubbles: !!init?.bubbles,
+          cancelable: !!init?.cancelable,
+          composed: !!init?.composed,
+          canceled: false,
+          stopped: false,
+          timeStamp: dateNow() - origin,
+        },
+      ]);
+    }
+    get type(): string {
+      return eventState(this).type;
+    }
+    get bubbles(): boolean {
+      return eventState(this).bubbles;
+    }
+    get cancelable(): boolean {
+      return eventState(this).cancelable;
+    }
+    get composed(): boolean {
+      return eventState(this).composed;
+    }
+    get defaultPrevented(): boolean {
+      return eventState(this).canceled;
+    }
+    get timeStamp(): number {
+      return eventState(this).timeStamp;
+    }
+    get isTrusted(): boolean {
+      return false;
+    }
+    get eventPhase(): number {
+      return 0;
+    }
+    get cancelBubble(): boolean {
+      return eventState(this).stopped;
+    }
+    set cancelBubble(value: Any) {
+      if (value) eventState(this).stopped = true;
+    }
+    preventDefault(): void {
+      const s = eventState(this);
+      if (s.cancelable) s.canceled = true;
+    }
+    stopPropagation(): void {
+      eventState(this).stopped = true;
+    }
+    stopImmediatePropagation(): void {
+      eventState(this).stopped = true;
+    }
+    composedPath(): Any[] {
+      return [];
+    }
+  }
+  define('Event', Event);
+
+  class MessageEvent extends Event {
+    constructor(type: Any, init: Any = undefined) {
+      super(type, init);
       const state = {
         type: String_(type),
         data: init?.data ?? null,
         target: null as Any,
       };
       apply(weakSet, EVENTS, [this, state]);
-    }
-    get type(): string {
-      return apply(weakGet, EVENTS, [this]).type;
     }
     get data(): Any {
       return apply(weakGet, EVENTS, [this]).data;
@@ -703,11 +804,20 @@ export function workletScope(
    * channels each output has). Its `process` is looked up and called with
    * frozen arrays of new `Float32Array`s, and the answer is JSON of what it
    * wrote to each output, `a` whether it asked to be kept, and `e` what it
-   * threw, or that what it has is no function.
+   * threw, or that what it has is no function. Once it is done, the scope's
+   * frame is where the next quantum starts, which is the context's, so a
+   * message handled before then reads the frame its context is at.
    */
   hook('__process', () => {
     const [id, at, given] = args;
     frame = Number_(at) || 0;
+    try {
+      return processOne(id, given);
+    } finally {
+      frame = (Number_(at) || 0) + (Number_(quantum) || 128);
+    }
+  });
+  const processOne = (id: Any, given: Any): Any => {
     const made = apply(mapGet, instances, [Number_(id)]);
     if (!made) return stringify({ e: { message: 'No processor.' } });
     let ask: Any;
@@ -756,7 +866,7 @@ export function workletScope(
       written.push(channels);
     }
     return stringify({ o: written, a: !!alive });
-  });
+  };
   /** A message to a port of the scope's (`__args`: its number and the
    *  message as a string). */
   hook('__deliver', () => {

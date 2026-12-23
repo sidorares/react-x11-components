@@ -1780,3 +1780,63 @@ test("a container query's ratio takes a calculation, held to nought as a number 
   assert.strictEqual(holds('(aspect-ratio < calc(-1))'), false);
   assert.strictEqual(holds('(aspect-ratio = calc(4 / 2))'), true);
 });
+
+test('a logical edge or axis in a scroll-state() query is read in the container’s writing mode', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-scrollable-wm and
+  // scroll-state-scrolled-wm): block-end was the bottom in every mode
+  const { scrollStateHolds, NO_SCROLL_STATES, LEFT_EDGE } =
+    await import('../../src/html/css/containers.js');
+  const state = (writingMode: string, rtl = false) => ({
+    ...NO_SCROLL_STATES,
+    scrollable: LEFT_EDGE,
+    rtl,
+    writingMode,
+  });
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-end', state('vertical-rl')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-start', state('vertical-lr')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-end', state('horizontal-tb')),
+    false,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block', state('vertical-rl')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: inline', state('vertical-rl')),
+    false,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: inline-start', state('horizontal-tb')),
+    true,
+  );
+});
+
+test('scroll-state(snapped) holds on the axes the container is its scroll container’s snap target on', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-snapped-*): it answered
+  // false whatever the snap
+  const { scrollStateHolds, NO_SCROLL_STATES, TOP_EDGE, BOTTOM_EDGE } =
+    await import('../../src/html/css/containers.js');
+  const state = (snapped: number, writingMode = 'horizontal-tb') => ({
+    ...NO_SCROLL_STATES,
+    snapped,
+    writingMode,
+  });
+  const y = TOP_EDGE | BOTTOM_EDGE;
+  assert.strictEqual(scrollStateHolds('snapped: y', state(y)), true);
+  assert.strictEqual(scrollStateHolds('snapped: block', state(y)), true);
+  assert.strictEqual(
+    scrollStateHolds('snapped: inline', state(y, 'vertical-rl')),
+    true,
+  );
+  assert.strictEqual(scrollStateHolds('snapped: x', state(y)), false);
+  assert.strictEqual(scrollStateHolds('snapped: both', state(y)), false);
+  assert.strictEqual(scrollStateHolds('snapped', state(y)), true);
+  assert.strictEqual(scrollStateHolds('snapped: none', state(0)), true);
+});
