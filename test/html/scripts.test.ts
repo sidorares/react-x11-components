@@ -17931,6 +17931,23 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(surface.selectedText(), '');
 });
 
+test('a selection a script puts in an editing host focuses the host', async () => {
+  // as Chrome and Firefox have it, so what is typed next goes where the
+  // selection was put (WPT's selection-contenteditable-011 and
+  // selection/contenteditable/collapse)
+  const doc = await hosted(
+    '<p id="out"></p><div id="d" contenteditable>Selected Text</div><script>' +
+      'var d = document.getElementById("d"), r = document.createRange();' +
+      'r.selectNodeContents(d); getSelection().addRange(r);' +
+      'var a = document.activeElement === d;' +
+      'getSelection().removeAllRanges(); d.blur();' +
+      'getSelection().collapse(d.firstChild, 3);' +
+      'document.getElementById("out").textContent = a + "|" + (document.activeElement === d);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'true|true');
+});
+
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
   // past white space the document collapses and on into an element's
   // text, as a caret moved by the arrow keys goes

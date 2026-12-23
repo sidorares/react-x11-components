@@ -62715,6 +62715,22 @@ export function installDom(
       // and the range itself, live, which the host draws a caret at where
       // it is collapsed in an editing host that has the focus
       call('documentCaret', range ? range._id : 0);
+      // a selection a script puts in an editing host focuses the host, as
+      // Chrome and Firefox have it (WPT's selection-contenteditable-011):
+      // what is typed next goes where it was put
+      if (!same && range) this._focusHost(range.startContainer);
+    }
+    /** Focus the editing host `node` is in, where the focus is not in it
+     *  already: one its own `contenteditable` makes, not a document in
+     *  design mode. */
+    _focusHost(node: Any): void {
+      const host = editingHostOf(node);
+      if (!host || !host.isConnected || !host.hasAttribute('contenteditable')) {
+        return;
+      }
+      const active = document.activeElement;
+      if (active && (active === host || host.contains(active))) return;
+      host.focus({ preventScroll: true });
     }
     get rangeCount(): number {
       return this._range ? 1 : 0;
