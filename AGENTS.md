@@ -8239,6 +8239,12 @@ closes a way out a DOM binding opens by accident:
   again only after a network error that is not one, or a source `connect-src`
   turns down tries again for good. Anything new that refuses a page's request
   for a policy throws one.
+- **A `<link rel=prefetch>` is a potential-CORS request that follows its
+  redirects** (`_preloadLink`, HTML 4.6.7.15): its mode is its
+  `crossorigin`'s, and a `PageRequest` with no `redirect` is one `no-cors`
+  refuses at its first hop to another origin, so **anything new the host
+  fetches for a page in `no-cors` says `redirect: 'follow'`**: every prefetch
+  of another origin failed to fetch.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`

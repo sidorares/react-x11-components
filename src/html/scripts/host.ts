@@ -21902,13 +21902,21 @@ export class DomHost {
       } catch {
         return;
       }
+      const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
         headers: [],
         body: null,
-        mode: 'no-cors',
-        credentials: 'include',
+        // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        // `no-cors` follows its redirects, or none: with no mode for them,
+        // every prefetch of another origin failed to fetch
+        redirect: 'follow',
         destination: '',
         initiator: 'link',
       }).then(
