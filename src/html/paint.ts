@@ -22396,7 +22396,35 @@ function placedAt(at: number[], x: number, y: number): boolean {
   return false;
 }
 
+/**
+ * The outlines of the inline boxes on lines being painted, kept to be drawn
+ * over the lines' text, as browsers draw an outline over its box's content
+ * (CSS UI 4, 5.1; WPT's css-ui/outline-016, whose outlines, brought inside
+ * their fragments by a negative offset, went under the text they covered).
+ * A fragment's outline once, however often a bleed paints it again.
+ */
+let OUTLINES_LATER: Map<string, () => void> | null = null;
+
 function paintLinePart(
+  ctx: PaintContext,
+  box: Box,
+  lines: LineBox[],
+  visible: LineBox[],
+  options: PaintOptions,
+  part: LinePart | null,
+): void {
+  const outer = OUTLINES_LATER;
+  const later = new Map<string, () => void>();
+  OUTLINES_LATER = later;
+  try {
+    paintLinePartUnder(ctx, box, lines, visible, options, part);
+  } finally {
+    OUTLINES_LATER = outer;
+  }
+  for (const draw of later.values()) draw();
+}
+
+function paintLinePartUnder(
   ctx: PaintContext,
   box: Box,
   lines: LineBox[],
@@ -25130,10 +25158,25 @@ function paintInlineFragment(
       paintLayers(ctx, fragment, options, frameImages(ctx, fragment, options));
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, true);
       paintBorders(ctx, fragment, options);
-      if (box.style.outlineStyle !== 'none') {
-        paintOutline(ctx, fragment, options);
-      }
       if (faded) ctx.restore();
+      if (box.style.outlineStyle !== 'none') {
+        const outline = (): void => {
+          const fades = fade < 1 && typeof ctx.globalAlpha === 'number';
+          if (fades) {
+            ctx.save();
+            ctx.globalAlpha = ctx.globalAlpha! * fade;
+          }
+          paintOutline(ctx, fragment, options);
+          if (fades) ctx.restore();
+        };
+        const later = OUTLINES_LATER;
+        if (later) {
+          later.set(
+            `${fragment.x},${fragment.y},${fragment.width},${fragment.height},${depthOf(box)}`,
+            outline,
+          );
+        } else outline();
+      }
     };
     // over text before it in the lines' order, which is painted first
     if (interleave) {
