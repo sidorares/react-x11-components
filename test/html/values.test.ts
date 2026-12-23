@@ -6740,3 +6740,40 @@ test('a declaration value has no bad string or URL, no stray bracket and no top-
     assert.ok(!isDeclarationValue(bad), bad);
   }
 });
+
+test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as the sRGB colour that comes to', async () => {
+  // CSS Color 4, 12.4 (WPT's box-shadow-interpolation): a shadow's colour
+  // kept nothing of how it was written, and ran in sRGB
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd, parseColor } = await import('../../src/html/css/values.js');
+  const black = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      { x: 1, y: 1, blur: 1, spread: 1, color: '#000000', inset: false },
+    ],
+  };
+  const white = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      {
+        x: 1,
+        y: 1,
+        blur: 1,
+        spread: 1,
+        color: parseColor('color(srgb 1 1 1)')!,
+        source: 'color(srgb 1 1 1)',
+        inset: false,
+      },
+    ],
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(white, 'boxShadow'),
+    0.3,
+  ) as { color: string }[];
+  assert.equal(mixed[0].color, '#2e2e2e');
+});
