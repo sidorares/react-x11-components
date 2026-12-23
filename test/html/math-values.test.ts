@@ -17,7 +17,11 @@ import {
   parseMathNumberWith,
 } from '../../src/html/css/calc.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
-import { parseLength, parseNumber } from '../../src/html/css/values.js';
+import {
+  parseLength,
+  parseNumber,
+  resolve,
+} from '../../src/html/css/values.js';
 import type { UnitContext } from '../../src/html/css/values.js';
 
 const UNITS: UnitContext = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
@@ -182,7 +186,12 @@ test('a percentage times a length and over another is the share it comes to, whi
     pct: 10,
     px: 2,
   });
-  assert.equal(parseLength('calc(52px * 1px / 10%)', UNITS), null);
+  // a length times a length over a percentage is a length, of what the
+  // percentage is of (CSS Values 4, 10.7.2)
+  assert.equal(
+    resolve(parseLength('calc(52px * 1px / 10%)', UNITS)!, 400),
+    1.3,
+  );
   assert.equal(parseLength('calc(10% * 10%)', UNITS), null);
 });
 
@@ -376,4 +385,23 @@ test('a zero below nought in a relative unit keeps its sign, as specified and as
   const out = await page.until('out');
   page.result.unmount();
   assert.equal(out, '-1');
+});
+
+test('a percentage in a number a calculation makes is of the base layout knows', () => {
+  // CSS Values 4, 10.9 and 10.7.2 (WPT's calc-percentage-in-number-
+  // functions): `calc(100% / round(100% / 100px))` was no length, and
+  // `round(100% / 100px)` no number
+  const ctx = { em: 16, rem: 16, vw: 8, vh: 6, scale: 1 } as UnitContext;
+  const cases: [string, number][] = [
+    ['calc(100% / round(100% / 100px))', 100],
+    ['calc(100% / sqrt(100% / 25px))', 100],
+    ['calc(100% * mod(100% / 160px, 1))', 200],
+    ['calc(1px * round(100% / 100px))', 4],
+  ];
+  for (const [v, px] of cases) {
+    const len = parseLength(v, ctx)!;
+    assert.ok(len !== null, v);
+    assert.equal(resolve(len, 400), px, v);
+    assert.equal(specifiedValue('width', v) !== null, true, v);
+  }
 });
