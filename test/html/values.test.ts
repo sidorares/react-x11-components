@@ -6903,3 +6903,19 @@ test('a container shorthand is kept as its names and its type after a slash, and
   assert.equal(specifiedValue('container', 'none / normal'), 'none');
   assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
 });
+
+test("a word no calculation reads makes a property's math function no value of it", async () => {
+  // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
+  // kept as written, a word in one taken for a keyword of another function
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
+  assert.notEqual(
+    specifiedValue('width', 'calc-size(auto, size + 10px)'),
+    null,
+  );
+});
