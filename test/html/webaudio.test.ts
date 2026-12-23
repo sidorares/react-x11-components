@@ -1790,6 +1790,67 @@ test('a worklet’s port moves buffers alone: an array or a typed array in its t
   ]);
 });
 
+test("an audio worklet's stacks hold its own frames, and none of the host's", async () => {
+  // as a page's are (`lockStacks`): a processor read the host's frames and
+  // the install's absolute paths off any error it made, and could post
+  // them to the page
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      const stacks = { module: new Error().stack };
+      registerProcessor('stacks', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          stacks.constructor = new Error().stack;
+          const held = {};
+          Error.captureStackTrace(held);
+          stacks.captured = held.stack;
+          const before = Error.prepareStackTrace;
+          Error.prepareStackTrace = (e, sites) =>
+            'mine|' + sites.map((s) => String(s.getFileName())).join('|');
+          stacks.formatted = new Error().stack;
+          Error.prepareStackTrace = before;
+          this.port.onmessage = () => {
+            stacks.message = new Error().stack;
+            this.port.postMessage(stacks);
+          };
+        }
+        process() {
+          stacks.process ??= new Error().stack;
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 256, 8000);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'stacks');
+    node.connect(ctx.destination);
+    await ctx.startRendering();
+    const stacks = await new Promise((go) => {
+      node.port.onmessage = (e) => go(e.data);
+      node.port.postMessage('stacks');
+    });
+    out(stacks);
+  `);
+  const stacks = r as Record<string, string>;
+  const all = JSON.stringify(stacks, null, 1);
+  assert.deepEqual(
+    Object.keys(stacks).sort(),
+    ['captured', 'constructor', 'formatted', 'message', 'module', 'process'],
+    all,
+  );
+  for (const stack of Object.values(stacks)) {
+    assert.doesNotMatch(
+      stack,
+      /node:|engine:|evalmachine|runInContext|file:|[(@| ]\/|[A-Z]:\\/,
+      all,
+    );
+    assert.ok(!stack.includes(process.cwd()), all);
+  }
+  // each the module's own frames, at its blob URL
+  assert.match(String(stacks.constructor), /blob:/, all);
+  assert.ok(stacks.formatted.startsWith('mine|blob:'), all);
+});
+
 test("a worklet scope reads its context's frame between quanta, and its quantum's own in process", async () => {
   // Web Audio 1, AudioWorkletGlobalScope's currentFrame, as WPT's
   // audioworkletglobalscope-timing-info has it: a message the processor
