@@ -20185,6 +20185,8 @@ export function installDom(
     // closes (`webaudio.ts`'s `live`)
     'AudioContext',
     'OfflineAudioContext',
+    // what it parses is at its own document's URL (DOM Parsing 2.1)
+    'DOMParser',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20205,6 +20207,7 @@ export function installDom(
     'BroadcastChannel',
     'AudioContext',
     'OfflineAudioContext',
+    'DOMParser',
   ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -45567,7 +45570,9 @@ export function installDom(
     constructor() {
       // the document of its global, whose URL what it parses is at, which a
       // method of another realm's called on it reads too
-      Object.defineProperty(this, '_document', { value: document });
+      Object.defineProperty(this, '_document', {
+        value: constructingIn ?? document,
+      });
     }
     parseFromString(markup: Any, type: Any): Any {
       markup = trustedString(
