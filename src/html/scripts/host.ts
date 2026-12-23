@@ -2908,6 +2908,9 @@ function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
+    // a property no browser has is no declaration of the block's, whatever
+    // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
+    if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
     const value = d.custom ? d.value : tidyValue(d.value);

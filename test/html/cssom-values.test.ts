@@ -1550,6 +1550,20 @@ test('a shorthand declared with a var() reads as written only while no later dec
   assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
 });
 
+test('a property no browser has is no declaration of a style attribute, whatever its value', async () => {
+  // CSS Syntax 3, 5.4.6 (WPT's variable-cssText, style-set-cssText): it
+  // was kept, with a var() or not
+  const out = await inPage(
+    `<div id="a" style="expando: red; width: 1px"></div>
+     <div id="b" style="expando: var(--p); --x: 1"></div>`,
+    `return [
+       document.getElementById('a').style.cssText,
+       document.getElementById('b').style.cssText,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['width: 1px;', '--x: 1;']);
+});
+
 test('an SVG element that declares itself a size container is the container a size query finds, and never matches', async () => {
   // CSS Conditional 5 (WPT's never-match-container): a drawing's elements
   // have no style of their own, and the query went past the <g> to the
