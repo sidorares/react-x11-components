@@ -5515,6 +5515,23 @@ goes in `defaultMouseDown`, as `startsSelectionAt` does, since a press on
 `user-select: none` starts no selection and moves the focus in all three
 engines.
 
+**A press core made up is no pointer's** (`madeUpByCore`). Core makes
+Space or Enter on a widget, and an assistive technology's activation, a
+mouse's press, release and click of count 1 (`synthesizeClick`), whose
+native event is `{ x, y, buttons, keycode: 1, time }` and nothing more. The
+root's capture tells the page no `pointerdown` or `mousedown` for one and
+dismisses no popover, and a widget's click from one is a click of no count
+and no pointer (`pointerId` -1). **Ask by that shape, never by a
+`keycode`**: a real press's native event has one too, the button's number,
+and taken for a key's, every click of the page lost its pointer. And **a
+widget swapped for another while its element has the focus owes the focus
+to the element** (the `gone` and `came` hooks), which the next widget takes
+with nothing told: a `type` changed and a `focus()` in one task put the
+focus in the old widget, and it went with it. Only where the new widget
+comes in the same commit, which a microtask after `gone` says: a field
+whose widget goes for good, under `display: none`, loses its `:focus` as it
+did.
+
 **The top layer has one owner: the markup where nothing runs the
 document, and the engine's DOM where something does** (`top-layer.ts`,
 gated on `scripting`). A browser with JavaScript off opens a popover by

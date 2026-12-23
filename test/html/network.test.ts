@@ -630,6 +630,43 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
   assert.equal(network.cookies, jar);
 });
 
+test("a credentialless document's no-cors request of another origin carries no cookies, and one of its own does", async (t) => {
+  // HTML 7.1.4, Fetch's "Cross-Origin-Embedder-Policy allows credentials":
+  // the page is another port of the cookies' host, so another origin of
+  // the same site, which would carry them (WPT's credentialless/image)
+  const { origin, seen } = await cookieSite(t);
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const signal = new AbortController().signal;
+  await readText(
+    (
+      await network.document(`${origin}/login`, signal, {
+        body: 'user=alice',
+        contentType: 'application/x-www-form-urlencoded',
+        from: `${origin}/form`,
+      })
+    ).body,
+  );
+  const page = 'http://127.0.0.1:1/page';
+  const resources = network.resources(page);
+  seen.length = 0;
+  for (const [name, credentialless] of [
+    ['plain', false],
+    ['credentialless', true],
+  ] as const) {
+    await resources({
+      url: `${origin}/${name}.png`,
+      kind: 'image',
+      element: new Element('img', {}),
+      ...(credentialless && { credentialless: true }),
+    });
+  }
+  assert.deepEqual(seen, [
+    'GET /plain.png session=alice; theme=dark',
+    'GET /credentialless.png -',
+  ]);
+});
+
 test('a page’s fetch carries cookies as its credentials mode says, and a redirect’s Set-Cookie is kept', async (t) => {
   const { origin, seen } = await cookieSite(t);
   const jar = new CookieJar();

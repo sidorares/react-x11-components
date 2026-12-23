@@ -1030,6 +1030,27 @@ test("a page's scripts run in order once it is parsed, and what they change is d
   assert.ok(doc.view.textContent().includes('item 2'), 'drawn');
 });
 
+test("a frame window's DOMParser makes documents at its own document's URL", async () => {
+  // DOM Parsing 2.1: the document of its global, which was the page's for
+  // every frame of the page's realm (WPT's DOMParser-parseFromString-url-
+  // base-about)
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f" src="about:blank"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  var a = new w.DOMParser().parseFromString("x", "text/html");' +
+      '  var b = new DOMParser().parseFromString("x", "text/html");' +
+      '  document.getElementById("out").textContent =' +
+      '    [a.URL, b.URL === document.URL, w.DOMParser === DOMParser].join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'about:blank|true|false',
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
@@ -14242,6 +14263,38 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('a control whose type changes keeps the focus a script gave it as its widget is swapped, and Enter on it is a click of no pointer', async () => {
+  // WPT's pointerevent_click_is_a_pointerevent?mouse: the focus went into
+  // the text field's widget, which the button's took the place of, and
+  // was forgotten with it; and core makes Enter a mouse's click of count 1,
+  // with a press and a release the page heard (WPT's keyboard-click-event)
+  const doc = await hosted(
+    `<input id="t"><p id="out"></p><script>
+       const r = [];
+       const t = document.getElementById('t');
+       t.addEventListener('click', (e) => r.push('click ' + e.pointerId + ' ' + e.detail));
+       t.addEventListener('focus', () => r.push('focus'));
+       t.addEventListener('blur', () => r.push('blur'));
+       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+         t.addEventListener(type, () => r.push(type));
+       }
+       t.type = 'button';
+       t.focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat('at ' + document.activeElement.id).join('|');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus|at t', doc.logs.join('\n'));
+  await userEvent.key(XK_RETURN);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus|click -1 0|at t', doc.logs.join('\n'));
+});
+
 test('a focused element that is disabled or hidden keeps the focus until the rendering update fixes it up, after its callbacks (HTML 8.1.7.3)', async () => {
   // WPT's focus-fixup-rule-one-no-dialogs: what took the focus for it goes
   // at the render after the change, and the page still has it focused in
@@ -16931,6 +16984,27 @@ test('the first element put in with autofocus takes the focus at a rendering ste
     await settled(doc, 'out', (t) => t !== ''),
     'first|true|true',
   );
+});
+
+test('a style sheet that blocks scripts holds the autofocus candidates, and the one it hides is passed over', async () => {
+  // HTML 6.6.5, "flush autofocus candidates", step 2: flushed before the
+  // sheet was in, the first input took the focus, and lost it once the
+  // sheet hid it (WPT's spin-by-blocking-style-sheet)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'document.addEventListener("focusin", function (e) {' +
+      '  document.getElementById("out").textContent = e.target.id;' +
+      '});' +
+      '</script></head><body><p id="out">-</p>' +
+      '<input id="first" autofocus><input id="second" autofocus>' +
+      '<link rel="stylesheet" href="held.css"></body>',
+    { held },
+  );
+  await settle(100);
+  assert.equal(doc.text('out'), '-');
+  await held.answer('held.css', '#first { display: none }');
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'second');
 });
 
 test('an autofocus element in a closed dialog is passed over for the next, which takes the focus', async () => {
