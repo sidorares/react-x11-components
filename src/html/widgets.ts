@@ -1887,8 +1887,8 @@ function renderControl(
           label: several ? 'Choose Files' : 'Choose File',
           disabled,
           ...order,
-          ...(ownFont && { native: false }),
-          style: { cursor: rect.buttonCursor },
+          ...((ownFont || rect.buttonLook) && { native: false }),
+          style: { cursor: rect.buttonCursor, ...rect.buttonLook },
           // the keyboard's, and a press on it, which goes no further
           onPress: (ev) => {
             ev.stopPropagation?.();
