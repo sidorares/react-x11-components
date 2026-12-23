@@ -6284,6 +6284,24 @@ test('Select All selects what a modal dialog holds while one is open, and the bo
   assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
 });
 
+test("the editing commands are an HTML document's, and every one of them throws InvalidStateError in an XML one", async () => {
+  // HTML 6.9.2 (WPT's user-interaction-editing-designMode-svg and -xml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString("<svg xmlns=\'http://www.w3.org/2000/svg\'/>", "image/svg+xml");' +
+      'var got = ["execCommand", "queryCommandSupported", "queryCommandEnabled", "queryCommandState",' +
+      '  "queryCommandIndeterm", "queryCommandValue"].map(function (m) {' +
+      '  try { x[m]("bold"); return "ran"; } catch (e) { return e.name; } });' +
+      'got.push(typeof document.queryCommandSupported("bold"));' +
+      'document.getElementById("out").textContent = got.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError boolean',
+  );
+});
+
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
   // Monaco's setup asks `queryCommandSupported` of `cut` and `copy`, and
   // threw at the first line that did: a TS Playground with no editor
