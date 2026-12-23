@@ -341,6 +341,9 @@ export interface BoxShadow {
   spread: number;
   /** A colour as `parseColor` leaves it, `currentColor` included. */
   color: string;
+  /** The colour as written where it is no legacy sRGB colour
+   *  (`keptColorText`), which runs in Oklab (`colorEnd`). */
+  source?: string;
   inset: boolean;
 }
 
@@ -4178,6 +4181,15 @@ export function applyDeclaration(
       }
       const counts = words.filter((w) => w !== 'auto');
       if (counts.length !== 1 || words.length > 2) return;
+      // a calculation rounded half up and held to 1, as an <integer
+      // [1,∞]> is (CSS Values 4, 10.9; WPT's calc-rounds-to-integer)
+      if (/^[a-z-]+\(/.test(counts[0])) {
+        const n = mathNumberIn(counts[0], ctx);
+        if (n === null || !Number.isFinite(n)) return;
+        style.maxLines = Math.max(1, Math.floor(n + 0.5));
+        style.maxLinesAuto = words.length === 2;
+        return;
+      }
       if (!/^\d+$/.test(counts[0]) || Number(counts[0]) < 1) return;
       style.maxLines = Number(counts[0]);
       style.maxLinesAuto = words.length === 2;
@@ -11877,6 +11889,7 @@ function parseBoxShadow(
   for (const part of splitCommas(value)) {
     let inset = false;
     let color: string | null = null;
+    let source: string | null = null;
     const lengths: number[] = [];
     // the lengths are written together, with nothing between them
     let closed = false;
@@ -11896,6 +11909,7 @@ function parseBoxShadow(
       const c = parseColor(token);
       if (c === null || color !== null) return undefined;
       color = c;
+      source = keptColorText(token, c);
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
@@ -11903,7 +11917,11 @@ function parseBoxShadow(
     if (blur < 0) return undefined;
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
-    out.push({ x, y, blur, spread, color: ink, inset });
+    out.push(
+      source
+        ? { x, y, blur, spread, color: ink, source, inset }
+        : { x, y, blur, spread, color: ink, inset },
+    );
   }
   return out.length ? out : null;
 }

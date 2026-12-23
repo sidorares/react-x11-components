@@ -5442,6 +5442,9 @@ function layoutBoxAt(
     : outerFloats;
   // the line a pass before gave a marker, which this one may not
   if (box.marker) box.lines = null;
+  // the floats there are before what the item holds is laid out: a marker
+  // with no line of the item's to stand before goes past those alone
+  const floatsBefore = floats?.count ?? 0;
   if (box.marker && ctx.fonts) {
     const room = markerRoom(box, box.marker, ctx.fonts);
     if (room) MARKER_ROOM.set(box, room);
@@ -5478,7 +5481,9 @@ function layoutBoxAt(
   // of its own face tall: an empty `<li>` is a line tall in a browser, and
   // an inline-block around one sits on its marker's baseline.
   let height = flow.height;
+  let markerFloats = Infinity;
   if (box.marker && ctx.fonts && !markerHasLine(box)) {
+    markerFloats = floatsBefore;
     const own = strutOf(ctx.fonts, box.style);
     // as tall as the marker on it, as a first line with text is
     const room = MARKER_ROOM.get(box);
@@ -5568,7 +5573,7 @@ function layoutBoxAt(
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
   } else box.bottomStrut = null;
-  if (box.marker) layoutMarker(box, box.marker, ctx, floats);
+  if (box.marker) layoutMarker(box, box.marker, ctx, floats, markerFloats);
   if (isButtonBlock(box) || contentAlignment(box)) {
     BUTTON_CONTENT.set(box, { height: withFloats, down: 0 });
     centreButton(box);
@@ -6776,6 +6781,11 @@ function layoutMarker(
   ctx: LayoutContext,
   /** The floats beside the item, whose line its marker is set before. */
   floats: FloatContext | null = null,
+  /** How many of them count: where the item has no line of its own, those
+   *  placed before what it holds, its own floats left out, as Chrome sets
+   *  the marker of a list item holding a float alone (WPT's
+   *  display-flow-root-list-item-001). */
+  counted = Infinity,
 ): void {
   const fonts = ctx.fonts;
   if (!fonts) return;
@@ -6793,7 +6803,7 @@ function layoutMarker(
       (style.direction === 'rtl'
         ? box.x + box.width + gap
         : box.x - gap - marker.image.width) +
-      markerPastFloats(box, first, marker.image.height, floats);
+      markerPastFloats(box, first, marker.image.height, floats, counted);
     return;
   }
   // in its own style where a `::marker` rule gives it one — the colour and
@@ -6910,6 +6920,7 @@ function layoutMarker(
       first,
       own?.height ?? style.fontSize,
       floats,
+      counted,
     );
   }
 }
@@ -6969,6 +6980,8 @@ function markerPastFloats(
   /** How tall the marker's line is where the item has none. */
   tall: number,
   floats: FloatContext | null,
+  /** How many of the floats, in the order they were placed, count. */
+  counted = Infinity,
 ): number {
   if (!floats) return 0;
   const top = first ? first.y : box.contentY;
@@ -6978,6 +6991,9 @@ function markerPastFloats(
     first ? first.height : tall,
     box.contentX,
     right,
+    false,
+    false,
+    counted,
   );
   return box.style.direction === 'rtl'
     ? band.right - right

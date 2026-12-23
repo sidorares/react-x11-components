@@ -9179,14 +9179,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * Whether the first rendering waits for a sheet: one the head links to,
+   * or one it imports, that is on its way, and that is render-blocking —
+   * the parser made it, which makes a stylesheet implicitly so, or its
+   * `blocking` names `render` (HTML 3.1.6, 4.2.4.3, 4.2.6). One a script
+   * put in with no `blocking`, or whose `blocking` it took away, holds no
+   * frame (WPT's render-blocking/remove-attr-unblocks-rendering).
+   */
   private _renderBlocked(): boolean {
+    const blocks = (el: Element): boolean =>
+      this._parserMade(el) ||
+      /(?:^|\s)render(?:\s|$)/i.test(el.attribs.blocking ?? '');
     for (const ref of this._source.facts().sheets) {
-      if (ref.kind !== 'link' || ref.media !== null) continue;
-      if (inBody(ref.element)) continue;
-      if (this._resources.state(ref.href) === 'pending') return true;
-    }
-    for (const imports of this._sheetsRead?.imports ?? []) {
-      for (const read of imports) {
+      if (ref.constructed || !blocks(ref.element)) continue;
+      if (ref.kind === 'link' && ref.media === null && !inBody(ref.element)) {
+        if (this._resources.state(ref.href) === 'pending') return true;
+      }
+      for (const read of this._sheetsInForce.get(ref.element)?.imports ?? []) {
         if (read.text !== null) continue;
         if (this._resources.state(read.url) === 'pending') return true;
       }
@@ -13689,6 +13699,26 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // a border is its style's width wherever its layout took it as that:
+    // the style read may be another than the box was laid out in, one an
+    // animation brought to now (`_styledNow`; WPT's border-width-
+    // interpolation), where a collapsed table's border is its own
+    const laid: [number, number, number, number] = [
+      box.style.borderTopWidth,
+      box.style.borderRightWidth,
+      box.style.borderBottomWidth,
+      box.style.borderLeftWidth,
+    ];
+    const asLaid = mode ? pageSides(laid, mode) : laid;
+    const reading = [
+      style.borderTopWidth,
+      style.borderRightWidth,
+      style.borderBottomWidth,
+      style.borderLeftWidth,
+    ];
+    used.border = used.border.map((width, i) =>
+      width === asLaid[i] ? reading[i] : width,
+    ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
     // over-constrained line made of it
     const written = [

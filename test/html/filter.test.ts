@@ -1870,6 +1870,21 @@ test('a share of the effect is no more than all of it, and a math function below
   assert.strictEqual(parseFilter('contrast(-10)', ctx), undefined);
 });
 
+test("a filter's amount and turn take a length of the element's units in a calculation", () => {
+  // CSS Values 4, 10.11: `sign(1em - 1px)` is a number, whose lengths are
+  // the element's; read with no units, the function was no filter (WPT's
+  // filter-effects/filter-sign-function)
+  const ctx = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+  assert.deepStrictEqual(
+    parseFilter('contrast(calc(sign(1em - 1px) * 2))', ctx),
+    [{ fn: 'contrast', amount: 2 }],
+  );
+  assert.deepStrictEqual(
+    parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
+    [{ fn: 'hue-rotate', angle: 2 }],
+  );
+});
+
 test('none run to a filter list is that list at nothing at either end', () => {
   // Filter Effects 1, 10.4: `contrast(0)` to `none` is `contrast(1)` at its
   // end, where the end was taken as written, `none`
