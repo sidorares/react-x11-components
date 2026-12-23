@@ -136,6 +136,43 @@ test('a bare :host in a query asked from inside a shadow tree is its host, and f
   assert.deepEqual(out, [false, true, true, true, 1, false, null]);
 });
 
+test("a slot's name, or an element's slot, changed by a script restyles what is assigned where", async () => {
+  // CSS Scoping 1, 3.2 (WPT css-shadow/shadow-reassign-dynamic-003): the
+  // element moved to the green slot kept the red one's colour
+  const out = await inPage(
+    `var host = document.createElement('div');
+     host.innerHTML = '<span>x</span><b slot="a">y</b>';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<slot name="none" style="color: rgb(0, 128, 0)"></slot>' +
+       '<slot style="color: rgb(255, 0, 0)"></slot>' +
+       '<slot name="b" style="color: rgb(0, 0, 255)"></slot>';
+     var span = host.firstChild, b = host.lastChild;
+     var r = [getComputedStyle(span).color];
+     root.querySelector('slot').removeAttribute('name');
+     r.push(getComputedStyle(span).color);
+     b.setAttribute('slot', 'b');
+     r.push(getComputedStyle(b).color);
+     return r;`,
+  );
+  assert.deepEqual(out, ['rgb(255, 0, 0)', 'rgb(0, 128, 0)', 'rgb(0, 0, 255)']);
+});
+
+test("a shadow root's children count one another as siblings in sibling-index() and sibling-count()", async () => {
+  // CSS Values 5, 9 (WPT's calc-sibling-function-in-shadow-dom): every
+  // child of a shadow root counted as the first of one
+  const out = await inPage(
+    `var host = document.createElement('div');
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<style>p { z-index: sibling-index(); order: sibling-count() }</style><p></p><p></p>';
+     var ps = root.querySelectorAll('p');
+     return [getComputedStyle(ps[0]).zIndex, getComputedStyle(ps[1]).zIndex,
+       getComputedStyle(ps[1]).order];`,
+  );
+  assert.deepEqual(out, ['2', '3', '3']);
+});
+
 test("document.head is the root's first <head> child in HTML's namespace, and getElementsByName finds HTML's elements alone", async () => {
   // WPT dom-tree-accessors/document.head-02,
   // document.getElementsByName-namespace

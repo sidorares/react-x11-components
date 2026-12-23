@@ -1826,7 +1826,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 (`layout/pretty.ts`), which is the engines' opinion and no third one. It
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
-it with that layout from an app that renders no `<Html>`.
+it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
+seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
+encoder (`encodeJpeg`), required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -3439,6 +3441,18 @@ new seam the engine needs gets a default that does nothing or reads what
 is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
+
+**A document's integrity policies are asked before a script or a sheet is
+asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
+`Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
+as structured fields, hold their destinations to metadata a request can
+check, of a known algorithm and not `no-cors`. A violation of either is an
+`integrity-violation` report to each endpoint its policy names and to the
+page's observers (`__queueReport`), and of the enforced one a network error.
+A script is asked in the runner's `_scriptFrom`, a sheet in `throughWorker`,
+whose request says nothing of CORS, so its link's `crossorigin` is its mode:
+**anything new that fetches a script or a sheet for an element asks
+`integrityBlocked` there too**.
 
 **A script's body is checked before it runs, and reported by hash after**
 (`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
@@ -5058,6 +5072,12 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
 
+**A slot's fallback while the slot is assigned something has no computed
+style** (`inUsedFallback`, in the host's `computed` op): it is no part of the
+flat tree, so `getComputedStyle` answers nothing for it, as CSSOM has it, and
+answers again once the slot is assigned nothing. Only a slot's fallback: a
+light child no slot takes keeps its style, as in Chrome.
+
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A
 margin is read from the box, which layout resolved against what it laid the
@@ -6472,12 +6492,20 @@ an encoding cannot leave as UTF-8 differs, so a URL all ASCII is the
 runtime's parse, and only one with something past it asks the codecs.
 **Anything new that resolves a URL for markup or a page's API goes through
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
-facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
+facade's `encodingParse`** (a `<base>`'s own `href`, `baseHref`, among them), never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
 page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
+
+**A presentational hint's URL is resolved as the markup's are**
+(`Cascade.hintUrl`, which the node sets to its `UrlResolver`): a `background`
+attribute on a `<body>` or a table part is an image of the document's base,
+its query in the document's encoding, and `getComputedStyle` reads it so.
+Written into the hint as it stands, it was resolved by no one and read back
+as written. **Anything new a hint takes from an attribute that is a URL goes
+through `hintUrl`.**
 
 **A page's `URL` and `URLSearchParams` keep their state in slots, and the
 facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
@@ -7690,7 +7718,11 @@ closes a way out a DOM binding opens by accident:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
   control to. A bitmap as a file is a PNG the host makes (`encodeImage`,
-  `png.ts`, over node's zlib), whatever type was asked for. **A bitmap is in
+  `png.ts`, over node's zlib), whatever type was asked for, but a JPEG
+  where `image/jpeg` is (`encodeJpeg`, over `jpeg-js`), made opaque over
+  black and in sRGB: a page that edits a JPEG's EXIF refuses a PNG.
+  **Anything new that hands a page a bitmap as a file reads the type and
+  quality through `jpegQuality`.** **A bitmap is in
   its context's colour space** (`colorSpace`, HTML 4.12.5.1.1), a colour
   set on it converted there before it is clipped (`colourIn`, the host's
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
@@ -8219,6 +8251,12 @@ closes a way out a DOM binding opens by accident:
   again only after a network error that is not one, or a source `connect-src`
   turns down tries again for good. Anything new that refuses a page's request
   for a policy throws one.
+- **A `<link rel=prefetch>` is a potential-CORS request that follows its
+  redirects** (`_preloadLink`, HTML 4.6.7.15): its mode is its
+  `crossorigin`'s, and a `PageRequest` with no `redirect` is one `no-cors`
+  refuses at its first hop to another origin, so **anything new the host
+  fetches for a page in `no-cors` says `redirect: 'follow'`**: every prefetch
+  of another origin failed to fetch.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
@@ -8428,12 +8466,20 @@ closes a way out a DOM binding opens by accident:
   page elsewhere where it meant the frame it was in. **Anything new that
   links a frame to its parent asks where its element is**, not which realm
   holds it.
-- **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
-  HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
-  scroll and before the `hashchange` a task on, which only a changed fragment
-  tells. A navigation a handler intercepted is no fragment navigation and
-  tells neither. Anything new that commits a fragment navigation keeps that
-  order.
+- **`location.hash` set to the fragment the address has navigates nowhere**
+  (`hashTarget`, the page's `location` and a frame's alike; whatwg/html#7386):
+  the value is parsed as a fragment first, so `te<st` is the `te%3Cst` there and
+  `te%3cst` is another. And an empty fragment, or `top`, scrolls to the top of
+  the document it is a fragment of, a frame's as much as the page's
+  (`scrollToFragment`'s `toTop`).
+
+**A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
+HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
+scroll and before the `hashchange` a task on, which only a changed fragment
+tells. A navigation a handler intercepted is no fragment navigation and
+tells neither. Anything new that commits a fragment navigation keeps that
+order.
+
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
   `load`, by the realm's `load` path, and one a script inserts into a document
@@ -10067,6 +10113,13 @@ was before, and the cascade judges it. So **anything new a layer takes is
 read by `readLayer` before the cascade sees it**, or a value the cascade draws
 reads back from `el.style` as nothing.
 
+**And of `mask` the same** (`mask-shorthand.ts`): each layer's image,
+position, size, repeat, boxes, compositing operator and mode, and
+`mask-border`'s longhands at their initial values, which the shorthand sets
+back, composed back as Chromium writes it and as `cssText` collapses it
+(`collapseMasks`). A value its grammar does not read is kept as written for
+the cascade to judge, as `background`'s is.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
@@ -10454,7 +10507,7 @@ a `<link>` in a drawing all the same: that is its preload scanner, which goes
 with `doHtmlPreloadScanning=false`, and nothing comes of it. Seven things are
 load-bearing.
 
-- **Only what `MARKED` names says.** All else in a drawing is told by its name,
+- **Only what `MARKED` names says.** Besides an `<mglyph>` or a `<malignmark>` straight in a MathML text integration point, which is MathML's there (the tree construction dispatcher) where a walk up would say HTML: the parser marks it. All else in a drawing is told by its name,
   as it was. Marking everything is no small change: `wrap` picks another class,
   and `sheet` is on the facade's `HTMLStyleElement` alone. **Anything new that
   reads an HTML element by a name a drawing can hold asks `isForeign`, and the
@@ -10585,10 +10638,21 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
 
+**A script's text and an end tag are read on htmlparser2's tokenizer as
+HTML reads them** (`followScriptData`, `script-data.ts`, made on the
+document's parser and the speculative one): `<!--` in a script escapes it, a
+`<script` in that escapes it again, and `</script` ends the element only
+where it is not escaped twice; an end tag's attributes are read, so a quoted
+`>` in one ends nothing; and an end tag the input ends in is dropped, not
+text. Its states are none of htmlparser2's exports, so the patch replaces the
+methods the tokenizer calls for them on the instance and ends each as the one
+it replaced would. **Anything new that reads a script's raw text, or a
+tokenizer's state, on a parser of ours makes that parser with it**, or
+`<script><!--<script></script>-->` ends at its first `</script>` there.
+
 What is left, each against the engines or html5lib's tests: what htmlparser2's
-tokenizer reads otherwise than HTML's, the script data escape states above all
-(`<script><!--<script></script>`), a doctype's ids written with nothing between
-them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
+tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
@@ -13717,7 +13781,9 @@ never `look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight
-after.
+after. What a box decides (`comesFromBox`) is taken from the view that draws
+the frame's document (`_frameStyle`), the rest from the cascade, which is
+current as soon as a page sets it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or

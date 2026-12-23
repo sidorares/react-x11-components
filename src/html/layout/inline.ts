@@ -1158,7 +1158,7 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
 /**
  * The paragraphs of a block of `unicode-bidi: plaintext`, split after each
  * forced break, each with the direction its first strong letter gives it,
- * or the block's where it has none (UAX #9, P1 to P3; CSS Writing Modes 3,
+ * or left to right where it has none (UAX #9, P1 to P3; CSS Writing Modes 3,
  * 2.4.2) — or null where they all read in the block's direction, which
  * `layoutInline` set from the first, or where something besides text is on
  * the lines, which is laid out as one paragraph as before.
@@ -1209,7 +1209,9 @@ function plaintextParagraphs(
   const own = block.style.direction;
   let differs = false;
   const out = groups.map((group) => {
-    let direction: 'ltr' | 'rtl' = own;
+    // one with none is left to right (UAX #9 P3), whatever the block's
+    // direction, which its first paragraph may have given it
+    let direction: 'ltr' | 'rtl' = 'ltr';
     find: for (const item of group) {
       if (item.kind !== 'text' || item.control) continue;
       for (const char of item.run.text) {

@@ -1505,3 +1505,23 @@ test('an escaped space at the end of a ::part() name is kept as the selector is 
   );
   assert.deepEqual(out, ['::part(bar\\ )', '::part(-foo bar)']);
 });
+
+test('a calculation where an <integer> is taken is rounded to one, and a number token in scientific notation is none', async () => {
+  // CSS Values 4, 10.9 (WPT's calc-rounds-to-integer): grid-row, max-lines
+  // and the hyphenation limits refused a calc(), steps() took `1e1` and
+  // refused `calc(10.1)`
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), cs = getComputedStyle(e), r = [];
+     [['grid-row', 'calc(10.1)'], ['max-lines', 'calc(1e1)'],
+      ['hyphenate-limit-lines', 'calc(1.1e1)'],
+      ['transition-timing-function', 'steps(calc(10.1))'],
+      ['transition-timing-function', 'steps(1e1)']].forEach(function (pair) {
+       e.removeAttribute('style');
+       e.style.setProperty(pair[0], pair[1]);
+       r.push(cs.getPropertyValue(pair[0]));
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
+});

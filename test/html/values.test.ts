@@ -6658,3 +6658,85 @@ test('an inherited transform is the parent’s at the child’s zoom, a matrix�
   assert.deepStrictEqual(bs.translate, [10, 12, 0]);
   assert.strictEqual(bs.perspective, 60);
 });
+
+test('a registered property of the universal syntax that is invalid at computed-value time is the guaranteed-invalid value, and one of another syntax unset', async () => {
+  // CSS Properties and Values 1, 2.8 (WPT's var-reference-registered-
+  // properties-cycles, invalid-at-computed-value-time): `--c` took its
+  // initial value, and `--e` its parent's
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--e', 'baz']]), null);
+  const registered = new Map([
+    ['--c', { inherits: false, initial: 'circle', syntax: '*' }],
+    ['--e', { inherits: true, initial: null, syntax: '*' }],
+    ['--l', { inherits: false, initial: '4px', syntax: '<length>' }],
+  ]);
+  const own = customProperties(
+    new Map([
+      ['--a', 'var(--b)'],
+      ['--b', 'var(--a)'],
+      ['--c', 'var(--a)'],
+      ['--e', 'var(--unknown)'],
+      ['--l', 'var(--unknown)'],
+    ]),
+    parent,
+    null,
+    registered,
+  );
+  assert.deepEqual(
+    ['--c', '--e', '--l'].map((name) => own.get(name)),
+    [undefined, undefined, '4px'],
+  );
+});
+
+test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
+  // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
+  // fallback): it was taken as `unset`, the parent's value
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--x', 'FAIL']]), null);
+  const own = customProperties(
+    new Map([
+      ['--x', 'var(--unknown, revert-layer)'],
+      ['--y', 'var(--unknown, revert-rule)'],
+      ['--z', 'var(--unknown, revert-layer)'],
+    ]),
+    parent,
+    null,
+    null,
+    null,
+    null,
+    new Map([
+      ['--x', { layer: 'PASS', rule: undefined }],
+      ['--y', { layer: undefined, rule: 'PASS' }],
+      ['--z', { layer: undefined, rule: undefined }],
+    ]),
+  );
+  assert.deepEqual(
+    ['--x', '--y', '--z'].map((name) => own.get(name)),
+    ['PASS', 'PASS', undefined],
+  );
+});
+
+test('a declaration value has no bad string or URL, no stray bracket and no top-level ; or !', async () => {
+  // CSS Syntax 3, 4.1 (WPT's register-property-syntax-parsing): what a
+  // registered property's initial value has to be
+  const { isDeclarationValue } = await import('../../src/html/css/vars.js');
+  for (const ok of [
+    'foo',
+    'a (b) [c] {d}',
+    '"x;y!"',
+    'url(a.png)',
+    "url('a b')",
+  ]) {
+    assert.ok(isDeclarationValue(ok), ok);
+  }
+  for (const bad of [
+    ')',
+    '([)]',
+    'whee!',
+    'semi;colon',
+    '"\n',
+    "url(moo '')",
+  ]) {
+    assert.ok(!isDeclarationValue(bad), bad);
+  }
+});

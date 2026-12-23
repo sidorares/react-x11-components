@@ -1311,6 +1311,34 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
+  // CSSOM 9's resolved values: a percentage height is the used one (WPT's
+  // quirks/percentage-height-calculation, which writes its frames)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:100px;height:200px"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.open();' +
+      '  w.document.write("<!doctype html><div style=\\"height:80px\\"><div id=t style=\\"height:50%\\"></div></div>");' +
+      '  w.document.close();' +
+      '  var tries = 0; (function look() {' +
+      '    var h = w.getComputedStyle(w.document.getElementById("t")).height;' +
+      '    if (h === "40px" || ++tries > 50) document.getElementById("out").textContent = h;' +
+      '    else setTimeout(look, 20); })(); };' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '40px',
+    logs.join('\n'),
+  );
+});
+
 test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
   // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
   // `allow` turns `media-playback-while-not-visible` off
@@ -4378,6 +4406,25 @@ test('navigator.globalPrivacyControl is the host’s, in a worker as on the page
   assert.equal(
     (await settled(off, 'out', (t) => t !== '', 15000)).split('|')[0],
     'false',
+  );
+});
+
+test('registerProtocolHandler checks the scheme, then the %s, then the URL, and takes what is left', async () => {
+  // HTML 8.9.1.3 (WPT's the-navigator-object/protocol.https)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var tries = [["tel", "x?%s"], ["web+Ab", "/%s"], ["foo", "%s"], ["web+a1", "%s"],' +
+      ' ["mailto", "x"], ["mailto", "http://%s.com"], ["mailto", "https://other.test/%s"],' +
+      ' ["mailto", "mailto:%s"]];' +
+      'document.getElementById("out").textContent = tries.map(function (t) {' +
+      '  try { navigator.registerProtocolHandler(t[0], t[1], "t");' +
+      '    navigator.unregisterProtocolHandler(t[0], t[1]); return "ok"; }' +
+      '  catch (e) { return e.name; } }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ok ok SecurityError SecurityError SyntaxError SyntaxError SecurityError SecurityError',
   );
 });
 
@@ -15357,6 +15404,22 @@ test('a slotted node knows its slot, a slot what it is assigned, and a popover i
   );
 });
 
+test("a slot's fallback has no computed style while the slot is assigned something, and has one again as it is not", async () => {
+  // CSSOM's getComputedStyle: what is no part of the flat tree has none
+  // (WPT's dir-shadow-39)
+  const doc = await hosted(
+    '<p id="out"></p><div id="h">slotted</div><script>' +
+      'var root = document.getElementById("h").attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<slot><div>fallback</div></slot>";' +
+      'var fb = root.firstChild.firstChild, got = [getComputedStyle(fb).display];' +
+      'document.getElementById("h").textContent = "";' +
+      'got.push(getComputedStyle(fb).display);' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
+});
+
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {
   const doc = await hosted(
     '<div id="a" popover>A<div id="a-child" popover>child</div></div>' +
@@ -15645,6 +15708,26 @@ test('a fragment navigation tells popstate at once, and hashchange a task on, on
       '3',
       'hash #foo',
     ].join('|'),
+  );
+});
+
+test("location.hash set to the fragment the address has, as parsed, navigates nowhere, and one that differs only in its escapes' case does", async () => {
+  // whatwg/html#7386 (WPT's same-hash): `te<st` parses to the `te%3Cst`
+  // there, and `te%3cst` is another fragment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onpopstate = function () { r.push("pop " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "te<st"; location.hash = "#te%3Cst"; location.hash = "te<st";' +
+      '  location.hash = "te%3cst";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'pop #te%3Cst|pop #te%3cst',
   );
 });
 

@@ -21572,6 +21572,24 @@ export function installDom(
       },
       () => false,
     );
+  /**
+   * Where a `Location`'s `hash` setter goes from `href` (HTML 7.2.4): the
+   * value with a leading `#` taken off, parsed as a fragment, or null where
+   * that is the fragment the address has already, which navigates nowhere
+   * (whatwg/html#7386, WPT's same-hash) — compared parsed, so `te<st` is
+   * the `te%3Cst` there. An empty one set on an address with no fragment is
+   * no change either (WPT's hash-empty-string).
+   */
+  const hashTarget = (href: string, v: Any): string | null => {
+    const at = href.indexOf('#');
+    const was = at < 0 ? null : href.slice(at + 1);
+    // the URL parser's fragment state, which a `!` after it ends nothing of
+    const probe = new URL('https://x/');
+    probe.hash = `#${str(v).replace(/^#/, '')}!`;
+    const fragment = probe.hash.slice(1, -1);
+    if (fragment === was || (was === null && fragment === '')) return null;
+    return `${at < 0 ? href : href.slice(0, at)}#${fragment}`;
+  };
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -21582,10 +21600,11 @@ export function installDom(
     const go = (url: Any, replace = false): void => {
       // against the frame's address, not the page's: `?1` on a blank
       // frame is that blank's query, as a browser resolves a frame's
-      // `location`
+      // `location` — and encoding-parsed, in the encoding of the document
+      // whose script sets it, the entry settings object's (HTML 7.2.4)
       let href: string;
       try {
-        href = new URL(str(url), at()).href;
+        href = encodingParse(str(url), at(), document);
       } catch {
         href = String(call('resolve', str(url)));
       }
@@ -21678,9 +21697,8 @@ export function installDom(
           // an empty fragment is still one, so the address keeps its `#`
           // and stays in the document, as the page's `location` has it
           if (part === 'hash') {
-            const hash = str(v).replace(/^#?/, '#');
-            if (hash === '#' && !at().includes('#')) return;
-            go(at().split('#')[0] + hash);
+            const to = hashTarget(at(), v);
+            if (to !== null) go(to);
             return;
           }
           const url = new URL(at());
@@ -26031,9 +26049,12 @@ export function installDom(
     height: number,
     data: Uint8ClampedArray,
     space = 'srgb',
+    jpeg: number | null = null,
   ): Uint8Array | null => {
     if (!width || !height) return null;
-    const into = space.startsWith('display-p3') ? 'display-p3' : 'srgb';
+    // a JPEG carries no profile here, so its colours are sRGB's
+    const into =
+      jpeg === null && space.startsWith('display-p3') ? 'display-p3' : 'srgb';
     if (space !== into) {
       data = new Uint8ClampedArray(data);
       convertPixels(data, space, into);
@@ -26043,8 +26064,24 @@ export function installDom(
       `${width},${height}`,
       base64OfBytes(new Uint8Array(data.buffer, data.byteOffset, data.length)),
       into,
+      jpeg === null ? '' : String(jpeg),
     );
     return typeof answer === 'string' && answer ? bytesOfBase64(answer) : null;
+  };
+
+  /**
+   * The quality a bitmap is had as a JPEG at, where the type asked for is
+   * `image/jpeg` (HTML 4.12.5, "a serialization of the bitmap as a file"):
+   * a number from 0 to 1 where it is one, else Chrome's 0.92; and null for
+   * every other type, which is had as a PNG, the one type every bitmap is
+   * had as. Given as JPEG, `toDataURL('image/jpeg')` was a PNG, which a
+   * page that edits a JPEG's EXIF (piexif) refused.
+   */
+  const jpegQuality = (type: Any, quality: Any): number | null => {
+    if (String(type).toLowerCase() !== 'image/jpeg') return null;
+    return typeof quality === 'number' && quality >= 0 && quality <= 1
+      ? quality
+      : 0.92;
   };
 
   /** An `OffscreenCanvas`'s side, an `[EnforceRange] unsigned long long`
@@ -26215,11 +26252,19 @@ export function installDom(
         const { width, height } = state;
         const data = state.data.slice();
         const space = spaceOf(this);
+        const jpeg =
+          options === undefined || options === null
+            ? null
+            : jpegQuality(
+                options.type === undefined ? 'image/png' : options.type,
+                options.quality,
+              );
+        const type = jpeg === null ? 'image/png' : 'image/jpeg';
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data, space);
-              if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
+              const bytes = encodedBitmap(width, height, data, space, jpeg);
+              if (bytes) resolve(new Blob([bytes], { type }));
               else {
                 reject(
                   new DOMException(
@@ -26895,9 +26940,10 @@ export function installDom(
       nativeBail(this, state);
       return canvasCapture(this, idOf(this), rate, this.width, this.height);
     }
-    /** The bitmap as a PNG's `data:` URL, whatever type is asked for, and
-     *  `data:,` for one of no pixels (HTML 4.12.5). */
+    /** The bitmap as a JPEG's `data:` URL where that type is asked for,
+     *  else a PNG's, and `data:,` for one of no pixels (HTML 4.12.5). */
     toDataURL(): string {
+      const jpeg = jpegQuality(arguments[0], arguments[1]);
       notPlaceholder(
         this,
         "Failed to execute 'toDataURL'",
@@ -26911,13 +26957,16 @@ export function installDom(
         state.height,
         state.data,
         spaceOf(this),
+        jpeg,
       );
-      return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
+      const type = jpeg === null ? 'image/png' : 'image/jpeg';
+      return bytes ? `data:${type};base64,${base64OfBytes(bytes)}` : 'data:,';
     }
-    /** The bitmap as a PNG blob, to `callback` a task later, or null for
-     *  one of no pixels. */
+    /** The bitmap as a JPEG blob where that type is asked for, else a
+     *  PNG one, to `callback` a task later, or null for one of no pixels. */
     toBlob(callback: Any): void {
       const what = "Failed to execute 'toBlob'";
+      const jpeg = jpegQuality(arguments[1], arguments[2]);
       notPlaceholder(
         this,
         what,
@@ -26936,11 +26985,12 @@ export function installDom(
       const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data, space);
+          const bytes = encodedBitmap(width, height, data, space, jpeg);
+          const type = jpeg === null ? 'image/png' : 'image/jpeg';
           // what it throws is reported at the callback's window (Web IDL
           // 3.11, `reportFor`), a frame's own `Function`'s at the frame's
           try {
-            callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+            callback(bytes ? new Blob([bytes], { type }) : null);
           } catch (error) {
             reportFor(callback, error);
           }
@@ -36034,14 +36084,17 @@ export function installDom(
     'select',
     'textarea',
   ]);
-  /** A `<base>`'s `href` (HTML 4.2.3): its attribute against the
-   *  document's own address, which the `<base>` does not change. */
+  /** A `<base>`'s `href` (HTML 4.2.3): its attribute encoding-parsed
+   *  against its document's fallback base URL, its own address, which the
+   *  `<base>` does not change, and in that document's encoding. */
   const baseHref = (el: Any): string => {
-    const raw = attrValue(el, 'href');
-    const json = call('url', raw ?? '', String(call('location')));
-    return typeof json === 'string' && json
-      ? JSON.parse(json).href
-      : (raw ?? '');
+    const raw = attrValue(el, 'href') ?? '';
+    const doc = el.ownerDocument;
+    try {
+      return encodingParse(raw, String(call('location')), doc);
+    } catch {
+      return raw;
+    }
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
@@ -40799,11 +40852,8 @@ export function installDom(
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
         if (part === 'hash') {
-          const hash = str(v).replace(/^#?/, '#');
-          // an empty fragment set on an address with none is no change,
-          // and no navigation, as browsers have it (WPT's hash-empty-string)
-          if (hash === '#' && !this.href.includes('#')) return;
-          navigateDocument(this.href.split('#')[0] + hash, false);
+          const to = hashTarget(this.href, v);
+          if (to !== null) navigateDocument(to, false);
         } else {
           const url = new URL(this.href);
           (url as Any)[part] = v;
@@ -56272,6 +56322,80 @@ export function installDom(
     : userAgent.includes('WebKit')
       ? 'webkit'
       : 'gecko';
+  /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
+  const SAFELISTED_SCHEMES = new Set([
+    'bitcoin',
+    'ftp',
+    'ftps',
+    'geo',
+    'im',
+    'irc',
+    'ircs',
+    'magnet',
+    'mailto',
+    'matrix',
+    'mms',
+    'news',
+    'nntp',
+    'openpgp4fpr',
+    'sftp',
+    'sip',
+    'sms',
+    'smsto',
+    'ssh',
+    'tel',
+    'urn',
+    'webcal',
+    'wtai',
+    'xmpp',
+  ]);
+  /**
+   * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
+   * `registerProtocolHandler` and `unregisterProtocolHandler` run and then
+   * do nothing with: a user agent may ignore a registration, and a host
+   * here has no way to hand a scheme to a page. The scheme is checked before
+   * the URL, as the steps have it, and the URL against the document's base.
+   */
+  const protocolHandler = (nav: object, scheme: unknown, url: unknown) => {
+    const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
+      throw new DOMException(
+        `The scheme '${name}' is not safelisted, nor web+ and ASCII letters.`,
+        'SecurityError',
+      );
+    }
+    const text = String(url);
+    if (!text.includes('%s')) {
+      throw new DOMException(
+        `The URL '${text}' does not contain '%s'.`,
+        'SyntaxError',
+      );
+    }
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let parsed: URL;
+    try {
+      parsed = new URL(encodingParse(text, str(doc.baseURI), doc));
+    } catch {
+      throw new DOMException(
+        `The URL '${text}' could not be parsed.`,
+        'SyntaxError',
+      );
+    }
+    const trustworthy =
+      parsed.protocol === 'https:' ||
+      /^(localhost|127\.0\.0\.1|\[::1\])$/.test(parsed.hostname) ||
+      parsed.hostname.endsWith('.localhost');
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      parsed.origin !== documentOrigin() ||
+      !trustworthy
+    ) {
+      throw new DOMException(
+        `The URL '${parsed.href}' is not of the document's origin, or not secure.`,
+        'SecurityError',
+      );
+    }
+  };
   const navigator = {
     userAgent,
     appCodeName: 'Mozilla',
@@ -56319,6 +56443,22 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
+    registerProtocolHandler(scheme: string, url: string, _title: string) {
+      if (arguments.length < 3) {
+        throw new TypeError(
+          `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
+    unregisterProtocolHandler(scheme: string, url: string) {
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
     userActivation: new UserActivation(ACTIVATION_KEY),
     permissions: madePermissions(),
   };
@@ -58452,7 +58592,11 @@ export function installDom(
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
-  const scrollToFragment = (doc: Any, url: string): boolean => {
+  const scrollToFragment = (
+    doc: Any,
+    url: string,
+    toTop?: () => void,
+  ): boolean => {
     let name = hashOf(url).slice(1);
     try {
       name = decodeURIComponent(name);
@@ -58463,8 +58607,11 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) el.scrollIntoView?.();
-    else if ((!name || name.toLowerCase() === 'top') && doc === document) {
-      G.scrollTo?.(0, 0);
+    else if (!name || name.toLowerCase() === 'top') {
+      // the top of the document is what an empty fragment or `top`
+      // indicates (HTML 7.4.6.4), a frame's document's as much as this one
+      if (toTop) toTop();
+      else if (doc === document) G.scrollTo?.(0, 0);
     }
     return !!el;
   };
@@ -58811,7 +58958,7 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to);
+        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0));
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap
@@ -63503,6 +63650,16 @@ export function installDom(
     if (from === to) {
       if (inputType === 'deleteContentBackward') from = Math.max(0, from - 1);
       else if (inputType === 'deleteContentForward') to += 1;
+    }
+    // what goes in is held to `maxlength` (HTML 4.10.18.3), a command's as
+    // much as a paste's, and never cut through a pair of surrogates
+    if (data && field.maxLength >= 0) {
+      const room = field.maxLength - field.value.length + (to - from);
+      if (data.length > room) {
+        data = data.slice(0, Math.max(0, room));
+        if (/[\ud800-\udbff]$/.test(data)) data = data.slice(0, -1);
+        if (!data && from === to) return;
+      }
     }
     const before = fieldPoint(field);
     field.setRangeText(data ?? '', from, to, 'end');
@@ -69539,6 +69696,31 @@ export function installDom(
       workletProcess: (worklet: Any, port: Any, frame: number, given: string) =>
         worklets?.process(worklet, port, frame, given) ?? null,
       ErrorEvent,
+      // what a media element source plays: the element's resource fetched
+      // in the CORS mode its `crossorigin` says, and nothing of another
+      // origin's that answers opaque or fails the check (Web Audio 1, 1.21)
+      mediaBytes: (el: Any) => {
+        let url = '';
+        let cors: Any = null;
+        try {
+          url = str(el.currentSrc || el.src || '');
+          cors = el.crossOrigin;
+        } catch {
+          return Promise.resolve(null);
+        }
+        if (!url) return Promise.resolve(null);
+        return fetch(url, {
+          mode: cors === null ? 'no-cors' : 'cors',
+          credentials:
+            cors === null || cors === 'use-credentials'
+              ? 'include'
+              : 'same-origin',
+          [INITIATOR]: 'audio',
+        }).then(
+          (r: Any) => (r.type === 'opaque' || !r.ok ? null : r.arrayBuffer()),
+          () => null,
+        );
+      },
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,
       owner: () => constructingIn,
@@ -73675,6 +73857,15 @@ export function installDom(
     const [message, url] = input() ?? [];
     if (!cspOf) return false;
     cspOf.queueReport('test', str(url), { message: str(message) });
+    return true;
+  });
+  // a report the host made for the document's observers, of a type that
+  // is no violation of its Content Security Policy: an integrity policy's
+  // (SRI 2), its body as JSON
+  entry('__queueReport', () => {
+    const [type, url, body] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport(str(type), str(url), JSON.parse(str(body)));
     return true;
   });
   // what the document's policies hold string compilation to now

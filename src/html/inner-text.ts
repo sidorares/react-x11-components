@@ -319,6 +319,11 @@ export function renderedText(
             : /[ \t\n\r\f]$/
           ).test(node.data) &&
           text[text.length - 1] !== ' ' &&
+          // a segment break `pre-line` keeps, which the spaces after it in
+          // the node collapsed into, is the node's own
+          !(
+            style?.whiteSpace === 'pre-line' && /\n[ \t\r\f]*$/.test(node.data)
+          ) &&
           text.length > node.data.replace(/[ \t\n\r\f]+/g, ' ').trim().length
         ) {
           text = text.slice(0, -1);

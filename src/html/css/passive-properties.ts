@@ -367,11 +367,20 @@ const lengthOf = (
  *  more, or a `calc()` of a number, rounded as an integer is. */
 const limitCount = (word: string): string | null => {
   if (word === 'auto') return word;
-  const calc = /^calc\(\s*([+]?(?:\d+(?:\.\d+)?|\.\d+))\s*\)$/.exec(word);
-  if (calc) return String(Math.max(1, Math.round(Number(calc[1]))));
+  const calc = calcInteger(word);
+  if (calc !== null) return String(Math.max(1, calc));
   return /^\+?\d+$/.test(word) && Number(word) >= 1
     ? String(Number(word))
     : null;
+};
+
+/** The <integer> a math function comes to, rounded half up (CSS Values 4,
+ *  10.9; WPT's calc-rounds-to-integer), `calc(1e1)` among them; null for
+ *  what is no math function or no number. */
+const calcInteger = (word: string): number | null => {
+  if (!MATH_FUNCTION.test(word)) return null;
+  const n = parseMathNumberWith(word, () => null);
+  return n === null || !Number.isFinite(n) ? null : Math.floor(n + 0.5);
 };
 
 /** A math function that may stand for a number (CSS Values 4, 10). */
@@ -926,6 +935,8 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'hyphenate-limit-lines': inherited('no-limit', (v) => {
       const w = v.trim().toLowerCase();
       if (w === 'no-limit') return w;
+      const calc = calcInteger(w);
+      if (calc !== null) return String(Math.max(0, calc));
       return /^\+?\d+$/.test(w) ? String(Number(w)) : null;
     }),
     // CSS Text 4, 8.2: how CJK punctuation's half of blank is trimmed,
