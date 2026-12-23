@@ -352,3 +352,13 @@ test("a registered custom property's computed value is reified by its syntax, an
     'CSSUnitValue 10px',
   ]);
 });
+
+test("CSSStyleValue.parse() reads a custom property's value as an unparsed value, which set() takes", async () => {
+  // CSS Typed OM 1, 5.1 (WPT's typedom): it was a base CSSStyleValue,
+  // which a custom property's set() refuses
+  const out = await inPage(
+    "CSSStyleValue.parse('--x', 'foo bar thing').constructor.name",
+    "(e.attributeStyleMap.set('--y', CSSStyleValue.parse('--x', 'foo  bar')), e.attributeStyleMap.get('--y'))",
+  );
+  assert.deepEqual(out, ['CSSUnparsedValue', 'foo  bar']);
+});

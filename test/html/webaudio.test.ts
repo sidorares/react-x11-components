@@ -1031,18 +1031,28 @@ test('a stream source hears the audio track whose id sorts first, for its life, 
     const analyser = new AnalyserNode(ac, { smoothingTimeConstant: 0 });
     ac.createMediaStreamSource(stream).connect(analyser);
     const bin = (track) => 1 + Math.round(((track === low ? 100 : 1000) * analyser.fftSize) / ac.sampleRate);
+    // which tone is heard 40 dB over the other, read until one is: a
+    // loaded runner can render ahead of what the host has given and hand
+    // the analyser silence for a while, which is neither, so no single read
+    // after a fixed wait is an answer
     const loudest = async () => {
       const f = new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(f);
-      await new Promise((go) => setTimeout(go, 300));
-      analyser.getFloatFrequencyData(f);
-      return f[bin(first)] > f[bin(second)] + 40;
+      for (let tries = 0; tries < 100; tries += 1) {
+        await new Promise((go) => setTimeout(go, 50));
+        analyser.getFloatFrequencyData(f);
+        const a = f[bin(first)], b = f[bin(second)];
+        if (a > b + 40) return 'first';
+        if (b > a + 40) return 'second';
+      }
+      return 'neither';
     };
     const before = await loudest();
     stream.removeTrack(first);
+    // past a window of what was heard before the track was taken out
+    await new Promise((go) => setTimeout(go, 300));
     out([before, await loudest()]);
   `);
-  assert.deepEqual(r, [true, true]);
+  assert.deepEqual(r, ['first', 'first']);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
