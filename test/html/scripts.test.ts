@@ -15904,6 +15904,26 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
+test("a scroll restoration mode is its entry's: pushState and replaceState copy it, and a traversal shows the entry's", async () => {
+  // HTML 7.4.1 and 7.4.6.2: WPT's scroll-restoration-navigation-samedoc
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; history.pushState(null, "", "#1"); history.scrollRestoration = "manual";' +
+      'history.pushState(null, "", "#2"); r.push(history.scrollRestoration);' +
+      'history.scrollRestoration = "auto"; history.replaceState(null, "", "#3");' +
+      'r.push(history.scrollRestoration);' +
+      'addEventListener("hashchange", function () { r.push(location.hash, history.scrollRestoration);' +
+      '  if (location.hash === "#1") document.getElementById("out").textContent = r.join("|");' +
+      '  else history.back(); });' +
+      'history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'manual|auto|#1|manual',
+  );
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
