@@ -5791,6 +5791,17 @@ coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
 
+**What the page selects of a drawing's text is painted from its nodes**
+(`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
+drawing's text is in no line of the document's, so the selection's places in
+the text say nothing of it: the view keeps the DOM points the page set
+(`_pageRange`), and an SVG text content element all of whose text is inside
+them is drawn with its `::selection`'s `fill`, `stroke` and `stroke-width`,
+its `color` as the fill where it sets none, as Chrome paints it, laid over
+the drawing's shape styles and in the key a raster is kept by. Only while
+core's range is what it was then (`_pageRangeKey`), so the reader's own
+selection takes it away. Part of a text is not drawn selected yet.
+
 **What the page selected is drawn by its text, and drawn again as its live
 range moves** (`_syncSelection`, at each flush). `<Html>` keeps a selection
 as places in the document's text, so a change to the tree left the drawn
