@@ -4177,6 +4177,45 @@ class Handler extends TreeHandler {
 export const XML_DOCUMENTS = new WeakMap<Document, string>();
 
 /** Whether any has been made in this process, which most never see. */
+/** A document made to show what is no markup — an image, a media file —
+ *  by the type it was served as (HTML 7.5.5, 7.5.6, "read-media"), which
+ *  `document.contentType` reads. */
+export const MEDIA_DOCUMENTS = new WeakMap<Document, string>();
+
+/** The types a document shows an image or a media file for, rather than its
+ *  bytes as text: an image that is no XML, and audio and video. */
+export function showsMedia(type: string): boolean {
+  const t = type.split(';')[0].trim().toLowerCase();
+  return (
+    (t.startsWith('image/') && !isXmlType(t)) ||
+    /^(?:audio|video)\/./.test(t) ||
+    t === 'application/ogg'
+  );
+}
+
+/**
+ * The markup of a document that shows an image or a media file (HTML 7.5.5
+ * and 7.5.6): one `<img>` in the body for an image, and one `<video>` that
+ * plays a media file, as Chromium's are.
+ */
+export function mediaDocumentHtml(url: string, type: string): string {
+  const attr = (v: string): string =>
+    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const t = type.split(';')[0].trim().toLowerCase();
+  if (t.startsWith('image/')) {
+    return `<!doctype html><html><head></head><body><img src="${attr(url)}"></body></html>`;
+  }
+  return (
+    '<!doctype html><html><head><meta name="viewport" ' +
+    'content="width=device-width"></head>' +
+    '<body style="margin: 0px; background: black;">' +
+    '<video controls autoplay name="media" style="position: absolute; ' +
+    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
+    `<source src="${attr(url)}" type="${attr(t)}">` +
+    '</video></body></html>'
+  );
+}
+
 let xmlDocumentsMade = false;
 export function anyXmlDocuments(): boolean {
   return xmlDocumentsMade;

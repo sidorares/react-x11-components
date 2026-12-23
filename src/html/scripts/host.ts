@@ -198,6 +198,8 @@ import {
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
   anyXmlDocuments,
   instructionSheet,
   instructionSheets,
@@ -2603,24 +2605,6 @@ async function checkedIntegrity(
 
 /** The types a frame shows a media document for, rather than the text of. */
 const MEDIA_DOCUMENT = /^(?:(?:audio|video)\/.|application\/ogg$)/;
-
-/**
- * The document a frame shows for a media file (HTML 7.5.6, "read-media"): one
- * element that plays it, where it is, as Chromium's is. Read as text, a clip
- * of 97 KB was a paragraph of every character there is, which took a minute
- * to lay out, with the page's `load` behind it.
- */
-function mediaDocument(url: string, type: string): string {
-  return (
-    '<!doctype html><html><head><meta name="viewport" ' +
-    'content="width=device-width"></head>' +
-    '<body style="margin: 0px; background: black;">' +
-    '<video controls autoplay name="media" style="position: absolute; ' +
-    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
-    `<source src="${escapeAttribute(url)}" type="${escapeAttribute(type)}">` +
-    '</video></body></html>'
-  );
-}
 
 /** The types an HLS playlist is served as (RFC 8216, 4, and the two older
  *  names players still meet). */
@@ -15438,7 +15422,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // and an XML document's own type, which a parse or an API made it
         const doc = this._node(a) as Document;
-        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
+        return (
+          this._s.mediaTypes.get(doc) ??
+          MEDIA_DOCUMENTS.get(doc) ??
+          XML_DOCUMENTS.get(doc) ??
+          ''
+        );
       },
     ],
     [
@@ -15447,7 +15436,11 @@ export class DomHost {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
-        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+        return (
+          !this._s.mediaTypes.has(doc) &&
+          !MEDIA_DOCUMENTS.has(doc) &&
+          isQuirksDocument(doc)
+        );
       },
     ],
     [
@@ -20429,7 +20422,7 @@ export class DomHost {
         if (media) {
           release(response);
           doc = this._documentOf(
-            mediaDocument(response.url || src!, type),
+            mediaDocumentHtml(response.url || src!, type),
             true,
           );
           shownAs = type;
