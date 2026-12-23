@@ -1372,6 +1372,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // active range meets the requirements that selection boundary points are
   // supposed to meet, i.e., that the nodes are both Text or Element nodes that
   // descend from a Document.
+  /** Whether a node is a shadow-including descendant of the document. */
+  function inDocument(node: Any): boolean {
+    return node.getRootNode({ composed: true }) === document;
+  }
   function getActiveRange(): Any {
     var ret: Any;
     if (globalRange) {
@@ -1384,10 +1388,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (
       [3, 1].indexOf(ret.startContainer.nodeType) == -1 ||
       [3, 1].indexOf(ret.endContainer.nodeType) == -1 ||
-      !isDescendant(ret.startContainer, document) ||
-      !isDescendant(ret.endContainer, document)
+      !inDocument(ret.startContainer) ||
+      !inDocument(ret.endContainer)
     ) {
-      // a selection in no document, which a browser does not edit
+      // a selection in no document, which a browser does not edit; a shadow
+      // tree of the document is in it (a shadow-including descendant), and
+      // an editing host there is edited as any is (WPT's
+      // delete-in-inline-editing-host-under-shadow-root)
       return null;
     }
     return ret;

@@ -1330,6 +1330,27 @@ test("a frame's document with no script hears its window's load, its <body onloa
   );
 });
 
+test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
+  // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
+  // no realm of its own, having no \`<script>\`, and its handler never ran
+  // (WPT's webvtt navigate_cue_position steps back from one)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      "addEventListener('message', function (e) { document.getElementById('out').textContent = e.data });" +
+      '</script>' +
+      '<iframe src="data:text/html,<body onload=&quot;parent.postMessage(&apos;ran&apos;, &apos;*&apos;)&quot;>x"></iframe>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'ran',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
