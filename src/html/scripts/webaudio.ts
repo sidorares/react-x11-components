@@ -2020,6 +2020,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       // a render pulls it whether or not it reaches the destination
       // (Web Audio 1, 2.4, "AnalyserNode ... is actively processing")
       (c.pulled ??= new Set()).add(n);
+      // and a running context renders its graph for what it hears, as it
+      // does for a worklet node
+      if (c.realtime) realtimePump(c);
       if (o.fftSize !== undefined) this.fftSize = o.fftSize;
       // the two together, each against the other as given (Web Audio 1,
       // 1.8.2: the pair, not each against the other's default)
@@ -2172,14 +2175,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    *  summed: the host's, while its context runs. */
   const heardWave = (n: Any): Any => {
     const wave = new F32(n.fftSize);
-    // what an offline render handed it; a realtime context's hears its
-    // streams from the host, a microphone a meter shows
-    if (n.recent && !n.context.realtime) {
+    // what a render handed it, an offline one's or a running context's
+    // pump's, which holds still while its context is suspended; a
+    // realtime context's hears its streams from the host besides, a
+    // microphone a meter shows, which no render reaches
+    if (n.recent) {
       const size = n.recent.length;
       for (let i = 0; i < n.fftSize; i += 1) {
         wave[i] = n.recent[(n.recentAt - n.fftSize + i + size) % size];
       }
-      return wave;
+      if (!n.context.realtime) return wave;
     }
     if (n.context.state !== 'running' || !D.bytesOfBase64) return wave;
     for (const { source, gain } of streamsInto(n)) {
@@ -5158,7 +5163,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const tick = (): void => {
       if (
         c.state !== 'running' ||
-        (!c.worklets?.size && !c.scripts?.size) ||
+        (!c.worklets?.size && !c.scripts?.size && !c.pulled?.size) ||
         !live(c)
       ) {
         c.pumping = false;
