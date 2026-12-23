@@ -646,6 +646,38 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('a buffer source played backwards loops the way it plays, and enters its buffer from past the end', async () => {
+  // Web Audio 1, 1.9.5, as WPT's negative playback rates have it
+  const r = await said(`
+    const play = async (frames, setup) => {
+      const ctx = new OfflineAudioContext(1, frames, 44100);
+      const buffer = new AudioBuffer({ length: 8, sampleRate: 44100 });
+      buffer.getChannelData(0).set([1, 2, 3, 4, 5, 6, 7, 8]);
+      const source = new AudioBufferSourceNode(ctx, { buffer });
+      source.playbackRate.value = -1;
+      source.connect(ctx.destination);
+      setup(source, 44100);
+      return Array.from((await ctx.startRendering()).getChannelData(0));
+    };
+    out([
+      // from past the loop's end, down into it
+      await play(6, (s, r) => { s.loop = true; s.loopStart = 2 / r; s.loopEnd = 4 / r; s.start(0, 6 / r); }),
+      // from before the loop's start, at its start
+      await play(4, (s, r) => { s.loop = true; s.loopStart = 4 / r; s.loopEnd = 6 / r; s.start(0, 2 / r); }),
+      // a loop whose start is after its end is the whole buffer
+      await play(10, (s, r) => { s.loop = true; s.loopStart = 7 / r; s.loopEnd = 1 / r; s.start(0, 1 / r); }),
+      // no loop, from past the buffer's end: silence, then down it
+      await play(4, (s, r) => { s.start(0, 20 / r); }),
+    ]);
+  `);
+  assert.deepEqual(r, [
+    [7, 6, 5, 4, 3, 4],
+    [5, 6, 5, 6],
+    [2, 1, 8, 7, 6, 5, 4, 3, 2, 1],
+    [0, 8, 7, 6],
+  ]);
+});
+
 test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
   const r = await said(`
     const ctx = new OfflineAudioContext(1, 8000, 8000);
