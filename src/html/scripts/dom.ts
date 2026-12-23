@@ -5392,7 +5392,9 @@ export function installDom(
     if (name.startsWith('--')) {
       if (!text.trim())
         fail('The value provided is not a valid custom property value.');
-      return [styleValueOf(text.trim())];
+      // a custom property's value is unparsed whatever is registered of it
+      // (CSS Typed OM 1, 5.1; WPT's typedom)
+      return [unparsedOf(text.trim())];
     }
     if (!isStyleProperty(name)) fail(`Invalid property name: ${raw}`);
     if (
@@ -20702,6 +20704,67 @@ export function installDom(
     if (typeof PageFunction === 'function') {
       Object.defineProperty(win, 'Function', {
         value: OwnFunction,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    // and an `Object` and a `Proxy` of their own the same way, whose
+    // objects as a callback interface (an `EventListener`'s `handleEvent`)
+    // are this window's (WPT's EventListener-handleEvent-cross-realm)
+    const PageObject = win.Object;
+    if (typeof PageObject === 'function') {
+      const OwnObject = function Object(this: Any, value?: Any): Any {
+        const made = reflectApply(PageObject, undefined, [value]);
+        if (value === undefined || value === null) {
+          FUNCTION_WINDOWS.set(made, target);
+        }
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PageObject)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PageObject, key);
+        if (d) Object.defineProperty(OwnObject, key, d);
+      }
+      Object.defineProperty(OwnObject, 'prototype', {
+        value: PageObject.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnObject, 'length', { value: 1 });
+      Object.defineProperty(win, 'Object', {
+        value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    const PageProxy = win.Proxy;
+    if (typeof PageProxy === 'function') {
+      const OwnProxy = function Proxy(
+        this: Any,
+        object: Any,
+        handler: Any,
+      ): Any {
+        if (!new.target) {
+          throw new TypeError("Constructor Proxy requires 'new'");
+        }
+        const made = new PageProxy(object, handler);
+        FUNCTION_WINDOWS.set(made, target);
+        return made;
+      };
+      Object.defineProperty(OwnProxy, 'length', { value: 2 });
+      Object.defineProperty(OwnProxy, 'revocable', {
+        value: function revocable(object: Any, handler: Any): Any {
+          const made = PageProxy.revocable(object, handler);
+          FUNCTION_WINDOWS.set(made.proxy, target);
+          return made;
+        },
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(win, 'Proxy', {
+        value: OwnProxy,
         writable: true,
         configurable: true,
         enumerable: false,
@@ -62689,6 +62752,9 @@ export function installDom(
       /** The composed range's points, where they are not the range's:
        *  `setBaseAndExtent`'s across trees. */
       composed: [Any, number, Any, number] | null = null,
+      /** Whether a page's script set it through the API, which focuses the
+       *  editing host it lands in; an edit's own selection does not. */
+      byPage = false,
     ): void {
       const points: [Any, number, Any, number] | null = range
         ? (composed ?? [
@@ -62746,6 +62812,24 @@ export function installDom(
       // and the range itself, live, which the host draws a caret at where
       // it is collapsed in an editing host that has the focus
       call('documentCaret', range ? range._id : 0);
+      // a selection a script puts in an editing host focuses it, as Chrome
+      // and Firefox have it, the same selection as before as well (WPT's
+      // selection/contenteditable/collapse), but for one an editing
+      // command sets (`commandsRunning`)
+      if (byPage && points && !commandsRunning) {
+        // both of its ends in the one host: a selection from what cannot
+        // be edited into a host focuses nothing, and edits nothing
+        const host = editingHostOf(points[0]);
+        if (
+          host &&
+          editingHostOf(points[2]) === host &&
+          host.nodeType === 1 &&
+          host.isConnected &&
+          focusedIn(document) !== host
+        ) {
+          host.focus({ preventScroll: true });
+        }
+      }
     }
     get rangeCount(): number {
       return this._range ? 1 : 0;
@@ -62862,7 +62946,7 @@ export function installDom(
       // take a range in a shadow tree, which an editing host in one is
       // selected by (WPT's editing/other/*-shadow-*)
       if (!this._holds(here.startContainer)) return;
-      this._set(here, false);
+      this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
       if (range !== this._range) {
@@ -62888,7 +62972,7 @@ export function installDom(
       if (!this._holds(node)) return;
       const range = document.createRange();
       range.setStart(node, at);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     setPosition(node: Any, offset: Any = 0): void {
       this.collapse(node, offset);
@@ -62936,7 +63020,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(points[0], points[1]);
       range.setEnd(points[2], points[3]);
-      this._set(range, backward, points);
+      this._set(range, backward, points, true);
     }
     selectAllChildren(node: Any): void {
       if (node?.nodeType === 10) {
@@ -62951,7 +63035,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(node, 0);
       range.setEnd(node, node.childNodes.length);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     deleteFromDocument(): void {
       this._range?.deleteContents();
@@ -63176,6 +63260,9 @@ export function installDom(
   // the DOM it sees made, through its `MutationObserver`.
 
   /** The editing host an element is in, or null. */
+  /** How many editing commands are running: the selection they set is
+   *  theirs, and focuses no editing host (`Selection._set`). */
+  let commandsRunning = 0;
   const editingHostOf = (node: Any): Any => {
     for (let at = node; at; at = at.parentNode) {
       if (at.nodeType !== 1) continue;
@@ -64136,7 +64223,12 @@ export function installDom(
       }
     }
     editStylesAt = -1;
-    EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    commandsRunning += 1;
+    try {
+      EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    } finally {
+      commandsRunning -= 1;
+    }
     if (selection._kept) selection._set(selection._kept, selection._backward);
   };
   /** A query, answered for this realm's document. */
@@ -64430,7 +64522,14 @@ export function installDom(
     const edits = opEdits;
     editStylesAt = -1;
     let done = false;
-    const change = () => (done = E.execCommand(name, value));
+    const change = () => {
+      commandsRunning += 1;
+      try {
+        done = E.execCommand(name, value);
+      } finally {
+        commandsRunning -= 1;
+      }
+    };
     if (host) recorded(host, false, change);
     else change();
     if (!done) return false;

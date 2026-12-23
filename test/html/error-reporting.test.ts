@@ -166,6 +166,25 @@ test("what a frame's window made reports what it throws as a callback in that wi
   ]);
 });
 
+test("an EventListener object a frame's window made, or a proxy, reports what its handleEvent throws in that window", async () => {
+  // WPT's EventListener-handleEvent-cross-realm: the frame's own `Object`
+  // and `Proxy` note what they make as the window's, as its `Function` does
+  const logs = await errors(
+    '<iframe></iframe><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[0].onerror = function (m, f, l, c, e) { console.log("frame0", e.constructor === TypeError); return true; };' +
+      'var t = new EventTarget();' +
+      't.addEventListener("a", new frames[0].Object());' +
+      'var r = frames[0].Proxy.revocable({}, {}); r.revoke();' +
+      't.addEventListener("a", r.proxy);' +
+      't.dispatchEvent(new Event("a"));' +
+      'console.log(Object.keys(new frames[0].Object({ x: 1 })).join(), frames[0].Object.keys({ y: 1 }).join(), {} instanceof frames[0].Object);' +
+      '</script>',
+    3,
+  );
+  assert.deepEqual(logs, ['frame0 true', 'frame0 true', 'x y true']);
+});
+
 test("what a canvas's toBlob callback throws is reported at the callback's window", async () => {
   const logs = await errors(
     '<canvas></canvas><iframe></iframe><script>' +
