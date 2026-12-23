@@ -367,9 +367,19 @@ export function useForms(options: FormsOptions): Forms {
       new WidgetBoxes({
         gone: (el) => {
           // a field that unmounts with the focus is forgotten rather than
-          // blurred, and the document is told it went
+          // blurred, and the document is told it went — but for one still
+          // in the document, whose widget is going for another, as a
+          // change of its `type` swaps it: the focus is owed to the
+          // element, and the widget that comes for it takes it with
+          // nothing told (`settleFocus`), or the rendering update's fixup
+          // lets it go where none comes
           const node = view.current;
-          if (node?.focusedElement === el) node.setFocus(null);
+          if (node?.focusedElement === el) {
+            if (connected(el)) {
+              owedTo.current = el;
+              lostTo.current = null;
+            } else node.setFocus(null);
+          }
           // and a select's menu goes with its widget
           if (picker.current === el) pickerChanged(el, false);
         },
@@ -1622,6 +1632,19 @@ class WidgetBoxes {
 }
 
 /**
+ * Whether a widget's click is the keyboard's: one of no count, or core's
+ * click for Space or Enter, which it synthesizes as a mouse's with a count
+ * of 1 and the key's event for its native one — what has a `keycode`.
+ */
+function byKeyboard(ev: unknown): boolean {
+  const { detail, nativeEvent } = ev as {
+    detail?: number;
+    nativeEvent?: Record<string, unknown> | null;
+  };
+  return !detail || (!!nativeEvent && 'keycode' in nativeEvent);
+}
+
+/**
  * Whether a node takes the focus: core's rule, which it keeps to itself
  * (`isFocusable` in its a11y.js) — `focusable` or a `tabIndex` where the
  * props say, and else the element's own default (a `<textinput>`'s) or a
@@ -1858,7 +1881,7 @@ function renderControl(
             el,
             {
               ...modifiersOf(ev),
-              ...(!(ev as { detail?: number }).detail && { detail: 0 }),
+              ...(byKeyboard(ev) && { detail: 0 }),
             },
             () => ctx.press(el),
           ),
