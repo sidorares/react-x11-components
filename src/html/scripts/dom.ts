@@ -60376,7 +60376,12 @@ export function installDom(
     if (typeof d.value === 'function') {
       const ours = d.value;
       d.value = { [name]: forward('value', ours) }[name];
-      Object.defineProperty(d.value, 'length', { value: ours.length });
+      // of the IDL's length: `pushState`'s and `replaceState`'s URL is
+      // optional
+      Object.defineProperty(d.value, 'length', {
+        value:
+          name === 'pushState' || name === 'replaceState' ? 2 : ours.length,
+      });
     } else {
       if (d.get) {
         const ours = d.get;
