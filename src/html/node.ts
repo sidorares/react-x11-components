@@ -29643,6 +29643,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
+      JSON.stringify(p.buttonLook) !== JSON.stringify(q.buttonLook) ||
       p.opacity !== q.opacity ||
       p.placeholderColor !== q.placeholderColor ||
       p.ink !== q.ink ||
