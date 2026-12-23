@@ -1933,6 +1933,27 @@ metric(
 );
 
 metric(
+  'what blends in an SVG image meets the image and not the page behind it',
+  async () => {
+    // an image is composited as one isolated group (CSS Compositing 1,
+    // 3.2): a rect that blends `difference` in it is drawn as it is, where
+    // it blended with the page under the image (WPT's css/compositing/svg/
+    // mix-blend-mode-in-svg-image)
+    const blends =
+      `<svg ${SVG_NS} width="20" height="20">` +
+      '<rect width="20" height="20" style="fill:#00ff00;mix-blend-mode:difference"/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}img{display:block}</style>' +
+        '<img src="b.svg" width="20" height="20">',
+      { 'b.svg': svgBytes(blends) },
+    );
+    await expectPixel(result.ctx, 10, 10, '#00ff00', {
+      message: 'green, and not its difference with the white page',
+    });
+  },
+);
+
+metric(
   "a mask-image url(#id)'s <mask> region in percentages of the box is the fractions they stand for",
   async () => {
     // in objectBoundingBox units, `x="10%"` is 0.1 of the box, as

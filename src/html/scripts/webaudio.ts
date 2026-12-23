@@ -135,6 +135,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const apply: Any = Reflect.apply;
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
+  /** Whether an `ArrayBuffer` is detached: a view on one cannot be made. */
+  const detached = (buffer: Any): boolean => {
+    try {
+      new U8(buffer);
+      return false;
+    } catch {
+      return true;
+    }
+  };
   const objectTag: Any = Object.prototype.toString;
   /** Whether a view is on a `SharedArrayBuffer`, which a Web IDL buffer
    *  source without `[AllowShared]` refuses. */
@@ -500,8 +509,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const v = float(value);
       const t = finite(endTime, 'double value');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      outsideCurves(p, t);
-      insertEvent(p, { kind: 'linear', time: t, value: v });
+      // an end gone by is now, as a start is (Web Audio 1, 1.6.2)
+      outsideCurves(p, past(p, t));
+      insertEvent(p, { kind: 'linear', time: past(p, t), value: v });
       return this;
     }
     exponentialRampToValueAtTime(value: Any, endTime: Any): Any {
@@ -510,8 +520,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(endTime, 'double value');
       if (v === 0) throw rangeError('An exponential ramp cannot reach 0.');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      outsideCurves(p, t);
-      insertEvent(p, { kind: 'exponential', time: t, value: v });
+      outsideCurves(p, past(p, t));
+      insertEvent(p, { kind: 'exponential', time: past(p, t), value: v });
       return this;
     }
     setTargetAtTime(target: Any, startTime: Any, timeConstant: Any): Any {
@@ -2691,6 +2701,24 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
             "Failed to execute 'decodeAudioData': parameter 1 is not of type 'ArrayBuffer'.",
           ),
         );
+      }
+      // a detached buffer is a DataCloneError, told to its error callback
+      // too (Web Audio 1, 1.1.8, decodeAudioData, step 3)
+      if (detached(audioData)) {
+        const error = domError(
+          'Cannot decode a detached ArrayBuffer.',
+          'DataCloneError',
+        );
+        if (typeof errorCallback === 'function') {
+          setTimer(() => {
+            try {
+              errorCallback(error);
+            } catch {
+              // a callback's throw is the page's
+            }
+          }, 0);
+        }
+        return P.reject(error);
       }
       return new P((resolve: Any, reject: Any) => {
         const decoded = decodeWav(audioData, c.sampleRate);

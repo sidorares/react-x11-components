@@ -1143,6 +1143,32 @@ test('decodeAudioData reads a WAV file at the context rate, and says it cannot r
   }
 });
 
+test('decodeAudioData refuses a detached buffer with a DataCloneError, told to its error callback too', async () => {
+  const logs = await run(`
+    var ctx = new AudioContext({ sampleRate: 8000 });
+    var data = new ArrayBuffer(4);
+    structuredClone({}, { transfer: [data] });
+    // a runtime with no ArrayBuffer.prototype.transfer, Node 20, cannot
+    // detach one in a page's realm, and has nothing here to refuse
+    log('detached', data.byteLength === 0);
+    if (data.byteLength !== 0) { await ctx.close(); return; }
+    var told = new Promise(function (go) {
+      ctx.decodeAudioData(data, null, function (e) { go(e); })
+        .catch(function (e) { log('rejected', e.name, e instanceof DOMException); });
+    });
+    var e = await told;
+    log('callback', e.name, e instanceof DOMException);
+    await ctx.close();
+  `);
+  if (logs.includes('detached|false')) return;
+  for (const line of [
+    'rejected|DataCloneError|true',
+    'callback|DataCloneError|true',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('a remote answer narrows a sender’s encodings to the rids its a=simulcast receives, and one with none to the first, which keeps its rid', async () => {
   const logs = await run(`
     function rids(sender) {
