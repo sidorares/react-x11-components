@@ -618,6 +618,19 @@ test('a ramp whose end has gone by ends now, as a ramp to the time the context i
   assert.equal(r, true);
 });
 
+test('an oscillator refuses a periodicWave that is no PeriodicWave, null among them', async () => {
+  // Web IDL: OscillatorOptions' periodicWave is a PeriodicWave, not nullable
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    out([
+      name(() => new OscillatorNode(ctx, { periodicWave: null })),
+      name(() => new OscillatorNode(ctx, { periodicWave: {} })),
+      name(() => new OscillatorNode(ctx, { periodicWave: new PeriodicWave(ctx) })),
+    ]);
+  `);
+  assert.deepEqual(r, ['TypeError', 'TypeError', 'none']);
+});
+
 test('an oscillator past Nyquist is silent, and a buffer source’s rate takes what is connected to its parameters', async () => {
   // Web Audio 1, 1.27 and 1.9.4: detune takes the oscillator over Nyquist
   // from frame 128 on; a constant source of 0.5 into playbackRate, whose
@@ -676,6 +689,21 @@ test('a buffer source played backwards loops the way it plays, and enters its bu
     [2, 1, 8, 7, 6, 5, 4, 3, 2, 1],
     [0, 8, 7, 6],
   ]);
+});
+
+test('a grain that starts between frames ends where its duration does, not a frame after', async () => {
+  // Web Audio 1, 1.9.5: sub-sample start, and a duration counted from it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const buffer = new AudioBuffer({ length: 128, sampleRate: 8000 });
+    buffer.getChannelData(0).fill(1);
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    source.connect(ctx.destination);
+    source.start(3.1 / 8000, 0, 34.1 / 8000);
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([data[3], data[4], data[37], data[38]]);
+  `);
+  assert.deepEqual(r, [0, 1, 1, 0]);
 });
 
 test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
@@ -951,6 +979,25 @@ test('cancelAndHoldAtTime ends a ramp under way where it is, and holds what came
     out([ramp[1024], ramp[2048], ramp[4000], curve[2048], curve[2300]]);
   `);
   assert.deepEqual(r, [0.25, 0.5, 0.5, 0.5, 0.5]);
+});
+
+test('quad up-mixed to 5.1 puts its surrounds in 5.1’s and leaves centre and LFE silent', async () => {
+  // Web Audio 1, 1.5.5's speakers up-mix
+  const r = await said(`
+    const ctx = new OfflineAudioContext(6, 128, 8000);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 4 });
+    const sources = [1, 2, 3, 4].map((v, k) => {
+      const source = new ConstantSourceNode(ctx, { offset: v });
+      source.connect(merger, 0, k);
+      return source;
+    });
+    const gain = new GainNode(ctx, { channelCount: 6, channelCountMode: 'explicit' });
+    merger.connect(gain).connect(ctx.destination);
+    sources.forEach((source) => source.start());
+    const b = await ctx.startRendering();
+    out([0, 1, 2, 3, 4, 5].map((ch) => b.getChannelData(ch)[64]));
+  `);
+  assert.deepEqual(r, [1, 2, 0, 0, 3, 4]);
 });
 
 test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
@@ -1251,6 +1298,40 @@ test('what a worklet’s port posts reaches the page made in the page’s realm,
     true,
     true,
     'undefined',
+  ]);
+});
+
+test('a worklet’s port moves buffers alone: an array or a typed array in its transfer list is a DataCloneError', async () => {
+  // HTML 2.7.3, as WPT's audioworkletprocessor-process-frozen-array has it
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module(\`
+      registerProcessor('moves', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const tries = (list) => {
+            try { this.port.postMessage(1, list); return 'none'; } catch (e) { return e.name; }
+          };
+          const data = new Float32Array(4);
+          this.port.postMessage([tries([[1]]), tries([data]), tries([data.buffer]),
+            tries({ transfer: [data.buffer, data.buffer] })]);
+        }
+      });
+    \`));
+    const node = new AudioWorkletNode(ctx, 'moves');
+    const got = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => { if (Array.isArray(e.data)) { got.push(e.data); go(); } };
+    });
+    out(got[0]);
+  `);
+  assert.deepEqual(r, [
+    'DataCloneError',
+    'DataCloneError',
+    'none',
+    'DataCloneError',
   ]);
 });
 

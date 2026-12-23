@@ -541,6 +541,37 @@ test("::part() reaches a shadow tree's parts from outside, over the tree's own r
   assert.notStrictEqual(styleOf(el, 'hidden').color, '#ff0000');
 });
 
+test("::part() reaches a part's ::first-line, ::first-letter, ::selection and ::placeholder, over the tree's own rules", async () => {
+  // CSS Shadow Parts 1, 4.2: the pseudo-elements of a part a rule outside
+  // its tree names are styled by it, which no index holds
+  const { node } = await render(
+    '<style>' +
+      'x-host::part(line)::first-line { color: #00ff00 }' +
+      'x-host::part(letter)::first-letter { color: #00ff00 }' +
+      'x-host::part(sel)::selection { color: #00ff00 }' +
+      'x-host::part(hint)::placeholder { color: #00ff00 }' +
+      '</style>' +
+      '<x-host><template shadowrootmode="open"><style>' +
+      '#line::first-line, #letter::first-letter, #sel::selection,' +
+      ' #hint::placeholder { color: #ff0000 }' +
+      '</style><div id="line" part="line">a<br>b</div>' +
+      '<div id="letter" part="letter">c</div>' +
+      '<div id="sel" part="sel">d</div>' +
+      '<input id="hint" part="hint" placeholder="e">' +
+      '</template></x-host>',
+  );
+  const el = view(node);
+  for (const [id, pseudo] of [
+    ['line', 'first-line'],
+    ['letter', 'first-letter'],
+    ['sel', 'selection'],
+    ['hint', 'placeholder'],
+  ]) {
+    const style = el.computedStyle(deepById(el.document, id)!, pseudo);
+    assert.strictEqual(style?.color, 'rgb(0, 255, 0)', `::${pseudo}`);
+  }
+});
+
 test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {
   // CSS Cascade 6, 2.5 and CSS Shadow Parts 1: the host compound of
   // `:scope::part(a)` was compiled as no scoped rule's, so its `:scope` was

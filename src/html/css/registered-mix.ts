@@ -195,7 +195,7 @@ function readList(
   const items = shape.list
     ? text
         .trim()
-        .split(shape.list === ',' ? /\s*,\s*/ : /\s+(?![^(]*\))/)
+        .split(shape.list === ',' ? /\s*,\s*(?![^(]*\))/ : /\s+(?![^(]*\))/)
         .filter(Boolean)
     : [text];
   const out: Part[] = [];
@@ -236,6 +236,15 @@ export function mixRegistered(
   b: string,
   q: number,
 ): string | null {
+  // a combination, `<number>+ | <transform-list>`, runs as the type both
+  // ends are of: each the first alternative it is (CSS Properties and
+  // Values 1, 2.6), so a `<transform-function>` and a `<transform-list>`
+  // of two functions, or a keyword and a list, go over
+  const alternatives = typedAlternatives(syntax);
+  if (alternatives) {
+    const alt = sameAlternative(alternatives, a, b);
+    return alt === null ? null : mixRegistered(alt, a, b, q);
+  }
   const transform = transformShapeOf(syntax);
   if (transform) return mixTransforms(transform, a, b, q);
   return zip(syntax, a, b, 1 - q, q);
@@ -251,9 +260,20 @@ export function addRegistered(
   value: string,
   accumulate = false,
 ): string | null {
+  const alternatives = typedAlternatives(syntax);
+  if (alternatives) {
+    const alt = sameAlternative(alternatives, under, value);
+    return alt === null ? null : addRegistered(alt, under, value, accumulate);
+  }
   const transform = transformShapeOf(syntax);
   if (transform) {
     if (transform.type === 'list' && !accumulate) {
+      if (
+        !readTransforms(transform, under) ||
+        !readTransforms(transform, value)
+      ) {
+        return null;
+      }
       return `${under.trim()} ${value.trim()}`;
     }
     return accumulateTransforms(transform, under, value);
@@ -263,7 +283,40 @@ export function addRegistered(
 
 /** Whether a syntax is one `mixRegistered` interpolates. */
 export function mixesRegistered(syntax: string): boolean {
+  const alternatives = typedAlternatives(syntax);
+  if (alternatives) return alternatives.some(mixesRegistered);
   return shapeOf(syntax) !== null || transformShapeOf(syntax) !== null;
+}
+
+/** The types a combination syntax names, its keywords left out, or null
+ *  for a syntax of one alternative. */
+function typedAlternatives(syntax: string): string[] | null {
+  if (!syntax.includes('|')) return null;
+  return syntax
+    .split('|')
+    .map((alt) => alt.trim())
+    .filter((alt) => alt.startsWith('<'));
+}
+
+/** The alternative two values are each first of, or null where they are
+ *  of two, or of none that is a type: a keyword is none. */
+function sameAlternative(
+  alternatives: readonly string[],
+  a: string,
+  b: string,
+): string | null {
+  const of = (value: string): string | null =>
+    alternatives.find((alt) => isOf(alt, value)) ?? null;
+  const alt = of(a);
+  return alt !== null && alt === of(b) ? alt : null;
+}
+
+/** Whether a value is one of a syntax of one type, alone or listed. */
+function isOf(syntax: string, value: string): boolean {
+  const transform = transformShapeOf(syntax);
+  if (transform) return readTransforms(transform, value) !== null;
+  const shape = shapeOf(syntax);
+  return shape !== null && readList(shape, value) !== null;
 }
 
 // Transforms: a `<transform-function>` or a list of them, as the computed
@@ -406,8 +459,7 @@ function mixTransforms(
   if (!x || !y || x.length !== y.length) return null;
   const out: string[] = [];
   for (let i = 0; i < x.length; i += 1) {
-    const f = x[i];
-    const g = y[i];
+    const [f, g] = padded(x[i], y[i]);
     if (f.length === g.length && f.every((fn, j) => alike(fn, g[j]))) {
       out.push(
         writeFns(
@@ -428,6 +480,34 @@ function mixTransforms(
     out.push(writeMatrix(interpolateMatrix4(m, n, q)));
   }
   return writeTransforms(shape, out);
+}
+
+/**
+ * Two lists of functions, the shorter made as long as the other with the
+ * identity functions of what the other has there, where what both have
+ * is alike pair for pair (CSS Transforms 1, 9): `translateX(100px)
+ * scale(2)` runs to `translateX(100px) scale(2) translateX(300px)
+ * scale(3)` function by function, where as matrices it turned. As given
+ * where they are not.
+ */
+function padded(f: readonly Fn[], g: readonly Fn[]): [Fn[], Fn[]] {
+  if (f.length === g.length) return [[...f], [...g]];
+  const [short, long] = f.length < g.length ? [f, g] : [g, f];
+  if (!short.every((fn, i) => alike(fn, long[i]))) return [[...f], [...g]];
+  const extra: Fn[] = [];
+  for (const fn of long.slice(short.length)) {
+    const name = fn.name.toLowerCase();
+    if (name.startsWith('matrix') || name === 'perspective') {
+      return [[...f], [...g]];
+    }
+    const one = name.startsWith('scale');
+    extra.push({
+      name: fn.name,
+      args: fn.args.map((arg) => ({ n: one ? 1 : 0, unit: arg.unit })),
+    });
+  }
+  const filled = [...short, ...extra];
+  return f.length < g.length ? [filled, [...g]] : [[...f], filled];
 }
 
 /** `value` accumulated onto `under`, function by function (CSS

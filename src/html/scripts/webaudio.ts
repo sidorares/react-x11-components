@@ -1055,6 +1055,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       super(TOKEN);
       const c = contextOf(context, 'OscillatorNode');
       const o = dict(options, 'OscillatorOptions');
+      // a PeriodicWave, which null is not (Web IDL's dictionary member)
+      if (o.periodicWave !== undefined && !isA(o.periodicWave, 'wave')) {
+        throw typeError(
+          "Failed to read the 'periodicWave' property from 'OscillatorOptions': The provided value is not of type 'PeriodicWave'.",
+        );
+      }
       const type =
         o.type === undefined
           ? 'sine'
@@ -3800,8 +3806,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           addTo(out[0], input[0]);
           addTo(out[1], input[0]);
         }
+      } else if (from === 4 && to === 6) {
+        // quad into 5.1: its surrounds into 5.1's, its centre and LFE
+        // silent (Web Audio 1, 1.5.5)
+        addTo(out[0], input[0]);
+        addTo(out[1], input[1]);
+        addTo(out[4], input[2]);
+        addTo(out[5], input[3]);
       } else {
-        // stereo or quad into what has more: its channels where they are
+        // stereo into quad or 5.1: its channels where they are
         for (let ch = 0; ch < from; ch += 1) addTo(out[ch], input[ch]);
       }
       return;
@@ -4080,7 +4093,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           else if (n.loop && step < 0 && n.pos < ls) n.pos = ls;
           else if (!n.loop && step < 0 && n.pos > length) n.pos = length;
           n.pos += (frame - n.start * rate) * step;
-          n.played = 0;
+          // how much of its duration that fraction of a frame already took
+          n.played = (frame - n.start * rate) * abs(step);
         }
         if (n.length !== null && n.played >= n.length * b.sampleRate - 1e-9) {
           n.done = true;

@@ -1509,6 +1509,26 @@ test("where the context runs no filter, what is behind a box with a backdrop fil
   });
 });
 
+test("an inline box's backdrop filter is drawn under each of its fragments", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // an inline box was passed over, and drew no backdrop at all, and one with
+  // nothing else to draw had no fragments to draw one under (WPT's
+  // backdrop-filter-inline-positioning)
+  const result = await drawn(
+    '<style>body { margin: 0 }' +
+      ' span { backdrop-filter: invert(1); padding: 30px; line-height: 20px }' +
+      ' div { padding: 40px; background: #ffa500 }</style>' +
+      '<div><span>x</span></div>',
+  );
+  // the span's padding box starts at the div's padding, 40px in
+  await waitForPixel(result.ctx, 50, 50, '#005aff', {
+    message: 'orange, inverted, in its padding',
+  });
+  await waitForPixel(result.ctx, 20, 50, '#ffa500', {
+    message: 'and none before it',
+  });
+});
+
 test('where backdrops are read back, a backdrop-filter of one url() is that <filter> run over what is behind the box', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // a url() had the backdrop dropped: no context's filter runs one (WPT's

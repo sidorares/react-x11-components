@@ -516,12 +516,30 @@ export function workletScope(
     constructor() {
       throw new TypeError('Illegal constructor');
     }
-    postMessage(message: Any): void {
+    postMessage(message: Any, transfer: Any = undefined): void {
       const s = portState(this);
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.",
         );
+      }
+      // what it moves may be buffers alone, each once: an Array, a typed
+      // array or anything else is no transferable object (HTML 2.7.3)
+      const list =
+        transfer === undefined || transfer === null
+          ? []
+          : typeof transfer === 'object' && !(iterator in transfer)
+            ? (transfer.transfer ?? [])
+            : transfer;
+      const moved = new SetOf<Any>();
+      for (const item of list) {
+        if (
+          apply(objectToString, item, []) !== '[object ArrayBuffer]' ||
+          moved.has(item)
+        ) {
+          throw cloneError('A value in the transfer list');
+        }
+        moved.add(item);
       }
       const text = serialize(message);
       if (!s.closed) outbox.push([s.id, text]);

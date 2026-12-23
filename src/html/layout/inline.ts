@@ -8372,7 +8372,9 @@ export function inlineDecoration(
     // a clip-path is measured in its first fragment (`inlineClipPath`), and
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||
-    masked(s);
+    masked(s) ||
+    // and a backdrop is drawn under its fragments (`paintBackdrop`)
+    (s.backdropFilter?.length ?? 0) > 0;
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
   const face = faceExtent(fonts, s);
