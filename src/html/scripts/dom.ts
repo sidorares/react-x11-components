@@ -30880,6 +30880,15 @@ export function installDom(
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
+    // an `at-rule()`'s keyword as an identifier is serialized, with no
+    // white space around it (CSS Conditional 5, 6.2; WPT's at-supports-at-
+    // rule-serialization): `at-rule( @--\31 23 )` is `at-rule(@--123)`
+    override get conditionText(): string {
+      return conditionOf(this._text).replace(
+        /(?<![\w-])at-rule\(\s*@((?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F]|[^\s)\\])+)\s*\)/gi,
+        (whole, name: string) => `at-rule(@${cssEscape(unescapeIdent(name))})`,
+      );
+    }
     override _prelude(): string {
       return `@supports ${this.conditionText}`;
     }

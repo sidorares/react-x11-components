@@ -1525,3 +1525,18 @@ test('a calculation where an <integer> is taken is rounded to one, and a number 
   );
   assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
 });
+
+test("a supports rule's at-rule() reads back with its keyword serialized and no space around it", async () => {
+  // CSS Conditional 5, 6.2 (WPT's at-supports-at-rule-serialization)
+  const out = await inPage(
+    '',
+    `var sheet = new CSSStyleSheet();
+     sheet.replaceSync('@supports at-rule( @supports ) {} @supports at-rule(@--\\\\31 23) {} @supports at-rule(@\\\\31 23) {}');
+     return [].map.call(sheet.cssRules, function (r) { return r.conditionText; });`,
+  );
+  assert.deepEqual(out, [
+    'at-rule(@supports)',
+    'at-rule(@--123)',
+    'at-rule(@\\31 23)',
+  ]);
+});
