@@ -8587,7 +8587,10 @@ scroll at a document's load does not yet.
   stands, after a `pushState`, which the page's tree does not have, and its
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
-  is its referrer.
+  is its referrer. Where nothing sent it, a frame is referred by the document
+  its element is in (`_frameReferral`, `documentHolding`), which for a frame
+  in a frame's document with no realm of its own is that document, never the
+  page.
   **`about:srcdoc` is no address**: a navigation that reaches
   `navigateFrame` with it — the one the attribute starts, a step back to an
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
