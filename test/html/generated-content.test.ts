@@ -1105,6 +1105,26 @@ metric(
 );
 
 metric(
+  'an item with no line of its own holding a float sets its outside marker off its own edge, not past the float',
+  async () => {
+    // Chrome sets such a marker before what the item holds is laid out, so
+    // its own floats do not move it (WPT's display-flow-root-list-item-001)
+    const { node } = await render(
+      '<style>body{margin:0}.f{float:left;width:20px;height:40px}</style>' +
+        '<ul style="margin:0;padding:0 0 0 100px">' +
+        '<li id="a" style="display:flow-root list-item"><div class="f"></div></li>' +
+        '<li id="b"></li></ul>',
+      400,
+    );
+    const el = view(node);
+    type Marked = LaidBox & { marker: { x: number } | null };
+    const x = (id: string) => (boxOf(el, id) as Marked).marker!.x;
+    assert.ok(x('a') < 100, `${x('a')}`);
+    assert.ok(Math.abs(x('a') - x('b')) < 0.5, `${x('a')} ${x('b')}`);
+  },
+);
+
+metric(
   'a relatively positioned ::before moves, in a document where nothing else does',
   async () => {
     // the pass that moves relative boxes runs only where the build found
