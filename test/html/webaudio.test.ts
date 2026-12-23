@@ -577,6 +577,29 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a ramp whose end has gone by ends now, as a ramp to the time the context is at', async () => {
+  // Web Audio 1, 1.6.2, as WPT's retrospective ramps have it
+  const r = await said(`
+    const render = async (endOf) => {
+      const ctx = new OfflineAudioContext(1, 1024, 8000);
+      const source = new ConstantSourceNode(ctx);
+      const gain = new GainNode(ctx);
+      source.connect(gain).connect(ctx.destination);
+      ctx.suspend(128 / 8000).then(() => {
+        gain.gain.linearRampToValueAtTime(0.1, endOf(ctx.currentTime));
+        gain.gain.exponentialRampToValueAtTime(0.9, 1024 / 8000);
+        ctx.resume();
+      });
+      source.start();
+      return Array.from((await ctx.startRendering()).getChannelData(0).slice(128));
+    };
+    const late = await render((now) => now / 2);
+    const now = await render((now) => now);
+    out(late.every((v, i) => v === now[i]) && late[0] !== late[800]);
+  `);
+  assert.equal(r, true);
+});
+
 test('an oscillator past Nyquist is silent, and a buffer source’s rate takes what is connected to its parameters', async () => {
   // Web Audio 1, 1.27 and 1.9.4: detune takes the oscillator over Nyquist
   // from frame 128 on; a constant source of 0.5 into playbackRate, whose

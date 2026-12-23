@@ -1528,6 +1528,27 @@ test('where backdrops are read back, a backdrop-filter of one url() is that <fil
   });
 });
 
+test("where backdrops are read back, a later box reads what is behind it with the earlier boxes' backdrops in it", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // each read of a backdrop is a paint away: the later box was read while
+  // the earlier box's was on its way, and kept that for good, so a card
+  // over an inverted page showed the page inverted once and not twice
+  // (WPT's backdrop-filter-over-earlier-backdrop-filter)
+  const result = await drawn(
+    '<style>body { margin: 0; background: #ffffff }' +
+      ' div { position: absolute; top: 0; height: 40px }' +
+      ' #under { left: 0; width: 80px; background: #ff0000 }' +
+      ' #first, #second { backdrop-filter: invert(1) }' +
+      ' #first { left: 0; width: 80px } #second { left: 40px; width: 40px }' +
+      '</style><div id="under"></div><div id="first"></div><div id="second"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 20, 20, '#00ffff', { message: 'inverted once' });
+  await waitForPixel(ctx, 60, 20, '#ff0000', {
+    message: 'inverted again, over the first backdrop',
+  });
+});
+
 test("a box's filter takes in its backdrop, where the filter and the backdrop are both read back", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Filter Effects 2, 3: the backdrop is part of the box's content, which
