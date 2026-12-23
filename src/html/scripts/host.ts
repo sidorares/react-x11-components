@@ -15308,7 +15308,9 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
       },
     ],
     [

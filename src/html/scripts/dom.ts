@@ -35329,12 +35329,7 @@ export function installDom(
       return wrap(Number(call('byId', str(id), this._id)));
     }
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
-      if (this._type && this._type !== 'application/xhtml+xml') {
-        throw new DOMException(
-          "Failed to execute 'execCommand' on 'Document': execCommand is only supported on HTML documents.",
-          'InvalidStateError',
-        );
-      }
+      htmlCommands(this, 'execCommand');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
@@ -35342,6 +35337,7 @@ export function installDom(
       return editingCommand(this, name, str(value));
     }
     queryCommandEnabled(id: Any): boolean {
+      htmlCommands(this, 'queryCommandEnabled');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandEnabled(name);
       const field = fieldFor(name);
@@ -35349,22 +35345,26 @@ export function installDom(
       return askEditing(this, 'queryCommandEnabled', name, false);
     }
     queryCommandIndeterm(id: Any): boolean {
+      htmlCommands(this, 'queryCommandIndeterm');
       const name = commandName(id);
       if (commandField()) return false;
       return askEditing(this, 'queryCommandIndeterm', name, false);
     }
     queryCommandState(id: Any): boolean {
+      htmlCommands(this, 'queryCommandState');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return false;
       return askEditing(this, 'queryCommandState', name, false);
     }
     queryCommandSupported(id: Any): boolean {
+      htmlCommands(this, 'queryCommandSupported');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandSupported(name);
       if (name === 'undo' || name === 'redo') return true;
       return EDITING().queryCommandSupported(name);
     }
     queryCommandValue(id: Any): string {
+      htmlCommands(this, 'queryCommandValue');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return '';
       return askEditing(this, 'queryCommandValue', name, '');
@@ -63776,6 +63776,20 @@ export function installDom(
     return null;
   };
   /** The name a page gave a command, as it is compared (ASCII caseless). */
+  /** The editing commands are an HTML document's (HTML 6.9.2, `execCommand`
+   *  and the `queryCommand` methods): in any other an `InvalidStateError`,
+   *  an XHTML one aside, as before. */
+  const htmlCommands = (doc: Any, method: string): void => {
+    // a document made to show an image or a media file is HTML whatever
+    // type it says it shows, and none of those is XML
+    const type = str(doc.contentType);
+    if (/xml/i.test(type) && type !== 'application/xhtml+xml') {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': ${method} is only supported on HTML documents.`,
+        'InvalidStateError',
+      );
+    }
+  };
   const commandName = (id: Any): string => str(id).toLowerCase();
   /** A clipboard command, which only a host with a clipboard does. */
   const commandSupported = (_name: string): boolean => hasClipboard();
