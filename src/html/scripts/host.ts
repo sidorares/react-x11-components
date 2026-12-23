@@ -1164,6 +1164,10 @@ export interface HandleInternals {
   /** Whether something of the window around the document has core's focus:
    *  the application's own field, which autofocus leaves it in. */
   focusOutside(): boolean;
+  /** Whether a style sheet the parser made holds the document's scripts
+   *  back now (HTML's "has a style sheet that is blocking scripts"), which
+   *  autofocus waits on. */
+  scriptsBlocked?(): boolean;
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
@@ -21905,6 +21909,14 @@ export class DomHost {
     ) {
       done();
       return -1;
+    }
+    // a style sheet that blocks scripts holds the candidates back too, so
+    // that what it styles is what decides which takes the focus (HTML
+    // 6.6.5, step 2; WPT's spin-by-blocking-style-sheet): looked at again
+    // on a timer, since nothing else says it is in
+    if (this._handle.scriptsBlocked?.()) {
+      setTimeout(() => this._wakeForAutofocus(), 30);
+      return 0;
     }
     while (list.length) {
       const el = list.shift()!;

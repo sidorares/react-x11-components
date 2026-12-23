@@ -1068,6 +1068,10 @@ export function useForms(options: FormsOptions): Forms {
     if (autofocusProcessed(document)) return;
     const wants = rects.find((r) => attr(r.element, 'autofocus') !== undefined);
     if (!wants) return;
+    // nor while a style sheet blocks scripts, whose rules may hide the
+    // candidate (HTML 6.6.5, step 2): the controls are reported again once
+    // it is in, and asked again then
+    if (view.current?.scriptsBlocked()) return;
     autofocused.current = document;
     let top: DrawnNode | null = view.current as unknown as DrawnNode;
     while (top?.parent) top = top.parent as DrawnNode;
