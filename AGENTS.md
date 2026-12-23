@@ -10735,6 +10735,14 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run.
 
+**An image or a media file served at the top is a document that shows it**
+(`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the
+body for an image that is no XML, and one `<video>` for audio and video,
+whatever the bytes read as text, its type in `MEDIA_DOCUMENTS`, which
+`document.contentType` reads, and in no-quirks mode. A frame's is the same
+markup (`_frameLoaded`), so **anything new a media document holds goes in
+`mediaDocumentHtml`**, for both.
+
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,
 `xml-prolog.ts`). `xmlTree` is the one XML reader in the package, for a top-level
