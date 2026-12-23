@@ -8629,7 +8629,12 @@ order.
   current entry of its origin) — an index, a key looked up, `canGoBack`,
   `back()` — while `history` counts and steps through all of them; with no
   session the two are one list, which is why every test of a document's
-  own history passed either way. A frame's initial `about:blank` has its
+  own history passed either way. A scroll restoration mode is an entry's
+  (`SessionEntry.manual`, HTML 7.4.1), which a same-document push or replace
+  copies and a traversal reads, so **anything that makes a session record
+  of an entry keeps `manual`** (`sessionRecordOf`, `seedEntry`,
+  `writeSession`), or a page's `manual` comes back `auto` from a step.
+  A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
