@@ -1597,6 +1597,20 @@ export function closeBrackets(value: string): string {
   return open.length ? value + open.reverse().join('') : value;
 }
 
+/**
+ * Whether a value is a `<declaration-value>` (CSS Syntax 3, 4.1): no bad
+ * string or bad URL, no bracket closed that nothing opened, and no `;` or
+ * `!` outside brackets — what a registered property's initial value has
+ * to be (CSS Properties and Values 1, 3.1; WPT's register-property-
+ * syntax-parsing).
+ */
+export function isDeclarationValue(value: string): boolean {
+  if (unbalanced(value)) return false;
+  if (topLevel(value, ';') >= 0 || topLevel(value, '!') >= 0) return false;
+  // an unquoted url() with a quote or a bracket in it is a bad URL
+  return !/(?<![\w-])url\(\s*[^\s'")][^)]*?['"(]/i.test(value);
+}
+
 /** Whether a bracket closes that nothing opened, which no value holds. */
 export function unbalanced(value: string): boolean {
   const open: string[] = [];

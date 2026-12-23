@@ -6715,3 +6715,28 @@ test("a var()'s fallback that comes to revert-layer or revert-rule on a custom p
     ['PASS', 'PASS', undefined],
   );
 });
+
+test('a declaration value has no bad string or URL, no stray bracket and no top-level ; or !', async () => {
+  // CSS Syntax 3, 4.1 (WPT's register-property-syntax-parsing): what a
+  // registered property's initial value has to be
+  const { isDeclarationValue } = await import('../../src/html/css/vars.js');
+  for (const ok of [
+    'foo',
+    'a (b) [c] {d}',
+    '"x;y!"',
+    'url(a.png)',
+    "url('a b')",
+  ]) {
+    assert.ok(isDeclarationValue(ok), ok);
+  }
+  for (const bad of [
+    ')',
+    '([)]',
+    'whee!',
+    'semi;colon',
+    '"\n',
+    "url(moo '')",
+  ]) {
+    assert.ok(!isDeclarationValue(bad), bad);
+  }
+});
