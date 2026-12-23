@@ -57592,9 +57592,10 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
-    /** The navigation of a `javascript:` URL whose task has yet to run,
-     *  which a navigation to another document takes the place of. */
-    javascriptNav?: object | null;
+    /** How many navigations to another document the session has started,
+     *  which a `javascript:` URL whose task has yet to run gives way to
+     *  where one starts after it (`navigateToJavascript`). */
+    leftFor?: number;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -59247,12 +59248,11 @@ export function installDom(
         s.ctx.ran?.();
       }
     };
-    // its navigation, which a later navigation of the navigable to another
-    // document takes the place of before its task runs (HTML 7.4.2.2,
-    // "navigate to a javascript: URL": the ongoing navigation is no longer
-    // its navigation ID)
-    const id = {};
-    s.javascriptNav = id;
+    // a later navigation of the navigable to another document takes its
+    // place before its task runs (HTML 7.4.2.2, "navigate to a javascript:
+    // URL": the ongoing navigation is no longer its navigation ID), and
+    // another `javascript:` URL does not
+    const left = s.leftFor ?? 0;
     if (now) queueMicrotask(run);
     else {
       call('loadDelayed', true);
@@ -59260,8 +59260,7 @@ export function installDom(
     }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
-      if (s.javascriptNav !== id) return;
-      s.javascriptNav = null;
+      if ((s.leftFor ?? 0) !== left) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
         // the documents it unloads are not asked first: no `beforeunload`
@@ -59338,7 +59337,7 @@ export function installDom(
     if (!fragment && !downloading) cancelPlanned(s);
     // and the `javascript:` URL it was sent to before, whose task has yet
     // to run (`navigateToJavascript`)
-    if (!fragment) s.javascriptNav = null;
+    if (!fragment) s.leftFor = (s.leftFor ?? 0) + 1;
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
