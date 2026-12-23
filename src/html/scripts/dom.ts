@@ -73680,6 +73680,15 @@ export function installDom(
     cspOf.queueReport('test', str(url), { message: str(message) });
     return true;
   });
+  // a report the host made for the document's observers, of a type that
+  // is no violation of its Content Security Policy: an integrity policy's
+  // (SRI 2), its body as JSON
+  entry('__queueReport', () => {
+    const [type, url, body] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport(str(type), str(url), JSON.parse(str(body)));
+    return true;
+  });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {
     const [said] = input();

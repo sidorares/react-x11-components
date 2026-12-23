@@ -3440,6 +3440,18 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A document's integrity policies are asked before a script or a sheet is
+asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
+`Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
+as structured fields, hold their destinations to metadata a request can
+check, of a known algorithm and not `no-cors`. A violation of either is an
+`integrity-violation` report to each endpoint its policy names and to the
+page's observers (`__queueReport`), and of the enforced one a network error.
+A script is asked in the runner's `_scriptFrom`, a sheet in `throughWorker`,
+whose request says nothing of CORS, so its link's `crossorigin` is its mode:
+**anything new that fetches a script or a sheet for an element asks
+`integrityBlocked` there too**.
+
 **A script's body is checked before it runs, and reported by hash after**
 (`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
 says, or of another origin's with no CORS, is a network error and runs
