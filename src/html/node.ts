@@ -5253,6 +5253,15 @@ export class HtmlViewNode extends Node {
       if (shape !== null) {
         this._resources.request({ url: shape, kind: 'image', element });
       }
+      // and a document a `filter` names another's `<filter>` in, which a
+      // browser fetches as an image (WPT's content-security-policy
+      // img-src/css-filter-blocked)
+      for (const f of box.style.filter ?? []) {
+        if (f.fn !== 'url' || f.url[0] === '#') continue;
+        const hash = f.url.indexOf('#');
+        const url = hash < 0 ? f.url : f.url.slice(0, hash);
+        this._resources.request({ url, kind: 'image', element }, true);
+      }
       // and each mask layer's, which is an image as a background's is
       for (const image of box.style.mask.images) {
         const url = urlOf(image);
