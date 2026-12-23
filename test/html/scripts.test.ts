@@ -15904,6 +15904,26 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
+test("a scroll restoration mode is its entry's: pushState and replaceState copy it, and a traversal shows the entry's", async () => {
+  // HTML 7.4.1 and 7.4.6.2: WPT's scroll-restoration-navigation-samedoc
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; history.pushState(null, "", "#1"); history.scrollRestoration = "manual";' +
+      'history.pushState(null, "", "#2"); r.push(history.scrollRestoration);' +
+      'history.scrollRestoration = "auto"; history.replaceState(null, "", "#3");' +
+      'r.push(history.scrollRestoration);' +
+      'addEventListener("hashchange", function () { r.push(location.hash, history.scrollRestoration);' +
+      '  if (location.hash === "#1") document.getElementById("out").textContent = r.join("|");' +
+      '  else history.back(); });' +
+      'history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'manual|auto|#1|manual',
+  );
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
@@ -20390,6 +20410,35 @@ test('what content-visibility: auto skips is visible to checkVisibility but wher
       '</script>',
   );
   assert.equal(doc.text('out'), 'a:101 n:000 v:100');
+});
+
+test('a CSS animation in what content-visibility skips tells no event and holds its finish till it is shown', async () => {
+  // CSS Containment 2, 4.1, as Chromium has it (WPT's animation-display-
+  // lock): what animates there is not updated, so its events wait and its
+  // finished does not resolve with the passage of time, where they ran on
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      '#t { animation: f 100ms linear }</style>' +
+      '<div id="c" style="contain: style layout paint"><div id="t">t</div></div>' +
+      '<p id="out"></p><script>' +
+      'var said = [], t = document.getElementById("t"), c = document.getElementById("c");' +
+      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility) });' +
+      'var a = t.getAnimations()[0];' +
+      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility) });' +
+      'a.ready.then(function () {' +
+      '  c.style.contentVisibility = "hidden";' +
+      '  setTimeout(function () {' +
+      '    said.push("hidden");' +
+      '    c.style.contentVisibility = "visible";' +
+      '    setTimeout(function () { document.getElementById("out").textContent = said.join("|") }, 300);' +
+      '  }, 300);' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'hidden|end visible|finished visible',
+  );
 });
 
 test('a display: contents element measures as no box, though the text it holds is drawn under its name', async () => {

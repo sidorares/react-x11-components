@@ -1817,3 +1817,26 @@ test('a logical edge or axis in a scroll-state() query is read in the containerâ
     true,
   );
 });
+
+test('scroll-state(snapped) holds on the axes the container is its scroll containerâ€™s snap target on', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-snapped-*): it answered
+  // false whatever the snap
+  const { scrollStateHolds, NO_SCROLL_STATES, TOP_EDGE, BOTTOM_EDGE } =
+    await import('../../src/html/css/containers.js');
+  const state = (snapped: number, writingMode = 'horizontal-tb') => ({
+    ...NO_SCROLL_STATES,
+    snapped,
+    writingMode,
+  });
+  const y = TOP_EDGE | BOTTOM_EDGE;
+  assert.strictEqual(scrollStateHolds('snapped: y', state(y)), true);
+  assert.strictEqual(scrollStateHolds('snapped: block', state(y)), true);
+  assert.strictEqual(
+    scrollStateHolds('snapped: inline', state(y, 'vertical-rl')),
+    true,
+  );
+  assert.strictEqual(scrollStateHolds('snapped: x', state(y)), false);
+  assert.strictEqual(scrollStateHolds('snapped: both', state(y)), false);
+  assert.strictEqual(scrollStateHolds('snapped', state(y)), true);
+  assert.strictEqual(scrollStateHolds('snapped: none', state(0)), true);
+});

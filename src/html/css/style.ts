@@ -3284,6 +3284,11 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     zoomLen(style.perspectiveOrigin[0], r),
     zoomLen(style.perspectiveOrigin[1], r),
   ];
+  // and an animation's range offsets (WPT's zoom/animation-range)
+  const edge = (e: RangeEdge): RangeEdge =>
+    e.offset === 0 ? e : { ...e, offset: zoomLen(e.offset, r) };
+  out.animationRangeStart = style.animationRangeStart.map(edge);
+  out.animationRangeEnd = style.animationRangeEnd.map(edge);
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }
@@ -4559,7 +4564,14 @@ export function applyDeclaration(
     case 'clip-path':
     case '-webkit-clip-path': {
       const path = parseClipPath(value, ctx);
-      if (path !== undefined) style.clipPath = path;
+      // a circle's or an ellipse's centre said only where the value said
+      // it, as its computed value writes it
+      if (path !== undefined) {
+        style.clipPath =
+          path && path.shape === 'basic' && !saysWhere(value)
+            ? { ...path, atGiven: false }
+            : path;
+      }
       return;
     }
     case 'scroll-snap-type': {
