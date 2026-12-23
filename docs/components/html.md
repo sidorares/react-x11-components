@@ -2261,6 +2261,9 @@ them, and to another peer the host can reach.
   A stream source renders its track into its context's graph a quantum at
   a time, what the host's source gives taken to the context's rate, so a
   worklet or a script processor after it hears it as an analyser does.
+  It holds a few hundredths of a second of what the host has given before
+  it plays, and more each time it runs dry, up to a quarter of a second,
+  so it does not go silent and sound by turns as the host's timers run.
   A `MediaStreamTrackAudioSourceNode` renders the audio track it is handed
   the same way, and takes nothing that is no audio track.
   A script processor is told `audioprocess` with each block of its input
@@ -4211,7 +4214,7 @@ The active cues of a video's showing subtitles and captions are drawn over it, a
 - one whose lines do not snap stands at its percentage by its line alignment, inside the video, and moves to the nearest place it overlaps nothing;
 - a cue still shown keeps its place as others come and go, until its settings or the video's size change.
 
-`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
+`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vmin`, a twentieth of the video's shorter side, as Firefox and Safari have it where WebVTT says `5vh`, and an italic, bold and underline object what it is.
 A WebVTT file's STYLE blocks style its own track's cues, over the page's rules, normal and `!important` alike; the element under `::cue` is matched as one with no name, namespace, attribute or parent, so `video::cue` styles nothing, and a URL in one that is no `data:` URL is none. A STYLE line in the header, with no blank line before it, starts one too, as Chromium reads it.
 `::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
 A cue in a region is laid out in it: a box its width wide and its lines tall, at Chromium's 5.33vh a line where WebVTT has 6vh, its region anchor on its viewport anchor, holding its cues from its bottom up with their lines broken greedily; the video cuts off what of a region is past it.
@@ -9906,6 +9909,9 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+What animates in what it skips is not updated, as Chromium has it: a CSS
+animation's or transition's events wait, and its `finished` holds, until the
+box is shown again, while a seek and `getComputedStyle` still answer for it.
 `hidden="until-found"` is `content-visibility: hidden`, as HTML's rendering
 section has it, and not `display: none`: a menu that keeps the panels it has
 not opened so, under a `display: block` of its own, draws the box each has and

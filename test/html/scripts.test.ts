@@ -1332,6 +1332,46 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
+  // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
+  // a frame's `<body onload="top.go()">`, which nothing ever ran
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe id="f" src="f.html" onload="r.push(\'frame\', typeof this.contentWindow.onload);' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<body onload="parent.r.push(\'window\')">x</body>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'window|frame|function',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
+  // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
+  // no realm of its own, having no \`<script>\`, and its handler never ran
+  // (WPT's webvtt navigate_cue_position steps back from one)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      "addEventListener('message', function (e) { document.getElementById('out').textContent = e.data });" +
+      '</script>' +
+      '<iframe src="data:text/html,<body onload=&quot;parent.postMessage(&apos;ran&apos;, &apos;*&apos;)&quot;>x"></iframe>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'ran',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
@@ -13618,6 +13658,29 @@ async function pressOn(doc: Hosted, id: string): Promise<string> {
 /** Whom `activeElement` names, by id. */
 const activeIn = (doc: Hosted) => doc.handle.activeElement?.attribs.id ?? null;
 
+test('a release is found before the page hears of it: a label a click listener makes inert still checks its radio', async () => {
+  // a browser hit-tests a release before it dispatches anything, so what a
+  // listener does to the document in the click changes nothing of where
+  // the click went (WPT's inert-form-control)
+  const doc = await hosted(
+    '<style>label{display:block}</style><div id="a">' +
+      '<label><input type=radio name=f value=1 checked> one</label>' +
+      '<label id="t"><input id="r" type=radio name=f value=2> two</label>' +
+      '</div><p id="out"></p><script>var log = [];' +
+      'document.getElementById("a").addEventListener("click", function () {' +
+      '  document.getElementById("a").inert = true; });' +
+      '</script>',
+  );
+  await settle();
+  await pressOn(doc, 't');
+  await act(() =>
+    doc.run(
+      'document.getElementById("out").textContent = String(document.getElementById("r").checked)',
+    ),
+  );
+  assert.equal(doc.text('out'), 'true');
+});
+
 test('a link being edited is followed by no click, a user’s or a script’s', async () => {
   // WPT's anchor-contenteditable-navigate: Blink's `IsLiveLink`, which every
   // engine has, where the link ran its `javascript:` URL
@@ -15862,6 +15925,26 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
+test("a scroll restoration mode is its entry's: pushState and replaceState copy it, and a traversal shows the entry's", async () => {
+  // HTML 7.4.1 and 7.4.6.2: WPT's scroll-restoration-navigation-samedoc
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; history.pushState(null, "", "#1"); history.scrollRestoration = "manual";' +
+      'history.pushState(null, "", "#2"); r.push(history.scrollRestoration);' +
+      'history.scrollRestoration = "auto"; history.replaceState(null, "", "#3");' +
+      'r.push(history.scrollRestoration);' +
+      'addEventListener("hashchange", function () { r.push(location.hash, history.scrollRestoration);' +
+      '  if (location.hash === "#1") document.getElementById("out").textContent = r.join("|");' +
+      '  else history.back(); });' +
+      'history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'manual|auto|#1|manual',
+  );
+});
+
 test('pushState and replaceState with an empty URL keep the address as it is, fragment and all, whatever the base says', async () => {
   // whatwg/html#9343: the empty string is the document's URL, parsed
   // against nothing; a space is parsed, and loses the fragment
@@ -18052,6 +18135,30 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|later');
   await settled(doc, 'out', () => surface.selectedText() === '');
   assert.equal(surface.selectedText(), '');
+});
+
+test("an animation frame callback a frame's event asks for runs in that frame, before a timer the event set", async () => {
+  // what a rendering update tells comes before its animation frame
+  // callbacks, which run ahead of a timer that came due meanwhile (WPT's
+  // element-request-fullscreen-timing)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0.5 } } .a { animation: k 10s }</style>' +
+      '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.addEventListener("animationstart", function () {' +
+      '  setTimeout(function () { r.push("timer"); }, 0);' +
+      '  requestAnimationFrame(function () { r.push("frame"); });' +
+      '  setTimeout(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.join("|"); }, 50); }, 0);' +
+      '});' +
+      'd.className = "a";' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame|timer',
+    doc.logs.join('\n'),
+  );
 });
 
 test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
@@ -20324,6 +20431,35 @@ test('what content-visibility: auto skips is visible to checkVisibility but wher
       '</script>',
   );
   assert.equal(doc.text('out'), 'a:101 n:000 v:100');
+});
+
+test('a CSS animation in what content-visibility skips tells no event and holds its finish till it is shown', async () => {
+  // CSS Containment 2, 4.1, as Chromium has it (WPT's animation-display-
+  // lock): what animates there is not updated, so its events wait and its
+  // finished does not resolve with the passage of time, where they ran on
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      '#t { animation: f 100ms linear }</style>' +
+      '<div id="c" style="contain: style layout paint"><div id="t">t</div></div>' +
+      '<p id="out"></p><script>' +
+      'var said = [], t = document.getElementById("t"), c = document.getElementById("c");' +
+      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility) });' +
+      'var a = t.getAnimations()[0];' +
+      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility) });' +
+      'a.ready.then(function () {' +
+      '  c.style.contentVisibility = "hidden";' +
+      '  setTimeout(function () {' +
+      '    said.push("hidden");' +
+      '    c.style.contentVisibility = "visible";' +
+      '    setTimeout(function () { document.getElementById("out").textContent = said.join("|") }, 300);' +
+      '  }, 300);' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'hidden|end visible|finished visible',
+  );
 });
 
 test('a display: contents element measures as no box, though the text it holds is drawn under its name', async () => {

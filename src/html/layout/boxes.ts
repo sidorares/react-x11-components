@@ -6085,6 +6085,8 @@ class Builder {
         cue.styles,
       );
       const own = grounded(cueStyle);
+      // its outline the cue box's, round all of it, as Chromium draws it
+      own.outlineStyle = cueStyle.outlineStyle;
       own.display = 'block';
       own.position = 'absolute';
       own.unicodeBidi = 'plaintext';
@@ -6132,9 +6134,13 @@ class Builder {
       // its opacity is the cue box's, which fades it as one group: on the
       // root inline box too, the text would be faded twice
       const rootStyle =
-        cueStyle.opacity === 1
+        cueStyle.opacity === 1 && cueStyle.outlineStyle === 'none'
           ? cueStyle
-          : { ...copyStyle(cueStyle), opacity: 1 };
+          : {
+              ...copyStyle(cueStyle),
+              opacity: 1,
+              outlineStyle: 'none' as const,
+            };
       const root = new Box('inline', null, rootStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
@@ -8912,6 +8918,18 @@ function breakAround(inline: Box): Box[] | null {
   ) {
     for (const block of blocks) lendFilter(block, filter);
   }
+  // and its mask too, to a block of no mask of its own (CSS Masking 1,
+  // 7: a mask applies to all an element draws), as Chromium masks a block
+  // in a masked inline box (WPT's mask-image-ib-split)
+  const mask = inline.style.mask;
+  if (mask !== NO_MASK) {
+    for (const block of blocks) {
+      if (block.style.mask !== NO_MASK) continue;
+      const style = copyStyle(block.style);
+      style.mask = mask;
+      block.style = style;
+    }
+  }
   return out;
 }
 
@@ -8977,7 +8995,11 @@ function namesImages(style: ComputedStyle): boolean {
     !!style.backgroundImages ||
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
-    style.mask !== NO_MASK
+    style.mask !== NO_MASK ||
+    // what a browser fetches as the style is computed, used or not: a list
+    // image on what is no list item, which a list item's marker asks for
+    // itself (`_contentImages`)
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null)
   );
 }
 

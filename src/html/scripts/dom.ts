@@ -634,6 +634,7 @@ export function installDom(
     'scrollState',
     'clientBox',
     'visible',
+    'skipped',
     'value',
     'validity',
     'willValidate',
@@ -2576,6 +2577,16 @@ export function installDom(
         ? body
         : null;
     }
+    // a frame's window this realm runs: its document's `<body>`, as the
+    // page's is the page's window's (HTML 8.1.8.1)
+    if (WINDOW_REFLECTING.has(type) && targetWindows.has(target)) {
+      const doc = targetWindows.get(target)?.document;
+      const body = doc?.body;
+      return body instanceof HTMLBodyElement ||
+        body instanceof HTMLFrameSetElement
+        ? body
+        : null;
+    }
     // an attribute is a handler only where the element has the handler
     // (HTML 8.1.8.1): `onreadystatechange` is a document's alone, and on a
     // `<div>` it is an attribute like any
@@ -2799,12 +2810,15 @@ export function installDom(
     // the window's, for a `<body>` or a `<frameset>` of its document
     // wherever it is (HTML 8.1.8.1, "determining the target of an event
     // handler")
-    const target =
+    const body =
       WINDOW_REFLECTING.has(type) &&
-      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement) &&
-      el.ownerDocument === document
+      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement);
+    // and a frame's document's, its own window's, where this realm runs it
+    const target = !body
+      ? el
+      : el.ownerDocument === document
         ? windowTarget
-        : el;
+        : (frameTargetOf(el.ownerDocument) ?? el);
     if (target === windowTarget) {
       if (set) windowAttributes.set(type, el);
       else if (windowAttributes.get(type) === el) windowAttributes.delete(type);
@@ -8495,6 +8509,16 @@ export function installDom(
     autofocusDone = true;
     wrap(id)?.focus?.();
   };
+  /** Whether a CSS animation or transition is its rule's still, and its
+   *  element is where `content-visibility` skips (`skipped`): one the
+   *  page took over, no longer listed by the cascade, goes on as any. */
+  const skippedNow = (a: Any): boolean => {
+    const owned =
+      (a instanceof CSSAnimation && cssAnimationObjects.get(a._key) === a) ||
+      (a instanceof CSSTransition && cssTransitionObjects.get(a._key) === a);
+    const target = owned ? a.effect?.target : null;
+    return !!target && call('skipped', target._id) === true;
+  };
   const runFrame = (): void => {
     // in the frame: a frame its steps ask for is the next one
     // (`nextFrame`), and not one more beside this
@@ -8577,12 +8601,22 @@ export function installDom(
     // last frame, their finished state updated here, so that what a
     // finished promise's reaction asks of the frame runs in it
     let finishedNow = false;
+    let held = false;
     for (const a of [...dueAnimations]) {
+      // but a CSS animation's or transition's whose element is in a subtree
+      // `content-visibility` skips, which is not updated (CSS Containment
+      // 2, 4.1, as Chromium has it): its `finished` waits until the
+      // subtree is shown again, asked at each frame till then
+      if (skippedNow(a)) {
+        held = true;
+        continue;
+      }
       dueAnimations.delete(a);
       a._updateFinished(false, false);
       a._changed();
       if (a.playState === 'finished') finishedNow = true;
     }
+    if (held) wantFrame();
     removeReplaced();
     cssOwed = false;
     try {
@@ -8667,6 +8701,13 @@ export function installDom(
           0,
           [],
           false,
+          false,
+          null,
+          // the rest of the update this one began, ahead of a timer that
+          // came due meanwhile: a `setTimeout` a fullscreenchange listener
+          // sets runs after the animation frame callback it asks for too
+          // (WPT's element-request-fullscreen-timing)
+          true,
         );
       });
       return;
@@ -21054,7 +21095,8 @@ export function installDom(
     // among them, which a page sets on a frame's window to hear its history
     for (const type of windowHandlerTypes) {
       Object.defineProperty(win, `on${type.toLowerCase()}`, {
-        get: () => target._handlers[type] ?? null,
+        // a property's, or the `<body>` attribute's (`handlerElement`)
+        get: () => handlerOf(target, type),
         set: (fn: Any) => {
           setHandler(target, type, typeof fn === 'function' ? fn : null);
           if (type === 'resize' && typeof fn === 'function') {
@@ -47848,6 +47890,9 @@ export function installDom(
   });
   const deserializeClone = (text: string): Any =>
     remake(JSON.parse(text), new Map());
+  /** What a worklet's scope posts comes from: a scope of the document's,
+   *  in its agent cluster, which writes no cluster of its own. */
+  const WORKLET_ACROSS: Across = { key: 'tworklet', send: () => {} };
   /** A property made an object's own, as structured deserialization makes
    *  each (CreateDataProperty), past a setter or a value a prototype has:
    *  assigned, `id` reached a setter on `Object.prototype`, and
@@ -57194,6 +57239,11 @@ export function installDom(
     /** Where the document was scrolled to as it left the entry (HTML
      *  7.4.1, "scroll position data"), which going back to it restores. */
     scroll?: [number, number];
+    /** Its scroll restoration mode is `manual` (HTML 7.4.1): `history.
+     *  scrollRestoration` is the current entry's, a same-document push or
+     *  replace copies it, and a traversal to the entry restores where it was
+     *  scrolled to only where it is `auto`. A new document's is `auto`. */
+    manual?: boolean;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -57327,9 +57377,6 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
-    /** `history.scrollRestoration`: whether a traversal restores where the
-     *  entry it goes to was scrolled to. */
-    restoration: 'auto' | 'manual';
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -58659,6 +58706,9 @@ export function installDom(
     );
     entry.state = state;
     entry.navState = navState;
+    // its scroll restoration mode is the one it leaves (HTML 7.4.6.2, "URL
+    // and history update steps")
+    if (old.manual) entry.manual = true;
     let dropped: SessionEntry[];
     // the other navigables' entries a push clears, told after its own
     let others = (): void => {};
@@ -59772,7 +59822,7 @@ export function installDom(
           );
           // where it was scrolled to, as it is restored (HTML 7.4.6.3,
           // "restore persisted state"), unless a handler has it
-          if (!intercepted && s.restoration === 'auto' && target.scroll) {
+          if (!intercepted && !target.manual && target.scroll) {
             s.ctx.scrollTo(target.scroll[0], target.scroll[1]);
           }
           queueHashChange(s, fromUrl, target.url);
@@ -60280,6 +60330,7 @@ export function installDom(
     scroll: Array.isArray(r.scroll)
       ? [Number(r.scroll[0]) || 0, Number(r.scroll[1]) || 0]
       : undefined,
+    ...(r.manual === true ? { manual: true } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -60300,6 +60351,7 @@ export function installDom(
     state: e.state,
     navState: e.navState ?? null,
     scroll: e.scroll ?? null,
+    ...(e.manual ? { manual: true } : {}),
     mine: !e.other,
   });
 
@@ -60342,12 +60394,14 @@ export function installDom(
       return historyStateOf(currentOf(historyOf(this)));
     }
     get scrollRestoration(): string {
-      return historyOf(this).restoration;
+      return currentOf(historyOf(this)).manual ? 'manual' : 'auto';
     }
     set scrollRestoration(value: Any) {
       const s = historyOf(this);
       const v = str(value);
-      if (v === 'auto' || v === 'manual') s.restoration = v;
+      if (v !== 'auto' && v !== 'manual') return;
+      currentOf(s).manual = v === 'manual';
+      persist(s);
     }
     back(): void {
       const s = historyOf(this);
@@ -60387,7 +60441,6 @@ export function installDom(
       entries: [{ ...sessionEntry(ctx.url(), undefined, 0), step: 0 }],
       index: 0,
       ongoing: null,
-      restoration: 'auto',
       focusChanged: false,
       transition: null,
       activation: null,
@@ -64389,8 +64442,21 @@ export function installDom(
   /** A command where no field has the focus: made by the specification's
    *  algorithms at the selection, and told as an `input` at the editing
    *  host it changed. */
+  /** Whether a page's `execCommand` is running, the events it tells
+   *  included: one made from inside it does nothing and answers false, as
+   *  Blink and Gecko have it (WPT's recursive-exec-command-calls,
+   *  w3c/editing#200). */
+  let execRunning = false;
   const editingCommand = (doc: Any, name: string, value: string): boolean => {
-    if (doc !== document) return false;
+    if (doc !== document || execRunning) return false;
+    execRunning = true;
+    try {
+      return editingCommandNow(name, value);
+    } finally {
+      execRunning = false;
+    }
+  };
+  const editingCommandNow = (name: string, value: string): boolean => {
     const E = EDITING();
     if (name === 'selectall') {
       if (!E.queryCommandEnabled(name)) return false;
@@ -64700,11 +64766,18 @@ export function installDom(
       at?.localName === 'textarea' ||
       (at?.localName === 'input' && selects(at))
     ) {
-      return at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      const own = at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      // where nothing is selected in it, the document's selection a page
+      // set since, as Chromium copies its frame's selection
+      if (own || !selection._range || selection._range.collapsed) return own;
     }
-    // `_range` first: it tells the host of a selection this realm made
+    // `_range` first: it tells the host of a selection this realm made;
+    // and the text as a selection serializes it, line breaks between its
+    // blocks and all, which core's copy of the node's text runs together
+    // (WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-
+    // content)
     if (!selection._range) return '';
-    return str(call('selectedText') ?? '') || selection.toString();
+    return selection.toString() || str(call('selectedText') ?? '');
   };
 
   /** A paste no listener cancelled: into the field that has the focus, or
@@ -69751,8 +69824,18 @@ export function installDom(
         port._other = { _deliver: (data: Any) => post(data), _closed: false };
         return port;
       },
-      serialize: (value: Any) => serializeClone(value),
-      deserialize: (text: string) => deserializeClone(text),
+      // a message, which a WebAssembly.Module may be, to and from a scope
+      // of the document's own agent cluster (\`J\`)
+      serialize: (value: Any) => {
+        serializingMessage = true;
+        try {
+          return serializeClone(value);
+        } finally {
+          serializingMessage = false;
+        }
+      },
+      deserialize: (text: string) =>
+        remake(JSON.parse(text), new Map(), WORKLET_ACROSS),
     });
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
@@ -72919,6 +73002,33 @@ export function installDom(
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
+    return true;
+  });
+  // a frame's document this realm runs has loaded: its window hears `load`
+  // before its frame does (HTML 13.2.7, "the end"), a `<body onload>` of
+  // its document among what listens there. A window no script made has no
+  // listener but such an attribute, so one is made only for it
+  entry('__frameWindowLoad', () => {
+    const [frameId] = input();
+    const frame = wrap(frameId);
+    const doc = frame && frameDocumentOf(frame);
+    if (!doc) return false;
+    let target = frameTargets.get(doc);
+    if (!target) {
+      const body = doc.body;
+      if (
+        !(
+          body instanceof HTMLBodyElement || body instanceof HTMLFrameSetElement
+        ) ||
+        !body.hasAttribute('onload')
+      ) {
+        return false;
+      }
+      frameWindowOf(doc, frame);
+      target = frameTargets.get(doc);
+      if (!target) return false;
+    }
+    dispatchOverridden(target, doc, asTrusted(new Event('load')));
     return true;
   });
   // a frame's document in this realm is going: the host puts another in
