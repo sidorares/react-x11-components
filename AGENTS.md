@@ -3493,6 +3493,11 @@ the two answered first. A frame the URL took out hears no `load`. So
 **every way such a URL ends tells `ran`**, refused or run, or the frame's
 `load`, and the page's with it, never comes. Its script sees the frame's own
 `frameElement` (`FRAME_OWN`), where the bare name read the page's null.
+A navigation to another document before that task runs takes its place
+(`Session.javascriptNav`, HTML 7.4.2.2's navigation ID): a link whose
+`onclick` sends its target frame to a `javascript:` URL goes to the link's
+`href`, and **anything new that starts a navigation of a session to another
+document clears it**, as `navigateTo` does.
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
