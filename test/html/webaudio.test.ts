@@ -618,6 +618,19 @@ test('a ramp whose end has gone by ends now, as a ramp to the time the context i
   assert.equal(r, true);
 });
 
+test('an oscillator refuses a periodicWave that is no PeriodicWave, null among them', async () => {
+  // Web IDL: OscillatorOptions' periodicWave is a PeriodicWave, not nullable
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    out([
+      name(() => new OscillatorNode(ctx, { periodicWave: null })),
+      name(() => new OscillatorNode(ctx, { periodicWave: {} })),
+      name(() => new OscillatorNode(ctx, { periodicWave: new PeriodicWave(ctx) })),
+    ]);
+  `);
+  assert.deepEqual(r, ['TypeError', 'TypeError', 'none']);
+});
+
 test('an oscillator past Nyquist is silent, and a buffer source’s rate takes what is connected to its parameters', async () => {
   // Web Audio 1, 1.27 and 1.9.4: detune takes the oscillator over Nyquist
   // from frame 128 on; a constant source of 0.5 into playbackRate, whose
