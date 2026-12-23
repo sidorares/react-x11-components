@@ -379,7 +379,7 @@ export function useForms(options: FormsOptions): Forms {
           const node = view.current;
           if (node?.focusedElement === el && connected(el)) {
             swapping.add(el);
-            queueMicrotask(() => {
+            void Promise.resolve().then(() => {
               if (swapping.delete(el) && view.current?.focusedElement === el) {
                 view.current.setFocus(null);
               }
