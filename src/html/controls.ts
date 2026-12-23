@@ -197,6 +197,11 @@ export interface ControlRect {
   noScrollbar?: true;
   /** A file input's: its `::file-selector-button`'s, over the button. */
   buttonCursor?: string;
+  /** A file input's: what its `::file-selector-button` gives its button
+   *  where the page styled it, a background or a border, which the button
+   *  is drawn with in place of the palette's (CSS Pseudo 4, 5.3). Lengths
+   *  in logical pixels. */
+  buttonLook?: ButtonLook;
   /** A range's: what its widget is handed (`rangeLook`). */
   range?: RangeLook;
   /** A `<meter>`'s or a `<progress>`'s: how full it is (`gaugeOf`). */
@@ -454,13 +459,12 @@ export function controlRectsOf(
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
           box.style.scrollbarWidth === 'none') && { noScrollbar: true }),
-      ...(box.replaced === 'file' && {
-        buttonCursor: shownCursor(
-          (partOf?.(box.el, box.style, 'file-selector-button') ?? box.style)
-            .cursor,
-          box.replaced,
-        ),
-      }),
+      ...(box.replaced === 'file' &&
+        fileButton(
+          partOf?.(box.el, box.style, 'file-selector-button') ?? null,
+          box.style,
+          scale,
+        )),
       ...(drawnAtViewport(box) && { atViewport: true as const }),
     };
     // one in a vertical flow is mounted where the flow's turn draws its box,
@@ -623,6 +627,39 @@ function shownCursor(cursor: string | null, kind: ReplacedKind): string {
 }
 
 /** What a range's widget is told of it. */
+/** What a file input's button takes from its `::file-selector-button`. */
+export interface ButtonLook {
+  backgroundColor?: string;
+  color?: string;
+  borderColor?: string;
+  borderWidth?: number;
+}
+
+/** A file input's button's cursor and, where the page styled its
+ *  `::file-selector-button` with a background or a border, its look. */
+function fileButton(
+  part: ComputedStyle | null,
+  style: ComputedStyle,
+  scale: number,
+): Pick<ControlRect, 'buttonCursor' | 'buttonLook'> {
+  const own = part ?? style;
+  const out: Pick<ControlRect, 'buttonCursor' | 'buttonLook'> = {
+    buttonCursor: shownCursor(own.cursor, 'file'),
+  };
+  if (!part) return out;
+  const look: ButtonLook = {};
+  if (part.backgroundColor) {
+    look.backgroundColor = part.backgroundColor;
+    look.color = part.color;
+  }
+  if (part.borderTopStyle !== 'none' && part.borderTopWidth > 0) {
+    look.borderColor = part.borderTopColor;
+    look.borderWidth = part.borderTopWidth / (scale || 1);
+  }
+  if (look.backgroundColor || look.borderColor) out.buttonLook = look;
+  return out;
+}
+
 function rangeLook(box: Box, scale: number, partOf?: PartStyles): RangeLook {
   const el = box.el!;
   const { style } = box;

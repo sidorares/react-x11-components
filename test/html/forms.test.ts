@@ -322,6 +322,31 @@ test("a hint no rule colours is the palette's muted ink, and Chrome's in the oth
   );
 });
 
+test("a file input's ::file-selector-button gives its button the background and the border the page set", async () => {
+  // CSS Pseudo 4, 5.3: drawn in the palette's look whatever the page said
+  // (WPT's file-selector-button-001 and -after-part)
+  const { node } = await render(
+    '<style>#a::file-selector-button { background: green; color: white }' +
+      ' #b::file-selector-button { border: 2px solid green }</style>' +
+      '<input id=a type=file><input id=b type=file><input type=file>',
+  );
+  const el = view(node);
+  await waitFor(() =>
+    assert.strictEqual(
+      (el as unknown as { _controls: unknown[] })._controls.length,
+      3,
+    ),
+  );
+  const looks = (
+    el as unknown as { _controls: { buttonLook?: unknown }[] }
+  )._controls.map((r) => r.buttonLook);
+  assert.deepStrictEqual(looks, [
+    { backgroundColor: 'green', color: 'white' },
+    { borderColor: 'green', borderWidth: 2 },
+    undefined,
+  ]);
+});
+
 test("a checkbox's accent-color is the accent its widget is drawn in, a translucent one over the canvas", async () => {
   // CSS UI 4, 6.1. Ignored, every checked box was the palette's accent,
   // whatever the page said (WPT's css-ui/accent-color-checkbox-checked-001)
