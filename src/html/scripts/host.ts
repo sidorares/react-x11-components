@@ -1995,6 +1995,7 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'placeholder'
   | 'picker(select)'
   | HighlightPseudo
   | null;
@@ -2009,6 +2010,7 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'marker' ||
     b === 'first-line' ||
     b === 'first-letter' ||
+    b === 'placeholder' ||
     b === 'picker(select)'
   )
     return b;
