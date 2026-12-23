@@ -2167,11 +2167,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const streamQuantum = (n: Any, frame0: number, rate: number): Bus => {
     const out = busOf(1);
     n.quantum = frame0;
-    const track =
-      n.track ??
-      n.stream
-        .getAudioTracks()
-        .find((x: Any) => x.readyState === 'live' && x.enabled);
+    const track = n.track;
     // actively processing while its track is live, silence while it is
     // disabled
     if (track && track.readyState === 'live') n.playedAt = n.quantum;
@@ -2226,9 +2222,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     return out;
   };
-  /** What reaches a node through gains from a page's media streams: each
-   *  stream's first live, enabled audio track's host source, with the gain
-   *  the path multiplies it by. */
+  /** What reaches a node through gains from a page's media streams: the
+   *  host source of each stream source's track while it is live and
+   *  enabled, with the gain the path multiplies it by. */
   const streamsInto = (target: Any): { source: number; gain: number }[] => {
     const out: { source: number; gain: number }[] = [];
     const t = timeOf(target.context);
@@ -2236,10 +2232,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       if (depth > 64) return;
       for (const from of n.inputs) {
         if (from.streamSource) {
-          const track = from.stream
-            .getAudioTracks()
-            .find((x: Any) => x.readyState === 'live' && x.enabled);
-          const source = track ? (D.sourceOf?.(track) ?? -1) : -1;
+          const track = from.track;
+          const heard = track.readyState === 'live' && track.enabled;
+          const source = heard ? (D.sourceOf?.(track) ?? -1) : -1;
           if (source >= 0) out.push({ source, gain });
         } else if (from.gainNode) {
           walk(from, gain * valueAt(paramSlot(from.gain), t), depth + 1);
@@ -2399,12 +2394,18 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           "Failed to construct 'MediaStreamAudioSourceNode': required member mediaStream is not a MediaStream.",
         );
       }
-      if (!o.mediaStream.getAudioTracks().length) {
+      const tracks = o.mediaStream.getAudioTracks();
+      if (!tracks.length) {
         throw domError('The stream has no audio track.', 'InvalidStateError');
       }
+      // its track, for its life: the audio track whose id sorts first by
+      // code units (Web Audio 1, 1.24), whatever the stream comes to hold
+      let track = tracks[0];
+      for (const t of tracks) if (String(t.id) < String(track.id)) track = t;
       makeNode(this, c, SHAPE(0, 1), {
         streamSource: true,
         stream: o.mediaStream,
+        track,
       });
     }
     get mediaStream(): Any {
@@ -5310,6 +5311,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     // destination (Web Audio 1, 2.4, "render a quantum": each node in the
     // ordered list)
     if (c.worklets) for (const m of c.worklets) outputsOf(m);
+    // and so does every script processor, told `audioprocess` whatever it
+    // is connected to
+    if (c.scripts) for (const m of c.scripts) outputsOf(m);
     if (c.pulled) for (const m of c.pulled) outputsOf(m);
     // and the delays in cycles fed what reached them this quantum
     for (const m of muted.delays) {
@@ -5377,11 +5381,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }),
       );
       const ob = apply(wmGet, slots, [outputBuffer]);
+      // around the ring: a realtime context's first frame is a quantum's,
+      // not a block's, so a block may start anywhere in it
       const to = (start + size * 2) % ringSize;
+      const first = min(size, ringSize - to);
       for (let ch = 0; ch < outs; ch += 1) {
         const data = ob.channels[ch];
         if (data.length !== size) continue;
-        n.ring[ch].set(data, to);
+        n.ring[ch].set(data.subarray(0, first), to);
+        if (first < size) n.ring[ch].set(data.subarray(first), 0);
       }
     }
     return [out];

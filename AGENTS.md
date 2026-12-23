@@ -10113,6 +10113,13 @@ was before, and the cascade judges it. So **anything new a layer takes is
 read by `readLayer` before the cascade sees it**, or a value the cascade draws
 reads back from `el.style` as nothing.
 
+**And of `mask` the same** (`mask-shorthand.ts`): each layer's image,
+position, size, repeat, boxes, compositing operator and mode, and
+`mask-border`'s longhands at their initial values, which the shorthand sets
+back, composed back as Chromium writes it and as `cssText` collapses it
+(`collapseMasks`). A value its grammar does not read is kept as written for
+the cascade to judge, as `background`'s is.
+
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
