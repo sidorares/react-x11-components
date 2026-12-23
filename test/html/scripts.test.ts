@@ -15936,6 +15936,29 @@ test("location.hash set to the fragment the address has, as parsed, navigates no
   );
 });
 
+test('a fragment navigation focuses what it scrolled to where it is focusable, and the viewport where not', async () => {
+  // HTML 7.4.6.4, "scroll to the fragment", the focusing steps (WPT's
+  // focus-changes-after-scroll-to-fragment)
+  const doc = await hosted(
+    '<div id="initial" tabindex="1">i</div><div id="one" tabindex="1">1</div>' +
+      '<div id="two">2</div><p id="out"></p><script>' +
+      'var r = [], one = document.getElementById("one");' +
+      'one.addEventListener("focus", function () { r.push("focus one"); });' +
+      'onload = function () { setTimeout(function () {' +
+      '  document.getElementById("initial").focus();' +
+      '  location.hash = "one"; r.push(document.activeElement.id);' +
+      '  document.getElementById("initial").focus();' +
+      '  location.hash = "two"; r.push(document.activeElement.tagName);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'focus one|one|BODY',
+  );
+});
+
 test('a fragment scrolls to the element whose id is the fragment as written before the one it percent-decodes to', async () => {
   // HTML 7.4.6.3, "find a potential indicated element" (WPT's
   // scroll-frag-percent-encoded)
