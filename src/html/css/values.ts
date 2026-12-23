@@ -714,6 +714,20 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   if (value === 'currentColor' && key !== 'color') {
     return colorEnd(style, 'color');
   }
+  // a shadow whose colour is no legacy sRGB colour runs in Oklab, as a
+  // colour field's does (CSS Color 4, 12.4; WPT's box-shadow-
+  // interpolation, `color(srgb 0 0 0)` to white)
+  if (
+    key === 'boxShadow' &&
+    Array.isArray(value) &&
+    value.some((s: { source?: string }) => s.source)
+  ) {
+    return value.map((s: { color: string; source?: string }) =>
+      s.source && isModernColor(s.source)
+        ? { ...s, color: mixInOklab(s.source, s.source, 0) ?? s.color }
+        : s,
+    );
+  }
   const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
   if (!sourceKey || typeof value !== 'string') return value;
   let text = liveSource(value, style[sourceKey] as string | null);
