@@ -1191,3 +1191,27 @@ test('the host takes a string or a number from a worklet scope’s hook and noth
   assert.equal(host._hook(scope, '__said', []), 'said');
   assert.equal(host._hook(scope, '__count', []), 7);
 });
+
+test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
+  // Web Audio 1, 1.6.2: an event inside a curve's interval, the value
+  // setter while one plays, and a curve overlapping one are NotSupportedErrors
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const g = new GainNode(ctx);
+    g.gain.setValueCurveAtTime([1, 2], 0, 0.5);
+    const inside = [
+      name(() => g.gain.setValueAtTime(1, 0.25)),
+      name(() => g.gain.linearRampToValueAtTime(1, 0.25)),
+      name(() => g.gain.setTargetAtTime(1, 0.25, 1)),
+      name(() => { g.gain.value = 3; }),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0, 0.25)),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0.25, 0.5)),
+    ];
+    const after = [
+      name(() => g.gain.setValueAtTime(1, 0.5)),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0.75, 0.25)),
+    ];
+    out([inside, after]);
+  `);
+  assert.deepEqual(r, [Array(6).fill('NotSupportedError'), ['none', 'none']]);
+});

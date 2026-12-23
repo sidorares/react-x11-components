@@ -418,6 +418,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return value;
   };
 
+  /** An event at a time inside a value curve's interval, its start
+   *  included, is refused (Web Audio 1, 1.6.2): the curve holds the
+   *  parameter from its start to its end, and nothing is scheduled in
+   *  between. A curve added over an event at its own start is not, which
+   *  is `setValueCurveAtTime`'s own check. */
+  const outsideCurves = (p: Any, t: number): void => {
+    for (const e of p.events) {
+      if (e.kind === 'curve' && t >= e.time && t < e.time + e.duration) {
+        throw domError(
+          `An event at ${t} falls inside a value curve from ${e.time} to ${e.time + e.duration}.`,
+          'NotSupportedError',
+        );
+      }
+    }
+  };
   /** A start time, or the context's time where it has gone by. */
   const past = (p: Any, t: number): number =>
     p.owner ? max(t, timeOf(p.owner.context)) : t;
@@ -448,6 +463,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       p.intrinsic = n;
       // as setValueAtTime(value, currentTime) (Web Audio 1.6.2)
       const t = timeOf(p.owner.context);
+      outsideCurves(p, t);
       p.events = p.events.filter(
         (e: ParamEvent) => e.time !== t || e.kind !== 'set',
       );
@@ -484,6 +500,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(startTime, 'double value');
       if (t < 0) throw rangeError('startTime must not be negative.');
       // a time gone by is now (Web Audio 1, 1.6.2)
+      outsideCurves(p, past(p, t));
       insertEvent(p, { kind: 'set', time: past(p, t), value: v });
       return this;
     }
@@ -493,6 +510,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(endTime, 'double value');
       if (t < 0) throw rangeError('endTime must not be negative.');
       // an end gone by is now, as a start is (Web Audio 1, 1.6.2)
+      outsideCurves(p, past(p, t));
       insertEvent(p, { kind: 'linear', time: past(p, t), value: v });
       return this;
     }
@@ -502,6 +520,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(endTime, 'double value');
       if (v === 0) throw rangeError('An exponential ramp cannot reach 0.');
       if (t < 0) throw rangeError('endTime must not be negative.');
+      outsideCurves(p, past(p, t));
       insertEvent(p, { kind: 'exponential', time: past(p, t), value: v });
       return this;
     }
@@ -512,6 +531,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const k = float(timeConstant);
       if (t < 0) throw rangeError('startTime must not be negative.');
       if (k < 0) throw rangeError('timeConstant must not be negative.');
+      outsideCurves(p, past(p, t));
       insertEvent(p, {
         kind: 'target',
         time: past(p, t),
@@ -538,7 +558,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       if (d <= 0) throw rangeError('duration must be positive.');
       const start = past(p, t);
       const end = start + d;
-      if (p.events.some((e: ParamEvent) => e.time > start && e.time < end)) {
+      // nor does a curve meet another curve's interval
+      if (
+        p.events.some(
+          (e: ParamEvent) =>
+            (e.time > start && e.time < end) ||
+            (e.kind === 'curve' &&
+              start < e.time + (e as Any).duration &&
+              e.time < end),
+        )
+      ) {
         throw domError(
           'The curve overlaps an event already scheduled.',
           'NotSupportedError',
