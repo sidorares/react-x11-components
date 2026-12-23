@@ -3865,7 +3865,17 @@ class Handler extends TreeHandler {
     if (this.marksSheets && name === 'script') {
       PARSER_SCRIPTS.set(opened, this.root);
     }
-    if (MARKED.has(name)) {
+    if (
+      (name === 'mglyph' || name === 'malignmark') &&
+      opened.parent &&
+      isElement(opened.parent) &&
+      MATHML_POINTS.has(opened.parent.name.toLowerCase()) &&
+      namespaceIn(opened.parent.parent) === MATHML_NS
+    ) {
+      // a MathML text integration point takes these two as MathML's (HTML
+      // 13.2.6, the tree construction dispatcher), which no walk up says
+      opened.namespace = MATHML_NS;
+    } else if (MARKED.has(name)) {
       const namespace = namespaceIn(opened.parent);
       if (
         namespace !== undefined &&

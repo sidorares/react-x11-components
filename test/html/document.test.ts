@@ -1201,6 +1201,21 @@ test('an integration point is one in its own language, where what it holds is re
   ]);
 });
 
+test("a MathML text point's <mglyph> and <malignmark> are MathML's, and anything else in it HTML's", () => {
+  // html5lib's tests10, as all three engines have it
+  documentHolds([
+    [
+      '<!doctype html><math><mi><mglyph></mglyph></mi><mo><malignmark/><b></b></mo></math>',
+      'html(head() body(m:math(m:mi(m:mglyph()) m:mo(m:malignmark() b()))))',
+    ],
+    // an <mi> in no MathML is no point
+    [
+      '<!doctype html><svg><mi><mglyph></mglyph></mi></svg>',
+      'html(head() body(s:svg(s:mi(s:mglyph()))))',
+    ],
+  ]);
+});
+
 test('an <annotation-xml> holds HTML where its encoding says so, which is known only at the end of its tag', () => {
   holds([
     [
