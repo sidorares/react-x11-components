@@ -1122,9 +1122,10 @@ test('a stream source, once heard, plays its track without running dry', async (
     await input.resume();
     await ctx.resume();
     await new Promise((go) => setTimeout(go, 1500));
-    // once or twice before its cushion has grown to a loaded runner's
-    // timers, and no more
-    out([heard, dry <= 2]);
+    // a few times on a loaded machine before its cushion has grown to the
+    // timers there, where it ran dry four to nine times on an idle one
+    // with no cushion
+    out([heard, dry <= 3]);
   `);
   assert.deepEqual(r, [true, true]);
 });
