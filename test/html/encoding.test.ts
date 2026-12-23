@@ -861,7 +861,8 @@ scripted(
         'history.replaceState(null, "", "?r=\\u0444"); log("replace", location.search);' +
         'var es = new EventSource("x?\\u00e5"); log("es", es.url); es.close();' +
         'var b = document.createElement("base"); b.href = "/z?\\u00e5"; document.head.appendChild(b);' +
-        'log("base", document.baseURI, new URL("?\\u00e5", document.baseURI).search);',
+        'log("base", document.baseURI, new URL("?\\u00e5", document.baseURI).search);' +
+        'log("element", b.href);',
       { charset: 'windows-1252' },
     );
     assert.equal(await p.until('push|'), '?h=%E5');
@@ -869,6 +870,8 @@ scripted(
     assert.equal(await p.until('replace|'), '?r=%26%231092%3B');
     assert.equal(await p.until('es|'), 'https://example.test/x?%E5');
     assert.equal(await p.until('base|'), 'https://example.test/z?%E5|?%C3%A5');
+    // a <base>'s own `href` too (HTML 4.2.3, against the fallback base URL)
+    assert.equal(await p.until('element|'), 'https://example.test/z?%E5');
   },
 );
 

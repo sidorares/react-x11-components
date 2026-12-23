@@ -36034,14 +36034,17 @@ export function installDom(
     'select',
     'textarea',
   ]);
-  /** A `<base>`'s `href` (HTML 4.2.3): its attribute against the
-   *  document's own address, which the `<base>` does not change. */
+  /** A `<base>`'s `href` (HTML 4.2.3): its attribute encoding-parsed
+   *  against its document's fallback base URL, its own address, which the
+   *  `<base>` does not change, and in that document's encoding. */
   const baseHref = (el: Any): string => {
-    const raw = attrValue(el, 'href');
-    const json = call('url', raw ?? '', String(call('location')));
-    return typeof json === 'string' && json
-      ? JSON.parse(json).href
-      : (raw ?? '');
+    const raw = attrValue(el, 'href') ?? '';
+    const doc = el.ownerDocument;
+    try {
+      return encodingParse(raw, String(call('location')), doc);
+    } catch {
+      return raw;
+    }
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
