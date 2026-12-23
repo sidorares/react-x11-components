@@ -6618,6 +6618,11 @@ export class DomHost {
   /** The frames whose first `javascript:` URL is still to run, by the load
    *  it was sent with (`framePlanned`). */
   private readonly _javascriptFirst = new WeakMap<Element, number>();
+  /** The `load` each such frame's `about:blank` holds until the URL has
+   *  run (`javascriptRan`): a frame the URL took out of the document hears
+   *  none (HTML 4.8.5, the iframe load event steps, run for a navigation
+   *  that comes to nothing). */
+  private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
@@ -14592,6 +14597,17 @@ export class DomHost {
     // tells, are let go, as every engine lets them go (WPT's
     // jsurl-navigation-then-form-submit), and the frame hears only the
     // document the submission brings
+    // a frame's `javascript:` URL has run, or was refused: the `load` the
+    // frame's first one held goes, a task later, where the frame is still
+    // in the document
+    [
+      'javascriptRan',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        this._javascriptRan(frame);
+        return null;
+      },
+    ],
     [
       'framePlanned',
       function (op, a, b, c, d) {
@@ -19118,7 +19134,7 @@ export class DomHost {
    * later — in this realm where that document has none of its own, and in
    * its own where it has. Nothing is loaded for it.
    */
-  private _javascriptSent(frame: Element, url: string): void {
+  private _javascriptSent(frame: Element, url: string): boolean {
     // the policies of the document that sent it hold its script to
     // `script-src-elem`, as inline script whose text is the URL (CSP 3,
     // 4.2.4)
@@ -19130,11 +19146,11 @@ export class DomHost {
     } catch {
       // as it is
     }
-    if (!this.csp.inline('navigation', source, '', frame)) return;
+    if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return;
-    if (holder && !this._sameOriginDomain(holder, doc)) return;
+    if (!doc || !this._reaches(frame)) return false;
+    if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
     // its place (`framePlanned`)
@@ -19146,11 +19162,31 @@ export class DomHost {
       try {
         if (this._disposed || this._frames.get(frame) !== doc) return;
         if (this._frameLoads.get(frame) !== serial) return;
-        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+        if (realm) {
+          this.windows?.navigateFrame(this.idOf(frame), url, false);
+          this._javascriptRan(frame);
+        } else if (
+          this.entries?.call('__javascriptUrl', [this.idOf(frame), url]) !==
+          true
+        ) {
+          this._javascriptRan(frame);
+        }
       } finally {
         this.onLoadDelayed?.(false);
       }
+    }, 0);
+    return true;
+  }
+
+  /** The `load` a frame's first `javascript:` URL held, let go (`javascriptRan`). */
+  private _javascriptRan(frame: Element): void {
+    const loaded = this._javascriptLoads.get(frame);
+    if (!loaded) return;
+    this._javascriptLoads.delete(frame);
+    setTimeout(() => {
+      if (!this._disposed && this._isDocument(shadowIncludingRoot(frame)))
+        loaded();
+      else this._frameDone(frame);
     }, 0);
   }
 
@@ -19652,8 +19688,9 @@ export class DomHost {
       /^javascript:/i.test(raw.trim()) &&
       this._frames.has(frame)
     ) {
-      this._javascriptSent(frame, this._resolve(raw.trim()));
-      this._javascriptFirst.set(frame, serial);
+      if (this._javascriptSent(frame, this._resolve(raw.trim()))) {
+        this._javascriptFirst.set(frame, serial);
+      }
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -19774,7 +19811,9 @@ export class DomHost {
             /^about:blank(?:[?#]|$)/i.test(frame.attribs.src.trim()))
         )
           loaded();
-        else setTimeout(loaded, 0);
+        else if (this._javascriptFirst.get(frame) === serial) {
+          this._javascriptLoads.set(frame, loaded);
+        } else setTimeout(loaded, 0);
         return;
       }
       // a navigation from the document the frame shows, which goes in a

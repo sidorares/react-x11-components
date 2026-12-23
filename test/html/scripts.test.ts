@@ -30161,6 +30161,38 @@ test("the page's history is one with its frames: a frame's push is a step `histo
   );
 });
 
+test("a frame's first javascript: URL runs with the frame for its frameElement, and the load its about:blank holds comes after it, or never where it took the frame out", async () => {
+  // WPT's javascript-url-src-removes-container: the URL's script reads the
+  // frame's own `frameElement`, and the frame's `load` waits for the URL to
+  // have run (HTML 4.8.5), so a frame it removed hears none
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = []; window.ran = function (n, fe) { r.push("ran " + n + " " + fe); };' +
+      'for (const n of ["iframe", "frame"]) {' +
+      '  const e = document.createElement(n);' +
+      '  e.onload = function () { r.push(n + " load"); };' +
+      '  e.src = "javascript:parent.ran(\'" + n + "\', frameElement.localName), frameElement.remove()";' +
+      '  document.body.append(e);' +
+      '}' +
+      'const kept = document.createElement("iframe");' +
+      'kept.onload = function () { r.push("kept load"); };' +
+      'kept.src = "javascript:parent.ran(\'kept\', frameElement.localName), undefined";' +
+      'document.body.append(kept);' +
+      'setTimeout(function () { document.getElementById("out").textContent = r.join("|") + "|" + document.querySelectorAll("iframe, frame").length; }, 500);' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'ran iframe iframe|ran frame frame|ran kept iframe|kept load|1',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
   // WPT's replace-before-load: what the frame's own realm pushes is a step
   // of the traversable above it, whichever realm keeps it

@@ -20235,6 +20235,7 @@ export function installDom(
           slot.to = undefined;
           call('frameJavascriptDocument', frame._id, html);
         },
+        ran: () => void call('javascriptRan', frame._id),
       });
       slot.session = made.session;
       // the first document of this origin's after one of another's, which
@@ -20322,6 +20323,8 @@ export function installDom(
   /** The window's own methods a frame's script calls by name, which answer
    *  for the frame's viewport and not the page's (`__frameScript`). */
   const FRAME_OWN = [
+    // and its `frameElement`, which is the frame's and not the page's null
+    'frameElement',
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
@@ -56935,6 +56938,10 @@ export function installDom(
      *  put a document of HTML in the place of this one: the string is then
      *  dropped. */
     replaceWith?(html: string): void;
+    /** A `javascript:` URL sent here has come to its end, run or refused:
+     *  where it was a frame's first, the `load` its `about:blank` holds for
+     *  it goes now (`javascriptRan`). */
+    ran?(): void;
   }
   /** A navigation an API method started, and the two promises it hands
    *  back (HTML 7.2.6.10, "navigation API method tracker"). */
@@ -58562,18 +58569,25 @@ export function installDom(
     /** The document that sent it held it to its own policies already: a
      *  window opened at the URL, which its opener's are asked of. */
     held = false,
+    /** Asked from a task of its own already (`__javascriptUrl`), so run
+     *  there, and not a task later again. */
+    now = false,
   ): void => {
     const owner = s.ctx.owner();
     // only a document of one origin-domain with it may run its script
     // there, as it asks
     if (call('javascriptAllowed', owner._id, initiator?._id ?? 0) !== true) {
+      s.ctx.ran?.();
       return;
     }
     // nor where Trusted Types refuse its script, which the default policy
     // may rewrite (Trusted Types, its pre-navigation check)
     if (!held && ttOf?.required) {
       const allowed = ttOf.javascriptUrl(url);
-      if (allowed === null) return;
+      if (allowed === null) {
+        s.ctx.ran?.();
+        return;
+      }
       url = allowed;
     }
     // nor where the policies of the document that asked refuse it, as
@@ -58591,24 +58605,25 @@ export function installDom(
         initiator?._id ?? 0,
       ) !== true
     ) {
+      s.ctx.ran?.();
       return;
     }
     // it is part of what the document's `load` waits for, as a frame's
     // first navigation to one runs before its parent's `load` in every
     // engine (WPT's `iframe_javascript_url_initial_insertion`)
-    call('loadDelayed', true);
-    setTimer(
-      () => {
-        try {
-          ranJavascriptUrl();
-        } finally {
-          call('loadDelayed', false);
-        }
-      },
-      0,
-      [],
-      false,
-    );
+    const run = (): void => {
+      try {
+        ranJavascriptUrl();
+      } finally {
+        if (!now) call('loadDelayed', false);
+        s.ctx.ran?.();
+      }
+    };
+    if (now) queueMicrotask(run);
+    else {
+      call('loadDelayed', true);
+      setTimer(run, 0, [], false);
+    }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
@@ -58647,6 +58662,8 @@ export function installDom(
        *  frame's for its `src`. Absent, the one the code running says
        *  (`javascriptAllowed`). */
       initiator?: Any;
+      /** A `javascript:` URL asked for from a task of its own already. */
+      now?: boolean;
     } = {},
   ): 'same' | 'canceled' | 'other' | 'download' => {
     // a document that is unloading, or gone, goes nowhere, and tells no
@@ -58656,7 +58673,7 @@ export function installDom(
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
-      navigateToJavascript(s, url, options.initiator);
+      navigateToJavascript(s, url, options.initiator, false, options.now);
       return 'same';
     }
     const from = currentOf(s).url;
@@ -72492,6 +72509,8 @@ export function installDom(
     if (!made) return false;
     navigateTo(made.session, str(url), 'replace', {
       initiator: frame.ownerDocument,
+      // the host's task for it is the one HTML queues, so it runs there
+      now: true,
     });
     return true;
   });
