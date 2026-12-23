@@ -6203,6 +6203,23 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
 });
 
+test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
+  // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
+  const { node } = await render(
+    '<body style="margin:0"><div style="animation-range: 100px 450px">' +
+      '<div id="z" style="zoom:2;animation-range:inherit"></div></div></body>',
+  );
+  const style = (
+    boxOf(view(node), 'z') as unknown as {
+      style: ComputedStyle;
+    }
+  ).style;
+  assert.deepStrictEqual(
+    [style.animationRangeStart[0].offset, style.animationRangeEnd[0].offset],
+    [200, 900],
+  );
+});
+
 test('an lh in line-height is the parent’s line height, and a container query reads its container unzoomed', async () => {
   // CSS Values 4, 6.1.1, as an `em` in `font-size` is the parent's size:
   // read as the element's, `2lh` doubled itself in each pass that set it.
