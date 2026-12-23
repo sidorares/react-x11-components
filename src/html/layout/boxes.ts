@@ -6136,7 +6136,11 @@ class Builder {
       const rootStyle =
         cueStyle.opacity === 1 && cueStyle.outlineStyle === 'none'
           ? cueStyle
-          : { ...copyStyle(cueStyle), opacity: 1, outlineStyle: 'none' };
+          : {
+              ...copyStyle(cueStyle),
+              opacity: 1,
+              outlineStyle: 'none' as const,
+            };
       const root = new Box('inline', null, rootStyle);
       box.append(root);
       // its ground's images asked for, as any box's are
