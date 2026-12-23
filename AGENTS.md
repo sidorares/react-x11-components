@@ -9873,7 +9873,14 @@ a frame's view included. **Wait for the layout, never for a count of turns**: th
 the window's clock, a vertical blank away where the display paces it, and
 the eight `setImmediate`s the parse once waited were spent in a millisecond
 of it, so on an X server a page's first scripts measured a document laid
-out at one pixel, with `innerWidth` 0. Three more things:
+out at one pixel, with `innerWidth` 0. `onLoaded` can be told in the
+same pass as `onParsed`, so the page's `DOMContentLoaded` handlers run
+after `<Html>` said nothing was on its way: **the runner asks
+`loadHeldAgain` before it tells `load`**, and an image a handler put in,
+owed to the next update and in nothing pending yet, holds it until
+`<Html>` tells `onLoaded` again. And a `window.stop()` before the document
+has completely loaded aborts it (`_loadAborted`): it comes to `complete`
+and hears no `load` and no `pageshow`. Three more things:
 
 - **The engine's Node is written out** (`scripts/platform.ts`): `node:vm`,
   `node:util` and `node:worker_threads` are loaded with a specifier the
