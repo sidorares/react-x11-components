@@ -4497,7 +4497,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    * the listener, panned with equal power, and the gains of its distance
    * model and its cone, each frame where a position or an orientation moves
    * over the quantum. `HRTF` is panned with equal power too, since no
-   * head-related responses are here.
+   * measured head-related responses are here, and then through each ear's
+   * pinna as Brown and Duda's structural model has it (`pinna`), so a
+   * source above sounds other than one below.
    */
   const processPanner = (
     n: Any,
@@ -4534,17 +4536,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       for (let i = 1; i < QUANTUM && still; i += 1) still = v[i] === v[0];
     }
     let azimuth = 0;
+    let elevation = 0;
     let gain = 1;
+    const hrtf = n.panningModel === 'HRTF';
+    const rate = n.context.sampleRate;
     for (let i = 0; i < QUANTUM; i += 1) {
       if (i === 0 || !still) {
         const at = (v: Any): number => v[i];
-        const [az] = azimuthElevation(
+        const [az, el] = azimuthElevation(
           [at(px), at(py), at(pz)],
           [at(lx), at(ly), at(lz)],
           [at(fx), at(fy), at(fz)],
           [at(ux), at(uy), at(uz)],
         );
         azimuth = az;
+        elevation = el;
         const dx = at(px) - at(lx);
         const dy = at(py) - at(ly);
         const dz = at(pz) - at(lz);
@@ -4574,8 +4580,56 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         out[0][i] = input[0][i] * cos(x) * gain;
         out[1][i] = (input[1][i] + input[0][i] * sin(x)) * gain;
       }
+      if (hrtf) pinna(n, out, i, azimuth, elevation, rate);
     }
     return [out];
+  };
+  /** Brown and Duda's pinna echoes (A Structural Model for Binaural Sound
+   *  Synthesis, 1998, table 1): each a reflection at a delay, in frames at
+   *  44.1 kHz, that the source's azimuth from the ear and its elevation
+   *  set. */
+  const PINNA_RHO = [0.5, -1, 0.5, -0.25, 0.25];
+  const PINNA_A = [1, 5, 5, 5, 5];
+  const PINNA_B = [2, 4, 7, 11, 13];
+  const PINNA_D = [1, 0.5, 0.5, 0.5, 0.5];
+  const PINNA_FRAMES = 64;
+  /** A frame of each ear through its pinna: what reached the ear, and the
+   *  echoes of what reached it before, read from a short history. */
+  const pinna = (
+    n: Any,
+    out: Bus,
+    i: number,
+    azimuth: number,
+    elevation: number,
+    rate: number,
+  ): void => {
+    n.pinna ??= [new F32(PINNA_FRAMES), new F32(PINNA_FRAMES)];
+    n.pinnaAt = ((n.pinnaAt ?? 0) + 1) % PINNA_FRAMES;
+    const scale = rate / 44100;
+    for (let ear = 0; ear < 2; ear += 1) {
+      const history = n.pinna[ear];
+      const x = out[ear][i];
+      history[n.pinnaAt] = x;
+      // the azimuth from this ear: the left ear's is the source's mirrored
+      const theta = ((ear ? azimuth : -azimuth) * PI) / 180;
+      let y = x;
+      for (let k = 0; k < PINNA_RHO.length; k += 1) {
+        const tau =
+          (PINNA_A[k] *
+            cos(theta / 2) *
+            sin((PINNA_D[k] * (90 - elevation) * PI) / 180) +
+            PINNA_B[k]) *
+          scale;
+        const back = min(PINNA_FRAMES - 2, max(0, tau));
+        const whole = floor(back);
+        const frac = back - whole;
+        const a = history[(n.pinnaAt - whole + PINNA_FRAMES) % PINNA_FRAMES];
+        const b =
+          history[(n.pinnaAt - whole - 1 + PINNA_FRAMES) % PINNA_FRAMES];
+        y += PINNA_RHO[k] * (a + (b - a) * frac);
+      }
+      out[ear][i] = y;
+    }
   };
   type Vec = number[];
   const dot = (a: Vec, b: Vec): number =>

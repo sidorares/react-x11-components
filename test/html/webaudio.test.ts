@@ -1144,6 +1144,31 @@ test('a convolver whose input turns from stereo to mono goes on with its stereo 
   assert.equal(r, true);
 });
 
+test('an HRTF panner renders a source above other than one below, and an equal-power one renders them alike', async () => {
+  // Web Audio 1, 6.2, as WPT's offline-hrtf-active-immediately and
+  // panner-hrtf-negative-elevation have it: elevation reaches an HRTF
+  // panner's output, here through Brown and Duda's pinna echoes
+  const r = await said(`
+    const render = async (model, y) => {
+      const ctx = new OfflineAudioContext(2, 256, 44100);
+      const impulse = new AudioBuffer({ length: 256, sampleRate: 44100 });
+      impulse.getChannelData(0)[0] = 1;
+      const source = new AudioBufferSourceNode(ctx, { buffer: impulse });
+      source.connect(new PannerNode(ctx, {
+        panningModel: model, rolloffFactor: 0, positionX: 0, positionY: y, positionZ: -1,
+      })).connect(ctx.destination);
+      source.start();
+      return (await ctx.startRendering()).getChannelData(0);
+    };
+    const differ = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 0.01);
+    out([
+      differ(await render('HRTF', 1), await render('HRTF', -1)),
+      differ(await render('equalpower', 1), await render('equalpower', -1)),
+    ]);
+  `);
+  assert.deepEqual(r, [true, false]);
+});
+
 test('a panner pans a source by its azimuth from the listener with equal power, and holds it to its distance model and its cone', async () => {
   // Web Audio 1, 6: a source on the listener's right at a distance of 2,
   // by the inverse model with a reference of 1, is all in the right channel

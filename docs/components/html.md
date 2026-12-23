@@ -2267,8 +2267,10 @@ them, and to another peer the host can reach.
   read, which is fetched again as the element's `crossorigin` says; a
   realtime context renders it as its clock goes.
   A panner pans by the source's azimuth from the listener with equal
-  power, `HRTF` the same way since no head-related responses are here, at
-  the gains of its distance model and its cone.
+  power, at the gains of its distance model and its cone; `HRTF` the same
+  way, since no measured head-related responses are here, and then through
+  each ear's pinna as Brown and Duda's structural model has it, so a source
+  above sounds other than one below.
   A compressor puts out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
