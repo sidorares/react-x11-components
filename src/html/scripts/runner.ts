@@ -1924,6 +1924,11 @@ export class ScriptRunner {
     // listeners hear at the next rendering update after its scripts ran
     this.host.cssHeld = false;
     if (this.host.cssOwing) this._wakeCss();
+    // what its `DOMContentLoaded` asked for holds the `load` the document
+    // was told of before it, until `<Html>` tells it again
+    if (this._loaded && this._options.handle.loadHeldAgain?.()) {
+      this._loaded = false;
+    }
     if (this._loaded) this._complete();
   }
 
