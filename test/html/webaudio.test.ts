@@ -476,6 +476,15 @@ test('an offline context renders a chunk at a time, each its own frames, and clo
   ]);
 });
 
+test('an offline context’s length is null where its options give none, and its sample rate is required', async () => {
+  // OfflineAudioContextOptions: unsigned long? length = null
+  const r = await said(`
+    const ctx = new OfflineAudioContext({ sampleRate: 12345 });
+    out([ctx.length, ctx.sampleRate, name(() => new OfflineAudioContext({ length: 42 }))]);
+  `);
+  assert.deepEqual(r, [null, 12345, 'TypeError']);
+});
+
 test('a context’s destination has one input and one output, as Web Audio’s table has it', async () => {
   const r = await said(`
     const offline = new OfflineAudioContext(1, 128, 8000);
