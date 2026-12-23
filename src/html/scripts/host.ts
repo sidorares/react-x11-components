@@ -605,7 +605,7 @@ import {
   basicAuthorization,
   keepAuthEntry,
 } from '../auth-entries.js';
-import { encodePng, taggedColours } from './png.js';
+import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -11784,7 +11784,7 @@ export class DomHost {
     ],
     // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
     // size and its straight RGBA as base64, and the PNG as base64, the
-    // one type every bitmap is had as
+    // one type every bitmap is had as, or the JPEG a quality asks for
     [
       'encodeImage',
       function (op, a, b, c, d) {
@@ -11792,6 +11792,17 @@ export class DomHost {
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
         if (rgba.length !== width * height * 4) return '';
+        // a JPEG at the quality the page asked for, the bitmap made opaque
+        // over black, since the type has no alpha (HTML 4.12.5)
+        const quality = text(d) === '' ? NaN : Number(text(d));
+        if (quality >= 0 && quality <= 1) {
+          const jpeg = encodeJpeg(width, height, rgba, quality);
+          return jpeg
+            ? Buffer.from(jpeg.buffer, jpeg.byteOffset, jpeg.length).toString(
+                'base64',
+              )
+            : '';
+        }
         const png = encodePng(width, height, rgba, c === 'display-p3');
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',

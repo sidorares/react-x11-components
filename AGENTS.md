@@ -1826,7 +1826,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 (`layout/pretty.ts`), which is the engines' opinion and no third one. It
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
-it with that layout from an app that renders no `<Html>`.
+it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
+seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
+encoder (`encodeJpeg`), required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -7716,7 +7718,11 @@ closes a way out a DOM binding opens by accident:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
   control to. A bitmap as a file is a PNG the host makes (`encodeImage`,
-  `png.ts`, over node's zlib), whatever type was asked for. **A bitmap is in
+  `png.ts`, over node's zlib), whatever type was asked for, but a JPEG
+  where `image/jpeg` is (`encodeJpeg`, over `jpeg-js`), made opaque over
+  black and in sRGB: a page that edits a JPEG's EXIF refuses a PNG.
+  **Anything new that hands a page a bitmap as a file reads the type and
+  quality through `jpegQuality`.** **A bitmap is in
   its context's colour space** (`colorSpace`, HTML 4.12.5.1.1), a colour
   set on it converted there before it is clipped (`colourIn`, the host's
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one

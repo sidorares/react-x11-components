@@ -26031,9 +26031,12 @@ export function installDom(
     height: number,
     data: Uint8ClampedArray,
     space = 'srgb',
+    jpeg: number | null = null,
   ): Uint8Array | null => {
     if (!width || !height) return null;
-    const into = space.startsWith('display-p3') ? 'display-p3' : 'srgb';
+    // a JPEG carries no profile here, so its colours are sRGB's
+    const into =
+      jpeg === null && space.startsWith('display-p3') ? 'display-p3' : 'srgb';
     if (space !== into) {
       data = new Uint8ClampedArray(data);
       convertPixels(data, space, into);
@@ -26043,8 +26046,24 @@ export function installDom(
       `${width},${height}`,
       base64OfBytes(new Uint8Array(data.buffer, data.byteOffset, data.length)),
       into,
+      jpeg === null ? '' : String(jpeg),
     );
     return typeof answer === 'string' && answer ? bytesOfBase64(answer) : null;
+  };
+
+  /**
+   * The quality a bitmap is had as a JPEG at, where the type asked for is
+   * `image/jpeg` (HTML 4.12.5, "a serialization of the bitmap as a file"):
+   * a number from 0 to 1 where it is one, else Chrome's 0.92; and null for
+   * every other type, which is had as a PNG, the one type every bitmap is
+   * had as. Given as JPEG, `toDataURL('image/jpeg')` was a PNG, which a
+   * page that edits a JPEG's EXIF (piexif) refused.
+   */
+  const jpegQuality = (type: Any, quality: Any): number | null => {
+    if (String(type).toLowerCase() !== 'image/jpeg') return null;
+    return typeof quality === 'number' && quality >= 0 && quality <= 1
+      ? quality
+      : 0.92;
   };
 
   /** An `OffscreenCanvas`'s side, an `[EnforceRange] unsigned long long`
@@ -26215,11 +26234,19 @@ export function installDom(
         const { width, height } = state;
         const data = state.data.slice();
         const space = spaceOf(this);
+        const jpeg =
+          options === undefined || options === null
+            ? null
+            : jpegQuality(
+                options.type === undefined ? 'image/png' : options.type,
+                options.quality,
+              );
+        const type = jpeg === null ? 'image/png' : 'image/jpeg';
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data, space);
-              if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
+              const bytes = encodedBitmap(width, height, data, space, jpeg);
+              if (bytes) resolve(new Blob([bytes], { type }));
               else {
                 reject(
                   new DOMException(
@@ -26895,9 +26922,10 @@ export function installDom(
       nativeBail(this, state);
       return canvasCapture(this, idOf(this), rate, this.width, this.height);
     }
-    /** The bitmap as a PNG's `data:` URL, whatever type is asked for, and
-     *  `data:,` for one of no pixels (HTML 4.12.5). */
+    /** The bitmap as a JPEG's `data:` URL where that type is asked for,
+     *  else a PNG's, and `data:,` for one of no pixels (HTML 4.12.5). */
     toDataURL(): string {
+      const jpeg = jpegQuality(arguments[0], arguments[1]);
       notPlaceholder(
         this,
         "Failed to execute 'toDataURL'",
@@ -26911,13 +26939,16 @@ export function installDom(
         state.height,
         state.data,
         spaceOf(this),
+        jpeg,
       );
-      return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
+      const type = jpeg === null ? 'image/png' : 'image/jpeg';
+      return bytes ? `data:${type};base64,${base64OfBytes(bytes)}` : 'data:,';
     }
-    /** The bitmap as a PNG blob, to `callback` a task later, or null for
-     *  one of no pixels. */
+    /** The bitmap as a JPEG blob where that type is asked for, else a
+     *  PNG one, to `callback` a task later, or null for one of no pixels. */
     toBlob(callback: Any): void {
       const what = "Failed to execute 'toBlob'";
+      const jpeg = jpegQuality(arguments[1], arguments[2]);
       notPlaceholder(
         this,
         what,
@@ -26936,11 +26967,12 @@ export function installDom(
       const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data, space);
+          const bytes = encodedBitmap(width, height, data, space, jpeg);
+          const type = jpeg === null ? 'image/png' : 'image/jpeg';
           // what it throws is reported at the callback's window (Web IDL
           // 3.11, `reportFor`), a frame's own `Function`'s at the frame's
           try {
-            callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
+            callback(bytes ? new Blob([bytes], { type }) : null);
           } catch (error) {
             reportFor(callback, error);
           }
