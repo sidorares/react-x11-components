@@ -21423,6 +21423,9 @@ export function installDom(
     closed(): boolean;
     seen(key: PropertyKey, value: Any, win: Any): Any;
     quiet(): boolean;
+    /** A property reached, got or set, which a report-only opener policy
+     *  may report (`coopAccess`). */
+    reached?(key: PropertyKey, set: boolean): void;
   }): Any => {
     const { current, across } = spec;
     // what a cross-origin window answers undefined to rather than throwing,
@@ -21441,6 +21444,7 @@ export function installDom(
         // receiver of a page's — which a getter of the window's is handed
         // to refuse (`globalThisOf`)
         get(_t, key, receiver) {
+          spec.reached?.(key, false);
           if (key === 'postMessage') {
             const post = spec.post();
             if (post) return post;
@@ -21459,6 +21463,7 @@ export function installDom(
           throw crossOrigin();
         },
         set(_t, key, value, receiver) {
+          spec.reached?.(key, true);
           const win = current();
           if (win) {
             return Reflect.set(
@@ -30877,11 +30882,26 @@ export function installDom(
     set media(v: Any) {
       this.media.mediaText = v;
     }
+    // whether its media query list holds (CSS Conditional 5, 6.1)
+    get matches(): boolean {
+      return !!matchMedia(String(this.media.mediaText)).matches;
+    }
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
     override _prelude(): string {
       return `@supports ${this.conditionText}`;
+    }
+    // whether its condition holds (CSS Conditional 5, 6.2)
+    get matches(): boolean {
+      return (
+        call(
+          'supports',
+          this.conditionText,
+          true,
+          document.documentElement?._id,
+        ) === true
+      );
     }
   }
   interface ImportPrelude {
@@ -67250,7 +67270,12 @@ export function installDom(
     // A declaration it cannot answer by its grammar is asked as setting it
     // would take it (`supportsDeclaration`): a name a style has not got,
     // and a value that property does not take, are false
-    supports: (...args: Any[]): boolean => {
+    // a method of one parameter, which is its `length` (Web IDL 3.7.8:
+    // `supports(property, value)` and `supports(conditionText)` both
+    // have one required argument)
+    supports(first: Any): boolean {
+      const args: Any[] = Array.prototype.slice.call(arguments);
+      void first;
       if (!args.length) {
         throw new TypeError(
           "Failed to execute 'supports' on 'CSS': 1 argument required, but only 0 present.",
@@ -73275,6 +73300,9 @@ export function installDom(
     deliverInto,
     postAcross,
     windowProxy,
+    // a report a window access made, to this document's observers
+    queueReport: (type: string, url: string, body: Any) =>
+      cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
     unloading: () => !!document._unloaded || document._unloadCounter > 0,

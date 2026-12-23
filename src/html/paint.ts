@@ -8382,7 +8382,16 @@ function paintEdges(
     const bare = box === options.canvasSource || themed;
     paintShadows(ctx, box, options, false, bare);
   }
-  if (box !== options.canvasSource && !themed) {
+  // a field the page left its look is the palette's widget, which draws
+  // its own frame and fill over the box: a background only an animation or
+  // a transition gives it is drawn by nobody, as Blink's theme draws a
+  // field in its place (WPT's appearance-animation-002)
+  const widget =
+    (box.replaced === 'input' ||
+      box.replaced === 'textarea' ||
+      box.replaced === 'select') &&
+    !style.styledControl;
+  if (box !== options.canvasSource && !themed && !widget) {
     paintLayers(ctx, box, options, frameImages(ctx, box, options));
   }
   if (style.boxShadow) paintShadows(ctx, box, options, true);
