@@ -862,6 +862,12 @@ export function specifiedValue(
   }
   // a box's margins, paddings and insets (`box-specified.ts`)
   if (BOX_SPECIFIED.has(name)) return boxSpecified(name, value, specifiedValue);
+  // and a size of nought, which is a length and reads back as one (CSSOM
+  // 6.7.2, "serialize a CSS value"): `width: 0` is `0px`, as the engines
+  // write it (WPT's css-conditional/js/001)
+  if (SIZE_PROPERTY.test(name) && /^[+-]?0*\.?0+$/.test(value.trim())) {
+    return '0px';
+  }
   // what scroll-driven animations name and take (Scroll Animations 1)
   const timeline = TIMELINE_GRAMMARS[name];
   if (timeline) {

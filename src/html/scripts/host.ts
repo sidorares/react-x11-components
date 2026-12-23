@@ -2889,6 +2889,11 @@ function borderImageSource(token: string): string | null {
 
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
+/** The longhands of a box's size, margins, paddings and insets, whose
+ *  values a block keeps in their canonical form (`declarationsIn`). */
+const BOX_LENGTH =
+  /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)|top|right|bottom|left|inset-(?:block|inline)-(?:start|end))$/;
+
 function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
@@ -2934,6 +2939,15 @@ function declarationsIn(block: string | null | undefined) {
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
     // and a `style` attribute read back as Chrome and WebKit have them
     if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
+      }
+    }
+    // and so is a box's size, margin, padding or inset: `width: 0` is
+    // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
+    if (!d.custom && BOX_LENGTH.test(d.prop)) {
       const specified = specifiedValue(d.prop, value);
       if (specified === null) return [];
       if (typeof specified === 'string' && specified !== value) {

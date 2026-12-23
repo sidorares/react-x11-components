@@ -1464,3 +1464,21 @@ test('a single-axis scroll container scrolls nothing on the axis it clips, and a
   page.result.unmount();
   assert.deepEqual(out, ['auto clip', 400, 300, 50, 0, 0, 110, 0, 40, 0]);
 });
+
+test("a rule's sizes, margins and insets of nought read back as lengths, in a group rule as at the top", async () => {
+  // CSSOM 6.7.2, as `el.style` keeps them (WPT's css-conditional/js/001):
+  // a block kept them as written
+  const out = await inPage(
+    '<style id="s">dfn { width: 0; margin-left: 0; top: 0 }' +
+      '@supports (padding: 0) { br { height: 0 } }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var e = document.createElement('div');
+     e.style.width = '0';
+     return [rules[0].cssText, rules[1].cssRules[0].cssText, e.style.width];`,
+  );
+  assert.deepEqual(out, [
+    'dfn { width: 0px; margin-left: 0px; top: 0px; }',
+    'br { height: 0px; }',
+    '0px',
+  ]);
+});
