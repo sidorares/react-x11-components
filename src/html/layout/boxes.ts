@@ -16,6 +16,7 @@
 // reason richtext's node gives for answering from what it draws: an index
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
+import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
@@ -148,6 +149,9 @@ export interface Marker {
   /** Its own style where a `::marker` rule gives it one; the item's where
    *  none does. */
   style: ComputedStyle | null;
+  /** The emphasis marks over or under an outside one's characters, from
+   *  its layout's origin (`marksOf`), where its style has them. */
+  marks?: PlacedMark[] | null;
   /** The image it is, `list-style-image`'s, where that has arrived, at its
    *  size in device pixels — its own, or the one a marker image with none
    *  is given (`Builder._markerImageSize`); its text is then not drawn.

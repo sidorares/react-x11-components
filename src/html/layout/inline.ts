@@ -378,8 +378,20 @@ export const EMPHASIS_MARKS = new WeakMap<LineText, PlacedMark[]>();
  * normal height, against the edge of the text's face.
  */
 function placeMarks(fonts: FontsLike, text: LineText): void {
-  const layout = text.layout;
-  const line = layout.lines[text.layoutLine];
+  const marks = marksOf(fonts, text.layout, text.layoutLine);
+  if (marks) EMPHASIS_MARKS.set(text, marks);
+}
+
+/** The emphasis marks of a line of a layout, from its draw origin
+ *  (`placeMarks`), or null for none: a line's text's, and an outside
+ *  marker's (`layoutMarker`). */
+export function marksOf(
+  fonts: FontsLike,
+  layout: TextLayoutLike,
+  index: number,
+): PlacedMark[] | null {
+  const line = layout.lines[index];
+  if (!line) return null;
   let marks: PlacedMark[] | null = null;
   for (const run of line.runs) {
     const span = run.span as DocumentRun | undefined;
@@ -419,7 +431,7 @@ function placeMarks(fonts: FontsLike, text: LineText): void {
       });
     }
   }
-  if (marks) EMPHASIS_MARKS.set(text, marks);
+  return marks;
 }
 
 /** Where a span's text starts in a layout's, which is where the first of

@@ -5090,6 +5090,12 @@ where its item holds only an empty inline box** (`markerHasLine`): that line is
 a phantom one, of no height, which the marker makes a line in a browser as it
 does for an empty item.
 
+**An outside marker draws its own emphasis marks** (`Marker.marks`, from
+`marksOf` in `layoutMarker`): it is no part of a line, so the marks a line's
+text takes (`placeMarks`) never reached it. Its run carries its style's
+emphasis, and its marks are placed as a line's are, from its layout's
+origin. An inside one is in the line, and takes them there.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
@@ -9244,6 +9250,14 @@ connection meets that first.
   The cycles are worked out once a stretch of render (`mutedCycles`), so
   a node a cycle holds with no delay is silent, and a delay that breaks one
   reads before it is fed (`delayRead`, `delayFeed`).
+  A delay keeps the channel count each frame was written with
+  (`n.counts`, `delayWrite`), and a read puts out the most among the
+  frames it reads (`delayChannels`), so its output changes channels as its
+  input did, a delay later; a convolver keeps as many channels of history
+  as it has held (`convolverInputs`), up-mixing a narrower input to them.
+  **Anything new that holds a node's past by channel keeps it through a
+  change of channel count**, or a delay's switch to stereo and back makes
+  what follows it forget its past.
   A quantum is the context's `renderSizeHint` (`c.quantum`), and the
   render's `QUANTUM` is a module `let` `renderQuantum` sets from the context
   it renders, since one renders at a time: **anything that renders, or
@@ -12558,6 +12572,14 @@ then takes as it is. `gradientTile` and `gradientFill` unroll it, and
 **anything new that reads a gradient's stops reads them after
 `unrolled`**: one period of stops leaves out the hard edge at each period's
 end, which is why `smoothScale` declines a repeating one.
+
+**A `<mask>` the document has is drawn over the box's ink, in its user
+space** (`ELEMENT_MASK_LAYERS`, `maskElementImage`, `maskDrawing`'s `x` and
+`y`): no `mask-clip` or `mask-origin` applies to one (CSS Masking 1, 7.1), so
+its layer is unclipped and placed in the ink rectangle, and the mask is drawn
+there with the border box's corner as its user space's origin, the drawing's
+viewBox moved up and left by as far as the ink reaches. Drawn over the
+border box alone, a mask past it masked away the box's shadow there.
 
 **Mask layers are composited one at a time** (`compositeMask`): a layer
 that is not `add` is painted on a surface of its own and drawn whole over

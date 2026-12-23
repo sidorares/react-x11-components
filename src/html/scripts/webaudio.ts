@@ -2988,6 +2988,73 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return c;
   };
 
+  /**
+   * How a context's playback has gone (Web Audio 1, AudioPlaybackStats):
+   * the time it has played, with no underrun, at its base latency once it
+   * has played. A read takes the numbers for the rest of the task, a
+   * microtask clearing them, so a page's script sees them hold still
+   * however long it runs and move after an `await`.
+   */
+  class AudioPlaybackStats {
+    constructor(token: Any = undefined, c: Any = undefined) {
+      if (token !== TOKEN) throw illegalConstructor();
+      apply(wmSet, slots, [this, { playbackStats: true, c, seen: null }]);
+    }
+    get underrunDuration(): number {
+      return statsOf(this).underrunDuration;
+    }
+    get underrunEvents(): number {
+      return statsOf(this).underrunEvents;
+    }
+    get totalDuration(): number {
+      return statsOf(this).totalDuration;
+    }
+    get averageLatency(): number {
+      return statsOf(this).averageLatency;
+    }
+    get minimumLatency(): number {
+      return statsOf(this).minimumLatency;
+    }
+    get maximumLatency(): number {
+      return statsOf(this).maximumLatency;
+    }
+    /** Starts the latencies over from the latency now, which is all of
+     *  them then. */
+    resetLatency(): void {
+      const s = slotOf(this, 'playbackStats');
+      s.seen = null;
+    }
+    toJSON(): Any {
+      const seen = statsOf(this);
+      return {
+        underrunDuration: seen.underrunDuration,
+        underrunEvents: seen.underrunEvents,
+        totalDuration: seen.totalDuration,
+        averageLatency: seen.averageLatency,
+        minimumLatency: seen.minimumLatency,
+        maximumLatency: seen.maximumLatency,
+      };
+    }
+  }
+  const statsOf = (self: Any): Any => {
+    const s = slotOf(self, 'playbackStats');
+    if (s.seen) return s.seen;
+    const c = s.c;
+    const total = timeOf(c);
+    const latency = total > 0 ? c.baseLatency : 0;
+    s.seen = {
+      underrunDuration: 0,
+      underrunEvents: 0,
+      totalDuration: total,
+      averageLatency: latency,
+      minimumLatency: latency,
+      maximumLatency: latency,
+    };
+    P.resolve().then(() => {
+      s.seen = null;
+    });
+    return s.seen;
+  };
   /** What a context plays to where that is no device (Web Audio 1,
    *  AudioSinkInfo): its `type`, `none`, a silent sink. */
   class AudioSinkInfo {
@@ -3118,6 +3185,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (c.state === 'suspended' && !closing(c)) setState(c, 'running');
         }, 0),
       );
+    }
+    get playbackStats(): Any {
+      const c = slotOf(this, 'context');
+      return (c.stats ??= new AudioPlaybackStats(TOKEN, c));
     }
     get sinkId(): Any {
       return slotOf(this, 'context').sinkId;
@@ -3934,21 +4005,25 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const delay = values(n.delayTime);
       const bus = input ?? busOf(1);
       const size = delayRing(n, bus.length, rate);
-      const out = busOf(bus.length);
+      // each frame written before it is read, as the loop below does
+      const start = n.write;
       for (let i = 0; i < QUANTUM; i += 1) {
-        const back = delay[i] * rate;
-        const at = n.write - back;
+        delayWrite(n, bus, i, (start + i) % size);
+      }
+      const channels = delayChannels(n, delay, rate, size, 0, (i) => start + i);
+      const out = busOf(channels);
+      for (let i = 0; i < QUANTUM; i += 1) {
+        const at = start + i - delay[i] * rate;
         const i0 = floor(at);
         const frac = at - i0;
-        for (let ch = 0; ch < bus.length; ch += 1) {
+        for (let ch = 0; ch < channels; ch += 1) {
           const ring = n.ring[ch];
-          ring[n.write % size] = bus[ch][i];
           const a = ring[((i0 % size) + size) % size];
           const c2 = ring[(((i0 + 1) % size) + size) % size];
           out[ch][i] = a + (c2 - a) * frac;
         }
-        n.write += 1;
       }
+      n.write = start + QUANTUM;
       return [out];
     }
     if (n.stereo) {
@@ -4066,18 +4141,20 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const bus = input ?? busOf(1);
       // a stereo input, or a mono one where the response is more than mono
       // (Web Audio 1, 1.19.4)
-      const inputs =
-        bus.length === 1 && response.length > 1 ? [bus[0], bus[0]] : bus;
+      const inputs = convolverInputs(
+        n,
+        bus.length === 1 && response.length > 1 ? [bus[0], bus[0]] : bus,
+      );
       const scale = n.normalize ? convolverScale(b) : 1;
       const m = b.length;
       // a long response is convolved a partition at a time in frequency
       if (m > 256) return [partitioned(n, b, inputs, scale)];
-      if (
-        !n.past ||
-        n.past.length !== inputs.length ||
-        n.past[0].length !== m + QUANTUM
-      ) {
+      if (!n.past || n.past[0].length !== m + QUANTUM) {
         n.past = inputs.map(() => new F32(m + QUANTUM));
+      }
+      // a channel the input gained holds the past as it is up-mixed
+      while (n.past.length < inputs.length) {
+        n.past.push(n.upmixes ? new F32(n.past[0]) : new F32(m + QUANTUM));
       }
       // what each input was, its last `m` frames before this quantum's
       const x = inputs.map((channel: Any, k: number) => {
@@ -4426,6 +4503,25 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
   };
   /**
+   * A convolver's inputs, as many channels as it has held since its
+   * response was set: its convolution is linear, so a stereo tail goes on
+   * when the input turns mono, which is up-mixed to it as its
+   * interpretation has it (Web Audio 1, 1.19.4 and 1.5.5); and a channel it
+   * gains starts from the past as it was up-mixed (`upmixes`).
+   */
+  const convolverInputs = (n: Any, inputs: Bus): Bus => {
+    const before = n.held ?? inputs.length;
+    const held = max(inputs.length, before);
+    n.held = held;
+    // speakers up-mix mono to stereo by copying it; discrete adds silence
+    n.upmixes = n.interpretation === 'speakers' && before === 1;
+    if (inputs.length === held) return inputs;
+    const out: Bus = inputs.slice();
+    const copy = inputs.length === 1 && n.interpretation === 'speakers';
+    while (out.length < held) out.push(copy ? inputs[0] : new F32(QUANTUM));
+    return out;
+  };
+  /**
    * A convolver's output where its response is long: uniformly partitioned
    * overlap-save, the response cut into quanta each transformed once
    * (`n.parts`, by the content it acquired), and each quantum of input
@@ -4452,11 +4548,26 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       n.line = null;
     }
     const count = n.parts[0].length;
-    if (!n.line || n.line.length !== inputs.length) {
+    if (!n.line) {
       n.line = inputs.map(() => ({
         last: new F64(QUANTUM),
         spectra: [] as Any[],
       }));
+    }
+    // a channel the input gained holds the past as it is up-mixed
+    while (n.line.length < inputs.length) {
+      const first = n.line[0];
+      n.line.push(
+        n.upmixes
+          ? {
+              last: new F64(first.last),
+              spectra: first.spectra.map(([re, im]: Any) => [
+                new F64(re),
+                new F64(im),
+              ]),
+            }
+          : { last: new F64(QUANTUM), spectra: [] as Any[] },
+      );
     }
     // each input's spectrum of its last two quanta, newest first
     for (let k = 0; k < inputs.length; k += 1) {
@@ -4601,18 +4712,63 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     return norm(1 - alpha, -2 * k, 1 + alpha, 1 + alpha, -2 * k, 1 - alpha);
   };
-  /** A delay's ring sized for its channels, kept across quanta. */
+  /** A delay's ring, as many channels as it was ever fed, kept across
+   *  quanta, with how many channels each frame was written with
+   *  (`counts`), which none were where it is 0. */
   const delayRing = (n: Any, channels: number, rate: number): number => {
     const size = ceil(paramSlot(n.delayTime).maxValue * rate) + QUANTUM * 2;
-    if (!n.ring || n.ring.length !== channels) {
+    const want = max(channels, n.ring?.length ?? 0);
+    if (!n.ring || n.ring.length !== want) {
       const ring: Any[] = [];
-      for (let ch = 0; ch < channels; ch += 1) {
-        ring.push(n.ring?.[ch] ?? new F32(size));
+      for (let ch = 0; ch < want; ch += 1) {
+        // a channel added to a mono ring holds its frames as speakers
+        // up-mix them
+        ring.push(
+          n.ring?.[ch] ??
+            (n.ring?.length === 1 ? new F32(n.ring[0]) : new F32(size)),
+        );
       }
       n.ring = ring;
+      n.counts ??= new Uint8Array(size);
       n.write ??= 0;
     }
     return size;
+  };
+  /** A frame of a delay's input into its ring: its channels as written,
+   *  a mono frame into the rest as speakers up-mix it, and silence past a
+   *  stereo one's. */
+  const delayWrite = (n: Any, bus: Bus, i: number, at: number): void => {
+    const mono = bus.length === 1;
+    for (let ch = 0; ch < n.ring.length; ch += 1) {
+      n.ring[ch][at] = ch < bus.length ? bus[ch][i] : mono ? bus[0][i] : 0;
+    }
+    n.counts[at] = bus.length;
+  };
+  /**
+   * The channels a delay puts out for a quantum (Web Audio 1, 1.21: its
+   * output has the channels of the input it is putting out): the most any
+   * frame it reads was written with, and one, of silence, where it reads
+   * nothing yet written.
+   */
+  const delayChannels = (
+    n: Any,
+    delay: Float32Array | number[],
+    rate: number,
+    size: number,
+    floor0: number,
+    write: (i: number) => number,
+  ): number => {
+    let most = 0;
+    for (let i = 0; i < QUANTUM; i += 1) {
+      const at = write(i) - max(floor0, delay[i] * rate);
+      const i0 = floor(at);
+      // the frame after, only where it reads between the two
+      for (const k of at === i0 ? [i0] : [i0, i0 + 1]) {
+        const c = n.counts[((k % size) + size) % size];
+        if (c > most) most = c;
+      }
+    }
+    return max(1, most);
   };
   /** What a delay in a cycle puts out: what it holds, a quantum back at
    *  least, read before it is fed this quantum's input (`delayFeed`). */
@@ -4623,8 +4779,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     outputsOf: (m: Any) => Bus[],
   ): Bus[] => {
     const delay = paramValues(paramSlot(n.delayTime), frame0, rate, outputsOf);
-    const channels = n.ring?.length ?? 1;
-    const size = delayRing(n, channels, rate);
+    const size = delayRing(n, n.ring?.length ?? 1, rate);
+    const channels = delayChannels(
+      n,
+      delay,
+      rate,
+      size,
+      QUANTUM,
+      (i) => n.write + i,
+    );
     const out = busOf(channels);
     for (let i = 0; i < QUANTUM; i += 1) {
       const back = max(QUANTUM, delay[i] * rate);
@@ -4641,11 +4804,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return [out];
   };
   const delayFeed = (n: Any, bus: Bus, rate: number): void => {
-    const size = delayRing(n, max(bus.length, n.ring?.length ?? 1), rate);
+    const size = delayRing(n, bus.length, rate);
     for (let i = 0; i < QUANTUM; i += 1) {
-      for (let ch = 0; ch < n.ring.length; ch += 1) {
-        n.ring[ch][(n.write + i) % size] = bus[ch]?.[i] ?? 0;
-      }
+      delayWrite(n, bus, i, (n.write + i) % size);
     }
     n.write += QUANTUM;
   };
@@ -4959,6 +5120,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   idl({
     BaseAudioContext,
     AudioContext,
+    AudioPlaybackStats,
     AudioSinkInfo,
     AudioNode,
     AudioParam,
@@ -4991,6 +5153,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   return {
     BaseAudioContext,
     AudioContext,
+    AudioPlaybackStats,
     AudioSinkInfo,
     OfflineAudioContext,
     OfflineAudioCompletionEvent,

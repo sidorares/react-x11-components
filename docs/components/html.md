@@ -2217,6 +2217,8 @@ them, and to another peer the host can reach.
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed.
+  An `AudioContext`'s `playbackStats` is the time it has played, with no
+  underrun and its base latency, a read's numbers held until a microtask.
   An `AudioContext`'s `sinkId` is the empty string, the default device, or
   an `AudioSinkInfo` of `type: 'none'`; `setSinkId()` changes it, and any
   other device id is a `NotFoundError`, since no output device is
@@ -2236,6 +2238,9 @@ them, and to another peer the host can reach.
   `AudioParam`'s automation with what is connected to it added.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
+  A delay puts out the channels of what it is putting out, one of silence
+  before it has any, and a convolver whose input loses channels goes on
+  with its tail in them.
   An `AudioWorkletNode`'s processor runs there, its `process` called in its
   scope with each input's channels, an unconnected one none, each
   parameter's values and its outputs; one that throws is `processorerror`

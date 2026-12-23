@@ -5357,6 +5357,10 @@ export function maskDrawing(
    *  they give anything: its drawing is drawn with it, by each copy, as the
    *  drawing the mask stands in would be (`SvgDrawing.given`). */
   shapes: ShapeStyles | null = null,
+  /** Where the drawing's corner is in the mask's user space: up and left
+   *  of the border box where it is drawn over a box's ink. */
+  x = 0,
+  y = 0,
 ): SvgDrawing {
   const attribs: Record<string, string> = { ...mask.attribs, id: MASK_COPY };
   if (type) {
@@ -5393,6 +5397,7 @@ export function maskDrawing(
     brought.map((el) => cloneNode(el, true)),
   );
   const ground = new Element('rect', {
+    ...(x || y ? { x: String(x), y: String(y) } : {}),
     width: String(width),
     height: String(height),
     fill: 'white',
@@ -5402,6 +5407,7 @@ export function maskDrawing(
     xmlns: 'http://www.w3.org/2000/svg',
     width: String(width),
     height: String(height),
+    ...(x || y ? { viewBox: `${x} ${y} ${width} ${height}` } : {}),
   });
   adopt(root, [defs, copy, ground]);
   const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);

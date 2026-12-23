@@ -399,6 +399,41 @@ test('a context renders in quanta of its renderSizeHint, which is checked as Web
   ]);
 });
 
+test('a context’s playback stats hold still within a task and move after an await', async () => {
+  // Web Audio 1, AudioPlaybackStats: the same object each read, all 0
+  // before it plays, and a read's numbers kept until a microtask
+  const r = await said(`
+    const ctx = new AudioContext();
+    const stats = ctx.playbackStats;
+    const before = stats.toJSON();
+    await new Promise((go) => setTimeout(go, 200));
+    const played = stats.totalDuration;
+    const start = performance.now();
+    while (performance.now() - start < 60);
+    const held = stats.totalDuration === played;
+    await Promise.resolve();
+    const moved = stats.totalDuration > played;
+    out([ctx.playbackStats === stats, Object.values(before), played > 0, held, moved,
+      Object.keys(stats.toJSON()), Object.prototype.toString.call(stats)]);
+  `);
+  assert.deepEqual(r, [
+    true,
+    [0, 0, 0, 0, 0, 0],
+    true,
+    true,
+    true,
+    [
+      'underrunDuration',
+      'underrunEvents',
+      'totalDuration',
+      'averageLatency',
+      'minimumLatency',
+      'maximumLatency',
+    ],
+    '[object AudioPlaybackStats]',
+  ]);
+});
+
 test('a context plays to a sink it is told of, suspended around a change, and refuses a device there is not', async () => {
   // Web Audio 1, 1.2.3 and 1.2.4: the default sink is the empty string, a
   // silent one an AudioSinkInfo, and a change resolves before sinkchange
@@ -666,6 +701,78 @@ test('a cycle with no delay in it is silent, a delay breaks one a quantum back, 
     [1, -1, 0.5],
     [0, 1, 0.5, 0],
   ]);
+});
+
+test('a delay puts out the channels of what it is putting out, one of silence before it has any', async () => {
+  // Web Audio 1, 1.21: a stereo input delayed 256 frames is mono silence
+  // until then, so a mono source mixed after it stays mono
+  const r = await said(`
+    const ctx = new OfflineAudioContext({ numberOfChannels: 1, length: 512, sampleRate: 8192 });
+    const splitter = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    splitter.connect(ctx.destination, 1);
+    const gain = new GainNode(ctx);
+    gain.connect(splitter);
+    const delay = new DelayNode(ctx, { maxDelayTime: 1, delayTime: 256 / 8192 });
+    delay.connect(gain);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    merger.connect(delay);
+    const left = new ConstantSourceNode(ctx, { offset: 0.125 });
+    const right = new ConstantSourceNode(ctx, { offset: 0.5 });
+    left.connect(merger, 0, 0);
+    right.connect(merger, 0, 1);
+    const mono = new ConstantSourceNode(ctx, { offset: 0.25 });
+    mono.connect(gain);
+    left.start(); right.start(); mono.start();
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([data[0], data[255], data[256], data[511]]);
+  `);
+  assert.deepEqual(r, [0, 0, 0.75, 0.75]);
+});
+
+test('a convolver whose input turns from stereo to mono goes on with its stereo tail, as linear as convolving each apart', async () => {
+  // Web Audio 1, 1.19.4: the up-mixing in a convolver is linear, so its
+  // history is kept, and up-mixed, as its input's channels change
+  const r = await said(`
+    const ctx = new OfflineAudioContext({ numberOfChannels: 4, length: 1024, sampleRate: 8192 });
+    const merger4 = new ChannelMergerNode(ctx, { numberOfInputs: 4 });
+    merger4.connect(ctx.destination);
+    const splitA = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    const splitB = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    splitA.connect(merger4, 0, 0); splitA.connect(merger4, 1, 1);
+    splitB.connect(merger4, 0, 2); splitB.connect(merger4, 1, 3);
+    const response = new AudioBuffer({ length: 200, sampleRate: 8192 });
+    response.getChannelData(0).set(Float32Array.from({ length: 200 }, (_, i) => Math.cos(i / 7) / (1 + i)));
+    const test = new ConvolverNode(ctx, { disableNormalization: true, buffer: response });
+    test.connect(splitA);
+    const sum = new GainNode(ctx);
+    sum.connect(splitB);
+    const stereoRef = new ConvolverNode(ctx, { disableNormalization: true, buffer: response,
+      channelCount: 2, channelCountMode: 'explicit' });
+    const monoRef = new ConvolverNode(ctx, { disableNormalization: true, buffer: response });
+    stereoRef.connect(sum); monoRef.connect(sum);
+    // stereo for 256 frames, then taken away
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    merger.connect(test);
+    merger.connect(stereoRef);
+    ctx.suspend(256 / 8192).then(() => {
+      merger.disconnect();
+      ctx.resume();
+    });
+    const l = new OscillatorNode(ctx, { frequency: 450 });
+    const rr = new OscillatorNode(ctx, { frequency: 610 });
+    const m = new OscillatorNode(ctx, { frequency: 330 });
+    l.connect(merger, 0, 0); rr.connect(merger, 0, 1);
+    m.connect(test); m.connect(monoRef);
+    l.start(); rr.start(); m.start();
+    const b = await ctx.startRendering();
+    let most = 0;
+    for (let c = 0; c < 2; c += 1) {
+      const a = b.getChannelData(c), e = b.getChannelData(c + 2);
+      for (let i = 0; i < b.length; i += 1) most = Math.max(most, Math.abs(a[i] - e[i]));
+    }
+    out(most < 1e-5);
+  `);
+  assert.equal(r, true);
 });
 
 test('a panner pans a source by its azimuth from the listener with equal power, and holds it to its distance model and its cone', async () => {
