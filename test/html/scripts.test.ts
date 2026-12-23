@@ -2191,6 +2191,24 @@ test("an external script createContextualFragment parsed runs as soon as it can,
   assert.equal(await rootLog(doc, (t) => t.includes('load')), 'dcl ran load');
 });
 
+test('a script a fragment parse leaves with no end tag never runs, and setHTMLUnsafe runs scripts where runScripts says', async () => {
+  // HTML 13.2.6.4.8: an end of file in a script marks it already started,
+  // which createContextualFragment unmarked with the rest (WPT's
+  // unclosed-script-already-started)
+  const doc = await hosted(
+    '<p id="out"></p><div id="c"></div><script>' +
+      'var r = []; var c = document.getElementById("c");' +
+      'var range = document.createRange(); range.selectNodeContents(c);' +
+      'c.appendChild(range.createContextualFragment("<script>r.push(\'unclosed\')"));' +
+      'c.setHTMLUnsafe("<script>r.push(\'run\')<" + "/script>", { runScripts: true });' +
+      'c.setHTMLUnsafe("<script>r.push(\'not\')<" + "/script>");' +
+      'c.setHTMLUnsafe("<script>r.push(\'open\')", { runScripts: true });' +
+      'document.getElementById("out").textContent = r.join(",") || "none";' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'run');
+});
+
 test('a script createContextualFragment parsed has its async forced on, so an external one runs as soon as it is in, before one put in ahead of it', async () => {
   // WPT domparsing/createContextualFragment-external-scripts-async
   let release!: (code: string) => void;
