@@ -4178,6 +4178,15 @@ export function applyDeclaration(
       }
       const counts = words.filter((w) => w !== 'auto');
       if (counts.length !== 1 || words.length > 2) return;
+      // a calculation rounded half up and held to 1, as an <integer
+      // [1,∞]> is (CSS Values 4, 10.9; WPT's calc-rounds-to-integer)
+      if (/^[a-z-]+\(/.test(counts[0])) {
+        const n = mathNumberIn(counts[0], ctx);
+        if (n === null || !Number.isFinite(n)) return;
+        style.maxLines = Math.max(1, Math.floor(n + 0.5));
+        style.maxLinesAuto = words.length === 2;
+        return;
+      }
       if (!/^\d+$/.test(counts[0]) || Number(counts[0]) < 1) return;
       style.maxLines = Number(counts[0]);
       style.maxLinesAuto = words.length === 2;
@@ -4260,7 +4269,7 @@ export function applyDeclaration(
         style.shapeOutside = null;
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
-        style.shapeOutside = v;
+        style.shapeOutside = absoluteImageText(v, ctx);
         style.shapeImage = backgroundImageOf(v, ctx) ?? null;
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;

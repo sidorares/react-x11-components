@@ -3442,6 +3442,18 @@ is already there**, never one that fetches, navigates or writes outside the
 document. `onScript` still runs nothing, for an application with an engine
 of its own.
 
+**A document's integrity policies are asked before a script or a sheet is
+asked for** (`integrity-policy.ts`, `DomHost.integrityBlocked`; SRI 2):
+`Integrity-Policy` and `Integrity-Policy-Report-Only`, read once a document
+as structured fields, hold their destinations to metadata a request can
+check, of a known algorithm and not `no-cors`. A violation of either is an
+`integrity-violation` report to each endpoint its policy names and to the
+page's observers (`__queueReport`), and of the enforced one a network error.
+A script is asked in the runner's `_scriptFrom`, a sheet in `throughWorker`,
+whose request says nothing of CORS, so its link's `crossorigin` is its mode:
+**anything new that fetches a script or a sheet for an element asks
+`integrityBlocked` there too**.
+
 **A script's body is checked before it runs, and reported by hash after**
 (`_scriptFrom`): a `<script integrity>` whose body is not what its metadata
 says, or of another origin's with no CORS, is a network error and runs
@@ -3719,6 +3731,12 @@ Two things are load-bearing. **Anything that reads an image's natural size
 reads `imageSize`**, never the decoded image's `width`. And **anything that
 draws an image at its own pixels checks its pixels**, as the background's
 pattern does: a pattern of a 2x photograph drew it twice its size.
+
+**The images a `cursor` names are asked for as the style applies**
+(`_requestBackgrounds`, `_cursorsAsked`), as a browser fetches them, though
+no image of a cursor is shown here (`cursorKeyword`). `cursor` inherits, so
+one value is the style of a whole subtree: it is read once, from the build's
+styles, and never put in `tree.backgrounds`, which an image's arrival walks.
 
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
 2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
@@ -5053,6 +5071,12 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 **Anything new that keeps a length in a field that does not inherit joins
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
+
+**A slot's fallback while the slot is assigned something has no computed
+style** (`inUsedFallback`, in the host's `computed` op): it is no part of the
+flat tree, so `getComputedStyle` answers nothing for it, as CSSOM has it, and
+answers again once the slot is assigned nothing. Only a slot's fallback: a
+light child no slot takes keeps its style, as in Chrome.
 
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A
@@ -6468,12 +6492,20 @@ an encoding cannot leave as UTF-8 differs, so a URL all ASCII is the
 runtime's parse, and only one with something past it asks the codecs.
 **Anything new that resolves a URL for markup or a page's API goes through
 `resolveUrl` with the document's encoding, the host's `_resolve`, or the
-facade's `encodingParse`**, never `new URL` alone, or `pushState` in a
+facade's `encodingParse`** (a `<base>`'s own `href`, `baseHref`, among them), never `new URL` alone, or `pushState` in a
 windows-1252 document writes `%C3%A5` where every browser writes `%E5`. A
 page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
+
+**A presentational hint's URL is resolved as the markup's are**
+(`Cascade.hintUrl`, which the node sets to its `UrlResolver`): a `background`
+attribute on a `<body>` or a table part is an image of the document's base,
+its query in the document's encoding, and `getComputedStyle` reads it so.
+Written into the hint as it stands, it was resolved by no one and read back
+as written. **Anything new a hint takes from an attribute that is a URL goes
+through `hintUrl`.**
 
 **A page's `URL` and `URLSearchParams` keep their state in slots, and the
 facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
@@ -8219,6 +8251,12 @@ closes a way out a DOM binding opens by accident:
   again only after a network error that is not one, or a source `connect-src`
   turns down tries again for good. Anything new that refuses a page's request
   for a policy throws one.
+- **A `<link rel=prefetch>` is a potential-CORS request that follows its
+  redirects** (`_preloadLink`, HTML 4.6.7.15): its mode is its
+  `crossorigin`'s, and a `PageRequest` with no `redirect` is one `no-cors`
+  refuses at its first hop to another origin, so **anything new the host
+  fetches for a page in `no-cors` says `redirect: 'follow'`**: every prefetch
+  of another origin failed to fetch.
 - **A request the user agent makes for a page is the host's to make, never
   the facade's** (`_ping`, as a `<link rel=prefetch>`'s is). A followed link's
   `ping` is a `no-cors` POST of `text/ping` with `Ping-From` and `Ping-To`
@@ -8485,7 +8523,12 @@ closes a way out a DOM binding opens by accident:
   one it leaves first, after its `navigate` (`unloadAllowed`). **Anything
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
-  and its window's `navigation` answers for a document that is gone.
+  and its window's `navigation` answers for a document that is gone. While
+  any document of a tree hears `beforeunload` or unloads, every document of
+  it ignores `open()` (`_ignoreOpens`, HTML's ignore-opens-during-unload
+  counter), which is apart from the unload counter (`_unloadCounter`) the
+  navigation checks read: raising that one tree-wide would refuse a
+  navigation the page makes from a frame's `pagehide`.
 - **A frame's document in a realm of its own is hidden and shown with the page
   it is in** (`_hideAll`, `_thawAll`): `pagehide` with `persisted` true frames
   first, and `pageshow` the page first, as `hideTree` and `showTree` order a
@@ -10449,7 +10492,7 @@ a `<link>` in a drawing all the same: that is its preload scanner, which goes
 with `doHtmlPreloadScanning=false`, and nothing comes of it. Seven things are
 load-bearing.
 
-- **Only what `MARKED` names says.** All else in a drawing is told by its name,
+- **Only what `MARKED` names says.** Besides an `<mglyph>` or a `<malignmark>` straight in a MathML text integration point, which is MathML's there (the tree construction dispatcher) where a walk up would say HTML: the parser marks it. All else in a drawing is told by its name,
   as it was. Marking everything is no small change: `wrap` picks another class,
   and `sheet` is on the facade's `HTMLStyleElement` alone. **Anything new that
   reads an HTML element by a name a drawing can hold asks `isForeign`, and the
@@ -10580,10 +10623,21 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
 
+**A script's text and an end tag are read on htmlparser2's tokenizer as
+HTML reads them** (`followScriptData`, `script-data.ts`, made on the
+document's parser and the speculative one): `<!--` in a script escapes it, a
+`<script` in that escapes it again, and `</script` ends the element only
+where it is not escaped twice; an end tag's attributes are read, so a quoted
+`>` in one ends nothing; and an end tag the input ends in is dropped, not
+text. Its states are none of htmlparser2's exports, so the patch replaces the
+methods the tokenizer calls for them on the instance and ends each as the one
+it replaced would. **Anything new that reads a script's raw text, or a
+tokenizer's state, on a parser of ours makes that parser with it**, or
+`<script><!--<script></script>-->` ends at its first `</script>` there.
+
 What is left, each against the engines or html5lib's tests: what htmlparser2's
-tokenizer reads otherwise than HTML's, the script data escape states above all
-(`<script><!--<script></script>`), a doctype's ids written with nothing between
-them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
+tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
 attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
@@ -11038,8 +11092,9 @@ icon a sprite draws stayed empty.
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
 (`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
-attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
-marker, which the shape cascade does not read), and once in, the
+attribute, a `style` and a rule alike (`shapeDocuments`; a rule's
+`marker-start`, `marker-mid`, `marker-end` and `marker` are the shape
+cascade's as much as its paint), and once in, the
 element it names brought into the copy under an id of its own, as a `data:`
 document's is (`dataRefs`, run again after the rules are written in). Three
 things are load-bearing. **Only a document the page may read is drawn from**
@@ -11053,9 +11108,14 @@ copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 came to its fallback. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
-nothing, and its mask was asked for by nothing. All of it is still the paint's
-to ask, so a drawing nothing has painted, below the fold, has asked for
-nothing, where a browser fetches what a style names.
+nothing, and its mask was asked for by nothing. **What an element's own
+attributes and `style` name is asked for as the drawing is first scanned**
+(`_sweep`, `_drawingsAsked`), as a browser fetches what a style names, so a
+drawing below the fold that nothing has painted asks too: WPT's
+referrer-policy/css-integration/svg appends one 400px drawing a property,
+and every one past the fold asked for nothing. A rule's are still the
+paint's to ask, since no drawing's cascade runs before its paint, and so is
+anything a script names after the drawing was scanned.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
@@ -11157,6 +11217,14 @@ its own `overflow` attribute and every rule, where it is in no worse
 place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
+
+**An `<feImage>` that names an image is asked for as it is put in**
+(`feImageUrlOf`, in the scan's `facts.resources`), as Chrome asks for it,
+whether or not anything its filter is on is drawn: asked for only as a paint
+compiled the filter (`namedImages`), one on a box of no size was never
+fetched, which WPT's query-encoding tests wait for. One that names an element
+of its own document (`#id`) is fetched by nobody. It is no image element:
+nothing is told its `load` or its `error`.
 
 **An SVG `<image>` is an image of the document's, and is drawn into an
 object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,

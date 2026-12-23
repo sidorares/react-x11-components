@@ -1917,6 +1917,44 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
+  // HTML 8.4.2, the ignore-opens-during-unload counter (WPT's
+  // ignore-opens-during-unload): the page opens the frame's document from a
+  // `pagehide` the frame's own frame hears as the frame is sent elsewhere,
+  // which unloads both
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="outer.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  f.onload = null;' +
+      '  var doc = f.contentDocument;' +
+      '  var inner = doc.body.appendChild(doc.createElement("iframe"));' +
+      '  inner.src = "inner.html";' +
+      '  inner.onload = function () {' +
+      '    inner.contentWindow.addEventListener("pagehide", function () {' +
+      '      var same = doc.open() === doc;' +
+      '      document.getElementById("out").textContent = same + "," + (doc.childNodes.length > 0);' +
+      '    });' +
+      '    f.src = "about:blank";' +
+      '  };' +
+      '};' +
+      '</script>',
+    {
+      'outer.html': '<!doctype html><p>outer',
+      'inner.html': '<!doctype html><p>inner',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'true,true',
+    logs.join('\n'),
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -4340,6 +4378,25 @@ test('navigator.globalPrivacyControl is the host’s, in a worker as on the page
   assert.equal(
     (await settled(off, 'out', (t) => t !== '', 15000)).split('|')[0],
     'false',
+  );
+});
+
+test('registerProtocolHandler checks the scheme, then the %s, then the URL, and takes what is left', async () => {
+  // HTML 8.9.1.3 (WPT's the-navigator-object/protocol.https)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var tries = [["tel", "x?%s"], ["web+Ab", "/%s"], ["foo", "%s"], ["web+a1", "%s"],' +
+      ' ["mailto", "x"], ["mailto", "http://%s.com"], ["mailto", "https://other.test/%s"],' +
+      ' ["mailto", "mailto:%s"]];' +
+      'document.getElementById("out").textContent = tries.map(function (t) {' +
+      '  try { navigator.registerProtocolHandler(t[0], t[1], "t");' +
+      '    navigator.unregisterProtocolHandler(t[0], t[1]); return "ok"; }' +
+      '  catch (e) { return e.name; } }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ok ok SecurityError SecurityError SyntaxError SyntaxError SecurityError SecurityError',
   );
 });
 
@@ -15317,6 +15374,22 @@ test('a slotted node knows its slot, a slot what it is assigned, and a popover i
     'true||1|true|0|fallback|true|true',
     doc.logs.join('\n'),
   );
+});
+
+test("a slot's fallback has no computed style while the slot is assigned something, and has one again as it is not", async () => {
+  // CSSOM's getComputedStyle: what is no part of the flat tree has none
+  // (WPT's dir-shadow-39)
+  const doc = await hosted(
+    '<p id="out"></p><div id="h">slotted</div><script>' +
+      'var root = document.getElementById("h").attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<slot><div>fallback</div></slot>";' +
+      'var fb = root.firstChild.firstChild, got = [getComputedStyle(fb).display];' +
+      'document.getElementById("h").textContent = "";' +
+      'got.push(getComputedStyle(fb).display);' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
 });
 
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {

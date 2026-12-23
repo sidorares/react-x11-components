@@ -102,6 +102,8 @@ const HTML_ENTITY_DTDS = new Set([
   '-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN',
   '-//W3C//DTD MathML 2.0//EN',
   '-//WAPFORUM//DTD XHTML Mobile 1.0//EN',
+  '-//WAPFORUM//DTD XHTML Mobile 1.1//EN',
+  '-//WAPFORUM//DTD XHTML Mobile 1.2//EN',
 ]);
 
 /** What the parser decodes itself. */

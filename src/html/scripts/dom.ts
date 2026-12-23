@@ -20380,7 +20380,12 @@ export function installDom(
    *  document is the frame's initial `about:blank` (`frameWindowOf`). */
   const keptFrameWindows = new WeakMap<
     object,
-    { win: Any; doc: Any; initial: boolean; setDoc: (doc: Any) => void }
+    {
+      win: Any;
+      doc: Any;
+      initial: boolean;
+      setDoc: (doc: Any, fresh: boolean) => void;
+    }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
@@ -20450,7 +20455,10 @@ export function installDom(
     if (last && last.doc !== doc) {
       const wasInitial = last.initial;
       const previous = last.doc;
-      last.setDoc(doc);
+      // a window HTML would make new, where what it showed was no initial
+      // `about:blank` (7.4.6.2): what a page kept of the one before is of
+      // the document before
+      last.setDoc(doc, !wasInitial);
       last.initial = call('frameInitialBlank', frame._id) === true;
       const made = frameSessions.get(previous);
       if (made) {
@@ -20834,14 +20842,22 @@ export function installDom(
     });
     // and its own `WebSocket` and `EventSource`, whose URLs are its
     // document's to resolve
-    for (const [name, Ctor] of basedConstructors) {
-      Object.defineProperty(win, name, {
-        value: windowConstructor(Ctor, () => current),
-        writable: true,
-        configurable: true,
-        enumerable: false,
-      });
-    }
+    // each made for the document it is of: those a page kept from before
+    // a navigation HTML gives a new window are of the document before it,
+    // which is no longer fully active (`setDoc`)
+    let basedFor: { doc: Any } = { doc: null };
+    const defineBased = (): void => {
+      const of = basedFor;
+      for (const [name, Ctor] of basedConstructors) {
+        Object.defineProperty(win, name, {
+          value: windowConstructor(Ctor, () => of.doc ?? current),
+          writable: true,
+          configurable: true,
+          enumerable: false,
+        });
+      }
+    };
+    defineBased();
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -20989,7 +21005,12 @@ export function installDom(
       win,
       doc,
       initial,
-      setDoc: (d: Any) => {
+      setDoc: (d: Any, fresh: boolean) => {
+        if (fresh) {
+          basedFor.doc = current;
+          basedFor = { doc: null };
+          defineBased();
+        }
         current = d;
       },
     });
@@ -24167,7 +24188,17 @@ export function installDom(
           : drawnPixels(source, this, 'drawImage');
       if (!originClean(source)) canvasState(this._canvas).tainted = true;
       if (!from || !n.every(Number.isFinite)) return;
-      let [sx, sy, sw, sh] = [0, 0, from.width, from.height];
+      // an image's source rectangle is in its density-corrected natural
+      // size, which its EXIF may make other than its pixels' (HTML
+      // 4.12.5.1.14; WPT's density-corrected-image-in-canvas): its pixels
+      // are that many per CSS pixel
+      let [kx, ky] = [1, 1];
+      if (from.data && source instanceof HTMLImageElement) {
+        const nw = call('image', source._id, 'width') as number;
+        const nh = call('image', source._id, 'height') as number;
+        if (nw > 0 && nh > 0) [kx, ky] = [from.width / nw, from.height / nh];
+      }
+      let [sx, sy, sw, sh] = [0, 0, from.width / kx, from.height / ky];
       let dx: number;
       let dy: number;
       let dw: number;
@@ -24188,6 +24219,10 @@ export function installDom(
       if (dw < 0) [dx, dw] = [dx + dw, -dw];
       if (dh < 0) [dy, dh] = [dy + dh, -dh];
       if (!sw || !sh || !dw || !dh) return;
+      if (kx !== 1 || ky !== 1) {
+        [sx, sw] = [sx * kx, sw * kx];
+        [sy, sh] = [sy * ky, sh * ky];
+      }
       const state = canvasState(this._canvas);
       if (state.rec) {
         const st = this._state;
@@ -30510,13 +30545,14 @@ export function installDom(
     );
     // a combinator with a space either side and a list's comma with one
     // after it, inside a pseudo-class as at the top (6.6.4), and no space
-    // just inside its brackets
+    // just inside its brackets, but for a space an escape makes one of a
+    // name, `::part(bar\ )` (WPT's part/serialization)
     v = v
       .replace(/\s*(?<!\\)([>+~])\s*/g, ' $1 ')
       .replace(/\s*(?<!\\),\s*/g, ', ')
       .replace(/\s+/g, ' ')
       .replace(/\(\s+/g, '(')
-      .replace(/\s+\)/g, ')')
+      .replace(/(?<!\\)\s+\)/g, ')')
       .trim();
     return v.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]);
   };
@@ -34880,6 +34916,10 @@ export function installDom(
     _pageShowing = false;
     _hidden = false;
     _unloadCounter = 0;
+    /** HTML's ignore-opens-during-unload counter, raised on every document
+     *  of a tree while any of it unloads or hears `beforeunload`, which
+     *  only `open()` reads. */
+    _ignoreOpens = 0;
     _leaveChecked = false;
     _unloaded = false;
     get documentElement(): Any {
@@ -35800,6 +35840,12 @@ export function installDom(
           'SecurityError',
         );
       }
+      // nothing while the document is being unloaded, its `beforeunload`,
+      // `pagehide`, `visibilitychange` or `unload` running (HTML 8.4.2,
+      // the ignore-opens-during-unload counter)
+      if ((this._unloadCounter ?? 0) > 0 || (this._ignoreOpens ?? 0) > 0) {
+        return this;
+      }
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
         this._written = '';
@@ -36020,14 +36066,17 @@ export function installDom(
     'select',
     'textarea',
   ]);
-  /** A `<base>`'s `href` (HTML 4.2.3): its attribute against the
-   *  document's own address, which the `<base>` does not change. */
+  /** A `<base>`'s `href` (HTML 4.2.3): its attribute encoding-parsed
+   *  against its document's fallback base URL, its own address, which the
+   *  `<base>` does not change, and in that document's encoding. */
   const baseHref = (el: Any): string => {
-    const raw = attrValue(el, 'href');
-    const json = call('url', raw ?? '', String(call('location')));
-    return typeof json === 'string' && json
-      ? JSON.parse(json).href
-      : (raw ?? '');
+    const raw = attrValue(el, 'href') ?? '';
+    const doc = el.ownerDocument;
+    try {
+      return encodingParse(raw, String(call('location')), doc);
+    } catch {
+      return raw;
+    }
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
@@ -56258,6 +56307,80 @@ export function installDom(
     : userAgent.includes('WebKit')
       ? 'webkit'
       : 'gecko';
+  /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
+  const SAFELISTED_SCHEMES = new Set([
+    'bitcoin',
+    'ftp',
+    'ftps',
+    'geo',
+    'im',
+    'irc',
+    'ircs',
+    'magnet',
+    'mailto',
+    'matrix',
+    'mms',
+    'news',
+    'nntp',
+    'openpgp4fpr',
+    'sftp',
+    'sip',
+    'sms',
+    'smsto',
+    'ssh',
+    'tel',
+    'urn',
+    'webcal',
+    'wtai',
+    'xmpp',
+  ]);
+  /**
+   * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
+   * `registerProtocolHandler` and `unregisterProtocolHandler` run and then
+   * do nothing with: a user agent may ignore a registration, and a host
+   * here has no way to hand a scheme to a page. The scheme is checked before
+   * the URL, as the steps have it, and the URL against the document's base.
+   */
+  const protocolHandler = (nav: object, scheme: unknown, url: unknown) => {
+    const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
+      throw new DOMException(
+        `The scheme '${name}' is not safelisted, nor web+ and ASCII letters.`,
+        'SecurityError',
+      );
+    }
+    const text = String(url);
+    if (!text.includes('%s')) {
+      throw new DOMException(
+        `The URL '${text}' does not contain '%s'.`,
+        'SyntaxError',
+      );
+    }
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let parsed: URL;
+    try {
+      parsed = new URL(encodingParse(text, str(doc.baseURI), doc));
+    } catch {
+      throw new DOMException(
+        `The URL '${text}' could not be parsed.`,
+        'SyntaxError',
+      );
+    }
+    const trustworthy =
+      parsed.protocol === 'https:' ||
+      /^(localhost|127\.0\.0\.1|\[::1\])$/.test(parsed.hostname) ||
+      parsed.hostname.endsWith('.localhost');
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      parsed.origin !== documentOrigin() ||
+      !trustworthy
+    ) {
+      throw new DOMException(
+        `The URL '${parsed.href}' is not of the document's origin, or not secure.`,
+        'SecurityError',
+      );
+    }
+  };
   const navigator = {
     userAgent,
     appCodeName: 'Mozilla',
@@ -56305,6 +56428,22 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
+    registerProtocolHandler(scheme: string, url: string, _title: string) {
+      if (arguments.length < 3) {
+        throw new TypeError(
+          `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
+    unregisterProtocolHandler(scheme: string, url: string) {
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
     userActivation: new UserActivation(ACTIVATION_KEY),
     permissions: madePermissions(),
   };
@@ -60348,23 +60487,32 @@ export function installDom(
     if (doc._unloadCounter > 0 || doc._unloaded) return false;
     const tree = documentTree(doc, target);
     let prompted = false;
-    for (const [d, at] of tree) {
-      if (d._unloaded) continue;
-      const ev = asTrusted(
-        new BeforeUnloadEvent(UNLOADING, 'beforeunload', { cancelable: true }),
-      );
-      d._unloadCounter += 1;
-      dispatch(at, ev);
-      d._unloadCounter -= 1;
-      if (
-        mayStay &&
-        !prompted &&
-        stickyActivation &&
-        (ev._canceled || ev._returnValue !== '')
-      ) {
-        prompted = true;
-        if (call('promptToUnload') === false) return false;
+    // every document of the tree ignores `open()` while any of them hears
+    // `beforeunload` (HTML 7.4.2.4, "checking if unloading is canceled")
+    for (const [d] of tree) d._ignoreOpens = (d._ignoreOpens ?? 0) + 1;
+    try {
+      for (const [d, at] of tree) {
+        if (d._unloaded) continue;
+        const ev = asTrusted(
+          new BeforeUnloadEvent(UNLOADING, 'beforeunload', {
+            cancelable: true,
+          }),
+        );
+        d._unloadCounter += 1;
+        dispatch(at, ev);
+        d._unloadCounter -= 1;
+        if (
+          mayStay &&
+          !prompted &&
+          stickyActivation &&
+          (ev._canceled || ev._returnValue !== '')
+        ) {
+          prompted = true;
+          if (call('promptToUnload') === false) return false;
+        }
       }
+    } finally {
+      for (const [d] of tree) d._ignoreOpens -= 1;
     }
     for (const [d] of tree) d._leaveChecked = true;
     return true;
@@ -60431,19 +60579,28 @@ export function installDom(
   ): void => {
     if (doc._unloaded) return;
     if (!doc._leaveChecked) unloadAllowed(doc, target, false);
-    for (const [d, at] of documentTree(doc, target, [], true).reverse()) {
-      // the document shown in its place is in already, so what the page
-      // starts as it hears it goes nowhere, as what it starts as it
-      // unloads goes nowhere
-      if (d === doc && beforeItself) {
-        doc._unloadCounter += 1;
-        try {
-          beforeItself();
-        } finally {
-          doc._unloadCounter -= 1;
+    // and while its frames' documents go, the document going ignores
+    // `open()` too, as each of them does (HTML 7.4.2.4, "unload a document
+    // and its descendants")
+    const tree = documentTree(doc, target, [], true).reverse();
+    for (const [d] of tree) d._ignoreOpens = (d._ignoreOpens ?? 0) + 1;
+    try {
+      for (const [d, at] of tree) {
+        // the document shown in its place is in already, so what the page
+        // starts as it hears it goes nowhere, as what it starts as it
+        // unloads goes nowhere
+        if (d === doc && beforeItself) {
+          doc._unloadCounter += 1;
+          try {
+            beforeItself();
+          } finally {
+            doc._unloadCounter -= 1;
+          }
         }
+        unloadOne(d, at);
       }
-      unloadOne(d, at);
+    } finally {
+      for (const [d] of tree) d._ignoreOpens -= 1;
     }
   };
 
@@ -73643,6 +73800,15 @@ export function installDom(
     const [message, url] = input() ?? [];
     if (!cspOf) return false;
     cspOf.queueReport('test', str(url), { message: str(message) });
+    return true;
+  });
+  // a report the host made for the document's observers, of a type that
+  // is no violation of its Content Security Policy: an integrity policy's
+  // (SRI 2), its body as JSON
+  entry('__queueReport', () => {
+    const [type, url, body] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport(str(type), str(url), JSON.parse(str(body)));
     return true;
   });
   // what the document's policies hold string compilation to now

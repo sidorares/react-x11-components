@@ -469,6 +469,8 @@ import {
 } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
+import { integrityViolation } from './integrity-policy.js';
+import type { IntegrityPolicy } from './integrity-policy.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -3925,11 +3927,12 @@ interface Observer {
 const CHANGES_TOLD = 4000;
 
 /**
- * A page's selector with each `:host()` and `:host-context()` made a bare
- * `:host`, which matches nothing in a query, as a featureless host matches
- * nothing a query is asked of. css-what reads their argument as a selector
- * list, and css-select then looks them up among its own functions alone and
- * throws, where `:not(:host(.a))` is a selector that matches every element
+ * A page's selector with each `:host()` and `:host-context()` made
+ * `:-rx-no-host`, which matches nothing in a query, as a featureless host
+ * matches nothing a query is asked of: a bare `:host` is its tree's host
+ * where the query is asked from inside the tree (`_query`). css-what reads
+ * their argument as a selector list, and css-select then looks them up
+ * among its own functions alone and throws, where `:not(:host(.a))` is a selector that matches every element
  * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
  * asked before.
  */
@@ -3970,7 +3973,7 @@ function withoutHostArguments(selector: string): string {
         else if (d === '(') depth += 1;
         else if (d === ')' && --depth === 0) break;
       }
-      out += ':host';
+      out += ':-rx-no-host';
       i = j;
       continue;
     }
@@ -4363,6 +4366,9 @@ export const timerClock = {
     clearTimeout(handle);
   },
 };
+
+/** A bare `:host` in a selector, which `withoutHostArguments` leaves. */
+const BARE_HOST = /:host(?![\w(-])/i;
 
 /** The root of the tree a node is in, through a shadow root's host: a
  *  document, or what a script holds out of one. */
@@ -5350,6 +5356,71 @@ export class DomHost {
   /** Where a `report-to` group sends, from the response's
    *  `Reporting-Endpoints` and `Report-To`. */
   reportEndpoints = new Map<string, string>();
+  /** The document's `Integrity-Policy` and `Integrity-Policy-Report-Only`
+   *  (`integrity-policy.ts`), null where it has none. */
+  integrityPolicy: IntegrityPolicy | null = null;
+  integrityPolicyReportOnly: IntegrityPolicy | null = null;
+
+  /**
+   * Whether the document's integrity policies block a request it is about
+   * to make (SRI 2, "should request be blocked by integrity policy"), each
+   * violation, of either, reported first: to each endpoint its policy names,
+   * as an `integrity-violation` report, and to the document's observers.
+   */
+  integrityBlocked(
+    url: string,
+    destination: string,
+    mode: string,
+    integrity: string,
+  ): boolean {
+    let blocked = false;
+    for (const [policy, reportOnly] of [
+      [this.integrityPolicy, false],
+      [this.integrityPolicyReportOnly, true],
+    ] as const) {
+      if (!integrityViolation(policy, url, destination, mode, integrity)) {
+        continue;
+      }
+      if (!reportOnly) blocked = true;
+      const documentURL = reportedUrl(this.url);
+      const body = {
+        documentURL,
+        blockedURL: reportedUrl(url),
+        destination,
+        reportOnly,
+      };
+      for (const name of policy!.endpoints) {
+        const endpoint = endpointUrl(this.reportEndpoints.get(name), this.url);
+        if (!endpoint) continue;
+        this._sendReport(
+          endpoint,
+          JSON.stringify([
+            {
+              type: 'integrity-violation',
+              age: 0,
+              url: documentURL,
+              user_agent: '',
+              body,
+            },
+          ]),
+          'application/reports+json',
+        );
+      }
+      const tell = () => {
+        if (this._disposed) return;
+        this.entries?.call('__queueReport', [
+          'integrity-violation',
+          documentURL,
+          JSON.stringify(body),
+        ]);
+      };
+      // never inside the page's own op: an entry entered inside another
+      // takes the input the outer one has yet to read
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    return blocked;
+  }
   /**
    * The policy its requests' referrers are made under where a request names
    * none (HTML, a policy container's referrer policy): the one its response
@@ -13472,6 +13543,10 @@ export class DomHost {
         if (!this._inDocument(this._element(a))) {
           return send(this._frameStyle(this._element(a), pseudo));
         }
+        // a slot's fallback while light children are assigned to it, which
+        // is no part of the flat tree, and so has no computed style (CSSOM
+        // 9, getComputedStyle; WPT's dir-shadow-39)
+        if (inUsedFallback(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -17980,6 +18055,7 @@ export class DomHost {
       'volume-locked': nothing,
       fullscreen: (el) => isFullscreen(el),
       host: nothing,
+      '-rx-no-host': nothing,
       // the cascade's, which goes up to a shadow tree's host, where
       // css-select's stops at the top of the tree
       lang: (el, code) => matchesLang(el, code ?? null),
@@ -18026,7 +18102,18 @@ export class DomHost {
    * found until the query ends.
    */
   private _query(selector: string, scope: AnyNode): (el: Element) => boolean {
-    const keeps = !QUERY_SCOPED.test(selector) && !KEEPS_ANSWERS.test(selector);
+    // a bare `:host` asked from inside a shadow tree is its host, which a
+    // combinator climbs to from the top of the tree (CSS Scoping 1, 3.2.1;
+    // WPT's host-dom-001): compiled for that tree, and kept for none
+    const hostRoot = !BARE_HOST.test(selector)
+      ? null
+      : scope instanceof ShadowRoot
+        ? scope
+        : shadowRootAround(scope);
+    const keeps =
+      !hostRoot &&
+      !QUERY_SCOPED.test(selector) &&
+      !KEEPS_ANSWERS.test(selector);
     // an id and a class match with no regard to ASCII case in a document in
     // quirks mode, as the cascade matches them there: worked out by a walk
     // up from the scope only where the realm's own document is in it, since
@@ -18088,6 +18175,19 @@ export class DomHost {
       ...(quirks && { quirksMode: true }),
       cacheResults: !keeps,
     };
+    if (hostRoot) {
+      const host = hostRoot.host;
+      const adapter = options.adapter;
+      options.adapter = {
+        ...adapter,
+        getParent: (el: AnyNode) =>
+          el.parent === hostRoot ? host : adapter.getParent(el as Element),
+      } as typeof adapter;
+      options.pseudos = {
+        ...options.pseudos,
+        host: (el: Element) => el === host,
+      };
+    }
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
         text,
@@ -21817,13 +21917,21 @@ export class DomHost {
       } catch {
         return;
       }
+      const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
         headers: [],
         body: null,
-        mode: 'no-cors',
-        credentials: 'include',
+        // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        // `no-cors` follows its redirects, or none: with no mode for them,
+        // every prefetch of another origin failed to fetch
+        redirect: 'follow',
         destination: '',
         initiator: 'link',
       }).then(
@@ -27364,4 +27472,16 @@ function parsesAsUrl(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether an element is in the fallback of a `<slot>` that has light
+ *  children assigned to it, and so out of the flat tree (CSS Scoping 1,
+ *  2.2), however deep in the fallback. */
+function inUsedFallback(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if (at.name !== 'slot') continue;
+    const root = shadowRootAround(at);
+    if (root && root.assignedTo(at).length) return true;
+  }
+  return false;
 }

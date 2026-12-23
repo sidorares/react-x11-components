@@ -253,6 +253,36 @@ test('under interpolate-size: allow-keywords a height runs between 0 and auto, a
   assert.strictEqual(boxOf(plain.el, 'a').height, 100);
 });
 
+test('under interpolate-size: allow-keywords a limit runs between a length and a keyword, both ways, read as the sum it is', async (t) => {
+  // CSS Values 5, 12.1 (WPT's interpolate-size-max-height-interpolation
+  // and the min- and logical ones): a limit keeps its keyword beside
+  // `none`, which the keyword path passed over, and a transition from a
+  // keyword was drawn as discrete
+  const { sizeText } = await import('../../src/html/computed.js');
+  const doc = await holding(
+    t,
+    '<style>:root{interpolate-size:allow-keywords}' +
+      '#w{padding:10px}#a{max-height:0;overflow:hidden;' +
+      'transition:max-height 160ms linear}#w:hover #a{max-height:max-content}' +
+      '.c{height:100px}</style>' +
+      '<div id="w"><div id="a"><div class="c"></div></div></div>',
+  );
+  const height = () => boxOf(doc.el, 'a').height;
+  doc.hover('w');
+  await doc.at(80);
+  assert.ok(Math.abs(height() - 50) <= 1, `half way: ${height()}`);
+  const half = doc.style('a');
+  assert.strictEqual(
+    sizeText(half.maxHeight, half.maxHeightKeyword, half.maxHeightSize, 1),
+    'calc-size(max-content, 0px + (0.5 * size))',
+  );
+  await doc.at(176);
+  assert.strictEqual(height(), 100, 'its content');
+  doc.hover(null);
+  await doc.at(176 + 80);
+  assert.ok(height() > 0 && height() < 100, `on the way back: ${height()}`);
+});
+
 test('allow-discrete runs a value that does not interpolate, content-visibility shown all the while', async (t) => {
   const doc = await holding(
     t,

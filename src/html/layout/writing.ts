@@ -718,6 +718,9 @@ function turnedPrimitive(p: Primitive, up: boolean): Primitive {
 function negated(len: Len): Len {
   if (typeof len === 'number') return -len;
   if (len === AUTO) return len;
+  if (len.of?.text !== undefined) {
+    return { ...len, of: { ...len.of, text: `calc(-1 * (${len.of.text}))` } };
+  }
   if (len.of) {
     return {
       ...len,

@@ -105,6 +105,26 @@ test('a context of a frame taken out is closed, and what it is asked rejects, as
   ]);
 });
 
+test('a frame’s constructor kept from before it navigated makes nothing, as its document is no longer fully active, and its window has new ones', async () => {
+  // WPT's audiocontext-not-fully-active ("navigated frame"): HTML gives a
+  // document that is no initial about:blank's successor a new window
+  // (7.4.6.2), whose constructors the old ones are not
+  const r = await said(`
+    const frame = document.createElement('iframe');
+    const loaded = () => new Promise((go) => (frame.onload = go));
+    frame.srcdoc = '<p>one';
+    document.body.appendChild(frame);
+    await loaded();
+    const kept = frame.contentWindow.AudioContext;
+    const ok = new kept() instanceof AudioContext;
+    frame.srcdoc = '<p>two';
+    await loaded();
+    const fresh = frame.contentWindow.AudioContext;
+    out([ok, name(() => new kept()), fresh !== kept, new fresh() instanceof AudioContext]);
+  `);
+  assert.deepEqual(r, [true, 'InvalidStateError', true, true]);
+});
+
 test('a context of a frame still in the document runs as the page’s does', async () => {
   const r = await said(`
     const frame = document.createElement('iframe');

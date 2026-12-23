@@ -116,6 +116,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  feImageUrlOf,
   isSvgImage,
   indicatedElement,
   isElement,
@@ -195,6 +196,7 @@ import {
   cursorKeyword,
   inkColor,
   isTransparent,
+  splitCommas,
 } from './css/values.js';
 import type { Len } from './css/values.js';
 import {
@@ -260,6 +262,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  parseUrl,
   rankLayer,
   readIdent,
 } from './css/parse.js';
@@ -274,6 +277,7 @@ import type {
   Stylesheet,
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
+import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
@@ -1785,6 +1789,9 @@ export class HtmlViewNode extends Node {
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
   private _urls = new UrlResolver();
+  /** A presentational hint's URL, resolved as the document's markup is
+   *  (`Cascade.hintUrl`), one function for the document's life. */
+  private _hintUrl = (url: string): string => this._urls.resolve(url);
   private _resources: ResourceStore;
   /** The sources the `<img srcset>`s and `<picture>`s have chosen, and what
    *  each shows while its choice is on its way (`srcset.ts`). */
@@ -4105,6 +4112,9 @@ export class HtmlViewNode extends Node {
    * surprise it. There is no configuration in between, because a renderer
    * that half-runs a script is a renderer nobody can reason about.
    */
+  /** The drawings whose `url()` documents `_sweep` asked for. */
+  private _drawingsAsked = new WeakSet<Element>();
+
   private _sweep(): void {
     const props = this._props();
     const facts = this._source.facts();
@@ -4124,6 +4134,28 @@ export class HtmlViewNode extends Node {
         });
       }
     }
+    // what a drawing's elements name in another document by a `url()`, as
+    // an attribute or in their `style`, is asked for as the drawing is first
+    // seen, as a browser fetches it at style time: asked for only by the
+    // paint, a drawing below the fold asked for nothing (WPT's
+    // referrer-policy/css-integration/svg)
+    for (const drawing of facts.drawings) {
+      if (this._drawingsAsked.has(drawing)) continue;
+      this._drawingsAsked.add(drawing);
+      const stack: Element[] = [drawing];
+      for (let el = stack.pop(); el; el = stack.pop()) {
+        urlDocuments(el.attribs, (url) => {
+          if (this._resources.state(url)) return;
+          this._resources.request(
+            { url, kind: 'image', element: drawing },
+            true,
+          );
+        });
+        for (const child of el.children) {
+          if (child.type === 'tag') stack.push(child as Element);
+        }
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -4134,7 +4166,9 @@ export class HtmlViewNode extends Node {
           ? this._preloadImageUrl(el)
           : tag === 'link'
             ? preloadSheetUrl(el)
-            : imageUrlOf(el);
+            : tag === 'feimage'
+              ? feImageUrlOf(el)
+              : imageUrlOf(el);
       if (!url) {
         // an `<img src="">` is told its `error` all the same (HTML 4.8.4.3.4)
         if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
@@ -5218,7 +5252,28 @@ export class HtmlViewNode extends Node {
     for (const { url, element } of tree.contentImages) {
       this._resources.request({ url, kind: 'image', element });
     }
+    // and the images a `cursor` names, as a browser fetches them as the
+    // style is applied: `cursor` inherits, so its value is the same object
+    // down a subtree, and each value is read once (`_cursorsAsked`)
+    for (const [element, { style }] of tree.styles) {
+      const cursor = style.cursor;
+      if (!cursor || this._cursorsAsked.has(cursor)) continue;
+      this._cursorsAsked.add(cursor);
+      if (!/url\(/i.test(cursor)) continue;
+      for (const item of splitCommas(cursor).slice(0, -1)) {
+        const at = /^\s*(url\(.*\))/is.exec(item);
+        const url = at
+          ? parseUrl(at[1].replace(/\)\s+[-+\d.\s]+$/, ')'))
+          : null;
+        if (url && url[0] !== '#') {
+          this._resources.request({ url, kind: 'image', element }, true);
+        }
+      }
+    }
   }
+
+  /** The `cursor` values whose images were asked for (`_requestBackgrounds`). */
+  private _cursorsAsked = new Set<string>();
 
   /**
    * An image arrived that only paints — a background, a border image, a
@@ -7419,6 +7474,7 @@ export class HtmlViewNode extends Node {
     cascade.dimensionSource = this._dimensionSource;
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
+    cascade.hintUrl = this._hintUrl;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
     // box takes the size in place and the document is laid out again
@@ -21132,9 +21188,17 @@ export class HtmlViewNode extends Node {
     // restyled and built the whole document: MDN's and GitHub's each spent
     // more than a second of a load on it. A tree that adopted other sheets
     // reaches what one put on the host does.
-    if (change.type === 'shadowRoot') {
+    // and a slot's name, or a host's child's `slot`, which changes what is
+    // assigned where (WPT's shadow-reassign-dynamic-003): a slot drawn as
+    // its fallback, or an element moved to another slot, inherits from
+    // what it is in now
+    const slotting =
+      change.type === 'attributes' && isElement(change.target)
+        ? slottingHost(change.target, change.attributeName)
+        : null;
+    if (change.type === 'shadowRoot' || slotting) {
       if (drawing) return false;
-      const host = change.target;
+      const host = slotting ?? (change.target as Element);
       scope.boxes = true;
       scope.sheets = true;
       scope.targets.add(host);
@@ -35014,4 +35078,23 @@ function pointOrder(an: AnyNode, ao: number, bn: AnyNode, bo: number): number {
   if (i === pa.length) return ao <= index(pb[i]) ? -1 : 1;
   if (i === pb.length) return bo <= index(pa[i]) ? 1 : -1;
   return index(pa[i]) < index(pb[i]) ? -1 : 1;
+}
+
+/**
+ * The shadow host an attribute change reassigns slots in: a `<slot>`'s
+ * `name`, which takes other elements, or a host's child's `slot`, which
+ * goes to another slot. Null for any other change.
+ */
+function slottingHost(
+  el: Element,
+  name: string | null | undefined,
+): Element | null {
+  if (name === 'name' && tagOf(el) === 'slot') {
+    return shadowRootAround(el)?.host ?? null;
+  }
+  if (name === 'slot') {
+    const parent = el.parent;
+    if (parent && isElement(parent) && shadowRootOf(parent)) return parent;
+  }
+  return null;
 }

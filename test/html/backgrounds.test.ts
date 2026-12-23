@@ -4146,3 +4146,32 @@ test('two background position lists run repeated to the length both divide, at t
     undefined,
   );
 });
+
+test("a gradient computes with a conic's angle in degrees, a currentcolor its border image's colour, and shape-outside's image as background-image's", async () => {
+  // CSS Values 4, 7.1 and CSS Images 4, 3 (WPT's border-image-source-
+  // computed, shape-outside-gradient-computed, content-computed)
+  const { shapeOutsideText } = await import('../../src/html/computed.js');
+  assert.equal(
+    backgroundImageText('conic-gradient(from 2rad at 50% 50%, red, blue)'),
+    'conic-gradient(from 114.592deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText('conic-gradient(from 0.5turn, red, blue)'),
+    'conic-gradient(from 180deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText(
+      'linear-gradient(-45deg, red, currentcolor)',
+      'rgb(0, 0, 255)',
+    ),
+    'linear-gradient(-45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText('linear-gradient(-45deg, red, currentcolor)'),
+    'linear-gradient(-45deg, rgb(255, 0, 0), currentcolor)',
+  );
+  assert.equal(
+    shapeOutsideText('linear-gradient(45deg, red, blue)', 1),
+    'linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+});

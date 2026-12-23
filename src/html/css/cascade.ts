@@ -270,6 +270,7 @@ import {
   CustomProps,
   countTree,
   customProperties,
+  type CustomReverts,
   hasIdentFunction,
   hasInherit,
   hasRandomItem,
@@ -6522,6 +6523,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** What a presentational hint's URL resolves to, against the document's
+   *  base and in its encoding (HTML 2.4.2, "encoding-parse a URL"): a
+   *  `background` attribute's. The node sets it; null leaves it as written. */
+  hintUrl: ((url: string) => string) | null = null;
   /** Whether a `content-visibility: auto` element is not relevant to the
    *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
    *  style is its own alone (`_running`). */
@@ -7963,6 +7968,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (hints.length) {
       // above the user agent's rules, as the cascade has them
@@ -9886,6 +9892,9 @@ export class Cascade {
     const own = new Map<string, string>();
     // what a transition run from an attr()-tainted value set (`tainted`)
     let tainted: Set<string> | null = null;
+    // what a `revert-layer` and a `revert-rule` a fallback comes to roll
+    // back to, by property (`customProperties`' `reverts`)
+    let reverts: Map<string, CustomReverts> | null = null;
     if (resets) {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
@@ -9905,6 +9914,19 @@ export class Cascade {
           own.set(d.prop, d.value);
           if (d.tainted) (tainted ??= new Set()).add(d.prop);
           else tainted?.delete(d.prop);
+          // a `var()` whose fallback may come to a `revert-layer` or a
+          // `revert-rule` rolls back as one written there does, which only
+          // its substitution can tell (WPT's revert-layer-in-fallback)
+          if (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) {
+            before ??= customBefore(candidates, c, resets);
+            (reverts ??= new Map()).set(d.prop, {
+              layer:
+                customUnder(d.prop, candidates, c) ??
+                resets?.get(d.prop) ??
+                undefined,
+              rule: before.get(d.prop),
+            });
+          } else reverts?.delete(d.prop);
           continue;
         }
         // what the layers under this one say, and nothing where they say
@@ -9928,6 +9950,8 @@ export class Cascade {
       withAttributes,
       this._registered,
       tainted,
+      null,
+      reverts,
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
@@ -14298,6 +14322,17 @@ export class Cascade {
             if (set) Object.assign((own ??= {}), set);
             continue;
           }
+          if (d.prop === 'marker') {
+            // a shorthand for the three markers, each set to its value
+            const one =
+              (raw === null ? null : shapeValue('marker-start', raw, ctx)) ??
+              (d.vars ? shapeValue('marker-start', 'unset', ctx) : null);
+            if (one !== null) {
+              own ??= {};
+              own['marker-start'] = own['marker-mid'] = own['marker-end'] = one;
+            }
+            continue;
+          }
           let value: string | null;
           if (d.vars) {
             value =
@@ -14889,6 +14924,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (
       !this.directionHinted &&
@@ -15977,6 +16013,9 @@ function usesVars(declarations: readonly Declaration[]): boolean {
 const ATTR_IN = /(?:^|[^\w-])attr\(/i;
 const REVERT = /^\s*revert\s*$/i;
 const REVERT_LAYER = /^\s*revert-layer\s*$/i;
+
+/** A `revert-layer` or a `revert-rule` anywhere in a value. */
+const REVERT_IN_FALLBACK = /(?<![\w-])revert-(?:layer|rule)(?![\w-])/i;
 const REVERT_RULE = /^\s*revert-rule\s*$/i;
 
 /**
@@ -16915,6 +16954,7 @@ function presentationHints(
   el: Element,
   dimensionSource: ((img: Element) => Element) | null = null,
   frameElement: Element | null = null,
+  hintUrl: ((url: string) => string) | null = null,
 ): Declaration[] {
   const out: Declaration[] = [];
   const tag = tagOf(el);
@@ -17009,7 +17049,8 @@ function presentationHints(
   if (BACKGROUNDS.has(tag)) {
     const background = attr(el, 'background')?.trim();
     if (background) {
-      push('background-image', `url("${background.replace(/["\\\n]/g, '')}")`);
+      const url = hintUrl ? hintUrl(background) : background;
+      push('background-image', `url("${url.replace(/["\\\n]/g, '')}")`);
     }
   }
   if (tag === 'body') {
