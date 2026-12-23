@@ -7265,6 +7265,15 @@ function collect(
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
+          if (
+            (run.underline || run.overline) &&
+            fonts &&
+            (child.style.writingMode === 'vertical-rl' ||
+              child.style.writingMode === 'vertical-lr') &&
+            child.style.textOrientation !== 'sideways'
+          ) {
+            sideRules(run, child, fonts);
+          }
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -10264,6 +10273,65 @@ export function runFor(
   // colours of the elements that set them (`decorate`)
   ruleRun(run, style);
   return run;
+}
+
+/**
+ * A vertical run's underline and overline on the sides of the line
+ * `text-underline-position` puts them (CSS Text Decoration 3, 2.4): an
+ * underline goes on the line's right where it says `right`, or says neither
+ * side in Japanese, Korean or Mongolian, whose underline is set on the
+ * right, and an overline then goes on the side it leaves. Only where the
+ * line's typography is vertical: set sideways, its underline is under it.
+ * The right is a vertical line's over side, so the underline is drawn where
+ * an overline is and the overline where an underline is: the frame draws
+ * both from the line's under and over sides (WPT's
+ * text-underline-position-vertical, -vertical-ja and -auto-001). Read from
+ * the element that set each, as `decorate` takes them.
+ */
+function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
+  const setter = (line: string): Box | null => {
+    let at: Box | null = text.parent;
+    while (at && !at.style.textDecorationLine.split(' ').includes(line)) {
+      at = at.parent;
+    }
+    return at;
+  };
+  const decorating = setter(run.underline ? 'underline' : 'overline');
+  if (!decorating) return;
+  const said = passiveValue(
+    decorating.style.passiveInherited,
+    'text-underline-position',
+  );
+  let right = said.includes('right');
+  if (!right && !said.includes('left')) {
+    let el: Box | null = decorating;
+    while (el && !el.el) el = el.parent;
+    right = !!el?.el && /^(?:ja|ko|mn)(?:-|$)/i.test(languageOf(el.el));
+  }
+  if (!right) return;
+  const { underline, underlineStyle, underlineThickness, overline } = run;
+  const { overlineStyle, overlineThickness } = run;
+  delete run.underline;
+  delete run.underlineStyle;
+  delete run.underlineThickness;
+  delete run.underlineOffset;
+  delete run.overline;
+  delete run.overlineStyle;
+  delete run.overlineThickness;
+  delete run.overlineAscent;
+  if (underline) {
+    run.overline = underline;
+    run.overlineStyle = underlineStyle;
+    run.overlineThickness = underlineThickness;
+    const at = setter('underline');
+    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+  }
+  if (overline) {
+    run.underline = overline;
+    run.underlineStyle = overlineStyle;
+    const band = overlineThickness ?? 1;
+    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+  }
 }
 
 /**
