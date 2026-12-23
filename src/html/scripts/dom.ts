@@ -12669,11 +12669,13 @@ export function installDom(
         'TrustedHTML',
         'ShadowRoot setHTMLUnsafe',
       );
+      // its scripts run where `runScripts` says (HTML 8.5.1)
+      const run = runScriptsOf(options);
       call(
         'setHtml',
         this._id,
         text,
-        true,
+        run ? 2 : true,
         sanitizerJson(options, false, 'setHTMLUnsafe'),
       );
       upgradeParsed(this);
@@ -14081,11 +14083,13 @@ export function installDom(
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
       const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
+      // its scripts run where `runScripts` says (HTML 8.5.1)
+      const run = runScriptsOf(options);
       call(
         'setHtml',
         this._id,
         text,
-        true,
+        run ? 2 : true,
         sanitizerJson(options, false, 'setHTMLUnsafe'),
       );
       upgradeParsed(this);

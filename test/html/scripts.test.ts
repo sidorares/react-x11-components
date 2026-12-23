@@ -2091,6 +2091,24 @@ test('document.open does nothing while its document, or a document around a fram
   );
 });
 
+test('a script a fragment parse leaves with no end tag never runs, and setHTMLUnsafe runs scripts where runScripts says', async () => {
+  // HTML 13.2.6.4.8: an end of file in a script marks it already started,
+  // which createContextualFragment unmarked with the rest (WPT's
+  // unclosed-script-already-started)
+  const doc = await hosted(
+    '<p id="out"></p><div id="c"></div><script>' +
+      'var r = []; var c = document.getElementById("c");' +
+      'var range = document.createRange(); range.selectNodeContents(c);' +
+      'c.appendChild(range.createContextualFragment("<script>r.push(\'unclosed\')"));' +
+      'c.setHTMLUnsafe("<script>r.push(\'run\')<" + "/script>", { runScripts: true });' +
+      'c.setHTMLUnsafe("<script>r.push(\'not\')<" + "/script>");' +
+      'c.setHTMLUnsafe("<script>r.push(\'open\')", { runScripts: true });' +
+      'document.getElementById("out").textContent = r.join(",") || "none";' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'run');
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

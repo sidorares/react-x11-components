@@ -230,9 +230,9 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
-  forgetUnended,
   choosesSource,
   imageUrlOf,
+  unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
@@ -10030,15 +10030,7 @@ export class DomHost {
       'scriptsUnstarted',
       function (op, a, b, c, d) {
         const at = this._node(a);
-        const kids = 'children' in at ? at.children : [];
-        for (const el of DomUtils.findAll(
-          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
-          kids as AnyNode[],
-        )) {
-          this.inert.delete(el);
-          forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
-        }
+        this._unstart(('children' in at ? at.children : []) as ChildNode[]);
         return null;
       },
     ],
@@ -10933,10 +10925,14 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true || c === 2);
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        // and with `runScripts`, its scripts unmarked, to run as they go
+        // in: but one the parse left with no end tag, which stays started
+        // (HTML 13.2.6.4.8)
+        if (c === 2) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -23100,6 +23096,32 @@ export class DomHost {
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
+  /** What a fragment parsed holds, its scripts unmarked as already started
+   *  (DOM's Range, "unmark all scripts in fragment as already started";
+   *  `setHTMLUnsafe`'s `runScripts`): all but one the parse popped with no
+   *  end tag of its own, which is started for good, and never runs (HTML
+   *  13.2.6.4.8; WPT's unclosed-script-already-started). */
+  private _unstart(kids: ChildNode[]): void {
+    const scripts = DomUtils.findAll(
+      (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+      kids as AnyNode[],
+    );
+    for (const kid of kids) {
+      if (
+        kid instanceof Element &&
+        isStyleOrScript(kid) &&
+        tagOf(kid) === 'script'
+      ) {
+        scripts.push(kid);
+      }
+    }
+    for (const el of scripts) {
+      if (unendedScript(el)) continue;
+      this.inert.delete(el);
+      if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
+    }
+  }
+
   private _insertable(
     kids: ChildNode[],
     sanitizer: string | null,

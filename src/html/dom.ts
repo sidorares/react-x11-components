@@ -306,12 +306,6 @@ const UNENDED_SCRIPTS = new WeakSet<Element>();
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
 }
-/** A script `createContextualFragment` parsed, which is started by none of
- *  that (DOM's Range, "unmark all scripts in fragment as already
- *  started"). */
-export function forgetUnended(el: Element): void {
-  UNENDED_SCRIPTS.delete(el);
-}
 
 /** Whether a classic script's `for` and `event` say it is for something
  *  other than the window's `load`, which it then is not run for (HTML
