@@ -2232,6 +2232,9 @@ them, and to another peer the host can reach.
   `AudioParam`'s automation with what is connected to it added.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
+  A delay puts out the channels of what it is putting out, one of silence
+  before it has any, and a convolver whose input loses channels goes on
+  with its tail in them.
   An `AudioWorkletNode`'s processor runs there, its `process` called in its
   scope with each input's channels, an unconnected one none, each
   parameter's values and its outputs; one that throws is `processorerror`
