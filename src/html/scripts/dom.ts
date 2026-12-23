@@ -67269,7 +67269,6 @@ export function installDom(
     // `supports(property, value)` and `supports(conditionText)` both
     // have one required argument)
     supports(first: Any): boolean {
-      // eslint-disable-next-line prefer-rest-params
       const args: Any[] = Array.prototype.slice.call(arguments);
       void first;
       if (!args.length) {
