@@ -57213,6 +57213,14 @@ export function installDom(
           frame,
           unseen.filter((step) => step <= after),
         );
+        // and the entries kept apart for it, which a step finds to load
+        const kept = forgottenEntries.get(frame);
+        if (kept) {
+          forgottenEntries.set(
+            frame,
+            kept.filter((e) => (e.step ?? 0) <= after),
+          );
+        }
       }
       if (!s || s === except) continue;
       const at = s.entries.findIndex(
@@ -59424,9 +59432,26 @@ export function installDom(
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
     const frames: Any[] = [];
+    const apartSteps: [Any, string][] = [];
     for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
+      // a frame whose document runs in a realm of its own, which this realm
+      // keeps no session for: the entry it has at the step, of those kept
+      // apart (`forgottenEntries`), loaded where it is not the one it shows
+      if (!s && frame) {
+        const kept = forgottenEntries.get(frame);
+        if (kept?.length) {
+          let to: SessionEntry | null = null;
+          let now: SessionEntry | null = null;
+          for (const e of kept) {
+            if ((e.step ?? 0) <= step) to = e;
+            if ((e.step ?? 0) <= jointStep) now = e;
+          }
+          if (to && to !== now && to.url) apartSteps.push([frame, to.url]);
+        }
+        continue;
+      }
       if (!s || !s.ctx.active()) continue;
       const to = entryAtStep(s, step);
       if (!to || to === currentOf(s)) continue;
@@ -59453,6 +59478,9 @@ export function installDom(
     // them
     for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
+    for (const [frame, url] of apartSteps) {
+      call('frameNavigate', frame._id, url, '', 'traverse');
+    }
   };
   /**
    * Go to an entry of another document's, where the session is the host's
@@ -72577,7 +72605,7 @@ export function installDom(
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
   entry('__frameStepped', () => {
-    const [id, kind, url] = input();
+    const [id, kind, url, from] = input();
     const frame = wrap(id);
     if (!frame) return false;
     // this realm is a frame's too: a step of the history above
@@ -72591,6 +72619,21 @@ export function installDom(
       selfArrivals.set(frame, 'replace');
       return true;
     }
+    // the entry the frame shows now, where this realm has none of its yet:
+    // what a step back to before this push finds to load (`applyStep`)
+    const left = forgottenEntries.get(frame) ?? [];
+    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
+    const shown =
+      !left.length && str(from)
+        ? [
+            {
+              ...sessionEntry(str(from), undefined, -1),
+              other: true,
+              api: null,
+              step: leftStep,
+            },
+          ]
+        : left;
     jointPush(null, null, true);
     jointFrames = true;
     unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
@@ -72598,7 +72641,7 @@ export function installDom(
     // origin's is (`forgottenEntries`): what a session this realm keeps for
     // the frame later starts with, the step and the address with it
     forgottenEntries.set(frame, [
-      ...(forgottenEntries.get(frame) ?? []),
+      ...shown,
       {
         ...sessionEntry(str(url), undefined, -1),
         other: true,
