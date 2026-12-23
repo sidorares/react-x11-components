@@ -21899,6 +21899,47 @@ function drawSvg(
       return;
     }
   }
+  // what blends in it meets the image alone, which is drawn as one group
+  // and then over what is under it (WPT's css/compositing/svg/
+  // mix-blend-mode-in-svg-image, a difference over the page)
+  if (
+    filtered &&
+    options.surface &&
+    ctx.drawImage &&
+    !options.matrix &&
+    svg.blendsAsImage(w, h, scale, scheme)
+  ) {
+    const left = Math.floor(x);
+    const top = Math.floor(y);
+    const sw = Math.ceil(x + w) - left;
+    const sh = Math.ceil(y + h) - top;
+    const group = sw > 0 && sh > 0 ? options.surface(sw, sh) : null;
+    if (group) {
+      try {
+        const gctx = group.getContext('2d') as PaintContext;
+        svg.drawImage(
+          gctx,
+          x - left,
+          y - top,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          drawingFilterPainter(
+            painting!,
+            onSurface(options, left, top, sw, sh),
+            true,
+          ),
+        );
+        drawImageAt(ctx, group, left, top);
+      } finally {
+        group.destroy?.();
+      }
+      return;
+    }
+  }
   svg.drawImage(
     ctx,
     x,
