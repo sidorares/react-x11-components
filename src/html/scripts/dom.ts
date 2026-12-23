@@ -37494,6 +37494,12 @@ export function installDom(
       return at ? at.getBoundingClientRect() : new DOMRect();
     }
     createContextualFragment(html: Any): Any {
+      // its one argument is required (Web IDL 3.6.8)
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.",
+        );
+      }
       html = trustedString(
         html,
         'TrustedHTML',
@@ -37540,6 +37546,30 @@ export function installDom(
         );
       }
       setParsedHtml(holder, html);
+      // the XML fragment parser keeps an `html`, a `head` and a `body`,
+      // which the HTML one never returns, so in an XML document each at
+      // the top is taken out for what it holds (DOM Parsing,
+      // createContextualFragment; WPT's createContextualFragment-xhtml)
+      if (doc.contentType !== 'text/html') {
+        const unwrap = (parent: Any): void => {
+          for (const child of Array.from(parent.childNodes) as Any[]) {
+            if (
+              child.nodeType === 1 &&
+              child.namespaceURI === HTML_NS &&
+              (child.localName === 'html' ||
+                child.localName === 'head' ||
+                child.localName === 'body')
+            ) {
+              unwrap(child);
+              while (child.firstChild) {
+                parent.insertBefore(child.firstChild, child);
+              }
+              child.remove();
+            }
+          }
+        };
+        unwrap(holder);
+      }
       if (pinned) for (const el of holder.querySelectorAll('*')) registryOf(el);
       // and its scripts run as they are put in a document, as `innerHTML`'s
       // never do
