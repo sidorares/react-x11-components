@@ -4391,6 +4391,9 @@ class Builder {
   /** Where the inline content being built stands, for collapsing white
    *  space across element boundaries. */
   private _ws: Collapse = 'start';
+  /** Whether the space `_ws` says the content ends in is text that does not
+   *  wrap, so that no line may break at it. */
+  private _spaceHeld = false;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -7182,12 +7185,26 @@ class Builder {
       // A space at the start of a line goes, and so does one after another
       // space, across element boundaries (CSS 2.1 16.6.1): `<p>\n  Hi` has
       // no space before the H, and `Hi <b> there</b>` has one between.
+      // One after a space in text that does not wrap is gone as well, but a
+      // line may still break where it was, as its own white space says
+      // (CSS Text 3, 4.1.1 and 5.1): a space of no advance, which a line
+      // may break at, stands for it. A `nowrap` span's `12345 ` and a
+      // space after it broke nowhere (WPT's white-space-wrap-after-nowrap)
       if (text.charCodeAt(0) === 32 && this._ws !== 'content') {
-        text = text.slice(1);
+        const breaks =
+          this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
+        text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
-      this._ws = last === 32 ? 'space' : last === 10 ? 'start' : 'content';
+      // where that space is all there is, the content still ends in one
+      this._ws =
+        last === 32 || text === '\u200b'
+          ? 'space'
+          : last === 10
+            ? 'start'
+            : 'content';
+      this._spaceHeld = last === 32 && ws === 'nowrap';
     }
     // after the white space collapses and before the case changes, so an
     // expanded separator neither collapses nor is left out of `full-width`
