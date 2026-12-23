@@ -12507,6 +12507,16 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**Where backdrops are read back, one waits for the earlier ones it meets**
+(`BackdropPaint.waiting`, the `ready` in `makeBackdrop`'s key): each read
+is a paint away, and a box read while an earlier box's backdrop was on its
+way kept what was behind it without that backdrop for good. So a backdrop
+an earlier one still being read meets reads nothing yet, and its key counts
+the earlier backdrops it meets that have landed, so it is read again over
+them. Only those it meets: a wait on every earlier box left a row of glass
+cards blank for as many paints as there were cards (WPT's
+backdrop-filter-clip-rect-2).
+
 **A backdrop is read from the nearest backdrop root around the box**
 (`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
 mask, a clip path, a backdrop filter, a blend, a view transition name, or
