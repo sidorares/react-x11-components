@@ -8989,7 +8989,11 @@ function namesImages(style: ComputedStyle): boolean {
     !!style.backgroundImages ||
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
-    style.mask !== NO_MASK
+    style.mask !== NO_MASK ||
+    // what a browser fetches as the style is computed, used or not: a list
+    // image on what is no list item, which a list item's marker asks for
+    // itself (`_contentImages`)
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null)
   );
 }
 
