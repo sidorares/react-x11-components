@@ -196,6 +196,7 @@ import {
   cursorKeyword,
   inkColor,
   isTransparent,
+  splitCommas,
 } from './css/values.js';
 import type { Len } from './css/values.js';
 import {
@@ -261,6 +262,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  parseUrl,
   rankLayer,
   readIdent,
 } from './css/parse.js';
@@ -5247,7 +5249,28 @@ export class HtmlViewNode extends Node {
     for (const { url, element } of tree.contentImages) {
       this._resources.request({ url, kind: 'image', element });
     }
+    // and the images a `cursor` names, as a browser fetches them as the
+    // style is applied: `cursor` inherits, so its value is the same object
+    // down a subtree, and each value is read once (`_cursorsAsked`)
+    for (const [element, { style }] of tree.styles) {
+      const cursor = style.cursor;
+      if (!cursor || this._cursorsAsked.has(cursor)) continue;
+      this._cursorsAsked.add(cursor);
+      if (!/url\(/i.test(cursor)) continue;
+      for (const item of splitCommas(cursor).slice(0, -1)) {
+        const at = /^\s*(url\(.*\))/is.exec(item);
+        const url = at
+          ? parseUrl(at[1].replace(/\)\s+[-+\d.\s]+$/, ')'))
+          : null;
+        if (url && url[0] !== '#') {
+          this._resources.request({ url, kind: 'image', element }, true);
+        }
+      }
+    }
   }
+
+  /** The `cursor` values whose images were asked for (`_requestBackgrounds`). */
+  private _cursorsAsked = new Set<string>();
 
   /**
    * An image arrived that only paints — a background, a border image, a

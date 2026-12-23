@@ -3718,6 +3718,12 @@ reads `imageSize`**, never the decoded image's `width`. And **anything that
 draws an image at its own pixels checks its pixels**, as the background's
 pattern does: a pattern of a 2x photograph drew it twice its size.
 
+**The images a `cursor` names are asked for as the style applies**
+(`_requestBackgrounds`, `_cursorsAsked`), as a browser fetches them, though
+no image of a cursor is shown here (`cursorKeyword`). `cursor` inherits, so
+one value is the style of a whole subtree: it is read once, from the build's
+styles, and never put in `tree.backgrounds`, which an image's arrival walks.
+
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
 2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
 whose scripts run is not asked for as the markup is read or as its source is
