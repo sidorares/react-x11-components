@@ -1311,6 +1311,32 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame's window and location members refuse what is not theirs, and the page's location setter sets the window it is called on", async () => {
+  // WebIDL 3.7.6 and HTML 7.2.4: WPT's
+  // window-location-and-location-href-cross-realm-set
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html" onload="' +
+      'var w = this.contentWindow, r = [];' +
+      "function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }" +
+      'r.push(name(function () { return Object.create(w).location; }),' +
+      ' name(function () { return Object.create(w.location).href; }),' +
+      " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
+      ' name(function () { w.location.href = Symbol(); }));' +
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      'r.push(w.location.hash, location.hash);' +
+      "document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<p>f</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'TypeError|TypeError|TypeError|TypeError|#b|',
+    logs.join('\n'),
+  );
+});
+
 test("a frame of another origin's window and location hand out methods and accessors of the IDL's names and lengths, the same each time", async () => {
   // HTML 7.2.3.4, CrossOriginPropertyDescriptorMap: WPT's
   // cross-origin-objects-function-{name,length,caching}
@@ -16510,6 +16536,49 @@ test('a History method acts on the history it is called on, whichever window it 
       'SecurityError',
     ].join('|'),
   );
+});
+
+test('window.stop() before a document has completely loaded aborts it: it comes to complete, and hears no load and no pageshow', async () => {
+  // HTML 7.4.2.4, "abort a document" (WPT's
+  // window-stop-in-image-load-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'addEventListener("load", function () { r.push("load"); });' +
+      'addEventListener("pageshow", function () { r.push("pageshow"); });' +
+      'document.addEventListener("DOMContentLoaded", function () {' +
+      '  r.push("ready " + document.readyState); stop();' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.concat(document.readyState).join("|");' +
+      '  }, 100);' +
+      '});' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ready interactive|complete',
+  );
+});
+
+test('an image a DOMContentLoaded handler puts in holds the load, which comes after it', async () => {
+  // HTML 13.2.7, "the end": `<Html>` had said everything was in before the
+  // handler ran (WPT's window-stop-in-image-load-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'addEventListener("load", function () {' +
+      '  r.push("load"); document.getElementById("out").textContent = r.join("|");' +
+      '});' +
+      'document.addEventListener("DOMContentLoaded", function () {' +
+      '  var img = document.createElement("img");' +
+      '  img.onload = function () { r.push("image"); };' +
+      '  img.src = "https://example.test/late.png";' +
+      '  document.body.append(img);' +
+      '});' +
+      '</script>',
+    { images: { 'https://example.test/late.png': solidPng(2, 2, [0, 0, 0]) } },
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'image|load');
 });
 
 test('window.stop() aborts an ongoing navigation: its signal, after dispatch and inside navigate, and an intercept’s finished', async () => {

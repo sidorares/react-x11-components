@@ -8123,6 +8123,14 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  Its members are brand-checked as WebIDL's are (`brandedLocation`): read
+  through an object made of it, or for a receiver of a page's, a
+  `TypeError`. So **the proxy hands the location its receiver**, the target
+  for itself and anything else as it came, and **anything new on the object
+  goes on before `brandedLocation` wraps it**. The page's own `Location`
+  member called on a frame's of another origin is a `SecurityError`
+  (`isLocation`), and the page's `window.location` accessor called on a
+  frame's window is that window's.
   What a window or a location of another origin hands out — `postMessage`,
   `close`, `replace`, the accessors' getters and `href`'s setter — is made
   once for each of them, named and of the length the IDL gives it, as a
@@ -9873,7 +9881,14 @@ a frame's view included. **Wait for the layout, never for a count of turns**: th
 the window's clock, a vertical blank away where the display paces it, and
 the eight `setImmediate`s the parse once waited were spent in a millisecond
 of it, so on an X server a page's first scripts measured a document laid
-out at one pixel, with `innerWidth` 0. Three more things:
+out at one pixel, with `innerWidth` 0. `onLoaded` can be told in the
+same pass as `onParsed`, so the page's `DOMContentLoaded` handlers run
+after `<Html>` said nothing was on its way: **the runner asks
+`loadHeldAgain` before it tells `load`**, and an image a handler put in,
+owed to the next update and in nothing pending yet, holds it until
+`<Html>` tells `onLoaded` again. And a `window.stop()` before the document
+has completely loaded aborts it (`_loadAborted`): it comes to `complete`
+and hears no `load` and no `pageshow`. Three more things:
 
 - **The engine's Node is written out** (`scripts/platform.ts`): `node:vm`,
   `node:util` and `node:worker_threads` are loaded with a specifier the

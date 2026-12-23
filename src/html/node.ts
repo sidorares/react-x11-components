@@ -3824,6 +3824,25 @@ export class HtmlViewNode extends Node {
 
   /** The script the parse waits at has run: the parse goes on to the next
    *  script it waits at, or to its end (`HtmlSource.resume`). */
+  /**
+   * Whether the `load` `onLoaded` told of is held again: by what the page's
+   * scripts asked for since, its `DOMContentLoaded` handlers among them,
+   * which run after `onLoaded` was told and before the host tells `load`
+   * (HTML 13.2.7, "the end", delays the load event by what is on its way
+   * as it comes to it). An image a handler put in is owed to the next
+   * update, or to the end of its task, and in nothing pending yet. Where it
+   * holds, `onLoaded` is told again once what holds it is in.
+   */
+  loadHeldAgain(): boolean {
+    const held =
+      this._imagesOwed.size > 0 ||
+      this._imagesDue.size > 0 ||
+      this._resources.pending > 0 ||
+      this._stale !== Stale.Nothing;
+    if (held) this._loadedOf = null;
+    return held;
+  }
+
   parserResume(script: Element): void {
     if (this.destroyed || this._source.held !== script) return;
     if (this._source.resume(script)) this._parsedOnTo();
