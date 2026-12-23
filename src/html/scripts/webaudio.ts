@@ -5240,6 +5240,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     // destination (Web Audio 1, 2.4, "render a quantum": each node in the
     // ordered list)
     if (c.worklets) for (const m of c.worklets) outputsOf(m);
+    // and so does every script processor, told `audioprocess` whatever it
+    // is connected to
+    if (c.scripts) for (const m of c.scripts) outputsOf(m);
     if (c.pulled) for (const m of c.pulled) outputsOf(m);
     // and the delays in cycles fed what reached them this quantum
     for (const m of muted.delays) {
@@ -5307,11 +5310,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }),
       );
       const ob = apply(wmGet, slots, [outputBuffer]);
+      // around the ring: a realtime context's first frame is a quantum's,
+      // not a block's, so a block may start anywhere in it
       const to = (start + size * 2) % ringSize;
+      const first = min(size, ringSize - to);
       for (let ch = 0; ch < outs; ch += 1) {
         const data = ob.channels[ch];
         if (data.length !== size) continue;
-        n.ring[ch].set(data, to);
+        n.ring[ch].set(data.subarray(0, first), to);
+        if (first < size) n.ring[ch].set(data.subarray(first), 0);
       }
     }
     return [out];
