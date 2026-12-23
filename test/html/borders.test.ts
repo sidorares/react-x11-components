@@ -521,6 +521,28 @@ test("getComputedStyle reads each corner's shape, which a border shape leaves as
   ]);
 });
 
+test("an inline box's outline is drawn over its text", async () => {
+  // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
+  // offset brings an inline box's over its fragments, and so over their
+  // text, which was drawn after it (WPT's css-ui/outline-016)
+  const { result } = await render(
+    '<style>body{margin:0}div{font-size:20px;line-height:25px;padding:25px}' +
+      'span{color:#ff0000;outline:solid #008000 25px;outline-offset:-35px}</style>' +
+      '<div><span>x<br>x</span></div>',
+  );
+  const data = await pixelsIn(result.ctx, {
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+  });
+  let red = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] < 80) red += 1;
+  }
+  assert.strictEqual(red, 0, 'no text shows through the outline');
+});
+
 test('a shaped corner draws its curve, and the border, shadow and outline follow it', async () => {
   // a corner of 40px in a box at 40,40: each shape tested at points of
   // its corner's square that one shape covers and another does not
