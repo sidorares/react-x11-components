@@ -2245,6 +2245,23 @@ test('script blocking=render holds animation frames until it loads, then paint t
   );
 });
 
+test('a stylesheet a script put in the head holds no animation frame, unless its blocking says render', async () => {
+  // HTML 3.1.6: only the parser's sheets are implicitly render-blocking,
+  // and taking `blocking` off unblocks one (WPT's
+  // render-blocking/remove-attr-unblocks-rendering)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'var a = document.createElement("link"); a.rel = "stylesheet"; a.href = "slow.css";' +
+      'var b = document.createElement("link"); b.rel = "stylesheet"; b.href = "held.css";' +
+      'b.blocking = "render"; document.head.append(a, b); b.blocking = "";' +
+      'requestAnimationFrame(function () { document.getElementById("out").textContent = "frame"; });' +
+      '</script></head><body><p id="out">-</p></body>',
+    { held },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'frame');
+});
+
 test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
   // Paint Timing 1: a gradient is paint and no content, whitespace is
   // neither, and text that is not displayed is not painted

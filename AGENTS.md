@@ -3494,7 +3494,8 @@ the two answered first. A frame the URL took out hears no `load`. So
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
-(`_renderBlocked`), as a browser holds a page: built before then, the
+(`_renderBlocked`), where it is render-blocking — the parser made it, or its
+`blocking` names `render` (HTML 3.1.6) — as a browser holds a page: built before then, the
 document was built, laid out and painted unstyled and built again for
 each sheet. An image only a background, a border image or a mask paints
 is painted where it lands (`_imagePainted`), the store having been told

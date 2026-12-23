@@ -9179,14 +9179,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * Whether the first rendering waits for a sheet: one the head links to,
+   * or one it imports, that is on its way, and that is render-blocking —
+   * the parser made it, which makes a stylesheet implicitly so, or its
+   * `blocking` names `render` (HTML 3.1.6, 4.2.4.3, 4.2.6). One a script
+   * put in with no `blocking`, or whose `blocking` it took away, holds no
+   * frame (WPT's render-blocking/remove-attr-unblocks-rendering).
+   */
   private _renderBlocked(): boolean {
+    const blocks = (el: Element): boolean =>
+      this._parserMade(el) ||
+      /(?:^|\s)render(?:\s|$)/i.test(el.attribs.blocking ?? '');
     for (const ref of this._source.facts().sheets) {
-      if (ref.kind !== 'link' || ref.media !== null) continue;
-      if (inBody(ref.element)) continue;
-      if (this._resources.state(ref.href) === 'pending') return true;
-    }
-    for (const imports of this._sheetsRead?.imports ?? []) {
-      for (const read of imports) {
+      if (ref.constructed || !blocks(ref.element)) continue;
+      if (ref.kind === 'link' && ref.media === null && !inBody(ref.element)) {
+        if (this._resources.state(ref.href) === 'pending') return true;
+      }
+      for (const read of this._sheetsInForce.get(ref.element)?.imports ?? []) {
         if (read.text !== null) continue;
         if (this._resources.state(read.url) === 'pending') return true;
       }
