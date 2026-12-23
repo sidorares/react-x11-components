@@ -588,6 +588,36 @@ test("::part() reaches a part's ::first-line, ::first-letter, ::selection and ::
   }
 });
 
+test("::part() reaches a part's ::target-text, ::spelling-error and ::highlight()", async () => {
+  // CSS Shadow Parts 1, 4.2 (WPT's pseudo-elements-after-part): a highlight
+  // was filed by its name for the document, whose index matches no
+  // `::part()`, and only `::selection` was looked for at a tree's edge
+  const { node } = await render(
+    '<style>' +
+      'x-host::part(t)::target-text { background-color: #00ff00 }' +
+      'x-host::part(s)::spelling-error { background-color: #00ff00 }' +
+      'x-host::part(h)::highlight(mine) { background-color: #00ff00 }' +
+      '</style>' +
+      '<x-host><template shadowrootmode="open">' +
+      '<div id="t" part="t">a</div><div id="s" part="s">b</div>' +
+      '<div id="h" part="h">c</div>' +
+      '</template></x-host>',
+  );
+  const el = view(node);
+  for (const [id, pseudo] of [
+    ['t', 'target-text'],
+    ['s', 'spelling-error'],
+    ['h', 'highlight(mine)'],
+  ]) {
+    const style = el.computedStyle(deepById(el.document, id)!, pseudo);
+    assert.strictEqual(
+      style?.['background-color'],
+      'rgb(0, 255, 0)',
+      `::${pseudo}`,
+    );
+  }
+});
+
 test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {
   // CSS Cascade 6, 2.5 and CSS Shadow Parts 1: the host compound of
   // `:scope::part(a)` was compiled as no scoped rule's, so its `:scope` was

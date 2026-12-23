@@ -1505,3 +1505,47 @@ test('an escaped space at the end of a ::part() name is kept as the selector is 
   );
   assert.deepEqual(out, ['::part(bar\\ )', '::part(-foo bar)']);
 });
+
+test('a calculation where an <integer> is taken is rounded to one, and a number token in scientific notation is none', async () => {
+  // CSS Values 4, 10.9 (WPT's calc-rounds-to-integer): grid-row, max-lines
+  // and the hyphenation limits refused a calc(), steps() took `1e1` and
+  // refused `calc(10.1)`
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), cs = getComputedStyle(e), r = [];
+     [['grid-row', 'calc(10.1)'], ['max-lines', 'calc(1e1)'],
+      ['hyphenate-limit-lines', 'calc(1.1e1)'],
+      ['transition-timing-function', 'steps(calc(10.1))'],
+      ['transition-timing-function', 'steps(1e1)']].forEach(function (pair) {
+       e.removeAttribute('style');
+       e.style.setProperty(pair[0], pair[1]);
+       r.push(cs.getPropertyValue(pair[0]));
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
+});
+
+test('a media rule and a supports rule say whether their condition holds, and CSS.supports() takes one argument', async () => {
+  // CSS Conditional 5, 6 (WPT's css-conditional/idlharness): neither had
+  // a `matches`, and `supports` was a function of no parameters
+  const out = await inPage(
+    '<style id="s">@media all { a {} } @media not all { b {} } @supports (color: red) { c {} } @supports (display: nonsense) { d {} }</style>',
+    `var rules = document.querySelector('style#s').sheet.cssRules;
+     return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
+  );
+  assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
+
+test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {
+  // CSSOM 6.7.2 (WPT's variable-reference-shorthands, border-shorthand-
+  // keyword): it read back its var() whatever came after it
+  const out = await inPage(
+    '<div id="a" style="margin: var(--p); margin-top: 10px"></div><div id="b" style="margin: var(--p) !important; margin-top: 10px"></div><div id="c"></div>',
+    `var c = document.getElementById('c');
+     c.style.borderBottom = 'var(--w, 1px)';
+     c.style.borderColor = 'rgba(117,117,117,1)';
+     return [document.getElementById('a').style.margin, document.getElementById('b').style.margin, c.style.borderBottom, c.style.borderColor];`,
+  );
+  assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
+});

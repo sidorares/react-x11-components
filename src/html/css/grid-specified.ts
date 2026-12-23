@@ -23,6 +23,17 @@ import {
 import type { GridLine } from './style.js';
 import type { UnitContext } from './values.js';
 
+/** A math function in a grid line's value. */
+const MATH_IN =
+  /(?<![\w-])(?:calc|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
+
+/** What a line's math function is checked against: its lengths are no
+ *  integer, so their size is no matter. */
+const NO_UNITS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
+
+/** A part of a value as written, its white space collapsed. */
+const asWritten = (part: string): string => part.trim().replace(/\s+/g, ' ');
+
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 
 /** The grid properties this answers for. */
@@ -77,11 +88,28 @@ export function gridSpecified(name: string, value: string): string | null {
     case 'grid-row-end':
     case 'grid-column-start':
     case 'grid-column-end': {
+      if (MATH_IN.test(v)) {
+        return /\//.test(v) || parseGridLine(v, NO_UNITS) === undefined
+          ? null
+          : asWritten(v);
+      }
       const line = parseGridLine(v);
       return line === undefined || /\//.test(v) ? null : lineText(line);
     }
     case 'grid-row':
     case 'grid-column': {
+      // a calculation is an <integer> of a line, rounded half up (CSS
+      // Values 4, 10.9; WPT's calc-rounds-to-integer): checked as one and
+      // kept as written
+      if (MATH_IN.test(v)) {
+        const parts = slashParts(v);
+        return parts.length <= 2 &&
+          parts.every(
+            (part) => part && parseGridLine(part, NO_UNITS) !== undefined,
+          )
+          ? parts.map(asWritten).join(' / ')
+          : null;
+      }
       const lines = axisLines(v);
       return lines ? axisText(lines[0], lines[1]) : null;
     }

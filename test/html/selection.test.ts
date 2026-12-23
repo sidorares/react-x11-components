@@ -1366,3 +1366,21 @@ metric(
     page.result.unmount();
   },
 );
+
+metric(
+  'a press on a button starts no selection, and one on text beside it does',
+  async () => {
+    // Blink starts none from a button, and leaves the selection where it was
+    // (WPT's user-select-button and inert-with-fullscreen-element)
+    const { node } = await render(
+      '<p style="margin:0">some text</p><button id="b">press</button>',
+      400,
+    );
+    const el = view(node);
+    const b = boxOf(el, 'b');
+    const at = (x: number, y: number) =>
+      el.startsSelectionAt(el.abs.x + x, el.abs.y + y);
+    assert.strictEqual(at(b.x + b.width / 2, b.y + b.height / 2), false);
+    assert.strictEqual(at(10, 8), true);
+  },
+);

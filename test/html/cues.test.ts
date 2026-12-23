@@ -109,6 +109,19 @@ metric(
   },
 );
 
+metric("::cue's outline is round the cue box, and not its text", async () => {
+  // as Chromium draws it, WPT's selectors/cue/outline_properties and
+  // cue_function/outline_properties: round the cue, the video's width
+  const { video, cues } = await shown(
+    [cue({})],
+    '::cue { outline: 2px solid rgb(0, 0, 255) }',
+  );
+  assert.equal(video.children[0].style.outlineStyle, 'solid');
+  assert.equal(video.children[0].style.outlineWidth, 2);
+  assert.equal(cues[0].width, 320);
+  assert.equal(cues[0].inner.style.outlineStyle, 'none');
+});
+
 metric(
   ':past and :future match an object by the timestamp before it, against the clock',
   async () => {

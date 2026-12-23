@@ -50,7 +50,12 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
+import {
+  isInputButton,
+  isMathMLElement,
+  modalBlockerOf,
+  topLayerOf,
+} from './dom.js';
 import type { Videos } from './videos.js';
 import {
   displayKey,
@@ -9179,14 +9184,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * Whether the first rendering waits for a sheet: one the head links to,
+   * or one it imports, that is on its way, and that is render-blocking —
+   * the parser made it, which makes a stylesheet implicitly so, or its
+   * `blocking` names `render` (HTML 3.1.6, 4.2.4.3, 4.2.6). One a script
+   * put in with no `blocking`, or whose `blocking` it took away, holds no
+   * frame (WPT's render-blocking/remove-attr-unblocks-rendering).
+   */
   private _renderBlocked(): boolean {
+    const blocks = (el: Element): boolean =>
+      this._parserMade(el) ||
+      /(?:^|\s)render(?:\s|$)/i.test(el.attribs.blocking ?? '');
     for (const ref of this._source.facts().sheets) {
-      if (ref.kind !== 'link' || ref.media !== null) continue;
-      if (inBody(ref.element)) continue;
-      if (this._resources.state(ref.href) === 'pending') return true;
-    }
-    for (const imports of this._sheetsRead?.imports ?? []) {
-      for (const read of imports) {
+      if (ref.constructed || !blocks(ref.element)) continue;
+      if (ref.kind === 'link' && ref.media === null && !inBody(ref.element)) {
+        if (this._resources.state(ref.href) === 'pending') return true;
+      }
+      for (const read of this._sheetsInForce.get(ref.element)?.imports ?? []) {
         if (read.text !== null) continue;
         if (this._resources.state(read.url) === 'pending') return true;
       }
@@ -12893,6 +12908,10 @@ export class HtmlViewNode extends Node {
         const end = ec === node ? eo : len;
         return start === 0 && end === len ? true : [start, end];
       },
+      // a `<br>` before the range or after it is no line feed of it
+      holds: (node) =>
+        comparePoints(sc, so, node, 0) <= 0 &&
+        comparePoints(ec, eo, node, 0) > 0,
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
@@ -13689,6 +13708,26 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // a border is its style's width wherever its layout took it as that:
+    // the style read may be another than the box was laid out in, one an
+    // animation brought to now (`_styledNow`; WPT's border-width-
+    // interpolation), where a collapsed table's border is its own
+    const laid: [number, number, number, number] = [
+      box.style.borderTopWidth,
+      box.style.borderRightWidth,
+      box.style.borderBottomWidth,
+      box.style.borderLeftWidth,
+    ];
+    const asLaid = mode ? pageSides(laid, mode) : laid;
+    const reading = [
+      style.borderTopWidth,
+      style.borderRightWidth,
+      style.borderBottomWidth,
+      style.borderLeftWidth,
+    ];
+    used.border = used.border.map((width, i) =>
+      width === asLaid[i] ? reading[i] : width,
+    ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
     // over-constrained line made of it
     const written = [
@@ -14543,6 +14582,19 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y);
     const hit = selectionHit(local);
     deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    // nor on a button, which Blink starts no selection from either: a
+    // press on one leaves the page's selection where it was, and
+    // `window.find()` goes on from there (WPT's inert-with-fullscreen-element,
+    // whose testdriver blesses a press on a button it puts at the end)
+    for (
+      let at: AnyNode | null = this._drawnAt(x, y, this._scrolledOrigin());
+      at;
+      at = at.parent
+    ) {
+      if (isElement(at) && (tagOf(at) === 'button' || isInputButton(at))) {
+        return false;
+      }
+    }
     if (hit.text) return !withinRuns(tree.unselectable, hit.run);
     return hit.box?.style.userSelect !== 'none';
   }
