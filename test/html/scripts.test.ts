@@ -15357,6 +15357,22 @@ test('a slotted node knows its slot, a slot what it is assigned, and a popover i
   );
 });
 
+test("a slot's fallback has no computed style while the slot is assigned something, and has one again as it is not", async () => {
+  // CSSOM's getComputedStyle: what is no part of the flat tree has none
+  // (WPT's dir-shadow-39)
+  const doc = await hosted(
+    '<p id="out"></p><div id="h">slotted</div><script>' +
+      'var root = document.getElementById("h").attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<slot><div>fallback</div></slot>";' +
+      'var fb = root.firstChild.firstChild, got = [getComputedStyle(fb).display];' +
+      'document.getElementById("h").textContent = "";' +
+      'got.push(getComputedStyle(fb).display);' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
+});
+
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {
   const doc = await hosted(
     '<div id="a" popover>A<div id="a-child" popover>child</div></div>' +

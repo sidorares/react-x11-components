@@ -13465,6 +13465,10 @@ export class DomHost {
         if (!this._inDocument(this._element(a))) {
           return send(this._frameStyle(this._element(a), pseudo));
         }
+        // a slot's fallback while light children are assigned to it, which
+        // is no part of the flat tree, and so has no computed style (CSSOM
+        // 9, getComputedStyle; WPT's dir-shadow-39)
+        if (inUsedFallback(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -27382,4 +27386,16 @@ function parsesAsUrl(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether an element is in the fallback of a `<slot>` that has light
+ *  children assigned to it, and so out of the flat tree (CSS Scoping 1,
+ *  2.2), however deep in the fallback. */
+function inUsedFallback(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if (at.name !== 'slot') continue;
+    const root = shadowRootAround(at);
+    if (root && root.assignedTo(at).length) return true;
+  }
+  return false;
 }
