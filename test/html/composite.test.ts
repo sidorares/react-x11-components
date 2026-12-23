@@ -167,3 +167,17 @@ test('an easing that overshoots runs an effect past its keyframes, along the cur
   );
   assert.deepEqual(out, ['30px', '0px', 'grayscale(1)', '-100px']);
 });
+
+test('a border width an animation runs reads where the animation has it, on an element laid out before it', async () => {
+  // WPT's border-width-interpolation: a border width a style read gets
+  // was the box's as its last layout had it, so on an element that had
+  // been laid out a script's animation of it read as the width before
+  const out = await inPage(
+    `e.style.border = '10px solid orange';
+     getComputedStyle(e).borderLeftWidth;
+     var a = e.animate({ borderLeftWidth: ['0px', '40px'] }, { duration: 100 });
+     at(a, 60);
+     return getComputedStyle(e).borderLeftWidth;`,
+  );
+  assert.equal(out, '24px');
+});

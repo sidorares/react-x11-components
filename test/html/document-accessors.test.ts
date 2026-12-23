@@ -158,6 +158,21 @@ test("a slot's name, or an element's slot, changed by a script restyles what is 
   assert.deepEqual(out, ['rgb(255, 0, 0)', 'rgb(0, 128, 0)', 'rgb(0, 0, 255)']);
 });
 
+test("a shadow root's children count one another as siblings in sibling-index() and sibling-count()", async () => {
+  // CSS Values 5, 9 (WPT's calc-sibling-function-in-shadow-dom): every
+  // child of a shadow root counted as the first of one
+  const out = await inPage(
+    `var host = document.createElement('div');
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<style>p { z-index: sibling-index(); order: sibling-count() }</style><p></p><p></p>';
+     var ps = root.querySelectorAll('p');
+     return [getComputedStyle(ps[0]).zIndex, getComputedStyle(ps[1]).zIndex,
+       getComputedStyle(ps[1]).order];`,
+  );
+  assert.deepEqual(out, ['2', '3', '3']);
+});
+
 test("document.head is the root's first <head> child in HTML's namespace, and getElementsByName finds HTML's elements alone", async () => {
   // WPT dom-tree-accessors/document.head-02,
   // document.getElementsByName-namespace
