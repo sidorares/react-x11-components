@@ -20380,7 +20380,12 @@ export function installDom(
    *  document is the frame's initial `about:blank` (`frameWindowOf`). */
   const keptFrameWindows = new WeakMap<
     object,
-    { win: Any; doc: Any; initial: boolean; setDoc: (doc: Any) => void }
+    {
+      win: Any;
+      doc: Any;
+      initial: boolean;
+      setDoc: (doc: Any, fresh: boolean) => void;
+    }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
@@ -20450,7 +20455,10 @@ export function installDom(
     if (last && last.doc !== doc) {
       const wasInitial = last.initial;
       const previous = last.doc;
-      last.setDoc(doc);
+      // a window HTML would make new, where what it showed was no initial
+      // `about:blank` (7.4.6.2): what a page kept of the one before is of
+      // the document before
+      last.setDoc(doc, !wasInitial);
       last.initial = call('frameInitialBlank', frame._id) === true;
       const made = frameSessions.get(previous);
       if (made) {
@@ -20834,14 +20842,22 @@ export function installDom(
     });
     // and its own `WebSocket` and `EventSource`, whose URLs are its
     // document's to resolve
-    for (const [name, Ctor] of basedConstructors) {
-      Object.defineProperty(win, name, {
-        value: windowConstructor(Ctor, () => current),
-        writable: true,
-        configurable: true,
-        enumerable: false,
-      });
-    }
+    // each made for the document it is of: those a page kept from before
+    // a navigation HTML gives a new window are of the document before it,
+    // which is no longer fully active (`setDoc`)
+    let basedFor: { doc: Any } = { doc: null };
+    const defineBased = (): void => {
+      const of = basedFor;
+      for (const [name, Ctor] of basedConstructors) {
+        Object.defineProperty(win, name, {
+          value: windowConstructor(Ctor, () => of.doc ?? current),
+          writable: true,
+          configurable: true,
+          enumerable: false,
+        });
+      }
+    };
+    defineBased();
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -20989,7 +21005,12 @@ export function installDom(
       win,
       doc,
       initial,
-      setDoc: (d: Any) => {
+      setDoc: (d: Any, fresh: boolean) => {
+        if (fresh) {
+          basedFor.doc = current;
+          basedFor = { doc: null };
+          defineBased();
+        }
         current = d;
       },
     });
