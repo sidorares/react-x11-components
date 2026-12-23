@@ -172,6 +172,24 @@ test('a parameter’s values are floats, and a number past the largest float is 
   ]);
 });
 
+test('cancelScheduledValues takes away a value curve its time falls inside, and keeps an event at the curve’s start', async () => {
+  // Web Audio 1, 1.6.2, as WPT's cancel-scheduled-values has it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const source = new ConstantSourceNode(ctx);
+    const gain = new GainNode(ctx);
+    source.connect(gain).connect(ctx.destination);
+    gain.gain.setValueAtTime(0.5, 0);
+    gain.gain.setValueAtTime(1.5, 0.25);
+    gain.gain.setValueCurveAtTime([1, -1], 0.25, 0.25);
+    gain.gain.cancelScheduledValues(0.3);
+    source.start();
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([data[400], data[1200], data[2400]]);
+  `);
+  assert.deepEqual(r, [0.5, 1.5, 1.5]);
+});
+
 test('a processor registers the parameters its descriptors say, checked as Web Audio checks them, from a module of a blob URL', async () => {
   // WPT's webaudio audioworklet-audioparam-range, -audioparam-iterable,
   // audioworkletglobalscope-sample-rate, k-rate-audioworklet and
