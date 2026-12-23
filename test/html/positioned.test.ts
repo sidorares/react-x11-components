@@ -1245,6 +1245,8 @@ test('clip-path is read: a rectangle in a box, a box alone, and another shape', 
       ...square,
       shape: 'basic',
       basic: { kind: 'circle', r: { pct: 40 }, at: [{ pct: 50 }, { pct: 50 }] },
+      // and one that names no position reads back without one
+      atGiven: false,
     },
     'a circle is a basic shape',
   );

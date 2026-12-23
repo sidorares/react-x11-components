@@ -192,6 +192,7 @@ import {
   GENERATED_FROM,
   INLINE_OFFSETS,
   MOVED_OFF_LINES,
+  FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
   SHIFTED_LINES,
@@ -2159,6 +2160,12 @@ function layoutDocumentPass(
   if (body) STANDS_FOR_BODY.add(root);
   const own = standInHeight(tree, viewportHeight);
   if (own !== null && own.outer !== null) handPercentBase(root, own.inner);
+  // what a `<foreignObject>` holds is laid out in the object's rectangle,
+  // whose height its percentages are of, as Chromium has it (WPT's
+  // mask-clip-5: a `<div>` of `height: 100%` filled it)
+  else if (FOREIGN_ROOTS.has(root)) {
+    handPercentBase(root, Math.max(0, viewportHeight - root.verticalExtra));
+  }
   if (body || tree.impliedRoot) {
     // and is as wide as that element is, a block in a containing block the
     // viewport wide — the `<html>` implied around a body, with no edges
@@ -15165,7 +15172,9 @@ function containingBlockFor(box: Box): Box | null {
 export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
   return (
     (!fixed && box.style.position !== 'static') ||
-    transformed(box.style) ||
+    // a transform and a perspective apply to no inline box, which is not
+    // transformable (CSS Transforms 1, 3; WPT's filter-cb-abspos-inline-003)
+    (box.kind !== 'inline' && transformed(box.style)) ||
     contained(box, CONTAIN_LAYOUT | CONTAIN_PAINT) ||
     holdsOutOfFlow(box, fixed) ||
     holds3d(box)

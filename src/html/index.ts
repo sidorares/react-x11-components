@@ -1946,8 +1946,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // what the release lands on is taken before the page hears of it,
+        // as a browser hit-tests a release before it dispatches anything:
+        // a click listener that makes the label inert still has the label
+        // check its radio (WPT's inert-form-control)
+        forms.noteRelease(ev);
         events.onMouseUpCapture(ev);
-        if (topLayer) forms.noteRelease(ev);
         lightDismiss('up', ev);
       },
       onContextMenuCapture: events.onContextMenuCapture,
@@ -2120,6 +2124,8 @@ export function makeHtmlHandle(
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
+    skippedContent: (element: Element) =>
+      nodeRef.current?.skippedContent(element) ?? false,
     isHovered: (element: Element) =>
       nodeRef.current?.isHovered(element) ?? false,
     drawnAtViewport: (element: Element) =>
