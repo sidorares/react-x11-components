@@ -6835,3 +6835,16 @@ test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as t
   ) as { color: string }[];
   assert.equal(mixed[0].color, '#2e2e2e');
 });
+
+test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
+  // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
+  // is judged as it is substituted, as a var()'s value is
+  const { validVars } = await import('../../src/html/css/vars.js');
+  assert.equal(validVars('env(10px)'), true);
+  assert.equal(validVars('env(env(test))'), true);
+  assert.equal(validVars('env()'), false);
+  assert.equal(validVars('env({})'), false);
+  assert.equal(validVars('env(--x {--y})'), false);
+  assert.equal(validVars('env(test, {)'), false);
+  assert.equal(validVars('env(test, {})'), true);
+});
