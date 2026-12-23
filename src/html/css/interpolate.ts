@@ -750,10 +750,20 @@ export function keywordSizes(
   let out: { was: Partial<ComputedStyle>; now: Partial<ComputedStyle> } | null =
     null;
   for (const [axis, keyField, sizeField] of KEYWORD_SIZE_FIELDS) {
-    // `none`, a limit's, is no size a keyword stands for
-    if (was[axis] === 'none' || now[axis] === 'none') continue;
+    // a limit keeps its keyword, and its `calc-size()`, beside `none`,
+    // where a size keeps them beside `auto` (WPT's interpolate-size-max-
+    // height-interpolation); `none` alone is no size a keyword stands for
+    const max = axis === 'maxWidth' || axis === 'maxHeight';
+    const holder = max ? 'none' : 'auto';
+    if (
+      [was, now].some(
+        (s) => s[axis] === 'none' && !(max && (s[keyField] || s[sizeField])),
+      )
+    ) {
+      continue;
+    }
     const ends = [was, now].map((s) =>
-      s[axis] === 'auto'
+      s[axis] === holder
         ? { keyword: s[keyField], size: s[sizeField] }
         : { len: s[axis] as Len },
     );
@@ -766,7 +776,7 @@ export function keywordSizes(
       if (a.keyword !== b.keyword || !a.size === !b.size) continue;
     }
     const as = (end: (typeof ends)[number]): Partial<ComputedStyle> => ({
-      [axis]: 'auto',
+      [axis]: holder,
       [keyField]: keyword,
       [sizeField]:
         'len' in end

@@ -270,6 +270,7 @@ import {
   CustomProps,
   countTree,
   customProperties,
+  type CustomReverts,
   hasIdentFunction,
   hasInherit,
   hasRandomItem,
@@ -9331,7 +9332,13 @@ export class Cascade {
    *  come to for `el`: a container's, in what a query of it compares
    *  (`_ask`), as much as the element being styled's. */
   private _countedAt(el: Element | null, value: string): string {
-    const siblings = el ? elementParent(el)?.children : undefined;
+    // a shadow root's children are siblings of one another as an
+    // element's are (WPT's calc-sibling-function-in-shadow-dom)
+    const siblings = !el
+      ? undefined
+      : el.parent instanceof ShadowRoot
+        ? el.parent.children
+        : elementParent(el)?.children;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
     let count = 0;
@@ -9891,6 +9898,9 @@ export class Cascade {
     const own = new Map<string, string>();
     // what a transition run from an attr()-tainted value set (`tainted`)
     let tainted: Set<string> | null = null;
+    // what a `revert-layer` and a `revert-rule` a fallback comes to roll
+    // back to, by property (`customProperties`' `reverts`)
+    let reverts: Map<string, CustomReverts> | null = null;
     if (resets) {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
@@ -9910,6 +9920,19 @@ export class Cascade {
           own.set(d.prop, d.value);
           if (d.tainted) (tainted ??= new Set()).add(d.prop);
           else tainted?.delete(d.prop);
+          // a `var()` whose fallback may come to a `revert-layer` or a
+          // `revert-rule` rolls back as one written there does, which only
+          // its substitution can tell (WPT's revert-layer-in-fallback)
+          if (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) {
+            before ??= customBefore(candidates, c, resets);
+            (reverts ??= new Map()).set(d.prop, {
+              layer:
+                customUnder(d.prop, candidates, c) ??
+                resets?.get(d.prop) ??
+                undefined,
+              rule: before.get(d.prop),
+            });
+          } else reverts?.delete(d.prop);
           continue;
         }
         // what the layers under this one say, and nothing where they say
@@ -9933,6 +9956,8 @@ export class Cascade {
       withAttributes,
       this._registered,
       tainted,
+      null,
+      reverts,
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
@@ -15994,6 +16019,9 @@ function usesVars(declarations: readonly Declaration[]): boolean {
 const ATTR_IN = /(?:^|[^\w-])attr\(/i;
 const REVERT = /^\s*revert\s*$/i;
 const REVERT_LAYER = /^\s*revert-layer\s*$/i;
+
+/** A `revert-layer` or a `revert-rule` anywhere in a value. */
+const REVERT_IN_FALLBACK = /(?<![\w-])revert-(?:layer|rule)(?![\w-])/i;
 const REVERT_RULE = /^\s*revert-rule\s*$/i;
 
 /**

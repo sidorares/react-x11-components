@@ -1042,6 +1042,26 @@ test("a layer's filter objects are run over it, and a clip there was cuts it aft
   ]);
 });
 
+test('a canvas asked for image/jpeg is had as a JPEG, and as a PNG for any other type', async () => {
+  // HTML 4.12.5 (WPT density-size-correction/density-corrected-natural-
+  // size, whose piexif refused the PNG `toDataURL('image/jpeg')` gave)
+  const out = await inPage(
+    `x.fillStyle = 'rgba(0, 128, 0, 0.5)'; x.fillRect(0, 0, 100, 50);
+     var jpeg = c.toDataURL('image/jpeg', 0.9);
+     var bytes = atob(jpeg.slice(jpeg.indexOf(',') + 1));
+     return [jpeg.slice(0, 23), bytes.charCodeAt(0), bytes.charCodeAt(1),
+       c.toDataURL('image/webp').slice(0, 22),
+       c.toDataURL().slice(0, 22)];`,
+  );
+  assert.deepEqual(out, [
+    'data:image/jpeg;base64,',
+    0xff,
+    0xd8,
+    'data:image/png;base64,',
+    'data:image/png;base64,',
+  ]);
+});
+
 test("an image's source rectangle is in its density-corrected size, which its EXIF makes other than its pixels'", async () => {
   // HTML 4.12.5.1.14 (WPT's density-corrected-image-in-canvas): a JPEG of
   // 20 by 10 pixels made at 144 dpi is 10 by 5, so a source rectangle from

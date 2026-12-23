@@ -76,6 +76,20 @@ test('insertHTML inserts text, and a single-line field breaks no line', async ()
   assert.deepEqual(out, [true, 'ainc', [false, false, 'ainc']]);
 });
 
+test('what a command inserts is held to maxlength, and cuts no pair of surrogates', async () => {
+  // HTML 4.10.18.3 (WPT's input-maxlength-emoji): of the family emoji's
+  // eleven units, ten fit, and the tenth is half of a pair
+  const out = await inPage(
+    `f.maxLength = 10; at(f, '', 0, 0);
+     document.execCommand('insertHTML', false, '\\u{1F468}\\u200D\\u{1F469}\\u200D\\u{1F467}\\u200D\\u{1F466}');
+     var emoji = f.value.length;
+     f.maxLength = 3; at(f, 'ab', 1, 1);
+     document.execCommand('insertText', false, 'xyz');
+     return [emoji, f.value];`,
+  );
+  assert.deepEqual(out, [9, 'axb']);
+});
+
 test('the document’s settings are its own, set from a field only in an editing host', async () => {
   const out = await inPage(
     `at(f, 'abc', 1, 1);

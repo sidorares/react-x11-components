@@ -13689,6 +13689,26 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // a border is its style's width wherever its layout took it as that:
+    // the style read may be another than the box was laid out in, one an
+    // animation brought to now (`_styledNow`; WPT's border-width-
+    // interpolation), where a collapsed table's border is its own
+    const laid: [number, number, number, number] = [
+      box.style.borderTopWidth,
+      box.style.borderRightWidth,
+      box.style.borderBottomWidth,
+      box.style.borderLeftWidth,
+    ];
+    const asLaid = mode ? pageSides(laid, mode) : laid;
+    const reading = [
+      style.borderTopWidth,
+      style.borderRightWidth,
+      style.borderBottomWidth,
+      style.borderLeftWidth,
+    ];
+    used.border = used.border.map((width, i) =>
+      width === asLaid[i] ? reading[i] : width,
+    ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
     // over-constrained line made of it
     const written = [

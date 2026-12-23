@@ -23,7 +23,10 @@ function textOf(node: { children?: unknown[]; data?: string } | null): string {
 
 /** What a document whose script is `code` said through `out(value)`, as
  *  JSON. */
-async function said(code: string): Promise<unknown> {
+async function said(
+  code: string,
+  scripts: Record<string, unknown> = {},
+): Promise<unknown> {
   let handle!: ReturnType<typeof useHtmlHandle>;
   function Doc() {
     handle = useHtmlHandle();
@@ -41,7 +44,7 @@ async function said(code: string): Promise<unknown> {
       partial: false,
       ref: handle.ref,
       baseUrl: 'https://example.test/',
-      scripts: {},
+      scripts,
     });
   }
   await renderX11(
@@ -397,8 +400,9 @@ test('an offline context renders its graph a quantum at a time: sources, gains, 
     1,
     1,
     0,
-    // half speed: each frame of the buffer and the halfway point between
-    [0, 0.5, 1, 1.5, 2, 2.5, 3, 1.5],
+    // half speed: each frame of the buffer and the halfway point between,
+    // and past the last the line through the last two going on
+    [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
     [0, 0.25, 0.5, 0.75, 1],
     true,
   ]);
@@ -679,6 +683,36 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('buffers played one after another meet where the wave does, whatever their rate and however near a frame each starts', async () => {
+  // Web Audio 1, 1.9.5, as WPT's sub-sample-buffer-stitching has it: a
+  // start of k / 44100 seconds is a hair past frame k, which ended the
+  // source unplayed, and a buffer at another rate runs on past its last
+  // frame along the line through its last two
+  const r = await said(`
+    const stitched = async (bufferRate) => {
+      const ctx = new OfflineAudioContext(1, 3000, 44100);
+      const omega = (2 * Math.PI * 440) / bufferRate;
+      for (let k = 0; k < 3000; k += 30) {
+        const buffer = new AudioBuffer({ length: 30, sampleRate: bufferRate });
+        const data = new Float32Array(30);
+        for (let i = 0; i < 30; i += 1) data[i] = Math.sin(omega * (k + i));
+        buffer.copyToChannel(data, 0);
+        const src = new AudioBufferSourceNode(ctx, { buffer });
+        src.connect(ctx.destination);
+        src.start(k / bufferRate);
+      }
+      const out = (await ctx.startRendering()).getChannelData(0);
+      let worst = 0;
+      for (let i = 0; i < 2900; i += 1) {
+        worst = Math.max(worst, Math.abs(out[i] - Math.sin((2 * Math.PI * 440 * i) / 44100)));
+      }
+      return worst;
+    };
+    out([(await stitched(44100)) < 1e-4, (await stitched(43800)) < 4e-3]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
 test('a buffer source played backwards loops the way it plays, and enters its buffer from past the end', async () => {
   // Web Audio 1, 1.9.5, as WPT's negative playback rates have it
   const r = await said(`
@@ -837,6 +871,180 @@ test('a running context renders what its analyser hears, which holds still while
   assert.deepEqual(r, [true, false, true]);
 });
 
+test('a merger and a convolver are no input once nothing actively processing reaches them, a convolver after its tail', async () => {
+  // Web Audio 1, 1.8, as WPT's channelmergernode and convolvernode
+  // active-processing have it: a worklet's input has no channels once its
+  // merger's sources, or its convolver's and that convolver's response,
+  // have gone by
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('count', class extends AudioWorkletProcessor {
+        process(inputs, outputs) {
+          for (const channel of outputs[0]) channel.fill(inputs[0].length);
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const counted = async (through) => {
+      const ctx = new OfflineAudioContext(1, 1024, 8000);
+      await ctx.audioWorklet.addModule(module);
+      const source = new OscillatorNode(ctx);
+      source.connect(through(ctx)).connect(new AudioWorkletNode(ctx, 'count')).connect(ctx.destination);
+      source.start();
+      source.stop(256 / 8000);
+      const c = (await ctx.startRendering()).getChannelData(0);
+      return [c[0], c[300], c[400], c[600]];
+    };
+    out([
+      await counted((ctx) => new ChannelMergerNode(ctx, { numberOfInputs: 3 })),
+      await counted((ctx) => new ConvolverNode(ctx, {
+        buffer: new AudioBuffer({ numberOfChannels: 2, length: 150, sampleRate: 8000 }),
+      })),
+    ]);
+  `);
+  assert.deepEqual(r, [
+    [3, 0, 0, 0],
+    [2, 2, 2, 0],
+  ]);
+});
+
+/** A mono WAV of 16-bit samples, `seconds` long at `rate`, every sample
+ *  `value`. */
+function wavOf(seconds: number, rate: number, value: number): Uint8Array {
+  const frames = Math.round(seconds * rate);
+  const bytes = new Uint8Array(44 + frames * 2);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, s: string) => {
+    for (let i = 0; i < 4; i += 1) bytes[at + i] = s.charCodeAt(i);
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i += 1) {
+    view.setInt16(44 + i * 2, Math.round(value * 32767), true);
+  }
+  return bytes;
+}
+
+test("a media element source plays its element's audio, and silence for another origin's the page may not read", async () => {
+  // Web Audio 1, 1.21, as WPT's mediaelementaudiosourcenode cors-check and
+  // no-cors have it: what the element plays goes through the graph, and a
+  // resource of another origin fetched with no CORS is silence
+  const wav = wavOf(4, 8000, 0.5);
+  const r = await said(
+    `
+    const ctx = new AudioContext();
+    const heard = (src, cors) => {
+      const audio = new Audio();
+      audio.loop = true;
+      if (cors) audio.crossOrigin = 'anonymous';
+      audio.src = src;
+      const analyser = new AnalyserNode(ctx);
+      ctx.createMediaElementSource(audio).connect(analyser);
+      audio.play().catch(() => {});
+      return () => {
+        const data = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(data);
+        return Math.max(...data.map(Math.abs));
+      };
+    };
+    const own = heard('tone.wav', false);
+    const allowed = heard('https://other.test/allowed.wav', true);
+    const other = heard('https://other.test/tone.wav', false);
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 400));
+    out([own() > 0.45, allowed() > 0.45, other()]);
+  `,
+    {
+      fetch: async (request: { url: string }) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [
+          ['content-type', 'audio/wav'],
+          ...(request.url.endsWith('allowed.wav')
+            ? [['access-control-allow-origin', '*']]
+            : []),
+        ],
+        body: '',
+        bytes: wav,
+      }),
+    },
+  );
+  assert.deepEqual(r, [true, true, 0]);
+});
+
+test("a stream source renders its track into its context's graph, at its context's rate", async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a tone from a context at one rate reaches a
+  // processor in a context at another, where only an analyser heard it
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 44100 });
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let peak = 0;
+    processor.onaudioprocess = (e) => {
+      for (const v of e.inputBuffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 600));
+    out([ctx.sampleRate, peak > 0.9]);
+  `);
+  assert.deepEqual(r, [44100, true]);
+});
+
+test('a stream source hears the audio track whose id sorts first, for its life, whatever its stream comes to hold', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-routing has it:
+  // not the stream's first track, and still that track once it is taken
+  // out of the stream
+  const r = await said(`
+    const ac = new AudioContext();
+    const tone = (hz) => {
+      const d = ac.createMediaStreamDestination();
+      const o = new OscillatorNode(ac, { frequency: hz });
+      o.connect(d);
+      o.start();
+      return d.stream.getAudioTracks()[0];
+    };
+    const low = tone(100), high = tone(1000);
+    const [first, second] = low.id < high.id ? [low, high] : [high, low];
+    const stream = new MediaStream([second, first]);
+    await ac.resume();
+    const analyser = new AnalyserNode(ac, { smoothingTimeConstant: 0 });
+    ac.createMediaStreamSource(stream).connect(analyser);
+    const bin = (track) => 1 + Math.round(((track === low ? 100 : 1000) * analyser.fftSize) / ac.sampleRate);
+    const loudest = async () => {
+      const f = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(f);
+      await new Promise((go) => setTimeout(go, 300));
+      analyser.getFloatFrequencyData(f);
+      return f[bin(first)] > f[bin(second)] + 40;
+    };
+    const before = await loudest();
+    stream.removeTrack(first);
+    out([before, await loudest()]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`
@@ -966,6 +1174,11 @@ test('a convolver whose input turns from stereo to mono goes on with its stereo 
       channelCount: 2, channelCountMode: 'explicit' });
     const monoRef = new ConvolverNode(ctx, { disableNormalization: true, buffer: response });
     stereoRef.connect(sum); monoRef.connect(sum);
+    // silence that keeps the stereo reference actively processing, so the
+    // reference stays stereo once its stereo input is taken away
+    const keep = new ConstantSourceNode(ctx, { offset: 0 });
+    keep.connect(stereoRef);
+    keep.start();
     // stereo for 256 frames, then taken away
     const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
     merger.connect(test);
@@ -989,6 +1202,31 @@ test('a convolver whose input turns from stereo to mono goes on with its stereo 
     out(most < 1e-5);
   `);
   assert.equal(r, true);
+});
+
+test('an HRTF panner renders a source above other than one below, and an equal-power one renders them alike', async () => {
+  // Web Audio 1, 6.2, as WPT's offline-hrtf-active-immediately and
+  // panner-hrtf-negative-elevation have it: elevation reaches an HRTF
+  // panner's output, here through Brown and Duda's pinna echoes
+  const r = await said(`
+    const render = async (model, y) => {
+      const ctx = new OfflineAudioContext(2, 256, 44100);
+      const impulse = new AudioBuffer({ length: 256, sampleRate: 44100 });
+      impulse.getChannelData(0)[0] = 1;
+      const source = new AudioBufferSourceNode(ctx, { buffer: impulse });
+      source.connect(new PannerNode(ctx, {
+        panningModel: model, rolloffFactor: 0, positionX: 0, positionY: y, positionZ: -1,
+      })).connect(ctx.destination);
+      source.start();
+      return (await ctx.startRendering()).getChannelData(0);
+    };
+    const differ = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 0.01);
+    out([
+      differ(await render('HRTF', 1), await render('HRTF', -1)),
+      differ(await render('equalpower', 1), await render('equalpower', -1)),
+    ]);
+  `);
+  assert.deepEqual(r, [true, false]);
 });
 
 test('a panner pans a source by its azimuth from the listener with equal power, and holds it to its distance model and its cone', async () => {
@@ -1214,6 +1452,25 @@ test('a render calls a worklet processor’s process with its inputs, parameters
   `);
   // an unconnected input is no channels
   assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
+});
+
+test('a running context tells a script processor connected to nothing each block, however its first frame falls in one', async () => {
+  // Web Audio 1, 2.4 ("render a quantum" runs every node), as WPT's
+  // audiocontext-suspend-resume-close has it: an unconnected processor was
+  // never run, and a block written two blocks on past the ring's end threw
+  // and stopped the render
+  const r = await said(`
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let blocks = 0;
+    processor.onaudioprocess = () => blocks++;
+    const errors = [];
+    window.onerror = (message) => errors.push(message);
+    await new Promise((go) => setTimeout(go, 600));
+    out([blocks > 10, errors]);
+  `);
+  assert.deepEqual(r, [true, []]);
 });
 
 test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
