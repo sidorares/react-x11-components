@@ -487,7 +487,11 @@ test('a context plays to a sink it is told of, suspended around a change, and re
     ctx.onsinkchange = () => events.push('sinkchange ' + ctx.sinkId.type);
     const before = ctx.sinkId;
     await ctx.setSinkId({ type: 'none' }).then(() => events.push('resolved'));
-    await new Promise((go) => setTimeout(go, 20));
+    // until the context runs again, which it says from a timer of its own
+    // after the change: a fixed wait could come first on a loaded runner
+    for (let tries = 0; tries < 200 && !events.includes('statechange running'); tries += 1) {
+      await new Promise((go) => setTimeout(go, 10));
+    }
     const refused = [
       await settles(ctx.setSinkId('no-such-device')),
       await settles(ctx.setSinkId({ type: 'loud' })),
