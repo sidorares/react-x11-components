@@ -4099,9 +4099,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (n.loop && step >= 0 && n.pos >= le) n.pos = ls;
           else if (n.loop && step < 0 && n.pos < ls) n.pos = ls;
           else if (!n.loop && step < 0 && n.pos > length) n.pos = length;
-          n.pos += (frame - n.start * rate) * step;
+          // a start a hair past this frame, as seconds and back make one
+          // ((90 / 44100) * 44100 is 90.00000000000001), starts at it, or the
+          // position before the buffer would end it unplayed
+          const into = max(0, frame - n.start * rate);
+          n.pos += into * step;
           // how much of its duration that fraction of a frame already took
-          n.played = (frame - n.start * rate) * abs(step);
+          n.played = into * abs(step);
         }
         if (n.length !== null && n.played >= n.length * b.sampleRate - 1e-9) {
           n.done = true;
@@ -4129,7 +4133,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         for (let ch = 0; ch < out.length; ch += 1) {
           const data = b.channels[ch];
           const a = data[i0] ?? 0;
-          const next = i1 < length ? data[i1] : 0;
+          // past its last frame, the line through the last two goes on, as
+          // browsers have it, so buffers played one after another at
+          // another rate meet where the wave does
+          const next =
+            i1 < length ? data[i1] : i0 > 0 ? 2 * a - data[i0 - 1] : 0;
           out[ch][i] = frac ? a + (next - a) * frac : a;
         }
         n.pos = pos + step;
