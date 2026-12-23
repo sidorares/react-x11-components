@@ -20,6 +20,7 @@
 // as polygons, or an image's alpha (`ComputedStyle.shapeImage`).
 
 import { serializeMath } from './calc-tree.js';
+import { parseMathFactor } from './calc.js';
 import { parseShapeFunction } from './shape-function.js';
 import { parseLength, splitCommas, splitValue } from './values.js';
 import type { Len, UnitContext } from './values.js';
@@ -218,7 +219,11 @@ function circleOrEllipse(fn: string, inner: string): Shape | null {
   if (at >= 0 && !pos) return null;
   const sides = radii.map((r) => {
     const w = r.toLowerCase();
-    return w === 'closest-side' || w === 'farthest-side'
+    // and a corner's, nearest or farthest (CSS Shapes 2, 3.2)
+    return w === 'closest-side' ||
+      w === 'farthest-side' ||
+      w === 'closest-corner' ||
+      w === 'farthest-corner'
       ? w
       : lpSpecified(r, true);
   });
@@ -607,12 +612,8 @@ export function shapeMarginComputed(
 /** `shape-image-threshold`: a number, or a percentage that is one. */
 function threshold(value: string): number | null {
   const v = value.trim();
-  if (MATH.test(v)) {
-    const inner = /^calc\(\s*([-+]?[\d.]+)\s*\/\s*([-+]?[\d.]+)\s*\)$/i.exec(v);
-    if (inner) return Number(inner[1]) / Number(inner[2]);
-    const one = /^calc\(\s*([-+]?(?:\d+\.?\d*|\.\d+))(%?)\s*\)$/i.exec(v);
-    return one ? Number(one[1]) / (one[2] ? 100 : 1) : null;
-  }
+  // a math function of numbers and percentages, a percentage as its share
+  if (MATH.test(v)) return parseMathFactor(v.toLowerCase());
   const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(v);
   if (!m) return null;
   return Number(m[1]) / (m[2] ? 100 : 1);

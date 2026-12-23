@@ -5226,6 +5226,16 @@ export class HtmlViewNode extends Node {
           this._resources.request({ url, kind: 'image', element }, true);
         }
       }
+      // what a style names that a browser asks for as it is computed: a
+      // list image on what is no list item (WPT's fetch/metadata
+      // css-images); a cursor's are `_cursorsAsked`'s
+      const list =
+        box.style.display === 'list-item'
+          ? null
+          : urlOf(box.style.listStyleImage);
+      if (list !== null) {
+        this._resources.request({ url: list, kind: 'image', element }, true);
+      }
       const border = urlOf(box.style.borderImage.source);
       if (border !== null) {
         this._resources.request(
@@ -12908,6 +12918,10 @@ export class HtmlViewNode extends Node {
         const end = ec === node ? eo : len;
         return start === 0 && end === len ? true : [start, end];
       },
+      // a `<br>` before the range or after it is no line feed of it
+      holds: (node) =>
+        comparePoints(sc, so, node, 0) <= 0 &&
+        comparePoints(ec, eo, node, 0) > 0,
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
@@ -17105,6 +17119,9 @@ export class HtmlViewNode extends Node {
       scrollable,
       scrolled: this._scrolledLast.get(el) ?? 0,
       rtl: style.direction === 'rtl',
+      // which a logical edge is read in: the element's own, since a box in
+      // a vertical flow's frame has a turned style
+      writingMode: this._styleOf(el)?.writingMode ?? style.writingMode,
       // and the position option an anchored container was placed by
       fallback: style.anchoredContainer
         ? (ANCHOR_FALLBACK.get(box) ?? null)

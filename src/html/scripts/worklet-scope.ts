@@ -51,6 +51,12 @@ export function workletScope(
   const weakGet = WeakMap.prototype.get;
   const weakSet = WeakMap.prototype.set;
   const apply = Reflect.apply;
+  /** WebAssembly's module constructor as the scope begins, which a message
+   *  makes a module again with, and the bytes of each module made so: what
+   *  a module crosses a port as, since nothing reads a module's bytes back
+   *  (\`serializeClone\`'s \`J\`). */
+  const WasmModule: Any = G.WebAssembly?.Module;
+  const MODULE_BYTES = new WeakMapOf<object, Uint8Array>();
   const resolved = Promise.resolve();
   const then = Promise.prototype.then;
   const later = (fn: () => void): void => void apply(then, resolved, [fn]);
@@ -305,6 +311,14 @@ export function workletScope(
         return { i, t: 'B', b: base64(new Uint8Array(v)) };
       }
       if (tag === 'SharedArrayBuffer') throw cloneError('A SharedArrayBuffer');
+      if (tag === 'WebAssembly.Module') {
+        // one the scope made itself crosses with no bytes, which is a
+        // \`messageerror\` where it lands, as the page has one it cannot make
+        const bytes = apply(weakGet, MODULE_BYTES, [v]);
+        return bytes
+          ? { i, t: 'J', b: base64(bytes), c: 'w' }
+          : { i, t: 'J', c: 'w' };
+      }
       if (isView(v)) {
         const view: Any = v;
         return {
@@ -391,6 +405,17 @@ export function workletScope(
         case 'B':
           out = unbase64(String_(v.b)).buffer;
           break;
+        case 'J': {
+          // a module made again from its bytes, in the page's agent cluster
+          // the scope is of (WebAssembly JS API, deserialization steps)
+          if (typeof v.b !== 'string' || typeof WasmModule !== 'function') {
+            throw cloneError('A WebAssembly.Module');
+          }
+          const bytes = unbase64(v.b);
+          out = new WasmModule(bytes);
+          apply(weakSet, MODULE_BYTES, [out, bytes]);
+          break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);

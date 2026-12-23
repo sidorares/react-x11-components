@@ -47824,6 +47824,9 @@ export function installDom(
   });
   const deserializeClone = (text: string): Any =>
     remake(JSON.parse(text), new Map());
+  /** What a worklet's scope posts comes from: a scope of the document's,
+   *  in its agent cluster, which writes no cluster of its own. */
+  const WORKLET_ACROSS: Across = { key: 'tworklet', send: () => {} };
   /** A property made an object's own, as structured deserialization makes
    *  each (CreateDataProperty), past a setter or a value a prototype has:
    *  assigned, `id` reached a setter on `Object.prototype`, and
@@ -64365,8 +64368,21 @@ export function installDom(
   /** A command where no field has the focus: made by the specification's
    *  algorithms at the selection, and told as an `input` at the editing
    *  host it changed. */
+  /** Whether a page's `execCommand` is running, the events it tells
+   *  included: one made from inside it does nothing and answers false, as
+   *  Blink and Gecko have it (WPT's recursive-exec-command-calls,
+   *  w3c/editing#200). */
+  let execRunning = false;
   const editingCommand = (doc: Any, name: string, value: string): boolean => {
-    if (doc !== document) return false;
+    if (doc !== document || execRunning) return false;
+    execRunning = true;
+    try {
+      return editingCommandNow(name, value);
+    } finally {
+      execRunning = false;
+    }
+  };
+  const editingCommandNow = (name: string, value: string): boolean => {
     const E = EDITING();
     if (name === 'selectall') {
       if (!E.queryCommandEnabled(name)) return false;
@@ -64676,11 +64692,18 @@ export function installDom(
       at?.localName === 'textarea' ||
       (at?.localName === 'input' && selects(at))
     ) {
-      return at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      const own = at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      // where nothing is selected in it, the document's selection a page
+      // set since, as Chromium copies its frame's selection
+      if (own || !selection._range || selection._range.collapsed) return own;
     }
-    // `_range` first: it tells the host of a selection this realm made
+    // `_range` first: it tells the host of a selection this realm made;
+    // and the text as a selection serializes it, line breaks between its
+    // blocks and all, which core's copy of the node's text runs together
+    // (WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-
+    // content)
     if (!selection._range) return '';
-    return str(call('selectedText') ?? '') || selection.toString();
+    return selection.toString() || str(call('selectedText') ?? '');
   };
 
   /** A paste no listener cancelled: into the field that has the focus, or
@@ -69727,8 +69750,18 @@ export function installDom(
         port._other = { _deliver: (data: Any) => post(data), _closed: false };
         return port;
       },
-      serialize: (value: Any) => serializeClone(value),
-      deserialize: (text: string) => deserializeClone(text),
+      // a message, which a WebAssembly.Module may be, to and from a scope
+      // of the document's own agent cluster (\`J\`)
+      serialize: (value: Any) => {
+        serializingMessage = true;
+        try {
+          return serializeClone(value);
+        } finally {
+          serializingMessage = false;
+        }
+      },
+      deserialize: (text: string) =>
+        remake(JSON.parse(text), new Map(), WORKLET_ACROSS),
     });
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
