@@ -810,6 +810,18 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           throw typeError(
             'The destination is not an AudioNode or an AudioParam.',
           );
+        // an index out of range is that, before whether it is connected
+        // (Web Audio 1, 1.5.3, disconnect)
+        if (output !== undefined && +output >>> 0 >= n.shape.outputs) {
+          throw domError('The output index is out of range.', 'IndexSizeError');
+        }
+        if (
+          input !== undefined &&
+          to.shape &&
+          +input >>> 0 >= to.shape.inputs
+        ) {
+          throw domError('The input index is out of range.', 'IndexSizeError');
+        }
         const matches = (c: Any) =>
           c.to === to &&
           (output === undefined || c.output === +output >>> 0) &&

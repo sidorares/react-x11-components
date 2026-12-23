@@ -946,6 +946,31 @@ test('each node’s channel count, mode and interpretation take what Web Audio l
   });
 });
 
+test('disconnect refuses an output or an input out of range before asking whether it is connected', async () => {
+  // Web Audio 1, 1.5.3: IndexSizeError, then InvalidAccessError
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const splitter = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    const gain = new GainNode(ctx);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    splitter.connect(gain, 0);
+    out([
+      name(() => splitter.disconnect(gain, 2)),
+      name(() => splitter.disconnect(merger, 3, 0)),
+      name(() => splitter.disconnect(merger, 0, 2)),
+      name(() => splitter.disconnect(gain.gain, 2)),
+      name(() => splitter.disconnect(gain, 1)),
+    ]);
+  `);
+  assert.deepEqual(r, [
+    'IndexSizeError',
+    'IndexSizeError',
+    'IndexSizeError',
+    'IndexSizeError',
+    'InvalidAccessError',
+  ]);
+});
+
 test('a render calls a worklet processor’s process with its inputs, parameters and outputs, a realtime context’s as its clock goes, and a process that throws is processorerror and silence', async () => {
   // Web Audio 1, 1.32.4.3: the processor scales its input by a parameter
   // that holds over the quantum, so it is handed one value of it; another
