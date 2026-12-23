@@ -11877,14 +11877,24 @@ export function installDom(
             child = next;
             continue;
           }
+          // DOM 4.4's order: the contiguous texts' data appended, then each
+          // one's live ranges moved into this one, then each taken out
+          const merged: Any[] = [];
           let data = '';
           while (next && next.nodeType === 3) {
+            merged.push(next);
             data += next.data;
-            const after = next.nextSibling;
-            next.remove();
-            next = after;
+            next = next.nextSibling;
           }
-          if (data) child.appendData(data);
+          if (merged.length) {
+            let length = child.length - 0;
+            child.appendData(data);
+            for (const current of merged) {
+              call('normalizeMerged', child._id, current._id, length);
+              length += current.length;
+            }
+            for (const current of merged) current.remove();
+          }
           child = next;
         }
       };

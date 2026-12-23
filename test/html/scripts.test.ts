@@ -20877,6 +20877,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   );
 });
 
+test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
+  // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
+  // Range-mutations-normalize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var p = document.createElement("p"), t = document.createTextNode("Hello, world");' +
+      'p.appendChild(t); var rest = t.splitText(5);' +
+      'var a = document.createRange(); a.selectNode(t);' +
+      'var b = document.createRange(); b.setStart(rest, 2); b.setEnd(rest, 4);' +
+      'p.normalize();' +
+      'document.getElementById("out").textContent = [a.toString(), b.toString(),' +
+      '  a.endContainer === t, a.endOffset, b.startContainer === t, b.startOffset].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Hello|wo|true|5|true|7',
+  );
+});
+
 test('a range follows the tree it is in, and takes and copies what it holds as DOM’s ranges do', async () => {
   const doc = await hosted(
     '<div id="box"><p id="p">12345</p><h1 id="h">Hello <em>Wonderful</em> Kitty</h1><p id="q">How?</p></div>' +
