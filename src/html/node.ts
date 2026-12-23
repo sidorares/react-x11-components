@@ -457,7 +457,7 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent } from './layout/multicol.js';
+import { containingParent, stripSize } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -13686,9 +13686,12 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a box the columns cut is its size in the strip, not the union of its
+    // pieces across them (WPT's column-spanner-in-container)
+    const strip = columned.any ? stripSize(box) : undefined;
     const used: UsedBox = {
-      width: box.width,
-      height: box.height,
+      width: strip?.width ?? box.width,
+      height: strip?.height ?? box.height,
       margin: usedMargins(box),
       border: [
         box.borderTop,
