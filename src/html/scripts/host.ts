@@ -19881,6 +19881,10 @@ export class DomHost {
       const owed =
         doc && !this._s.realms.has(doc) && at.includes('#') ? doc : null;
       if (owed) this._fragmentOwed.add(owed);
+      // its window first, where this realm runs its document
+      if (doc && !this._s.realms.has(doc)) {
+        this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+      }
       this.entries.call('__fire', [this.idOf(frame), 'load']);
       this._frameDone(frame);
       if (owed) {
