@@ -351,6 +351,12 @@ test('a name nothing declared is well-formed only under a DTD that stands for HT
     readProlog(`${STRICT}<html xmlns="${XHTML}"><!-- &nbsp; --></html>`).text,
     /<!-- &nbsp; -->/,
   );
+  // every public identifier HTML 13.4 lists, XHTML Mobile 1.1 and 1.2 among
+  // them (WPT's xhtml-mathml-dtd-entity-11 and -12)
+  for (const id of ['1.0', '1.1', '1.2']) {
+    const doctype = `<!DOCTYPE html PUBLIC "-//WAPFORUM//DTD XHTML Mobile ${id}//EN" "x">`;
+    assert.equal(xmlTree(`${doctype}${named}`).wellFormed, true, id);
+  }
 });
 
 test('an attribute value may say the same thing twice', () => {
