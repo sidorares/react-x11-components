@@ -713,6 +713,17 @@ test('an offline render hands an analyser its input down-mixed to mono, whether 
   assert.deepEqual(r, [1, 4]);
 });
 
+test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
+  // Web Audio 1, 1.8.2: not each against the other's default
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const a = new AnalyserNode(ctx, { minDecibels: -200, maxDecibels: -150 });
+    out([a.minDecibels, a.maxDecibels,
+      name(() => new AnalyserNode(ctx, { minDecibels: -20, maxDecibels: -30 }))]);
+  `);
+  assert.deepEqual(r, [-200, -150, 'IndexSizeError']);
+});
+
 test('a cycle with no delay in it is silent, a delay breaks one a quantum back, and the filters and a convolver run their equations', async () => {
   // Web Audio 1, 2.4 and 1.17: a gain fed back into itself is muted; a
   // constant fed back through a delay of no time adds itself a quantum on;
