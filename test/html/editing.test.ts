@@ -817,3 +817,27 @@ test('a selectionchange handler that edits is told once a task, however many edi
   );
   assert.ok(small, 'what it undoes and makes again does not pile up');
 });
+
+test('an editing host in a shadow tree is edited as any is, by a command and by a key', async () => {
+  // a range in a shadow tree of the document is in the document (WPT's
+  // delete-in-inline-editing-host-under-shadow-root)
+  const p = await editor('', 'data-plain');
+  await p.run(`
+    const root = e.attachShadow({ mode: 'open' });
+    const host = document.createElement('span');
+    host.setAttribute('contenteditable', '');
+    host.textContent = 'abcd';
+    root.appendChild(host);
+    host.focus();
+    getSelection().collapse(host.firstChild, 2);
+    const done = document.execCommand('delete');
+    report(done, host.textContent);`);
+  assert.deepEqual(await p.run(''), [true, 'acd']);
+  await p.type('Delete');
+  assert.deepEqual(
+    await p.run(
+      'report(e.shadowRoot.firstChild.textContent, getSelection().anchorOffset)',
+    ),
+    ['ad', 1],
+  );
+});
