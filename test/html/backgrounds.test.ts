@@ -868,6 +868,29 @@ test("a gradient's colours mix in the space it names, or oklab for a colour no l
   );
 });
 
+test("a gradient stop's channel may be a calculation of the element's lengths, and is legacy still", async () => {
+  // CSS Values 4, 10.13: `sign(1em)` is resolved with the style, and an
+  // `rgb()` or an `hsl()` of it is a legacy colour mixed in sRGB
+  const { node } = await render(
+    '<style>body{margin:0}div{width:100px;height:10px}</style>' +
+      '<div style="background-image:linear-gradient(to right,rgb(calc(255 * sign(1em)),0,0),rgb(0,255,0))"></div>' +
+      '<div style="background-image:linear-gradient(to right,#ff0000,hsl(calc(120 * sign(1em)) 100% 50%))"></div>',
+  );
+  const fills = await fillsOf(view(node));
+  const gradients = fills
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((g) => g && g.line);
+  assert.strictEqual(gradients.length, 2);
+  for (const g of gradients) {
+    // sRGB and no hint: drawn as the two stops written
+    assert.strictEqual(g.stops!.length, 2);
+    assert.deepStrictEqual(
+      g.stops!.map(([, c]) => parseColor(c)),
+      [parseColor('#ff0000'), parseColor('#00ff00')],
+    );
+  }
+});
+
 test('a gradient mixes in a predefined space whose name has a digit in it', async () => {
   // `in display-p3`, `in rec2020`, `in xyz-d50`: the method was cut from
   // the first argument at its first digit, and what was left of it was no
