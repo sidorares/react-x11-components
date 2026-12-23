@@ -13774,7 +13774,9 @@ never `look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight
-after.
+after. What a box decides (`comesFromBox`) is taken from the view that draws
+the frame's document (`_frameStyle`), the rest from the cascade, which is
+current as soon as a page sets it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
