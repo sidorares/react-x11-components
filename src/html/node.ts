@@ -5226,6 +5226,16 @@ export class HtmlViewNode extends Node {
           this._resources.request({ url, kind: 'image', element }, true);
         }
       }
+      // what a style names that a browser asks for as it is computed: a
+      // list image on what is no list item (WPT's fetch/metadata
+      // css-images); a cursor's are `_cursorsAsked`'s
+      const list =
+        box.style.display === 'list-item'
+          ? null
+          : urlOf(box.style.listStyleImage);
+      if (list !== null) {
+        this._resources.request({ url: list, kind: 'image', element }, true);
+      }
       const border = urlOf(box.style.borderImage.source);
       if (border !== null) {
         this._resources.request(
