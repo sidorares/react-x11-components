@@ -2370,6 +2370,18 @@ test("a font-relative length in a weight or a width is the parent's font's, as o
   assert.strictEqual(style['font-stretch'], '30%');
 });
 
+test("a font-relative length in what names a palette or an alternate is the parent's font's too", async () => {
+  // WPT's using-font-relative-units-in-font-properties: an ident() in a
+  // font-palette or a font-variant-alternates read the element's own em
+  const { node } = await render(
+    '<div style="font-size: 10px"><p id="t" style="font-size: 100px;' +
+      " font-palette: ident('--test-' calc(1em / 1px))\">t</p></div>",
+  );
+  const el = view(node);
+  const style = el.computedStyle(findById(el.document, 't')!)!;
+  assert.strictEqual(style['font-palette'], '--test-10');
+});
+
 test("a data-* attribute and an input's value no rule reads share a style, and one a rule reads does not", async () => {
   // TodoMVC's rows each have a `data-id` and an `<input value=title>`:
   // kept in the key, no row shared a style, and Speedometer's jQuery steps

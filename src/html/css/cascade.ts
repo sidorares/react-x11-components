@@ -312,6 +312,10 @@ const FONT_PARENT_UNITS = new Set([
   'font-size-adjust',
   'font-feature-settings',
   'font-variation-settings',
+  // and what names a palette or an alternate, as an `ident()` in it reads
+  // its lengths (WPT's using-font-relative-units-in-font-properties)
+  'font-palette',
+  'font-variant-alternates',
 ]);
 
 /** Where a declaration came from. Higher wins before specificity is asked. */

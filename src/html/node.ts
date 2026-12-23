@@ -50,7 +50,12 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
+import {
+  isInputButton,
+  isMathMLElement,
+  modalBlockerOf,
+  topLayerOf,
+} from './dom.js';
 import type { Videos } from './videos.js';
 import {
   displayKey,
@@ -12917,6 +12922,10 @@ export class HtmlViewNode extends Node {
         const end = ec === node ? eo : len;
         return start === 0 && end === len ? true : [start, end];
       },
+      // a `<br>` before the range or after it is no line feed of it
+      holds: (node) =>
+        comparePoints(sc, so, node, 0) <= 0 &&
+        comparePoints(ec, eo, node, 0) > 0,
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
@@ -14587,6 +14596,19 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y);
     const hit = selectionHit(local);
     deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    // nor on a button, which Blink starts no selection from either: a
+    // press on one leaves the page's selection where it was, and
+    // `window.find()` goes on from there (WPT's inert-with-fullscreen-element,
+    // whose testdriver blesses a press on a button it puts at the end)
+    for (
+      let at: AnyNode | null = this._drawnAt(x, y, this._scrolledOrigin());
+      at;
+      at = at.parent
+    ) {
+      if (isElement(at) && (tagOf(at) === 'button' || isInputButton(at))) {
+        return false;
+      }
+    }
     if (hit.text) return !withinRuns(tree.unselectable, hit.run);
     return hit.box?.style.userSelect !== 'none';
   }

@@ -28,7 +28,22 @@
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
 import { nodeModule } from './platform.js';
+import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
+
+/** What locks a scope's stacks (`lockStacks`), run in it as the engine runs
+ *  it in a page's realm, with the one name a transpiler may call that it does
+ *  not define (tsx keeps a function's name with a `__name` helper). The
+ *  scope's own code, compiled at no file, is `evalmachine.<anonymous>`,
+ *  whose frames it leaves out as the facade's. */
+const STACKS = `(function () {
+  'use strict';
+  const __name = (target, value) => {
+    try { Object.defineProperty(target, 'name', { value, configurable: true }); } catch {}
+    return target;
+  };
+  (${lockStacks.toString()})(${JSON.stringify(FACADE)});
+})()`;
 
 declare const URL: new (url: string, base?: string) => { href: string };
 
@@ -203,6 +218,14 @@ export class PageWorklets {
         codeGeneration: { strings, wasm },
         importModuleDynamically: refuse as never,
       });
+      // its stacks locked to the module's own frames before anything runs,
+      // as a page's are: a processor read the host's frames and the
+      // install's absolute paths off any error it made, and posted them
+      (
+        new vm.Script(STACKS, {
+          importModuleDynamically: refuse as never,
+        }) as VmScript
+      ).runInContext(context);
       (
         new vm.Script(
           scopeSource(kind, sampleRate, this._quanta.get(id) ?? 128),
