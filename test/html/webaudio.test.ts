@@ -985,6 +985,32 @@ test("a media element source plays its element's audio, and silence for another 
   assert.deepEqual(r, [true, true, 0]);
 });
 
+test("a stream source renders its track into its context's graph, at its context's rate", async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a tone from a context at one rate reaches a
+  // processor in a context at another, where only an analyser heard it
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 44100 });
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let peak = 0;
+    processor.onaudioprocess = (e) => {
+      for (const v of e.inputBuffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 600));
+    out([ctx.sampleRate, peak > 0.9]);
+  `);
+  assert.deepEqual(r, [44100, true]);
+});
+
 test('a stream source hears the audio track whose id sorts first, for its life, whatever its stream comes to hold', async () => {
   // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-routing has it:
   // not the stream's first track, and still that track once it is taken
