@@ -12,6 +12,7 @@
 // order the markup has them, into and out of the document as it goes through
 // the rest of the window, and nothing of core's focus model is rebuilt here.
 import {
+  HTML_NAMESPACE,
   NON_RENDERED,
   ShadowRoot,
   attr,
@@ -24,6 +25,7 @@ import {
   isPickerOpen,
   isPopoverOpen,
   modalBlockerOf,
+  namespaceOf,
   shadowRootAround,
   shadowRootOf,
   tagOf,
@@ -270,8 +272,11 @@ export function inertTest(): (el: Element) => boolean {
     if (known !== undefined) return known;
     if (blocker === undefined) blocker = modalBlockerOf(el);
     let inert: boolean;
-    if (attr(el, 'inert') !== undefined) inert = true;
-    else if (el === blocker) inert = false;
+    // an HTML attribute, which says nothing on an SVG or a MathML element
+    // (WPT's inert-on-non-html)
+    if (attr(el, 'inert') !== undefined && namespaceOf(el) === HTML_NAMESPACE) {
+      inert = true;
+    } else if (el === blocker) inert = false;
     else {
       const up = flatParentOf(el);
       inert = up ? of(up) : blocker !== null;

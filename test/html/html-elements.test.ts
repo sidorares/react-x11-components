@@ -1228,3 +1228,17 @@ test('an abbreviation with a title is underlined dotted, as the HTML standard se
   }
   assert.strictEqual(styleOf('n').textDecorationLine, 'none', 'no title');
 });
+
+test("inert is an HTML attribute: an SVG or a MathML element's says nothing", async () => {
+  // HTML 6.3 (WPT's inert-on-non-html)
+  const { node } = await render(
+    '<svg inert><text id="s">x</text></svg>' +
+      '<math inert><mi id="m">y</mi></math>' +
+      '<div inert><span id="h">z</span></div>',
+  );
+  const el = view(node);
+  const byId = (id: string) => findById(el.document, id)!;
+  assert.ok(!isInert(byId('s')), 'in an svg');
+  assert.ok(!isInert(byId('m')), 'in a math');
+  assert.ok(isInert(byId('h')), 'in a div');
+});
