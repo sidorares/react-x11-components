@@ -2261,6 +2261,8 @@ them, and to another peer the host can reach.
   A stream source renders its track into its context's graph a quantum at
   a time, what the host's source gives taken to the context's rate, so a
   worklet or a script processor after it hears it as an analyser does.
+  A `MediaStreamTrackAudioSourceNode` renders the audio track it is handed
+  the same way, and takes nothing that is no audio track.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
