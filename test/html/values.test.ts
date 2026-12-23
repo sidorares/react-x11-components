@@ -6864,3 +6864,14 @@ test('a shadow in currentColor runs against a shadow of another colour as the co
   assert.ok(mixed, 'it runs');
   assert.equal(mixed[0].color, '#004000');
 });
+
+test('initial-letter computes as written, a size and a sink, and normal where it is none', async () => {
+  // CSS Inline 3, 7.2 (WPT's various-values-important): it was no passive
+  // property, and read as nothing
+  const { PASSIVE } = await import('../../src/html/css/passive-properties.js');
+  const take = PASSIVE['initial-letter'].take;
+  assert.equal(PASSIVE['initial-letter'].initial, 'normal');
+  assert.equal(take('123'), '123');
+  assert.equal(take('3 DROP'), '3 drop');
+  assert.equal(take('0.5'), null);
+});
