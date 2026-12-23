@@ -418,6 +418,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return value;
   };
 
+  /** An event at a time inside a value curve's interval, its start
+   *  included, is refused (Web Audio 1, 1.6.2): the curve holds the
+   *  parameter from its start to its end, and nothing is scheduled in
+   *  between. A curve added over an event at its own start is not, which
+   *  is `setValueCurveAtTime`'s own check. */
+  const outsideCurves = (p: Any, t: number): void => {
+    for (const e of p.events) {
+      if (e.kind === 'curve' && t >= e.time && t < e.time + e.duration) {
+        throw domError(
+          `An event at ${t} falls inside a value curve from ${e.time} to ${e.time + e.duration}.`,
+          'NotSupportedError',
+        );
+      }
+    }
+  };
   /** A start time, or the context's time where it has gone by. */
   const past = (p: Any, t: number): number =>
     p.owner ? max(t, timeOf(p.owner.context)) : t;
@@ -448,6 +463,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       p.intrinsic = n;
       // as setValueAtTime(value, currentTime) (Web Audio 1.6.2)
       const t = timeOf(p.owner.context);
+      outsideCurves(p, t);
       p.events = p.events.filter(
         (e: ParamEvent) => e.time !== t || e.kind !== 'set',
       );
@@ -484,6 +500,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(startTime, 'double value');
       if (t < 0) throw rangeError('startTime must not be negative.');
       // a time gone by is now (Web Audio 1, 1.6.2)
+      outsideCurves(p, past(p, t));
       insertEvent(p, { kind: 'set', time: past(p, t), value: v });
       return this;
     }
@@ -492,7 +509,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const v = float(value);
       const t = finite(endTime, 'double value');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      insertEvent(p, { kind: 'linear', time: t, value: v });
+      // an end gone by is now, as a start is (Web Audio 1, 1.6.2)
+      outsideCurves(p, past(p, t));
+      insertEvent(p, { kind: 'linear', time: past(p, t), value: v });
       return this;
     }
     exponentialRampToValueAtTime(value: Any, endTime: Any): Any {
@@ -501,7 +520,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(endTime, 'double value');
       if (v === 0) throw rangeError('An exponential ramp cannot reach 0.');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      insertEvent(p, { kind: 'exponential', time: t, value: v });
+      outsideCurves(p, past(p, t));
+      insertEvent(p, { kind: 'exponential', time: past(p, t), value: v });
       return this;
     }
     setTargetAtTime(target: Any, startTime: Any, timeConstant: Any): Any {
@@ -511,6 +531,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const k = float(timeConstant);
       if (t < 0) throw rangeError('startTime must not be negative.');
       if (k < 0) throw rangeError('timeConstant must not be negative.');
+      outsideCurves(p, past(p, t));
       insertEvent(p, {
         kind: 'target',
         time: past(p, t),
@@ -537,7 +558,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       if (d <= 0) throw rangeError('duration must be positive.');
       const start = past(p, t);
       const end = start + d;
-      if (p.events.some((e: ParamEvent) => e.time > start && e.time < end)) {
+      // nor does a curve meet another curve's interval
+      if (
+        p.events.some(
+          (e: ParamEvent) =>
+            (e.time > start && e.time < end) ||
+            (e.kind === 'curve' &&
+              start < e.time + (e as Any).duration &&
+              e.time < end),
+        )
+      ) {
         throw domError(
           'The curve overlaps an event already scheduled.',
           'NotSupportedError',
@@ -556,7 +586,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const p = slotOf(this, 'param');
       const t = finite(cancelTime, 'double value');
       if (t < 0) throw rangeError('cancelTime must not be negative.');
-      p.events = p.events.filter((e: ParamEvent) => e.time < t);
+      // what starts at it or after goes, and a curve it falls inside too
+      // (Web Audio 1, 1.6.2)
+      p.events = p.events.filter(
+        (e: ParamEvent) =>
+          e.time < t &&
+          !(e.kind === 'curve' && e.time + (e as Any).duration > t),
+      );
       graphChanged(p.owner.context);
       return this;
     }
@@ -564,9 +600,26 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const p = slotOf(this, 'param');
       const t = finite(cancelTime, 'double value');
       if (t < 0) throw rangeError('cancelTime must not be negative.');
-      const held = valueAt(p, t);
-      p.events = p.events.filter((e: ParamEvent) => e.time < t);
-      p.events.push({ kind: 'set', time: t, value: held });
+      // what starts at it or after goes (Web Audio 1, 1.6.2); a ramp under
+      // way at it ends there, at the value it has there, as a ramp of its
+      // kind, and else the value the events kept come to is held
+      const kept = p.events.filter((e: ParamEvent) => e.time < t);
+      const next = p.events.find((e: ParamEvent) => e.time >= t);
+      const ramp =
+        next && (next.kind === 'linear' || next.kind === 'exponential')
+          ? next.kind
+          : null;
+      let held: number;
+      if (ramp) held = valueAt(p, t);
+      else {
+        const all = p.events;
+        p.events = kept;
+        held = valueAt(p, t);
+        p.events = all;
+      }
+      p.events = kept;
+      // a parameter's value is a float, and so is what it holds
+      p.events.push({ kind: ramp ?? 'set', time: t, value: fround(held) });
       graphChanged(p.owner.context);
       return this;
     }
@@ -1112,9 +1165,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         'k-rate',
         true,
       );
-      // when a source with a buffer and no loop runs out of it
+      // when a source with a buffer and no loop runs out of it, and one
+      // started with none at the next quantum (`emptyEnd`)
       n.natural = () => {
-        if (!n.buffer || n.loop) return null;
+        if (!n.buffer) return n.emptyEnd ?? null;
+        if (n.loop) return null;
         const b = apply(wmGet, slots, [n.buffer]);
         const rate = abs(valueAt(paramSlot(n.playbackRate), timeOf(c))) || 1;
         const seconds = n.length ?? max(0, b.length / b.sampleRate - n.offset);
@@ -1182,6 +1237,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       super.start(when);
       if (n.buffer) n.content = acquire(n.buffer);
+      // one started with no buffer has nothing to play, and ends at the
+      // next quantum, whatever its start time, a buffer given it after
+      // that going unplayed, as Chromium has it; one given before plays
+      else {
+        const c = n.context;
+        n.emptyEnd = timeOf(c) + c.quantum / c.sampleRate;
+        scheduleEnd(n);
+      }
     }
   }
 

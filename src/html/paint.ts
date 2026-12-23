@@ -5634,6 +5634,10 @@ interface BackdropPaint {
   tree: BoxTree;
   root: PaintOptions;
   made: Map<Box, Backdrop | null>;
+  /** Where backdrops earlier in the paint are still being read back, in
+   *  the window's pixels: one after them that they meet waits, rather than
+   *  read what is behind it without them. */
+  waiting?: Rect[];
   until: { box: Box; reached: boolean } | null;
   matrix: Matrix | undefined;
   /** The canvas the paint drew small (`smoothCanvas`), which what is
@@ -6014,12 +6018,28 @@ function makeBackdrop(
   }
   let kept: Filtered | null = null;
   if (reading) {
+    // and how many backdrops before it in the paint have landed, which it
+    // is read over: one read while an earlier box's was on its way kept
+    // the page without that backdrop for good (WPT's filter-effects/
+    // backdrop-filter-over-earlier-backdrop-filter)
+    const here: Rect = { x, y, width: w, height: h };
+    if (bp.waiting?.some((r) => meets(r, here))) {
+      for (const s of surfaces) s.destroy?.();
+      bp.waiting.push(here);
+      if (at.groupRead) at.groupRead.pending = true;
+      return null;
+    }
+    let ready = 0;
+    for (const made of bp.made.values()) {
+      if (made && meets(made, here)) ready += 1;
+    }
     const key =
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
-      `${filter.colours} ${filter.blur}`;
+      `${filter.colours} ${filter.blur} ${ready}`;
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
+      if (!kept.raw) (bp.waiting ??= []).push({ x, y, width: w, height: h });
       return backdropPending(
         readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
         kept,
@@ -6087,11 +6107,22 @@ function makeBackdrop(
     // the store destroys what it reads
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
-    return backdropPending(
-      readBackdrop(store!, kept, box, x, y, k, pad, outW, outH, filter.blur),
+    const read = readBackdrop(
+      store!,
       kept,
-      at,
+      box,
+      x,
+      y,
+      k,
+      pad,
+      outW,
+      outH,
+      filter.blur,
     );
+    if (!read && !kept.raw) {
+      (bp.waiting ??= []).push({ x, y, width: w, height: h });
+    }
+    return backdropPending(read, kept, at);
   }
   to.drawImage(padded, -pad, -pad);
   for (const s of surfaces) if (s !== out) s.destroy?.();

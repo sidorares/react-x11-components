@@ -172,6 +172,24 @@ test('a parameter’s values are floats, and a number past the largest float is 
   ]);
 });
 
+test('cancelScheduledValues takes away a value curve its time falls inside, and keeps an event at the curve’s start', async () => {
+  // Web Audio 1, 1.6.2, as WPT's cancel-scheduled-values has it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const source = new ConstantSourceNode(ctx);
+    const gain = new GainNode(ctx);
+    source.connect(gain).connect(ctx.destination);
+    gain.gain.setValueAtTime(0.5, 0);
+    gain.gain.setValueAtTime(1.5, 0.25);
+    gain.gain.setValueCurveAtTime([1, -1], 0.25, 0.25);
+    gain.gain.cancelScheduledValues(0.3);
+    source.start();
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([data[400], data[1200], data[2400]]);
+  `);
+  assert.deepEqual(r, [0.5, 1.5, 1.5]);
+});
+
 test('a processor registers the parameters its descriptors say, checked as Web Audio checks them, from a module of a blob URL', async () => {
   // WPT's webaudio audioworklet-audioparam-range, -audioparam-iterable,
   // audioworkletglobalscope-sample-rate, k-rate-audioworklet and
@@ -577,6 +595,29 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a ramp whose end has gone by ends now, as a ramp to the time the context is at', async () => {
+  // Web Audio 1, 1.6.2, as WPT's retrospective ramps have it
+  const r = await said(`
+    const render = async (endOf) => {
+      const ctx = new OfflineAudioContext(1, 1024, 8000);
+      const source = new ConstantSourceNode(ctx);
+      const gain = new GainNode(ctx);
+      source.connect(gain).connect(ctx.destination);
+      ctx.suspend(128 / 8000).then(() => {
+        gain.gain.linearRampToValueAtTime(0.1, endOf(ctx.currentTime));
+        gain.gain.exponentialRampToValueAtTime(0.9, 1024 / 8000);
+        ctx.resume();
+      });
+      source.start();
+      return Array.from((await ctx.startRendering()).getChannelData(0).slice(128));
+    };
+    const late = await render((now) => now / 2);
+    const now = await render((now) => now);
+    out(late.every((v, i) => v === now[i]) && late[0] !== late[800]);
+  `);
+  assert.equal(r, true);
+});
+
 test('an oscillator past Nyquist is silent, and a buffer source’s rate takes what is connected to its parameters', async () => {
   // Web Audio 1, 1.27 and 1.9.4: detune takes the oscillator over Nyquist
   // from frame 128 on; a constant source of 0.5 into playbackRate, whose
@@ -603,6 +644,27 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
       toneOut.getChannelData(0)[1] !== 0, Array.from(played.getChannelData(0).slice(0, 4))]);
   `);
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
+});
+
+test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 8000, 8000);
+    const source = ctx.createBufferSource();
+    source.connect(ctx.destination);
+    let ended = -1;
+    source.onended = () => { ended = ctx.currentTime; };
+    source.start(0.5);
+    ctx.suspend(0.25).then(() => {
+      const late = ctx.createBuffer(1, 8000, 8000);
+      late.getChannelData(0).fill(1);
+      source.buffer = late;
+      ctx.resume();
+    });
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([ended, data[4000]]);
+  `);
+  // told at the suspension, a quantum boundary: 2048 frames
+  assert.deepEqual(r, [0.256, 0]);
 });
 
 test('a buffer source that starts acquires its buffer’s content, and what is written through the arrays handed out before goes nowhere', async () => {
@@ -822,6 +884,30 @@ test('a panner pans a source by its azimuth from the listener with equal power, 
     [1, 0],
     [half, half],
   ]);
+});
+
+test('cancelAndHoldAtTime ends a ramp under way where it is, and holds what came before an event at its time', async () => {
+  // Web Audio 1, 1.6.2, as WPT's audioparam-cancel-and-hold has it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const a = new ConstantSourceNode(ctx, { offset: 0 });
+    a.offset.setValueAtTime(0, 0);
+    a.offset.linearRampToValueAtTime(1, 1);
+    a.offset.cancelAndHoldAtTime(0.5);
+    a.connect(ctx.destination);
+    a.start();
+    const ramp = (await ctx.startRendering()).getChannelData(0);
+    const ctx2 = new OfflineAudioContext(1, 4096, 4096);
+    const c = new ConstantSourceNode(ctx2, { offset: 0 });
+    c.offset.setValueAtTime(0.5, 0);
+    c.offset.setValueCurveAtTime([-1, 1], 0.5, 0.1);
+    c.offset.cancelAndHoldAtTime(0.5);
+    c.connect(ctx2.destination);
+    c.start();
+    const curve = (await ctx2.startRendering()).getChannelData(0);
+    out([ramp[1024], ramp[2048], ramp[4000], curve[2048], curve[2300]]);
+  `);
+  assert.deepEqual(r, [0.25, 0.5, 0.5, 0.5, 0.5]);
 });
 
 test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
@@ -1128,4 +1214,28 @@ test('the host takes a string or a number from a worklet scope’s hook and noth
   assert.equal(vm.runInContext('coerced', scope.context as never), false);
   assert.equal(host._hook(scope, '__said', []), 'said');
   assert.equal(host._hook(scope, '__count', []), 7);
+});
+
+test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
+  // Web Audio 1, 1.6.2: an event inside a curve's interval, the value
+  // setter while one plays, and a curve overlapping one are NotSupportedErrors
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const g = new GainNode(ctx);
+    g.gain.setValueCurveAtTime([1, 2], 0, 0.5);
+    const inside = [
+      name(() => g.gain.setValueAtTime(1, 0.25)),
+      name(() => g.gain.linearRampToValueAtTime(1, 0.25)),
+      name(() => g.gain.setTargetAtTime(1, 0.25, 1)),
+      name(() => { g.gain.value = 3; }),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0, 0.25)),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0.25, 0.5)),
+    ];
+    const after = [
+      name(() => g.gain.setValueAtTime(1, 0.5)),
+      name(() => g.gain.setValueCurveAtTime([1, 2], 0.75, 0.25)),
+    ];
+    out([inside, after]);
+  `);
+  assert.deepEqual(r, [Array(6).fill('NotSupportedError'), ['none', 'none']]);
 });
