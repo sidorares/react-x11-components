@@ -237,14 +237,22 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowFocus', id);
     },
     blur() {},
-    // nothing to hear it, as a window that has gone has nothing; but its
-    // message is required all the same (WebIDL)
-    postMessage(...args: unknown[]) {
-      if (!args.length) {
+    // posted across, to a window that has gone as much as to one that has
+    // not, where it reaches nothing; its message is required all the same
+    // (WebIDL), and it is of length 1 (HTML 7.2.3.4)
+    postMessage(message: unknown) {
+      if (!arguments.length) {
         throw new TypeError(
           "Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.",
         );
       }
+      void message;
+      if (gone.has(id)) return undefined;
+      return Reflect.apply(
+        deps.postAcross(-id),
+        undefined,
+        Array.from(arguments),
+      );
     },
   });
 
