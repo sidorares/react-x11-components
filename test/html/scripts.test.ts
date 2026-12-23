@@ -18033,6 +18033,21 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(surface.selectedText(), '');
 });
 
+test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
+  // a range round an element keeps its points as the element's text is
+  // replaced, and the document draws a selection by places in its text:
+  // drawn as it was, it covered as much of the new text as the old held
+  // (WPT's highlight-currentcolor-root-implicit-default-002)
+  const doc = await hosted('<p id="out"></p><main id="m">foo</main>');
+  const surface = doc.view.parent as unknown as DrawnNode;
+  doc.run(
+    'var m = document.getElementById("m"), r = new Range(); r.selectNode(m);' +
+      'getSelection().addRange(r); m.textContent = "rgb(0, 128, 0)";',
+  );
+  await settled(doc, 'out', () => surface.selectedText() === 'rgb(0, 128, 0)');
+  assert.equal(surface.selectedText(), 'rgb(0, 128, 0)');
+});
+
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
   // past white space the document collapses and on into an element's
   // text, as a caret moved by the arrow keys goes

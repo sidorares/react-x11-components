@@ -4963,6 +4963,9 @@ export class DomHost {
     if (!this._changes.length || this._disposed) return;
     const changes = this._changes;
     this._changes = [];
+    if (this._drawnRange && !this._drawnStale) {
+      this._drawnStale = this._textUnderSelection(changes);
+    }
     // past a few thousand, working out what they reach costs what styling
     // everything does
     this._seams.handle.refresh(
@@ -18515,6 +18518,9 @@ export class DomHost {
    *  and the live range they are of, or 0 (`setDocumentSelection`). */
   private _drawnPoints = '';
   private _drawnRange = 0;
+  /** Whether the text the page's drawn selection covers changed since it
+   *  was drawn, with no point of its range moving (`_textUnderSelection`). */
+  private _drawnStale = false;
 
   /** A live range's points, as ids and offsets, or '' for none. */
   private _rangeKey(id: number): string {
@@ -18535,8 +18541,9 @@ export class DomHost {
   private _syncSelection(): void {
     if (!this._drawnRange) return;
     const key = this._rangeKey(this._drawnRange);
-    if (key === this._drawnPoints) return;
+    if (key === this._drawnPoints && !this._drawnStale) return;
     this._drawnPoints = key;
+    this._drawnStale = false;
     let points = null;
     if (key) {
       const r = this._ranges.get(this._drawnRange);
@@ -18552,6 +18559,47 @@ export class DomHost {
     this._handle.selectPoints?.(points);
     this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
   }
+  /**
+   * Whether a change put text or nodes in what the page's drawn selection
+   * covers, or took them out: the document draws a selection by places in
+   * its text, which that moves with no point of the range moving, as text
+   * written into an element a range holds whole does (WPT's
+   * highlight-currentcolor-root-implicit-default-002). Between two points
+   * in one node, a change in one of its children from the start's to the
+   * end's; otherwise anything under the node the two points share.
+   */
+  private _textUnderSelection(changes: readonly HtmlChange[]): boolean {
+    let r: { sc: AnyNode; so: number; ec: AnyNode; eo: number };
+    try {
+      r = this._ranges.get(this._drawnRange);
+    } catch {
+      return false;
+    }
+    const ancestors = new Set<AnyNode>();
+    for (let n: AnyNode | null = r.sc; n; n = n.parent) ancestors.add(n);
+    let common: AnyNode | null = r.ec;
+    while (common && !ancestors.has(common)) common = common.parent;
+    if (!common) return false;
+    const one = r.sc === common && r.ec === common;
+    const kids = (common as ParentNode).children ?? [];
+    for (const change of changes) {
+      if (change.type !== 'childList' && change.type !== 'characterData') {
+        continue;
+      }
+      let at: AnyNode | null = change.target;
+      let child: AnyNode | null = null;
+      while (at && at !== common) {
+        child = at;
+        at = at.parent;
+      }
+      if (!at) continue;
+      if (!one || !child) return true;
+      const i = kids.indexOf(child as never);
+      if (i >= r.so && i < r.eo) return true;
+    }
+    return false;
+  }
+
   /** Where `<Html>` was last told its caret is, as a key: the node's id
    *  and the offset, or '' for none. */
   private _caretTold = '';
