@@ -576,7 +576,10 @@ const STAND_IN = 'm=audio 0 UDP/TLS/RTP/SAVPF 0';
 /**
  * A description with each m-section of a kind werift does not read
  * (JSEP 5.3.1: rejected with port 0 in the answer) in the stand-in's
- * place, and the m-lines it took the place of, by mid.
+ * place, and the m-lines it took the place of, by mid. The section's codec
+ * lines go with its m-line: the stand-in lists payload type 0 alone, and
+ * from 0.29.4 werift refuses an `a=rtcp-fb` for a payload type it has no
+ * `a=rtpmap` for.
  */
 function standInUnknown(sdp: string): {
   sdp: string;
@@ -590,7 +593,12 @@ function standInUnknown(sdp: string): {
     const mid = /\r\na=mid:(\S+)/.exec(parts[i])?.[1];
     if (!mid) continue;
     lines.set(mid, mline[1]);
-    parts[i] = '\r\n' + STAND_IN + parts[i].slice(2 + mline[1].length);
+    parts[i] =
+      '\r\n' +
+      STAND_IN +
+      parts[i]
+        .slice(2 + mline[1].length)
+        .replace(/\r\na=(?:rtpmap|fmtp|rtcp-fb):[^\r\n]*/g, '');
   }
   return { sdp: parts.join(''), lines };
 }

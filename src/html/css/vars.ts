@@ -700,6 +700,8 @@ export function validVars(value: string): boolean {
         if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
           return false;
         }
+        // a `{}` block in it is the whole of it, or nothing
+        if (bracedArgument(fallback) === null) return false;
         if (hasVar(fallback) && !validVars(fallback)) return false;
       }
       i = close + 1;
@@ -952,8 +954,10 @@ function attrValueIn(
   const head = attrHead(headText);
   const fallback = (typed: boolean): string | null => {
     if (comma < 0) return typed ? null : '""';
-    const text = inner.slice(comma + 1);
-    return hasVar(text) ? substitute(text, get, env, calls) : text.trim();
+    // what a `{}` block holds, where the fallback is one
+    const text = bracedArgument(inner.slice(comma + 1));
+    if (text === null) return null;
+    return hasVar(text) ? substitute(text, get, env, calls) : text;
   };
   if (!head) return fallback(true);
   const { name, prefix, syntax, unit, number } = head;
@@ -1604,6 +1608,51 @@ function topLevel(value: string, ch: string): number {
     }
   }
   return -1;
+}
+
+/**
+ * An argument with a `{}` block in it, as CSS Values 5 reads one
+ * ("component function commas"): a block that is the whole argument stands
+ * for what it holds, which may have commas in it, and one beside anything
+ * else makes the function invalid. Null for that, and the argument trimmed
+ * where it has no block at its top level.
+ */
+export function bracedArgument(text: string): string | null {
+  const t = text.trim();
+  let depth = 0;
+  for (let i = 0; i < t.length; i += 1) {
+    const c = t[i];
+    if (c === '\\') {
+      i += 1;
+    } else if (c === '"' || c === "'") {
+      const end = stringEnd(t, i);
+      if (end < 0) return t;
+      i = end;
+    } else if (c === '{' && depth === 0) {
+      if (i !== 0) return null;
+      let inner = 0;
+      for (let j = 0; j < t.length; j += 1) {
+        const d = t[j];
+        if (d === '\\') j += 1;
+        else if (d === '"' || d === "'") {
+          const end = stringEnd(t, j);
+          if (end < 0) return null;
+          j = end;
+        } else if (d === '(' || d === '[' || d === '{') inner += 1;
+        else if (d === ')' || d === ']' || d === '}') {
+          inner -= 1;
+          if (inner === 0)
+            return j === t.length - 1 ? t.slice(1, j).trim() : null;
+        }
+      }
+      return null;
+    } else if (c === '(' || c === '[' || c === '{') {
+      depth += 1;
+    } else if (c === ')' || c === ']' || c === '}') {
+      depth -= 1;
+    }
+  }
+  return t;
 }
 
 /** The first comma not inside a bracket or a string, or -1. */

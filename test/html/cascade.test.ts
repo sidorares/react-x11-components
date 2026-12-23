@@ -2336,6 +2336,25 @@ test('two elements alike are styled by what each :has() finds after it, and shar
   assert.notStrictEqual(colour('two'), HAS_MATCHED);
 });
 
+test("an attr()'s fallback in a {} block is what the block holds, and a block beside anything else is invalid", async () => {
+  // CSS Values 5, component function commas: `{Arial, sans-serif}` is one
+  // argument with a comma in it (WPT's attr-fallback-braces)
+  const { node } = await render(
+    `<style>
+       #one { color: attr(data-missing type(<color>), { rgb(1, 2, 3) }) }
+       #two { color: rgb(0, 128, 0);
+              color: attr(data-missing type(<color>), {rgb(1, 2, 3)} rgb(4, 5, 6)) }
+       #three { font-family: attr(data-missing, {Arial, sans-serif}) }
+     </style><p id="one">1</p><p id="two">2</p><p id="three">3</p>`,
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('one').color, 'rgb(1, 2, 3)');
+  // the declaration was dropped, and the one before it stands
+  assert.strictEqual(style('two').color, 'rgb(0, 128, 0)');
+  assert.strictEqual(style('three')['font-family'], 'Arial, sans-serif');
+});
+
 test("a data-* attribute and an input's value no rule reads share a style, and one a rule reads does not", async () => {
   // TodoMVC's rows each have a `data-id` and an `<input value=title>`:
   // kept in the key, no row shared a style, and Speedometer's jQuery steps

@@ -1995,6 +1995,7 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'placeholder'
   | 'picker(select)'
   | HighlightPseudo
   | null;
@@ -2009,6 +2010,7 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'marker' ||
     b === 'first-line' ||
     b === 'first-letter' ||
+    b === 'placeholder' ||
     b === 'picker(select)'
   )
     return b;
@@ -3966,10 +3968,12 @@ function withoutHostArguments(selector: string): string {
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
- *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
- *  simple selector in one compound (`.foo*`). */
+ *  `:not()`, which forgive nothing (`:has(123)`); what follows a
+ *  `::part()` or a `::slotted()`, which css-select never sees
+ *  (`::part(a):host`); and a `*` after a simple selector in one compound
+ *  (`.foo*`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -6574,10 +6578,11 @@ export class DomHost {
     frame: Element,
     kind: 'state' | 'away' | 'replace',
     url: string,
+    from = '',
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
     }, 0);
   }
 
@@ -6618,6 +6623,11 @@ export class DomHost {
   /** The frames whose first `javascript:` URL is still to run, by the load
    *  it was sent with (`framePlanned`). */
   private readonly _javascriptFirst = new WeakMap<Element, number>();
+  /** The `load` each such frame's `about:blank` holds until the URL has
+   *  run (`javascriptRan`): a frame the URL took out of the document hears
+   *  none (HTML 4.8.5, the iframe load event steps, run for a navigation
+   *  that comes to nothing). */
+  private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
@@ -12501,7 +12511,19 @@ export class DomHost {
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {
           this.navigateFrame(frame, text(b), null, text(c), how, source);
-        } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
+        } else {
+          // a `location.replace()` of a frame whose next document runs in a
+          // realm of its own, or a `location` set while the frame's document
+          // has not completely loaded (HTML 7.2.4, "Location-object
+          // navigate"): that document takes the place of the entry, which
+          // the realm that asked is told
+          const replace =
+            how === 'replace' ||
+            (how === 'location' && this._framesLoading.has(frame));
+          if (replace) this.replacesFrame(frame);
+          this.navigateFrameFrom(frame, text(b), null, text(c), source);
+          return replace ? 'replace' : null;
+        }
         return null;
       },
     ],
@@ -13539,7 +13561,9 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' || pseudo === 'picker(select)'
+            pseudo === 'backdrop' ||
+              pseudo === 'picker(select)' ||
+              pseudo === 'placeholder'
               ? null
               : pseudo,
           ) ?? ''
@@ -14592,6 +14616,17 @@ export class DomHost {
     // tells, are let go, as every engine lets them go (WPT's
     // jsurl-navigation-then-form-submit), and the frame hears only the
     // document the submission brings
+    // a frame's `javascript:` URL has run, or was refused: the `load` the
+    // frame's first one held goes, a task later, where the frame is still
+    // in the document
+    [
+      'javascriptRan',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        this._javascriptRan(frame);
+        return null;
+      },
+    ],
     [
       'framePlanned',
       function (op, a, b, c, d) {
@@ -15310,6 +15345,7 @@ export class DomHost {
             `Blocked a frame from navigating its parent to '${to}'.`,
           );
         }
+        if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
         return null;
       },
@@ -15323,17 +15359,33 @@ export class DomHost {
           return null;
         }
         const gesture = this.entries?.call('__windowActivation', null) === true;
-        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+        // with no gesture behind it, a frame of another origin's busts the
+        // frame it is in only to that frame's own origin, as Chrome and
+        // Safari let it, and never to another site (WPT's
+        // cross-origin-top-navigation-without-user-activation and
+        // location-replace-cross-site)
+        const toTopsOrigin = parent._sameOrigin(to);
+        if (
+          !this.mayNavigateTop(gesture) ||
+          (!this.sandbox && !gesture && !toTopsOrigin)
+        ) {
           throw new DomError(
             'SecurityError',
             `Blocked a frame from navigating the top window to '${to}'.`,
           );
         }
         this.windows?.initiates(0);
-        parent._seams.navigate(to, 'here', null, undefined, {
-          origin: this._origin(),
-          user: gesture,
-        });
+        if (b === true) parent.windows?.planReplace();
+        parent._seams.navigate(
+          to,
+          b === true ? 'replace' : 'here',
+          null,
+          undefined,
+          {
+            origin: this._origin(),
+            user: gesture,
+          },
+        );
         return null;
       },
     ],
@@ -15574,6 +15626,7 @@ export class DomHost {
           !(this.sandbox & SB_NAVIGATION) &&
           !/^javascript:/i.test(text(b))
         ) {
+          if (c === true) parent.replacesFrame(frame);
           parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
         }
         return null;
@@ -15623,6 +15676,7 @@ export class DomHost {
             frame,
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
+            this.url,
           );
         }
         return null;
@@ -19106,6 +19160,22 @@ export class DomHost {
     );
   }
 
+  /** The frames a `location.replace()` sent on (`replacesFrame`), whose
+   *  next document, which runs in a realm of its own, takes the place of
+   *  the entry its frame's history is at (`takeFrameReplace`). */
+  private _frameReplaces = new WeakSet<Element>();
+
+  /** A frame of this document's was sent on by a `location.replace()`. */
+  replacesFrame(frame: Element): void {
+    this._frameReplaces.add(frame);
+  }
+
+  /** Whether a frame's next document takes the place of its entry, once:
+   *  the realm it runs in asks as it arrives (`bindFrame`). */
+  takeFrameReplace(frame: Element): boolean {
+    return this._frameReplaces.delete(frame);
+  }
+
   /** The documents `javascript:` URLs' strings made, each for the frame
    *  that shows it next, with the address it is at (`_loadFrame`). */
   private _frameWritten = new Map<Element, { html: string; url: string }>();
@@ -19118,7 +19188,7 @@ export class DomHost {
    * later — in this realm where that document has none of its own, and in
    * its own where it has. Nothing is loaded for it.
    */
-  private _javascriptSent(frame: Element, url: string): void {
+  private _javascriptSent(frame: Element, url: string): boolean {
     // the policies of the document that sent it hold its script to
     // `script-src-elem`, as inline script whose text is the URL (CSP 3,
     // 4.2.4)
@@ -19130,11 +19200,11 @@ export class DomHost {
     } catch {
       // as it is
     }
-    if (!this.csp.inline('navigation', source, '', frame)) return;
+    if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return;
-    if (holder && !this._sameOriginDomain(holder, doc)) return;
+    if (!doc || !this._reaches(frame)) return false;
+    if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
     // its place (`framePlanned`)
@@ -19146,11 +19216,31 @@ export class DomHost {
       try {
         if (this._disposed || this._frames.get(frame) !== doc) return;
         if (this._frameLoads.get(frame) !== serial) return;
-        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+        if (realm) {
+          this.windows?.navigateFrame(this.idOf(frame), url, false);
+          this._javascriptRan(frame);
+        } else if (
+          this.entries?.call('__javascriptUrl', [this.idOf(frame), url]) !==
+          true
+        ) {
+          this._javascriptRan(frame);
+        }
       } finally {
         this.onLoadDelayed?.(false);
       }
+    }, 0);
+    return true;
+  }
+
+  /** The `load` a frame's first `javascript:` URL held, let go (`javascriptRan`). */
+  private _javascriptRan(frame: Element): void {
+    const loaded = this._javascriptLoads.get(frame);
+    if (!loaded) return;
+    this._javascriptLoads.delete(frame);
+    setTimeout(() => {
+      if (!this._disposed && this._isDocument(shadowIncludingRoot(frame)))
+        loaded();
+      else this._frameDone(frame);
     }, 0);
   }
 
@@ -19207,7 +19297,7 @@ export class DomHost {
           : 'about:blank';
     const at = this._frameAt.get(frame) ?? '';
     if (to === at && this._sameOrigin(to)) return;
-    this.frameStepped(frame, 'away', to);
+    this.frameStepped(frame, 'away', to, at);
   }
 
   private _attributeNavigation(frame: Element): string | null {
@@ -19652,8 +19742,9 @@ export class DomHost {
       /^javascript:/i.test(raw.trim()) &&
       this._frames.has(frame)
     ) {
-      this._javascriptSent(frame, this._resolve(raw.trim()));
-      this._javascriptFirst.set(frame, serial);
+      if (this._javascriptSent(frame, this._resolve(raw.trim()))) {
+        this._javascriptFirst.set(frame, serial);
+      }
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -19774,7 +19865,9 @@ export class DomHost {
             /^about:blank(?:[?#]|$)/i.test(frame.attribs.src.trim()))
         )
           loaded();
-        else setTimeout(loaded, 0);
+        else if (this._javascriptFirst.get(frame) === serial) {
+          this._javascriptLoads.set(frame, loaded);
+        } else setTimeout(loaded, 0);
         return;
       }
       // a navigation from the document the frame shows, which goes in a

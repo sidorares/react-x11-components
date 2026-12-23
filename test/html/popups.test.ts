@@ -4211,3 +4211,44 @@ test('a window just opened, before anything draws it, is sent by the host to no 
     'the host sent the window holding the link where it sends another',
   );
 });
+
+test("a location.replace() of a frame of another origin, by the page or by a frame beside it, replaces the frame's entry, where its next document came by a push", async () => {
+  // the realm that asks plans nothing in the frame's history, so the host
+  // is told it is a replace (WPT's location-replace-cross-site)
+  const s = await scene(
+    page(`
+      for (const src of ['https://third.test/b', 'https://other.test/s']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+      let n = 0;
+      addEventListener('message', (e) => {
+        n += 1;
+        console.log('heard' + n, e.data, history.length);
+        if (e.data === 'b push') {
+          frames[0].location.replace('https://third.test/c');
+        } else if (e.data === 'c replace') {
+          frames[1].postMessage('go', '*');
+        }
+      });
+    `),
+    {
+      ['https://third.test/b']: page(
+        `parent.postMessage('b ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://third.test/c']: page(
+        `parent.postMessage('c ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://third.test/d']: page(
+        `parent.postMessage('d ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://other.test/s']: page(
+        `addEventListener('message', () => parent.frames[0].location.replace('https://third.test/d'));`,
+      ),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('heard2'), 'c replace 1');
+  assert.equal(await s.until('heard3'), 'd replace 1');
+});

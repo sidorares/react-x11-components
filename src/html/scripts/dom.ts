@@ -20235,6 +20235,7 @@ export function installDom(
           slot.to = undefined;
           call('frameJavascriptDocument', frame._id, html);
         },
+        ran: () => void call('javascriptRan', frame._id),
       });
       slot.session = made.session;
       // the first document of this origin's after one of another's, which
@@ -20322,6 +20323,8 @@ export function installDom(
   /** The window's own methods a frame's script calls by name, which answer
    *  for the frame's viewport and not the page's (`__frameScript`). */
   const FRAME_OWN = [
+    // and its `frameElement`, which is the frame's and not the page's null
+    'frameElement',
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
@@ -21534,14 +21537,16 @@ export function installDom(
   };
   /** The `Location` of a window of another origin that this realm has
    *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
-  const acrossOnly = (go: (url: Any) => void): Any =>
+  const acrossOnly = (go: (url: Any, replace?: boolean) => void): Any =>
     locationAcross(
       {
         set href(url: Any) {
           go(url);
         },
+        // a replace, which the host is told, since the document that comes
+        // takes the place of the one there (HTML 7.2.4, "replace")
         replace(url: Any) {
-          go(url);
+          go(url, true);
         },
       },
       () => false,
@@ -21589,8 +21594,15 @@ export function installDom(
         }
         // another origin's, whose next document this realm may see: that
         // one came by what this asked, from no entry it can see
-        if (!doc) frameArrivals.set(frame, replace ? 'replace' : 'push');
-        call('frameNavigate', frame._id, href);
+        const how = call(
+          'frameNavigate',
+          frame._id,
+          href,
+          '',
+          replace ? 'replace' : 'location',
+        );
+        if (!doc)
+          frameArrivals.set(frame, how === 'replace' ? 'replace' : 'push');
       }
     };
     loc = Object.create(Object.getPrototypeOf(location), {
@@ -56935,6 +56947,10 @@ export function installDom(
      *  put a document of HTML in the place of this one: the string is then
      *  dropped. */
     replaceWith?(html: string): void;
+    /** A `javascript:` URL sent here has come to its end, run or refused:
+     *  where it was a frame's first, the `load` its `about:blank` holds for
+     *  it goes now (`javascriptRan`). */
+    ran?(): void;
   }
   /** A navigation an API method started, and the two promises it hands
    *  back (HTML 7.2.6.10, "navigation API method tracker"). */
@@ -57213,6 +57229,14 @@ export function installDom(
           frame,
           unseen.filter((step) => step <= after),
         );
+        // and the entries kept apart for it, which a step finds to load
+        const kept = forgottenEntries.get(frame);
+        if (kept) {
+          forgottenEntries.set(
+            frame,
+            kept.filter((e) => (e.step ?? 0) <= after),
+          );
+        }
       }
       if (!s || s === except) continue;
       const at = s.entries.findIndex(
@@ -58562,18 +58586,25 @@ export function installDom(
     /** The document that sent it held it to its own policies already: a
      *  window opened at the URL, which its opener's are asked of. */
     held = false,
+    /** Asked from a task of its own already (`__javascriptUrl`), so run
+     *  there, and not a task later again. */
+    now = false,
   ): void => {
     const owner = s.ctx.owner();
     // only a document of one origin-domain with it may run its script
     // there, as it asks
     if (call('javascriptAllowed', owner._id, initiator?._id ?? 0) !== true) {
+      s.ctx.ran?.();
       return;
     }
     // nor where Trusted Types refuse its script, which the default policy
     // may rewrite (Trusted Types, its pre-navigation check)
     if (!held && ttOf?.required) {
       const allowed = ttOf.javascriptUrl(url);
-      if (allowed === null) return;
+      if (allowed === null) {
+        s.ctx.ran?.();
+        return;
+      }
       url = allowed;
     }
     // nor where the policies of the document that asked refuse it, as
@@ -58591,24 +58622,25 @@ export function installDom(
         initiator?._id ?? 0,
       ) !== true
     ) {
+      s.ctx.ran?.();
       return;
     }
     // it is part of what the document's `load` waits for, as a frame's
     // first navigation to one runs before its parent's `load` in every
     // engine (WPT's `iframe_javascript_url_initial_insertion`)
-    call('loadDelayed', true);
-    setTimer(
-      () => {
-        try {
-          ranJavascriptUrl();
-        } finally {
-          call('loadDelayed', false);
-        }
-      },
-      0,
-      [],
-      false,
-    );
+    const run = (): void => {
+      try {
+        ranJavascriptUrl();
+      } finally {
+        if (!now) call('loadDelayed', false);
+        s.ctx.ran?.();
+      }
+    };
+    if (now) queueMicrotask(run);
+    else {
+      call('loadDelayed', true);
+      setTimer(run, 0, [], false);
+    }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
@@ -58647,6 +58679,8 @@ export function installDom(
        *  frame's for its `src`. Absent, the one the code running says
        *  (`javascriptAllowed`). */
       initiator?: Any;
+      /** A `javascript:` URL asked for from a task of its own already. */
+      now?: boolean;
     } = {},
   ): 'same' | 'canceled' | 'other' | 'download' => {
     // a document that is unloading, or gone, goes nowhere, and tells no
@@ -58656,7 +58690,7 @@ export function installDom(
     // a `javascript:` URL is no navigation `navigate` hears of: its script
     // runs in the document a task later, which nothing of this stays for
     if (JAVASCRIPT_URL.test(url)) {
-      navigateToJavascript(s, url, options.initiator);
+      navigateToJavascript(s, url, options.initiator, false, options.now);
       return 'same';
     }
     const from = currentOf(s).url;
@@ -59424,9 +59458,26 @@ export function installDom(
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
     const frames: Any[] = [];
+    const apartSteps: [Any, string][] = [];
     for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
+      // a frame whose document runs in a realm of its own, which this realm
+      // keeps no session for: the entry it has at the step, of those kept
+      // apart (`forgottenEntries`), loaded where it is not the one it shows
+      if (!s && frame) {
+        const kept = forgottenEntries.get(frame);
+        if (kept?.length) {
+          let to: SessionEntry | null = null;
+          let now: SessionEntry | null = null;
+          for (const e of kept) {
+            if ((e.step ?? 0) <= step) to = e;
+            if ((e.step ?? 0) <= jointStep) now = e;
+          }
+          if (to && to !== now && to.url) apartSteps.push([frame, to.url]);
+        }
+        continue;
+      }
       if (!s || !s.ctx.active()) continue;
       const to = entryAtStep(s, step);
       if (!to || to === currentOf(s)) continue;
@@ -59453,6 +59504,9 @@ export function installDom(
     // them
     for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
+    for (const [frame, url] of apartSteps) {
+      call('frameNavigate', frame._id, url, '', 'traverse');
+    }
   };
   /**
    * Go to an entry of another document's, where the session is the host's
@@ -72492,6 +72546,8 @@ export function installDom(
     if (!made) return false;
     navigateTo(made.session, str(url), 'replace', {
       initiator: frame.ownerDocument,
+      // the host's task for it is the one HTML queues, so it runs there
+      now: true,
     });
     return true;
   });
@@ -72577,7 +72633,7 @@ export function installDom(
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
   entry('__frameStepped', () => {
-    const [id, kind, url] = input();
+    const [id, kind, url, from] = input();
     const frame = wrap(id);
     if (!frame) return false;
     // this realm is a frame's too: a step of the history above
@@ -72591,6 +72647,21 @@ export function installDom(
       selfArrivals.set(frame, 'replace');
       return true;
     }
+    // the entry the frame shows now, where this realm has none of its yet:
+    // what a step back to before this push finds to load (`applyStep`)
+    const left = forgottenEntries.get(frame) ?? [];
+    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
+    const shown =
+      !left.length && str(from)
+        ? [
+            {
+              ...sessionEntry(str(from), undefined, -1),
+              other: true,
+              api: null,
+              step: leftStep,
+            },
+          ]
+        : left;
     jointPush(null, null, true);
     jointFrames = true;
     unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
@@ -72598,7 +72669,7 @@ export function installDom(
     // origin's is (`forgottenEntries`): what a session this realm keeps for
     // the frame later starts with, the step and the address with it
     forgottenEntries.set(frame, [
-      ...(forgottenEntries.get(frame) ?? []),
+      ...shown,
       {
         ...sessionEntry(str(url), undefined, -1),
         other: true,
@@ -72886,7 +72957,8 @@ export function installDom(
         `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
         'SecurityError',
       );
-    const go = (url: Any): void => void call('siblingNavigate', id, str(url));
+    const go = (url: Any, replace = false): void =>
+      void call('siblingNavigate', id, str(url), replace);
     const place = acrossOnly(go);
     const allowed: Any = {
       postMessage: postAcross(SIBLING + id),
@@ -72960,7 +73032,7 @@ export function installDom(
   const crossWindowOf = (opts: {
     /** Null for a window no script can hear a message at. */
     post: number | null;
-    go: (url: Any) => void;
+    go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
@@ -73082,7 +73154,8 @@ export function installDom(
       // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
       // which is the parent itself until the host says otherwise
       // (`__linkTop`)
-      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const navigateTop = (v: Any, replace = false) =>
+        void call('navigateTop', str(v), replace);
       const window = crossWindowOf({
         post: 0,
         go: navigateTop,
@@ -73105,7 +73178,8 @@ export function installDom(
         // realm's own, and which has no script to hear a message
         parentWindow = crossWindowOf({
           post: null,
-          go: (v: Any) => void call('navigateParent', str(v)),
+          go: (v: Any, replace = false) =>
+            void call('navigateParent', str(v), replace),
           length: () => 1,
           up: (key) => (key === 'top' ? topWindow : window),
         });
@@ -73187,7 +73261,8 @@ export function installDom(
     } else {
       window = crossWindowOf({
         post: TOP_REALM,
-        go: (v: Any) => void call('navigateTop', str(v)),
+        go: (v: Any, replace = false) =>
+          void call('navigateTop', str(v), replace),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
         opener: topOpener,

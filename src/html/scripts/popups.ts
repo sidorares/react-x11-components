@@ -144,6 +144,10 @@ export interface WindowOps {
   close(id: number): void;
   focus(id: number): void;
   navigate(id: number, url: string, replace: boolean): void;
+  /** The next document of this one's window takes the place of its entry:
+   *  a `location.replace()` of it from a frame of another origin's in it,
+   *  whose realm plans nothing in this one's session (`navigateTop`). */
+  planReplace(): void;
   /** What the page set `window.name` to. */
   named(name: string): void;
   /** This window's opener is none from now on (`opener = null`). */
@@ -578,6 +582,9 @@ export class WindowSlot {
   ): void {
     const seams = this.runner?.seams;
     if (!seams) return;
+    // a replace, which the document asked of may be another origin's that
+    // plans nothing: the next document takes the place of the entry
+    if (how === 'replace') seams.session?.replace();
     seams.navigate(url, how, post, undefined, source);
   }
 }
@@ -1209,6 +1216,9 @@ export function windowOps(
           runner.host.navigationSource(url),
         );
       }
+    },
+    planReplace() {
+      runner.seams.session?.replace();
     },
     named(name) {
       // a tab's name outlives its document, and a frame's too: the next

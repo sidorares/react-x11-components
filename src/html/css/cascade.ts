@@ -11240,11 +11240,8 @@ export class Cascade {
    * a `::before` — which the builder has not reached yet.
    */
   firstLetterRules(el: Element): FirstLetterRules | null {
-    const index = this._pseudo['first-letter'];
-    if (!index.size || !index.reaches(el)) return null;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.length) return null;
+    const candidates = this._pseudoCandidates(el, 'first-letter');
+    if (!candidates?.length) return null;
     candidates.sort(byCascade);
     return { el, candidates };
   }
@@ -11252,13 +11249,39 @@ export class Cascade {
   /** Whether any rule styles a `::first-line`: a document with none asks
    *  nothing more of its blocks. */
   get hasFirstLine(): boolean {
-    return this._pseudo['first-line'].size > 0;
+    return (
+      this._pseudo['first-line'].size > 0 ||
+      (this._scoped && this._scopedPseudos.has('first-line'))
+    );
+  }
+
+  /**
+   * The rules that reach an element's `::first-line`, `::first-letter` or
+   * `::selection`: the indexed ones, and those at a shadow tree's edges,
+   * a `::part()`'s or a `::slotted()`'s, which no index holds (CSS Shadow
+   * Parts 1, 4.2). Null where neither could reach it.
+   */
+  private _pseudoCandidates(
+    el: Element,
+    which: 'first-line' | 'first-letter' | 'selection',
+  ): Candidate[] | null {
+    const index = this._pseudo[which];
+    const indexed = index.size > 0 && index.reaches(el);
+    const edges = this._scoped && this._scopedPseudos.has(which);
+    if (!indexed && !edges) return null;
+    const candidates: Candidate[] = [];
+    if (indexed) this._matchInto(index, el, candidates);
+    if (edges) this._scopedInto(el, which, candidates);
+    return candidates;
   }
 
   /** Whether any rule styles a `::first-letter`, which a block's letter is
    *  looked for through its first blocks for (`buildSubtrees`). */
   get hasFirstLetter(): boolean {
-    return this._pseudo['first-letter'].size > 0;
+    return (
+      this._pseudo['first-letter'].size > 0 ||
+      (this._scoped && this._scopedPseudos.has('first-letter'))
+    );
   }
 
   /**
@@ -11318,7 +11341,10 @@ export class Cascade {
   /** Whether any rule styles a `::selection`: a document with none draws
    *  a selection in the palette's colour, and asks nothing. */
   get hasSelection(): boolean {
-    return this._pseudo.selection.size > 0;
+    return (
+      this._pseudo.selection.size > 0 ||
+      (this._scoped && this._scopedPseudos.has('selection'))
+    );
   }
 
   /**
@@ -11340,10 +11366,8 @@ export class Cascade {
     style: ComputedStyle,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
-    const index = this._pseudo.selection;
-    if (!index.size || !index.reaches(el)) return parent;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
+    const candidates = this._pseudoCandidates(el, 'selection');
+    if (!candidates?.length) return parent;
     candidates.sort(byCascade);
     const { color, background, decorated } = highlightSets(candidates);
     if (!color && !background && !decorated) return parent;
@@ -11479,6 +11503,17 @@ export class Cascade {
     if (index?.size && index.reaches(el)) {
       this._matchInto(index, el, out);
       reached = true;
+    }
+    // a `::part()`'s or a `::slotted()`'s `::selection`, at a shadow tree's
+    // edges, which no index holds
+    if (
+      key === SELECTION &&
+      this._scoped &&
+      this._scopedPseudos.has('selection')
+    ) {
+      const before = out.length;
+      this._scopedInto(el, 'selection', out);
+      if (out.length > before) reached = true;
     }
     // a custom highlight's, which `::highlight(*)` names: none of the
     // user agent's, whose names start with a space
@@ -11699,11 +11734,8 @@ export class Cascade {
    * when no rule reaches it (CSS 2.1 5.12.1).
    */
   firstLineStyle(el: Element, style: ComputedStyle): ComputedStyle | null {
-    const index = this._pseudo['first-line'];
-    if (!index.size || !index.reaches(el)) return null;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.length) return null;
+    const candidates = this._pseudoCandidates(el, 'first-line');
+    if (!candidates?.length) return null;
     candidates.sort(byCascade);
     const line = this._computeStyle(el, style, false, candidates);
     // an inline box, whatever the rules say of its `display`, its `float`
@@ -12469,7 +12501,9 @@ export class Cascade {
       if (mode === 'replace' || own === null || underValue === null) {
         return own;
       }
-      return addRegistered(syntax, underValue, own);
+      // a value that cannot be added onto what is under it replaces it, as
+      // a frame of another type does (CSS Properties and Values 1, 5.1)
+      return addRegistered(syntax, underValue, own) ?? own;
     };
     const a = end(span.from);
     const b = end(span.to);
@@ -12479,7 +12513,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last, true);
+        value = addRegistered(syntax, value, last, true) ?? value;
       }
     }
     return value;
@@ -15595,6 +15629,8 @@ const PSEUDOS = {
   // a media element muted, by its attribute or a page's script (`isMuted`)
   muted: (el: Element) => isMuted(el),
   'volume-locked': (_el: Element) => false,
+  // a WebXR DOM overlay's root: no session here shows one
+  'xr-overlay': (_el: Element) => false,
   // the document's fullscreen element (`isFullscreen`, Fullscreen 2, 4)
   fullscreen: (el: Element) => isFullscreen(el),
   // the document's Picture-in-Picture element (Picture-in-Picture, 4.4)

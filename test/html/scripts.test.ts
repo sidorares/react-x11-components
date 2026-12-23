@@ -30161,6 +30161,109 @@ test("the page's history is one with its frames: a frame's push is a step `histo
   );
 });
 
+test("a frame's first javascript: URL runs with the frame for its frameElement, and the load its about:blank holds comes after it, or never where it took the frame out", async () => {
+  // WPT's javascript-url-src-removes-container: the URL's script reads the
+  // frame's own `frameElement`, and the frame's `load` waits for the URL to
+  // have run (HTML 4.8.5), so a frame it removed hears none
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = []; window.ran = function (n, fe) { r.push("ran " + n + " " + fe); };' +
+      'for (const n of ["iframe", "frame"]) {' +
+      '  const e = document.createElement(n);' +
+      '  e.onload = function () { r.push(n + " load"); };' +
+      '  e.src = "javascript:parent.ran(\'" + n + "\', frameElement.localName), frameElement.remove()";' +
+      '  document.body.append(e);' +
+      '}' +
+      'const kept = document.createElement("iframe");' +
+      'kept.onload = function () { r.push("kept load"); };' +
+      'kept.src = "javascript:parent.ran(\'kept\', frameElement.localName), undefined";' +
+      'document.body.append(kept);' +
+      'setTimeout(function () { document.getElementById("out").textContent = r.join("|") + "|" + document.querySelectorAll("iframe, frame").length; }, 500);' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'ran iframe iframe|ran frame frame|ran kept iframe|kept load|1',
+    logs.join('\n'),
+  );
+});
+
+test('a step back from the page takes a frame whose documents run in realms of their own back to the one it showed before its src changed, which unloads the one it leaves', async () => {
+  // WPT's beforeunload-on-history-back: the frame's push is a step of the
+  // joint history the page keeps no session of the frame's for, and a step
+  // back to before it loads the document the frame showed then
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="base.html"></iframe><p id="out"></p><script>' +
+      'var n = 0, fired = false, f = document.getElementById("f");' +
+      'function shown() { n++; if (n > 1) document.getElementById("out").textContent = n + " " + fired + " " + history.length; }' +
+      'onload = function () { setTimeout(function () {' +
+      '  f.onload = function () { f.onload = null; history.go(-1); };' +
+      '  f.src = "one.html";' +
+      '}, 100); };' +
+      '</script>',
+    {
+      'base.html':
+        '<!doctype html>Base<script>onpageshow = function () { top.shown(); };</script>',
+      'one.html':
+        '<!doctype html>one<script>addEventListener("beforeunload", function () { top.fired = true; });</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '2 true 2',
+    logs.join('\n'),
+  );
+});
+
+test("a push of one frame clears another frame's forward entries kept apart, so a step forward moves only the frame that pushed", async () => {
+  // WPT's joint_session_history/001: the second frame went back from its
+  // second document, the first frame then pushed, and a step forward is the
+  // first frame's alone
+  const { text, logs } = await hostedFrames(
+    '<iframe id="a" src="a1.html"></iframe><iframe id="b" src="b1.html"></iframe><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b");' +
+      'function at(f) { return f.contentWindow.location.pathname.slice(1); }' +
+      'function next(f, go) { f.onload = function () { f.onload = null; setTimeout(go, 50); }; }' +
+      'onload = function () { setTimeout(function () {' +
+      '  next(b, function () { next(b, function () {' +
+      '    next(a, function () { next(a, function () {' +
+      '      next(a, function () { setTimeout(function () {' +
+      '        document.getElementById("out").textContent = at(a) + " " + at(b) + " " + history.length;' +
+      '      }, 300); });' +
+      '      history.go(1);' +
+      '    }); history.go(-1); });' +
+      '    a.src = "a2.html";' +
+      '  }); history.go(-1); });' +
+      '  b.src = "b2.html";' +
+      '}, 100); };' +
+      '</script>',
+    {
+      'a1.html': '<!doctype html><script>var x = 1;</script>',
+      'a2.html': '<!doctype html><script>var x = 2;</script>',
+      'b1.html': '<!doctype html><script>var x = 1;</script>',
+      'b2.html': '<!doctype html><script>var x = 2;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'dir/a2.html dir/b1.html 2',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
   // WPT's replace-before-load: what the frame's own realm pushes is a step
   // of the traversable above it, whichever realm keeps it
