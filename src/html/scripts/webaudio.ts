@@ -4074,7 +4074,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           ? n.loopEnd
           : duration;
       const ls = loopStart * b.sampleRate;
-      const le = loopEnd * b.sampleRate;
+      // no further than the buffer, which seconds and back can pass by a
+      // hair: (65201 / 48000) * 48000 is 65201.00000000001
+      const le = min(length, loopEnd * b.sampleRate);
       for (let i = 0; i < QUANTUM; i += 1) {
         const frame = frame0 + i;
         if (n.done || !playsAt(n, frame, rate)) continue;
