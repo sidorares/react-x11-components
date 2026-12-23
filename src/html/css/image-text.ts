@@ -258,7 +258,11 @@ function conicText(words: readonly string[], computed: boolean): string | null {
     if (angle === undefined) return null;
     const read = angleWord(angle) ?? (MATH.test(angle) ? angle : null);
     if (read === null) return null;
-    if (!(computed && degreesOf(read) === 0)) parts.push(`from ${read}`);
+    // computed, an angle is degrees (CSS Values 4, 7.1; WPT's
+    // content-computed, cursor-computed, shape-outside-gradient-computed)
+    const degrees = computed ? degreesOf(read) : null;
+    if (degrees === null) parts.push(`from ${read}`);
+    else if (degrees !== 0) parts.push(`from ${num(degrees)}deg`);
     rest = rest.slice(2);
   }
   if (rest.length) {
