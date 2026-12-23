@@ -14773,6 +14773,27 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("new FormData takes a form of a same-origin frame's own realm", async () => {
+  // a frame whose document runs scripts has a realm of its own, whose
+  // HTMLFormElement no class of the page's knows; the frame's realm makes
+  // the list. It threw a TypeError (WPT's form-data-set-usv)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <iframe id="f" srcdoc="<form><input name=a value=1><input name=b value=two></form><script>window.ready = 1</script>"></iframe>
+     <script>
+       const f = document.getElementById('f');
+       f.onload = () => {
+         const form = f.contentWindow.document.querySelector('form');
+         const data = new FormData(form);
+         document.getElementById('out').textContent =
+           [...data].map(([n, v]) => n + '=' + v).join('&');
+       };
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'a=1&b=two', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
