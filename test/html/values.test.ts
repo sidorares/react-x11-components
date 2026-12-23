@@ -6835,3 +6835,14 @@ test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as t
   ) as { color: string }[];
   assert.equal(mixed[0].color, '#2e2e2e');
 });
+
+test('initial-letter computes as written, a size and a sink, and normal where it is none', async () => {
+  // CSS Inline 3, 7.2 (WPT's various-values-important): it was no passive
+  // property, and read as nothing
+  const { PASSIVE } = await import('../../src/html/css/passive-properties.js');
+  const take = PASSIVE['initial-letter'].take;
+  assert.equal(PASSIVE['initial-letter'].initial, 'normal');
+  assert.equal(take('123'), '123');
+  assert.equal(take('3 DROP'), '3 drop');
+  assert.equal(take('0.5'), null);
+});
