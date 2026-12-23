@@ -2004,8 +2004,26 @@ function accumulateTransforms(
         { length: n - i },
         (_, k) => list[i + k] ?? identityOf(other[i + k]),
       );
-    const from = pad(u, v);
-    const to = pad(v, u);
+    let from = pad(u, v);
+    let to = pad(v, u);
+    // a translation at the head of either list, a percentage that no box
+    // is there to flatten among them, adds to the translation the matrices
+    // accumulate (CSS Transforms 2, 16): it is kept as it is, in front of
+    // what the rest accumulates to (WPT's translate-matrix-zoom-anim-
+    // accumulated-computed)
+    if (!flatten3(from) || !flatten3(to)) {
+      const lead = (list: readonly TransformFunction[]) => {
+        let k = 0;
+        while (k < list.length && 'by' in list[k]) k += 1;
+        return k;
+      };
+      const ka = lead(from);
+      const kb = lead(to);
+      out.push(...from.slice(0, ka), ...to.slice(0, kb));
+      from = from.slice(ka);
+      to = to.slice(kb);
+      if (!from.length && !to.length) return out;
+    }
     if (from.some(isSolid) || to.some(isSolid)) {
       const m = flatten3(from);
       const n3 = flatten3(to);
