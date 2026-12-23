@@ -1925,6 +1925,42 @@ test("a worklet scope reads its context's frame between quanta, and its quantum'
   assert.deepEqual(r, [128, true, [0]]);
 });
 
+test("a WebAssembly.Module crosses a worklet's ports both ways, and is instantiated on each side", async () => {
+  // HTML's structured serialization, as WPT's audioworklet-messageport-wasm
+  // has it: the scope is of the document's agent cluster, and a module
+  // posted to either port was dropped, where it is made again from its
+  // bytes
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      const back = (port, e) => {
+        new WebAssembly.Instance(e.data);
+        port.postMessage({ module: e.data });
+      };
+      port.onmessage = (e) => back(port, e);
+      registerProcessor('wasm', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.port.onmessage = (e) => back(this.port, e);
+        }
+        process() { return true; }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module);
+    const empty = () => new WebAssembly.Module(
+      new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+    const round = (port) => new Promise((go) => {
+      port.onmessage = (e) => go(
+        e.data.module instanceof WebAssembly.Module &&
+        new WebAssembly.Instance(e.data.module) instanceof WebAssembly.Instance);
+      port.postMessage(empty());
+    });
+    const node = new AudioWorkletNode(ctx, 'wasm');
+    out([await round(ctx.audioWorklet.port), await round(node.port)]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
 test("a worklet's first quantum in a running context hears a source started at its start, and puts out its channels", async () => {
   // Web Audio 1, 1.32.4.3, as WPT's audioworkletnode-output-channel-count
   // has it: a source a frame long, started as the context starts, was

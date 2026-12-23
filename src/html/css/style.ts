@@ -4559,7 +4559,14 @@ export function applyDeclaration(
     case 'clip-path':
     case '-webkit-clip-path': {
       const path = parseClipPath(value, ctx);
-      if (path !== undefined) style.clipPath = path;
+      // a circle's or an ellipse's centre said only where the value said
+      // it, as its computed value writes it
+      if (path !== undefined) {
+        style.clipPath =
+          path && path.shape === 'basic' && !saysWhere(value)
+            ? { ...path, atGiven: false }
+            : path;
+      }
       return;
     }
     case 'scroll-snap-type': {

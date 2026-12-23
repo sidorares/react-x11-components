@@ -359,6 +359,22 @@ nodeTest(
   },
 );
 
+test('a clip-path circle says no centre it was not given, and its radius run below nought is nought', async () => {
+  // CSS Shapes 1, 4.1: an easing that overshoots takes a radius past its
+  // ends, and one below nought is nought; and a centre the value did not
+  // say is not written (WPT's css-masking/clip-path/interpolation)
+  const [given, run] = (await inPage(
+    `var g = comp('clip-path', 'circle(10px)');
+     d.style.cssText = 'font-size: 10px';
+     var a = d.animate([{ clipPath: 'circle(10px)' }, { clipPath: 'circle(20px)' }],
+       { duration: 1000, easing: 'cubic-bezier(0.5, -3, 0.5, -3)' });
+     a.pause(); a.currentTime = 500;
+     return [g, getComputedStyle(d).clipPath];`,
+  )) as string[];
+  assert.equal(given, 'circle(10px)');
+  assert.equal(run, 'circle(0px)');
+});
+
 nodeTest('shape-image-threshold reads any calculation of numbers', () => {
   // only one `calc()` of a quotient was read (WPT's
   // shape-image-threshold-001)
