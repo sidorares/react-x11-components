@@ -502,6 +502,15 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
       const s = slotOf(this, 'length');
       const n = toFloat(v);
       writable(s, LENGTH_WHAT('value'));
+      // a container's unit is given up for user units, as Chromium writes
+      // it (WPT's container-units-svglength), where every other keeps its
+      // own (WPT's SVGLength-viewport and its kin)
+      if (/^cq/.test(s.unit)) {
+        s.unit = '';
+        s.n = fround(n);
+        wrote(s);
+        return;
+      }
       const per = unitIn(s, s.unit);
       s.n = per ? fround(n / per) : 0;
       wrote(s);

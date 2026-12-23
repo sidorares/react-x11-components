@@ -12966,7 +12966,8 @@ export class HtmlViewNode extends Node {
         let root: AnyNode | null = el;
         while (root?.parent && isElement(root.parent)) root = root.parent;
         const rootStyle = root && isElement(root) ? this._styleOf(root) : null;
-        const px = style && this._cascade?.unitLength(style, unit, rootStyle);
+        const px =
+          style && this._cascade?.unitLength(style, unit, rootStyle, el);
         return typeof px === 'number' && style
           ? px / (this._scale * style.effectiveZoom)
           : null;

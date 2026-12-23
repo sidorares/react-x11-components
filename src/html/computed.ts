@@ -235,7 +235,7 @@ function sumText(value: { pct: number; px?: number }, scale: number): string {
  *  as CSS Values 4 serializes a computed one, each argument a sum or a
  *  comparison of its own: `min(20px, 10%)`. */
 function comparedText(
-  of: { max: boolean; args: Len[] },
+  of: { max: boolean; args: Len[]; weights?: number[] },
   scale: number,
 ): string {
   const args = of.args.map((arg) =>
@@ -247,6 +247,12 @@ function comparedText(
           ? comparedText(arg.of, scale)
           : sumText(arg, scale),
   );
+  // a weighted sum an interpolation made, as Chromium serializes one
+  if (of.weights) {
+    return `calc(${args
+      .map((arg, i) => `${+(of.weights![i] ?? 0).toFixed(6)} * ${arg}`)
+      .join(' + ')})`;
+  }
   return `${of.max ? 'max' : 'min'}(${args.join(', ')})`;
 }
 
