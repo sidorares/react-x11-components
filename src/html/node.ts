@@ -83,7 +83,7 @@ import type {
 } from 'react-x11/node';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
-import { Element } from 'domhandler';
+import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
@@ -11558,8 +11558,10 @@ export class HtmlViewNode extends Node {
     // its ends make what they are in relevant to the user, skipped or not
     // (`_relevantToUser`)
     this._pageSelection = points && { sc: points.sc, ec: points.ec };
+    this._pageRange = points;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
+      this._pageRangeKey = '';
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -11569,7 +11571,71 @@ export class HtmlViewNode extends Node {
       { node: self, index: index(points.sc, points.so) },
       { node: self, index: index(points.ec, points.eo) },
     );
+    const range = this.selectionRange;
+    this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
   }
+
+  /** The page's selection as the DOM points it set (`selectPoints`), and
+   *  core's range then, which says whether the reader has selected since:
+   *  what the page selected of a drawing's text, which is no part of the
+   *  document's text, is drawn from these (`_svgSelected`). */
+  private _pageRange: {
+    sc: AnyNode;
+    so: number;
+    ec: AnyNode;
+    eo: number;
+  } | null = null;
+  private _pageRangeKey = '';
+
+  /**
+   * The SVG text content elements of a drawing all of whose text the page's
+   * selection holds, each with what its `::selection` paints its glyphs
+   * with (`svgSelectionPaint`), or null for none: a drawing's text is in no
+   * line of the document's, so the selection's places in the text say
+   * nothing of it, and only what the page selected by its nodes is drawn.
+   */
+  private readonly _svgSelected = (
+    svg: Element,
+  ): Map<Element, Record<string, string>> | null => {
+    const range = this._pageRange;
+    const cascade = this._cascade;
+    if (!range || !cascade) return null;
+    const now = this.selectionRange;
+    if ((now ? `${now.start}:${now.end}` : '') !== this._pageRangeKey) {
+      return null;
+    }
+    let out: Map<Element, Record<string, string>> | null = null;
+    // whether an element has text, and all of its text is selected
+    const walk = (el: Element): { some: boolean; all: boolean } => {
+      let some = false;
+      let all = true;
+      for (const child of el.children) {
+        if (child instanceof Text) {
+          if (!child.data) continue;
+          some = true;
+          if (
+            pointOrder(range.sc, range.so, child, 0) > 0 ||
+            pointOrder(child, child.data.length, range.ec, range.eo) > 0
+          ) {
+            all = false;
+          }
+        } else if (isElement(child)) {
+          const inner = walk(child);
+          if (inner.some) {
+            some = true;
+            if (!inner.all) all = false;
+          }
+        }
+      }
+      if (some && all && SVG_TEXT_CONTENT.has(tagOf(el))) {
+        const paint = cascade.svgSelectionPaint(el);
+        if (paint) (out ??= new Map()).set(el, paint);
+      }
+      return { some, all };
+    };
+    walk(svg);
+    return out;
+  };
 
   /**
    * Where a DOM boundary point is moved by a character or a word through
@@ -27403,6 +27469,7 @@ export class HtmlViewNode extends Node {
           }
         : null,
       selectionColor: this.selectionColor,
+      svgSelection: this._pageRange ? this._svgSelected : null,
       recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
@@ -34908,4 +34975,29 @@ function comparePoints(a: AnyNode, ao: number, b: AnyNode, bo: number): number {
     return index < ao ? 1 : -1;
   }
   return -1;
+}
+
+/** The SVG elements whose text a selection paints (`_svgSelected`). */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
+
+/** Where one DOM boundary point is from another in tree order: -1 before,
+ *  0 at, 1 after (DOM 5.2, "position"). */
+function pointOrder(an: AnyNode, ao: number, bn: AnyNode, bo: number): number {
+  if (an === bn) return ao === bo ? 0 : ao < bo ? -1 : 1;
+  const path = (n: AnyNode): AnyNode[] => {
+    const out: AnyNode[] = [];
+    for (let at: AnyNode | null = n; at; at = at.parent) out.unshift(at);
+    return out;
+  };
+  const pa = path(an);
+  const pb = path(bn);
+  let i = 0;
+  while (i < pa.length && i < pb.length && pa[i] === pb[i]) i += 1;
+  const index = (n: AnyNode): number =>
+    n.parent ? (n.parent as ParentNode).children.indexOf(n as ChildNode) : 0;
+  // one holds the other: the point in the holder is before the held one
+  // where its offset is at most the index of the child on the way down
+  if (i === pa.length) return ao <= index(pb[i]) ? -1 : 1;
+  if (i === pb.length) return bo <= index(pa[i]) ? 1 : -1;
+  return index(pa[i]) < index(pb[i]) ? -1 : 1;
 }
