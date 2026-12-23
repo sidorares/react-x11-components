@@ -353,6 +353,28 @@ metric('a pseudo-element set list-item has a marker', async () => {
   assert.ok(drawnText(el).includes('\u2022 y'), 'an inside one, in its text');
 });
 
+metric("an outside marker takes its item's emphasis marks", async () => {
+  // it is no part of a line, so the marks a line's text takes were not
+  // drawn over it (WPT's css-pseudo/marker-content-024); an inside one is
+  // in the line, and takes them there
+  const { node } = await render(
+    '<style>li{text-emphasis-style:circle}::marker{content:"XY"}' +
+      '#b{list-style-position:inside}</style>' +
+      '<ol><li id="a">a</li><li id="b">b</li></ol>',
+  );
+  const el = view(node);
+  type Marked = LaidBox & { marker: { marks?: unknown[] | null } | null };
+  assert.strictEqual(
+    (boxOf(el, 'a') as Marked).marker?.marks?.length,
+    2,
+    'a mark over each of its letters',
+  );
+  assert.ok(
+    !(boxOf(el, 'b') as Marked).marker?.marks?.length,
+    'none of its own inside',
+  );
+});
+
 test('a list counts with the list-item counter, down where it is reversed', async () => {
   // `<ol reversed>` counts its items down to 1, and to an item's `value`
   // before it: its counter is `reversed(list-item)`, which starts at as

@@ -5090,6 +5090,12 @@ where its item holds only an empty inline box** (`markerHasLine`): that line is
 a phantom one, of no height, which the marker makes a line in a browser as it
 does for an empty item.
 
+**An outside marker draws its own emphasis marks** (`Marker.marks`, from
+`marksOf` in `layoutMarker`): it is no part of a line, so the marks a line's
+text takes (`placeMarks`) never reached it. Its run carries its style's
+emphasis, and its marks are placed as a line's are, from its layout's
+origin. An inside one is in the line, and takes them there.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
