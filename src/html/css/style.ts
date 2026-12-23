@@ -8112,8 +8112,12 @@ export function maskPropertyOf(
         images.push(image);
       }
       if (images.length) {
+        // its relative lengths as they compute, which only the cascade
+        // knows, as a background's (`image-text.ts`)
         const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+          /^\s*none\s*$/i.test(part)
+            ? null
+            : absoluteImageText(part.trim(), ctx),
         );
         return { ...mask, images, imageTexts };
       }

@@ -355,3 +355,15 @@ nodeTest(
     );
   },
 );
+
+test("a mask-image's relative lengths compute with the element's font", async () => {
+  // kept as written, its `em` was worked out against the default font where
+  // it was read back (WPT's css-masking/parsing/mask-image-computed)
+  const [mask] = (await inPage(
+    "return [comp('mask-image', 'radial-gradient(10px at 1em 2em, red, blue)')];",
+  )) as string[];
+  assert.equal(
+    mask,
+    'radial-gradient(10px at 10px 20px, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+});
