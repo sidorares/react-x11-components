@@ -864,6 +864,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       isDescendant(range.endContainer, node)
     );
   }
+
   /** Whether what stood between `prev` and `next` in `parent` was a line of
    *  its own, a block or nothing either side and one of them there: taken
    *  out, a `<br>` goes in its place to hold the line, as Blink has it
