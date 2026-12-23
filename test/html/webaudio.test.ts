@@ -399,6 +399,46 @@ test('a context renders in quanta of its renderSizeHint, which is checked as Web
   ]);
 });
 
+test('a context plays to a sink it is told of, suspended around a change, and refuses a device there is not', async () => {
+  // Web Audio 1, 1.2.3 and 1.2.4: the default sink is the empty string, a
+  // silent one an AudioSinkInfo, and a change resolves before sinkchange
+  const r = await said(`
+    const ctx = new AudioContext();
+    await new Promise((go) => ctx.addEventListener('statechange', go, { once: true }));
+    const events = [];
+    ctx.onstatechange = () => events.push('statechange ' + ctx.state);
+    ctx.onsinkchange = () => events.push('sinkchange ' + ctx.sinkId.type);
+    const before = ctx.sinkId;
+    await ctx.setSinkId({ type: 'none' }).then(() => events.push('resolved'));
+    await new Promise((go) => setTimeout(go, 20));
+    const refused = [
+      await settles(ctx.setSinkId('no-such-device')),
+      await settles(ctx.setSinkId({ type: 'loud' })),
+    ];
+    const told = events.slice();
+    const pending = settles(ctx.setSinkId(''));
+    await ctx.close();
+    const erred = new AudioContext({ sinkId: 'no-such-device' });
+    const error = await new Promise((go) => { erred.onerror = () => go('error'); });
+    out([before, told, refused, await pending, erred.sinkId,
+      error, Object.prototype.toString.call(ctx.sinkId)]);
+  `);
+  assert.deepEqual(r, [
+    '',
+    [
+      'resolved',
+      'statechange suspended',
+      'sinkchange none',
+      'statechange running',
+    ],
+    ['NotFoundError', 'TypeError'],
+    'InvalidStateError',
+    '',
+    'error',
+    '[object AudioSinkInfo]',
+  ]);
+});
+
 test('an offline context renders a chunk at a time, each its own frames, and close aborts what is queued', async () => {
   // incremental rendering: a chunk is rounded up to whole quanta and cut to
   // what is left of a length, a null length has no end, and a render asked
