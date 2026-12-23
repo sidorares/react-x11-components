@@ -948,6 +948,40 @@ test("a media element source plays its element's audio, and silence for another 
   assert.deepEqual(r, [true, true, 0]);
 });
 
+test('a stream source hears the audio track whose id sorts first, for its life, whatever its stream comes to hold', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-routing has it:
+  // not the stream's first track, and still that track once it is taken
+  // out of the stream
+  const r = await said(`
+    const ac = new AudioContext();
+    const tone = (hz) => {
+      const d = ac.createMediaStreamDestination();
+      const o = new OscillatorNode(ac, { frequency: hz });
+      o.connect(d);
+      o.start();
+      return d.stream.getAudioTracks()[0];
+    };
+    const low = tone(100), high = tone(1000);
+    const [first, second] = low.id < high.id ? [low, high] : [high, low];
+    const stream = new MediaStream([second, first]);
+    await ac.resume();
+    const analyser = new AnalyserNode(ac, { smoothingTimeConstant: 0 });
+    ac.createMediaStreamSource(stream).connect(analyser);
+    const bin = (track) => 1 + Math.round(((track === low ? 100 : 1000) * analyser.fftSize) / ac.sampleRate);
+    const loudest = async () => {
+      const f = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(f);
+      await new Promise((go) => setTimeout(go, 300));
+      analyser.getFloatFrequencyData(f);
+      return f[bin(first)] > f[bin(second)] + 40;
+    };
+    const before = await loudest();
+    stream.removeTrack(first);
+    out([before, await loudest()]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`
