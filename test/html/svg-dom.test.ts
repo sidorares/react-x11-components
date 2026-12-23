@@ -322,7 +322,9 @@ test('a length attribute is one SVGLength with its element, written through and 
       '0',
       '-5',
       '10',
-      '0',
+      // a calc() of lengths is kept, as Chromium keeps it (WPT's
+      // container-units-svglength)
+      'calc(10px + 5px)',
     ],
   );
 });
