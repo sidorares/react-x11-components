@@ -6861,6 +6861,11 @@ closes a way out a DOM binding opens by accident:
   **anything that asks whether a node is a doctype asks `isDoctype`**, never
   `instanceof ProcessingInstruction`. **An attribute's name goes through
   `_attrName`**: `toLowerCase()` on one made draw.io's `vertexLabel` unreadable.
+  An `Attr` is a `Node` (DOM 4.9), its prototype under `Node.prototype`, with
+  no host node behind it: so **an `Attr` answers every `Node` member that
+  would ask the host itself**, and what inserts a node or takes one as an
+  argument asks `instanceof Attr` before `idOf` (`notAttr`), or `_id` is
+  undefined and the op is handed nothing.
 - **A window with an opener is a realm in its opener's process**
   (`scripts/popups.ts` on the host, `scripts/windows.ts` in the page,
   `src/html/popups.ts` for the seam, docs/prd-popups.md). `window.open` answers

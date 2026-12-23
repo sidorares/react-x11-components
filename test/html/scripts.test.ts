@@ -11242,6 +11242,27 @@ test('an attribute node is of its element’s document, and off one of the docum
   assert.equal(doc.text('out'), 'true|true|true|true|true');
 });
 
+test('an attribute node is a Node with no parent and no children, which nothing inserts', async () => {
+  // DOM 4.9 (WPT's attributes-are-nodes)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var p = document.createElement("p"); p.appendChild(document.createElement("i"));' +
+      'var a = document.createAttribute("x");' +
+      'r.push(a instanceof Node, Attr.prototype instanceof Node, a.nodeType === Node.ATTRIBUTE_NODE);' +
+      'function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+      'r.push(name(function () { p.appendChild(a); }), name(function () { p.insertBefore(a, p.firstChild); }),' +
+      ' name(function () { p.replaceChild(a, p.firstChild); }), name(function () { p.append(a); }));' +
+      'r.push(a.parentNode, a.firstChild, a.childNodes.length, a.hasChildNodes(), a.isConnected, a.getRootNode() === a);' +
+      'r.push(p.contains(a), a.isEqualNode(document.createAttribute("x")), p.isEqualNode(a));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|true|true|HierarchyRequestError|HierarchyRequestError|HierarchyRequestError|HierarchyRequestError|||0|false|false|true|false|true|false',
+  );
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
