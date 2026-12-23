@@ -30264,6 +30264,35 @@ test("a push of one frame clears another frame's forward entries kept apart, so 
   );
 });
 
+test("a script put into a frame's document this realm runs names the frame's location, and its fragment navigation is the frame's", async () => {
+  // WPT's navigate-child-function-parent-then-fragment: the frame's document
+  // has no script of its own, so the one the page puts in runs here, where
+  // `location` was the page's
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="d.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  f.contentWindow.onhashchange = function () {' +
+      '    document.getElementById("out").textContent = f.contentWindow.location.hash + " " + location.hash;' +
+      '  };' +
+      '  var s = f.contentDocument.createElement("script");' +
+      '  s.textContent = "location.href = \'#foo\'";' +
+      '  f.contentDocument.body.appendChild(s);' +
+      '};' +
+      '</script>',
+    { 'd.html': '<!doctype html><p>d' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '#foo ',
+    logs.join('\n'),
+  );
+});
+
 test('a refresh pragma a script puts in once its document has loaded runs from then, where only one there at its load ran', async () => {
   // WPT's refresh/after-same-document-navigation: the `<meta>` goes in from a
   // `hashchange`, after the frame's `load`, and is inserted into a document
