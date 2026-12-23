@@ -99,6 +99,8 @@ export interface SessionRecord {
   navState: string | null;
   /** Where its document was scrolled to as it left the entry. */
   scroll: [number, number] | null;
+  /** Its scroll restoration mode is `manual` (HTML 7.4.1). */
+  manual?: boolean;
   /** Whether the documents after its own read no URL of it (HTML 7.2.6.5,
    *  the `url` getter): its document's referrer policy was `no-referrer`
    *  or `origin` as the document was left (`leave`). */

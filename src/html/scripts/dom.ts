@@ -57163,6 +57163,11 @@ export function installDom(
     /** Where the document was scrolled to as it left the entry (HTML
      *  7.4.1, "scroll position data"), which going back to it restores. */
     scroll?: [number, number];
+    /** Its scroll restoration mode is `manual` (HTML 7.4.1): `history.
+     *  scrollRestoration` is the current entry's, a same-document push or
+     *  replace copies it, and a traversal to the entry restores where it was
+     *  scrolled to only where it is `auto`. A new document's is `auto`. */
+    manual?: boolean;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -57296,9 +57301,6 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
-    /** `history.scrollRestoration`: whether a traversal restores where the
-     *  entry it goes to was scrolled to. */
-    restoration: 'auto' | 'manual';
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -58628,6 +58630,9 @@ export function installDom(
     );
     entry.state = state;
     entry.navState = navState;
+    // its scroll restoration mode is the one it leaves (HTML 7.4.6.2, "URL
+    // and history update steps")
+    if (old.manual) entry.manual = true;
     let dropped: SessionEntry[];
     // the other navigables' entries a push clears, told after its own
     let others = (): void => {};
@@ -59741,7 +59746,7 @@ export function installDom(
           );
           // where it was scrolled to, as it is restored (HTML 7.4.6.3,
           // "restore persisted state"), unless a handler has it
-          if (!intercepted && s.restoration === 'auto' && target.scroll) {
+          if (!intercepted && !target.manual && target.scroll) {
             s.ctx.scrollTo(target.scroll[0], target.scroll[1]);
           }
           queueHashChange(s, fromUrl, target.url);
@@ -60249,6 +60254,7 @@ export function installDom(
     scroll: Array.isArray(r.scroll)
       ? [Number(r.scroll[0]) || 0, Number(r.scroll[1]) || 0]
       : undefined,
+    ...(r.manual === true ? { manual: true } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -60269,6 +60275,7 @@ export function installDom(
     state: e.state,
     navState: e.navState ?? null,
     scroll: e.scroll ?? null,
+    ...(e.manual ? { manual: true } : {}),
     mine: !e.other,
   });
 
@@ -60311,12 +60318,14 @@ export function installDom(
       return historyStateOf(currentOf(historyOf(this)));
     }
     get scrollRestoration(): string {
-      return historyOf(this).restoration;
+      return currentOf(historyOf(this)).manual ? 'manual' : 'auto';
     }
     set scrollRestoration(value: Any) {
       const s = historyOf(this);
       const v = str(value);
-      if (v === 'auto' || v === 'manual') s.restoration = v;
+      if (v !== 'auto' && v !== 'manual') return;
+      currentOf(s).manual = v === 'manual';
+      persist(s);
     }
     back(): void {
       const s = historyOf(this);
@@ -60356,7 +60365,6 @@ export function installDom(
       entries: [{ ...sessionEntry(ctx.url(), undefined, 0), step: 0 }],
       index: 0,
       ongoing: null,
-      restoration: 'auto',
       focusChanged: false,
       transition: null,
       activation: null,
