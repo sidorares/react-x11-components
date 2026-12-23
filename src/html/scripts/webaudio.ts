@@ -483,7 +483,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const v = float(value);
       const t = finite(endTime, 'double value');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      insertEvent(p, { kind: 'linear', time: t, value: v });
+      // an end gone by is now, as a start is (Web Audio 1, 1.6.2)
+      insertEvent(p, { kind: 'linear', time: past(p, t), value: v });
       return this;
     }
     exponentialRampToValueAtTime(value: Any, endTime: Any): Any {
@@ -492,7 +493,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const t = finite(endTime, 'double value');
       if (v === 0) throw rangeError('An exponential ramp cannot reach 0.');
       if (t < 0) throw rangeError('endTime must not be negative.');
-      insertEvent(p, { kind: 'exponential', time: t, value: v });
+      insertEvent(p, { kind: 'exponential', time: past(p, t), value: v });
       return this;
     }
     setTargetAtTime(target: Any, startTime: Any, timeConstant: Any): Any {
