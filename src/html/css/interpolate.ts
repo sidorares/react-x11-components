@@ -883,6 +883,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'rotate',
   'scale',
   'passive',
+  // a length run to a percentage is `calc(0% + 10px)` at its start
+  'borderRadius',
+  'borderRadiusY',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
