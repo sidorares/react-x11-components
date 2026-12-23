@@ -1030,6 +1030,27 @@ test("a page's scripts run in order once it is parsed, and what they change is d
   assert.ok(doc.view.textContent().includes('item 2'), 'drawn');
 });
 
+test("a frame window's DOMParser makes documents at its own document's URL", async () => {
+  // DOM Parsing 2.1: the document of its global, which was the page's for
+  // every frame of the page's realm (WPT's DOMParser-parseFromString-url-
+  // base-about)
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f" src="about:blank"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  var a = new w.DOMParser().parseFromString("x", "text/html");' +
+      '  var b = new DOMParser().parseFromString("x", "text/html");' +
+      '  document.getElementById("out").textContent =' +
+      '    [a.URL, b.URL === document.URL, w.DOMParser === DOMParser].join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'about:blank|true|false',
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
@@ -1311,6 +1332,32 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame's window and location members refuse what is not theirs, and the page's location setter sets the window it is called on", async () => {
+  // WebIDL 3.7.6 and HTML 7.2.4: WPT's
+  // window-location-and-location-href-cross-realm-set
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html" onload="' +
+      'var w = this.contentWindow, r = [];' +
+      "function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }" +
+      'r.push(name(function () { return Object.create(w).location; }),' +
+      ' name(function () { return Object.create(w.location).href; }),' +
+      " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
+      ' name(function () { w.location.href = Symbol(); }));' +
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      'r.push(w.location.hash, location.hash);' +
+      "document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<p>f</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'TypeError|TypeError|TypeError|TypeError|#b|',
+    logs.join('\n'),
+  );
+});
+
 test("a frame of another origin's window and location hand out methods and accessors of the IDL's names and lengths, the same each time", async () => {
   // HTML 7.2.3.4, CrossOriginPropertyDescriptorMap: WPT's
   // cross-origin-objects-function-{name,length,caching}
@@ -1347,6 +1394,28 @@ test("a frame's document with no script hears its window's load, its <body onloa
       (t) => t !== '',
     ),
     'window|frame|function',
+    logs.join('\n'),
+  );
+});
+
+test('a javascript: URL a frame was sent to gives way to a link to another document sent before its task runs', async () => {
+  // HTML 7.4.2.2, "navigate to a javascript: URL": WPT's
+  // navigating-across-documents/007
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="test" name="test"></iframe>' +
+      '<a target="test" href="href.html" onclick="document.getElementById(\'test\').contentWindow.location =' +
+      " 'javascript:parent.r.push(&quot;click&quot;); \\'\\''\"></a>" +
+      '<script>var r = []; onmessage = function (e) { r.push(e.data);' +
+      ' setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 100); };' +
+      'document.getElementsByTagName("a")[0].click();</script>',
+    { 'href.html': '<script>parent.postMessage("href", "*")</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'href',
     logs.join('\n'),
   );
 });

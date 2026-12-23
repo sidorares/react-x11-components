@@ -3386,6 +3386,19 @@ interface StripPlace {
 }
 const STRIP = new WeakMap<Box, StripPlace>();
 
+/** The size a box the columns took apart had in the strip, before they
+ *  cut it: what a page reads as its used width and height (CSSOM 9, as
+ *  Chrome answers for a fragmented box), which its border box, the union
+ *  of its pieces, is not. Undefined for a box no columns cut. */
+export function stripSize(
+  box: Box,
+): { width: number; height: number } | undefined {
+  const pieces = COLUMN_PIECES.get(box);
+  if (!pieces || pieces.length < 2) return undefined;
+  const p = STRIP.get(box);
+  return p && { width: p.width, height: p.height };
+}
+
 /** Note where the strip of `geometry`'s columns had a box the columns took
  *  apart some other way than `place` does: a block a spanner breaks, its
  *  rows one after another down the strip (`layoutRows`). */

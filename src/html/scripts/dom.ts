@@ -20185,6 +20185,8 @@ export function installDom(
     // closes (`webaudio.ts`'s `live`)
     'AudioContext',
     'OfflineAudioContext',
+    // what it parses is at its own document's URL (DOM Parsing 2.1)
+    'DOMParser',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20205,6 +20207,7 @@ export function installDom(
     'BroadcastChannel',
     'AudioContext',
     'OfflineAudioContext',
+    'DOMParser',
   ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -21023,10 +21026,16 @@ export function installDom(
       enumerable: true,
     });
     WINDOWS?.bars(win, () => frame.isConnected);
-    // `location` set is a navigation, as the page's is
+    // `location` set is a navigation, as the page's is, and its accessor
+    // the window's alone (WebIDL 3.7.6): read through an object made of
+    // the window, or for a receiver of a page's, a `TypeError`
     Object.defineProperty(win, 'location', {
-      get: () => frameLocationOf(frame),
-      set: (v: Any) => {
+      get: function location(this: Any) {
+        if (this !== win) throw new TypeError('Illegal invocation');
+        return frameLocationOf(frame);
+      },
+      set: function location(this: Any, v: Any) {
+        if (this !== win) throw new TypeError('Illegal invocation');
         frameLocationOf(frame).href = v;
       },
       configurable: true,
@@ -21639,6 +21648,9 @@ export function installDom(
             );
           }
           if (key !== 'location') throw crossOrigin();
+          // its setter, on anything but the window (HTML 7.2.3.3,
+          // CrossOriginSet): the brand check's `TypeError`
+          if (receiver !== proxy) throw new TypeError('Illegal invocation');
           across().location = value;
           return true;
         },
@@ -21768,9 +21780,14 @@ export function installDom(
       if (!d) throw crossOrigin();
       return d;
     };
-    return new Proxy(own, {
-      get(t, key) {
-        if (sameOrigin()) return Reflect.get(t, key);
+    const proxy: Any = new Proxy(own, {
+      // what reads through it is the location, but where it reads for
+      // something else — an object made of it, a receiver of a page's —
+      // which an accessor of the location's is handed to refuse
+      get(t, key, receiver) {
+        if (sameOrigin()) {
+          return Reflect.get(t, key, receiver === proxy ? t : receiver);
+        }
         const d = across(key);
         // `href` has a setter and no getter there (CrossOriginGet)
         if ('get' in d) throw crossOrigin();
@@ -21778,8 +21795,14 @@ export function installDom(
       },
       // through this proxy, so that `__proto__` meets the prototype's rule
       set(t, key, value, receiver) {
-        if (sameOrigin()) return Reflect.set(t, key, value, receiver);
+        if (sameOrigin()) {
+          return Reflect.set(t, key, value, receiver === proxy ? t : receiver);
+        }
         if (key !== 'href') throw crossOrigin();
+        // the setter another origin may call, on what it is set through
+        // (HTML 7.2.4.7, CrossOriginSet): on anything but the location, its
+        // brand check's `TypeError`
+        if (receiver !== proxy) throw new TypeError('Illegal invocation');
         setHref!.call(t, value);
         return true;
       },
@@ -21813,6 +21836,70 @@ export function installDom(
       },
       preventExtensions: () => false,
     });
+    LOCATIONS_ACROSS.set(proxy, sameOrigin);
+    LOCATION_OWNERS.add(proxy);
+    return proxy;
+  };
+  /** The `Location`s of other windows this realm holds, and whether each is
+   *  of its origin-domain now (`locationAcross`), which a page's own
+   *  `Location` member called on one asks (`isLocation`). */
+  const LOCATIONS_ACROSS = new WeakMap<object, () => boolean>();
+  /** What a frame's `Location` member may be called on: the location, or
+   *  the proxy over it (`brandedLocation`). */
+  const LOCATION_OWNERS = new WeakSet<object>();
+  /** A frame's `Location`'s own members, each brand-checked as WebIDL's
+   *  are (3.7.6): called on anything but a location of this realm's, a
+   *  `TypeError`, where they read the frame's address whatever they were
+   *  called on. */
+  const brandedLocation = (loc: Any): void => {
+    LOCATION_OWNERS.add(loc);
+    const check = (self: Any): void => {
+      if (!LOCATION_OWNERS.has(self)) throw new TypeError('Illegal invocation');
+    };
+    const named = (fn: Any, name: string, length: number): Any => {
+      Object.defineProperty(fn, 'name', { value: name });
+      Object.defineProperty(fn, 'length', { value: length });
+      return fn;
+    };
+    for (const key of Reflect.ownKeys(loc)) {
+      const d = Reflect.getOwnPropertyDescriptor(loc, key)!;
+      const label = typeof key === 'symbol' ? '' : key;
+      if (d.get || d.set) {
+        const { get, set } = d;
+        if (get) {
+          d.get = named(
+            function (this: Any) {
+              check(this);
+              return reflectApply(get, this, []);
+            },
+            `get ${label}`,
+            0,
+          );
+        }
+        if (set) {
+          d.set = named(
+            function (this: Any, v: Any) {
+              check(this);
+              return reflectApply(set, this, [v]);
+            },
+            `set ${label}`,
+            1,
+          );
+        }
+        Reflect.defineProperty(loc, key, d);
+      } else if (typeof d.value === 'function') {
+        const fn = d.value;
+        d.value = named(
+          function (this: Any, ...args: Any[]) {
+            check(this);
+            return reflectApply(fn, this, args);
+          },
+          fn.name,
+          fn.length,
+        );
+        Reflect.defineProperty(loc, key, d);
+      }
+    }
   };
   /** The `Location` of a window of another origin that this realm has
    *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
@@ -21856,6 +21943,10 @@ export function installDom(
       return String(call('frameLocation', frame._id));
     };
     const go = (url: Any, replace = false): void => {
+      // a `USVString`, which a symbol is none of (WebIDL 3.2.10)
+      if (typeof url === 'symbol') {
+        throw new TypeError('Cannot convert a Symbol value to a string');
+      }
       // against the frame's address, not the page's: `?1` on a blank
       // frame is that blank's query, as a browser resolves a frame's
       // `location` — and encoding-parsed, in the encoding of the document
@@ -21979,6 +22070,7 @@ export function installDom(
       enumerable: true,
       configurable: true,
     });
+    brandedLocation(loc);
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -41187,7 +41279,7 @@ export function installDom(
       return String(call('location'));
     },
     set href(v: Any) {
-      isLocation(this);
+      isLocation(this, true);
       navigateDocument(
         locationUrl(v, "Failed to set the 'href' property"),
         false,
@@ -41198,7 +41290,7 @@ export function installDom(
       navigateDocument(locationUrl(url, "Failed to execute 'assign'"), false);
     },
     replace(url: Any): void {
-      isLocation(this);
+      isLocation(this, true);
       navigateDocument(locationUrl(url, "Failed to execute 'replace'"), true);
     },
     // another document, which unloads this one — but `navigate` fires first
@@ -41222,8 +41314,13 @@ export function installDom(
   });
   /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
    *  but this realm's `location`, a `TypeError`. */
-  function isLocation(self: Any): void {
+  function isLocation(self: Any, across = false): void {
     if (self !== location && self !== locationOwn) {
+      // another window's `Location`, which is one, and which a member
+      // another origin may not reach refuses for being of another origin
+      // (HTML 7.2.4: a `SecurityError`, of this realm's)
+      const sameOrigin = LOCATIONS_ACROSS.get(self);
+      if (sameOrigin && !across && !sameOrigin()) throw crossOrigin();
       throw new TypeError('Illegal invocation');
     }
   }
@@ -45473,7 +45570,9 @@ export function installDom(
     constructor() {
       // the document of its global, whose URL what it parses is at, which a
       // method of another realm's called on it reads too
-      Object.defineProperty(this, '_document', { value: document });
+      Object.defineProperty(this, '_document', {
+        value: constructingIn ?? document,
+      });
     }
     parseFromString(markup: Any, type: Any): Any {
       markup = trustedString(
@@ -57592,6 +57691,10 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
+    /** How many navigations to another document the session has started,
+     *  which a `javascript:` URL whose task has yet to run gives way to
+     *  where one starts after it (`navigateToJavascript`). */
+    leftFor?: number;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -59244,6 +59347,11 @@ export function installDom(
         s.ctx.ran?.();
       }
     };
+    // a later navigation of the navigable to another document takes its
+    // place before its task runs (HTML 7.4.2.2, "navigate to a javascript:
+    // URL": the ongoing navigation is no longer its navigation ID), and
+    // another `javascript:` URL does not
+    const left = s.leftFor ?? 0;
     if (now) queueMicrotask(run);
     else {
       call('loadDelayed', true);
@@ -59251,6 +59359,7 @@ export function installDom(
     }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      if ((s.leftFor ?? 0) !== left) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
         // the documents it unloads are not asked first: no `beforeunload`
@@ -59325,6 +59434,9 @@ export function installDom(
     // a `submit()` aimed at a frame is where the frame goes, as every
     // engine has it
     if (!fragment && !downloading) cancelPlanned(s);
+    // and the `javascript:` URL it was sent to before, whose task has yet
+    // to run (`navigateToJavascript`)
+    if (!fragment) s.leftFor = (s.leftFor ?? 0) + 1;
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
@@ -67167,9 +67279,19 @@ export function installDom(
   // an address assigned to it is a navigation, as `location.href = …` is:
   // a data property took the string in place of the location, and every
   // read of it after was the string's
+  // called on another window of this realm's, a frame's, it is that
+  // window's location it reads and sets, which the window holds as its own
+  // (`frameWindowOf`)
   Object.defineProperty(G, 'location', {
-    get: branded(() => workerLocation ?? location, 'get location'),
-    set: branded((v: Any) => {
+    get: branded(function (this: Any) {
+      if (this && this !== G) return Reflect.get(this, 'location', this);
+      return workerLocation ?? location;
+    }, 'get location'),
+    set: branded(function (this: Any, v: Any) {
+      if (this && this !== G) {
+        Reflect.set(this, 'location', v, this);
+        return;
+      }
       if (!workerLocation) location.href = v;
     }, 'set location'),
     configurable: false,
