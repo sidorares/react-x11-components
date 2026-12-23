@@ -7219,6 +7219,12 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** Whether a sheet holds a script at the end of what is parsed back now,
+   *  which autofocus waits on (HTML 6.6.5). */
+  scriptsBlocked(): boolean {
+    return !this.destroyed && this._blocksScripts(null);
+  }
+
   /** Whether a sheet holds a script back, as `scriptsUnblocked` says. */
   private _blocksScripts(script: Element | null): boolean {
     // until the parse ends every sheet the parser made is the parser's

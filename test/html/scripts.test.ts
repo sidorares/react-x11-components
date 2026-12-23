@@ -16842,6 +16842,27 @@ test('the first element put in with autofocus takes the focus at a rendering ste
   );
 });
 
+test('a style sheet that blocks scripts holds the autofocus candidates, and the one it hides is passed over', async () => {
+  // HTML 6.6.5, "flush autofocus candidates", step 2: flushed before the
+  // sheet was in, the first input took the focus, and lost it once the
+  // sheet hid it (WPT's spin-by-blocking-style-sheet)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'document.addEventListener("focusin", function (e) {' +
+      '  document.getElementById("out").textContent = e.target.id;' +
+      '});' +
+      '</script></head><body><p id="out">-</p>' +
+      '<input id="first" autofocus><input id="second" autofocus>' +
+      '<link rel="stylesheet" href="held.css"></body>',
+    { held },
+  );
+  await settle(100);
+  assert.equal(doc.text('out'), '-');
+  await held.answer('held.css', '#first { display: none }');
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'second');
+});
+
 test('an autofocus element in a closed dialog is passed over for the next, which takes the focus', async () => {
   // HTML 6.6.5, "flush autofocus candidates": a candidate that is no
   // focusable area, which one in a closed dialog is, having no box, is

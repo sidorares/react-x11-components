@@ -2431,6 +2431,7 @@ export function makeHtmlHandle(
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
+    scriptsBlocked: () => nodeRef.current?.scriptsBlocked() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
