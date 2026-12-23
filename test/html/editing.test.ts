@@ -382,6 +382,25 @@ test('a bold or a colour the caret holds is carried over to what is typed next, 
   );
 });
 
+test('a selection reads no <br> outside it, and keeps a space it cuts in the middle of a line', async () => {
+  // Selection.toString() is what a copy takes (WPT's clipboard-copy-
+  // selection-line-break, copy-paste-in-styled-inline-editing-host and
+  // plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-content)
+  const p = await editor('ABC DEF GHI<br><span id=s>second</span>');
+  assert.deepEqual(
+    await p.run(`
+      const t = e.firstChild;
+      select(t, 4, t, 8);
+      const cut = getSelection().toString();
+      getSelection().selectAllChildren(document.getElementById('s'));
+      const after = getSelection().toString();
+      select(e, 1, e, 2);
+      const br = getSelection().toString();
+      report(cut, after, br);`),
+    ['DEF ', 'second', '\n'],
+  );
+});
+
 test('typed white space stays visible: a space where it would collapse is a no-break one, and goes back to a space once a letter follows it', async () => {
   const p = await editor('a');
   await p.run('e.focus(); select(e.firstChild, 1);');
@@ -816,23 +835,4 @@ test('a selectionchange handler that edits is told once a task, however many edi
     order.join(' '),
   );
   assert.ok(small, 'what it undoes and makes again does not pile up');
-});
-
-test('a selection reads no <br> outside it, and keeps a space it cuts in the middle of a line', async () => {
-  // Selection.toString() is what a copy takes (WPT's clipboard-copy-
-  // selection-line-break, copy-paste-in-styled-inline-editing-host and
-  // plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-content)
-  const p = await editor('ABC DEF GHI<br><span id=s>second</span>');
-  assert.deepEqual(
-    await p.run(`
-      const t = e.firstChild;
-      select(t, 4, t, 8);
-      const cut = getSelection().toString();
-      getSelection().selectAllChildren(document.getElementById('s'));
-      const after = getSelection().toString();
-      select(e, 1, e, 2);
-      const br = getSelection().toString();
-      report(cut, after, br);`),
-    ['DEF ', 'second', '\n'],
-  );
 });
