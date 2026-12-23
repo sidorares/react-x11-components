@@ -18075,6 +18075,30 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(surface.selectedText(), '');
 });
 
+test("an animation frame callback a frame's event asks for runs in that frame, before a timer the event set", async () => {
+  // what a rendering update tells comes before its animation frame
+  // callbacks, which run ahead of a timer that came due meanwhile (WPT's
+  // element-request-fullscreen-timing)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0.5 } } .a { animation: k 10s }</style>' +
+      '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.addEventListener("animationstart", function () {' +
+      '  setTimeout(function () { r.push("timer"); }, 0);' +
+      '  requestAnimationFrame(function () { r.push("frame"); });' +
+      '  setTimeout(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.join("|"); }, 50); }, 0);' +
+      '});' +
+      'd.className = "a";' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame|timer',
+    doc.logs.join('\n'),
+  );
+});
+
 test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
   // a range round an element keeps its points as the element's text is
   // replaced, and the document draws a selection by places in its text:
