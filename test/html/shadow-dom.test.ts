@@ -588,6 +588,25 @@ test("::part() reaches a part's ::first-line, ::first-letter, ::selection and ::
   }
 });
 
+test("getComputedStyle reads a <details>'s ::details-content, a part's as well", async () => {
+  // CSS Pseudo 4, 3.4 (WPT's pseudo-elements-after-part): the name was
+  // none the host took, so a read of it was the element's own style
+  const { node } = await render(
+    '<style>x-host::part(d)::details-content { background-color: #00ff00 }' +
+      '#plain::details-content { background-color: #0000ff }</style>' +
+      '<x-host><template shadowrootmode="open">' +
+      '<details id="d" part="d"><summary>s</summary>c</details>' +
+      '</template></x-host><details id="plain"><summary>s</summary>c</details>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(deepById(el.document, id)!, 'details-content')?.[
+      'background-color'
+    ];
+  assert.strictEqual(read('d'), 'rgb(0, 255, 0)');
+  assert.strictEqual(read('plain'), 'rgb(0, 0, 255)');
+});
+
 test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {
   // CSS Cascade 6, 2.5 and CSS Shadow Parts 1: the host compound of
   // `:scope::part(a)` was compiled as no scoped rule's, so its `:scope` was

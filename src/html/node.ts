@@ -13285,6 +13285,15 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
+    // a `<details>`'s content (CSS Pseudo 4, 3.4), as its rules make it,
+    // inheriting from the element; of anything else the element's own
+    if (pseudo === 'details-content' && tagOf(element) === 'details') {
+      return cssomStyle(
+        cascade.detailsContentStyleFor(element, style),
+        this._scale,
+        null,
+      );
+    }
     if (pseudo === 'backdrop') {
       // an element's in the top layer, before its box: placed by a position
       // option, it has the option's style (CSS Anchor Positioning 1, 6.2)

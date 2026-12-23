@@ -1095,6 +1095,7 @@ export interface HtmlHandle {
       | 'file-selector-button'
       | 'placeholder'
       | 'picker(select)'
+      | 'details-content'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
