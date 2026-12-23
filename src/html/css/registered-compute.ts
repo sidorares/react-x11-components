@@ -15,7 +15,7 @@ import { lengthIn, parseAngle } from './transform.js';
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { parseTime } from './animation.js';
 import { computedColorText } from '../computed.js';
-import { LIGHT_DARK, lightDark } from './color.js';
+import { LIGHT_DARK, SYSTEM_COLOR, lightDark, systemColors } from './color.js';
 
 /** A number as Chrome serializes a computed one: six significant digits,
  *  but for the whole part of a large one, and no `-0`. */
@@ -97,9 +97,15 @@ function computeType(
     case 'resolution':
       return resolution(value);
     case 'color': {
-      const picked = LIGHT_DARK.test(value)
-        ? lightDark(value, ctx.colorScheme ?? 'light')
+      // a system colour is the `light-dark()` of its two, as in a property
+      // that takes a colour (WPT's registered-property-computation-color-
+      // 003, `Canvas` under `color-scheme: dark`), where it was no colour
+      const system = SYSTEM_COLOR.test(value)
+        ? systemColors(value, ctx.systemColors)
         : value;
+      const picked = LIGHT_DARK.test(system)
+        ? lightDark(system, ctx.colorScheme ?? 'light')
+        : system;
       return picked === null ? null : computedColorText(picked);
     }
     case 'transform-function':
