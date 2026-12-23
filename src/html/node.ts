@@ -383,6 +383,7 @@ import {
   intrinsicsOf,
   textFade,
   CUE_VIDEOS,
+  cursorImages,
 } from './layout/boxes.js';
 import type {
   Box,
@@ -5186,6 +5187,19 @@ export class HtmlViewNode extends Node {
         if (url !== null) {
           this._resources.request({ url, kind: 'image', element }, true);
         }
+      }
+      // what a style names that a browser asks for as it is computed: a
+      // cursor's images, and a list image on what is no list item (WPT's
+      // fetch/metadata css-images)
+      for (const url of cursorImages(box.style.cursor)) {
+        this._resources.request({ url, kind: 'image', element }, true);
+      }
+      const list =
+        box.style.display === 'list-item'
+          ? null
+          : urlOf(box.style.listStyleImage);
+      if (list !== null) {
+        this._resources.request({ url: list, kind: 'image', element }, true);
       }
       const border = urlOf(box.style.borderImage.source);
       if (border !== null) {

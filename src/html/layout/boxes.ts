@@ -8977,8 +8977,23 @@ function namesImages(style: ComputedStyle): boolean {
     !!style.backgroundImages ||
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
-    style.mask !== NO_MASK
+    style.mask !== NO_MASK ||
+    // what a browser fetches as the style is computed, used or not: a
+    // cursor's images, and a list image on what is no list item, which a
+    // list item's marker asks for itself (`_contentImages`)
+    (!!style.cursor && style.cursor.includes('url(')) ||
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null)
   );
+}
+
+/** The URLs of a `cursor`'s images, as its value holds them. */
+export function cursorImages(cursor: string | null): string[] {
+  if (!cursor || !cursor.includes('url(')) return [];
+  const out: string[] = [];
+  for (const m of cursor.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+    out.push(m[2]);
+  }
+  return out;
 }
 
 /**

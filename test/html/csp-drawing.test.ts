@@ -53,3 +53,17 @@ test('a paint server in another document is asked for where img-src allows it, a
     asked.join(' '),
   );
 });
+
+test("a cursor's image, and a list image on what is no list item, are asked for as the style is computed", async () => {
+  // a browser fetches what a style names whether it is used or not (WPT's
+  // fetch/metadata css-images): neither was asked for at all
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="cursor: url(/c.png) 2 2, auto"></div>' +
+      '<div style="list-style-image: url(/l.png)"></div>' +
+      '</body></html>',
+    'https://example.test/l.png',
+  );
+  assert.ok(asked.includes('https://example.test/c.png'), asked.join(' '));
+  assert.ok(asked.includes('https://example.test/l.png'), asked.join(' '));
+});
