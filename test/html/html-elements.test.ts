@@ -105,6 +105,39 @@ test('a fieldset is a block container, whatever display it is given', async () =
   assert.strictEqual(displayOf('flex'), 'flex');
 });
 
+test('a fieldset reads back the display it was given, laid out as a block container', async () => {
+  // HTML's rendering section: the used value is a block container's, and
+  // the computed value is what was written, which getComputedStyle reads.
+  // It read the used value, `block` for a table's part or a list item and
+  // `inline-block` for `inline` (fieldset-display.html)
+  const shown = [
+    'table',
+    'table-cell',
+    'list-item',
+    'inline',
+    'inline-table',
+    'ruby',
+    'ruby-text',
+    'block ruby',
+  ];
+  const { node } = await render(
+    shown
+      .map((d) => `<fieldset id="${d}" style="display:${d}">x</fieldset>`)
+      .join('') + '<fieldset id="flow" style="display:flow-root">x</fieldset>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  for (const d of shown) assert.strictEqual(style(d).display, d, d);
+  assert.strictEqual(style('flow').display, 'flow-root');
+  // and the box is still laid out as one
+  const box = (id: string) =>
+    (boxOf(el, id) as unknown as { style: { display: string } }).style.display;
+  assert.strictEqual(box('table'), 'block');
+  assert.strictEqual(box('inline'), 'inline-block');
+  assert.strictEqual(box('ruby'), 'inline-block');
+  assert.strictEqual(box('block ruby'), 'block');
+});
+
 test("a button told to be a table's part is an atomic inline, in no table and no row", async () => {
   // CSS Display 3, 2.4: a layout-internal `display` on a replaced element
   // is handled as `inline`, and a button's box is a widget's, as Blink and

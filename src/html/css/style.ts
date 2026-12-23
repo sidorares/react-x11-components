@@ -1299,6 +1299,11 @@ export interface ComputedStyle {
   /** `display: flow-root`: a block that makes a formatting context of its
    *  own, which is what `display` is then (CSS Display 3, 2.3). */
   flowRoot: boolean;
+  /** The `display` a `<fieldset>` was given where it is laid out as
+   *  another (`settleFieldset`), which `getComputedStyle` reads: the used
+   *  value is the block container's, the computed one what was written.
+   *  Null for every other element. Not inherited. */
+  displayAsWritten: string | null;
   /** `contain` (CSS Containment 2), the `CONTAIN_*` bits it sets, and
    *  those `content-visibility` adds. */
   contain: number;
@@ -2498,6 +2503,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontSizeMath: false,
     mathLengths: null,
     flowRoot: false,
+    displayAsWritten: null,
     contain: 0,
     contentVisibility: 'visible',
     containFromVisibility: 0,
@@ -13740,6 +13746,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'display',
     'rubyKind',
     'flowRoot',
+    'displayAsWritten',
     'webkitBox',
     'grid',
     'gridLanes',
@@ -14888,9 +14895,21 @@ export function settleButton(style: ComputedStyle): void {
  * a row nobody wrote.
  */
 export function settleFieldset(style: ComputedStyle): void {
+  const written = style.display;
+  style.displayAsWritten = null;
+  // a ruby box too: no fix-up pairs what a fieldset holds
+  if (style.rubyKind) {
+    const block = style.display === 'block';
+    style.displayAsWritten =
+      style.rubyKind === 'ruby' ? (block ? 'block ruby' : 'ruby') : style.rubyKind;
+    style.rubyKind = null;
+    style.display = block ? 'block' : 'inline-block';
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':
+      style.displayAsWritten = written;
       style.display = 'inline-block';
       return;
     case 'list-item':
@@ -14903,6 +14922,7 @@ export function settleFieldset(style: ComputedStyle): void {
     case 'table-caption':
     case 'table-column':
     case 'table-column-group':
+      style.displayAsWritten = written;
       style.display = 'block';
       return;
     default:
