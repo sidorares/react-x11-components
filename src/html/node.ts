@@ -17087,6 +17087,9 @@ export class HtmlViewNode extends Node {
       scrollable,
       scrolled: this._scrolledLast.get(el) ?? 0,
       rtl: style.direction === 'rtl',
+      // which a logical edge is read in: the element's own, since a box in
+      // a vertical flow's frame has a turned style
+      writingMode: this._styleOf(el)?.writingMode ?? style.writingMode,
       // and the position option an anchored container was placed by
       fallback: style.anchoredContainer
         ? (ANCHOR_FALLBACK.get(box) ?? null)
