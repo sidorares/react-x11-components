@@ -8128,6 +8128,14 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  What a window or a location of another origin hands out — `postMessage`,
+  `close`, `replace`, the accessors' getters and `href`'s setter — is made
+  once for each of them, named and of the length the IDL gives it, as a
+  realm's CrossOriginPropertyDescriptorMap holds it (HTML 7.2.3.4):
+  `crossOriginWindow` and `crossWindow` write their accessors as getters for
+  that, and `postMessage` is theirs, which forwards to `post()`, never the
+  function `post()` makes. **Anything new handed across origins is made
+  once, by name**.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a
@@ -8643,7 +8651,12 @@ order.
   current entry of its origin) — an index, a key looked up, `canGoBack`,
   `back()` — while `history` counts and steps through all of them; with no
   session the two are one list, which is why every test of a document's
-  own history passed either way. A frame's initial `about:blank` has its
+  own history passed either way. A scroll restoration mode is an entry's
+  (`SessionEntry.manual`, HTML 7.4.1), which a same-document push or replace
+  copies and a traversal reads, so **anything that makes a session record
+  of an entry keeps `manual`** (`sessionRecordOf`, `seedEntry`,
+  `writeSession`), or a page's `manual` comes back `auto` from a step.
+  A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
@@ -11179,6 +11192,13 @@ referrer-policy/css-integration/svg appends one 400px drawing a property,
 and every one past the fold asked for nothing. A rule's are still the
 paint's to ask, since no drawing's cascade runs before its paint, and so is
 anything a script names after the drawing was scanned.
+
+**A style's images are asked for as the boxes are built, used or not**
+(`_requestBackgrounds`, over `namesImages`), as a browser fetches what a
+computed style names: a background, a border image, a mask and a list image
+on what is no list item, whose marker asks for nothing. A list image
+inherits, so **anything new `namesImages` asks of an inherited property
+costs a request a box**, which the store answers from its first ask.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

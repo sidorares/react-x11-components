@@ -54,6 +54,32 @@ test('a paint server in another document is asked for where img-src allows it, a
   );
 });
 
+test('a list image on what is no list item is asked for as the style is computed', async () => {
+  // a browser fetches what a style names whether it is used or not (WPT's
+  // fetch/metadata css-images): it was not asked for at all
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="list-style-image: url(/l.png)"></div>' +
+      '</body></html>',
+    'https://example.test/l.png',
+  );
+  assert.ok(asked.includes('https://example.test/l.png'), asked.join(' '));
+});
+
+test("a filter naming another document's <filter> asks for that document, and one in this document nothing", async () => {
+  // a browser fetches it as an image, which img-src holds it to (WPT's
+  // content-security-policy img-src/css-filter-blocked)
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="filter: url(filter.svg#bar)">a</div>' +
+      '<div style="filter: url(#here)">b</div>' +
+      '</body></html>',
+    'https://example.test/filter.svg',
+  );
+  assert.ok(asked.includes('https://example.test/filter.svg'), asked.join(' '));
+  assert.ok(!asked.some((u) => u.includes('#')), asked.join(' '));
+});
+
 /** The URLs a document asks its host for, as it renders. */
 async function askedBy(source: string, want: string): Promise<string[]> {
   const asked: string[] = [];

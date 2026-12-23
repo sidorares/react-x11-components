@@ -6880,6 +6880,22 @@ test('a matrix that cannot be taken apart is a step, and accumulated onto is rep
   );
 });
 
+test('a translation by a percentage, accumulated onto a matrix, is kept in front of what the matrices accumulate to', () => {
+  // CSS Transforms 2, 16 (WPT's translate-matrix-zoom-anim-accumulated-
+  // computed): no box flattens a percentage, so the whole was no value
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const out = addField(
+    'transform',
+    list('translateX(10%)'),
+    list('matrix(1, 0, 0, 1, 25, 50)'),
+    true,
+  ) as unknown[] | undefined;
+  assert.ok(out, 'it accumulates');
+  assert.strictEqual(out.length, 2);
+  assert.ok('by' in (out[0] as object), 'the translation stays a translation');
+});
+
 test('a layout a page forces again and again in one task styles no element whose transition is not due, and the transition goes on to its end', async (t) => {
   // A page's task holds the clock, so nothing a transition makes of an
   // element moves until the task is over. Speedometer's NewsSite steps

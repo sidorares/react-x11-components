@@ -10,7 +10,10 @@ import { createElement as h } from 'react';
 import { cleanup, renderX11 } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
-import { shapeOutsideSpecified } from '../../src/html/css/shape-outside.js';
+import {
+  shapeOutsideSpecified,
+  shapeThresholdComputed,
+} from '../../src/html/css/shape-outside.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { FONTS, metric, render, scriptedPage, view } from './harness.js';
 
@@ -355,6 +358,38 @@ nodeTest(
     );
   },
 );
+
+test('a clip-path circle says no centre it was not given, and its radius run below nought is nought', async () => {
+  // CSS Shapes 1, 4.1: an easing that overshoots takes a radius past its
+  // ends, and one below nought is nought; and a centre the value did not
+  // say is not written (WPT's css-masking/clip-path/interpolation)
+  const [given, run] = (await inPage(
+    `var g = comp('clip-path', 'circle(10px)');
+     d.style.cssText = 'font-size: 10px';
+     var a = d.animate([{ clipPath: 'circle(10px)' }, { clipPath: 'circle(20px)' }],
+       { duration: 1000, easing: 'cubic-bezier(0.5, -3, 0.5, -3)' });
+     a.pause(); a.currentTime = 500;
+     return [g, getComputedStyle(d).clipPath];`,
+  )) as string[];
+  assert.equal(given, 'circle(10px)');
+  assert.equal(run, 'circle(0px)');
+});
+
+nodeTest('shape-image-threshold reads any calculation of numbers', () => {
+  // only one `calc()` of a quotient was read (WPT's
+  // shape-image-threshold-001)
+  assert.equal(shapeThresholdComputed('calc(10/100 + 30/100)'), 0.4);
+  assert.equal(shapeThresholdComputed('calc(10/100)'), 0.1);
+});
+
+test('clip: rect() takes a calculation for a side', async () => {
+  // a side's parentheses ended the `rect()`, and its spaces split it (WPT's
+  // css-masking/parsing/clip-computed)
+  const [clip] = (await inPage(
+    "return [comp('clip', 'rect(10px, 20px, calc(-1em + 10px), 1em)')];",
+  )) as string[];
+  assert.equal(clip, 'rect(10px, 20px, 0px, 10px)');
+});
 
 nodeTest("a circle's and an ellipse's radius may be a corner's", () => {
   // CSS Shapes 2, 3.2: `closest-corner` and `farthest-corner`, which the
