@@ -185,8 +185,9 @@ function mount(
         ...(rect.clip && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
-        // a mount nothing of shows takes no input either
-        pointerEvents: rect.hidden ? 'none' : 'box-none',
+        // a mount nothing of shows takes no input either, nor does one of
+        // an inert frame, whose pointer is the document's around it
+        pointerEvents: rect.hidden || rect.inert ? 'none' : 'box-none',
       },
     },
     hx(

@@ -82,6 +82,7 @@ import type { Element } from 'domhandler';
 
 import { covers, shownBy } from './controls.js';
 import { attr, isElement, tagOf } from './dom.js';
+import { isInert } from './focus.js';
 import type { ComputedStyle } from './css/style.js';
 import { CONTAIN_SIZE, masked } from './css/style.js';
 import {
@@ -473,6 +474,10 @@ export interface EmbeddedRect {
    * box, through the filter (`embeddedRectsOf`'s `filtered`).
    */
   veiled?: true;
+  /** Set where the element is inert (HTML 6.3): what is mounted takes no
+   *  pointer, which goes to the document around it, as nothing inside an
+   *  inert frame is hit (WPT's inert-iframe-hittest). */
+  inert?: true;
   /**
    * Set where the element is in a box fixed to the viewport: the rect is
    * where layout put it, at the document's top, and what is mounted goes in
@@ -547,6 +552,7 @@ export function embeddedRectsOf(
     const rect: EmbeddedRect = {
       ...at,
       ...(veiled && { veiled: true as const }),
+      ...(isInert(placed.element) && { inert: true as const }),
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
       kind: tagOf(placed.element) as EmbeddedKind,
       preferredScheme: preferred(box.style),

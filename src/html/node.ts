@@ -29624,6 +29624,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
       p.opacity !== q.opacity ||
       p.hidden !== q.hidden ||
       p.veiled !== q.veiled ||
+      p.inert !== q.inert ||
       p.zoom !== q.zoom ||
       p.atViewport !== q.atViewport ||
       p.held !== q.held ||

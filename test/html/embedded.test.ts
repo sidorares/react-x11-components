@@ -2812,3 +2812,24 @@ scripted(
     await until('navigated Other');
   },
 );
+
+test("an inert frame's mount takes no pointer, which is the document's around it", async () => {
+  // HTML 6.3: nothing in an inert frame is hit (WPT's inert-iframe-hittest)
+  const { asked } = await renderEmbedded(
+    '<style>body{margin:0}</style>' +
+      '<iframe id="f" inert width="100" height="50" style="border:0"></iframe>' +
+      '<iframe id="g" width="100" height="50" style="border:0"></iframe>',
+  );
+  const of = (id: string) =>
+    asked.filter((r) => r.element.attribs.id === id).at(-1)!;
+  assert.strictEqual(of('f').inert, true);
+  assert.strictEqual(of('g').inert, undefined);
+  const style = (id: string) =>
+    (
+      portOf(mounted(id)!) as unknown as {
+        props: { style: { pointerEvents?: string } };
+      }
+    ).props.style.pointerEvents;
+  assert.strictEqual(style('f'), 'none');
+  assert.strictEqual(style('g'), 'box-none');
+});
