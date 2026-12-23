@@ -57299,6 +57299,9 @@ export function installDom(
     /** `history.scrollRestoration`: whether a traversal restores where the
      *  entry it goes to was scrolled to. */
     restoration: 'auto' | 'manual';
+    /** The navigation of a `javascript:` URL whose task has yet to run,
+     *  which a navigation to another document takes the place of. */
+    javascriptNav?: object | null;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -58941,6 +58944,12 @@ export function installDom(
         s.ctx.ran?.();
       }
     };
+    // its navigation, which a later navigation of the navigable to another
+    // document takes the place of before its task runs (HTML 7.4.2.2,
+    // "navigate to a javascript: URL": the ongoing navigation is no longer
+    // its navigation ID)
+    const id = {};
+    s.javascriptNav = id;
     if (now) queueMicrotask(run);
     else {
       call('loadDelayed', true);
@@ -58948,6 +58957,8 @@ export function installDom(
     }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      if (s.javascriptNav !== id) return;
+      s.javascriptNav = null;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
         // the documents it unloads are not asked first: no `beforeunload`
@@ -59022,6 +59033,9 @@ export function installDom(
     // a `submit()` aimed at a frame is where the frame goes, as every
     // engine has it
     if (!fragment && !downloading) cancelPlanned(s);
+    // and the `javascript:` URL it was sent to before, whose task has yet
+    // to run (`navigateToJavascript`)
+    if (!fragment) s.javascriptNav = null;
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
