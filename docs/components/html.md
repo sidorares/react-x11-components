@@ -2236,6 +2236,9 @@ them, and to another peer the host can reach.
   loops, offsets and durations, gains, delays, biquad and IIR filters,
   stereo panners, wave shapers, channel splitters and mergers, and each
   `AudioParam`'s automation with what is connected to it added.
+  A buffer source starts at the frame its start falls in to within a hair,
+  and past its last frame goes on along the line through its last two, as
+  browsers have it, so buffers played one after another meet.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
   A delay puts out the channels of what it is putting out, one of silence

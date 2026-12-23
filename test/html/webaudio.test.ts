@@ -400,8 +400,9 @@ test('an offline context renders its graph a quantum at a time: sources, gains, 
     1,
     1,
     0,
-    // half speed: each frame of the buffer and the halfway point between
-    [0, 0.5, 1, 1.5, 2, 2.5, 3, 1.5],
+    // half speed: each frame of the buffer and the halfway point between,
+    // and past the last the line through the last two going on
+    [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
     [0, 0.25, 0.5, 0.75, 1],
     true,
   ]);
@@ -680,6 +681,36 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
       toneOut.getChannelData(0)[1] !== 0, Array.from(played.getChannelData(0).slice(0, 4))]);
   `);
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
+});
+
+test('buffers played one after another meet where the wave does, whatever their rate and however near a frame each starts', async () => {
+  // Web Audio 1, 1.9.5, as WPT's sub-sample-buffer-stitching has it: a
+  // start of k / 44100 seconds is a hair past frame k, which ended the
+  // source unplayed, and a buffer at another rate runs on past its last
+  // frame along the line through its last two
+  const r = await said(`
+    const stitched = async (bufferRate) => {
+      const ctx = new OfflineAudioContext(1, 3000, 44100);
+      const omega = (2 * Math.PI * 440) / bufferRate;
+      for (let k = 0; k < 3000; k += 30) {
+        const buffer = new AudioBuffer({ length: 30, sampleRate: bufferRate });
+        const data = new Float32Array(30);
+        for (let i = 0; i < 30; i += 1) data[i] = Math.sin(omega * (k + i));
+        buffer.copyToChannel(data, 0);
+        const src = new AudioBufferSourceNode(ctx, { buffer });
+        src.connect(ctx.destination);
+        src.start(k / bufferRate);
+      }
+      const out = (await ctx.startRendering()).getChannelData(0);
+      let worst = 0;
+      for (let i = 0; i < 2900; i += 1) {
+        worst = Math.max(worst, Math.abs(out[i] - Math.sin((2 * Math.PI * 440 * i) / 44100)));
+      }
+      return worst;
+    };
+    out([(await stitched(44100)) < 1e-4, (await stitched(43800)) < 4e-3]);
+  `);
+  assert.deepEqual(r, [true, true]);
 });
 
 test('a buffer source played backwards loops the way it plays, and enters its buffer from past the end', async () => {
