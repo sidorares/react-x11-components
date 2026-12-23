@@ -1351,6 +1351,27 @@ test("a frame's document with no script hears its window's load, its <body onloa
   );
 });
 
+test("a History member called on a same-origin frame's History acts in the frame", async () => {
+  // HTML 7.4.3, the relevant realm: WPT's history_go_zero_which_document
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html" onload="' +
+      'var h = this.contentWindow.history;' +
+      "History.prototype.pushState.call(h, null, '', '#x');" +
+      "document.getElementById('out').textContent = [this.contentWindow.location.hash," +
+      " location.hash, Object.getOwnPropertyDescriptor(History.prototype, 'length').get.call(h)," +
+      " History.prototype.pushState.length].join('|')\"></iframe>",
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '#x||2|2',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document of another origin whose one script is its <body onload> runs it", async () => {
   // a \`data:\` page, opaque, which the page's realm runs nothing of: it took
   // no realm of its own, having no \`<script>\`, and its handler never ran

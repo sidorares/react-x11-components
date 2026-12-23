@@ -60518,6 +60518,69 @@ export function installDom(
     value: 'History',
     configurable: true,
   });
+  // a `History` of another realm of the page's — a same-origin frame's — is
+  // one too, and a member called on it acts in its own realm (HTML 7.4.3,
+  // the relevant realm's): `History.prototype.go.call(frame.history, 0)`
+  // reloads the frame. Its realm's own member is on its prototype
+  const inOtherRealm = (
+    h: Any,
+    name: string,
+    kind: 'get' | 'set' | 'value',
+  ) => {
+    if (historySessions.has(h) || h === null || typeof h !== 'object') {
+      return null;
+    }
+    const proto = Object.getPrototypeOf(h);
+    if (!proto || proto === History.prototype) return null;
+    const d = Object.getOwnPropertyDescriptor(proto, name);
+    const theirs = d?.[kind];
+    if (typeof theirs !== 'function') return null;
+    if (proto[Symbol.toStringTag] !== 'History') return null;
+    return theirs;
+  };
+  for (const name of Object.getOwnPropertyNames(History.prototype)) {
+    if (name === 'constructor') continue;
+    const d = Object.getOwnPropertyDescriptor(History.prototype, name)!;
+    const forward = (kind: 'get' | 'set' | 'value', ours: Any) =>
+      function (this: Any, ...args: Any[]): Any {
+        const theirs = inOtherRealm(this, name, kind);
+        return reflectApply(theirs ?? ours, this, args);
+      };
+    if (typeof d.value === 'function') {
+      const ours = d.value;
+      d.value = { [name]: forward('value', ours) }[name];
+      // of the IDL's length: `pushState`'s and `replaceState`'s URL is
+      // optional
+      Object.defineProperty(d.value, 'length', {
+        value:
+          name === 'pushState' || name === 'replaceState' ? 2 : ours.length,
+      });
+    } else {
+      if (d.get) {
+        const ours = d.get;
+        d.get = Object.getOwnPropertyDescriptor(
+          {
+            get [name]() {
+              return reflectApply(forward('get', ours), this, []);
+            },
+          },
+          name,
+        )!.get;
+      }
+      if (d.set) {
+        const ours = d.set;
+        d.set = Object.getOwnPropertyDescriptor(
+          {
+            set [name](v: Any) {
+              reflectApply(forward('set', ours), this, [v]);
+            },
+          },
+          name,
+        )!.set;
+      }
+    }
+    Object.defineProperty(History.prototype, name, d);
+  }
 
   /** A window's session history, and its `history` and `navigation`. */
   const makeSession = (
