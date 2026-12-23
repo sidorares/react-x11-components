@@ -152,6 +152,34 @@ metric(
 );
 
 metric(
+  "a table's cell is as narrow as its text breaks after its spaces",
+  async () => {
+    // a cell's min-content width was read off its laid-out words, and the
+    // spaces break-spaces keeps are laid out as no-break spaces, so its text
+    // was one word, and the table as wide as all of it (WPT's
+    // ws-break-spaces-applies-to-006 and -007)
+    const { node } = await render(
+      '<style>body{margin:0} div{font:10px monospace;' +
+        'white-space:break-spaces}</style>' +
+        '<div id="t" style="display:table;width:4ch"><div id="c" ' +
+        'style="display:table-cell">123    8</div></div>' +
+        '<div id="i" style="display:inline-table;width:4ch">123    8</div>',
+    );
+    const el = view(node);
+    const lines = (id: string) => linesOf(boxOf(el, id) as unknown as Lined);
+    const width = (id: string) => boxOf(el, id).width;
+    assert.deepEqual(lines('c'), [
+      [0, 4],
+      [4, 8],
+    ]);
+    assert.ok(Math.abs(width('t') - width('c')) < 0.01, `${width('t')}`);
+    assert.ok(width('t') < 30, `the table is ${width('t')} wide`);
+    // and an inline table's, its cell anonymous
+    assert.ok(width('i') < 30, `the inline table is ${width('i')} wide`);
+  },
+);
+
+metric(
   "a wrapped line's spaces take room, so right alignment keeps it off the edge",
   async () => {
     const { node } = await render(

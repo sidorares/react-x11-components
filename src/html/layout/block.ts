@@ -9905,7 +9905,13 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0
+    style.textIndent !== 0 ||
+    // `break-spaces` keeps its spaces where a line ends and breaks after
+    // each, so they hang nowhere, and the layout a block keeps has them as
+    // no-break spaces (`layoutBreakSpaces`), which read as one word: a
+    // table's cell read so was as wide as its whole text, and its table
+    // with it (WPT's ws-break-spaces-applies-to-006)
+    style.breakSpaces
   ) {
     return null;
   }
