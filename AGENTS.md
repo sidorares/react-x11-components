@@ -10474,7 +10474,7 @@ a `<link>` in a drawing all the same: that is its preload scanner, which goes
 with `doHtmlPreloadScanning=false`, and nothing comes of it. Seven things are
 load-bearing.
 
-- **Only what `MARKED` names says.** All else in a drawing is told by its name,
+- **Only what `MARKED` names says.** Besides an `<mglyph>` or a `<malignmark>` straight in a MathML text integration point, which is MathML's there (the tree construction dispatcher) where a walk up would say HTML: the parser marks it. All else in a drawing is told by its name,
   as it was. Marking everything is no small change: `wrap` picks another class,
   and `sheet` is on the facade's `HTMLStyleElement` alone. **Anything new that
   reads an HTML element by a name a drawing can hold asks `isForeign`, and the
