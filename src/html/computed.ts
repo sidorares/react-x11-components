@@ -1092,7 +1092,7 @@ function clipPathText(path: ClipPath | null, scale: number): string {
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
   if (path.shape === 'basic' && path.basic) {
-    shape = basicShapeText(path.basic, scale);
+    shape = basicShapeText(path.basic, scale, path.atGiven !== false);
   } else if (path.shape === 'polygon' && path.points) {
     const points: string[] = [];
     for (let i = 0; i + 1 < path.points.length; i += 2) {
@@ -1223,9 +1223,25 @@ function objectViewBoxText(view: ObjectViewBox | null, scale: number): string {
 
 /** A basic shape's computed value: `shape()` command by command, the rest
  *  by their lengths and positions. */
-function basicShapeText(basic: BasicShape, scale: number): string | null {
+function basicShapeText(
+  basic: BasicShape,
+  scale: number,
+  /** Whether the value said where a circle or an ellipse is. */
+  said = true,
+): string | null {
   const L = (v: Len) => len(v, scale);
   const at = (c: Coord) => `${L(c[0])} ${L(c[1])}`;
+  if (!said && (basic.kind === 'circle' || basic.kind === 'ellipse')) {
+    const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
+    if (basic.kind === 'circle') {
+      return basic.r === 'closest-side'
+        ? 'circle()'
+        : `circle(${radius(basic.r)})`;
+    }
+    return basic.rx === 'closest-side' && basic.ry === 'closest-side'
+      ? 'ellipse()'
+      : `ellipse(${radius(basic.rx)} ${radius(basic.ry)})`;
+  }
   const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
   switch (basic.kind) {
     case 'shape':

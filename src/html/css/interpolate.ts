@@ -231,12 +231,22 @@ export function interpolateField(
       );
     case 'cornerShape':
       return interpolateCornerShapes(a as CornerShapes, b as CornerShapes, q);
-    case 'clipPath':
-      return interpolateClipPaths(
-        a as ClipPath | null,
-        b as ClipPath | null,
-        q,
-      );
+    case 'clipPath': {
+      // where a circle is said where either end said it, as `shapeOutside`
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+        return interpolateClipPaths(
+          a as ClipPath | null,
+          b as ClipPath | null,
+          q,
+        );
+      }
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && givenX === false && givenY === false
+        ? { ...out, atGiven: false }
+        : out;
+    }
     // a shape as `clip-path`'s goes, an image over at the middle, and
     // where a circle is said where either end said it
     case 'shapeOutside': {
@@ -603,7 +613,32 @@ function interpolateClipPaths(
     if (shape === undefined) return undefined;
     return { ...a!, basic: { kind: 'shape', shape } };
   }
-  return mix(a, b, q);
+  return clampRadii(mix(a, b, q));
+}
+
+/** A circle's or an ellipse's radius run past either end, by an easing that
+ *  overshoots, is no less than nought (CSS Shapes 1, 4.1): a length that
+ *  comes to less is nought, and one with a percentage in it is left to its
+ *  used value, which is clamped where it is drawn. */
+function clampRadii(value: unknown): unknown {
+  const clip = value as ClipPath | undefined;
+  const basic = clip?.shape === 'basic' ? (clip.basic as unknown) : null;
+  const shape = basic as {
+    kind: string;
+    r?: unknown;
+    rx?: unknown;
+    ry?: unknown;
+  } | null;
+  if (!shape || (shape.kind !== 'circle' && shape.kind !== 'ellipse')) {
+    return value;
+  }
+  const floor = (r: unknown): unknown =>
+    typeof r === 'number' && r < 0 ? 0 : r;
+  const next =
+    shape.kind === 'circle'
+      ? { ...shape, r: floor(shape.r) }
+      : { ...shape, rx: floor(shape.rx), ry: floor(shape.ry) };
+  return { ...clip, basic: next };
 }
 
 /** Two basic shapes of `offset-path` between, as `shape-outside` runs
