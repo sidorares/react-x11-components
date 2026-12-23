@@ -12513,6 +12513,14 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**A backdrop filter of one `url()` is its `<filter>` run over what is read
+back** (`backdropUrl`, `readBackdrop`'s `url`): compiled for the box's border
+box as a box's own `filter` is (`compileFor`), and run as a graph step over
+the backdrop's read, where no context's `filter` runs one; its version is in
+the read's key, so a page's change to the `<filter>` reads again. Only where
+the backdrop is read back: a context that filters a backdrop itself draws
+none for a `url()` yet.
+
 **Where backdrops are read back, one waits for the earlier ones it meets**
 (`BackdropPaint.waiting`, the `ready` in `makeBackdrop`'s key): each read
 is a paint away, and a box read while an earlier box's backdrop was on its
