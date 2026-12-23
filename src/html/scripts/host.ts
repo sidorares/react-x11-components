@@ -13541,7 +13541,9 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' || pseudo === 'picker(select)'
+            pseudo === 'backdrop' ||
+              pseudo === 'picker(select)' ||
+              pseudo === 'placeholder'
               ? null
               : pseudo,
           ) ?? ''
