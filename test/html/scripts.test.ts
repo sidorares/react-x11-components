@@ -15648,6 +15648,26 @@ test('a fragment navigation tells popstate at once, and hashchange a task on, on
   );
 });
 
+test("location.hash set to the fragment the address has, as parsed, navigates nowhere, and one that differs only in its escapes' case does", async () => {
+  // whatwg/html#7386 (WPT's same-hash): `te<st` parses to the `te%3Cst`
+  // there, and `te%3cst` is another fragment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onpopstate = function () { r.push("pop " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "te<st"; location.hash = "#te%3Cst"; location.hash = "te<st";' +
+      '  location.hash = "te%3cst";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'pop #te%3Cst|pop #te%3cst',
+  );
+});
+
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
   // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
   // WPT's *_too_many_calls tests look for
