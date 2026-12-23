@@ -1311,6 +1311,25 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
+  // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
+  // a frame's `<body onload="top.go()">`, which nothing ever ran
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe id="f" src="f.html" onload="r.push(\'frame\', typeof this.contentWindow.onload);' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<body onload="parent.r.push(\'window\')">x</body>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'window|frame|function',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
