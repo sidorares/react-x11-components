@@ -362,24 +362,29 @@ export function useForms(options: FormsOptions): Forms {
   // and its undo. Keyed by position, each move mounted a new one, and a
   // page whose stylesheet landed while someone was typing lost the field
   // from under them. Nor by how many resets there have been: see `press`.
+  // The elements whose widget went with the focus in it this commit, which
+  // one that comes for them takes (`gone`, `came`).
+  const swapping = React.useRef(new Set<Element>()).current;
   const widgets = React.useMemo(
     () =>
       new WidgetBoxes({
         gone: (el) => {
           // a field that unmounts with the focus is forgotten rather than
-          // blurred, and the document is told it went — but for one still
-          // in the document, whose widget is going for another, as a
-          // change of its `type` swaps it: the focus is owed to the
-          // element, and the widget that comes for it takes it with
-          // nothing told (`settleFocus`), or the rendering update's fixup
-          // lets it go where none comes
+          // blurred, and the document is told it went — but for one whose
+          // widget goes for another in the same commit, as a change of its
+          // `type` swaps it: the one that comes takes the focus with
+          // nothing told (`came`, then `settleFocus`). Which it is, only
+          // the end of the commit says, since a ref's `null` comes before
+          // the next one's node
           const node = view.current;
-          if (node?.focusedElement === el) {
-            if (connected(el)) {
-              owedTo.current = el;
-              lostTo.current = null;
-            } else node.setFocus(null);
-          }
+          if (node?.focusedElement === el && connected(el)) {
+            swapping.add(el);
+            queueMicrotask(() => {
+              if (swapping.delete(el) && view.current?.focusedElement === el) {
+                view.current.setFocus(null);
+              }
+            });
+          } else if (node?.focusedElement === el) node.setFocus(null);
           // and a select's menu goes with its widget
           if (picker.current === el) pickerChanged(el, false);
         },
@@ -392,6 +397,12 @@ export function useForms(options: FormsOptions): Forms {
           if (field) forms.keepSelection(el, selectionOf(field));
         },
         came: (el) => {
+          // a widget that came for one that went with the focus in it
+          // takes the focus, owed to the element (`gone`)
+          if (swapping.delete(el)) {
+            owedTo.current = el;
+            lostTo.current = null;
+          }
           // A menu a script asked for before its widget was mounted, by a
           // core whose select turns out to keep its menu to itself: no
           // menu is down, and `:open` says so.
