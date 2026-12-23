@@ -2219,8 +2219,7 @@ function isSelector(s: string, supports = false): boolean {
               // 3.2.2), not a user action's either: WPT's parse-slotted
               (shadowed !== 'slotted' &&
                 USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
-              (shadowed === 'part' &&
-                !STRUCTURAL.test(readIdent(s, i + 1).value)) ||
+              (shadowed !== null && followsShadow(shadowed, s, i, supports)) ||
               (transition &&
                 asciiLower(readIdent(s, i + 1).value) === 'only-child') ||
               // a scroll button's state (CSS Overflow 5, 4.1)
@@ -2234,9 +2233,12 @@ function isSelector(s: string, supports = false): boolean {
               (supports &&
                 endedBy === 'details-content' &&
                 !STRUCTURAL.test(readIdent(s, i + 1).value))
-            : (shadowed !== null &&
+            : (shadowed === 'part' &&
                 (TREE_ABIDING.test(readIdent(s, i + 2).value) ||
-                  HIGHLIGHTS.test(readIdent(s, i + 2).value))) ||
+                  HIGHLIGHTS.test(readIdent(s, i + 2).value) ||
+                  AFTER_PART.test(readIdent(s, i + 2).value))) ||
+              (shadowed === 'slotted' &&
+                AFTER_SLOTTED.test(readIdent(s, i + 2).value)) ||
               // a `::marker` of a `::before` or an `::after`, which a rule
               // styles too (`splitPseudoElement`)
               ((supports || endedBy === 'before' || endedBy === 'after') &&
@@ -2342,17 +2344,18 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // a `::slotted()` takes one compound selector, and nothing else
+          // a `::slotted()`, a `:host()` and a `:host-context()` take one
+          // compound selector, and nothing else (CSS Scoping 1, 3.2)
           if (
-            element &&
-            lower === 'slotted' &&
+            (element
+              ? lower === 'slotted'
+              : lower === 'host' || lower === 'host-context') &&
             !listedSelectorsFit(lower, s.slice(i + 1, end - 1))
           ) {
             return false;
           }
           // `::picker()` and `::scroll-button()` name what they are of
           if (
-            supports &&
             element &&
             ELEMENT_ARGUMENT.has(lower) &&
             !/\S/.test(s.slice(i + 1, end - 1))
@@ -2362,7 +2365,7 @@ function isSelector(s: string, supports = false): boolean {
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
         else if (element && lower === 'slotted') return false;
-        else if (supports && element && ELEMENT_ARGUMENT.has(lower)) {
+        else if (element && ELEMENT_ARGUMENT.has(lower)) {
           return false;
         }
       } else {
@@ -2418,7 +2421,9 @@ function listedSelectorsFit(
     default:
       return true;
   }
-  return splitTopLevelCommas(list).every((entry) => {
+  const entries = splitTopLevelCommas(list);
+  if (compound && entries.length !== 1) return false;
+  return entries.every((entry) => {
     let one = entry.trim();
     if (relative && /^[>+~]/.test(one)) one = one.slice(1).trim();
     return (
@@ -2578,6 +2583,8 @@ const PSEUDO_ELEMENTS = new Set([
   'target-text',
   'highlight',
   'details-content',
+  // a find-in-page match (CSS Pseudo 4, 3.4)
+  'search-text',
   // an option's mark in a customizable select, its button's icon and its
   // drop-down's picker (CSS UI 4)
   'checkmark',
@@ -2676,6 +2683,9 @@ const PSEUDO_CLASSES = new Set([
   'placeholder-shown',
   'playing',
   'popover-open',
+  // a WebXR DOM overlay's root, which no session here shows (WebXR DOM
+  // Overlays, 3)
+  'xr-overlay',
   'navigation-source',
   'read-only',
   'read-write',
@@ -2793,6 +2803,60 @@ const USER_ACTIONS = /^(?:hover|active|focus|focus-visible|focus-within)$/i;
  *  `::backdrop` is in the top layer (CSS Position 4, 3.1). */
 const TREE_ABIDING =
   /^(?:before|after|marker|placeholder|file-selector-button|backdrop|first-line|first-letter|selection)$/i;
+
+/** The pseudo-elements beside the tree-abiding ones and the highlights
+ *  that may follow `::part()` (WPT's pseudo-elements-after-part). */
+const AFTER_PART =
+  /^(?:cue|details-content|search-text|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+
+/** The pseudo-elements that may follow `::slotted()`: those of an element's
+ *  box, and not the ones of its text, `::first-line` and `::selection`
+ *  (CSS Scoping 1, 3.2.2; WPT's slotted-parsing). */
+const AFTER_SLOTTED =
+  /^(?:before|after|marker|placeholder|file-selector-button|details-content|picker|picker-icon|scroll-marker|scroll-marker-group|scroll-button)$/i;
+
+/** The pseudo-classes no `::part()` may be followed by besides the
+ *  structural ones: those of a shadow tree's host, and a page's. */
+const NOT_AFTER_PART = /^(?:host|host-context|scope|left|right|first)$/i;
+
+/**
+ * Whether the pseudo-class at `at` (its colon) may follow a `::part()` or a
+ * `::slotted()`. A `::part()` takes any but the structural ones and the
+ * host's, and a `:not()` of what it takes; a `::slotted()` none. Both take
+ * an `:is()` and a `:where()`, which forgive what may not follow them, so
+ * `selector()` asks that each entry may.
+ */
+function followsShadow(
+  shadowed: string,
+  s: string,
+  at: number,
+  supports: boolean,
+): boolean {
+  const name = readIdent(s, at + 1);
+  const lower = asciiLower(name.value);
+  const pseudo = shadowed === 'part' ? '::part(a)' : '::slotted(*)';
+  const entries = (): string[] => {
+    if (s[name.end] !== '(') return [];
+    const end = componentEnd(s, name.end);
+    return splitTopLevelCommas(s.slice(name.end + 1, end - 1));
+  };
+  if (lower === 'is' || lower === 'where') {
+    if (!supports) return true;
+    const list = entries();
+    return (
+      list.length > 0 &&
+      list.every((e) => e.trim() !== '' && isSelector(pseudo + e.trim(), true))
+    );
+  }
+  if (shadowed !== 'part') return false;
+  if (STRUCTURAL.test(lower) || NOT_AFTER_PART.test(lower)) return false;
+  if (lower === 'not') {
+    return entries().every(
+      (e) => e.trim() !== '' && isSelector(pseudo + e.trim(), supports),
+    );
+  }
+  return true;
+}
 
 /** The pseudo-classes that ask where an element is among its siblings,
  *  which no `::part()` may be followed by: a part is a part wherever it
