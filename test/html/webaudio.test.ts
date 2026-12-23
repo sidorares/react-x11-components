@@ -1269,6 +1269,40 @@ test('what a worklet’s port posts reaches the page made in the page’s realm,
   ]);
 });
 
+test('a worklet’s port moves buffers alone: an array or a typed array in its transfer list is a DataCloneError', async () => {
+  // HTML 2.7.3, as WPT's audioworkletprocessor-process-frozen-array has it
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module(\`
+      registerProcessor('moves', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const tries = (list) => {
+            try { this.port.postMessage(1, list); return 'none'; } catch (e) { return e.name; }
+          };
+          const data = new Float32Array(4);
+          this.port.postMessage([tries([[1]]), tries([data]), tries([data.buffer]),
+            tries({ transfer: [data.buffer, data.buffer] })]);
+        }
+      });
+    \`));
+    const node = new AudioWorkletNode(ctx, 'moves');
+    const got = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => { if (Array.isArray(e.data)) { got.push(e.data); go(); } };
+    });
+    out(got[0]);
+  `);
+  assert.deepEqual(r, [
+    'DataCloneError',
+    'DataCloneError',
+    'none',
+    'DataCloneError',
+  ]);
+});
+
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
   // the scope's own hooks are fixed before any module runs, so this one is
   // put in from outside, standing in for a hook that ever slipped: what it
