@@ -324,6 +324,9 @@ export function declarationTaken(
   return cascadeTakes(prop, value);
 }
 
+/** A tree-counting function, which is a number (CSS Values 5, 9). */
+const TREE_COUNTING = /(?<![\w-])sibling-(?:index|count)\(\s*\)/gi;
+
 /** The properties whose value is one colour: not `border-color`, which
  *  takes up to four. */
 const PLAIN_COLOR =
@@ -480,7 +483,17 @@ export function specifiedValue(
     /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
     !ALIGN_SPECIFIED.has(name)
   ) {
-    return specifiedMath(name, value);
+    const math = specifiedMath(name, value);
+    // and a colour by its grammar with each a number, as it is: a channel
+    // that comes to a length is none (WPT's calc-sibling-function-parsing)
+    if (
+      math === undefined &&
+      PLAIN_COLOR.test(name) &&
+      colorValid(value.replace(TREE_COUNTING, '1')) === false
+    ) {
+      return null;
+    }
+    return math;
   }
   // a number of pixels with no unit, where WebKit took one
   // (`webkitLengths`)

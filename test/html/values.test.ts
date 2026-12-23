@@ -6687,3 +6687,20 @@ test('a registered property of the universal syntax that is invalid at computed-
     [undefined, undefined, '4px'],
   );
 });
+
+test('a colour with a tree-counting function is judged by its grammar, the function a number', () => {
+  // CSS Values 5, 9 (WPT's calc-sibling-function-parsing): a channel
+  // that comes to a length was kept as written
+  assert.strictEqual(
+    specifiedValue('color', 'color(srgb calc(1px * sibling-index()) 0 0)'),
+    null,
+  );
+  assert.strictEqual(
+    specifiedValue('color', 'oklch(calc(1px * sibling-index()) 0 0)'),
+    null,
+  );
+  assert.notStrictEqual(
+    specifiedValue('color', 'rgb(calc(10 * sibling-index()) 0 0)'),
+    null,
+  );
+});
