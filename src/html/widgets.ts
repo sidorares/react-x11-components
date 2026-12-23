@@ -1632,16 +1632,27 @@ class WidgetBoxes {
 }
 
 /**
- * Whether a widget's click is the keyboard's: one of no count, or core's
- * click for Space or Enter, which it synthesizes as a mouse's with a count
- * of 1 and the key's event for its native one — what has a `keycode`.
+ * Whether a press, a release or a click is one core made up rather than a
+ * pointer's: what Space or Enter on a widget does, and an assistive
+ * technology's activation (`synthesizeClick`), whose native event is a
+ * point, the key's modifiers and time, and a button of 1 — and nothing else
+ * a real event of any backend carries.
  */
+export function madeUpByCore(ev: unknown): boolean {
+  const native = (ev as { nativeEvent?: Record<string, unknown> | null })
+    .nativeEvent;
+  if (!native || native.keycode !== 1) return false;
+  const keys = Object.keys(native);
+  return (
+    keys.length === 5 &&
+    ['x', 'y', 'buttons', 'keycode', 'time'].every((k) => k in native)
+  );
+}
+
+/** Whether a widget's click is the keyboard's: one of no count, or one core
+ *  made up for Space or Enter, which it counts as 1 (`madeUpByCore`). */
 function byKeyboard(ev: unknown): boolean {
-  const { detail, nativeEvent } = ev as {
-    detail?: number;
-    nativeEvent?: Record<string, unknown> | null;
-  };
-  return !detail || (!!nativeEvent && 'keycode' in nativeEvent);
+  return !(ev as { detail?: number }).detail || madeUpByCore(ev);
 }
 
 /**
