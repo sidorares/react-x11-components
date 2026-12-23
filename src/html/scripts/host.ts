@@ -3925,11 +3925,12 @@ interface Observer {
 const CHANGES_TOLD = 4000;
 
 /**
- * A page's selector with each `:host()` and `:host-context()` made a bare
- * `:host`, which matches nothing in a query, as a featureless host matches
- * nothing a query is asked of. css-what reads their argument as a selector
- * list, and css-select then looks them up among its own functions alone and
- * throws, where `:not(:host(.a))` is a selector that matches every element
+ * A page's selector with each `:host()` and `:host-context()` made
+ * `:-rx-no-host`, which matches nothing in a query, as a featureless host
+ * matches nothing a query is asked of: a bare `:host` is its tree's host
+ * where the query is asked from inside the tree (`_query`). css-what reads
+ * their argument as a selector list, and css-select then looks them up
+ * among its own functions alone and throws, where `:not(:host(.a))` is a selector that matches every element
  * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
  * asked before.
  */
@@ -3970,7 +3971,7 @@ function withoutHostArguments(selector: string): string {
         else if (d === '(') depth += 1;
         else if (d === ')' && --depth === 0) break;
       }
-      out += ':host';
+      out += ':-rx-no-host';
       i = j;
       continue;
     }
@@ -4363,6 +4364,9 @@ export const timerClock = {
     clearTimeout(handle);
   },
 };
+
+/** A bare `:host` in a selector, which `withoutHostArguments` leaves. */
+const BARE_HOST = /:host(?![\w(-])/i;
 
 /** The root of the tree a node is in, through a shadow root's host: a
  *  document, or what a script holds out of one. */
@@ -17969,6 +17973,7 @@ export class DomHost {
       'volume-locked': nothing,
       fullscreen: (el) => isFullscreen(el),
       host: nothing,
+      '-rx-no-host': nothing,
       // the cascade's, which goes up to a shadow tree's host, where
       // css-select's stops at the top of the tree
       lang: (el, code) => matchesLang(el, code ?? null),
@@ -18015,7 +18020,18 @@ export class DomHost {
    * found until the query ends.
    */
   private _query(selector: string, scope: AnyNode): (el: Element) => boolean {
-    const keeps = !QUERY_SCOPED.test(selector) && !KEEPS_ANSWERS.test(selector);
+    // a bare `:host` asked from inside a shadow tree is its host, which a
+    // combinator climbs to from the top of the tree (CSS Scoping 1, 3.2.1;
+    // WPT's host-dom-001): compiled for that tree, and kept for none
+    const hostRoot = !BARE_HOST.test(selector)
+      ? null
+      : scope instanceof ShadowRoot
+        ? scope
+        : shadowRootAround(scope);
+    const keeps =
+      !hostRoot &&
+      !QUERY_SCOPED.test(selector) &&
+      !KEEPS_ANSWERS.test(selector);
     // an id and a class match with no regard to ASCII case in a document in
     // quirks mode, as the cascade matches them there: worked out by a walk
     // up from the scope only where the realm's own document is in it, since
@@ -18077,6 +18093,19 @@ export class DomHost {
       ...(quirks && { quirksMode: true }),
       cacheResults: !keeps,
     };
+    if (hostRoot) {
+      const host = hostRoot.host;
+      const adapter = options.adapter;
+      options.adapter = {
+        ...adapter,
+        getParent: (el: AnyNode) =>
+          el.parent === hostRoot ? host : adapter.getParent(el as Element),
+      } as typeof adapter;
+      options.pseudos = {
+        ...options.pseudos,
+        host: (el: Element) => el === host,
+      };
+    }
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
         text,
