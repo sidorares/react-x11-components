@@ -1023,6 +1023,12 @@ function listStyleTypeText(type: string): string {
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
 function display(style: ComputedStyle): string {
+  // a fieldset laid out as a block container whatever it was given
+  if (style.displayAsWritten) {
+    return style.flowRoot && style.displayAsWritten === 'list-item'
+      ? 'flow-root list-item'
+      : style.displayAsWritten;
+  }
   if (style.math) return style.display === 'block' ? 'block math' : 'math';
   if (style.grid) {
     const kind = style.gridLanes ? 'grid-lanes' : 'grid';

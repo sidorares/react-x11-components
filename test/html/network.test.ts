@@ -2538,6 +2538,44 @@ test("a document's no-cors load of another origin's resource is refused where it
   assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
 });
 
+test("under a require-corp embedder policy a document's no-cors load of another origin's resource that names no Cross-Origin-Resource-Policy is refused", async (t) => {
+  // Fetch 3.7, step 4: the document's embedder policy stands in for the
+  // response's own (WPT's require-corp-cached-images)
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, requireCorp: boolean) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      undefined,
+      undefined,
+      requireCorp ? { requireCorp: true } : {},
+    ));
+  assert.equal(await got(`${mine}/a`, false), true, 'none said, no policy');
+  assert.equal(await got(`${mine}/b`, true), false, 'none said, require-corp');
+  assert.equal(
+    await got(`${mine}/c?p=cross-origin`, true),
+    true,
+    'cross-origin said',
+  );
+  assert.equal(await got(`${other}/d`, true), true, 'its own');
+});
+
 test("a subresource's URL credentials go as Basic where a 401 asks for them, and what got past it is sent for that directory from then on", async (t) => {
   // WPT's fetch/http-cache/basic-auth-cache-test: an `<img>` of
   // `http://user:pass@…` failed to load, since no transport takes a URL with

@@ -198,6 +198,8 @@ import {
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
   anyXmlDocuments,
   instructionSheet,
   instructionSheets,
@@ -230,9 +232,9 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
-  forgetUnended,
   choosesSource,
   imageUrlOf,
+  unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
@@ -1164,6 +1166,10 @@ export interface HandleInternals {
   /** Whether something of the window around the document has core's focus:
    *  the application's own field, which autofocus leaves it in. */
   focusOutside(): boolean;
+  /** Whether a style sheet the parser made holds the document's scripts
+   *  back now (HTML's "has a style sheet that is blocking scripts"), which
+   *  autofocus waits on. */
+  scriptsBlocked?(): boolean;
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
@@ -2599,24 +2605,6 @@ async function checkedIntegrity(
 
 /** The types a frame shows a media document for, rather than the text of. */
 const MEDIA_DOCUMENT = /^(?:(?:audio|video)\/.|application\/ogg$)/;
-
-/**
- * The document a frame shows for a media file (HTML 7.5.6, "read-media"): one
- * element that plays it, where it is, as Chromium's is. Read as text, a clip
- * of 97 KB was a paragraph of every character there is, which took a minute
- * to lay out, with the page's `load` behind it.
- */
-function mediaDocument(url: string, type: string): string {
-  return (
-    '<!doctype html><html><head><meta name="viewport" ' +
-    'content="width=device-width"></head>' +
-    '<body style="margin: 0px; background: black;">' +
-    '<video controls autoplay name="media" style="position: absolute; ' +
-    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
-    `<source src="${escapeAttribute(url)}" type="${escapeAttribute(type)}">` +
-    '</video></body></html>'
-  );
-}
 
 /** The types an HLS playlist is served as (RFC 8216, 4, and the two older
  *  names players still meet). */
@@ -7619,6 +7607,10 @@ export class DomHost {
   /** The targets whose `scroll` the realm has told (`scrolls`), whose
    *  `scrollend` the runner owes a frame on. */
   onScrollsTold: ((told: (Element | Document)[]) => void) | null = null;
+  /** A page's scroll of the viewport moved it (`scrollTo`): its `scroll`
+   *  and `scrollend` are owed whatever the pane comes to by its next pass,
+   *  which a scroll there and back in one task leaves where it was. */
+  onViewportScrolled: (() => void) | null = null;
 
   /** The documents this realm runs that owe CSS events (`cssOwed`), which
    *  the `cssEvents` op takes. */
@@ -10030,15 +10022,7 @@ export class DomHost {
       'scriptsUnstarted',
       function (op, a, b, c, d) {
         const at = this._node(a);
-        const kids = 'children' in at ? at.children : [];
-        for (const el of DomUtils.findAll(
-          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
-          kids as AnyNode[],
-        )) {
-          this.inert.delete(el);
-          forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
-        }
+        this._unstart(('children' in at ? at.children : []) as ChildNode[]);
         return null;
       },
     ],
@@ -10933,10 +10917,14 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true || c === 2);
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        // and with `runScripts`, its scripts unmarked, to run as they go
+        // in: but one the parse left with no end tag, which stays started
+        // (HTML 13.2.6.4.8)
+        if (c === 2) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -14001,6 +13989,12 @@ export class DomHost {
           x,
           y,
         };
+        // a move is owed its events though a later one in the same task
+        // takes the viewport back (CSSOM View 4, "perform a scroll", and
+        // 13.1: each scroll that moves it is a pending scroll event target)
+        if (to.x !== at.scrollX || to.y !== at.scrollY) {
+          this.onViewportScrolled?.();
+        }
         this._seams.scrollTo(to.x, to.y);
         return null;
       },
@@ -15424,7 +15418,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // and an XML document's own type, which a parse or an API made it
         const doc = this._node(a) as Document;
-        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
+        return (
+          this._s.mediaTypes.get(doc) ??
+          MEDIA_DOCUMENTS.get(doc) ??
+          XML_DOCUMENTS.get(doc) ??
+          ''
+        );
       },
     ],
     [
@@ -15433,7 +15432,11 @@ export class DomHost {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
-        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+        return (
+          !this._s.mediaTypes.has(doc) &&
+          !MEDIA_DOCUMENTS.has(doc) &&
+          isQuirksDocument(doc)
+        );
       },
     ],
     [
@@ -20415,7 +20418,7 @@ export class DomHost {
         if (media) {
           release(response);
           doc = this._documentOf(
-            mediaDocument(response.url || src!, type),
+            mediaDocumentHtml(response.url || src!, type),
             true,
           );
           shownAs = type;
@@ -21906,6 +21909,14 @@ export class DomHost {
       done();
       return -1;
     }
+    // a style sheet that blocks scripts holds the candidates back too, so
+    // that what it styles is what decides which takes the focus (HTML
+    // 6.6.5, step 2; WPT's spin-by-blocking-style-sheet): looked at again
+    // on a timer, since nothing else says it is in
+    if (this._handle.scriptsBlocked?.()) {
+      setTimeout(() => this._wakeForAutofocus(), 30);
+      return 0;
+    }
     while (list.length) {
       const el = list.shift()!;
       const holder = documentHolding(el);
@@ -23100,6 +23111,32 @@ export class DomHost {
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
+  /** What a fragment parsed holds, its scripts unmarked as already started
+   *  (DOM's Range, "unmark all scripts in fragment as already started";
+   *  `setHTMLUnsafe`'s `runScripts`): all but one the parse popped with no
+   *  end tag of its own, which is started for good, and never runs (HTML
+   *  13.2.6.4.8; WPT's unclosed-script-already-started). */
+  private _unstart(kids: ChildNode[]): void {
+    const scripts = DomUtils.findAll(
+      (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+      kids as AnyNode[],
+    );
+    for (const kid of kids) {
+      if (
+        kid instanceof Element &&
+        isStyleOrScript(kid) &&
+        tagOf(kid) === 'script'
+      ) {
+        scripts.push(kid);
+      }
+    }
+    for (const el of scripts) {
+      if (unendedScript(el)) continue;
+      this.inert.delete(el);
+      if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
+    }
+  }
+
   private _insertable(
     kids: ChildNode[],
     sanitizer: string | null,
@@ -23904,15 +23941,29 @@ export class DomHost {
   ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
-    // made from the frame's own document where that is what sent it there,
-    // and else from this one (HTML 7.4.2.2, "navigate": the source
-    // document's)
-    const from = this._frameSources.get(frame);
+    // made from the frame's own document where that is what sent it there
+    // (HTML 7.4.2.2, "navigate": the source document's), and where nothing
+    // did, from the document the frame is in, which may
+    // be a frame's document this realm runs and not this one: a frame's
+    // own frame is its parent's to refer (HTML 4.8.5, "process the iframe
+    // attributes", the element's node document)
+    const sentBy = this._frameSources.get(frame);
     this._frameSources.delete(frame);
+    let from = sentBy;
+    const holder = documentHolding(frame);
+    if (!from && holder && holder !== this.document) {
+      from = {
+        url:
+          this._originOfDocument(holder) === 'null'
+            ? null
+            : this._documentUrl(holder) || null,
+        policy: this.referrerPolicyOfDocument(holder),
+      };
+    }
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
-      (frame.name === 'iframe' && !from
+      (frame.name === 'iframe' && !sentBy
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());

@@ -2962,6 +2962,14 @@ keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
 
+**A fieldset is laid out as a block container whatever `display` it is
+given, and reads back the one it was given** (`settleFieldset`,
+`displayAsWritten`): the used value is the block container's and the
+computed value what was written, a table's part, `inline` or `ruby` among
+them. **Anything new that rewrites a `display` for layout alone keeps what
+was written for `getComputedStyle` the same way**, or a page reads the
+display it is laid out as.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
@@ -5514,6 +5522,23 @@ is a page's, and keeps the focus. What the document turns down of a press
 goes in `defaultMouseDown`, as `startsSelectionAt` does, since a press on
 `user-select: none` starts no selection and moves the focus in all three
 engines.
+
+**A press core made up is no pointer's** (`madeUpByCore`). Core makes
+Space or Enter on a widget, and an assistive technology's activation, a
+mouse's press, release and click of count 1 (`synthesizeClick`), whose
+native event is `{ x, y, buttons, keycode: 1, time }` and nothing more. The
+root's capture tells the page no `pointerdown` or `mousedown` for one and
+dismisses no popover, and a widget's click from one is a click of no count
+and no pointer (`pointerId` -1). **Ask by that shape, never by a
+`keycode`**: a real press's native event has one too, the button's number,
+and taken for a key's, every click of the page lost its pointer. And **a
+widget swapped for another while its element has the focus owes the focus
+to the element** (the `gone` and `came` hooks), which the next widget takes
+with nothing told: a `type` changed and a `focus()` in one task put the
+focus in the old widget, and it went with it. Only where the new widget
+comes in the same commit, which a microtask after `gone` says: a field
+whose widget goes for good, under `display: none`, loses its `:focus` as it
+did.
 
 **The top layer has one owner: the markup where nothing runs the
 document, and the engine's DOM where something does** (`top-layer.ts`,
@@ -8544,6 +8569,11 @@ scroll and before the `hashchange` a task on, which only a changed fragment
 tells. A navigation a handler intercepted is no fragment navigation and
 tells neither. Anything new that commits a fragment navigation keeps that
 order.
+Its scroll runs the focusing steps for what it scrolled to (HTML 7.4.6.4,
+`focusFragment`), at once, before `location.hash` returns: the element where
+it is a focusable area, with no scroll of its own, and else what had the
+focus lets it go to the viewport. Only a fragment navigation does, and the
+scroll at a document's load does not yet.
 
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
@@ -8565,7 +8595,10 @@ order.
   stands, after a `pushState`, which the page's tree does not have, and its
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
-  is its referrer.
+  is its referrer. Where nothing sent it, a frame is referred by the document
+  its element is in (`_frameReferral`, `documentHolding`), which for a frame
+  in a frame's document with no realm of its own is that document, never the
+  page.
   **`about:srcdoc` is no address**: a navigation that reaches
   `navigateFrame` with it — the one the attribute starts, a step back to an
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
@@ -10734,6 +10767,14 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run.
+
+**An image or a media file served at the top is a document that shows it**
+(`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the
+body for an image that is no XML, and one `<video>` for audio and video,
+whatever the bytes read as text, its type in `MEDIA_DOCUMENTS`, which
+`document.contentType` reads, and in no-quirks mode. A frame's is the same
+markup (`_frameLoaded`), so **anything new a media document holds goes in
+`mediaDocumentHtml`**, for both.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,

@@ -1173,9 +1173,10 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after
+    // the space the element ends on is its block's to break after, at the
+    // space of no advance that stands for the one after it
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.trim()),
+      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
       ['AA', 'BB'],
     );
   },
@@ -1228,11 +1229,48 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
+    // the space of no advance a line may break at, where a space after
+    // the element's own collapsed, is none a line shows
+    const lines = lineTextsOf(view(node), 'a').map((line) =>
+      line.replace(/\u200b/g, '').trim(),
+    );
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
     }
+  },
+);
+
+metric(
+  'a space that collapses after a nowrap element’s own space is a break where it wraps',
+  async () => {
+    // the space after a `nowrap` element's `12345 ` goes, and a line may
+    // still break where it was, as the white space of the element it is in
+    // says (CSS Text 3, 4.1.1 and 5.1): it was dropped, and `12345 67890`
+    // in ten characters' room ran on as one word (WPT's
+    // white-space-wrap-after-nowrap-001)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}' +
+        '.normal{white-space:normal}.nowrap{white-space:nowrap}</style>' +
+        '<div id="a" class="nowrap"><span class="normal">' +
+        '<span class="nowrap">12345 </span> </span>67890</div>' +
+        // and where the space is in nowrap text too, none
+        '<div id="b" class="nowrap"><span class="nowrap">12345 </span> ' +
+        '67890</div>' +
+        // and a space after it collapses still
+        '<div id="c" style="width:20ch"><span class="nowrap">12345 </span> ' +
+        '<span> </span>67890</div>',
+    );
+    const el = view(node);
+    const lines = (id: string) =>
+      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+    assert.deepStrictEqual(lines('a'), ['12345', '67890']);
+    assert.deepStrictEqual(lines('b'), ['12345 67890']);
+    // the space of no advance that stands for it is no space a line shows
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
+      ['12345 67890'],
+    );
   },
 );
 

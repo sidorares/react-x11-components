@@ -10709,6 +10709,9 @@ has its header row at the left with the rows under it.
   element in it that asks has its every word cut, and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- a quotation mark between two East Asian characters, which UAX #14 lets a
+  line break beside (LB19a): before an opening quote and after a closing one,
+  as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
 - `vertical-align`
