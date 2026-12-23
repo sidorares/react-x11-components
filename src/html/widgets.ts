@@ -362,14 +362,29 @@ export function useForms(options: FormsOptions): Forms {
   // and its undo. Keyed by position, each move mounted a new one, and a
   // page whose stylesheet landed while someone was typing lost the field
   // from under them. Nor by how many resets there have been: see `press`.
+  // The elements whose widget went with the focus in it this commit, which
+  // one that comes for them takes (`gone`, `came`).
+  const swapping = React.useRef(new Set<Element>()).current;
   const widgets = React.useMemo(
     () =>
       new WidgetBoxes({
         gone: (el) => {
           // a field that unmounts with the focus is forgotten rather than
-          // blurred, and the document is told it went
+          // blurred, and the document is told it went — but for one whose
+          // widget goes for another in the same commit, as a change of its
+          // `type` swaps it: the one that comes takes the focus with
+          // nothing told (`came`, then `settleFocus`). Which it is, only
+          // the end of the commit says, since a ref's `null` comes before
+          // the next one's node
           const node = view.current;
-          if (node?.focusedElement === el) node.setFocus(null);
+          if (node?.focusedElement === el && connected(el)) {
+            swapping.add(el);
+            void Promise.resolve().then(() => {
+              if (swapping.delete(el) && view.current?.focusedElement === el) {
+                view.current.setFocus(null);
+              }
+            });
+          } else if (node?.focusedElement === el) node.setFocus(null);
           // and a select's menu goes with its widget
           if (picker.current === el) pickerChanged(el, false);
         },
@@ -382,6 +397,12 @@ export function useForms(options: FormsOptions): Forms {
           if (field) forms.keepSelection(el, selectionOf(field));
         },
         came: (el) => {
+          // a widget that came for one that went with the focus in it
+          // takes the focus, owed to the element (`gone`)
+          if (swapping.delete(el)) {
+            owedTo.current = el;
+            lostTo.current = null;
+          }
           // A menu a script asked for before its widget was mounted, by a
           // core whose select turns out to keep its menu to itself: no
           // menu is down, and `:open` says so.
@@ -1626,6 +1647,30 @@ class WidgetBoxes {
 }
 
 /**
+ * Whether a press, a release or a click is one core made up rather than a
+ * pointer's: what Space or Enter on a widget does, and an assistive
+ * technology's activation (`synthesizeClick`), whose native event is a
+ * point, the key's modifiers and time, and a button of 1 — and nothing else
+ * a real event of any backend carries.
+ */
+export function madeUpByCore(ev: unknown): boolean {
+  const native = (ev as { nativeEvent?: Record<string, unknown> | null })
+    .nativeEvent;
+  if (!native || native.keycode !== 1) return false;
+  const keys = Object.keys(native);
+  return (
+    keys.length === 5 &&
+    ['x', 'y', 'buttons', 'keycode', 'time'].every((k) => k in native)
+  );
+}
+
+/** Whether a widget's click is the keyboard's: one of no count, or one core
+ *  made up for Space or Enter, which it counts as 1 (`madeUpByCore`). */
+function byKeyboard(ev: unknown): boolean {
+  return !(ev as { detail?: number }).detail || madeUpByCore(ev);
+}
+
+/**
  * Whether a node takes the focus: core's rule, which it keeps to itself
  * (`isFocusable` in its a11y.js) — `focusable` or a `tabIndex` where the
  * props say, and else the element's own default (a `<textinput>`'s) or a
@@ -1862,7 +1907,7 @@ function renderControl(
             el,
             {
               ...modifiersOf(ev),
-              ...(!(ev as { detail?: number }).detail && { detail: 0 }),
+              ...(byKeyboard(ev) && { detail: 0 }),
             },
             () => ctx.press(el),
           ),

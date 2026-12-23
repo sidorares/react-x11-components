@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { useForms } from './widgets.js';
+import { madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -1410,6 +1410,7 @@ const REFERRING = new Set(['img', 'script', 'link']);
  * </box>
  * ```
  */
+
 export function Html(props: HtmlProps): ReactElement {
   if (props.scripts) return h(ScriptedHtml, props);
   // what a document's own policy takes from it, whether or not anything runs
@@ -1958,10 +1959,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // what the page hears first, before anything in the document — a
       // widget included — does what it does (`useDocumentEvents`)
       onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // core's press for Space or Enter on a widget, which it makes a
+        // mouse's: a keyboard's click tells a page of no pointer (UI Events,
+        // WPT's keyboard-click-event), and dismisses no popover
+        if (madeUpByCore(ev)) return;
         events.onMouseDownCapture(ev);
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        if (madeUpByCore(ev)) return;
         // what the release lands on is taken before the page hears of it,
         // as a browser hit-tests a release before it dispatches anything:
         // a click listener that makes the label inert still has the label
