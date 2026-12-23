@@ -6956,6 +6956,10 @@ closes a way out a DOM binding opens by accident:
   is called on. **Anything new that runs a page's callback reports what it
   throws through `reportFor`**, or a frame's function's error reaches the
   page's `onerror`.
+  Its `Object` and `Proxy` note what they make the same way, for a listener
+  object or a proxy whose `handleEvent` throws (WPT's
+  EventListener-handleEvent-cross-realm): each forwards the page's statics,
+  and its `prototype` is the page's, so `instanceof` holds either way.
   An `on…` attribute of one of its document's elements is compiled with
   that window outside its scope (`HANDLER_WINDOWS`), and is the incumbent
   while it runs (`incumbentWindow`, which `postTo` reads for a message's

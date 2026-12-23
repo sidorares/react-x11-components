@@ -20707,6 +20707,67 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `Object` and a `Proxy` of their own the same way, whose
+    // objects as a callback interface (an `EventListener`'s `handleEvent`)
+    // are this window's (WPT's EventListener-handleEvent-cross-realm)
+    const PageObject = win.Object;
+    if (typeof PageObject === 'function') {
+      const OwnObject = function Object(this: Any, value?: Any): Any {
+        const made = reflectApply(PageObject, undefined, [value]);
+        if (value === undefined || value === null) {
+          FUNCTION_WINDOWS.set(made, target);
+        }
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PageObject)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PageObject, key);
+        if (d) Object.defineProperty(OwnObject, key, d);
+      }
+      Object.defineProperty(OwnObject, 'prototype', {
+        value: PageObject.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnObject, 'length', { value: 1 });
+      Object.defineProperty(win, 'Object', {
+        value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    const PageProxy = win.Proxy;
+    if (typeof PageProxy === 'function') {
+      const OwnProxy = function Proxy(
+        this: Any,
+        object: Any,
+        handler: Any,
+      ): Any {
+        if (!new.target) {
+          throw new TypeError("Constructor Proxy requires 'new'");
+        }
+        const made = new PageProxy(object, handler);
+        FUNCTION_WINDOWS.set(made, target);
+        return made;
+      };
+      Object.defineProperty(OwnProxy, 'length', { value: 2 });
+      Object.defineProperty(OwnProxy, 'revocable', {
+        value: function revocable(object: Any, handler: Any): Any {
+          const made = PageProxy.revocable(object, handler);
+          FUNCTION_WINDOWS.set(made.proxy, target);
+          return made;
+        },
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(win, 'Proxy', {
+        value: OwnProxy,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     const size = (): number[] =>
       String(call('frameSize', current._id)).split(' ').map(Number);
     const own: Record<string, () => Any> = {
