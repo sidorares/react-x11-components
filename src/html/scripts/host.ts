@@ -469,6 +469,8 @@ import {
 } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
+import { integrityViolation } from './integrity-policy.js';
+import type { IntegrityPolicy } from './integrity-policy.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -5354,6 +5356,71 @@ export class DomHost {
   /** Where a `report-to` group sends, from the response's
    *  `Reporting-Endpoints` and `Report-To`. */
   reportEndpoints = new Map<string, string>();
+  /** The document's `Integrity-Policy` and `Integrity-Policy-Report-Only`
+   *  (`integrity-policy.ts`), null where it has none. */
+  integrityPolicy: IntegrityPolicy | null = null;
+  integrityPolicyReportOnly: IntegrityPolicy | null = null;
+
+  /**
+   * Whether the document's integrity policies block a request it is about
+   * to make (SRI 2, "should request be blocked by integrity policy"), each
+   * violation, of either, reported first: to each endpoint its policy names,
+   * as an `integrity-violation` report, and to the document's observers.
+   */
+  integrityBlocked(
+    url: string,
+    destination: string,
+    mode: string,
+    integrity: string,
+  ): boolean {
+    let blocked = false;
+    for (const [policy, reportOnly] of [
+      [this.integrityPolicy, false],
+      [this.integrityPolicyReportOnly, true],
+    ] as const) {
+      if (!integrityViolation(policy, url, destination, mode, integrity)) {
+        continue;
+      }
+      if (!reportOnly) blocked = true;
+      const documentURL = reportedUrl(this.url);
+      const body = {
+        documentURL,
+        blockedURL: reportedUrl(url),
+        destination,
+        reportOnly,
+      };
+      for (const name of policy!.endpoints) {
+        const endpoint = endpointUrl(this.reportEndpoints.get(name), this.url);
+        if (!endpoint) continue;
+        this._sendReport(
+          endpoint,
+          JSON.stringify([
+            {
+              type: 'integrity-violation',
+              age: 0,
+              url: documentURL,
+              user_agent: '',
+              body,
+            },
+          ]),
+          'application/reports+json',
+        );
+      }
+      const tell = () => {
+        if (this._disposed) return;
+        this.entries?.call('__queueReport', [
+          'integrity-violation',
+          documentURL,
+          JSON.stringify(body),
+        ]);
+      };
+      // never inside the page's own op: an entry entered inside another
+      // takes the input the outer one has yet to read
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    return blocked;
+  }
   /**
    * The policy its requests' referrers are made under where a request names
    * none (HTML, a policy container's referrer policy): the one its response
