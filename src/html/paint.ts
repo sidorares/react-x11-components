@@ -1038,13 +1038,19 @@ function boundsOf(
   }
   // and so is an outline
   if (own && box.style.outlineStyle !== 'none') {
-    const [gx, gy] = outlineGrowth(box.style, box.width, box.height);
+    // a block's `outline: auto` round what it holds as well
+    // (`focusRingFrame`)
+    const ring =
+      box.style.outlineStyle === 'auto' && box.kind !== 'inline'
+        ? focusRingFrame(box)
+        : box;
+    const [gx, gy] = outlineGrowth(box.style, ring.width, ring.height);
     const rx = Math.max(0, gx);
     const ry = Math.max(0, gy);
-    x1 = Math.min(x1, box.x - rx);
-    y1 = Math.min(y1, box.y - ry);
-    x2 = Math.max(x2, box.x + box.width + rx);
-    y2 = Math.max(y2, box.y + box.height + ry);
+    x1 = Math.min(x1, ring.x - rx);
+    y1 = Math.min(y1, ring.y - ry);
+    x2 = Math.max(x2, ring.x + ring.width + rx);
+    y2 = Math.max(y2, ring.y + ring.height + ry);
   }
   // and a border drawn as a shape, which may reach past the border box,
   // with the shadows cast from it
@@ -9236,7 +9242,75 @@ function paintBoxOutline(
   if (pieces?.[0]?.cloned) {
     for (const piece of pieces)
       paintOutline(ctx, pieceFrame(box, piece), options);
+  } else if (box.style.outlineStyle === 'auto' && box.kind !== 'inline') {
+    paintOutline(ctx, focusRingFrame(box), options);
   } else paintOutline(ctx, box, options);
+}
+
+/**
+ * Where a block's `outline: auto` goes: around its border box and the ink
+ * of what it holds in the flow, as Chromium draws a focus ring (its outline
+ * rects with the block's ink overflow): an inline-block past a narrow
+ * block's width, and text that overflows a child block, are inside the
+ * ring. What is out of the flow is left out. It reads the children's ink
+ * bounds, so it asks nothing before `computePaintBounds` has them.
+ */
+function focusRingFrame(box: Box): Frame {
+  let x0 = box.x;
+  let y0 = frameY(box);
+  let x1 = x0 + box.width;
+  let y1 = y0 + frameHeight(box);
+  for (const child of box.children) {
+    if (child.outOfFlow || !(child.boundsWidth > 0 && child.boundsHeight > 0)) {
+      continue;
+    }
+    x0 = Math.min(x0, child.boundsX);
+    y0 = Math.min(y0, child.boundsY);
+    x1 = Math.max(x1, child.boundsX + child.boundsWidth);
+    y1 = Math.max(y1, child.boundsY + child.boundsHeight);
+  }
+  // and its own lines' text and what sits on them, which its children's ink
+  // does not hold: text an inline box puts on them, past a narrow block
+  for (const line of box.lines ?? []) {
+    for (const text of line.texts) {
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural || !(natural.width > 0)) continue;
+      const left = text.drawX + natural.x;
+      x0 = Math.min(x0, left);
+      x1 = Math.max(x1, left + natural.width);
+      y0 = Math.min(y0, line.y);
+      y1 = Math.max(y1, line.y + line.height);
+    }
+    for (const placed of line.atomics) {
+      const atomic = placed.box;
+      if (!(atomic.boundsWidth > 0 && atomic.boundsHeight > 0)) continue;
+      x0 = Math.min(x0, atomic.boundsX);
+      y0 = Math.min(y0, atomic.boundsY);
+      x1 = Math.max(x1, atomic.boundsX + atomic.boundsWidth);
+      y1 = Math.max(y1, atomic.boundsY + atomic.boundsHeight);
+    }
+  }
+  if (
+    x0 === box.x &&
+    y0 === frameY(box) &&
+    x1 === box.x + box.width &&
+    y1 === frameY(box) + frameHeight(box)
+  ) {
+    return box;
+  }
+  return {
+    x: x0,
+    y: y0,
+    width: x1 - x0,
+    height: y1 - y0,
+    captionTop: 0,
+    captionBottom: 0,
+    borderTop: box.borderTop,
+    borderRight: box.borderRight,
+    borderBottom: box.borderBottom,
+    borderLeft: box.borderLeft,
+    style: box.style,
+  };
 }
 
 /** The most pixels a `filter()`'s image is made of: past it, a tile the

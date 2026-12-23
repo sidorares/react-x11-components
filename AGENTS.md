@@ -13214,6 +13214,12 @@ is in, a grid or a flex `::before`'s generated text, takes that box's new
 style. **Anything new that makes a run with fields its style does not give
 it says so to `reinked`**, or every restyle of what holds it is a build.
 
+**A block's `outline: auto` rings what it holds** (`focusRingFrame`), as
+Chromium draws a focus ring: its border box with the ink of its children in
+the flow and the text and atomics on its own lines. It reads ink bounds, so
+**the ink a block's outline adds is worked out from the same ring**
+(`boundsOf`), or a repaint leaves the part of the ring past the box.
+
 **An inline box's outline is drawn over its lines' text** (`OUTLINES_LATER`,
 filled as `paintInlineFragment` paints a fragment and drawn as
 `paintLinePart` ends), as browsers draw an outline over its box's content;

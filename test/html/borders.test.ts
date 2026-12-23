@@ -543,6 +543,27 @@ test("an inline box's outline is drawn over its text", async () => {
   assert.strictEqual(red, 0, 'no text shows through the outline');
 });
 
+test("a block's outline: auto rings what it holds past its border box", async () => {
+  // Chromium's focus ring takes in the border boxes of what a block holds
+  // (WPT's css-ui/outline-with-padding-001): an inline-block past a narrow
+  // block's width was outside the ring
+  const { result } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="margin:10px;width:20px;height:20px;outline:auto 2px #0000ff">' +
+      '<div style="display:inline-block;width:80px;height:10px;' +
+      'background:#ffa500"></div></div>',
+  );
+  const blue = async (x: number, y: number) => {
+    const d = await pixelsIn(result.ctx, { x, y, width: 1, height: 1 });
+    return d[2] > 150 && d[0] < 100;
+  };
+  // the ring's top edge, a pixel or two above the block, over the
+  // inline-block's reach past it
+  let found = false;
+  for (let y = 5; y < 11 && !found; y++) found = await blue(70, y);
+  assert.ok(found, 'the ring goes on over what reaches past the block');
+});
+
 test('a shaped corner draws its curve, and the border, shadow and outline follow it', async () => {
   // a corner of 40px in a box at 40,40: each shape tested at points of
   // its corner's square that one shape covers and another does not
