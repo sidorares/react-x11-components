@@ -463,13 +463,38 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
    *  WPT holds Firefox to, where Chromium and WebKit keep it), and a
    *  corner's radius `auto` is the number 0, as all three read it. */
   const loadLength = (s: Any, raw: string | null): void => {
+    // a calc() that adds lengths, each resolved as its value is read (WPT's
+    // container-units-svglength)
+    const terms = calcTerms(raw);
+    if (terms) {
+      s.n = 0;
+      s.unit = 'calc';
+      s.terms = terms;
+      s.calcText = raw!.trim();
+      return;
+    }
     let got = lengthOf(raw);
     if (got && s.positive && got[0] < 0) got = null;
     got ??= lengthOf(s.initial);
     s.n = got ? got[0] : 0;
     s.unit = got ? got[1] : '';
   };
-  const lengthText = (s: Any): string => fmt(s.n) + s.unit;
+  const lengthText = (s: Any): string =>
+    s.unit === 'calc' ? s.calcText : fmt(s.n) + s.unit;
+  /** A `calc()` that is a sum of lengths, `calc(10cqw + 3px)`: each term's
+   *  number, with its sign, and unit; null for anything else. */
+  const calcTerms = (text: string | null): Array<[number, string]> | null => {
+    const m = text && /^\s*calc\((.*)\)\s*$/i.exec(text);
+    if (!m) return null;
+    const parts = m[1].trim().split(/\s+([+-])\s+/);
+    const out: Array<[number, string]> = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      const got = lengthOf(parts[i]);
+      if (!got || got[1] === 'calc') return null;
+      out.push([parts[i - 1] === '-' ? -got[0] : got[0], got[1]]);
+    }
+    return out.length ? out : null;
+  };
   const lengthMade = (n: number, unit: string, axis: string): Any =>
     made(SVGLength, {
       kind: 'length',
@@ -496,12 +521,23 @@ export function installSvgDom(deps: SvgDomDeps): SvgDomInstall {
     get value(): number {
       const s = slotOf(this, 'length');
       fresh(s);
+      if (s.unit === 'calc') {
+        let sum = 0;
+        for (const [n, unit] of s.terms) sum += n * unitIn(s, unit);
+        return fround(sum);
+      }
       return fround(s.n * unitIn(s, s.unit));
     }
     set value(v: Any) {
       const s = slotOf(this, 'length');
       const n = toFloat(v);
       writable(s, LENGTH_WHAT('value'));
+      if (s.unit === 'calc') {
+        s.unit = '';
+        s.n = fround(n);
+        wrote(s);
+        return;
+      }
       // a container's unit is given up for user units, as Chromium writes
       // it (WPT's container-units-svglength), where every other keeps its
       // own (WPT's SVGLength-viewport and its kin)

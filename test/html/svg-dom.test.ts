@@ -12,7 +12,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/html/index.js';
 import { useScripts } from '../../src/html/scripts/hook.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
@@ -1008,4 +1008,20 @@ test("a chart library's page sets its geometry through baseVal and reads it back
       20,
     ],
   );
+});
+
+test('an SVGLength of a calc() that adds lengths is their sum in user units', async () => {
+  // WPT's container-units-svglength: a calc() was no length, and read 0
+  const page = await scriptedPage(
+    `<div style="width: 200px; height: 150px; container-type: size">
+       <svg><rect id="r" width="calc(10cqw + 3px)" height="calc(1in - 6px)"/></svg>
+     </div>
+     <script>
+       const r = document.getElementById('r');
+       console.log('out ' + JSON.stringify([r.width.baseVal.value, r.height.baseVal.value, r.width.baseVal.valueAsString]));
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepStrictEqual(out, [23, 90, 'calc(10cqw + 3px)']);
 });
