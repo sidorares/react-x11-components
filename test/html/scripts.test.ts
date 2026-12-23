@@ -4381,6 +4381,25 @@ test('navigator.globalPrivacyControl is the host’s, in a worker as on the page
   );
 });
 
+test('registerProtocolHandler checks the scheme, then the %s, then the URL, and takes what is left', async () => {
+  // HTML 8.9.1.3 (WPT's the-navigator-object/protocol.https)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var tries = [["tel", "x?%s"], ["web+Ab", "/%s"], ["foo", "%s"], ["web+a1", "%s"],' +
+      ' ["mailto", "x"], ["mailto", "http://%s.com"], ["mailto", "https://other.test/%s"],' +
+      ' ["mailto", "mailto:%s"]];' +
+      'document.getElementById("out").textContent = tries.map(function (t) {' +
+      '  try { navigator.registerProtocolHandler(t[0], t[1], "t");' +
+      '    navigator.unregisterProtocolHandler(t[0], t[1]); return "ok"; }' +
+      '  catch (e) { return e.name; } }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ok ok SecurityError SecurityError SyntaxError SyntaxError SecurityError SecurityError',
+  );
+});
+
 test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
   // WPT's navigator/007 and 008.worker: as own data properties, an
   // assignment changed what every script read after it
