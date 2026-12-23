@@ -218,7 +218,11 @@ function circleOrEllipse(fn: string, inner: string): Shape | null {
   if (at >= 0 && !pos) return null;
   const sides = radii.map((r) => {
     const w = r.toLowerCase();
-    return w === 'closest-side' || w === 'farthest-side'
+    // and a corner's, nearest or farthest (CSS Shapes 2, 3.2)
+    return w === 'closest-side' ||
+      w === 'farthest-side' ||
+      w === 'closest-corner' ||
+      w === 'farthest-corner'
       ? w
       : lpSpecified(r, true);
   });
