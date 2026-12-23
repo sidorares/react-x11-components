@@ -393,7 +393,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
             const f = (t - t0) / (e.time - t0);
             value =
               e.kind === 'linear'
-                ? v0 + (e.value - v0) * f
+                ? v0 + fround((e.value - v0) * f)
                 : v0 === 0 || v0 * e.value < 0
                   ? v0
                   : v0 * pow(e.value / v0, f);
