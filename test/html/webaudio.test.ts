@@ -623,6 +623,41 @@ test('a parameter that comes to no number is its default, and an event set for a
   assert.deepEqual(r, [1.25, 2, 2, 4]);
 });
 
+test('a linear ramp from one value is its default and a ramp of the difference, to the float', async () => {
+  // Web Audio 1, 1.6.4, as WPT's k-rate-audiobuffersource-connections has
+  // it: a playbackRate ramped from 1 to 2 plays as one held at 1 with a
+  // constant source ramped from 0 to 1 added in, sample for sample, where
+  // the step the ramp takes is rounded to a float before it is added
+  const r = await said(`
+    const ctx = new OfflineAudioContext(2, 2000, 8000);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+    merger.connect(ctx.destination);
+    const ramp = new AudioBuffer({ length: 2000, sampleRate: 8000 });
+    const data = ramp.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = i / data.length;
+    const ref = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    const tst = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    ref.playbackRate.setValueAtTime(1, 0);
+    ref.playbackRate.linearRampToValueAtTime(2, 0.25);
+    const mod = new ConstantSourceNode(ctx, { offset: 0 });
+    mod.offset.setValueAtTime(0, 0);
+    mod.offset.linearRampToValueAtTime(1, 0.25);
+    mod.connect(tst.playbackRate);
+    ref.connect(merger, 0, 0);
+    tst.connect(merger, 0, 1);
+    ref.start();
+    tst.start();
+    mod.start();
+    const out_ = await ctx.startRendering();
+    const a = out_.getChannelData(0);
+    const b = out_.getChannelData(1);
+    let differ = 0;
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) differ += 1;
+    out(differ);
+  `);
+  assert.equal(r, 0);
+});
+
 test('a ramp whose end has gone by ends now, as a ramp to the time the context is at', async () => {
   // Web Audio 1, 1.6.2, as WPT's retrospective ramps have it
   const r = await said(`
@@ -1888,6 +1923,73 @@ test("a worklet scope reads its context's frame between quanta, and its quantum'
     out([said.frame, said.time === said.context, said.seen]);
   `);
   assert.deepEqual(r, [128, true, [0]]);
+});
+
+test("a WebAssembly.Module crosses a worklet's ports both ways, and is instantiated on each side", async () => {
+  // HTML's structured serialization, as WPT's audioworklet-messageport-wasm
+  // has it: the scope is of the document's agent cluster, and a module
+  // posted to either port was dropped, where it is made again from its
+  // bytes
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      const back = (port, e) => {
+        new WebAssembly.Instance(e.data);
+        port.postMessage({ module: e.data });
+      };
+      port.onmessage = (e) => back(port, e);
+      registerProcessor('wasm', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.port.onmessage = (e) => back(this.port, e);
+        }
+        process() { return true; }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module);
+    const empty = () => new WebAssembly.Module(
+      new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+    const round = (port) => new Promise((go) => {
+      port.onmessage = (e) => go(
+        e.data.module instanceof WebAssembly.Module &&
+        new WebAssembly.Instance(e.data.module) instanceof WebAssembly.Instance);
+      port.postMessage(empty());
+    });
+    const node = new AudioWorkletNode(ctx, 'wasm');
+    out([await round(ctx.audioWorklet.port), await round(node.port)]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
+test("a worklet's first quantum in a running context hears a source started at its start, and puts out its channels", async () => {
+  // Web Audio 1, 1.32.4.3, as WPT's audioworkletnode-output-channel-count
+  // has it: a source a frame long, started as the context starts, was
+  // ended on the clock before the render reached it, and the render began
+  // where the clock was at its first tick, past the source
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('count', class extends AudioWorkletProcessor {
+        process(inputs, outputs) {
+          this.port.postMessage([inputs[0].length, outputs[0].length]);
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new AudioContext();
+    await ctx.audioWorklet.addModule(module);
+    const buffer = new AudioBuffer({
+      numberOfChannels: 17,
+      length: 1,
+      sampleRate: ctx.sampleRate,
+    });
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    const node = new AudioWorkletNode(ctx, 'count');
+    const first = new Promise((go) => { node.port.onmessage = (e) => go(e.data); });
+    source.connect(node).connect(ctx.destination);
+    source.start();
+    out(await first);
+  `);
+  assert.deepEqual(r, [17, 17]);
 });
 
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {

@@ -1563,3 +1563,22 @@ test('a property no browser has is no declaration of a style attribute, whatever
   );
   assert.deepStrictEqual(out, ['width: 1px;', '--x: 1;']);
 });
+
+test('an SVG element that declares itself a size container is the container a size query finds, and never matches', async () => {
+  // CSS Conditional 5 (WPT's never-match-container): a drawing's elements
+  // have no style of their own, and the query went past the <g> to the
+  // div around the drawing
+  const out = await inPage(
+    `<style>
+       #o { width: 100px; container-type: inline-size }
+       #g { container-type: inline-size }
+       @container (width >= 0px) { #a, #b { fill: red } }
+     </style>
+     <div id="o"><svg><g id="g"><text id="a">x</text></g><g><text id="b">y</text></g></svg></div>`,
+    `return [
+       getComputedStyle(document.getElementById('a')).fill,
+       getComputedStyle(document.getElementById('b')).fill,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 0, 0)', 'rgb(255, 0, 0)']);
+});

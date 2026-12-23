@@ -1780,3 +1780,40 @@ test("a container query's ratio takes a calculation, held to nought as a number 
   assert.strictEqual(holds('(aspect-ratio < calc(-1))'), false);
   assert.strictEqual(holds('(aspect-ratio = calc(4 / 2))'), true);
 });
+
+test('a logical edge or axis in a scroll-state() query is read in the container’s writing mode', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-scrollable-wm and
+  // scroll-state-scrolled-wm): block-end was the bottom in every mode
+  const { scrollStateHolds, NO_SCROLL_STATES, LEFT_EDGE } =
+    await import('../../src/html/css/containers.js');
+  const state = (writingMode: string, rtl = false) => ({
+    ...NO_SCROLL_STATES,
+    scrollable: LEFT_EDGE,
+    rtl,
+    writingMode,
+  });
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-end', state('vertical-rl')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-start', state('vertical-lr')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block-end', state('horizontal-tb')),
+    false,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: block', state('vertical-rl')),
+    true,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: inline', state('vertical-rl')),
+    false,
+  );
+  assert.strictEqual(
+    scrollStateHolds('scrollable: inline-start', state('horizontal-tb')),
+    true,
+  );
+});
