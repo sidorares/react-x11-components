@@ -8665,6 +8665,13 @@ export function installDom(
           0,
           [],
           false,
+          false,
+          null,
+          // the rest of the update this one began, ahead of a timer that
+          // came due meanwhile: a `setTimeout` a fullscreenchange listener
+          // sets runs after the animation frame callback it asks for too
+          // (WPT's element-request-fullscreen-timing)
+          true,
         );
       });
       return;
