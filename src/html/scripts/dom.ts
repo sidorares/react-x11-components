@@ -30499,13 +30499,14 @@ export function installDom(
     );
     // a combinator with a space either side and a list's comma with one
     // after it, inside a pseudo-class as at the top (6.6.4), and no space
-    // just inside its brackets
+    // just inside its brackets, but for a space an escape makes one of a
+    // name, `::part(bar\ )` (WPT's part/serialization)
     v = v
       .replace(/\s*(?<!\\)([>+~])\s*/g, ' $1 ')
       .replace(/\s*(?<!\\),\s*/g, ', ')
       .replace(/\s+/g, ' ')
       .replace(/\(\s+/g, '(')
-      .replace(/\s+\)/g, ')')
+      .replace(/(?<!\\)\s+\)/g, ')')
       .trim();
     return v.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]);
   };

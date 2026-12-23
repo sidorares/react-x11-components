@@ -1494,3 +1494,14 @@ test("a rule's sizes, margins and insets of nought read back as lengths, in a gr
     '0px',
   ]);
 });
+
+test('an escaped space at the end of a ::part() name is kept as the selector is serialized', async () => {
+  // CSSOM 6.7.2 (WPT css-shadow/part/serialization): the space after
+  // the backslash was taken for one just inside the bracket
+  const out = await inPage(
+    '<style id="s">::part(   bar\\    ) {} ::part( -foo  bar    ) {}</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     return [rules[0].selectorText, rules[1].selectorText];`,
+  );
+  assert.deepEqual(out, ['::part(bar\\ )', '::part(-foo bar)']);
+});
