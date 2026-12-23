@@ -1094,6 +1094,41 @@ test('a track source renders the audio track it is handed, and takes nothing tha
   assert.deepEqual(r, [true, 2, false, true, 'TypeError', 'InvalidStateError']);
 });
 
+test('a stream source, once heard, plays its track without running dry', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a source that played to the last frame the
+  // host had given was silence and sound by turns, which a detector takes
+  // for the stream going quiet
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 96000 });
+    const processor = ctx.createScriptProcessor(256, 1, 1);
+    let heard = false;
+    let dry = 0;
+    processor.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      let run = 0;
+      for (const v of data) {
+        if (v !== 0) { heard = true; run = 0; }
+        else if (heard && ++run === 128) dry += 1;
+      }
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 1500));
+    // once or twice before its cushion has grown to a loaded runner's
+    // timers, and no more
+    out([heard, dry <= 2]);
+  `);
+  assert.deepEqual(r, [true, true]);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`

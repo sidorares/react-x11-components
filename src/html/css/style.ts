@@ -7077,7 +7077,7 @@ function overflowKeyword(
 /** A `container-type` value as the type it computes to, or null where it
  *  is none: `normal`, or `size` or `inline-size` — either beside
  *  `scroll-state`, which no query here reads. */
-function containerTypeOf(value: string): {
+export function containerTypeOf(value: string): {
   type: ComputedStyle['containerType'];
   scroll: boolean;
   anchored: boolean;
@@ -7260,7 +7260,7 @@ function setAnchorSize(
 
 /** A `container-name` value as the names it gives, one space between, ''
  *  for `none`; null where it is none. */
-function containerNamesOf(value: string): string | null {
+export function containerNamesOf(value: string): string | null {
   const words = value.trim().split(/\s+/);
   if (words.length === 1 && words[0].toLowerCase() === 'none') return '';
   for (const word of words) {
