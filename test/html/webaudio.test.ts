@@ -628,6 +628,27 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 8000, 8000);
+    const source = ctx.createBufferSource();
+    source.connect(ctx.destination);
+    let ended = -1;
+    source.onended = () => { ended = ctx.currentTime; };
+    source.start(0.5);
+    ctx.suspend(0.25).then(() => {
+      const late = ctx.createBuffer(1, 8000, 8000);
+      late.getChannelData(0).fill(1);
+      source.buffer = late;
+      ctx.resume();
+    });
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([ended, data[4000]]);
+  `);
+  // told at the suspension, a quantum boundary: 2048 frames
+  assert.deepEqual(r, [0.256, 0]);
+});
+
 test('a buffer source that starts acquires its buffer’s content, and what is written through the arrays handed out before goes nowhere', async () => {
   // Web Audio 1, 1.4, "acquire the content": the arrays handed out
   // before are the page's still, and none of it
