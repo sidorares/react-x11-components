@@ -9150,6 +9150,9 @@ function readBackgroundLayer(
       i += 1;
     }
   }
+  // `border-area` or `text` with no box beside it is the border box's
+  // (CSS Backgrounds 4, 2.3), as the specified value has it
+  if (seen & 96 && boxes === 0) layer.origin = 'border-box';
   return layer;
 }
 

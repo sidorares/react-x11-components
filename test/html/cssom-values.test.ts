@@ -1536,3 +1536,19 @@ test('a media rule and a supports rule say whether their condition holds, and CS
   );
   assert.deepEqual(out, [true, false, true, false, true, 1]);
 });
+
+test('background: border-area, with no box beside it, has the border box for its origin', async () => {
+  // CSS Backgrounds 4, 2.3 (WPT's background-shorthand-serialization): the
+  // cascade kept the initial padding box, and a round trip lost the origin
+  const out = await inPage(
+    '<div id="t"></div>',
+    `var t = document.getElementById('t');
+     var r = [];
+     for (var s of ['background: border-area', 'background: border-area padding-box']) {
+       t.style = s;
+       r.push(getComputedStyle(t).backgroundOrigin);
+     }
+     return r;`,
+  );
+  assert.deepStrictEqual(out, ['border-box', 'padding-box']);
+});
