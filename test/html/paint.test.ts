@@ -1955,6 +1955,32 @@ metric(
 );
 
 metric(
+  "a mask-image url(#id)'s <mask> masks what the box draws past its border box, in the box's user space",
+  async () => {
+    // no mask-clip or mask-origin applies to a <mask> (CSS Masking 1,
+    // 7.1): a mask in user space units whose shape is up and left of the
+    // border box masks the box's shadow there, and was cut to the border
+    // box (WPT mask-image-3f and -3g)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:40px;' +
+        'margin:50px;background:#00ff00;box-shadow:0 0 0 40px #ff0000;' +
+        'mask-image:url(#m)}</style>' +
+        `<div></div><svg ${SVG_NS} width="0" height="0">` +
+        '<mask id="m" maskUnits="userSpaceOnUse" x="-40" y="-40" width="120" height="120">' +
+        '<rect x="-30" y="-30" width="20" height="20" fill="#ffffff"/></mask></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 30, 30, '#ff0000', {
+      message: 'the shadow, where the mask shows it',
+    });
+    await expectPixel(ctx, 70, 70, '#ffffff', {
+      message: 'the box, where it does not',
+    });
+  },
+);
+
+metric(
   "a mask-image url's fragment that names a <mask> in its SVG document is that mask",
   async () => {
     // CSS Masking 1, 7.1: the image's document read for the element its

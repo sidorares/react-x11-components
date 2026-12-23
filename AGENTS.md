@@ -5090,6 +5090,12 @@ where its item holds only an empty inline box** (`markerHasLine`): that line is
 a phantom one, of no height, which the marker makes a line in a browser as it
 does for an empty item.
 
+**An outside marker draws its own emphasis marks** (`Marker.marks`, from
+`marksOf` in `layoutMarker`): it is no part of a line, so the marks a line's
+text takes (`placeMarks`) never reached it. Its run carries its style's
+emphasis, and its marks are placed as a line's are, from its layout's
+origin. An inside one is in the line, and takes them there.
+
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
@@ -12558,6 +12564,14 @@ fraction it stands for** (`maskDrawing`): where its `maskUnits` is
 `objectBoundingBox`, as by default, `x="10%"` is 0.1 of the box, written so
 in the mask's copy, which `SvgView` read as ten boxes, so the mask drew
 nothing.
+
+**A `<mask>` the document has is drawn over the box's ink, in its user
+space** (`ELEMENT_MASK_LAYERS`, `maskElementImage`, `maskDrawing`'s `x` and
+`y`): no `mask-clip` or `mask-origin` applies to one (CSS Masking 1, 7.1), so
+its layer is unclipped and placed in the ink rectangle, and the mask is drawn
+there with the border box's corner as its user space's origin, the drawing's
+viewBox moved up and left by as far as the ink reaches. Drawn over the
+border box alone, a mask past it masked away the box's shadow there.
 
 **Mask layers are composited one at a time** (`compositeMask`): a layer
 that is not `add` is painted on a surface of its own and drawn whole over
