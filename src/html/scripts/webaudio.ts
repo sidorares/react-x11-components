@@ -135,6 +135,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const apply: Any = Reflect.apply;
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
+  /** Whether an `ArrayBuffer` is detached: a view on one cannot be made. */
+  const detached = (buffer: Any): boolean => {
+    try {
+      new U8(buffer);
+      return false;
+    } catch {
+      return true;
+    }
+  };
   const objectTag: Any = Object.prototype.toString;
   /** Whether a view is on a `SharedArrayBuffer`, which a Web IDL buffer
    *  source without `[AllowShared]` refuses. */
@@ -2653,6 +2662,24 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
             "Failed to execute 'decodeAudioData': parameter 1 is not of type 'ArrayBuffer'.",
           ),
         );
+      }
+      // a detached buffer is a DataCloneError, told to its error callback
+      // too (Web Audio 1, 1.1.8, decodeAudioData, step 3)
+      if (detached(audioData)) {
+        const error = domError(
+          'Cannot decode a detached ArrayBuffer.',
+          'DataCloneError',
+        );
+        if (typeof errorCallback === 'function') {
+          setTimer(() => {
+            try {
+              errorCallback(error);
+            } catch {
+              // a callback's throw is the page's
+            }
+          }, 0);
+        }
+        return P.reject(error);
       }
       return new P((resolve: Any, reject: Any) => {
         const decoded = decodeWav(audioData, c.sampleRate);
