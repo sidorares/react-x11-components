@@ -5293,7 +5293,7 @@ function scrollerUntil(
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
-    box.kind === 'block' &&
+    (box.kind === 'block' || box.kind === 'flex') &&
     style.writingMode === 'horizontal-tb' &&
     !style.columns
       ? renderedLegend(box)
@@ -5411,6 +5411,8 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    // a flex or grid fieldset's legend, above the items the rest make
+    if (legend) placeLegend(box, legend, ctx, contentWidth);
     if (heldByItsContent(box)) {
       layoutFlexHeld(box, ctx, contentWidth);
       return;

@@ -2962,6 +2962,12 @@ keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
 
+**A flex or grid fieldset places its rendered legend as a block one does**
+(`legendToPlace`, `placeLegend`), and its items are what else it holds:
+`layoutFlex` and `layoutGrid` leave the legend out (`legendPlacedIn`).
+**Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
+the legend is laid out twice, in the border and among them.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
