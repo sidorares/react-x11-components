@@ -1311,6 +1311,34 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
+  // CSSOM 9's resolved values: a percentage height is the used one (WPT's
+  // quirks/percentage-height-calculation, which writes its frames)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:100px;height:200px"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.open();' +
+      '  w.document.write("<!doctype html><div style=\\"height:80px\\"><div id=t style=\\"height:50%\\"></div></div>");' +
+      '  w.document.close();' +
+      '  var tries = 0; (function look() {' +
+      '    var h = w.getComputedStyle(w.document.getElementById("t")).height;' +
+      '    if (h === "40px" || ++tries > 50) document.getElementById("out").textContent = h;' +
+      '    else setTimeout(look, 20); })(); };' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '40px',
+    logs.join('\n'),
+  );
+});
+
 test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
   // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
   // `allow` turns `media-playback-while-not-visible` off

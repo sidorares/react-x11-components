@@ -22495,7 +22495,22 @@ export class DomHost {
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
     const style = this._frameComputed(el, pseudo);
-    return style ? cssomStyle(style, 1, null) : null;
+    if (!style) return null;
+    const read = cssomStyle(style, 1, null);
+    // what a box decides — a used height, a margin a flex box gave — is the
+    // view's that draws the document, where one does (CSSOM 9, resolved
+    // values; WPT's quirks/percentage-height-calculation reads a written
+    // frame's): the rest is the cascade's, current as soon as it is set
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    const view = this._s.drawn.get(top as Document);
+    const used = view?.computedStyle(el, pseudo);
+    if (used) {
+      for (const key of Object.keys(read)) {
+        if (comesFromBox(key) && key in used) read[key] = used[key];
+      }
+    }
+    return read;
   }
 
   /** `_frameStyle`, as the cascade computed it. */
