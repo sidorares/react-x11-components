@@ -16431,6 +16431,27 @@ test('window.stop() before a document has completely loaded aborts it: it comes 
   );
 });
 
+test('an image a DOMContentLoaded handler puts in holds the load, which comes after it', async () => {
+  // HTML 13.2.7, "the end": `<Html>` had said everything was in before the
+  // handler ran (WPT's window-stop-in-image-load-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'addEventListener("load", function () {' +
+      '  r.push("load"); document.getElementById("out").textContent = r.join("|");' +
+      '});' +
+      'document.addEventListener("DOMContentLoaded", function () {' +
+      '  var img = document.createElement("img");' +
+      '  img.onload = function () { r.push("image"); };' +
+      '  img.src = "https://example.test/late.png";' +
+      '  document.body.append(img);' +
+      '});' +
+      '</script>',
+    { images: { 'https://example.test/late.png': solidPng(2, 2, [0, 0, 0]) } },
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'image|load');
+});
+
 test('window.stop() aborts an ongoing navigation: its signal, after dispatch and inside navigate, and an intercept’s finished', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
