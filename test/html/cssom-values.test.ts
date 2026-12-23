@@ -1536,3 +1536,19 @@ test('a media rule and a supports rule say whether their condition holds, and CS
   );
   assert.deepEqual(out, [true, false, true, false, true, 1]);
 });
+
+test('a background shorthand reads a background-position-x or -y declared after it, a bare offset beside one from an edge at its own edge', async () => {
+  // CSS Backgrounds 3, 3.6 (WPT's background-shorthand-serialization): the
+  // shorthand read the position the shorthand set, and came to 'none'
+  const out = await inPage(
+    '<div id="t"></div>',
+    `var t = document.getElementById('t');
+     var r = [];
+     for (var s of [
+       'background: none; background-position-x: right 10px;',
+       'background: none; background-position-y: bottom 20px;',
+     ]) { t.style = s; r.push(t.style.background); }
+     return r;`,
+  );
+  assert.deepStrictEqual(out, ['right 10px top 0%', 'left 0% bottom 20px']);
+});

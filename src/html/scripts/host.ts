@@ -19,6 +19,7 @@
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
+import { splitCommas, splitValue } from '../css/values.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -3271,11 +3272,48 @@ function declarationValue(
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
   if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';
-  const composed = composeShorthand(
-    name,
-    (longhand) => standingDeclaration(decls, longhand)?.value ?? null,
+  const composed = composeShorthand(name, (longhand) =>
+    longhand === 'background-position'
+      ? positionWithAxes(decls)
+      : (standingDeclaration(decls, longhand)?.value ?? null),
   );
   return composed ?? '';
+}
+
+/**
+ * A block's `background-position` with a `background-position-x` or `-y`
+ * declared after it laid over its axis, each layer's (CSS Backgrounds 3,
+ * 3.6): `background: none; background-position-x: right 10px` is a
+ * position of `right 10px top 0%`, a bare offset beside one from an edge
+ * anchored to its own default edge (WPT's background-shorthand-
+ * serialization).
+ */
+function positionWithAxes(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+): string | null {
+  const position = standingDeclaration(decls, 'background-position');
+  if (!position) return null;
+  const at = decls.lastIndexOf(position);
+  const after = (prop: string): string | null => {
+    const d = standingDeclaration(decls, prop);
+    return d && decls.lastIndexOf(d) > at ? d.value : null;
+  };
+  const x = after('background-position-x');
+  const y = after('background-position-y');
+  if (x === null && y === null) return position.value;
+  const xs = x === null ? null : splitCommas(x).map((v) => v.trim());
+  const ys = y === null ? null : splitCommas(y).map((v) => v.trim());
+  return splitCommas(position.value)
+    .map((layer, i) => {
+      const words = splitValue(layer.trim());
+      let px = xs ? xs[i % xs.length] : (words[0] ?? '0%');
+      let py = ys ? ys[i % ys.length] : (words[1] ?? '0%');
+      const edged = (v: string): boolean => splitValue(v).length === 2;
+      if (edged(px) && !edged(py) && !/^[a-z]/i.test(py)) py = `top ${py}`;
+      if (edged(py) && !edged(px) && !/^[a-z]/i.test(px)) px = `left ${px}`;
+      return `${px} ${py}`;
+    })
+    .join(', ');
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
