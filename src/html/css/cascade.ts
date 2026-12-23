@@ -1406,6 +1406,15 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
  * comes to is the computed style's to say (highlight-styling-004), and so
  * is a system colour (`Mark`, `MarkText`).
  */
+/** What of a `::selection` paints a selected SVG text's glyphs
+ *  (`svgSelectionPaint`). */
+const SVG_SELECTION_PROPS = new Set([
+  'fill',
+  'stroke',
+  'stroke-width',
+  'color',
+]);
+
 function highlightSets(candidates: readonly Candidate[]): {
   color: boolean;
   background: boolean;
@@ -11359,6 +11368,41 @@ export class Cascade {
       ),
       decoration,
     };
+  }
+
+  /**
+   * What a `::selection` gives an SVG text content element's glyphs: its
+   * `fill`, `stroke` and `stroke-width`, and its `color` as the fill where
+   * it sets none, as Chrome paints selected SVG text (WPT's css-pseudo/
+   * svg-text-selection-002, -fill-only and textpath-selection-011). Each
+   * from the nearest element up the chain whose rules set it, as a
+   * highlight inherits (CSS Pseudo 4, 3.5). Null where none is set.
+   */
+  svgSelectionPaint(el: Element): Record<string, string> | null {
+    const index = this._pseudo.selection;
+    if (!index.size) return null;
+    const out: Record<string, string> = {};
+    for (let at: Element | null = el; at;) {
+      if (index.reaches(at)) {
+        const candidates: Candidate[] = [];
+        this._matchInto(index, at, candidates);
+        candidates.sort(byCascade);
+        const own: Record<string, string> = {};
+        for (const c of candidates) {
+          for (const d of c.declarations) {
+            if (SVG_SELECTION_PROPS.has(d.prop)) own[d.prop] = d.value;
+          }
+        }
+        for (const [prop, value] of Object.entries(own)) {
+          if (!(prop in out)) out[prop] = value;
+        }
+      }
+      const up: AnyNode | null = at.parent;
+      at = up && 'attribs' in up ? (up as Element) : null;
+    }
+    if (!out.fill && out.color) out.fill = out.color;
+    delete out.color;
+    return Object.keys(out).length ? out : null;
   }
 
   /** Whether any rule styles a custom highlight or `::target-text`
