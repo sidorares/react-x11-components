@@ -114,6 +114,18 @@ test("a custom property's value is serialized exactly as it was written, its url
   ]);
 });
 
+test('a sheet in a shadow tree has no title, whatever its element says', async () => {
+  // HTML 4.2.6 and CSSOM 6.1.1 (WPT's stylesheet-title-002)
+  const out = await inPage(
+    '<style id="d" title="Doc">p {}</style><div id="h"></div>',
+    `var root = document.getElementById('h').attachShadow({ mode: 'open' });
+     root.innerHTML = '<style title="Foo">div {}</style>';
+     var sheet = root.styleSheets[0];
+     return [sheet.title, document.getElementById('d').sheet.title];`,
+  );
+  assert.deepEqual(out, [null, 'Doc']);
+});
+
 test("a style rule's selectorText takes a selector that parses, and keeps its own for one that does not", async () => {
   const out = await inPage(
     '<style id="s">.a { color: rgb(0, 0, 255) }</style><div id="e" lang="zh-CN"></div>',
