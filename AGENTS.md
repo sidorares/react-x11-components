@@ -6165,7 +6165,10 @@ each styled all of the page again. Six things are load-bearing:
   what it made at the top in and tells each node as `_put` does: a node it
   put in without that is in no record, no index and no `_connected`. The
   scripts it made are its own to run (`_frameParserMade`), and one a script
-  puts into such a document runs from `_prepareFrameScript`. Where the host
+  puts into such a document runs from `_prepareFrameScript`, as one a script
+  puts into any document a frame of this realm's shows that has no realm of
+  its own does: a document loaded with no script took none, and a script put
+  in later ran nowhere, nor did the fragment navigation it made. Where the host
   has no parser for it, `close` still fills the document whole
   (`fillDocument`), through `_writtenLive`. **A document that takes a realm
   of its own is never this parser's** (`_takesRealmWritten`): run here, in

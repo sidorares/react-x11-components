@@ -20809,9 +20809,12 @@ export class DomHost {
     // has no realm of its own and the page's policies, and whose window is
     // a frame's window of this realm's (WPT's frame-post-connection-steps);
     // never where the document's sandbox runs no scripts
+    // and in any other document a frame of this realm's shows that has no
+    // realm of its own, a loaded one with no script of its own until now
+    // among them (WPT's navigate-child-function-parent-then-fragment)
     if (
       !this._scriptOpened.has(root) &&
-      (!this._initialBlank.has(root) ||
+      ((!this._initialBlank.has(root) && !this._frameOf.has(root)) ||
         root === this._fillingLive ||
         this._s.realms.has(root) ||
         !this._inShownDocument(el))
