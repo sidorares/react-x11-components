@@ -1296,6 +1296,25 @@ test('a render calls a worklet processor’s process with its inputs, parameters
   assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
 });
 
+test('a running context tells a script processor connected to nothing each block, however its first frame falls in one', async () => {
+  // Web Audio 1, 2.4 ("render a quantum" runs every node), as WPT's
+  // audiocontext-suspend-resume-close has it: an unconnected processor was
+  // never run, and a block written two blocks on past the ring's end threw
+  // and stopped the render
+  const r = await said(`
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let blocks = 0;
+    processor.onaudioprocess = () => blocks++;
+    const errors = [];
+    window.onerror = (message) => errors.push(message);
+    await new Promise((go) => setTimeout(go, 600));
+    out([blocks > 10, errors]);
+  `);
+  assert.deepEqual(r, [true, []]);
+});
+
 test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
   // Web Audio 1, 1.34: a block of 256 frames, input a constant 0.25, the
   // handler adding 1; the first 512 frames are silence, the rest 1.25, and

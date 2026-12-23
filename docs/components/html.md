@@ -2255,7 +2255,7 @@ them, and to another peer the host can reach.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
-  as its clock goes.
+  as its clock goes, connected to anything or to nothing.
   A media element source plays its element's audio where that is a WAV,
   from where the element was as it began to play and at its volume, and is
   silence for anything else and for another origin's audio the page may not
