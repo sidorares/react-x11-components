@@ -280,6 +280,18 @@ interface Target {
  */
 const STALE_AT = '\u0000';
 
+/** The `calc-size()` fields of the sizes a keyword runs in under
+ *  `interpolate-size: allow-keywords`, the limits' among them
+ *  (`keywordSizes`). */
+const KEYWORD_SIZES = [
+  'widthSize',
+  'heightSize',
+  'minWidthSize',
+  'minHeightSize',
+  'maxWidthSize',
+  'maxHeightSize',
+];
+
 /** No element is in a skipped subtree (`endPass`). */
 const NONE_SKIPPED = (): boolean => false;
 
@@ -1369,7 +1381,7 @@ export class AnimationTimeline {
     let sized = after;
     if (
       after.interpolateSize === 'allow-keywords' &&
-      (fields.has('heightSize') || fields.has('widthSize'))
+      KEYWORD_SIZES.some((field) => fields.has(field))
     ) {
       wasStyle = before();
       was = wasStyle as unknown as Record<string, unknown> | null;
@@ -1567,8 +1579,7 @@ export class AnimationTimeline {
       // a size running as a `calc-size()` is drawn as one, its keyword and
       // all, which `sized` has
       out ??= copyStyle(
-        sized !== after &&
-          (running.has('heightSize') || running.has('widthSize'))
+        sized !== after && KEYWORD_SIZES.some((size) => running.has(size))
           ? sized
           : after,
       );
