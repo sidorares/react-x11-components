@@ -2810,10 +2810,11 @@ const AFTER_PART =
   /^(?:cue|details-content|search-text|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
 
 /** The pseudo-elements that may follow `::slotted()`: those of an element's
- *  box, and not the ones of its text, `::first-line` and `::selection`
+ *  box, and its `::backdrop` in the top layer, and not the ones of its
+ *  text, `::first-line` and `::selection`
  *  (CSS Scoping 1, 3.2.2; WPT's slotted-parsing). */
 const AFTER_SLOTTED =
-  /^(?:before|after|marker|placeholder|file-selector-button|details-content|picker|picker-icon|scroll-marker|scroll-marker-group|scroll-button)$/i;
+  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|details-content|picker|picker-icon|scroll-marker|scroll-marker-group|scroll-button)$/i;
 
 /** The pseudo-classes no `::part()` may be followed by besides the
  *  structural ones: those of a shadow tree's host, and a page's. */
