@@ -1466,6 +1466,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `content-visibility` skips the subtree an element is in
+   *  (`HtmlViewNode.skippedContent`). */
+  skippedContent?(element: Element): boolean;
   /** Whether `:hover` matches an element: the pointer is over it or what
    *  it holds, up to an element in the top layer
    *  (`HtmlViewNode.isHovered`). */
@@ -2844,6 +2847,7 @@ const NODE_READS = new Set([
   'validate',
   'value',
   'visible',
+  'skipped',
   'vtEnd',
   'vtRemaining',
 ]);
@@ -13886,6 +13890,16 @@ export class DomHost {
     // `checkVisibility`, by whether to ask the opacity and the visibility
     // (`HtmlViewNode.checkVisibility`); a handle without it answers by
     // whether the element has a box
+    // whether `content-visibility` skips where an element is
+    // (`HtmlViewNode.skippedContent`), which a CSS animation's events and
+    // its finish wait out
+    [
+      'skipped',
+      function (op, a) {
+        this.flush();
+        return this._handle.skippedContent?.(this._element(a)) === true;
+      },
+    ],
     [
       'visible',
       function (op, a, b, c, d) {

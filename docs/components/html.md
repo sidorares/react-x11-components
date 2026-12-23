@@ -9909,6 +9909,9 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+What animates in what it skips is not updated, as Chromium has it: a CSS
+animation's or transition's events wait, and its `finished` holds, until the
+box is shown again, while a seek and `getComputedStyle` still answer for it.
 `hidden="until-found"` is `content-visibility: hidden`, as HTML's rendering
 section has it, and not `display: none`: a menu that keeps the panels it has
 not opened so, under a `display: block` of its own, draws the box each has and
