@@ -30877,11 +30877,26 @@ export function installDom(
     set media(v: Any) {
       this.media.mediaText = v;
     }
+    // whether its media query list holds (CSS Conditional 5, 6.1)
+    get matches(): boolean {
+      return !!matchMedia(String(this.media.mediaText)).matches;
+    }
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
     override _prelude(): string {
       return `@supports ${this.conditionText}`;
+    }
+    // whether its condition holds (CSS Conditional 5, 6.2)
+    get matches(): boolean {
+      return (
+        call(
+          'supports',
+          this.conditionText,
+          true,
+          document.documentElement?._id,
+        ) === true
+      );
     }
   }
   interface ImportPrelude {
@@ -67250,7 +67265,13 @@ export function installDom(
     // A declaration it cannot answer by its grammar is asked as setting it
     // would take it (`supportsDeclaration`): a name a style has not got,
     // and a value that property does not take, are false
-    supports: (...args: Any[]): boolean => {
+    // a method of one parameter, which is its `length` (Web IDL 3.7.8:
+    // `supports(property, value)` and `supports(conditionText)` both
+    // have one required argument)
+    supports(first: Any): boolean {
+      // eslint-disable-next-line prefer-rest-params
+      const args: Any[] = Array.prototype.slice.call(arguments);
+      void first;
       if (!args.length) {
         throw new TypeError(
           "Failed to execute 'supports' on 'CSS': 1 argument required, but only 0 present.",
