@@ -2257,6 +2257,9 @@ them, and to another peer the host can reach.
   An analyser in an offline render analyses what reaches it, down-mixed to
   mono, whether or not it reaches the destination; a realtime context's
   analyser hears its streams, as above.
+  A stream source renders its track into its context's graph a quantum at
+  a time, what the host's source gives taken to the context's rate, so a
+  worklet or a script processor after it hears it as an analyser does.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
