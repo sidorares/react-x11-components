@@ -8123,6 +8123,14 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  Its members are brand-checked as WebIDL's are (`brandedLocation`): read
+  through an object made of it, or for a receiver of a page's, a
+  `TypeError`. So **the proxy hands the location its receiver**, the target
+  for itself and anything else as it came, and **anything new on the object
+  goes on before `brandedLocation` wraps it**. The page's own `Location`
+  member called on a frame's of another origin is a `SecurityError`
+  (`isLocation`), and the page's `window.location` accessor called on a
+  frame's window is that window's.
   What a window or a location of another origin hands out — `postMessage`,
   `close`, `replace`, the accessors' getters and `href`'s setter — is made
   once for each of them, named and of the length the IDL gives it, as a
