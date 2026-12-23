@@ -9357,7 +9357,7 @@ function parseStops(
   let pendingHint: Len | null = null;
   for (const arg of args) {
     const parts = splitValue(arg);
-    const color = parseColor(parts[0] ?? '');
+    const color = colorInUnits(parts[0] ?? '', ctx);
     if (color === null) {
       // a hint, the midpoint of the transition between two stops
       if (parts.length === 1) {
@@ -9407,6 +9407,42 @@ function parseStops(
   const hue = method?.hue ?? 'shorter';
   if (space === 'srgb' && !hints.some((h) => h != null)) return stops;
   return expandStops(stops, written, hints, space, hue) ?? stops;
+}
+
+/** The math functions a colour's channel may be a calculation of. */
+const CHANNEL_MATH =
+  /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
+
+/**
+ * A colour whose channels may be calculations of the element's lengths,
+ * `rgb(calc(255 * sign(1em)) 0 0)`, which only its style can resolve
+ * (CSS Values 4, 10.13): each outermost calculation a colour function holds
+ * that `parseColor` cannot read is worked out against `ctx` and written as
+ * the number it comes to. A colour `parseColor` reads is as it was, with no
+ * more cost than its own read.
+ */
+function colorInUnits(value: string, ctx: UnitContext): string | null {
+  const color = parseColor(value);
+  const open = value.indexOf('(');
+  if (color !== null || open < 0 || !/\d[a-z]/i.test(value)) return color;
+  let out = value.slice(0, open + 1);
+  let i = open + 1;
+  CHANNEL_MATH.lastIndex = i;
+  for (let m = CHANNEL_MATH.exec(value); m; m = CHANNEL_MATH.exec(value)) {
+    let depth = 0;
+    let end = m.index;
+    for (; end < value.length; end += 1) {
+      if (value[end] === '(') depth += 1;
+      else if (value[end] === ')' && --depth === 0) break;
+    }
+    if (end >= value.length) return null;
+    const math = value.slice(m.index, end + 1);
+    const n = parseMathNumberWith(math.toLowerCase(), lengthIn(ctx));
+    out += value.slice(i, m.index) + (n === null ? math : String(n));
+    i = end + 1;
+    CHANNEL_MATH.lastIndex = i;
+  }
+  return parseColor(out + value.slice(i));
 }
 
 /** How many straight runs a transition mixed in another space is drawn

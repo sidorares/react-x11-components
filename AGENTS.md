@@ -8474,7 +8474,12 @@ closes a way out a DOM binding opens by accident:
   realm that keeps the history counts the step as the frame's (`unseenSteps`)
   and keeps an entry for it (`forgottenEntries`), which a session it later
   keeps for the frame starts with: the step a push of the frame's own brought
-  it by is the first entry's (`selfArrivals`). So **anything new by which a
+  it by is the first entry's (`selfArrivals`). The first push of a frame
+  this realm has no entry of also tells the address the frame leaves
+  (`frameStepped`'s `from`), kept as the entry before it, and a step of the
+  page's (`applyStep`) sends such a frame to its kept entry at the step, as a
+  traversal, where it is not the one it shows: the page keeps no session for
+  it, and skipped, a step back left the frame where it was. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
   `history.length` above it does not count it. And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
@@ -12521,6 +12526,12 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 (`inBorderBox`, `castOutside`'s rule): through its rounded outline alone,
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
+
+**An inline box's backdrop is drawn under each of its fragments**
+(`paintInlineFragment`, `paintBackdrop`'s `frame`): an inline box was passed
+over, and one with nothing else to draw had no fragments at all, so a
+backdrop filter is a decoration (`inlineDecoration`). The paint of what is
+behind it stops at its fragment, as one of a box's stops at the box.
 
 **A backdrop filter of one `url()` is its `<filter>` run over what is read
 back** (`backdropUrl`, `readBackdrop`'s `url`): compiled for the box's border

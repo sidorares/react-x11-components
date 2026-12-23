@@ -693,6 +693,52 @@ test('a pseudo-element ends its selector: a group with one inside is dropped', a
   assert.deepStrictEqual(selectorList('a::before:hover'), ['a::before:hover']);
 });
 
+test('a :host() takes one compound, and what follows a ::part() or a ::slotted() is what may', async () => {
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  // one compound, and only one (CSS Scoping 1, 3.2)
+  for (const s of [':host()', ':host(.a, .b)', ':host(.a + .b)']) {
+    assert.ok(!valid(s), s);
+  }
+  assert.ok(!valid(':host-context(.a, .b)'));
+  assert.ok(valid(':host(div.a)'));
+  // a part takes a state and a :not() of one, and no place among siblings
+  // and no host
+  for (const s of ['::part(a):hover', '::part(a):not(:hover)']) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of [
+    '::part(a):host',
+    '::part(a):scope',
+    '::part(a):left',
+    '::part(a):not(:first-child)',
+  ]) {
+    assert.ok(!valid(s), s);
+  }
+  for (const s of ['::part(a)::cue', '::part(a)::search-text']) {
+    assert.ok(valid(s), s);
+  }
+  // a slotted element takes an :is() and a :where(), which forgive, and the
+  // pseudo-elements of its box and not of its text
+  for (const s of [
+    '::slotted(*):is(:hover)',
+    '::slotted(*):where(#id)',
+    '::slotted(*)::details-content',
+    '::slotted(select)::picker(select)',
+    '::slotted(*)::scroll-button(up)',
+  ]) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of [
+    '::slotted(*):hover',
+    '::slotted(*)::first-line',
+    '::slotted(*)::selection',
+    '::slotted(select)::picker',
+  ]) {
+    assert.ok(!valid(s), s);
+  }
+});
+
 test('a comment ends the token before it in a declaration, and not in a selector', () => {
   // two values and no length, no negative length, and three channels
   assert.deepStrictEqual(

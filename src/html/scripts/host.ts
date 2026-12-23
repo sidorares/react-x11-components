@@ -3966,10 +3966,12 @@ function withoutHostArguments(selector: string): string {
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
- *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
- *  simple selector in one compound (`.foo*`). */
+ *  `:not()`, which forgive nothing (`:has(123)`); what follows a
+ *  `::part()` or a `::slotted()`, which css-select never sees
+ *  (`::part(a):host`); and a `*` after a simple selector in one compound
+ *  (`.foo*`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -6574,10 +6576,11 @@ export class DomHost {
     frame: Element,
     kind: 'state' | 'away' | 'replace',
     url: string,
+    from = '',
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
     }, 0);
   }
 
@@ -15639,6 +15642,7 @@ export class DomHost {
             frame,
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
+            this.url,
           );
         }
         return null;
@@ -19243,7 +19247,7 @@ export class DomHost {
           : 'about:blank';
     const at = this._frameAt.get(frame) ?? '';
     if (to === at && this._sameOrigin(to)) return;
-    this.frameStepped(frame, 'away', to);
+    this.frameStepped(frame, 'away', to, at);
   }
 
   private _attributeNavigation(frame: Element): string | null {
