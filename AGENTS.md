@@ -9250,6 +9250,14 @@ connection meets that first.
   The cycles are worked out once a stretch of render (`mutedCycles`), so
   a node a cycle holds with no delay is silent, and a delay that breaks one
   reads before it is fed (`delayRead`, `delayFeed`).
+  A delay keeps the channel count each frame was written with
+  (`n.counts`, `delayWrite`), and a read puts out the most among the
+  frames it reads (`delayChannels`), so its output changes channels as its
+  input did, a delay later; a convolver keeps as many channels of history
+  as it has held (`convolverInputs`), up-mixing a narrower input to them.
+  **Anything new that holds a node's past by channel keeps it through a
+  change of channel count**, or a delay's switch to stereo and back makes
+  what follows it forget its past.
   A quantum is the context's `renderSizeHint` (`c.quantum`), and the
   render's `QUANTUM` is a module `let` `renderQuantum` sets from the context
   it renders, since one renders at a time: **anything that renders, or
