@@ -18,7 +18,7 @@ import {
   splitValue,
 } from './values.js';
 import type { UnitContext } from './values.js';
-import { LIGHT_DARK, lightDark } from './color.js';
+import { LIGHT_DARK, SYSTEM_COLOR, lightDark } from './color.js';
 import { parseMathNumberWith } from './calc.js';
 
 /** One component of a syntax: a type or an ident, and its multiplier. */
@@ -246,6 +246,9 @@ function matchesComponent(value: string, c: Component): boolean {
       // colour took the background a page wrote so for none
       return (
         parseColor(value) !== null ||
+        // and a system colour is one, the `light-dark()` of its two (CSS
+        // Color 4, 6.2): `Canvas` was no `<color>`
+        (/^[a-z]+$/i.test(value.trim()) && SYSTEM_COLOR.test(value)) ||
         (LIGHT_DARK.test(value) &&
           (['light', 'dark'] as const).every((scheme) => {
             const picked = lightDark(value, scheme);
