@@ -11152,6 +11152,14 @@ place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
 
+**An `<feImage>` that names an image is asked for as it is put in**
+(`feImageUrlOf`, in the scan's `facts.resources`), as Chrome asks for it,
+whether or not anything its filter is on is drawn: asked for only as a paint
+compiled the filter (`namedImages`), one on a box of no size was never
+fetched, which WPT's query-encoding tests wait for. One that names an element
+of its own document (`#id`) is fetched by nobody. It is no image element:
+nothing is told its `load` or its `error`.
+
 **An SVG `<image>` is an image of the document's, and is drawn into an
 object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,
 12.3). `SvgView` draws no `<image>`, and none was asked for: every one in a

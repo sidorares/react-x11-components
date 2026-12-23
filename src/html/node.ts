@@ -116,6 +116,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  feImageUrlOf,
   isSvgImage,
   indicatedElement,
   isElement,
@@ -4134,7 +4135,9 @@ export class HtmlViewNode extends Node {
           ? this._preloadImageUrl(el)
           : tag === 'link'
             ? preloadSheetUrl(el)
-            : imageUrlOf(el);
+            : tag === 'feimage'
+              ? feImageUrlOf(el)
+              : imageUrlOf(el);
       if (!url) {
         // an `<img src="">` is told its `error` all the same (HTML 4.8.4.3.4)
         if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {

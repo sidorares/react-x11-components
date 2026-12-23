@@ -2658,6 +2658,28 @@ test("a box's filter shows the image an feImage names, once it is in", async (t:
   await waitForPixel(ctx, 35, 10, '#008000', { message: 'its green half' });
 });
 
+test('an feImage asks for the image it names as it is put in, though nothing it filters is drawn, and not for an element of its document', async () => {
+  // WPT's query-encoding `SVG <feImage>`: the filter is on a rect of no size,
+  // so no paint ever compiles it, and Chrome fetches the image all the same
+  const asked: string[] = [];
+  await renderX11(
+    h(Html, {
+      source:
+        '<svg><filter id="f"><feImage href="pic.png"/>' +
+        '<feImage href="#r"/></filter><rect id="r" filter="url(#f)"/></svg>',
+      partial: false,
+      baseUrl: 'https://a.test/',
+      onResource: (r: { url: string }) => {
+        asked.push(r.url);
+        return null;
+      },
+    }),
+    { backend: 'mock' },
+  );
+  await waitFor(() => assert.ok(asked.length > 0, 'nothing asked'));
+  assert.deepStrictEqual(asked, ['https://a.test/pic.png']);
+});
+
 test('a <filter> handed to a context is its primitives as numbers: lengths in region pixels, colours premultiplied, a tainted map moving nothing, and no feImage', () => {
   const graphOf = (markup: string, space: FilterSpace = SPACE) => {
     const { el, lookup } = filterIn(markup);
