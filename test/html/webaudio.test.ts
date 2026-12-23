@@ -23,7 +23,10 @@ function textOf(node: { children?: unknown[]; data?: string } | null): string {
 
 /** What a document whose script is `code` said through `out(value)`, as
  *  JSON. */
-async function said(code: string): Promise<unknown> {
+async function said(
+  code: string,
+  scripts: Record<string, unknown> = {},
+): Promise<unknown> {
   let handle!: ReturnType<typeof useHtmlHandle>;
   function Doc() {
     handle = useHtmlHandle();
@@ -41,7 +44,7 @@ async function said(code: string): Promise<unknown> {
       partial: false,
       ref: handle.ref,
       baseUrl: 'https://example.test/',
-      scripts: {},
+      scripts,
     });
   }
   await renderX11(
@@ -872,6 +875,83 @@ test('a merger and a convolver are no input once nothing actively processing rea
     [3, 0, 0, 0],
     [2, 2, 2, 0],
   ]);
+});
+
+/** A mono WAV of 16-bit samples, `seconds` long at `rate`, every sample
+ *  `value`. */
+function wavOf(seconds: number, rate: number, value: number): Uint8Array {
+  const frames = Math.round(seconds * rate);
+  const bytes = new Uint8Array(44 + frames * 2);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, s: string) => {
+    for (let i = 0; i < 4; i += 1) bytes[at + i] = s.charCodeAt(i);
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i += 1) {
+    view.setInt16(44 + i * 2, Math.round(value * 32767), true);
+  }
+  return bytes;
+}
+
+test("a media element source plays its element's audio, and silence for another origin's the page may not read", async () => {
+  // Web Audio 1, 1.21, as WPT's mediaelementaudiosourcenode cors-check and
+  // no-cors have it: what the element plays goes through the graph, and a
+  // resource of another origin fetched with no CORS is silence
+  const wav = wavOf(4, 8000, 0.5);
+  const r = await said(
+    `
+    const ctx = new AudioContext();
+    const heard = (src, cors) => {
+      const audio = new Audio();
+      audio.loop = true;
+      if (cors) audio.crossOrigin = 'anonymous';
+      audio.src = src;
+      const analyser = new AnalyserNode(ctx);
+      ctx.createMediaElementSource(audio).connect(analyser);
+      audio.play().catch(() => {});
+      return () => {
+        const data = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(data);
+        return Math.max(...data.map(Math.abs));
+      };
+    };
+    const own = heard('tone.wav', false);
+    const allowed = heard('https://other.test/allowed.wav', true);
+    const other = heard('https://other.test/tone.wav', false);
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 400));
+    out([own() > 0.45, allowed() > 0.45, other()]);
+  `,
+    {
+      fetch: async (request: { url: string }) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [
+          ['content-type', 'audio/wav'],
+          ...(request.url.endsWith('allowed.wav')
+            ? [['access-control-allow-origin', '*']]
+            : []),
+        ],
+        body: '',
+        bytes: wav,
+      }),
+    },
+  );
+  assert.deepEqual(r, [true, true, 0]);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {

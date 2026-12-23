@@ -2258,6 +2258,11 @@ them, and to another peer the host can reach.
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
   as its clock goes.
+  A media element source plays its element's audio where that is a WAV,
+  from where the element was as it began to play and at its volume, and is
+  silence for anything else and for another origin's audio the page may not
+  read, which is fetched again as the element's `crossorigin` says; a
+  realtime context renders it as its clock goes.
   A panner pans by the source's azimuth from the listener with equal
   power, `HRTF` the same way since no head-related responses are here, at
   the gains of its distance model and its cone.
