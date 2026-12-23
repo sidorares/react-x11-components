@@ -1155,6 +1155,22 @@ test("a body's text and link colours, and a background attribute", async () => {
   assert.strictEqual(style('t').backgroundImage, 'bg.png');
 });
 
+test("a background attribute's URL is the document's, resolved against its base and its query in its encoding", async () => {
+  // HTML 15.3.10 and 2.4.2, "encoding-parse a URL" (WPT's query-encoding
+  // attributes `getComputedStyle <body background>`)
+  const { node } = await render(
+    '<body id="b" background="?\u00ff"><table id="t" background="t.png">' +
+      '<tr><td>x</td></tr></table></body>',
+    400,
+    { baseUrl: 'https://a.test/dir/page.html' },
+  );
+  const el = view(node);
+  const image = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['background-image'];
+  assert.strictEqual(image('b'), 'url("https://a.test/dir/page.html?%C3%BF")');
+  assert.strictEqual(image('t'), 'url("https://a.test/dir/t.png")');
+});
+
 test("nowrap, a clearing br, an image aligned in its line, and a rule's own attributes", async () => {
   const { node } = await render(
     '<style>body{margin:0}table{border-spacing:0}td{padding:0}p{margin:0}</style>' +

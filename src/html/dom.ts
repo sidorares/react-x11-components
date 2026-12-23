@@ -893,6 +893,17 @@ export function imageUrlOf(el: Element): string | undefined {
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
 }
 
+/** What an SVG `<feImage>` fetches as it is put in, as Chrome asks for it
+ *  whether or not anything it filters is drawn (Filter Effects 1, 15.10):
+ *  its `href`, or `xlink:href` where it has none, undefined where it names
+ *  nothing or an element of its own document. */
+export function feImageUrlOf(el: Element): string | undefined {
+  if (!inDrawing(el) && el.namespace !== SVG_NS) return undefined;
+  if (el.name.toLowerCase() !== 'feimage') return undefined;
+  const href = svgImageHref(el);
+  return href === undefined || href.trim().startsWith('#') ? undefined : href;
+}
+
 /** Whether an element is SVG's `<image>`, which fetches what its `href`
  *  names and fires `load` or `error` at itself as an `<img>` does (SVG 2,
  *  12.3, 15.9). HTML's parser makes an `<image>` outside a drawing an
@@ -3479,6 +3490,8 @@ function scanElements(
       ) {
         facts.resources.push(el);
       }
+    } else if (tag === 'feimage' && feImageUrlOf(el)) {
+      facts.resources.push(el);
     } else if (tag === 'svg') {
       if (!inDrawing(el)) facts.drawings.push(el);
     } else if (shadow) {

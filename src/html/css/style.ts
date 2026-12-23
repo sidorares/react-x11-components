@@ -4260,7 +4260,7 @@ export function applyDeclaration(
         style.shapeOutside = null;
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
-        style.shapeOutside = v;
+        style.shapeOutside = absoluteImageText(v, ctx);
         style.shapeImage = backgroundImageOf(v, ctx) ?? null;
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
