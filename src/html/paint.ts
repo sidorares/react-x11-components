@@ -20054,8 +20054,12 @@ function paintMarker(
     return;
   }
   // a combined one is drawn upright after the frame (`paintUpright`)
-  if (marker.layout && !allUpright(marker.layout))
+  if (marker.layout && !allUpright(marker.layout)) {
     marker.layout.draw(ctx, x, y);
+    for (const mark of marker.marks ?? []) {
+      mark.layout.draw(ctx, x + mark.x, y + mark.y);
+    }
+  }
 }
 
 /** The custom highlights over a replaced element (CSS Pseudo 4, 3.4,

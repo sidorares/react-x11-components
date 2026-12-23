@@ -239,6 +239,8 @@ import {
   lineRuns,
   widestPiece,
   strutOf,
+  emphasisOf,
+  marksOf,
   uncutWidth,
   widestWord,
   breaksBetweenLetters,
@@ -6820,9 +6822,16 @@ function layoutMarker(
   // shaped with its features, its digits as wide as one another where no
   // rule of its own says how they are set (`MARKER_NUMERIC`)
   const features = featuresOf(set, marker.style ? undefined : MARKER_NUMERIC);
-  const plain = features
-    ? { text: marker.text, ...face, features }
-    : { text: marker.text, ...face };
+  // with its emphasis marks, which an outside one draws itself, as it is
+  // no part of a line (WPT's css-pseudo/marker-content-024)
+  const outside = style.listStylePosition !== 'inside';
+  const emphasis = outside ? emphasisOf(set) : null;
+  const plain = {
+    text: marker.text,
+    ...face,
+    ...(features ? { features } : {}),
+    ...(emphasis ? { emphasis } : {}),
+  };
   // combined, in a vertical item, into one upright cell its spaces are in,
   // which ends at the content's edge (CSS Writing Modes 4, 9.1)
   const combined =
@@ -6858,6 +6867,7 @@ function layoutMarker(
     },
   );
   marker.layout = layout;
+  marker.marks = emphasis ? marksOf(fonts, layout, 0) : null;
   // a space between it and the content — the one its style's suffix ends
   // in, or its own text's — in its own face: a line measures without the
   // spaces it ends in, and with a no-break space, which `content: "1.\a0"`
