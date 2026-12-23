@@ -37122,8 +37122,14 @@ export function installDom(
 
   class AbstractRange {
     _id = 0;
+    /** The Attr a range is rooted at, where it is: an Attr has no children
+     *  and no length (DOM 4.4), so both points are it at 0, and the host,
+     *  which keeps a range by its nodes' ids, holds none of it (WPT's
+     *  Range-attribute-nodes). */
+    declare _attr: Any;
     /** The two boundary points, as the host has them now. */
     _points(): [Any, number, Any, number] {
+      if (this._attr) return [this._attr, 0, this._attr, 0];
       const [a, b, c, d] = String(call('rangeGet', this._id)).split(',');
       return [wrap(Number(a)), Number(b), wrap(Number(c)), Number(d)];
     }
@@ -37140,6 +37146,7 @@ export function installDom(
       return this._points()[3];
     }
     get collapsed(): boolean {
+      if (this._attr) return true;
       const [a, b, c, d] = String(call('rangeGet', this._id)).split(',');
       return a === c && b === d;
     }
@@ -37154,38 +37161,104 @@ export function installDom(
       held(this, Number(call('rangeNew', (rangeDocument ?? document)._id)));
     }
     get commonAncestorContainer(): Any {
+      if (this._attr) return this._attr;
       return wrap(Number(call('rangeCommon', this._id)));
     }
+    /** A boundary point set in an Attr, at 0, its length (DOM 4.5, "set the
+     *  start or end"): the other point is in another root, or the Attr too,
+     *  so both are it. Set in a node of the tree while rooted at an Attr,
+     *  the other point is in another root, and both are the new one. */
+    _setPoint(node: Any, offset: Any, start: boolean): void {
+      const at = Number(offset) >>> 0;
+      if (node instanceof Attr) {
+        if (at > 0) {
+          throw new DOMException(
+            `Failed to execute '${start ? 'setStart' : 'setEnd'}' on 'Range': There is no child at offset ${at}.`,
+            'IndexSizeError',
+          );
+        }
+        this._attr = node;
+        return;
+      }
+      if (this._attr) {
+        const id = idOf(node);
+        call('rangeSet', this._id, id, at, true);
+        call('rangeSet', this._id, id, at, false);
+        this._attr = null;
+        return;
+      }
+      call('rangeSet', this._id, idOf(node), at, start);
+    }
     setStart(node: Any, offset: Any): void {
-      call('rangeSet', this._id, idOf(node), Number(offset) >>> 0, true);
+      this._setPoint(node, offset, true);
     }
     setEnd(node: Any, offset: Any): void {
-      call('rangeSet', this._id, idOf(node), Number(offset) >>> 0, false);
+      this._setPoint(node, offset, false);
+    }
+    /** What is beside an Attr, which has no parent (DOM 4.5). */
+    _beside(node: Any, what: string): void {
+      if (node instanceof Attr) {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'Range': the given Node has no parent.`,
+          'InvalidNodeTypeError',
+        );
+      }
     }
     setStartBefore(node: Any): void {
+      this._beside(node, 'setStartBefore');
       call('rangeBeside', this._id, idOf(node), 'startBefore');
+      this._attr = null;
     }
     setStartAfter(node: Any): void {
+      this._beside(node, 'setStartAfter');
       call('rangeBeside', this._id, idOf(node), 'startAfter');
+      this._attr = null;
     }
     setEndBefore(node: Any): void {
+      this._beside(node, 'setEndBefore');
       call('rangeBeside', this._id, idOf(node), 'endBefore');
+      this._attr = null;
     }
     setEndAfter(node: Any): void {
+      this._beside(node, 'setEndAfter');
       call('rangeBeside', this._id, idOf(node), 'endAfter');
+      this._attr = null;
     }
     collapse(toStart = false): void {
+      if (this._attr) return;
       call('rangeCollapse', this._id, !!toStart);
     }
     selectNode(node: Any): void {
+      this._beside(node, 'selectNode');
       call('rangeSelect', this._id, idOf(node), false);
+      this._attr = null;
     }
     selectNodeContents(node: Any): void {
+      if (node instanceof Attr) {
+        this._attr = node;
+        return;
+      }
       call('rangeSelect', this._id, idOf(node), true);
+      this._attr = null;
+    }
+    /** The root a range is in where it is an Attr's, or a node's root. */
+    _rootOf(node: Any): Any {
+      return node instanceof Attr ? node : node.getRootNode();
     }
     compareBoundaryPoints(how: Any, source: Any): number {
       if (!(source instanceof Range)) {
         throw new TypeError("parameter 2 is not of type 'Range'.");
+      }
+      if (this._attr || (source as Any)._attr) {
+        const a = this._attr ?? this.startContainer.getRootNode();
+        const b = (source as Any)._attr ?? source.startContainer.getRootNode();
+        if (a !== b) {
+          throw new DOMException(
+            "Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range.",
+            'WrongDocumentError',
+          );
+        }
+        return 0;
       }
       return Number(
         call(
@@ -37197,28 +37270,56 @@ export function installDom(
       );
     }
     deleteContents(): void {
+      if (this._attr) return;
       call('rangeDelete', this._id);
     }
     extractContents(): Any {
+      if (this._attr) return this._attr.ownerDocument.createDocumentFragment();
       return wrap(Number(call('rangeContents', this._id, true)));
     }
     cloneContents(): Any {
+      if (this._attr) return this._attr.ownerDocument.createDocumentFragment();
       return wrap(Number(call('rangeContents', this._id, false)));
     }
+    /** Nothing goes in a range rooted at an Attr, and an Attr goes in no
+     *  range (DOM 4.5, "insert"). */
+    _noAttr(node: Any, what: string): void {
+      if (this._attr || node instanceof Attr) {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'Range': Nodes of type '#attribute' may not be inserted inside nodes of type '#element'.`,
+          'HierarchyRequestError',
+        );
+      }
+    }
     insertNode(node: Any): void {
+      this._noAttr(node, 'insertNode');
       call('rangeInsert', this._id, idOf(node));
     }
     surroundContents(node: Any): void {
+      this._noAttr(node, 'surroundContents');
       call('rangeSurround', this._id, idOf(node));
     }
     cloneRange(): Any {
-      return held(
+      const copy = held(
         Object.create(Range.prototype),
         Number(call('rangeClone', this._id)),
       );
+      if (this._attr) copy._attr = this._attr;
+      return copy;
     }
     detach(): void {}
     isPointInRange(node: Any, offset: Any): boolean {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        if (this._rootOf(node) !== root) return false;
+        if (Number(offset) >>> 0 > 0) {
+          throw new DOMException(
+            "Failed to execute 'isPointInRange' on 'Range': There is no child at that offset.",
+            'IndexSizeError',
+          );
+        }
+        return true;
+      }
       return !!call(
         'rangePoint',
         this._id,
@@ -37228,14 +37329,35 @@ export function installDom(
       );
     }
     comparePoint(node: Any, offset: Any): number {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        if (this._rootOf(node) !== root) {
+          throw new DOMException(
+            "Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree.",
+            'WrongDocumentError',
+          );
+        }
+        if (Number(offset) >>> 0 > 0) {
+          throw new DOMException(
+            "Failed to execute 'comparePoint' on 'Range': There is no child at that offset.",
+            'IndexSizeError',
+          );
+        }
+        return 0;
+      }
       return Number(
         call('rangePoint', this._id, idOf(node), Number(offset) >>> 0, true),
       );
     }
     intersectsNode(node: Any): boolean {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        return this._rootOf(node) === root;
+      }
       return !!call('rangeIntersects', this._id, idOf(node));
     }
     override toString(): string {
+      if (this._attr) return '';
       return String(call('rangeText', this._id));
     }
     /** Where the range's text is drawn, a rectangle a line, as the
