@@ -9332,7 +9332,13 @@ export class Cascade {
    *  come to for `el`: a container's, in what a query of it compares
    *  (`_ask`), as much as the element being styled's. */
   private _countedAt(el: Element | null, value: string): string {
-    const siblings = el ? elementParent(el)?.children : undefined;
+    // a shadow root's children are siblings of one another as an
+    // element's are (WPT's calc-sibling-function-in-shadow-dom)
+    const siblings = !el
+      ? undefined
+      : el.parent instanceof ShadowRoot
+        ? el.parent.children
+        : elementParent(el)?.children;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
     let count = 0;
