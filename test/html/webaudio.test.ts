@@ -487,7 +487,11 @@ test('a context plays to a sink it is told of, suspended around a change, and re
     ctx.onsinkchange = () => events.push('sinkchange ' + ctx.sinkId.type);
     const before = ctx.sinkId;
     await ctx.setSinkId({ type: 'none' }).then(() => events.push('resolved'));
-    await new Promise((go) => setTimeout(go, 20));
+    // until the context runs again, which it says from a timer of its own
+    // after the change: a fixed wait could come first on a loaded runner
+    for (let tries = 0; tries < 200 && !events.includes('statechange running'); tries += 1) {
+      await new Promise((go) => setTimeout(go, 10));
+    }
     const refused = [
       await settles(ctx.setSinkId('no-such-device')),
       await settles(ctx.setSinkId({ type: 'loud' })),
@@ -1088,6 +1092,41 @@ test('a track source renders the audio track it is handed, and takes nothing tha
     ]);
   `);
   assert.deepEqual(r, [true, 2, false, true, 'TypeError', 'InvalidStateError']);
+});
+
+test('a stream source, once heard, plays its track without running dry', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a source that played to the last frame the
+  // host had given was silence and sound by turns, which a detector takes
+  // for the stream going quiet
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 96000 });
+    const processor = ctx.createScriptProcessor(256, 1, 1);
+    let heard = false;
+    let dry = 0;
+    processor.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      let run = 0;
+      for (const v of data) {
+        if (v !== 0) { heard = true; run = 0; }
+        else if (heard && ++run === 128) dry += 1;
+      }
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 1500));
+    // once or twice before its cushion has grown to a loaded runner's
+    // timers, and no more
+    out([heard, dry <= 2]);
+  `);
+  assert.deepEqual(r, [true, true]);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
@@ -1701,36 +1740,6 @@ test('a worklet’s port moves buffers alone: an array or a typed array in its t
   ]);
 });
 
-test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
-  // the scope's own hooks are fixed before any module runs, so this one is
-  // put in from outside, standing in for a hook that ever slipped: what it
-  // answers is no string, and the host never runs its `toString`
-  const vm = await import('node:vm');
-  const { PageWorklets } =
-    await import('../../src/html/scripts/worklet-host.js');
-  const worklets = new PageWorklets({
-    fetch: async () => null,
-    compiles: () => ({ strings: false, wasm: false }),
-  });
-  type Hooked = {
-    _scope(id: number, kind: string, sampleRate: number): { context: object };
-    _hook(scope: object, name: string, args: unknown[]): unknown;
-  };
-  const host = worklets as unknown as Hooked;
-  const scope = host._scope(1, 'audio', 8000);
-  vm.runInContext(
-    `globalThis.coerced = false;
-     globalThis.__answer = () => ({ toString() { coerced = true; return 'ok'; } });
-     globalThis.__said = () => 'said';
-     globalThis.__count = () => 7;`,
-    scope.context as never,
-  );
-  assert.equal(host._hook(scope, '__answer', []), null);
-  assert.equal(vm.runInContext('coerced', scope.context as never), false);
-  assert.equal(host._hook(scope, '__said', []), 'said');
-  assert.equal(host._hook(scope, '__count', []), 7);
-});
-
 test("a worklet scope reads its context's frame between quanta, and its quantum's own in process", async () => {
   // Web Audio 1, AudioWorkletGlobalScope's currentFrame, as WPT's
   // audioworkletglobalscope-timing-info has it: a message the processor
@@ -1768,6 +1777,71 @@ test("a worklet scope reads its context's frame between quanta, and its quantum'
     out([said.frame, said.time === said.context, said.seen]);
   `);
   assert.deepEqual(r, [128, true, [0]]);
+});
+
+test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
+  // the scope's own hooks are fixed before any module runs, so this one is
+  // put in from outside, standing in for a hook that ever slipped: what it
+  // answers is no string, and the host never runs its `toString`
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    `globalThis.coerced = false;
+     globalThis.__answer = () => ({ toString() { coerced = true; return 'ok'; } });
+     globalThis.__said = () => 'said';
+     globalThis.__count = () => 7;`,
+    scope.context as never,
+  );
+  assert.equal(host._hook(scope, '__answer', []), null);
+  assert.equal(vm.runInContext('coerced', scope.context as never), false);
+  assert.equal(host._hook(scope, '__said', []), 'said');
+  assert.equal(host._hook(scope, '__count', []), 7);
+});
+
+test("a worklet scope's hook is compiled once, however often it is called", async () => {
+  // a processor is called a quantum at a time, and a script compiled with
+  // an \`importModuleDynamically\` keeps no code cache: compiled at each
+  // call, a few contexts at 96 kHz held the thread, and the render fell
+  // further behind with each (WPT's mediastreamaudiosourcenode-from-
+  // context-with-different-rate)
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    'globalThis.calls = 0; globalThis.__count = () => ++calls;',
+    scope.context as never,
+  );
+  const calls = (scope as { calls?: Map<string, unknown> }).calls;
+  const seen: unknown[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    host._hook(scope, '__count', [i]);
+    seen.push(calls?.get('__count()'));
+  }
+  assert.equal(vm.runInContext('calls', scope.context as never), 5);
+  // each call compiled once, and the same compiled script run each time
+  assert.deepEqual([...(calls?.keys() ?? [])], ['__args', '__count()']);
+  assert.ok(seen[0] && seen.every((x) => x === seen[0]));
 });
 
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {

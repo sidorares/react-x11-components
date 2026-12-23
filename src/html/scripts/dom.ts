@@ -2576,6 +2576,16 @@ export function installDom(
         ? body
         : null;
     }
+    // a frame's window this realm runs: its document's `<body>`, as the
+    // page's is the page's window's (HTML 8.1.8.1)
+    if (WINDOW_REFLECTING.has(type) && targetWindows.has(target)) {
+      const doc = targetWindows.get(target)?.document;
+      const body = doc?.body;
+      return body instanceof HTMLBodyElement ||
+        body instanceof HTMLFrameSetElement
+        ? body
+        : null;
+    }
     // an attribute is a handler only where the element has the handler
     // (HTML 8.1.8.1): `onreadystatechange` is a document's alone, and on a
     // `<div>` it is an attribute like any
@@ -2799,12 +2809,15 @@ export function installDom(
     // the window's, for a `<body>` or a `<frameset>` of its document
     // wherever it is (HTML 8.1.8.1, "determining the target of an event
     // handler")
-    const target =
+    const body =
       WINDOW_REFLECTING.has(type) &&
-      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement) &&
-      el.ownerDocument === document
+      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement);
+    // and a frame's document's, its own window's, where this realm runs it
+    const target = !body
+      ? el
+      : el.ownerDocument === document
         ? windowTarget
-        : el;
+        : (frameTargetOf(el.ownerDocument) ?? el);
     if (target === windowTarget) {
       if (set) windowAttributes.set(type, el);
       else if (windowAttributes.get(type) === el) windowAttributes.delete(type);
@@ -21054,7 +21067,8 @@ export function installDom(
     // among them, which a page sets on a frame's window to hear its history
     for (const type of windowHandlerTypes) {
       Object.defineProperty(win, `on${type.toLowerCase()}`, {
-        get: () => target._handlers[type] ?? null,
+        // a property's, or the `<body>` attribute's (`handlerElement`)
+        get: () => handlerOf(target, type),
         set: (fn: Any) => {
           setHandler(target, type, typeof fn === 'function' ? fn : null);
           if (type === 'resize' && typeof fn === 'function') {
@@ -72874,6 +72888,33 @@ export function installDom(
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
+    return true;
+  });
+  // a frame's document this realm runs has loaded: its window hears `load`
+  // before its frame does (HTML 13.2.7, "the end"), a `<body onload>` of
+  // its document among what listens there. A window no script made has no
+  // listener but such an attribute, so one is made only for it
+  entry('__frameWindowLoad', () => {
+    const [frameId] = input();
+    const frame = wrap(frameId);
+    const doc = frame && frameDocumentOf(frame);
+    if (!doc) return false;
+    let target = frameTargets.get(doc);
+    if (!target) {
+      const body = doc.body;
+      if (
+        !(
+          body instanceof HTMLBodyElement || body instanceof HTMLFrameSetElement
+        ) ||
+        !body.hasAttribute('onload')
+      ) {
+        return false;
+      }
+      frameWindowOf(doc, frame);
+      target = frameTargets.get(doc);
+      if (!target) return false;
+    }
+    dispatchOverridden(target, doc, asTrusted(new Event('load')));
     return true;
   });
   // a frame's document in this realm is going: the host puts another in
