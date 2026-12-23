@@ -2962,6 +2962,14 @@ keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
 
+**A fieldset is laid out as a block container whatever `display` it is
+given, and reads back the one it was given** (`settleFieldset`,
+`displayAsWritten`): the used value is the block container's and the
+computed value what was written, a table's part, `inline` or `ruby` among
+them. **Anything new that rewrites a `display` for layout alone keeps what
+was written for `getComputedStyle` the same way**, or a page reads the
+display it is laid out as.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the

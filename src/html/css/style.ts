@@ -14901,7 +14901,11 @@ export function settleFieldset(style: ComputedStyle): void {
   if (style.rubyKind) {
     const block = style.display === 'block';
     style.displayAsWritten =
-      style.rubyKind === 'ruby' ? (block ? 'block ruby' : 'ruby') : style.rubyKind;
+      style.rubyKind === 'ruby'
+        ? block
+          ? 'block ruby'
+          : 'ruby'
+        : style.rubyKind;
     style.rubyKind = null;
     style.display = block ? 'block' : 'inline-block';
     return;
