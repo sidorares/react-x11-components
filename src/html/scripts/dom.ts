@@ -34843,6 +34843,10 @@ export function installDom(
     _pageShowing = false;
     _hidden = false;
     _unloadCounter = 0;
+    /** HTML's ignore-opens-during-unload counter, raised on every document
+     *  of a tree while any of it unloads or hears `beforeunload`, which
+     *  only `open()` reads. */
+    _ignoreOpens = 0;
     _leaveChecked = false;
     _unloaded = false;
     get documentElement(): Any {
@@ -35762,6 +35766,12 @@ export function installDom(
           "Failed to execute 'open' on 'Document': Can only call open() on same-origin documents.",
           'SecurityError',
         );
+      }
+      // nothing while the document is being unloaded, its `beforeunload`,
+      // `pagehide`, `visibilitychange` or `unload` running (HTML 8.4.2,
+      // the ignore-opens-during-unload counter)
+      if ((this._unloadCounter ?? 0) > 0 || (this._ignoreOpens ?? 0) > 0) {
+        return this;
       }
       // `== null`: a wrapper is made without its class's fields
       if (this !== document && this._written == null) {
@@ -60311,23 +60321,32 @@ export function installDom(
     if (doc._unloadCounter > 0 || doc._unloaded) return false;
     const tree = documentTree(doc, target);
     let prompted = false;
-    for (const [d, at] of tree) {
-      if (d._unloaded) continue;
-      const ev = asTrusted(
-        new BeforeUnloadEvent(UNLOADING, 'beforeunload', { cancelable: true }),
-      );
-      d._unloadCounter += 1;
-      dispatch(at, ev);
-      d._unloadCounter -= 1;
-      if (
-        mayStay &&
-        !prompted &&
-        stickyActivation &&
-        (ev._canceled || ev._returnValue !== '')
-      ) {
-        prompted = true;
-        if (call('promptToUnload') === false) return false;
+    // every document of the tree ignores `open()` while any of them hears
+    // `beforeunload` (HTML 7.4.2.4, "checking if unloading is canceled")
+    for (const [d] of tree) d._ignoreOpens = (d._ignoreOpens ?? 0) + 1;
+    try {
+      for (const [d, at] of tree) {
+        if (d._unloaded) continue;
+        const ev = asTrusted(
+          new BeforeUnloadEvent(UNLOADING, 'beforeunload', {
+            cancelable: true,
+          }),
+        );
+        d._unloadCounter += 1;
+        dispatch(at, ev);
+        d._unloadCounter -= 1;
+        if (
+          mayStay &&
+          !prompted &&
+          stickyActivation &&
+          (ev._canceled || ev._returnValue !== '')
+        ) {
+          prompted = true;
+          if (call('promptToUnload') === false) return false;
+        }
       }
+    } finally {
+      for (const [d] of tree) d._ignoreOpens -= 1;
     }
     for (const [d] of tree) d._leaveChecked = true;
     return true;
@@ -60394,19 +60413,28 @@ export function installDom(
   ): void => {
     if (doc._unloaded) return;
     if (!doc._leaveChecked) unloadAllowed(doc, target, false);
-    for (const [d, at] of documentTree(doc, target, [], true).reverse()) {
-      // the document shown in its place is in already, so what the page
-      // starts as it hears it goes nowhere, as what it starts as it
-      // unloads goes nowhere
-      if (d === doc && beforeItself) {
-        doc._unloadCounter += 1;
-        try {
-          beforeItself();
-        } finally {
-          doc._unloadCounter -= 1;
+    // and while its frames' documents go, the document going ignores
+    // `open()` too, as each of them does (HTML 7.4.2.4, "unload a document
+    // and its descendants")
+    const tree = documentTree(doc, target, [], true).reverse();
+    for (const [d] of tree) d._ignoreOpens = (d._ignoreOpens ?? 0) + 1;
+    try {
+      for (const [d, at] of tree) {
+        // the document shown in its place is in already, so what the page
+        // starts as it hears it goes nowhere, as what it starts as it
+        // unloads goes nowhere
+        if (d === doc && beforeItself) {
+          doc._unloadCounter += 1;
+          try {
+            beforeItself();
+          } finally {
+            doc._unloadCounter -= 1;
+          }
         }
+        unloadOne(d, at);
       }
-      unloadOne(d, at);
+    } finally {
+      for (const [d] of tree) d._ignoreOpens -= 1;
     }
   };
 
