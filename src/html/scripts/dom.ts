@@ -24188,7 +24188,17 @@ export function installDom(
           : drawnPixels(source, this, 'drawImage');
       if (!originClean(source)) canvasState(this._canvas).tainted = true;
       if (!from || !n.every(Number.isFinite)) return;
-      let [sx, sy, sw, sh] = [0, 0, from.width, from.height];
+      // an image's source rectangle is in its density-corrected natural
+      // size, which its EXIF may make other than its pixels' (HTML
+      // 4.12.5.1.14; WPT's density-corrected-image-in-canvas): its pixels
+      // are that many per CSS pixel
+      let [kx, ky] = [1, 1];
+      if (from.data && source instanceof HTMLImageElement) {
+        const nw = call('image', source._id, 'width') as number;
+        const nh = call('image', source._id, 'height') as number;
+        if (nw > 0 && nh > 0) [kx, ky] = [from.width / nw, from.height / nh];
+      }
+      let [sx, sy, sw, sh] = [0, 0, from.width / kx, from.height / ky];
       let dx: number;
       let dy: number;
       let dw: number;
@@ -24209,6 +24219,10 @@ export function installDom(
       if (dw < 0) [dx, dw] = [dx + dw, -dw];
       if (dh < 0) [dy, dh] = [dy + dh, -dh];
       if (!sw || !sh || !dw || !dh) return;
+      if (kx !== 1 || ky !== 1) {
+        [sx, sw] = [sx * kx, sw * kx];
+        [sy, sh] = [sy * ky, sh * ky];
+      }
       const state = canvasState(this._canvas);
       if (state.rec) {
         const st = this._state;
