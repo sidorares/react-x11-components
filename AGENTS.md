@@ -12577,6 +12577,12 @@ then takes as it is. `gradientTile` and `gradientFill` unroll it, and
 `unrolled`**: one period of stops leaves out the hard edge at each period's
 end, which is why `smoothScale` declines a repeating one.
 
+**A `<mask>`'s region in the box's bounding box takes a percentage as the
+fraction it stands for** (`maskDrawing`): where its `maskUnits` is
+`objectBoundingBox`, as by default, `x="10%"` is 0.1 of the box, written so
+in the mask's copy, which `SvgView` read as ten boxes, so the mask drew
+nothing.
+
 **A `<mask>` the document has is drawn over the box's ink, in its user
 space** (`ELEMENT_MASK_LAYERS`, `maskElementImage`, `maskDrawing`'s `x` and
 `y`): no `mask-clip` or `mask-origin` applies to one (CSS Masking 1, 7.1), so

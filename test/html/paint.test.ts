@@ -1933,6 +1933,28 @@ metric(
 );
 
 metric(
+  "a mask-image url(#id)'s <mask> region in percentages of the box is the fractions they stand for",
+  async () => {
+    // in objectBoundingBox units, `x="10%"` is 0.1 of the box, as
+    // `width="0.8"` is 0.8 of it: read as a number of boxes the region was
+    // ten boxes off, and the mask drew nothing (WPT mask-image-3d)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:100px;height:100px;' +
+        'background:#ff0000;mask-image:url(#m)}</style>' +
+        `<div></div><svg ${SVG_NS} width="0" height="0">` +
+        '<mask id="m" x="10%" y="10%" width="0.8" height="0.8">' +
+        '<rect width="100" height="100" fill="#ffffff"/></mask></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 50, 50, '#ff0000', {
+      message: 'inside the region',
+    });
+    await expectPixel(ctx, 5, 5, '#ffffff', { message: 'outside it' });
+  },
+);
+
+metric(
   "a mask-image url(#id)'s <mask> masks what the box draws past its border box, in the box's user space",
   async () => {
     // no mask-clip or mask-origin applies to a <mask> (CSS Masking 1,
