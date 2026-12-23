@@ -6576,10 +6576,11 @@ export class DomHost {
     frame: Element,
     kind: 'state' | 'away' | 'replace',
     url: string,
+    from = '',
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
     }, 0);
   }
 
@@ -15625,6 +15626,7 @@ export class DomHost {
             frame,
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
+            this.url,
           );
         }
         return null;
@@ -19209,7 +19211,7 @@ export class DomHost {
           : 'about:blank';
     const at = this._frameAt.get(frame) ?? '';
     if (to === at && this._sameOrigin(to)) return;
-    this.frameStepped(frame, 'away', to);
+    this.frameStepped(frame, 'away', to, at);
   }
 
   private _attributeNavigation(frame: Element): string | null {
