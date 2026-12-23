@@ -2014,8 +2014,11 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.strictEqual(boxOf(el, 'indexed').width, 12, 'indices it has none of');
   assert.strictEqual(boxOf(el, 'custom').width, 100, 'in a custom property');
   assert.strictEqual(boxOf(el, 'none').width, 400, 'neither: unset');
-  assert.strictEqual(boxOf(el, 'bad').width, 15, 'no name: never parsed');
-  assert.strictEqual(boxOf(el, 'bad2').width, 16, 'a negative index');
+  // what it names is judged as it is substituted (WPT's css-env/syntax,
+  // indexed-env): no name, and a negative index, are invalid at
+  // computed-value time, and unset
+  assert.strictEqual(boxOf(el, 'bad').width, 400, 'no name');
+  assert.strictEqual(boxOf(el, 'bad2').width, 400, 'a negative index');
   assert.strictEqual(style('invalid')['--v'] ?? '', '', 'guaranteed-invalid');
   // what WPT's css-env/at-supports and supports-script ask: a value with an
   // env() in it is not parsed until it is substituted, and is supported
@@ -2024,8 +2027,10 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.notStrictEqual(supportsCondition('(top: env(test 0 1, 1px))'), false);
   assert.notStrictEqual(supportsCondition('(top: env(test,))'), false);
   assert.strictEqual(supportsCondition('(top: env())'), false);
-  assert.strictEqual(supportsCondition('(top: env(test1 test2))'), false);
-  assert.strictEqual(supportsCondition('(top: env(test 0.1))'), false);
+  // and a head no variable can have is judged as it is substituted, as it
+  // is parsed (WPT's indexed-env)
+  assert.notStrictEqual(supportsCondition('(top: env(test1 test2))'), false);
+  assert.notStrictEqual(supportsCondition('(top: env(test 0.1))'), false);
 });
 
 test("a typed attr()'s units are lowercase, and an attr() in a container's style() query reads the container", async () => {
@@ -6836,6 +6841,19 @@ test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as t
   assert.equal(mixed[0].color, '#2e2e2e');
 });
 
+test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
+  // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
+  // is judged as it is substituted, as a var()'s value is
+  const { validVars } = await import('../../src/html/css/vars.js');
+  assert.equal(validVars('env(10px)'), true);
+  assert.equal(validVars('env(env(test))'), true);
+  assert.equal(validVars('env()'), false);
+  assert.equal(validVars('env({})'), false);
+  assert.equal(validVars('env(--x {--y})'), false);
+  assert.equal(validVars('env(test, {)'), false);
+  assert.equal(validVars('env(test, {})'), true);
+});
+
 test('a shadow in currentColor runs against a shadow of another colour as the colour it is on the element', async () => {
   // CSS Backgrounds 3, 7.2 (WPT's box-shadow-interpolation): the keyword
   // mixed with no colour, and the whole list went over at once
@@ -6874,4 +6892,14 @@ test('initial-letter computes as written, a size and a sink, and normal where it
   assert.equal(take('123'), '123');
   assert.equal(take('3 DROP'), '3 drop');
   assert.equal(take('0.5'), null);
+});
+
+test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
+  // CSS Conditional 5, 3.3 (WPT's container-parsing): it was kept as
+  // written, `/ normal` and all, and took `calc(3px)` for a name
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.equal(specifiedValue('container', 'foo bar / normal'), 'foo bar');
+  assert.equal(specifiedValue('container', '  FOO  /size'), 'FOO / size');
+  assert.equal(specifiedValue('container', 'none / normal'), 'none');
+  assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
 });
