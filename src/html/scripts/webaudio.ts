@@ -26,6 +26,11 @@
 // a value changes and again at each automation event's time. Anything else
 // on a path — a filter, a buffer source, a stream's source — is silence
 // there, which is what the host is told it is.
+//
+// A media element source plays its element's audio where that is a WAV the
+// page may read (`elementQuantum`): the realm fetches the resource again
+// in the element's CORS mode, so another origin's that answers opaque is
+// silence, and nothing of it reaches the realm.
 
 /** What `installDom` hands this. */
 export interface WebAudioDeps {
@@ -103,6 +108,11 @@ export interface WebAudioDeps {
   ): string | null;
   /** The page's `ErrorEvent`, which a `processorerror` is. */
   ErrorEvent?: unknown;
+  /** A media element's resource, fetched as the element is, by its
+   *  `crossorigin`: null where it fails or is another origin's that the
+   *  page may not read, which a `MediaElementAudioSourceNode` is silence
+   *  for (Web Audio 1, 1.21). */
+  mediaBytes?(element: unknown): Promise<ArrayBuffer | null>;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
   /** The frame's document a frame window's own constructor is making a
@@ -2344,10 +2354,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           "Failed to construct 'MediaElementAudioSourceNode': required member mediaElement is undefined.",
         );
       }
-      makeNode(this, c, SHAPE(0, 1), {
+      const n = makeNode(this, c, SHAPE(0, 1), {
         elementSource: true,
         element: o.mediaElement,
       });
+      (c.elements ??= new Set()).add(n);
+      elementAudio(n);
+      if (c.realtime) realtimePump(c);
     }
     get mediaElement(): Any {
       return slotOf(this, 'elementSource').element;
@@ -2995,6 +3008,83 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    * for each it could not read. Everything else is the `EncodingError` a
    * browser gives what it cannot decode.
    */
+  /** The element's resource a media element source plays, fetched again
+   *  where the element's source has moved, and decoded where it is a WAV
+   *  the page may read (`mediaBytes`). */
+  const elementAudio = (n: Any): void => {
+    const el = n.element;
+    let url = '';
+    try {
+      url = String(el.currentSrc || el.src || '');
+    } catch {
+      // not a media element: silence
+    }
+    if (url === n.url) return;
+    n.url = url;
+    n.pcm = null;
+    n.cursor = null;
+    if (!url || !D.mediaBytes) return;
+    D.mediaBytes(el).then(
+      (bytes: Any) => {
+        if (n.url !== url || !bytes) return;
+        n.pcm = decodeWav(bytes, n.context.sampleRate);
+      },
+      () => {},
+    );
+  };
+  /**
+   * A quantum of what a media element plays (Web Audio 1, 1.21): its
+   * resource from where the element was as it began to play, at its
+   * volume, silence while it does not, and once begun played out to its
+   * end however soon the element's clock says it ended. One the element's
+   * clock has gone a long way from is sought to where the clock is.
+   */
+  const elementQuantum = (n: Any, rate: number): Bus => {
+    const el = n.element;
+    elementAudio(n);
+    let paused = true;
+    let ended = false;
+    let at = 0;
+    let gain = 1;
+    let loop = false;
+    try {
+      paused = !!el.paused;
+      ended = !!el.ended;
+      at = +el.currentTime || 0;
+      gain = el.muted ? 0 : +el.volume;
+      loop = !!el.loop;
+    } catch {
+      return busOf(1);
+    }
+    if (!(gain >= 0)) gain = 1;
+    const b = n.pcm ? apply(wmGet, slots, [n.pcm]) : null;
+    const length = b ? b.length : 0;
+    // where it was as it began to play, kept while it is paused, which its
+    // resource arriving after the play does not move
+    if (paused && !(ended && n.cursor !== null && n.cursor < length)) {
+      n.held = at;
+      n.cursor = null;
+      return busOf(b ? b.channels.length : 1);
+    }
+    if (!b) return busOf(1);
+    const out = busOf(b.channels.length);
+    if (n.cursor === null) {
+      n.cursor = floor((n.held ?? at) * rate);
+    } else if (!ended && abs(at * rate - n.cursor) > rate / 2) {
+      n.cursor = floor(at * rate);
+    }
+    for (let i = 0; i < QUANTUM; i += 1) {
+      if (n.cursor >= length) {
+        if (!loop || ended) break;
+        n.cursor = 0;
+      }
+      for (let ch = 0; ch < out.length; ch += 1) {
+        out[ch][i] = b.channels[ch][n.cursor] * gain;
+      }
+      n.cursor += 1;
+    }
+    return out;
+  };
   const decodeWav = (data: Any, rate: number): Any => {
     const view = new DataView(data);
     const tag = (at: number): string =>
@@ -4019,6 +4109,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const values = (p: Any): Any =>
       paramValues(paramSlot(p), frame0, rate, outputsOf);
     if (n.scheduled) n.quantum = frame0;
+    if (n.elementSource) return [elementQuantum(n, rate)];
     if (n.constant) {
       const offset = values(n.offset);
       const out = busOf(1);
@@ -5163,7 +5254,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const tick = (): void => {
       if (
         c.state !== 'running' ||
-        (!c.worklets?.size && !c.scripts?.size && !c.pulled?.size) ||
+        (!c.worklets?.size &&
+          !c.scripts?.size &&
+          !c.pulled?.size &&
+          !c.elements?.size) ||
         !live(c)
       ) {
         c.pumping = false;

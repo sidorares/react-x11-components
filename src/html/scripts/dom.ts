@@ -69665,6 +69665,31 @@ export function installDom(
       workletProcess: (worklet: Any, port: Any, frame: number, given: string) =>
         worklets?.process(worklet, port, frame, given) ?? null,
       ErrorEvent,
+      // what a media element source plays: the element's resource fetched
+      // in the CORS mode its `crossorigin` says, and nothing of another
+      // origin's that answers opaque or fails the check (Web Audio 1, 1.21)
+      mediaBytes: (el: Any) => {
+        let url = '';
+        let cors: Any = null;
+        try {
+          url = str(el.currentSrc || el.src || '');
+          cors = el.crossOrigin;
+        } catch {
+          return Promise.resolve(null);
+        }
+        if (!url) return Promise.resolve(null);
+        return fetch(url, {
+          mode: cors === null ? 'no-cors' : 'cors',
+          credentials:
+            cors === null || cors === 'use-credentials'
+              ? 'include'
+              : 'same-origin',
+          [INITIATOR]: 'audio',
+        }).then(
+          (r: Any) => (r.type === 'opaque' || !r.ok ? null : r.arrayBuffer()),
+          () => null,
+        );
+      },
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,
       owner: () => constructingIn,
