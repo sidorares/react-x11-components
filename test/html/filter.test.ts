@@ -19,6 +19,7 @@ import { Html, useHtmlHandle } from '../../src/index.js';
 import { animationClock } from '../../src/html/node.js';
 import { FilterStore, runsGraph } from '../../src/html/filters.js';
 import { parseFilter } from '../../src/html/css/filter.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
 import {
   applyMatrices,
   blurPixels,
@@ -2993,4 +2994,33 @@ test("what a context ran a drawing's <filter> for is kept while the element draw
   await act(() => handle!.refresh());
   await waitForPixel(page.ctx, 25, 40, '#0000ff', { message: 'wider' });
   assert.strictEqual(runs, 2, 'run again');
+});
+
+test('el.style keeps a filter list in its canonical form', () => {
+  // Filter Effects 1, 5 (WPT's filter-parsing-valid and
+  // backdrop-filter-parsing-valid)
+  for (const name of ['filter', 'backdrop-filter']) {
+    assert.strictEqual(specifiedValue(name, 'blur(0)'), 'blur(0px)');
+    assert.strictEqual(
+      specifiedValue(name, 'hue-rotate(0)'),
+      'hue-rotate(0deg)',
+    );
+    assert.strictEqual(
+      specifiedValue(name, 'grayscale(300%)'),
+      'grayscale(100%)',
+    );
+    assert.strictEqual(specifiedValue(name, 'opacity(2)'), 'opacity(1)');
+    assert.strictEqual(
+      specifiedValue(name, 'drop-shadow(1px 2px 3px red)'),
+      'drop-shadow(red 1px 2px 3px)',
+    );
+    assert.strictEqual(
+      specifiedValue(name, 'drop-shadow(#abc 0 -1px 0)'),
+      'drop-shadow(rgb(170, 187, 204) 0px -1px 0px)',
+    );
+    assert.strictEqual(
+      specifiedValue(name, 'brightness(300%)'),
+      'brightness(300%)',
+    );
+  }
 });

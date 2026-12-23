@@ -732,7 +732,8 @@ export function specifiedValue(
         ? null
         : undefined;
     }
-    return parseFilter(word, CHECK) === undefined ? null : undefined;
+    if (parseFilter(word, CHECK) === undefined) return null;
+    return filterText(word) ?? undefined;
   }
   // a corner's shape at its shortest, and a shorthand's as its longhands
   // compose back
@@ -2526,4 +2527,100 @@ function sizeSides(value: string): [string, string] | null {
   if (out.some((x) => x === null)) return null;
   const [w, h = w] = out as string[];
   return [w, h];
+}
+
+/**
+ * A filter list in its canonical form (Filter Effects 1, 5): a bare zero a
+ * length, `0deg` for a turn of nought, an amount of the functions that stop
+ * at one held there, and a drop shadow's colour first, in its own canonical
+ * form. Null where a function is none of these, or holds a math function,
+ * which is kept as written.
+ */
+function filterText(value: string): string | null {
+  const out: string[] = [];
+  for (const fn of splitValue(value)) {
+    const m = /^([a-z-]+)\((.*)\)$/is.exec(fn);
+    if (!m) return null;
+    const name = m[1].toLowerCase();
+    const arg = m[2].trim();
+    if (name === 'url') {
+      out.push(fn);
+      continue;
+    }
+    if (!arg) {
+      out.push(`${name}()`);
+      continue;
+    }
+    const text = filterArgText(name, arg);
+    if (text === null) return null;
+    out.push(`${name}(${text})`);
+  }
+  return out.join(' ');
+}
+
+/** A number as CSS writes it. */
+const cssNumber = (n: number): string => String(Number(n.toPrecision(6)));
+
+/** A filter function's argument in its canonical form, or null. */
+function filterArgText(name: string, arg: string): string | null {
+  const amount = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(arg);
+  switch (name) {
+    case 'blur': {
+      const len = signedLength(arg);
+      return len;
+    }
+    case 'brightness':
+    case 'contrast':
+    case 'saturate':
+      return amount ? `${cssNumber(Number(amount[1]))}${amount[2]}` : null;
+    case 'grayscale':
+    case 'invert':
+    case 'opacity':
+    case 'sepia': {
+      if (!amount) return null;
+      const n = Number(amount[1]);
+      return amount[2]
+        ? `${cssNumber(Math.min(n, 100))}%`
+        : cssNumber(Math.min(n, 1));
+    }
+    case 'hue-rotate': {
+      if (/^[+-]?0*\.?0*$/.test(arg)) return '0deg';
+      const a =
+        /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)$/i.exec(
+          arg,
+        );
+      return a ? `${cssNumber(Number(a[1]))}${a[2].toLowerCase()}` : null;
+    }
+    case 'drop-shadow': {
+      const lengths: string[] = [];
+      let colour: string | null = null;
+      for (const word of splitValue(arg)) {
+        const len = signedLength(word);
+        if (len !== null) {
+          lengths.push(len);
+          continue;
+        }
+        if (colour !== null) return null;
+        colour = colorPropertySpecified(word) ?? null;
+        if (colour === null) return null;
+      }
+      if (lengths.length < 2 || lengths.length > 3) return null;
+      return [colour, ...lengths].filter(Boolean).join(' ');
+    }
+    default:
+      return null;
+  }
+}
+
+/** A length in its canonical form, negative or not: a bare zero `0px`.
+ *  Null for a math function, which is kept as written, and for what is no
+ *  length. */
+function signedLength(word: string): string | null {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*)$/i.exec(
+    word.trim(),
+  );
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!m[2]) return n === 0 ? '0px' : null;
+  return `${cssNumber(n)}${m[2].toLowerCase()}`;
 }
