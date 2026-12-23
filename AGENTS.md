@@ -7260,7 +7260,11 @@ closes a way out a DOM binding opens by accident:
   acts on what it is called on, never on the window it was read from:
   YouTube binds a hidden `about:blank` frame's `history.replaceState` to
   the page's `history`, and one that kept its frame's session refused the
-  page's URL (`historyOf`). A mixin's members are each interface's own,
+  page's URL (`historyOf`). And one called on what another realm of the
+  page's made acts in that realm, as a member of its relevant realm's: a
+  `History` member called on a same-origin frame's `history` is handed to
+  that realm's own member (`inOtherRealm`), where this realm's session map
+  knows nothing of it. A mixin's members are each interface's own,
   never a class's between it and its parent: ParentNode's `children` was,
   Shady DOM's copy off `Element.prototype` was nothing, and YouTube's
   stamper stamped its masthead twice. **A new mixin is copied onto its
