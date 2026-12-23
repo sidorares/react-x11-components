@@ -5251,6 +5251,23 @@ metric(
   },
 );
 
+test("a percentage height in a foreignObject is of the object's height", async (t) => {
+  withForeignObjects(t);
+  // what an object holds is laid out in its rectangle, as Chromium has it
+  // (WPT's mask-image-svg-foreignobject-zoomed): it came to nothing
+  const { result } = await render(
+    ALONE +
+      '<svg width="100" height="100">' +
+      '<foreignObject x="10" y="10" width="60" height="60">' +
+      '<div style="width:100%;height:100%;background:#0000ff"></div>' +
+      '</foreignObject></svg>',
+    200,
+  );
+  await expectPixel(result.ctx, 40, 60, '#0000ff', {
+    message: 'the object filled',
+  });
+});
+
 metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",
   async (t) => {

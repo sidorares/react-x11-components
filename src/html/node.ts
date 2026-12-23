@@ -5253,6 +5253,15 @@ export class HtmlViewNode extends Node {
       if (shape !== null) {
         this._resources.request({ url: shape, kind: 'image', element });
       }
+      // and a document a `filter` names another's `<filter>` in, which a
+      // browser fetches as an image (WPT's content-security-policy
+      // img-src/css-filter-blocked)
+      for (const f of box.style.filter ?? []) {
+        if (f.fn !== 'url' || f.url[0] === '#') continue;
+        const hash = f.url.indexOf('#');
+        const url = hash < 0 ? f.url : f.url.slice(0, hash);
+        this._resources.request({ url, kind: 'image', element }, true);
+      }
       // and each mask layer's, which is an image as a background's is
       for (const image of box.style.mask.images) {
         const url = urlOf(image);
@@ -15128,6 +15137,22 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /**
+   * Whether `content-visibility` skips the subtree an element is in, its
+   * own content or a box around it (CSS Containment 2, 4.1), as the boxes
+   * stand once brought up to date: what animates there is not updated, so
+   * a CSS animation's events wait and its `finished` holds
+   * (`skippedContent` in the realm's frame).
+   */
+  skippedContent(element: Element): boolean {
+    if (!this._unaffectedByOwed(element)) {
+      this._prepareBoxes(this.abs.width || 1);
+    }
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !!this._skipperOf(tree, element);
+  }
+
   /** Whether `:active` matches an element (`setActive`). */
   isActive(el: Element): boolean {
     return this._active.includes(el);
@@ -17114,10 +17139,22 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // and the axes it is the snap target of its scroll container on (CSS
+    // Conditional 5, 3.2.6's `snapped`), as the last snap chose them
+    let snapped = 0;
+    for (const keys of this._snapped.values()) {
+      for (const k of keys.xs ?? (keys.x ? [keys.x] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= LEFT_EDGE | RIGHT_EDGE;
+      }
+      for (const k of keys.ys ?? (keys.y ? [keys.y] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= TOP_EDGE | BOTTOM_EDGE;
+      }
+    }
     return {
       stuck,
       scrollable,
       scrolled: this._scrolledLast.get(el) ?? 0,
+      snapped,
       rtl: style.direction === 'rtl',
       // which a logical edge is read in: the element's own, since a box in
       // a vertical flow's frame has a turned style
@@ -17982,12 +18019,28 @@ export class HtmlViewNode extends Node {
    */
   takeCssEvents(): CssEventInfo[] {
     this._cssEventsOwed = false;
-    const events = [
+    const taken = [
+      ...this._cssEventsHeld.splice(0),
       ...this._timeline.takeCssEvents(),
       ...this._anchoredTimeline.takeCssEvents(),
       ...this._runs().flatMap((run) => run.timeline.takeCssEvents()),
       ...this._cssEventsLeft.splice(0),
     ];
+    // what is owed of an element in a subtree \`content-visibility\` skips
+    // waits until it is shown again: its animations are not updated (CSS
+    // Containment 2, 4.1, as Chromium has it), and it is asked again at
+    // each frame till then
+    const events =
+      taken.length && this._tree
+        ? taken.filter((e) => {
+            const held = this.skippedContent(e.el as Element);
+            if (held) this._cssEventsHeld.push(e);
+            return !held;
+          })
+        : taken;
+    if (this._cssEventsHeld.length) {
+      animationClock.arm(() => this._oweCssEvents(), 16);
+    }
     if (this._timeline.releaseEnds()) this._scheduleFrame();
     const out: CssEventInfo[] = this._cssEventOrder(events).map((e) => ({
       element: e.el as Element,
@@ -18015,6 +18068,9 @@ export class HtmlViewNode extends Node {
   /** What a view transition's timeline still owed as the transition
    *  ended (`transitionEnd`). */
   private _cssEventsLeft: CssEventRecord[] = [];
+  /** The CSS events owed for elements \`content-visibility\` skips, which
+   *  wait until they are shown again (\`takeCssEvents\`). */
+  private _cssEventsHeld: CssEventRecord[] = [];
 
   /**
    * A frame's CSS events in the order a page hears them (Web Animations

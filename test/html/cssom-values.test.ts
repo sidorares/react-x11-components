@@ -1550,6 +1550,20 @@ test('a shorthand declared with a var() reads as written only while no later dec
   assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
 });
 
+test('a property no browser has is no declaration of a style attribute, whatever its value', async () => {
+  // CSS Syntax 3, 5.4.6 (WPT's variable-cssText, style-set-cssText): it
+  // was kept, with a var() or not
+  const out = await inPage(
+    `<div id="a" style="expando: red; width: 1px"></div>
+     <div id="b" style="expando: var(--p); --x: 1"></div>`,
+    `return [
+       document.getElementById('a').style.cssText,
+       document.getElementById('b').style.cssText,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['width: 1px;', '--x: 1;']);
+});
+
 test('an SVG element that declares itself a size container is the container a size query finds, and never matches', async () => {
   // CSS Conditional 5 (WPT's never-match-container): a drawing's elements
   // have no style of their own, and the query went past the <g> to the
@@ -1567,4 +1581,18 @@ test('an SVG element that declares itself a size container is the container a si
      ];`,
   );
   assert.deepStrictEqual(out, ['rgb(0, 0, 0)', 'rgb(255, 0, 0)']);
+});
+
+test("a var() in a size query's length is the container's, its fallback taken where it is invalid", async () => {
+  // w3c/csswg-drafts#8088 (WPT's var-evaluation): the length was read as
+  // written, and no length
+  const out = await inPage(
+    `<style>
+       #c { container-type: size; width: 200px; height: 50px; --query: 100px; --invalid: initial }
+       @container (width > var(--invalid, var(--query, 500px))) { #t { color: rgb(0, 128, 0) } }
+     </style>
+     <div id="c"><div id="t">x</div></div>`,
+    `return [getComputedStyle(document.getElementById('t')).color];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
 });

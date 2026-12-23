@@ -56,6 +56,9 @@ export interface ScrollStates {
   stuck: number;
   scrollable: number;
   scrolled: number;
+  /** The axes it is its scroll container's snap target on, as edges: both
+   *  of an axis's (`snapped`). */
+  snapped?: number;
   rtl: boolean;
   /** Its writing mode, which a logical edge and axis are read in. */
   writingMode?: string;
@@ -373,9 +376,18 @@ function scrollFeatureHolds(text: string, state: ScrollStates): Kleene | null {
   const feature = m[1].toLowerCase();
   const value = m[2]?.toLowerCase();
   if (feature === 'snapped') {
-    if (value === undefined) return false;
-    if (value === 'none') return true;
-    return ['x', 'y', 'block', 'inline', 'both'].includes(value) ? false : null;
+    const snapped = state.snapped ?? 0;
+    if (value === undefined) return snapped !== 0;
+    if (value === 'none') return snapped === 0;
+    if (value === 'both') {
+      return (
+        (snapped & (LEFT_EDGE | RIGHT_EDGE)) !== 0 &&
+        (snapped & (TOP_EDGE | BOTTOM_EDGE)) !== 0
+      );
+    }
+    if (!['x', 'y', 'block', 'inline'].includes(value)) return null;
+    const axis = edgesOf(value, state.rtl, true, state.writingMode);
+    return axis !== null && (snapped & axis) !== 0;
   }
   const bits =
     feature === 'stuck'

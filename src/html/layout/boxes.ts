@@ -4307,6 +4307,11 @@ const DRAWING_OWNS = [
  * values — the drawing has done it. Its background, its borders and its
  * padding are its box's, as a browser draws them.
  */
+/** The root box of what a `<foreignObject>` holds (`runForeign`), which
+ *  stands for the object: what it holds takes its percentages of the
+ *  object's height (`layoutDocument`). */
+export const FOREIGN_ROOTS = new WeakSet<Box>();
+
 function foreignRootStyle(
   own: ComputedStyle,
   initial: ComputedStyle,
@@ -4495,6 +4500,7 @@ class Builder {
     } finally {
       cascade.stylesOf = outer;
     }
+    FOREIGN_ROOTS.add(rootBox);
     return this._finish(rootBox, style, {
       impliedHtml: null,
       impliedRoot: false,
@@ -8999,7 +9005,9 @@ function namesImages(style: ComputedStyle): boolean {
     // what a browser fetches as the style is computed, used or not: a list
     // image on what is no list item, which a list item's marker asks for
     // itself (`_contentImages`)
-    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null)
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null) ||
+    // and a `filter` that names another document's `<filter>`
+    !!style.filter?.some((f) => f.fn === 'url' && f.url[0] !== '#')
   );
 }
 
