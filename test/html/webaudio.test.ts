@@ -1686,6 +1686,41 @@ test('the host takes a string or a number from a worklet scope’s hook and noth
   assert.equal(host._hook(scope, '__count', []), 7);
 });
 
+test("a worklet scope's hook is compiled once, however often it is called", async () => {
+  // a processor is called a quantum at a time, and a script compiled with
+  // an \`importModuleDynamically\` keeps no code cache: compiled at each
+  // call, a few contexts at 96 kHz held the thread, and the render fell
+  // further behind with each (WPT's mediastreamaudiosourcenode-from-
+  // context-with-different-rate)
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    'globalThis.calls = 0; globalThis.__count = () => ++calls;',
+    scope.context as never,
+  );
+  const calls = (scope as { calls?: Map<string, unknown> }).calls;
+  const seen: unknown[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    host._hook(scope, '__count', [i]);
+    seen.push(calls?.get('__count()'));
+  }
+  assert.equal(vm.runInContext('calls', scope.context as never), 5);
+  // each call compiled once, and the same compiled script run each time
+  assert.deepEqual([...(calls?.keys() ?? [])], ['__args', '__count()']);
+  assert.ok(seen[0] && seen.every((x) => x === seen[0]));
+});
+
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
   // Web Audio 1, 1.6.2: an event inside a curve's interval, the value
   // setter while one plays, and a curve overlapping one are NotSupportedErrors

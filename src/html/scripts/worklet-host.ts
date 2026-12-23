@@ -160,6 +160,10 @@ interface Scope {
   refuse(): Promise<never>;
   /** Each module by its URL, which a second `addModule` of it finds. */
   modules: Map<string, Promise<WorkletModule>>;
+  /** Each hook's call compiled once (`_hook`): a script compiled with an
+   *  \`importModuleDynamically\` keeps no code cache, and an audio
+   *  worklet's processor is called a quantum at a time. */
+  calls: Map<string, VmScript>;
 }
 
 /** A document's worklets, by the number its page gave each. */
@@ -207,7 +211,7 @@ export class PageWorklets {
           },
         ) as VmScript
       ).runInContext(context);
-      scope = { context, modules: new Map(), refuse };
+      scope = { context, modules: new Map(), refuse, calls: new Map() };
       this._scopes.set(id, scope);
     }
     return scope;
@@ -307,18 +311,24 @@ export class PageWorklets {
     name: string,
     args: (string | number)[],
   ): string | number | null {
+    const compiled = (code: string): VmScript => {
+      let script = scope.calls.get(code);
+      if (!script) {
+        script = new vm.Script(code, {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript;
+        scope.calls.set(code, script);
+      }
+      return script;
+    };
     try {
-      const give = (
-        new vm.Script('__args', {
-          importModuleDynamically: scope.refuse as never,
-        }) as VmScript
-      ).runInContext(scope.context) as (...a: (string | number)[]) => void;
+      const give = compiled('__args').runInContext(scope.context) as (
+        ...a: (string | number)[]
+      ) => void;
       give(...args);
-      const said = (
-        new vm.Script(`${name}()`, {
-          importModuleDynamically: scope.refuse as never,
-        }) as VmScript
-      ).runInContext(scope.context, { timeout: 2000 });
+      const said = compiled(`${name}()`).runInContext(scope.context, {
+        timeout: 2000,
+      });
       // a string or a number, and nothing else: the callers `String()` what
       // they are handed, which on an object of the scope's would run its
       // `toString` in the host's call, so a hook that ever came to answer
