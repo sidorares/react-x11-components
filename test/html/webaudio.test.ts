@@ -1055,6 +1055,41 @@ test('a stream source hears the audio track whose id sorts first, for its life, 
   assert.deepEqual(r, ['first', 'first']);
 });
 
+test('a track source renders the audio track it is handed, and takes nothing that is no audio track', async () => {
+  // Web Audio 1, 1.25, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate and idlharness have it: there was no
+  // MediaStreamTrackAudioSourceNode
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 44100 });
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let peak = 0;
+    processor.onaudioprocess = (e) => {
+      for (const v of e.inputBuffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+    };
+    const source = ctx.createMediaStreamTrackSource(destination.stream.getAudioTracks()[0]);
+    source.connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 600));
+    const video = document.createElement('canvas').captureStream().getVideoTracks()[0];
+    out([
+      source instanceof MediaStreamTrackAudioSourceNode,
+      MediaStreamTrackAudioSourceNode.length,
+      'mediaStream' in source,
+      peak > 0.9,
+      name(() => new MediaStreamTrackAudioSourceNode(ctx, { mediaStreamTrack: {} })),
+      name(() => ctx.createMediaStreamTrackSource(video)),
+    ]);
+  `);
+  assert.deepEqual(r, [true, 2, false, true, 'TypeError', 'InvalidStateError']);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`
