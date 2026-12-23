@@ -21572,6 +21572,24 @@ export function installDom(
       },
       () => false,
     );
+  /**
+   * Where a `Location`'s `hash` setter goes from `href` (HTML 7.2.4): the
+   * value with a leading `#` taken off, parsed as a fragment, or null where
+   * that is the fragment the address has already, which navigates nowhere
+   * (whatwg/html#7386, WPT's same-hash) — compared parsed, so `te<st` is
+   * the `te%3Cst` there. An empty one set on an address with no fragment is
+   * no change either (WPT's hash-empty-string).
+   */
+  const hashTarget = (href: string, v: Any): string | null => {
+    const at = href.indexOf('#');
+    const was = at < 0 ? null : href.slice(at + 1);
+    // the URL parser's fragment state, which a `!` after it ends nothing of
+    const probe = new URL('https://x/');
+    probe.hash = `#${str(v).replace(/^#/, '')}!`;
+    const fragment = probe.hash.slice(1, -1);
+    if (fragment === was || (was === null && fragment === '')) return null;
+    return `${at < 0 ? href : href.slice(0, at)}#${fragment}`;
+  };
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
@@ -21679,9 +21697,8 @@ export function installDom(
           // an empty fragment is still one, so the address keeps its `#`
           // and stays in the document, as the page's `location` has it
           if (part === 'hash') {
-            const hash = str(v).replace(/^#?/, '#');
-            if (hash === '#' && !at().includes('#')) return;
-            go(at().split('#')[0] + hash);
+            const to = hashTarget(at(), v);
+            if (to !== null) go(to);
             return;
           }
           const url = new URL(at());
@@ -40835,11 +40852,8 @@ export function installDom(
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
         if (part === 'hash') {
-          const hash = str(v).replace(/^#?/, '#');
-          // an empty fragment set on an address with none is no change,
-          // and no navigation, as browsers have it (WPT's hash-empty-string)
-          if (hash === '#' && !this.href.includes('#')) return;
-          navigateDocument(this.href.split('#')[0] + hash, false);
+          const to = hashTarget(this.href, v);
+          if (to !== null) navigateDocument(to, false);
         } else {
           const url = new URL(this.href);
           (url as Any)[part] = v;
@@ -58578,7 +58592,11 @@ export function installDom(
     asciiLower(String(el.getAttribute('hidden') ?? '')) === 'until-found';
   /** Scroll to a fragment's element, or to the top for none (HTML
    *  7.4.6.4, "scroll to the fragment"). */
-  const scrollToFragment = (doc: Any, url: string): boolean => {
+  const scrollToFragment = (
+    doc: Any,
+    url: string,
+    toTop?: () => void,
+  ): boolean => {
     let name = hashOf(url).slice(1);
     try {
       name = decodeURIComponent(name);
@@ -58589,8 +58607,11 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) el.scrollIntoView?.();
-    else if ((!name || name.toLowerCase() === 'top') && doc === document) {
-      G.scrollTo?.(0, 0);
+    else if (!name || name.toLowerCase() === 'top') {
+      // the top of the document is what an empty fragment or `top`
+      // indicates (HTML 7.4.6.4), a frame's document's as much as this one
+      if (toTop) toTop();
+      else if (doc === document) G.scrollTo?.(0, 0);
     }
     return !!el;
   };
@@ -58937,7 +58958,7 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to);
+        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0));
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap
