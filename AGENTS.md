@@ -3718,6 +3718,12 @@ reads `imageSize`**, never the decoded image's `width`. And **anything that
 draws an image at its own pixels checks its pixels**, as the background's
 pattern does: a pattern of a 2x photograph drew it twice its size.
 
+**The images a `cursor` names are asked for as the style applies**
+(`_requestBackgrounds`, `_cursorsAsked`), as a browser fetches them, though
+no image of a cursor is shown here (`cursorKeyword`). `cursor` inherits, so
+one value is the style of a whole subtree: it is read once, from the build's
+styles, and never put in `tree.backgrounds`, which an image's arrival walks.
+
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
 2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
 whose scripts run is not asked for as the markup is read or as its source is
@@ -6473,6 +6479,14 @@ is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
 
+**A presentational hint's URL is resolved as the markup's are**
+(`Cascade.hintUrl`, which the node sets to its `UrlResolver`): a `background`
+attribute on a `<body>` or a table part is an image of the document's base,
+its query in the document's encoding, and `getComputedStyle` reads it so.
+Written into the hint as it stands, it was resolved by no one and read back
+as written. **Anything new a hint takes from an attribute that is a URL goes
+through `hintUrl`.**
+
 **A page's `URL` and `URLSearchParams` keep their state in slots, and the
 facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
 URL's query object is made once and kept in step by its `href` and
@@ -8485,7 +8499,12 @@ closes a way out a DOM binding opens by accident:
   one it leaves first, after its `navigate` (`unloadAllowed`). **Anything
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
-  and its window's `navigation` answers for a document that is gone.
+  and its window's `navigation` answers for a document that is gone. While
+  any document of a tree hears `beforeunload` or unloads, every document of
+  it ignores `open()` (`_ignoreOpens`, HTML's ignore-opens-during-unload
+  counter), which is apart from the unload counter (`_unloadCounter`) the
+  navigation checks read: raising that one tree-wide would refuse a
+  navigation the page makes from a frame's `pagehide`.
 - **A frame's document in a realm of its own is hidden and shown with the page
   it is in** (`_hideAll`, `_thawAll`): `pagehide` with `persisted` true frames
   first, and `pageshow` the page first, as `hideTree` and `showTree` order a
@@ -11163,6 +11182,14 @@ its own `overflow` attribute and every rule, where it is in no worse
 place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
+
+**An `<feImage>` that names an image is asked for as it is put in**
+(`feImageUrlOf`, in the scan's `facts.resources`), as Chrome asks for it,
+whether or not anything its filter is on is drawn: asked for only as a paint
+compiled the filter (`namedImages`), one on a box of no size was never
+fetched, which WPT's query-encoding tests wait for. One that names an element
+of its own document (`#id`) is fetched by nobody. It is no image element:
+nothing is told its `load` or its `error`.
 
 **An SVG `<image>` is an image of the document's, and is drawn into an
 object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,

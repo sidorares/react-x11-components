@@ -1848,7 +1848,8 @@ test('the stepped, trigonometric, exponential and sign functions come to a value
   // percentage is a different value at every width
   assert.strictEqual(len('atan2(1px, 1px)'), null);
   assert.strictEqual(len('calc(1px * atan(1))'), null);
-  assert.strictEqual(len('abs(-10%)'), null);
+  // and a percentage is of what layout resolves it against
+  assert.strictEqual(resolve(parseLength('abs(-10%)', ctx)!, 400), 40);
   assert.strictEqual(len('hypot(3px, 4)'), null, 'of two types');
   assert.strictEqual(len('round(nearest 1px, 2px)'), null);
   // an angle where the caller reads angles: a transform's turn
@@ -6656,4 +6657,33 @@ test('an inherited transform is the parent’s at the child’s zoom, a matrix�
   ]);
   assert.deepStrictEqual(bs.translate, [10, 12, 0]);
   assert.strictEqual(bs.perspective, 60);
+});
+
+test('a registered property of the universal syntax that is invalid at computed-value time is the guaranteed-invalid value, and one of another syntax unset', async () => {
+  // CSS Properties and Values 1, 2.8 (WPT's var-reference-registered-
+  // properties-cycles, invalid-at-computed-value-time): `--c` took its
+  // initial value, and `--e` its parent's
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--e', 'baz']]), null);
+  const registered = new Map([
+    ['--c', { inherits: false, initial: 'circle', syntax: '*' }],
+    ['--e', { inherits: true, initial: null, syntax: '*' }],
+    ['--l', { inherits: false, initial: '4px', syntax: '<length>' }],
+  ]);
+  const own = customProperties(
+    new Map([
+      ['--a', 'var(--b)'],
+      ['--b', 'var(--a)'],
+      ['--c', 'var(--a)'],
+      ['--e', 'var(--unknown)'],
+      ['--l', 'var(--unknown)'],
+    ]),
+    parent,
+    null,
+    registered,
+  );
+  assert.deepEqual(
+    ['--c', '--e', '--l'].map((name) => own.get(name)),
+    [undefined, undefined, '4px'],
+  );
 });

@@ -118,6 +118,46 @@ test('a :lang() query goes up from a shadow tree to its host', async () => {
   assert.deepEqual(out, [true, true, true, true, false]);
 });
 
+test('a bare :host in a query asked from inside a shadow tree is its host, and from outside nothing', async () => {
+  // CSS Scoping 1, 3.2.1 (WPT css-shadow/host-dom-001): it matched nothing
+  // wherever it was asked, and `:host(.x)` no more than it does now
+  const out = await inPage(
+    `var host = document.createElement('div');
+     host.className = 'x';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<div><i></i></div>';
+     var div = root.firstElementChild;
+     return [host.matches(':host'), div.matches(':host div'),
+       div.matches(':host > div'), root.querySelector(':host div') === div,
+       root.querySelectorAll(':host i').length,
+       div.matches(':host(.x) div'), document.querySelector(':host div')];`,
+  );
+  assert.deepEqual(out, [false, true, true, true, 1, false, null]);
+});
+
+test("a slot's name, or an element's slot, changed by a script restyles what is assigned where", async () => {
+  // CSS Scoping 1, 3.2 (WPT css-shadow/shadow-reassign-dynamic-003): the
+  // element moved to the green slot kept the red one's colour
+  const out = await inPage(
+    `var host = document.createElement('div');
+     host.innerHTML = '<span>x</span><b slot="a">y</b>';
+     document.body.append(host);
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<slot name="none" style="color: rgb(0, 128, 0)"></slot>' +
+       '<slot style="color: rgb(255, 0, 0)"></slot>' +
+       '<slot name="b" style="color: rgb(0, 0, 255)"></slot>';
+     var span = host.firstChild, b = host.lastChild;
+     var r = [getComputedStyle(span).color];
+     root.querySelector('slot').removeAttribute('name');
+     r.push(getComputedStyle(span).color);
+     b.setAttribute('slot', 'b');
+     r.push(getComputedStyle(b).color);
+     return r;`,
+  );
+  assert.deepEqual(out, ['rgb(255, 0, 0)', 'rgb(0, 128, 0)', 'rgb(0, 0, 255)']);
+});
+
 test("document.head is the root's first <head> child in HTML's namespace, and getElementsByName finds HTML's elements alone", async () => {
   // WPT dom-tree-accessors/document.head-02,
   // document.getElementsByName-namespace

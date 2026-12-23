@@ -26,6 +26,7 @@ import {
   parseMath,
   parseMathFactor,
   parseMathNumber,
+  resolveDeferred,
 } from './calc.js';
 
 /** A length that layout may still have to resolve. */
@@ -39,7 +40,33 @@ export interface Pct {
   px?: number;
   /** In place of the two: `min()` or `max()` with a percentage among its
    *  arguments, which is a different sum at every base (`calc.ts`). */
-  of?: { max: boolean; args: Len[]; weights?: number[] };
+  of?: { max: boolean; args: Len[]; weights?: number[]; text?: string };
+}
+
+/**
+ * A calculation with a percentage in a number it makes, `calc(100% /
+ * round(100% / 100px))`, kept as its text with every other length written
+ * in device pixels (`resolveDeferred`), where it comes to a length against
+ * a base: null where it does not.
+ */
+function deferredLength(
+  value: string,
+  px: (token: string) => number | null,
+): Len | null {
+  let failed = false;
+  const text = value.replace(
+    /([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)([a-z]+)(?![\w(])/gi,
+    (token) => {
+      const n = px(token);
+      if (n === null) failed = true;
+      return `${n}px`;
+    },
+  );
+  if (failed) return null;
+  return resolveDeferred(text, 400) !== null &&
+    resolveDeferred(text, 100) !== null
+    ? { pct: 0, of: { max: false, args: [], text } }
+    : null;
 }
 
 export const AUTO = 'auto';
@@ -89,9 +116,11 @@ function ofBase(len: Pct, base: number): number {
 }
 
 function compared(
-  of: { max: boolean; args: Len[]; weights?: number[] },
+  of: { max: boolean; args: Len[]; weights?: number[]; text?: string },
   base: number,
 ): number {
+  // a calculation a percentage made a number in, against the base
+  if (of.text !== undefined) return resolveDeferred(of.text, base) ?? 0;
   // a weighted sum, which an interpolation makes of two (`mix`)
   if (of.weights) {
     let sum = 0;
@@ -301,10 +330,11 @@ export function parseLength(
   if (!m) {
     // `calc()` and its kin, down to pixels and a percentage (CSS Values 4 10)
     if (!MATH.test(v)) return null;
-    return parseMath(v, (token) => {
+    const px = (token: string): number | null => {
       const len = parseLength(token, ctx);
       return typeof len === 'number' ? len : null;
-    });
+    };
+    return parseMath(v, px) ?? (v.includes('%') ? deferredLength(v, px) : null);
   }
   const n = Number(m[1]);
   const unit =

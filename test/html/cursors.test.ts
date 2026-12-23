@@ -227,3 +227,26 @@ test("a cursor's images compute as background-image's do, a url() with nothing i
   assert.strictEqual(style('b').cursor, 'url("#foo") 2 3, url("x.png"), auto');
   assert.strictEqual(style('c')['background-image'], 'url("")');
 });
+
+test('the images a cursor names are asked for as the style applies, each value once down the subtree that inherits it, and a fragment alone never', async () => {
+  // WPT's query-encoding `#<id> { cursor:<url>, pointer }`: a browser
+  // fetches a cursor's image though it shows none of it here
+  const asked: string[] = [];
+  await render(
+    '<div style="cursor: url(c.png) 2 3, url(\'d.png\'), url(#e), pointer">' +
+      '<p>a</p><p>b</p></div>',
+    400,
+    {
+      baseUrl: 'https://a.test/',
+      onResource: (r: { url: string }) => {
+        asked.push(r.url);
+        return null;
+      },
+    },
+  );
+  await act();
+  assert.deepStrictEqual(asked.sort(), [
+    'https://a.test/c.png',
+    'https://a.test/d.png',
+  ]);
+});
