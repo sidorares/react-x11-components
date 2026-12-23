@@ -13543,6 +13543,29 @@ async function pressOn(doc: Hosted, id: string): Promise<string> {
 /** Whom `activeElement` names, by id. */
 const activeIn = (doc: Hosted) => doc.handle.activeElement?.attribs.id ?? null;
 
+test('a release is found before the page hears of it: a label a click listener makes inert still checks its radio', async () => {
+  // a browser hit-tests a release before it dispatches anything, so what a
+  // listener does to the document in the click changes nothing of where
+  // the click went (WPT's inert-form-control)
+  const doc = await hosted(
+    '<style>label{display:block}</style><div id="a">' +
+      '<label><input type=radio name=f value=1 checked> one</label>' +
+      '<label id="t"><input id="r" type=radio name=f value=2> two</label>' +
+      '</div><p id="out"></p><script>var log = [];' +
+      'document.getElementById("a").addEventListener("click", function () {' +
+      '  document.getElementById("a").inert = true; });' +
+      '</script>',
+  );
+  await settle();
+  await pressOn(doc, 't');
+  await act(() =>
+    doc.run(
+      'document.getElementById("out").textContent = String(document.getElementById("r").checked)',
+    ),
+  );
+  assert.equal(doc.text('out'), 'true');
+});
+
 test('a link being edited is followed by no click, a user’s or a script’s', async () => {
   // WPT's anchor-contenteditable-navigate: Blink's `IsLiveLink`, which every
   // engine has, where the link ran its `javascript:` URL
