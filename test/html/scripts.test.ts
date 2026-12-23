@@ -15984,6 +15984,25 @@ test("a scriptless frame's view hears the fragment its document goes to, which :
   assert.equal(page, '30|10|10|30|10|10', logs.join('\n'));
 });
 
+test("a PopStateEvent's state and hasUAVisualTransition are its prototype's attributes", async () => {
+  // HTML 7.4.3: WPT's popstate_event reads hasUAVisualTransition of the
+  // user agent's popstate
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var e = new PopStateEvent("popstate", { state: 5, hasUAVisualTransition: true });' +
+      'var r = [e.state, e.hasUAVisualTransition, new PopStateEvent("popstate").hasUAVisualTransition,' +
+      '  Object.getOwnPropertyNames(e).indexOf("state"), "state" in PopStateEvent.prototype];' +
+      'addEventListener("popstate", function (p) { r.push(p.hasUAVisualTransition);' +
+      '  document.getElementById("out").textContent = r.join("|"); });' +
+      'history.pushState(null, "", "#a"); history.back();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '5|true|false|-1|true|false',
+  );
+});
+
 test("a scroll restoration mode is its entry's: pushState and replaceState copy it, and a traversal shows the entry's", async () => {
   // HTML 7.4.1 and 7.4.6.2: WPT's scroll-restoration-navigation-samedoc
   const doc = await hosted(

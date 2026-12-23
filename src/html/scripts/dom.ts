@@ -1996,11 +1996,23 @@ export function installDom(
     ev.data = init.data;
     return ev;
   };
+  /** `popstate` (HTML 7.4.3): the state of the entry gone to, and whether
+   *  the user agent showed a transition of its own for it, which nothing
+   *  here does. Both are the prototype's attributes, over what the event
+   *  keeps (`keptBy`). */
   class PopStateEvent extends Event {
-    readonly state: Any;
+    declare _state: Any;
+    declare _hasUA: boolean;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.state = init.state ?? null;
+      keptBy(this, '_state', init?.state ?? null);
+      keptBy(this, '_hasUA', !!init?.hasUAVisualTransition);
+    }
+    get state(): Any {
+      return this._state;
+    }
+    get hasUAVisualTransition(): boolean {
+      return this._hasUA;
     }
   }
   /** A `ToggleEventInit`'s or a `CommandEventInit`'s `source`: an element,
