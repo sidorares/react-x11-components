@@ -84,6 +84,35 @@ export function parseMath(
   return toLen(term, largest);
 }
 
+/**
+ * A calculation a percentage is in where a number is made of it, `calc(100%
+ * / round(100% / 100px))`, as it comes to against `base`: which no sum of a
+ * percentage and a length says, so it is kept as its text (`Pct.of.text`),
+ * every other length in it already pixels, and worked out where layout
+ * knows the base (CSS Values 4, 10.9). Null where it is no length.
+ */
+export function resolveDeferred(text: string, base: number): number | null {
+  const term = parseTerm(
+    text,
+    (token) => {
+      const m = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(px|%)$/i.exec(token);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return m[2] === '%' ? (base * n) / 100 : n;
+    },
+    true,
+  );
+  if (!term || !isLength(term)) return null;
+  return pixelsOf(term);
+}
+
+/** A term every percentage of which is pixels already, as pixels. */
+function pixelsOf(term: Term): number {
+  if (term.kind === 'linear') return censor(term.px);
+  const values = term.args.map(pixelsOf);
+  return term.max ? Math.max(...values) : Math.min(...values);
+}
+
 /** What a time's infinity comes to, in milliseconds: past a million
  *  seconds, as the engines hold one (WPT's calc-infinity-nan-computed),
  *  where the largest length, 33,554 seconds, cut it short. */

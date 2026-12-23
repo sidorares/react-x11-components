@@ -1848,7 +1848,8 @@ test('the stepped, trigonometric, exponential and sign functions come to a value
   // percentage is a different value at every width
   assert.strictEqual(len('atan2(1px, 1px)'), null);
   assert.strictEqual(len('calc(1px * atan(1))'), null);
-  assert.strictEqual(len('abs(-10%)'), null);
+  // and a percentage is of what layout resolves it against
+  assert.strictEqual(resolve(parseLength('abs(-10%)', ctx)!, 400), 40);
   assert.strictEqual(len('hypot(3px, 4)'), null, 'of two types');
   assert.strictEqual(len('round(nearest 1px, 2px)'), null);
   // an angle where the caller reads angles: a transform's turn
