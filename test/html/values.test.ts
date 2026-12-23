@@ -6687,3 +6687,23 @@ test('a registered property of the universal syntax that is invalid at computed-
     [undefined, undefined, '4px'],
   );
 });
+
+test("an ident() a custom property's substitution brings together computes to the name it comes to", async () => {
+  // CSS Values 5, 6.2 (WPT's ident-function-taint-animation and
+  // ident-function-substitution): `--d: ident(var(--s))` stayed
+  // `ident(foo)`
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--s', 'foo']]), null);
+  const own = customProperties(
+    new Map([
+      ['--d', 'ident(var(--s))'],
+      ['--n', 'ident("item-" var(--i))'],
+      ['--i', '3'],
+    ]),
+    parent,
+  );
+  assert.deepEqual(
+    ['--d', '--n'].map((name) => own.get(name)),
+    ['foo', 'item-3'],
+  );
+});

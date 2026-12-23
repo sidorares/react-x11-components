@@ -25,6 +25,7 @@
 // computed-value time, so an attribute a page keeps a token in cannot be
 // sent anywhere by a style sheet (`substituteIn`).
 
+import { parseMathNumber } from './calc.js';
 import { evaluateCondition, styleQuery } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
@@ -242,17 +243,23 @@ export function customProperties(
       if (using?.randomItem && ITEM_CALL.test(raw)) {
         using = { ...using, property: name, randomItems: { n: 0 } };
       }
-      const value = substitute(raw, visit, using);
+      let value = substitute(raw, visit, using);
+      // and an `ident()` its substitution brought together, which a custom
+      // property computes to the name it comes to, as any property does
+      // (CSS Values 5, 6.2; WPT's ident-function-taint-animation)
+      if (value !== null && hasIdentFunction(value)) {
+        value = resolveIdentFunctions(value, parseMathNumber);
+      }
       const made = value !== null && !cyclic.has(name);
       // a keyword a fallback left as the whole value is the property's, as
       // one written there is: `--c: var(--none, unset)`
-      if (!(made && wide(name, value))) {
+      if (!(made && wide(name, value!))) {
         // and what is no value of a registered property's syntax is as
         // though it were unset (CSS Properties and Values 1, 2.8), but for
         // one of the universal syntax, which is the guaranteed-invalid
         // value as an unregistered one is (WPT's var-reference-registered-
         // properties-cycles): its initial value and its parent's stay out
-        const kept = made ? computed(name, value) : null;
+        const kept = made ? computed(name, value!) : null;
         const reg = registered?.get(name);
         out.own.set(
           name,
