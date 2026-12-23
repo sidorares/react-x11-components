@@ -21321,8 +21321,25 @@ export class DomHost {
         // before it fetches under the policy before
         if (el.name === 'meta') {
           if (!isForeign(el)) notePragmaLanguage(el);
-          if (shadowIncludingRoot(el) instanceof Document) {
+          const root = shadowIncludingRoot(el);
+          if (root instanceof Document) {
             this._noteReferrer(el, true);
+            // a refresh pragma put in once its document has loaded runs from
+            // here (HTML 4.2.5.3, the refresh state: "shared declarative
+            // refresh steps" as it is inserted), which the realm answers
+            // where its document is complete, its `load` running it else
+            if (
+              !isForeign(el) &&
+              (el.attribs['http-equiv'] ?? '').trim().toLowerCase() ===
+                'refresh'
+            ) {
+              const id = this.idOf(root);
+              setTimeout(() => {
+                if (!this._disposed) {
+                  this.entries?.call('__declarativeRefresh', [id]);
+                }
+              }, 0);
+            }
           }
           continue;
         }
