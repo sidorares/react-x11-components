@@ -21537,14 +21537,16 @@ export function installDom(
   };
   /** The `Location` of a window of another origin that this realm has
    *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
-  const acrossOnly = (go: (url: Any) => void): Any =>
+  const acrossOnly = (go: (url: Any, replace?: boolean) => void): Any =>
     locationAcross(
       {
         set href(url: Any) {
           go(url);
         },
+        // a replace, which the host is told, since the document that comes
+        // takes the place of the one there (HTML 7.2.4, "replace")
         replace(url: Any) {
-          go(url);
+          go(url, true);
         },
       },
       () => false,
@@ -21592,8 +21594,15 @@ export function installDom(
         }
         // another origin's, whose next document this realm may see: that
         // one came by what this asked, from no entry it can see
-        if (!doc) frameArrivals.set(frame, replace ? 'replace' : 'push');
-        call('frameNavigate', frame._id, href);
+        const how = call(
+          'frameNavigate',
+          frame._id,
+          href,
+          '',
+          replace ? 'replace' : 'location',
+        );
+        if (!doc)
+          frameArrivals.set(frame, how === 'replace' ? 'replace' : 'push');
       }
     };
     loc = Object.create(Object.getPrototypeOf(location), {
@@ -72948,7 +72957,8 @@ export function installDom(
         `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
         'SecurityError',
       );
-    const go = (url: Any): void => void call('siblingNavigate', id, str(url));
+    const go = (url: Any, replace = false): void =>
+      void call('siblingNavigate', id, str(url), replace);
     const place = acrossOnly(go);
     const allowed: Any = {
       postMessage: postAcross(SIBLING + id),
@@ -73022,7 +73032,7 @@ export function installDom(
   const crossWindowOf = (opts: {
     /** Null for a window no script can hear a message at. */
     post: number | null;
-    go: (url: Any) => void;
+    go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
@@ -73144,7 +73154,8 @@ export function installDom(
       // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
       // which is the parent itself until the host says otherwise
       // (`__linkTop`)
-      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const navigateTop = (v: Any, replace = false) =>
+        void call('navigateTop', str(v), replace);
       const window = crossWindowOf({
         post: 0,
         go: navigateTop,
@@ -73167,7 +73178,8 @@ export function installDom(
         // realm's own, and which has no script to hear a message
         parentWindow = crossWindowOf({
           post: null,
-          go: (v: Any) => void call('navigateParent', str(v)),
+          go: (v: Any, replace = false) =>
+            void call('navigateParent', str(v), replace),
           length: () => 1,
           up: (key) => (key === 'top' ? topWindow : window),
         });
@@ -73249,7 +73261,8 @@ export function installDom(
     } else {
       window = crossWindowOf({
         post: TOP_REALM,
-        go: (v: Any) => void call('navigateTop', str(v)),
+        go: (v: Any, replace = false) =>
+          void call('navigateTop', str(v), replace),
         length: () => Number(call('topFrames')),
         up: (_key, self) => self,
         opener: topOpener,

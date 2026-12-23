@@ -8045,7 +8045,16 @@ closes a way out a DOM binding opens by accident:
   since what another origin is told of is configurable and a proxy may say so
   only of what its target holds; and **anything new that decides whether the
   frame is of this origin-domain asks what its window asks** (`crossLinked`),
-  or the location reaches a frame whose window does not.
+  or the location reaches a frame whose window does not. Its `replace()` is
+  told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
+  `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
+  alike: the realm that asks plans nothing in the history of the window it
+  navigates, so the host marks the frame (`replacesFrame`, taken as its next
+  document arrives in `bindFrame`) or plans the replace on the window's
+  session (`WindowSlot.navigate`, `planReplace`), and a `location` set on a
+  frame whose document has not completely loaded is a replace too. **Anything
+  new that navigates another origin's window from a realm says which**, or
+  its next document comes by a push.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a

@@ -12511,7 +12511,19 @@ export class DomHost {
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {
           this.navigateFrame(frame, text(b), null, text(c), how, source);
-        } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
+        } else {
+          // a `location.replace()` of a frame whose next document runs in a
+          // realm of its own, or a `location` set while the frame's document
+          // has not completely loaded (HTML 7.2.4, "Location-object
+          // navigate"): that document takes the place of the entry, which
+          // the realm that asked is told
+          const replace =
+            how === 'replace' ||
+            (how === 'location' && this._framesLoading.has(frame));
+          if (replace) this.replacesFrame(frame);
+          this.navigateFrameFrom(frame, text(b), null, text(c), source);
+          return replace ? 'replace' : null;
+        }
         return null;
       },
     ],
@@ -15333,6 +15345,7 @@ export class DomHost {
             `Blocked a frame from navigating its parent to '${to}'.`,
           );
         }
+        if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
         return null;
       },
@@ -15346,17 +15359,33 @@ export class DomHost {
           return null;
         }
         const gesture = this.entries?.call('__windowActivation', null) === true;
-        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+        // with no gesture behind it, a frame of another origin's busts the
+        // frame it is in only to that frame's own origin, as Chrome and
+        // Safari let it, and never to another site (WPT's
+        // cross-origin-top-navigation-without-user-activation and
+        // location-replace-cross-site)
+        const toTopsOrigin = parent._sameOrigin(to);
+        if (
+          !this.mayNavigateTop(gesture) ||
+          (!this.sandbox && !gesture && !toTopsOrigin)
+        ) {
           throw new DomError(
             'SecurityError',
             `Blocked a frame from navigating the top window to '${to}'.`,
           );
         }
         this.windows?.initiates(0);
-        parent._seams.navigate(to, 'here', null, undefined, {
-          origin: this._origin(),
-          user: gesture,
-        });
+        if (b === true) parent.windows?.planReplace();
+        parent._seams.navigate(
+          to,
+          b === true ? 'replace' : 'here',
+          null,
+          undefined,
+          {
+            origin: this._origin(),
+            user: gesture,
+          },
+        );
         return null;
       },
     ],
@@ -15597,6 +15626,7 @@ export class DomHost {
           !(this.sandbox & SB_NAVIGATION) &&
           !/^javascript:/i.test(text(b))
         ) {
+          if (c === true) parent.replacesFrame(frame);
           parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
         }
         return null;
@@ -19128,6 +19158,22 @@ export class DomHost {
       b !== 'null' &&
       a.slice(0, a.indexOf(':')) === b.slice(0, b.indexOf(':'))
     );
+  }
+
+  /** The frames a `location.replace()` sent on (`replacesFrame`), whose
+   *  next document, which runs in a realm of its own, takes the place of
+   *  the entry its frame's history is at (`takeFrameReplace`). */
+  private _frameReplaces = new WeakSet<Element>();
+
+  /** A frame of this document's was sent on by a `location.replace()`. */
+  replacesFrame(frame: Element): void {
+    this._frameReplaces.add(frame);
+  }
+
+  /** Whether a frame's next document takes the place of its entry, once:
+   *  the realm it runs in asks as it arrives (`bindFrame`). */
+  takeFrameReplace(frame: Element): boolean {
+    return this._frameReplaces.delete(frame);
   }
 
   /** The documents `javascript:` URLs' strings made, each for the frame
