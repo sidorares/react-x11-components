@@ -3471,6 +3471,15 @@ and the window's realm asks it whatever policies it has itself. **Anything
 new that checks a navigation's CSP from the realm of the window navigated
 asks whose code is running.**
 
+**A frame's first `javascript:` URL holds its `about:blank`'s `load` until
+it has run** (`_javascriptLoads`, `javascriptRan`, HTML 4.8.5), and runs in
+the host's task for it (`navigateTo`'s `now`), not a task after that one:
+a page waits for it with `requestIdleCallback`, which an idle period between
+the two answered first. A frame the URL took out hears no `load`. So
+**every way such a URL ends tells `ran`**, refused or run, or the frame's
+`load`, and the page's with it, never comes. Its script sees the frame's own
+`frameElement` (`FRAME_OWN`), where the bare name read the page's null.
+
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
 (`_renderBlocked`), as a browser holds a page: built before then, the
