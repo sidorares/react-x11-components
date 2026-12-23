@@ -160,3 +160,50 @@ export function encodePng(
   }
   return out;
 }
+
+/** What `jpeg-js`'s encoder is, written out (it ships no types for it). */
+type JpegEncode = (
+  image: { data: Uint8Array; width: number; height: number },
+  quality: number,
+) => { data: Uint8Array };
+
+const moduleApi = await nodeModule<{
+  createRequire(url: string): (id: string) => unknown;
+}>('module');
+
+/** The encoder, required the first time a page asks for a JPEG: `jpeg-js`
+ *  is ntk's decoder already, and this package's dependency for its
+ *  encoder, which no page that asks for a PNG loads. */
+let jpegEncode: JpegEncode | null | undefined;
+
+/**
+ * A bitmap as a JPEG at `quality`, from 0 to 1 (HTML 4.12.5, "a
+ * serialization of the bitmap as a file"): made opaque over black first,
+ * since the type has no alpha, and null where no encoder is to be had.
+ */
+export function encodeJpeg(
+  width: number,
+  height: number,
+  rgba: Uint8Array,
+  quality: number,
+): Uint8Array | null {
+  if (jpegEncode === undefined) {
+    try {
+      const require = moduleApi.createRequire(import.meta.url);
+      jpegEncode = require('jpeg-js/lib/encoder.js') as JpegEncode;
+    } catch {
+      jpegEncode = null;
+    }
+  }
+  if (!jpegEncode) return null;
+  const data = new Uint8Array(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3] / 255;
+    data[i] = Math.round(rgba[i] * a);
+    data[i + 1] = Math.round(rgba[i + 1] * a);
+    data[i + 2] = Math.round(rgba[i + 2] * a);
+    data[i + 3] = 255;
+  }
+  const quality100 = Math.max(1, Math.round(quality * 100));
+  return jpegEncode({ data, width, height }, quality100).data;
+}
