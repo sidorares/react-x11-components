@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.74.0](https://github.com/sidorares/react-x11-components/compare/v0.73.0...v0.74.0) (2026-12-23)
+
+
+### Features
+
+* **html:** Integrity-Policy and Integrity-Policy-Report-Only hold a document's scripts and sheets to integrity metadata ([#3854](https://github.com/sidorares/react-x11-components/issues/3854)) ([2f01d27](https://github.com/sidorares/react-x11-components/commit/2f01d2797519ec82f28696dba1d28d67c18134e2))
+* **html:** registerProtocolHandler and unregisterProtocolHandler check what they are handed, and register nothing ([#3856](https://github.com/sidorares/react-x11-components/issues/3856)) ([6ea78e5](https://github.com/sidorares/react-x11-components/commit/6ea78e567d7ba1827e1a40ac09aaff341b7e052d))
+
+
+### Bug Fixes
+
+* **html:** a &lt;base&gt;'s href is encoding-parsed, its query in its document's encoding ([#3852](https://github.com/sidorares/react-x11-components/issues/3852)) ([606f695](https://github.com/sidorares/react-x11-components/commit/606f6959b530c3f5aefd1858edc7b6746b44a268))
+* **html:** a background attribute's URL is resolved against the document's base, its query in the document's encoding ([#3851](https://github.com/sidorares/react-x11-components/issues/3851)) ([3c3689c](https://github.com/sidorares/react-x11-components/commit/3c3689ca3115fd5e3b6eec317ff08ea5e3b90dfe))
+* **html:** a calculation where an &lt;integer&gt; is taken is rounded to one, and steps() takes no number in scientific notation ([#3860](https://github.com/sidorares/react-x11-components/issues/3860)) ([3f47e52](https://github.com/sidorares/react-x11-components/commit/3f47e52df921604160b4b506314c52aabe36e6de))
+* **html:** a canvas asked for image/jpeg is had as a JPEG, where it was a PNG whatever type was asked for ([#3842](https://github.com/sidorares/react-x11-components/issues/3842)) ([ada47f2](https://github.com/sidorares/react-x11-components/commit/ada47f212d9abcaf26a7958e6e84c95aaaf9eae8))
+* **html:** a container query's ratio takes a calculation on either side of its slash ([#3867](https://github.com/sidorares/react-x11-components/issues/3867)) ([83d1a3a](https://github.com/sidorares/react-x11-components/commit/83d1a3ac8549c1b3fdc67b26dc29ef1c84e7202b))
+* **html:** a frame's location is encoding-parsed in the encoding of the document whose script sets it ([#3868](https://github.com/sidorares/react-x11-components/issues/3868)) ([171a21e](https://github.com/sidorares/react-x11-components/commit/171a21e160366b56403f4d3b6e0b4d8068150b87))
+* **html:** a gradient computes with a conic's angle in degrees, border-image-source's currentcolor as its colour, and shape-outside's image as background-image's ([#3845](https://github.com/sidorares/react-x11-components/issues/3845)) ([86defdd](https://github.com/sidorares/react-x11-components/commit/86defdde338cd5c242ef2c586a33dadbea9c4393))
+* **html:** a link prefetch follows its redirects and takes its mode from its crossorigin ([#3859](https://github.com/sidorares/react-x11-components/issues/3859)) ([1030437](https://github.com/sidorares/react-x11-components/commit/10304377cb27c55d0a49c60cf55f0972ceddc8f8))
+* **html:** a MathML text point's &lt;mglyph&gt; and &lt;malignmark&gt; are MathML's ([#3855](https://github.com/sidorares/react-x11-components/issues/3855)) ([b9da0c4](https://github.com/sidorares/react-x11-components/commit/b9da0c428243642bce30f31f3069db92ae2659e4))
+* **html:** a plaintext paragraph with no strong letter is left to right, whatever the block's direction ([#3862](https://github.com/sidorares/react-x11-components/issues/3862)) ([8e85f1b](https://github.com/sidorares/react-x11-components/commit/8e85f1b26d3c2894ef34d561630bc66bf476886f))
+* **html:** a registered property of the universal syntax that is invalid at computed-value time is the guaranteed-invalid value ([#3850](https://github.com/sidorares/react-x11-components/issues/3850)) ([cfcb64e](https://github.com/sidorares/react-x11-components/commit/cfcb64e95835d434d9cd1aa57b004d07ce94aafa))
+* **html:** a script's text follows HTML's escaped states, an end tag reads its attributes, and one the input ends in is dropped ([#3853](https://github.com/sidorares/react-x11-components/issues/3853)) ([2f9ad75](https://github.com/sidorares/react-x11-components/commit/2f9ad75a43f143cfac2556bfd545db8f5a1b6b85))
+* **html:** a shadow root's children count one another as siblings in sibling-index() and sibling-count() ([#3865](https://github.com/sidorares/react-x11-components/issues/3865)) ([c874ec3](https://github.com/sidorares/react-x11-components/commit/c874ec36970489d05b4c9fb1f2ca25c1424ff887))
+* **html:** a slot's fallback has no computed style while the slot is assigned something ([#3863](https://github.com/sidorares/react-x11-components/issues/3863)) ([bbbe6bc](https://github.com/sidorares/react-x11-components/commit/bbbe6bcd694e03640f6acdf3cbe1777066da08e1))
+* **html:** a slot's name, or a host's child's slot, changed by a script restyles what is assigned where ([#3849](https://github.com/sidorares/react-x11-components/issues/3849)) ([c30b636](https://github.com/sidorares/react-x11-components/commit/c30b636c76f90f1bd22efa9655cce8265b271828))
+* **html:** a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there ([#3861](https://github.com/sidorares/react-x11-components/issues/3861)) ([c772cc5](https://github.com/sidorares/react-x11-components/commit/c772cc547a6e05aaa512a936fe3e1028e26467b8))
+* **html:** an escaped space at the end of a ::part() name is kept as the selector is serialized ([#3847](https://github.com/sidorares/react-x11-components/issues/3847)) ([ed364f5](https://github.com/sidorares/react-x11-components/commit/ed364f5b1d6cfc3d00894cc8f713694fa87813a6))
+* **html:** an feImage asks for the image it names as it is put in, where only a paint of what it filters asked ([#3844](https://github.com/sidorares/react-x11-components/issues/3844)) ([b9bcb16](https://github.com/sidorares/react-x11-components/commit/b9bcb163caaec9b7aa1e54d008c83c6ef83e23c5))
+* **html:** an image's drawImage source rectangle is in its density-corrected size, where it was read in its pixels ([#3843](https://github.com/sidorares/react-x11-components/issues/3843)) ([602512c](https://github.com/sidorares/react-x11-components/commit/602512cb56507958c047e21072afd90d16eb29ab))
+* **html:** innerText keeps a segment break pre-line keeps where its text node ends in spaces ([#3866](https://github.com/sidorares/react-x11-components/issues/3866)) ([b0f0c1e](https://github.com/sidorares/react-x11-components/commit/b0f0c1e32ef37df0473d4c9db31976259e354b75))
+* **html:** the images a cursor names are asked for as the style applies, where none was ([#3846](https://github.com/sidorares/react-x11-components/issues/3846)) ([1215e1a](https://github.com/sidorares/react-x11-components/commit/1215e1a427bf7b6ec63a231a3f62f4b34c8b6b66))
+* **html:** under interpolate-size a limit runs between a length and a keyword, a transition from a keyword runs as a calc-size(), and an interpolated calc-size() reads as the sum it is ([#3857](https://github.com/sidorares/react-x11-components/issues/3857)) ([27adbe9](https://github.com/sidorares/react-x11-components/commit/27adbe90572a054176a5aec0db5fea5855776057))
+* **html:** XHTML Mobile 1.1 and 1.2 stand for HTML's named characters, as HTML lists them ([#3858](https://github.com/sidorares/react-x11-components/issues/3858)) ([51f5a00](https://github.com/sidorares/react-x11-components/commit/51f5a00d04f0a0648b11817b6826ea85120bb541))
+
 ## [0.73.0](https://github.com/sidorares/react-x11-components/compare/v0.72.0...v0.73.0) (2026-12-23)
 
 
