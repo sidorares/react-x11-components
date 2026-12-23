@@ -5070,6 +5070,12 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
 
+**A slot's fallback while the slot is assigned something has no computed
+style** (`inUsedFallback`, in the host's `computed` op): it is no part of the
+flat tree, so `getComputedStyle` answers nothing for it, as CSSOM has it, and
+answers again once the slot is assigned nothing. Only a slot's fallback: a
+light child no slot takes keeps its style, as in Chrome.
+
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A
 margin is read from the box, which layout resolved against what it laid the
