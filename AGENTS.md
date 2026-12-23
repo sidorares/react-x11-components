@@ -6473,6 +6473,14 @@ is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
 
+**A presentational hint's URL is resolved as the markup's are**
+(`Cascade.hintUrl`, which the node sets to its `UrlResolver`): a `background`
+attribute on a `<body>` or a table part is an image of the document's base,
+its query in the document's encoding, and `getComputedStyle` reads it so.
+Written into the hint as it stands, it was resolved by no one and read back
+as written. **Anything new a hint takes from an attribute that is a URL goes
+through `hintUrl`.**
+
 **A page's `URL` and `URLSearchParams` keep their state in slots, and the
 facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
 URL's query object is made once and kept in step by its `href` and
