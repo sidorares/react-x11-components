@@ -18,7 +18,7 @@
 // such frame and applies them above the author's own, as the animation
 // origin is (CSS Cascade 5, 6.1).
 
-import { parseMath } from './calc.js';
+import { TIME_LARGEST, parseMath } from './calc.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
 import { parseNumber, splitCommas, splitValue } from './values.js';
 import { parseAnimationTrigger } from './triggers.js';
@@ -503,10 +503,16 @@ export function parseTime(value: string): number | null {
   const m = TIME.exec(v);
   if (m) return Number(m[1]) * (m[2] === 's' ? 1000 : 1);
   if (!v.includes('(')) return null;
-  const sum = parseMath(v, (token) => {
-    const unit = TIME.exec(token);
-    return unit ? Number(unit[1]) * (unit[2] === 's' ? 1000 : 1) : null;
-  });
+  const sum = parseMath(
+    v,
+    (token) => {
+      const unit = TIME.exec(token);
+      return unit ? Number(unit[1]) * (unit[2] === 's' ? 1000 : 1) : null;
+    },
+    null,
+    undefined,
+    TIME_LARGEST,
+  );
   return typeof sum === 'number' ? sum : null;
 }
 

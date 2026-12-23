@@ -28,6 +28,7 @@
 
 import {
   parseMath,
+  LARGEST,
   parseMathAngleWith,
   parseMathFactor,
   parseMathNumberWith,
@@ -300,8 +301,21 @@ export function parseAngle(
     // a trigonometric function's angle is in degrees, as this reads one
     1,
   );
-  if (typeof sum === 'number') return sum;
-  return ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+  if (typeof sum === 'number') return wholeTurns(sum);
+  const angle = ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+  return angle === null ? null : wholeTurns(angle);
+}
+
+/** The largest angle a calculation's infinity comes to: the largest length
+ *  (`LARGEST`) cut to a whole number of turns, so an infinite turn is none,
+ *  as the engines draw `rotate(calc(infinity * 1deg))` (WPT's
+ *  calc-infinity-nan-computed), where it was 268 degrees. */
+const LARGEST_ANGLE = LARGEST - (LARGEST % 360);
+
+function wholeTurns(degrees: number): number {
+  return Math.abs(degrees) >= LARGEST
+    ? Math.sign(degrees) * LARGEST_ANGLE
+    : degrees;
 }
 
 /** A length token read in an element's units, in CSS pixels, for a math
