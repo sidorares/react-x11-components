@@ -67,3 +67,52 @@ test("a cursor's image, and a list image on what is no list item, are asked for 
   assert.ok(asked.includes('https://example.test/c.png'), asked.join(' '));
   assert.ok(asked.includes('https://example.test/l.png'), asked.join(' '));
 });
+
+/** The URLs a document asks its host for, as it renders. */
+async function askedBy(source: string, want: string): Promise<string[]> {
+  const asked: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: (request: ResourceRequest) => {
+        asked.push(request.url);
+        return null;
+      },
+    }),
+    { width: 200, height: 100, fonts: FONTS! },
+  );
+  const end = Date.now() + 3000;
+  while (!asked.includes(want) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return asked;
+}
+
+test('a drawing below the fold asks for what its elements name in another document, as it is first seen', async () => {
+  // asked for only by the paint, a drawing nothing had painted asked for
+  // nothing (WPT's referrer-policy/css-integration/svg)
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="height:2000px"></div>' +
+      '<svg width="20" height="20"><path d="M0 0H20V20z" style="filter:url(/f.svg#f)" mask="url(/m.svg#m)"/></svg>' +
+      '</body></html>',
+    'https://example.test/m.svg',
+  );
+  assert.ok(asked.includes('https://example.test/f.svg'), asked.join(' '));
+  assert.ok(asked.includes('https://example.test/m.svg'), asked.join(' '));
+});
+
+test("a rule's marker of another document is asked for", async () => {
+  // the shape cascade read no `marker-*`: a rule's marker was neither drawn
+  // nor asked for
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<style>path { marker-start: url(/k.svg#k) }</style>' +
+      '<svg width="20" height="20"><path d="M0 0H20V20z"/></svg>' +
+      '</body></html>',
+    'https://example.test/k.svg',
+  );
+  assert.ok(asked.includes('https://example.test/k.svg'), asked.join(' '));
+});

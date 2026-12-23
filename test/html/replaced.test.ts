@@ -4242,6 +4242,23 @@ metric(
   },
 );
 
+test('a marker a rule gives a shape is drawn', async () => {
+  // SVG 2, 11.6.2: `marker-start`, `marker-mid` and `marker-end` are
+  // properties. The drawing's own cascade read none of them, so a rule's
+  // marker was neither drawn nor asked for where it was in another document
+  const { result } = await render(
+    '<style>body{margin:0} svg{display:block}' +
+      '.m path { marker-end: url(#k) }</style>' +
+      '<svg class="m" width="40" height="10"><defs>' +
+      '<marker id="k" viewBox="0 0 10 10" refY="5" markerWidth="10" ' +
+      'markerHeight="10" markerUnits="userSpaceOnUse">' +
+      '<path d="M0,0H10V10H0Z" fill="#0000ff"/></marker></defs>' +
+      '<path d="M0,5 L10,5" stroke="#000000" stroke-width="2"/></svg>',
+  );
+  await expectPixel(result.ctx, 5, 5, '#000000', { message: 'the line' });
+  await expectPixel(result.ctx, 15, 5, '#0000ff', { message: 'its marker' });
+});
+
 test('an attr() in a rule for a drawing’s shape reads that shape’s attribute', async () => {
   // CSS Values 5, 7.7. A drawing's shapes are styled by a cascade of their
   // own, which substituted a `var()` and left an `attr()` as it was

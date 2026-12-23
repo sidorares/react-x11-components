@@ -14298,6 +14298,17 @@ export class Cascade {
             if (set) Object.assign((own ??= {}), set);
             continue;
           }
+          if (d.prop === 'marker') {
+            // a shorthand for the three markers, each set to its value
+            const one =
+              (raw === null ? null : shapeValue('marker-start', raw, ctx)) ??
+              (d.vars ? shapeValue('marker-start', 'unset', ctx) : null);
+            if (one !== null) {
+              own ??= {};
+              own['marker-start'] = own['marker-mid'] = own['marker-end'] = one;
+            }
+            continue;
+          }
           let value: string | null;
           if (d.vars) {
             value =

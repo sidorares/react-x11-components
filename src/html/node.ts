@@ -274,6 +274,7 @@ import type {
   Stylesheet,
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
+import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
@@ -4106,6 +4107,9 @@ export class HtmlViewNode extends Node {
    * surprise it. There is no configuration in between, because a renderer
    * that half-runs a script is a renderer nobody can reason about.
    */
+  /** The drawings whose `url()` documents `_sweep` asked for. */
+  private _drawingsAsked = new WeakSet<Element>();
+
   private _sweep(): void {
     const props = this._props();
     const facts = this._source.facts();
@@ -4123,6 +4127,28 @@ export class HtmlViewNode extends Node {
           text: textOf(el),
           element: el,
         });
+      }
+    }
+    // what a drawing's elements name in another document by a `url()`, as
+    // an attribute or in their `style`, is asked for as the drawing is first
+    // seen, as a browser fetches it at style time: asked for only by the
+    // paint, a drawing below the fold asked for nothing (WPT's
+    // referrer-policy/css-integration/svg)
+    for (const drawing of facts.drawings) {
+      if (this._drawingsAsked.has(drawing)) continue;
+      this._drawingsAsked.add(drawing);
+      const stack: Element[] = [drawing];
+      for (let el = stack.pop(); el; el = stack.pop()) {
+        urlDocuments(el.attribs, (url) => {
+          if (this._resources.state(url)) return;
+          this._resources.request(
+            { url, kind: 'image', element: drawing },
+            true,
+          );
+        });
+        for (const child of el.children) {
+          if (child.type === 'tag') stack.push(child as Element);
+        }
       }
     }
     // what the document's response preloads goes first, as it came before
