@@ -1330,6 +1330,28 @@ test("a frame's document with no script hears its window's load, its <body onloa
   );
 });
 
+test('a javascript: URL a frame was sent to gives way to a link to another document sent before its task runs', async () => {
+  // HTML 7.4.2.2, "navigate to a javascript: URL": WPT's
+  // navigating-across-documents/007
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="test" name="test"></iframe>' +
+      '<a target="test" href="href.html" onclick="document.getElementById(\'test\').contentWindow.location =' +
+      " 'javascript:parent.r.push(&quot;click&quot;); \\'\\''\"></a>" +
+      '<script>var r = []; onmessage = function (e) { r.push(e.data);' +
+      ' setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 100); };' +
+      'document.getElementsByTagName("a")[0].click();</script>',
+    { 'href.html': '<script>parent.postMessage("href", "*")</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'href',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
