@@ -6082,3 +6082,50 @@ metric(
     assert.deepStrictEqual(out, { row: true, span: true, display: 'flex' });
   },
 );
+
+test("a field the page left its look draws no background an animation gives it, under its widget's corners", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // an animation is no author's style, so the field stays the palette's
+  // widget, and nothing draws its animated ground (WPT's appearance-
+  // animation-002 and appearance-transition-003)
+  const result = await renderX11(
+    h(
+      ThemeProvider,
+      { value: { radius: 6 }, colorScheme: 'light' } as Record<string, unknown>,
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#ffffff}' +
+            '.a{animation:1e10s steps(2,start) bg}' +
+            '@keyframes bg{to{background-color:#ff0000}}</style>' +
+            '<input id="f" class="a" value="text">',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+    ),
+    { width: 440, height: 120, fonts: FONTS! },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const target = el as unknown as DrawnNode;
+  // the paint that starts the animation, and the frame after it
+  await act(() => new Promise((go) => setTimeout(go, 200)));
+  const b = boxOf(el, 'f');
+  const x = target.abs.x + b.x;
+  const y = target.abs.y + b.y;
+  // the pixels the widget's rounded corner leaves to what is under it
+  for (const [dx, dy] of [
+    [1, 0],
+    [2, 0],
+    [0, 1],
+    [0, 2],
+  ]) {
+    const [r, g, bl] = await pixelAt(result.ctx, x + dx, y + dy);
+    assert.ok(
+      !(r > 200 && g < 200 && bl < 200),
+      `no red at ${dx},${dy}: ${r} ${g} ${bl}`,
+    );
+  }
+});

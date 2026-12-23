@@ -56,7 +56,11 @@ export interface WindowDeps {
     /** Whether a read of what is not there is `undefined`, and no
      *  `SecurityError`. */
     quiet(): boolean;
+    /** A property reached, got or set (`coopAccess`). */
+    reached?(key: PropertyKey, set: boolean): void;
   }): any;
+  /** A report to this document's observers (Reporting API 1). */
+  queueReport?(type: string, url: string, body: unknown): void;
   /** The window a name's frame is, sent to `href` where there is one: this
    *  document's, or null. */
   openInFrame(name: string, href: string | null, noopener: boolean): any;
@@ -129,6 +133,9 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   /** This window's number, once it has one (`__windowSelf`). A window that
    *  never opened one and was opened by none is in no group, and has none. */
   let selfId = 0;
+  /** A document of this window's group has a report-only opener policy,
+   *  so what a script reaches of another window is told (`__coopWatch`). */
+  let coopWatched = false;
   let openerId = 0;
   /** Whether this window was asked for as a popup (HTML, "is popup"), which
    *  its bars say. */
@@ -280,6 +287,13 @@ export function installWindows(deps: WindowDeps): WindowInternals {
         return number ? windowOf(number) : value;
       },
       quiet: () => gone.has(id),
+      reached(key, set) {
+        if (!coopWatched || typeof key !== 'string') return;
+        const said = call('coopAccess', id, key, set);
+        if (typeof said !== 'string' || !said) return;
+        const { url, body } = JSON.parse(said);
+        deps.queueReport?.('coop-access-violation', url, body);
+      },
     });
     proxies.set(id, proxy);
     proxied.set(proxy, id);
@@ -509,6 +523,10 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     isBlank = !!blank;
     if (blank) baseline = new Set(Object.getOwnPropertyNames(G));
     return deps.windowName();
+  });
+  entry('__coopWatch', () => {
+    coopWatched = true;
+    return true;
   });
   entry('__linkWindow', () => {
     const [id] = input();

@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -338,7 +339,7 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar } from '../css/vars.js';
+import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -2875,8 +2876,10 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBackgrounds(
-    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseMasks(
+    collapseBackgrounds(
+      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+    ),
   )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
@@ -2936,6 +2939,16 @@ function declarationsIn(block: string | null | undefined) {
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
+    }
+    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+    if (d.prop === 'mask') {
+      const specified = specifiedValue('mask', value);
+      if (specified === null) return [];
+      const mask =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : maskLonghands(specified ?? value);
+      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -4883,6 +4896,21 @@ export class DomHost {
   }
 
   /** The element a number names, null for none. */
+  /** Whether the document has an element a window's named properties
+   *  find by `name` (HTML 7.2.2.3, "document-tree child navigable target
+   *  name property set" aside): an element with that id, or an `embed`, a
+   *  `form`, an `img` or an `object` of that name. */
+  hasNamedElement(name: string): boolean {
+    if (!name) return false;
+    return !!DomUtils.findOne(
+      (el) =>
+        el.attribs.id === name ||
+        (el.attribs.name === name &&
+          /^(?:embed|form|img|object)$/.test(el.name)),
+      this.document.children,
+      true,
+    );
+  }
   elementById(id: number): Element | null {
     const node = this._nodes.get(id);
     return node instanceof Element ? node : null;
@@ -4950,6 +4978,9 @@ export class DomHost {
     if (!this._changes.length || this._disposed) return;
     const changes = this._changes;
     this._changes = [];
+    if (this._drawnRange && !this._drawnStale) {
+      this._drawnStale = this._textUnderSelection(changes);
+    }
     // past a few thousand, working out what they reach costs what styling
     // everything does
     this._seams.handle.refresh(
@@ -9441,6 +9472,17 @@ export class DomHost {
         return null;
       },
     ],
+    // a text `normalize()` merges into another, which moves the live ranges
+    // in it or just before it there (`Ranges.merged`)
+    [
+      'normalizeMerged',
+      function (op, a, b, c, d) {
+        if (this._ranges.watching) {
+          this._ranges.merged(this._node(a), this._node(b), Number(c));
+        }
+        return null;
+      },
+    ],
     [
       'splitText',
       function (op, a, b, c, d) {
@@ -12093,6 +12135,16 @@ export class DomHost {
           return syntax.trim() === '*'
             ? ''
             : "An initial value must be provided if the syntax is not '*'";
+        }
+        // an initial value is a `<declaration-value>`, and no CSS-wide
+        // keyword, whatever the syntax
+        if (
+          !isDeclarationValue(initial) ||
+          /^\s*(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)\s*$/i.test(
+            initial,
+          )
+        ) {
+          return 'The initial value provided does not parse for the given syntax.';
         }
         if (syntax.trim() !== '*' && !matchesSyntax(initial, syntax)) {
           return 'The initial value provided does not parse for the given syntax.';
@@ -15319,7 +15371,9 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
       },
     ],
     [
@@ -15645,6 +15699,14 @@ export class DomHost {
       'windowLength',
       function (op, a, b, c, d) {
         return this.windows?.lengthOf(Number(a)) ?? 0;
+      },
+    ],
+    // what a script reached of a window in another virtual browsing context
+    // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
+    [
+      'coopAccess',
+      function (op, a, b, c, d) {
+        return this.windows?.access(Number(a), text(b), !!c) ?? '';
       },
     ],
     [
@@ -18479,6 +18541,9 @@ export class DomHost {
    *  and the live range they are of, or 0 (`setDocumentSelection`). */
   private _drawnPoints = '';
   private _drawnRange = 0;
+  /** Whether the text the page's drawn selection covers changed since it
+   *  was drawn, with no point of its range moving (`_textUnderSelection`). */
+  private _drawnStale = false;
 
   /** A live range's points, as ids and offsets, or '' for none. */
   private _rangeKey(id: number): string {
@@ -18499,8 +18564,9 @@ export class DomHost {
   private _syncSelection(): void {
     if (!this._drawnRange) return;
     const key = this._rangeKey(this._drawnRange);
-    if (key === this._drawnPoints) return;
+    if (key === this._drawnPoints && !this._drawnStale) return;
     this._drawnPoints = key;
+    this._drawnStale = false;
     let points = null;
     if (key) {
       const r = this._ranges.get(this._drawnRange);
@@ -18516,6 +18582,47 @@ export class DomHost {
     this._handle.selectPoints?.(points);
     this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
   }
+  /**
+   * Whether a change put text or nodes in what the page's drawn selection
+   * covers, or took them out: the document draws a selection by places in
+   * its text, which that moves with no point of the range moving, as text
+   * written into an element a range holds whole does (WPT's
+   * highlight-currentcolor-root-implicit-default-002). Between two points
+   * in one node, a change in one of its children from the start's to the
+   * end's; otherwise anything under the node the two points share.
+   */
+  private _textUnderSelection(changes: readonly HtmlChange[]): boolean {
+    let r: { sc: AnyNode; so: number; ec: AnyNode; eo: number };
+    try {
+      r = this._ranges.get(this._drawnRange);
+    } catch {
+      return false;
+    }
+    const ancestors = new Set<AnyNode>();
+    for (let n: AnyNode | null = r.sc; n; n = n.parent) ancestors.add(n);
+    let common: AnyNode | null = r.ec;
+    while (common && !ancestors.has(common)) common = common.parent;
+    if (!common) return false;
+    const one = r.sc === common && r.ec === common;
+    const kids = (common as ParentNode).children ?? [];
+    for (const change of changes) {
+      if (change.type !== 'childList' && change.type !== 'characterData') {
+        continue;
+      }
+      let at: AnyNode | null = change.target;
+      let child: AnyNode | null = null;
+      while (at && at !== common) {
+        child = at;
+        at = at.parent;
+      }
+      if (!at) continue;
+      if (!one || !child) return true;
+      const i = kids.indexOf(child as never);
+      if (i >= r.so && i < r.eo) return true;
+    }
+    return false;
+  }
+
   /** Where `<Html>` was last told its caret is, as a key: the node's id
    *  and the offset, or '' for none. */
   private _caretTold = '';

@@ -3496,7 +3496,8 @@ the two answered first. A frame the URL took out hears no `load`. So
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
-(`_renderBlocked`), as a browser holds a page: built before then, the
+(`_renderBlocked`), where it is render-blocking — the parser made it, or its
+`blocking` names `render` (HTML 3.1.6) — as a browser holds a page: built before then, the
 document was built, laid out and painted unstyled and built again for
 each sheet. An image only a background, a border image or a mask paints
 is painted where it lands (`_imagePainted`), the store having been told
@@ -5801,6 +5802,13 @@ serializes part of the document for a page bounds `renderedText` with its
 `part` and `skip` seams**, and a range's own `toString()` stays its raw
 text, as the DOM has it.
 
+**A selection a page's script sets through the Selection API focuses the
+editing host both its ends are in** (`Selection._set`'s `byPage`), as Chrome
+and Firefox focus it, though it is the same selection as before. An editing
+command's own selection focuses nothing (`commandsRunning`), nor does one
+from what cannot be edited into a host. **Anything new that sets a selection
+for the page, and not for an edit, passes `byPage`.**
+
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
 `rangeHere`). The engines add a range an editing host in a shadow root is
@@ -6948,6 +6956,10 @@ closes a way out a DOM binding opens by accident:
   is called on. **Anything new that runs a page's callback reports what it
   throws through `reportFor`**, or a frame's function's error reaches the
   page's `onerror`.
+  Its `Object` and `Proxy` note what they make the same way, for a listener
+  object or a proxy whose `handleEvent` throws (WPT's
+  EventListener-handleEvent-cross-realm): each forwards the page's statics,
+  and its `prototype` is the page's, so `instanceof` holds either way.
   An `on…` attribute of one of its document's elements is compiled with
   that window outside its scope (`HANDLER_WINDOWS`), and is the incumbent
   while it runs (`incumbentWindow`, which `postTo` reads for a message's
@@ -8133,6 +8145,22 @@ closes a way out a DOM binding opens by accident:
   **What a policy reports is on its `PolicyOf`** (`OpenerReporting`), never
   read again from a document: the document it leaves may be gone by the time
   the next one comes.
+- **An access between windows a report-only policy would have parted is
+  reported** (`WindowSlot.access`, `accessReports`, HTML 7.1.3.3). A slot's
+  virtual group is its opener's as it is made, a frame's slot its top's, and a
+  new one where `arrives` finds its report-only policy would have switched
+  groups; a script that gets a cross-origin accessible property of a window, a
+  frame by index or name, or sets its `location`, of another virtual group, has
+  an `access-from-coop-page-to-*` sent from its top-level document and an
+  `access-to-coop-page-from-*` from the window's, with Chromium's field names,
+  which WPT reads. The accessor is the realm whose code runs
+  (`incumbentRunner`), since `openee.other` is the openee's proxy, and its own
+  observers are handed the report as the access is made, which a page reads at
+  once with `takeRecords()`. Nothing is asked of the host until a document of the
+  group has a report-only policy (`coopWatched`, `__coopWatch`), so a page with
+  none pays nothing at a window's property. **Anything new that reaches another
+  window's properties goes through `windowProxy`'s traps**, which call
+  `reached`.
 - **A document's agent cluster is decided once, as its runner is made**
   (`agent-cluster.ts`, HTML 7.1.2.2). Its group is its `DomShared`, and the
   group's history says where each origin went first: by its site, or by its
@@ -10112,6 +10140,13 @@ A value the grammar does not read is kept as written, as every `background`
 was before, and the cascade judges it. So **anything new a layer takes is
 read by `readLayer` before the cascade sees it**, or a value the cascade draws
 reads back from `el.style` as nothing.
+
+**And of `mask` the same** (`mask-shorthand.ts`): each layer's image,
+position, size, repeat, boxes, compositing operator and mode, and
+`mask-border`'s longhands at their initial values, which the shorthand sets
+back, composed back as Chromium writes it and as `cssText` collapses it
+(`collapseMasks`). A value its grammar does not read is kept as written for
+the cascade to judge, as `background`'s is.
 
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).

@@ -985,6 +985,76 @@ test("a media element source plays its element's audio, and silence for another 
   assert.deepEqual(r, [true, true, 0]);
 });
 
+test("a stream source renders its track into its context's graph, at its context's rate", async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a tone from a context at one rate reaches a
+  // processor in a context at another, where only an analyser heard it
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 44100 });
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let peak = 0;
+    processor.onaudioprocess = (e) => {
+      for (const v of e.inputBuffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 600));
+    out([ctx.sampleRate, peak > 0.9]);
+  `);
+  assert.deepEqual(r, [44100, true]);
+});
+
+test('a stream source hears the audio track whose id sorts first, for its life, whatever its stream comes to hold', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-routing has it:
+  // not the stream's first track, and still that track once it is taken
+  // out of the stream
+  const r = await said(`
+    const ac = new AudioContext();
+    const tone = (hz) => {
+      const d = ac.createMediaStreamDestination();
+      const o = new OscillatorNode(ac, { frequency: hz });
+      o.connect(d);
+      o.start();
+      return d.stream.getAudioTracks()[0];
+    };
+    const low = tone(100), high = tone(1000);
+    const [first, second] = low.id < high.id ? [low, high] : [high, low];
+    const stream = new MediaStream([second, first]);
+    await ac.resume();
+    const analyser = new AnalyserNode(ac, { smoothingTimeConstant: 0 });
+    ac.createMediaStreamSource(stream).connect(analyser);
+    const bin = (track) => 1 + Math.round(((track === low ? 100 : 1000) * analyser.fftSize) / ac.sampleRate);
+    // which tone is heard 40 dB over the other, read until one is: a
+    // loaded runner can render ahead of what the host has given and hand
+    // the analyser silence for a while, which is neither, so no single read
+    // after a fixed wait is an answer
+    const loudest = async () => {
+      const f = new Float32Array(analyser.frequencyBinCount);
+      for (let tries = 0; tries < 100; tries += 1) {
+        await new Promise((go) => setTimeout(go, 50));
+        analyser.getFloatFrequencyData(f);
+        const a = f[bin(first)], b = f[bin(second)];
+        if (a > b + 40) return 'first';
+        if (b > a + 40) return 'second';
+      }
+      return 'neither';
+    };
+    const before = await loudest();
+    stream.removeTrack(first);
+    // past a window of what was heard before the track was taken out
+    await new Promise((go) => setTimeout(go, 300));
+    out([before, await loudest()]);
+  `);
+  assert.deepEqual(r, ['first', 'first']);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`
@@ -1392,6 +1462,25 @@ test('a render calls a worklet processor’s process with its inputs, parameters
   `);
   // an unconnected input is no channels
   assert.deepEqual(r, [1, 1, [0, 1, 1, 1, true], 4, 'third', 0, [2, 2, 0]]);
+});
+
+test('a running context tells a script processor connected to nothing each block, however its first frame falls in one', async () => {
+  // Web Audio 1, 2.4 ("render a quantum" runs every node), as WPT's
+  // audiocontext-suspend-resume-close has it: an unconnected processor was
+  // never run, and a block written two blocks on past the ring's end threw
+  // and stopped the render
+  const r = await said(`
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let blocks = 0;
+    processor.onaudioprocess = () => blocks++;
+    const errors = [];
+    window.onerror = (message) => errors.push(message);
+    await new Promise((go) => setTimeout(go, 600));
+    out([blocks > 10, errors]);
+  `);
+  assert.deepEqual(r, [true, []]);
 });
 
 test('a script processor is told each block of its input in a render, and what it writes plays two blocks on', async () => {
