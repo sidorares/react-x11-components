@@ -4175,3 +4175,20 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
     'linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
   );
 });
+
+test('a mask on an inline box masks a block that breaks it', async () => {
+  // a mask applies to all an element draws (CSS Masking 1, 7), and the
+  // block is drawn by its own box (WPT's mask-image-ib-split)
+  const { node } = await render(
+    '<x style="mask-image:linear-gradient(black, transparent)">' +
+      '<span>a</span><div id="d">b</div></x>',
+    200,
+  );
+  const style = (
+    boxOf(view(node), 'd') as unknown as {
+      style: { mask: { images: readonly unknown[] } };
+    }
+  ).style;
+  // no mask is one layer of no image
+  assert.ok(style.mask.images[0], 'the block has the mask');
+});

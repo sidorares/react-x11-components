@@ -2496,12 +2496,17 @@ const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
  *  module, inline or not, in its shadow trees as much as in its own. A
  *  declarative shadow root's script runs as the parser meets it, and a
  *  document whose one script was in one was taken for one with none, which
- *  no realm of its own was made for. */
+ *  no realm of its own was made for. So is a `<body>` or a `<frameset>`
+ *  with a handler of its window's, an `onload` among them, which runs with
+ *  no user's action: a `data:` page of `<body onload>` alone ran nothing. */
 function hasScripts(doc: Document): boolean {
   const runs = (el: Element) =>
-    tagOf(el) === 'script' &&
-    isStyleOrScript(el) &&
-    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+    (tagOf(el) === 'script' &&
+      isStyleOrScript(el) &&
+      (isClassicScriptType(scriptTypeOf(el)) ||
+        scriptTypeOf(el) === 'module')) ||
+    ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
+      Object.keys(el.attribs).some((name) => name.startsWith('on')));
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
