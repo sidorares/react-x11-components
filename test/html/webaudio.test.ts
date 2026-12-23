@@ -788,6 +788,35 @@ test('an offline render hands an analyser its input down-mixed to mono, whether 
   assert.deepEqual(r, [1, 4]);
 });
 
+test('a running context renders what its analyser hears, which holds still while the context is suspended', async () => {
+  // Web Audio 1, 1.8: an oscillator heard in a realtime context, as
+  // WPT's test-analyser-resume-after-suspended reads it
+  const r = await said(`
+    const ctx = new AudioContext();
+    const oscillator = new OscillatorNode(ctx, { frequency: 441 });
+    const analyser = new AnalyserNode(ctx);
+    oscillator.connect(analyser);
+    oscillator.start();
+    const read = () => {
+      const data = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(data);
+      return data;
+    };
+    const wait = (ms) => new Promise((go) => setTimeout(go, ms));
+    const same = (a, b) => a.every((v, i) => v === b[i]);
+    await wait(120);
+    const a = read();
+    await wait(37);
+    const b = read();
+    await ctx.suspend();
+    const c = read();
+    await wait(60);
+    const d = read();
+    out([a.some((v) => Math.abs(v) > 0.5), same(a, b), same(c, d)]);
+  `);
+  assert.deepEqual(r, [true, false, true]);
+});
+
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
   // Web Audio 1, 1.8.2: not each against the other's default
   const r = await said(`

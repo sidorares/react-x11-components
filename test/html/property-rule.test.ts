@@ -140,3 +140,24 @@ test('an @property whose initial-value is written empty registers the empty valu
   // is none, and `--l` no registered property
   assert.equal(await page.until('empty'), 'rgb(0, 128, 0) 7px');
 });
+
+nodeTest(
+  'a system colour is a <color>, and a registered one computes to the scheme the element is in',
+  async () => {
+    // CSS Color 4, 6.2 (WPT's registered-property-computation-color-003):
+    // `Canvas` was no colour, and the property took its initial value
+    const { computeRegistered } =
+      await import('../../src/html/css/registered-compute.js');
+    assert.ok(matchesSyntax('Canvas', '<color>'));
+    assert.ok(!matchesSyntax('Canvas Canvas', '<color>'));
+    const ctx = { em: 16, rem: 16, vw: 8, vh: 6, scale: 1 };
+    assert.equal(
+      computeRegistered('Canvas', '<color>', { ...ctx, colorScheme: 'dark' }),
+      'rgb(18, 18, 18)',
+    );
+    assert.equal(
+      computeRegistered('Canvas', '<color>', { ...ctx, colorScheme: 'light' }),
+      'rgb(255, 255, 255)',
+    );
+  },
+);

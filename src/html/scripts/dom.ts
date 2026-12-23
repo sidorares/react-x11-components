@@ -32903,7 +32903,12 @@ export function installDom(
     // an empty title is none (CSSOM 6.1.1, "create a CSS style sheet":
     // only a non-empty `title` attribute gives a sheet its title)
     get title(): Any {
-      return this._owner?.getAttribute('title') || null;
+      // and only a sheet in the document's tree: one in a shadow tree has
+      // none whatever its element says (HTML 4.2.6, CSSOM 6.1.1; WPT's
+      // stylesheet-title-002)
+      const owner = this._owner;
+      if (!owner || owner.getRootNode().nodeType !== 9) return null;
+      return owner.getAttribute('title') || null;
     }
     _mediaList: Any = null;
     get media(): Any {
