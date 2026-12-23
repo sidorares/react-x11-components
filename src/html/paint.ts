@@ -7244,8 +7244,13 @@ function maskElementImage(
   ids: ReadonlyMap<string, Element>,
 ): { image: unknown; width: number; height: number; ratio: number } | null {
   const unit = (options.scale ?? 1) * box.style.effectiveZoom;
-  const width = box.width / unit;
-  const height = frameHeight(box) / unit;
+  // over the box's ink where it is the document's, in which its layer is
+  // placed (`ELEMENT_MASK_LAYERS`), its user space from the border box
+  const inked = ELEMENT_MASK_LAYERS.has(layer);
+  const width = (inked ? box.boundsWidth : box.width) / unit;
+  const height = (inked ? box.boundsHeight : frameHeight(box)) / unit;
+  const ox = inked ? (box.boundsX - box.x) / unit : 0;
+  const oy = inked ? (box.boundsY - frameY(box)) / unit : 0;
   if (!(width > 0 && height > 0)) return null;
   const mode = LAYER_MODES.get(layer);
   // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
@@ -7258,7 +7263,7 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${type}`;
+  const key = `${width} ${height} ${ox} ${oy} ${type}`;
   let image = kept.drawings.get(key);
   if (!image) {
     image = maskDrawing(
@@ -7268,6 +7273,8 @@ function maskElementImage(
       height,
       type,
       typer?.shapes?.(mask) ?? null,
+      ox,
+      oy,
     );
     kept.drawings.set(key, image);
   }
@@ -7302,10 +7309,14 @@ function union(a: Rect, b: Rect): Rect {
   };
 }
 
+/** The mask layers that name a `<mask>` the document has: painted over
+ *  the box's ink, in which they are placed (`maskElementImage`). */
+const ELEMENT_MASK_LAYERS = new WeakSet<ComputedStyle>();
+
 /** What a `no-clip` mask layer is painted in: the box's ink, borderless,
  *  with the box itself as the strip its tiles are placed in, so a layer
  *  is placed in its origin box and painted as far as the box draws. */
-function unclippedFrame(box: Box): Frame {
+function unclippedFrame(box: Box, own = false): Frame {
   return {
     x: box.boundsX,
     y: box.boundsY,
@@ -7318,7 +7329,8 @@ function unclippedFrame(box: Box): Frame {
     borderBottom: 0,
     borderLeft: 0,
     style: box.style,
-    strip: box,
+    // a `<mask>`'s layer is placed in the ink it is drawn over
+    ...(own ? {} : { strip: box }),
   };
 }
 
@@ -7367,6 +7379,18 @@ function maskLayersOf(style: ComputedStyle): ComputedStyle[] {
     const clip = nth(mask.clips, i);
     layer.backgroundClip = htmlMaskBox(clip);
     if (clip === 'no-clip') UNCLIPPED_LAYERS.add(layer);
+    // a `<mask>` the document has is drawn in the box's user space, which
+    // its border box's corner is the origin of, and over all the box draws:
+    // no `mask-clip` or `mask-origin` applies to it (CSS Masking 1, 7.1),
+    // so one past the border box masks the box's shadow (WPT's
+    // css-masking/mask-image-3f and -3g)
+    const url = urlOf(layer.backgroundImage);
+    if (url !== null && url[0] === '#') {
+      UNCLIPPED_LAYERS.add(layer);
+      ELEMENT_MASK_LAYERS.add(layer);
+      layer.backgroundOrigin = 'border-box';
+      layer.backgroundClip = 'border-box';
+    }
     layer.backgroundClipText = false;
     layer.borderRadius = SQUARE_RADII;
     layer.borderRadiusY = null;
@@ -7667,7 +7691,7 @@ function paintMaskedAs(
           to.clip?.();
         }
         const frame = UNCLIPPED_LAYERS.has(layer)
-          ? unclippedFrame(area.box)
+          ? unclippedFrame(area.box, ELEMENT_MASK_LAYERS.has(layer))
           : area.box;
         paintLayer(to, frame, lon, layer, frameImages(to, frame, lon));
         if (cut) to.restore();
