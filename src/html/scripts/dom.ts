@@ -21350,6 +21350,9 @@ export function installDom(
     closed(): boolean;
     seen(key: PropertyKey, value: Any, win: Any): Any;
     quiet(): boolean;
+    /** A property reached, got or set, which a report-only opener policy
+     *  may report (`coopAccess`). */
+    reached?(key: PropertyKey, set: boolean): void;
   }): Any => {
     const { current, across } = spec;
     // what a cross-origin window answers undefined to rather than throwing,
@@ -21368,6 +21371,7 @@ export function installDom(
         // receiver of a page's — which a getter of the window's is handed
         // to refuse (`globalThisOf`)
         get(_t, key, receiver) {
+          spec.reached?.(key, false);
           if (key === 'postMessage') {
             const post = spec.post();
             if (post) return post;
@@ -21386,6 +21390,7 @@ export function installDom(
           throw crossOrigin();
         },
         set(_t, key, value, receiver) {
+          spec.reached?.(key, true);
           const win = current();
           if (win) {
             return Reflect.set(
@@ -73152,6 +73157,9 @@ export function installDom(
     deliverInto,
     postAcross,
     windowProxy,
+    // a report a window access made, to this document's observers
+    queueReport: (type: string, url: string, body: Any) =>
+      cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
     unloading: () => !!document._unloaded || document._unloadCounter > 0,

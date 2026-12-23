@@ -423,6 +423,134 @@ export function groupSwitchReports(
   return out;
 }
 
+/** A window as an access between two windows of a group reports it
+ *  (`accessReports`): the document it shows, its top-level document's
+ *  policy, and what its top-level window had as it was made. */
+export interface AccessSide {
+  url: string;
+  origin: string;
+  /** Its top-level document's opener policy's reporting, where it says. */
+  reporting: OpenerReporting | null;
+  /** Its top-level document's referrer. */
+  referrer: string;
+  /** Its top-level window's initial URL (HTML, "initial URL"). */
+  initialUrl: string | null;
+  /** The origin of the document that opened its top-level window, as it
+   *  was then (HTML, "opener origin at creation"). */
+  openerOrigin: string | null;
+}
+
+/** One side's report of an access, to its endpoint and to its observers. */
+export interface AccessReport {
+  url: string;
+  endpoint: string | null;
+  body: Record<string, unknown>;
+}
+
+/** A URL as a report holds it (HTML, "sanitize a URL to send in a
+ *  report"): no credentials and no fragment. */
+function sanitized(url: string): string {
+  try {
+    const u = new URL(url) as unknown as {
+      username: string;
+      password: string;
+      hash: string;
+      href: string;
+    };
+    u.username = '';
+    u.password = '';
+    u.hash = '';
+    return u.href;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * The reports of an access between two windows whose top-level windows are in
+ * one browsing context group and two virtual ones (HTML 7.1.3.3, "queue
+ * violation reports for accesses"): to the accessor's an
+ * `access-from-coop-page-to-*`, with where the page's script was, and to the
+ * accessed one's an `access-to-coop-page-from-*`, each only where that side's
+ * top-level document has a report-only policy. The names are Chromium's,
+ * which WPT reads.
+ */
+export function accessReports(
+  relation: 'opener' | 'openee' | 'other',
+  property: string,
+  accessor: AccessSide,
+  accessed: AccessSide,
+  where: { sourceFile?: string; lineNumber?: number; columnNumber?: number },
+): { from: AccessReport | null; to: AccessReport | null } {
+  const same = (a: string | null, b: string | null): boolean =>
+    !!a && !!b && sameOrigin(a, b);
+  const urlOf = (self: AccessSide, other: AccessSide): string =>
+    same(self.origin, other.origin) ? sanitized(other.url) : '';
+  const initialOf = (self: AccessSide, popup: AccessSide): string =>
+    same(self.origin, popup.openerOrigin) && popup.initialUrl
+      ? sanitized(popup.initialUrl)
+      : '';
+  const side = (
+    self: AccessSide,
+    type: string,
+    fields: Record<string, unknown>,
+  ): AccessReport | null => {
+    const r = self.reporting;
+    if (!r || r.reportOnly === 'unsafe-none') return null;
+    return {
+      url: r.url,
+      endpoint: r.reportOnlyEndpoint,
+      body: {
+        disposition: 'reporting',
+        effectivePolicy: r.reportOnly,
+        property,
+        ...fields,
+        type,
+      },
+    };
+  };
+  const at = {
+    ...(where.sourceFile ? { sourceFile: where.sourceFile } : {}),
+    ...(where.lineNumber ? { lineNumber: where.lineNumber } : {}),
+    ...(where.columnNumber ? { columnNumber: where.columnNumber } : {}),
+  };
+  if (relation === 'opener') {
+    return {
+      from: side(accessor, 'access-from-coop-page-to-openee', {
+        ...at,
+        openeeURL: urlOf(accessor, accessed),
+        initialPopupURL: initialOf(accessor, accessed),
+      }),
+      to: side(accessed, 'access-to-coop-page-from-opener', {
+        openerURL: urlOf(accessed, accessor),
+        referrer: accessed.referrer,
+      }),
+    };
+  }
+  if (relation === 'openee') {
+    return {
+      from: side(accessor, 'access-from-coop-page-to-opener', {
+        ...at,
+        openerURL: urlOf(accessor, accessed),
+        referrer: accessor.referrer,
+      }),
+      to: side(accessed, 'access-to-coop-page-from-openee', {
+        openeeURL: urlOf(accessed, accessor),
+        initialPopupURL: initialOf(accessed, accessor),
+      }),
+    };
+  }
+  return {
+    from: side(accessor, 'access-from-coop-page-to-other', {
+      ...at,
+      otherDocumentURL: urlOf(accessor, accessed),
+    }),
+    to: side(accessed, 'access-to-coop-page-from-other', {
+      otherDocumentURL: urlOf(accessed, accessor),
+    }),
+  };
+}
+
 /** A report of type `coop`, as the Reporting API sends it. */
 function coopReport(
   endpoint: string,
