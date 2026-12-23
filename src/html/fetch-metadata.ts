@@ -41,6 +41,10 @@ export interface FetchMetadata {
   /** The policy that is worked out under, which a redirect's
    *  `Referrer-Policy` changes from there on. */
   referrerPolicy?: ReferrerPolicy;
+  /** Its document's embedder policy is `credentialless` (HTML 7.1.4): a
+   *  `no-cors` request carries no cookies once it has left that document's
+   *  origin (Fetch, "Cross-Origin-Embedder-Policy allows credentials"). */
+  credentialless?: boolean;
 }
 
 /** The site of a URL (HTML, "obtain a site"), for whoever has no public
