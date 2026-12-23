@@ -13093,6 +13093,14 @@ is in, a grid or a flex `::before`'s generated text, takes that box's new
 style. **Anything new that makes a run with fields its style does not give
 it says so to `reinked`**, or every restyle of what holds it is a build.
 
+**An inline box's outline is drawn over its lines' text** (`OUTLINES_LATER`,
+filled as `paintInlineFragment` paints a fragment and drawn as
+`paintLinePart` ends), as browsers draw an outline over its box's content;
+it had been drawn with the fragment's background and border, under the text.
+Each fragment's once, by its place, however often a bleed or an interleave
+paints the fragment again. **Anything new that paints an inline fragment's
+outline goes through it.**
+
 **An inline box an inset moves is a layer, and its lines are painted a box
 at a time.** A positioned box paints after the flow (CSS 2.1 Appendix E, step
 8), and an inline box has no paint of its own: what it shows is on its block's
