@@ -665,6 +665,24 @@ test('::first-letter takes the letter and the punctuation around it', async () =
   }
 });
 
+test('a floated ::first-letter is no part of the line, so a space after it in a text of its own goes', async () => {
+  // WPT's css-pseudo/first-letter-and-whitespace: Chrome draws "AA"
+  const page = (text: string) =>
+    '<style>p::first-letter{float:left}</style><p>' + text + '</p>';
+  assert.strictEqual(
+    await documentText(page(' <!---->A<!----> <!---->A')),
+    'AA',
+  );
+  assert.strictEqual(await documentText(page('A B')), 'AB');
+  // one that is in the line keeps it
+  assert.strictEqual(
+    await documentText(
+      '<style>p::first-letter{color:green}</style><p> <!---->A<!----> <!---->A</p>',
+    ),
+    'A A',
+  );
+});
+
 test("::first-letter takes Dutch's ij as one letter, by the language the text is in", async () => {
   // CSS Pseudo 4, 2.4 (WPT's first-letter-digraph): `ij` and `IJ`, and not
   // `Ij`, in Dutch by any region, whoever's `lang` it is; in any other

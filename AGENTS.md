@@ -2953,6 +2953,13 @@ the content box, and the border box is at least the room and the padding;
 under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
+**An empty editing host is a line tall** (`emptyHostLine`, in a block's
+flow layout): its strut's height, where nothing in its flow gives it any, as
+Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
+keeps it as it was. Where it holds no text the page's caret stands at its
+content box's start, and at its right edge inside it (`_caretPlace`), not
+past it.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
@@ -3054,6 +3061,12 @@ the image are the page's, so they are read from the style the box's was
 turned from (`UNFRAMED`) on a stand-in with the page's sides, and a
 `vertical-lr` frame's area is the page's mirrored, as its lines are put
 back across after.
+
+**A floated `::first-letter` is no part of the line's white space**
+(`_textNode`, `wsIn`): a space after it, in its text or the next, is at the
+line's start and goes, as one after any float does, where it had been kept
+as after the letter's text. Anything new that splits a text node into boxes
+out of the flow keeps the collapse state the line had before them.
 
 **A first line a `::first-line` restyles stands on that style's strut alone**
 (`firstLineSetting`): the line's root inline box takes the pseudo-element's
@@ -5777,6 +5790,17 @@ before. A line is only compared with lines laid out in the same
 coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
+
+**What the page selected is drawn by its text, and drawn again as its live
+range moves** (`_syncSelection`, at each flush). `<Html>` keeps a selection
+as places in the document's text, so a change to the tree left the drawn
+selection on whatever text came to be there, while the range itself had
+moved: WPT's first-letter-of-html-root-refcrash highlighted text its range no
+longer held. Only a range whose points are the ones drawn is followed
+(`_drawnRange`), so a composed range from one tree into another stays as
+`setDocumentSelection` drew it, and the reader's selection, once the page
+reads it (`documentSelection`), is the page's from there. **Anything new that
+draws the page's selection sets `_drawnPoints`**.
 
 **A selection keeps a composed range beside its range** (`_composedLive`,
 `LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a
@@ -9215,6 +9239,13 @@ connection meets that first.
   works out frames before a render, reads `c.quantum` or sets `QUANTUM`
   first**, as `renderOn`'s end and `realtimePump` do, or it renders in
   another context's quanta.
+  An offline render is a queue of chunks (`c.queue`, `startRendering`'s
+  incremental form), which `renderOn` renders in one loop while `c.busy`:
+  a page's code run as a chunk's promise resolves — a `then` getter on
+  `AudioBuffer.prototype` — may queue more or close the context, so **a
+  chunk's promise resolves before anything after it**, the close at the end
+  of a length included, and the loop asks again what is queued and whether
+  the context is closing.
   A worklet node's processor runs in its scope through one synchronous op a
   quantum (`processWorklet`, the `workletProcess` op, the scope's
   `__process`), its samples crossing as JSON, since a scope is handed
@@ -13053,6 +13084,14 @@ compared by its face. And text set in the style of a box an anonymous one
 is in, a grid or a flex `::before`'s generated text, takes that box's new
 style. **Anything new that makes a run with fields its style does not give
 it says so to `reinked`**, or every restyle of what holds it is a build.
+
+**An inline box's outline is drawn over its lines' text** (`OUTLINES_LATER`,
+filled as `paintInlineFragment` paints a fragment and drawn as
+`paintLinePart` ends), as browsers draw an outline over its box's content;
+it had been drawn with the fragment's background and border, under the text.
+Each fragment's once, by its place, however often a bleed or an interleave
+paints the fragment again. **Anything new that paints an inline fragment's
+outline goes through it.**
 
 **An inline box an inset moves is a layer, and its lines are painted a box
 at a time.** A positioned box paints after the flow (CSS 2.1 Appendix E, step

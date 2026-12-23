@@ -302,7 +302,8 @@ test('an offline context runs, suspends where it was asked to, resumes, and ends
     'TypeError',
     'InvalidStateError',
     'InvalidStateError',
-    'suspended',
+    // running as startRendering returns, and told so a task later
+    'running',
     'statechange running 0',
     'suspended at 256 suspended',
     'InvalidStateError InvalidStateError',
@@ -431,6 +432,67 @@ test('a context’s playback stats hold still within a task and move after an aw
     ],
     '[object AudioPlaybackStats]',
   ]);
+});
+
+test('an offline context renders a chunk at a time, each its own frames, and close aborts what is queued', async () => {
+  // incremental rendering: a chunk is rounded up to whole quanta and cut to
+  // what is left of a length, a null length has no end, and a render asked
+  // for once every frame is taken is an InvalidStateError
+  const r = await said(`
+    const make = (length) =>
+      new OfflineAudioContext({ length, sampleRate: 8000, renderSizeHint: 100 });
+    const ctx = make(450);
+    const ramp = new AudioBuffer({ length: 450, sampleRate: 8000 });
+    ramp.getChannelData(0).set(Float32Array.from({ length: 450 }, (_, i) => i));
+    const source = new AudioBufferSourceNode(ctx, { buffer: ramp });
+    source.connect(ctx.destination);
+    source.start();
+    const chunks = [ctx.startRendering(150), ctx.startRendering(), ];
+    const refused = await settles(ctx.startRendering(1));
+    const buffers = await Promise.all(chunks);
+    const shape = buffers.map((b) => [b.length, b.getChannelData(0)[0], b.getChannelData(0)[b.length - 1]]);
+    const open = make(null);
+    const first = (await open.startRendering()).length;
+    const queued = settles(open.startRendering(5));
+    await open.close();
+    out([shape, refused, ctx.state, open.length, first, await queued, open.state]);
+  `);
+  assert.deepEqual(r, [
+    [
+      [200, 0, 199],
+      [250, 200, 449],
+    ],
+    'InvalidStateError',
+    'closed',
+    null,
+    100,
+    'AbortError',
+    'closed',
+  ]);
+});
+
+test('a context’s destination has one input and one output, as Web Audio’s table has it', async () => {
+  const r = await said(`
+    const offline = new OfflineAudioContext(1, 128, 8000);
+    const d = offline.destination;
+    out([d.numberOfInputs, d.numberOfOutputs, name(() => d.connect())]);
+  `);
+  assert.deepEqual(r, [1, 1, 'TypeError']);
+});
+
+test('a buffer copies to and from no view on shared memory, as its arguments take no [AllowShared]', async () => {
+  const r = await said(`
+    const buffer = new AudioBuffer({ length: 4, sampleRate: 8000 });
+    const shared = new Float32Array(
+      new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);
+    const plain = new Float32Array(4);
+    out([
+      name(() => buffer.copyFromChannel(shared, 0)),
+      name(() => buffer.copyToChannel(shared, 0)),
+      name(() => buffer.copyFromChannel(plain, 0)),
+    ]);
+  `);
+  assert.deepEqual(r, ['TypeError', 'TypeError', 'none']);
 });
 
 test('a parameter that comes to no number is its default, and an event set for a time gone by is set for now', async () => {
