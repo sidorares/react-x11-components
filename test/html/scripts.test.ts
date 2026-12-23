@@ -11022,6 +11022,31 @@ test('a box that is no scroll container has the scrollable overflow of what it h
   assert.equal(text, '0|32|114|20|50|32');
 });
 
+test("a page's scroll of the viewport there and back in one task is told, scroll and scrollend", async () => {
+  // each move is a pending scroll event target (CSSOM View 13.1), though
+  // the pane comes to where it was by its next pass (WPT's
+  // scrollend-event-handler-content-attributes)
+  const doc = await hosted(
+    '<style>html, body { margin: 0 } body { height: 3000px }</style>' +
+      '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(function () {' +
+      '  scrollTo(0, 200);' +
+      '  setTimeout(function () {' +
+      '    var r = [];' +
+      '    scrollTo(0, 0);' +
+      '    document.onscroll = function () { r.push("scroll"); };' +
+      '    document.onscrollend = function () {' +
+      '      r.push("end");' +
+      '      document.getElementById("out").textContent = r.join("|");' +
+      '    };' +
+      '    scrollTo(0, 200);' +
+      '  }, 200);' +
+      '}, 50); };' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'scroll|end');
+});
+
 test('a scroll container scrolls as a script sets it, reads back where it is, and is told its scroll', async () => {
   const doc = await hosted(
     '<style>body{margin:0}#s{height:100px;overflow:auto;border:2px solid;padding:3px}' +

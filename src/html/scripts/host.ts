@@ -7623,6 +7623,10 @@ export class DomHost {
   /** The targets whose `scroll` the realm has told (`scrolls`), whose
    *  `scrollend` the runner owes a frame on. */
   onScrollsTold: ((told: (Element | Document)[]) => void) | null = null;
+  /** A page's scroll of the viewport moved it (`scrollTo`): its `scroll`
+   *  and `scrollend` are owed whatever the pane comes to by its next pass,
+   *  which a scroll there and back in one task leaves where it was. */
+  onViewportScrolled: (() => void) | null = null;
 
   /** The documents this realm runs that owe CSS events (`cssOwed`), which
    *  the `cssEvents` op takes. */
@@ -14005,6 +14009,12 @@ export class DomHost {
           x,
           y,
         };
+        // a move is owed its events though a later one in the same task
+        // takes the viewport back (CSSOM View 4, "perform a scroll", and
+        // 13.1: each scroll that moves it is a pending scroll event target)
+        if (to.x !== at.scrollX || to.y !== at.scrollY) {
+          this.onViewportScrolled?.();
+        }
         this._seams.scrollTo(to.x, to.y);
         return null;
       },
