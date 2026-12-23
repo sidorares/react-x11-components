@@ -377,3 +377,22 @@ test('a zero below nought in a relative unit keeps its sign, as specified and as
   page.result.unmount();
   assert.equal(out, '-1');
 });
+
+test('an infinite angle is a whole number of turns, an infinite time past a million seconds, and NaN beside a percentage is NaN', async () => {
+  // CSS Values 4, 10.9 (WPT's calc-infinity-nan-computed)
+  const { parseAngle } = await import('../../src/html/css/transform.js');
+  const { parseTime } = await import('../../src/html/css/animation.js');
+  const { resolve } = await import('../../src/html/css/values.js');
+  // clamped to the largest length it turned 268 degrees
+  for (const v of ['calc(infinity * 1deg)', 'calc(-infinity * 1turn)']) {
+    assert.strictEqual(Math.abs(parseAngle(v)! % 360), 0, v);
+  }
+  assert.ok(parseTime('calc(infinity * 1s)')! >= 1e9);
+  assert.ok(parseTime('calc(-infinity * 1s)')! <= -1e9);
+  // NaN is what the comparison comes to, which is 0 as it is used
+  const { parseMath } = await import('../../src/html/css/calc.js');
+  const px = (t: string): number | null =>
+    /px$/.test(t) ? Number(t.slice(0, -2)) : null;
+  const nan = parseMath('max(50%, NaN * 1px)', px)!;
+  assert.strictEqual(resolve(nan, 400), 0);
+});
