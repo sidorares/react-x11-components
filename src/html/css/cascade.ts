@@ -15595,6 +15595,8 @@ const PSEUDOS = {
   // a media element muted, by its attribute or a page's script (`isMuted`)
   muted: (el: Element) => isMuted(el),
   'volume-locked': (_el: Element) => false,
+  // a WebXR DOM overlay's root: no session here shows one
+  'xr-overlay': (_el: Element) => false,
   // the document's fullscreen element (`isFullscreen`, Fullscreen 2, 4)
   fullscreen: (el: Element) => isFullscreen(el),
   // the document's Picture-in-Picture element (Picture-in-Picture, 4.4)
