@@ -2251,7 +2251,9 @@ them, and to another peer the host can reach.
   A realtime `AudioContext` that holds a worklet node renders the same way
   as its clock goes, heard nowhere, so a processor a page waits on runs.
   A source not started, or played out, is no input of what it feeds, so it
-  adds no channels, as Web Audio 1, 1.8 has a node actively processing.
+  adds no channels, as Web Audio 1, 1.8 has a node actively processing; nor
+  is a merger nothing actively processing reaches, or a convolver once its
+  response's tail has gone by.
   An analyser in an offline render analyses what reaches it, down-mixed to
   mono, whether or not it reaches the destination; a realtime context's
   analyser hears its streams, as above.

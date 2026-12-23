@@ -871,6 +871,43 @@ test('a running context renders what its analyser hears, which holds still while
   assert.deepEqual(r, [true, false, true]);
 });
 
+test('a merger and a convolver are no input once nothing actively processing reaches them, a convolver after its tail', async () => {
+  // Web Audio 1, 1.8, as WPT's channelmergernode and convolvernode
+  // active-processing have it: a worklet's input has no channels once its
+  // merger's sources, or its convolver's and that convolver's response,
+  // have gone by
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('count', class extends AudioWorkletProcessor {
+        process(inputs, outputs) {
+          for (const channel of outputs[0]) channel.fill(inputs[0].length);
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const counted = async (through) => {
+      const ctx = new OfflineAudioContext(1, 1024, 8000);
+      await ctx.audioWorklet.addModule(module);
+      const source = new OscillatorNode(ctx);
+      source.connect(through(ctx)).connect(new AudioWorkletNode(ctx, 'count')).connect(ctx.destination);
+      source.start();
+      source.stop(256 / 8000);
+      const c = (await ctx.startRendering()).getChannelData(0);
+      return [c[0], c[300], c[400], c[600]];
+    };
+    out([
+      await counted((ctx) => new ChannelMergerNode(ctx, { numberOfInputs: 3 })),
+      await counted((ctx) => new ConvolverNode(ctx, {
+        buffer: new AudioBuffer({ numberOfChannels: 2, length: 150, sampleRate: 8000 }),
+      })),
+    ]);
+  `);
+  assert.deepEqual(r, [
+    [3, 0, 0, 0],
+    [2, 2, 2, 0],
+  ]);
+});
+
 /** A mono WAV of 16-bit samples, `seconds` long at `rate`, every sample
  *  `value`. */
 function wavOf(seconds: number, rate: number, value: number): Uint8Array {
@@ -1077,6 +1114,11 @@ test('a convolver whose input turns from stereo to mono goes on with its stereo 
       channelCount: 2, channelCountMode: 'explicit' });
     const monoRef = new ConvolverNode(ctx, { disableNormalization: true, buffer: response });
     stereoRef.connect(sum); monoRef.connect(sum);
+    // silence that keeps the stereo reference actively processing, so the
+    // reference stays stereo once its stereo input is taken away
+    const keep = new ConstantSourceNode(ctx, { offset: 0 });
+    keep.connect(stereoRef);
+    keep.start();
     // stereo for 256 frames, then taken away
     const merger = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
     merger.connect(test);

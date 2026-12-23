@@ -3966,8 +3966,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         if (link.to === n && link.input === input) {
           const bus = outputsOf(m)[link.output];
           // a scheduled source counts only for a quantum it plays part of,
-          // its only time actively processing (Web Audio 1, 1.8)
-          if (m.scheduled && m.playedAt !== m.quantum) continue;
+          // its only time actively processing (Web Audio 1, 1.8), and so do
+          // a merger, while something actively processing reaches it, and
+          // a convolver, until its response's tail has gone by
+          if (
+            (m.scheduled || m.merger || m.convolver) &&
+            m.playedAt !== m.quantum
+          ) {
+            continue;
+          }
           if (bus) buses.push(bus);
         }
       }
@@ -4247,10 +4254,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return outs;
     }
     if (n.merger) {
+      n.quantum = frame0;
       const out = busOf(n.shape.inputs);
       for (let k = 0; k < n.shape.inputs; k += 1) {
         const input = inputBus(n, k, outputsOf);
-        if (input) out[k].set(input[0]);
+        if (input) {
+          out[k].set(input[0]);
+          n.playedAt = frame0;
+        }
       }
       return [out];
     }
@@ -4397,6 +4408,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return [out];
     }
     if (n.convolver) {
+      // actively processing while its input is, and for its response's
+      // length after (Web Audio 1, 1.19)
+      n.quantum = frame0;
+      if (input) n.heardAt = frame0;
+      const tail = n.content ? n.content.length : 0;
+      if (n.heardAt !== undefined && frame0 < n.heardAt + QUANTUM + tail) {
+        n.playedAt = frame0;
+      }
       const b = n.content;
       if (!b) return [busOf(1)];
       const response: Any[] = b.channels;
