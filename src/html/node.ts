@@ -12903,6 +12903,10 @@ export class HtmlViewNode extends Node {
         const end = ec === node ? eo : len;
         return start === 0 && end === len ? true : [start, end];
       },
+      // a `<br>` before the range or after it is no line feed of it
+      holds: (node) =>
+        comparePoints(sc, so, node, 0) <= 0 &&
+        comparePoints(ec, eo, node, 0) > 0,
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
