@@ -105,6 +105,26 @@ test('a context of a frame taken out is closed, and what it is asked rejects, as
   ]);
 });
 
+test('a frame’s constructor kept from before it navigated makes nothing, as its document is no longer fully active, and its window has new ones', async () => {
+  // WPT's audiocontext-not-fully-active ("navigated frame"): HTML gives a
+  // document that is no initial about:blank's successor a new window
+  // (7.4.6.2), whose constructors the old ones are not
+  const r = await said(`
+    const frame = document.createElement('iframe');
+    const loaded = () => new Promise((go) => (frame.onload = go));
+    frame.srcdoc = '<p>one';
+    document.body.appendChild(frame);
+    await loaded();
+    const kept = frame.contentWindow.AudioContext;
+    const ok = new kept() instanceof AudioContext;
+    frame.srcdoc = '<p>two';
+    await loaded();
+    const fresh = frame.contentWindow.AudioContext;
+    out([ok, name(() => new kept()), fresh !== kept, new fresh() instanceof AudioContext]);
+  `);
+  assert.deepEqual(r, [true, 'InvalidStateError', true, true]);
+});
+
 test('a context of a frame still in the document runs as the page’s does', async () => {
   const r = await said(`
     const frame = document.createElement('iframe');
@@ -659,6 +679,38 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('a buffer source played backwards loops the way it plays, and enters its buffer from past the end', async () => {
+  // Web Audio 1, 1.9.5, as WPT's negative playback rates have it
+  const r = await said(`
+    const play = async (frames, setup) => {
+      const ctx = new OfflineAudioContext(1, frames, 44100);
+      const buffer = new AudioBuffer({ length: 8, sampleRate: 44100 });
+      buffer.getChannelData(0).set([1, 2, 3, 4, 5, 6, 7, 8]);
+      const source = new AudioBufferSourceNode(ctx, { buffer });
+      source.playbackRate.value = -1;
+      source.connect(ctx.destination);
+      setup(source, 44100);
+      return Array.from((await ctx.startRendering()).getChannelData(0));
+    };
+    out([
+      // from past the loop's end, down into it
+      await play(6, (s, r) => { s.loop = true; s.loopStart = 2 / r; s.loopEnd = 4 / r; s.start(0, 6 / r); }),
+      // from before the loop's start, at its start
+      await play(4, (s, r) => { s.loop = true; s.loopStart = 4 / r; s.loopEnd = 6 / r; s.start(0, 2 / r); }),
+      // a loop whose start is after its end is the whole buffer
+      await play(10, (s, r) => { s.loop = true; s.loopStart = 7 / r; s.loopEnd = 1 / r; s.start(0, 1 / r); }),
+      // no loop, from past the buffer's end: silence, then down it
+      await play(4, (s, r) => { s.start(0, 20 / r); }),
+    ]);
+  `);
+  assert.deepEqual(r, [
+    [7, 6, 5, 4, 3, 4],
+    [5, 6, 5, 6],
+    [2, 1, 8, 7, 6, 5, 4, 3, 2, 1],
+    [0, 8, 7, 6],
+  ]);
+});
+
 test('a looping buffer whose length in seconds comes back a hair long still wraps at its last frame', async () => {
   // (65201 / 48000) * 48000 is 65201.00000000001
   const r = await said(`
@@ -754,6 +806,35 @@ test('an offline render hands an analyser its input down-mixed to mono, whether 
     out([Math.round(Math.max(...wave) * 1000) / 1000, peak]);
   `);
   assert.deepEqual(r, [1, 4]);
+});
+
+test('a running context renders what its analyser hears, which holds still while the context is suspended', async () => {
+  // Web Audio 1, 1.8: an oscillator heard in a realtime context, as
+  // WPT's test-analyser-resume-after-suspended reads it
+  const r = await said(`
+    const ctx = new AudioContext();
+    const oscillator = new OscillatorNode(ctx, { frequency: 441 });
+    const analyser = new AnalyserNode(ctx);
+    oscillator.connect(analyser);
+    oscillator.start();
+    const read = () => {
+      const data = new Float32Array(analyser.fftSize);
+      analyser.getFloatTimeDomainData(data);
+      return data;
+    };
+    const wait = (ms) => new Promise((go) => setTimeout(go, ms));
+    const same = (a, b) => a.every((v, i) => v === b[i]);
+    await wait(120);
+    const a = read();
+    await wait(37);
+    const b = read();
+    await ctx.suspend();
+    const c = read();
+    await wait(60);
+    const d = read();
+    out([a.some((v) => Math.abs(v) > 0.5), same(a, b), same(c, d)]);
+  `);
+  assert.deepEqual(r, [true, false, true]);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {

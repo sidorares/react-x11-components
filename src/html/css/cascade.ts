@@ -301,6 +301,18 @@ import type {
   ShapeStyles,
 } from './shapes.js';
 
+/** The properties that pick a face, whose font-relative lengths are the
+ *  parent's (`ctxFont`). */
+const FONT_PARENT_UNITS = new Set([
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'font-width',
+  'font-size-adjust',
+  'font-feature-settings',
+  'font-variation-settings',
+]);
+
 /** Where a declaration came from. Higher wins before specificity is asked. */
 const enum Origin {
   UserAgent = 0,
@@ -9122,7 +9134,14 @@ export class Cascade {
         pushRule(out, r.rule, Origin.Author, inner.depth, shadow, proximity);
       }
     }
-    for (let slot = assignedSlot(el); slot; slot = assignedSlot(slot)) {
+    // a slot assigned to a slot is flattened through, and no `::slotted()`
+    // matches it, only what it holds (CSS Scoping 1, 3.2.2)
+    const isSlot = tagOf(el) === 'slot' && !isForeign(el);
+    for (
+      let slot = isSlot ? null : assignedSlot(el);
+      slot;
+      slot = assignedSlot(slot)
+    ) {
       const where = this._treeInfo(slot);
       for (const r of where.rules.slotted) {
         if (
@@ -13083,6 +13102,18 @@ export class Cascade {
     // `font-size` is its size (CSS Values 4, 6.1.1): read as the element's,
     // `line-height: 2lh` doubled itself in each pass that set it
     const ctxLine: UnitContext = { ...ctx, lh: ctxParent.lh };
+    // and a font-relative length in what picks the face, a weight, a slant,
+    // a width, an adjustment or a feature's value, is the parent's, or its
+    // face would be measured in itself (CSS Properties and Values 1, 6.1,
+    // w3c/csswg-drafts#8169)
+    const ctxFont: UnitContext = {
+      ...ctx,
+      em: ctxParent.em,
+      ex: ctxParent.ex,
+      cap: ctxParent.cap,
+      ch: ctxParent.ch,
+      ic: ctxParent.ic,
+    };
     // the line height, which an `lh` in any other declaration reads, ahead
     // of them — a `font` sets one too — and read as it is then, for the
     // same reason as the face: set again with the rest, in its place among
@@ -13137,7 +13168,11 @@ export class Cascade {
           style,
           parentStyle,
           d,
-          d.prop === 'line-height' ? ctxLine : ctx,
+          d.prop === 'line-height'
+            ? ctxLine
+            : FONT_PARENT_UNITS.has(d.prop)
+              ? ctxFont
+              : ctx,
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
