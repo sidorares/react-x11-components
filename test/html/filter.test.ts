@@ -403,6 +403,28 @@ test('a filter makes a box the containing block of the absolute and the fixed bo
   assert.ok(boxOf(el, 'd').x > 70, 'the inline box holds it');
 });
 
+test('a transform or a perspective on an inline box makes it the containing block of nothing', async () => {
+  // an inline box is not transformable (CSS Transforms 1, 3), so neither
+  // applies to it, and an absolute box in it is placed in the block
+  // around it (WPT's filter-cb-abspos-inline-003)
+  const { node } = await render(
+    '<style>body { margin: 0 }' +
+      '.at { position: absolute; right: 0; top: 0; width: 4px; height: 4px }' +
+      '</style>' +
+      '<p style="margin: 0 0 0 70px">x <span style="perspective: 100px">y' +
+      '<span id="a" class="at"></span></span></p>' +
+      '<p style="margin: 0 0 0 70px">x <span style="transform: scale(1)">y' +
+      '<span id="b" class="at"></span></span></p>',
+  );
+  const el = view(node);
+  const right = el.abs.width;
+  for (const id of ['a', 'b']) {
+    const box = boxOf(el, id);
+    assert.equal(box.x + box.width, right, `${id} is at the right edge`);
+    assert.equal(box.y, 0, `${id} is at the top`);
+  }
+});
+
 test('a filter makes a box a stacking context, which paints a box with a negative z-index in it over its background', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   const result = await drawn(
