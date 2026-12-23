@@ -2859,6 +2859,9 @@ export function installDom(
   const runHandler = (target: Any, self: Any, event: Any): void => {
     const handler = handlerOf(target, event._type);
     if (typeof handler !== 'function') return;
+    // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
+    // the event handler processing algorithm, checks the callback's global)
+    if (!callbackRuns(handler)) return;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
@@ -2903,6 +2906,13 @@ export function installDom(
     }
   };
 
+  /** Whether a target's listeners may run: its relevant global is no
+   *  window whose document is not fully active (DOM 2.10, "inner invoke";
+   *  whatwg/dom#1084). Made further down, with the frames. */
+  let listenersRun = (_target: Any): boolean => true;
+  /** Whether a listener's callback may run: the same of the global of the
+   *  realm it is of, a frame's that was removed or navigated away from. */
+  let callbackRuns = (_fn: Any): boolean => true;
   const invoke = (
     step: PathStep,
     event: Any,
@@ -2937,7 +2947,7 @@ export function installDom(
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
-    if (!capture && !listeners.some((l) => l.handler)) {
+    if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
       runHandler(target, self, event);
       if (event._stopNow) {
         event._type = modern;
@@ -2948,7 +2958,11 @@ export function installDom(
     for (const l of listeners) {
       if (l.capture !== capture) continue;
       if (!list!.includes(l)) continue;
+      // asked at each listener, since one may remove the frame the target
+      // or the next callback is of
+      if (!listenersRun(target)) break;
       if (l.handler) runHandler(target, self, event);
+      else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
@@ -20282,6 +20296,8 @@ export function installDom(
    *  `on…` handlers and listeners are kept on, which a navigation that
    *  leaves the document tells (`documentTree`). */
   const frameTargets = new WeakMap<object, Any>();
+  /** The document each frame window's target was last the window of. */
+  const TARGET_DOCUMENTS = new WeakMap<object, Any>();
   frameTargetOf = (doc) => frameTargets.get(doc) ?? null;
   const frameSessionOf = (frame: Any, doc: Any, target: Any): Any => {
     let made = frameSessions.get(doc);
@@ -20760,6 +20776,7 @@ export function installDom(
         target._listeners = Object.create(null);
       }
       frameTargets.set(doc, target);
+      TARGET_DOCUMENTS.set(target, doc);
       // shown once it is the frame's, which it is only once it is in
       if (!last.initial) doc._pageShowing = true;
       last.doc = doc;
@@ -21218,6 +21235,7 @@ export function installDom(
     });
     frameWindows.set(doc, win);
     frameTargets.set(doc, target);
+    TARGET_DOCUMENTS.set(target, doc);
     const initial = call('frameInitialBlank', frame._id) === true;
     // a frame's document is put in once it has loaded, and is shown from
     // then on (HTML 7.4.6.5): its initial `about:blank` is never
@@ -21297,6 +21315,9 @@ export function installDom(
    * scripts write to.
    */
   const linkedFrames = new Map<number, Any>();
+  /** The globals of the realms of this page's linked frames, by their
+   *  `Function` (`__linkFrame`). */
+  const FOREIGN_GLOBALS = new WeakMap<object, Any>();
   /** Where this realm is a frame's: the global of the realm it is in, which
    *  is null where that is another origin's, the window that stands for
    *  that here, and its frame's id there. */
@@ -39014,6 +39035,58 @@ export function installDom(
       at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
     }
     return false;
+  };
+  /** Whether this realm's own document is fully active: not left by a
+   *  navigation, and, where a frame shows it, in a frame still in its
+   *  document. A realm no frame shows asks the host nothing. */
+  let realmFramed: boolean | null = null;
+  const realmActive = (): boolean => {
+    if (document._unloaded) return false;
+    realmFramed ??= Number(call('frameElement', document._id)) > 0;
+    return !realmFramed || call('fullyActive') !== false;
+  };
+  /** A node's relevant global is its node document's (an adopted node goes
+   *  with its document): a frame's document's, of this realm's, is fully
+   *  active all the way up; any other is this realm's own, as a document
+   *  `createHTMLDocument` made is. */
+  const documentRuns = (doc: Any): boolean => {
+    if (!doc || doc === document) return realmActive();
+    const frame = Number(call('frameElement', doc._id));
+    return frame > 0 ? activeToTheTop(doc) : realmActive();
+  };
+  listenersRun = (target: Any): boolean => {
+    if (target instanceof Node) {
+      return documentRuns(
+        target.nodeType === 9 ? target : target.ownerDocument,
+      );
+    }
+    const doc = targetWindows.has(target) && TARGET_DOCUMENTS.get(target);
+    return doc ? documentRuns(doc) : realmActive();
+  };
+  callbackRuns = (fn: Any): boolean => {
+    if (fn === null || (typeof fn !== 'object' && typeof fn !== 'function')) {
+      return true;
+    }
+    const made = FUNCTION_WINDOWS.get(fn);
+    if (made) return listenersRun(made);
+    let F: Any;
+    try {
+      const proto = Object.getPrototypeOf(fn);
+      F =
+        typeof fn === 'function'
+          ? proto?.constructor
+          : proto?.constructor?.constructor;
+    } catch {
+      return true;
+    }
+    if (typeof F !== 'function' || F === Function) return true;
+    const global = FOREIGN_GLOBALS.get(F);
+    if (!global) return true;
+    try {
+      return global.__fullyActiveHere() !== false;
+    } catch {
+      return false;
+    }
   };
   /** A document's child navigables' containers, in tree order, which its
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
@@ -73861,6 +73934,14 @@ export function installDom(
     enumerable: false,
     writable: false,
   });
+  // whether this realm's document is fully active, which another realm asks
+  // of a listener's callback of this one's (`callbackRuns`)
+  Object.defineProperty(G, '__fullyActiveHere', {
+    value: () => realmActive(),
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
   // a shadow root another realm of this group asks this one to attach with
   // one of its registries (`attachShadow`): its host handed across, and the
   // root, its elements and their upgrades this realm's
@@ -73931,7 +74012,14 @@ export function installDom(
         frameApart(frame, String(call('frameLocation', frame._id)), false);
         frameLocations.delete(frame);
       }
-      linkedFrames.set(Number(id), handed());
+      const global = handed();
+      linkedFrames.set(Number(id), global);
+      // its functions' realm, which a listener's callback is asked about
+      // (`callbackRuns`), known by its `Function` as it was handed over
+      try {
+        const F = global?.Function;
+        if (typeof F === 'function') FOREIGN_GLOBALS.set(F, global);
+      } catch {}
       crossLinked.delete(Number(id));
     }
     return true;
