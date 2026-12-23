@@ -749,7 +749,9 @@ export function validVars(value: string): boolean {
       kind === 'inherit'
         ? !name || INHERIT_NAME.test(name)
         : kind === 'env' && ENV_HEAD.test(name);
-    if (!named && !NAME.test(name)) return false;
+    // and a `var()`'s name may be an `ident()`, read as it is substituted
+    const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
+    if (!named && !made && !NAME.test(name)) return false;
     if (comma >= 0) {
       const fallback = inner.slice(comma + 1);
       if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
@@ -880,6 +882,19 @@ export function substitute(
         replacement =
           env?.environment?.(unescapeName(ident), at) ??
           environmentValue(unescapeName(ident), at);
+      } else if (/^ident\(/i.test(name)) {
+        // a name an `ident()` makes, its own `var()`s first: one that is no
+        // custom property's, or none at all, is a lookup of nothing, which
+        // falls back (CSS Values 5, 6.2; WPT's var-ident-function)
+        const inside = hasVar(name) ? substitute(name, get, env, calls) : name;
+        const made =
+          inside === null
+            ? null
+            : resolveIdentFunctions(inside, parseMathNumber);
+        replacement =
+          made !== null && NAME.test(made)
+            ? get(unescapeName(made))
+            : undefined;
       } else {
         if (!NAME.test(name)) return null;
         replacement = get(unescapeName(name));
