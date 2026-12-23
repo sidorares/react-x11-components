@@ -1094,40 +1094,89 @@ test('a track source renders the audio track it is handed, and takes nothing tha
   assert.deepEqual(r, [true, 2, false, true, 'TypeError', 'InvalidStateError']);
 });
 
-test('a stream source, once heard, plays its track without running dry', async () => {
+test('a stream source that runs dry holds until its cushion has come back, on a clock the test holds', async () => {
   // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
   // with-different-rate has it: a source that played to the last frame the
   // host had given was silence and sound by turns, which a detector takes
-  // for the stream going quiet
-  const r = await said(`
-    const input = new AudioContext({ sampleRate: 48000 });
-    const tone = new OscillatorNode(input, { frequency: 440 });
-    const destination = input.createMediaStreamDestination();
-    tone.connect(destination);
-    tone.start();
-    const ctx = new AudioContext({ sampleRate: 96000 });
-    const processor = ctx.createScriptProcessor(256, 1, 1);
-    let heard = false;
-    let dry = 0;
-    processor.onaudioprocess = (e) => {
-      const data = e.inputBuffer.getChannelData(0);
-      let run = 0;
-      for (const v of data) {
-        if (v !== 0) { heard = true; run = 0; }
-        else if (heard && ++run === 128) dry += 1;
+  // for the stream going quiet. Driven here with the time, the timers and
+  // the host's frames the test's own, since a count of dry runs on the wall
+  // clock crossed any line on a loaded runner: the host gives 10 ms every
+  // 10 ms but for a stall of 100 ms, whose frames never come, and the source
+  // runs dry once and plays again only once it holds twice what it did
+  const { installWebAudio } =
+    await import('../../src/html/scripts/webaudio.js');
+  const RATE = 48000;
+  let time = 0;
+  const timers: { at: number; fn: () => void }[] = [];
+  const given: Float32Array[] = [];
+  let total = 0;
+  const api = installWebAudio({
+    call: (op: string, _source: unknown, since: number) => {
+      if (op !== 'mdSince') return '';
+      const from = since === Number.MAX_SAFE_INTEGER ? total : since;
+      const all = new Float32Array(total);
+      let at = 0;
+      for (const chunk of given) {
+        all.set(chunk, at);
+        at += chunk.length;
       }
-    };
-    ctx.createMediaStreamSource(destination.stream).connect(processor);
-    processor.connect(ctx.destination);
-    await input.resume();
-    await ctx.resume();
-    await new Promise((go) => setTimeout(go, 1500));
-    // a few times on a loaded machine before its cushion has grown to the
-    // timers there, where it ran dry four to nine times on an idle one
-    // with no cushion
-    out([heard, dry <= 3]);
-  `);
-  assert.deepEqual(r, [true, true]);
+      const body = all.slice(from);
+      return `${RATE},${total},${Buffer.from(body.buffer).toString('base64')}`;
+    },
+    DOMException,
+    EventTarget,
+    Event,
+    setHandler: () => {},
+    fire: (target: EventTarget, e: Event) => target.dispatchEvent(e),
+    setTimer: (fn: () => void, ms: number) =>
+      void timers.push({ at: time + ms, fn }),
+    now: () => time,
+    isStream: (s: { fake?: boolean }) => !!s?.fake,
+    sourceOf: () => 1,
+    bytesOfBase64: (text: string) =>
+      new Uint8Array(Buffer.from(text, 'base64')),
+  } as never) as Record<string, new (...args: unknown[]) => any>;
+  const ctx = new api.AudioContext({ sampleRate: RATE });
+  const track = { id: 'a', kind: 'audio', readyState: 'live', enabled: true };
+  const stream = { fake: true, getAudioTracks: () => [track] };
+  const processor = ctx.createScriptProcessor(256, 1, 1);
+  let heard = false;
+  let dry = 0;
+  let run = 0;
+  let longest = 0;
+  processor.addEventListener('audioprocess', (e: any) => {
+    for (const v of e.inputBuffer.getChannelData(0)) {
+      if (v !== 0) {
+        heard = true;
+        run = 0;
+      } else if (heard) {
+        if (++run === 128) dry += 1;
+        longest = Math.max(longest, run);
+      }
+    }
+  });
+  ctx.createMediaStreamSource(stream).connect(processor);
+  processor.connect(ctx.destination);
+  void ctx.resume();
+  for (let ms = 0; ms < 2000; ms += 1) {
+    time = ms;
+    if (ms % 10 === 5 && (ms < 1000 || ms >= 1100)) {
+      given.push(new Float32Array(RATE / 100).fill(0.5));
+      total += RATE / 100;
+    }
+    for (;;) {
+      timers.sort((x, y) => x.at - y.at);
+      if (!timers.length || timers[0].at > time) break;
+      timers.shift()!.fn();
+    }
+    await Promise.resolve();
+  }
+  assert.equal(ctx.state, 'running');
+  assert.ok(heard, 'heard');
+  assert.equal(dry, 1, 'ran dry at the stall alone');
+  // the stall's 100 ms, then the cushion it doubled to filling again, where
+  // with no cushion it played again as soon as a frame came: 99 ms
+  assert.ok(longest / 48 > 120, `silent ${longest / 48} ms`);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
