@@ -4043,7 +4043,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           n.pos = n.offset * b.sampleRate;
           if (n.loop && n.pos >= le) n.pos = ls;
           n.pos += (frame - n.start * rate) * step;
-          n.played = 0;
+          // how much of its duration that fraction of a frame already took
+          n.played = (frame - n.start * rate) * abs(step);
         }
         if (n.length !== null && n.played >= n.length * b.sampleRate - 1e-9) {
           n.done = true;
