@@ -47,6 +47,8 @@ interface Site {
   asked: string[];
   /** The headers each path was last asked for with. */
   headers: Map<string, IncomingMessage['headers']>;
+  /** The headers each path was first asked for with. */
+  first: Map<string, IncomingMessage['headers']>;
   pages: Map<string, Page>;
   /** The server gone, as a network that is off. */
   down(): Promise<void>;
@@ -66,6 +68,7 @@ async function serve(
     url: (path) => `http://localhost:${port}${path}`,
     asked: [],
     headers: new Map(),
+    first: new Map(),
     pages: new Map(Object.entries(pages)),
     down: () =>
       new Promise((done) => {
@@ -82,6 +85,7 @@ async function serve(
       const path = (request.url ?? '/').split('?')[0];
       site.asked.push(path);
       site.headers.set(path, request.headers);
+      if (!site.first.has(path)) site.first.set(path, request.headers);
       const page = site.pages.get(path);
       if (page === undefined) {
         response.writeHead(404, { 'content-type': 'text/plain' });
@@ -749,11 +753,14 @@ test('a module worker imports a JSON and a text module statically, and nothing w
     'hi there TypeError',
     page.logs.join('\n'),
   );
+  // the static imports' requests, which come first: what asks for the
+  // same URL after them, the refused `import()` and an update's check of
+  // the worker's scripts, asks with Accept of its own
   assert.equal(
-    site.headers.get('/data.json')?.accept,
+    site.first.get('/data.json')?.accept,
     'application/json,*/*;q=0.5',
   );
-  assert.equal(site.headers.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
+  assert.equal(site.first.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
 });
 
 test('what a frame left behind as it was taken out asks the registry nothing, and posts nothing', async (t) => {
