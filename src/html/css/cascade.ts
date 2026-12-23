@@ -12469,7 +12469,9 @@ export class Cascade {
       if (mode === 'replace' || own === null || underValue === null) {
         return own;
       }
-      return addRegistered(syntax, underValue, own);
+      // a value that cannot be added onto what is under it replaces it, as
+      // a frame of another type does (CSS Properties and Values 1, 5.1)
+      return addRegistered(syntax, underValue, own) ?? own;
     };
     const a = end(span.from);
     const b = end(span.to);
@@ -12479,7 +12481,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last, true);
+        value = addRegistered(syntax, value, last, true) ?? value;
       }
     }
     return value;
