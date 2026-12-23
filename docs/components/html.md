@@ -2261,6 +2261,9 @@ them, and to another peer the host can reach.
   A stream source renders its track into its context's graph a quantum at
   a time, what the host's source gives taken to the context's rate, so a
   worklet or a script processor after it hears it as an analyser does.
+  It holds a few hundredths of a second of what the host has given before
+  it plays, and more each time it runs dry, up to a quarter of a second,
+  so it does not go silent and sound by turns as the host's timers run.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one

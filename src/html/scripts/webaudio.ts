@@ -2183,6 +2183,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       n.since = Number.MAX_SAFE_INTEGER;
       n.queue = new F32(0);
       n.pos = 0;
+      n.primed = false;
+      n.cushion = 0.04;
     }
     const text = call('mdSince', source, n.since);
     if (typeof text === 'string' && text) {
@@ -2201,9 +2203,20 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     const step = (n.sourceRate ?? rate) / rate;
     const queue = n.queue;
-    for (let i = 0; i < QUANTUM; i += 1) {
+    // a few hundredths of a second held before it plays, and again, twice
+    // as many up to a quarter of a second, each time it runs dry: the host
+    // gives its chunks when its timers run, and a queue played to its last
+    // frame each time would be silence and sound by turns, which whatever
+    // hears it takes for the stream going quiet
+    const cushion = floor((n.sourceRate ?? rate) * n.cushion);
+    if (!n.primed && queue.length >= cushion) n.primed = true;
+    for (let i = 0; i < QUANTUM && n.primed; i += 1) {
       const whole = floor(n.pos);
-      if (whole + 1 >= queue.length) break;
+      if (whole + 1 >= queue.length) {
+        n.primed = false;
+        n.cushion = min(n.cushion * 2, 0.25);
+        break;
+      }
       const frac = n.pos - whole;
       out[0][i] = queue[whole] + (queue[whole + 1] - queue[whole]) * frac;
       n.pos += step;
