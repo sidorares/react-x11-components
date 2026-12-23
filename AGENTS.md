@@ -6861,6 +6861,11 @@ closes a way out a DOM binding opens by accident:
   **anything that asks whether a node is a doctype asks `isDoctype`**, never
   `instanceof ProcessingInstruction`. **An attribute's name goes through
   `_attrName`**: `toLowerCase()` on one made draw.io's `vertexLabel` unreadable.
+  An `Attr` is a `Node` (DOM 4.9), its prototype under `Node.prototype`, with
+  no host node behind it: so **an `Attr` answers every `Node` member that
+  would ask the host itself**, and what inserts a node or takes one as an
+  argument asks `instanceof Attr` before `idOf` (`notAttr`), or `_id` is
+  undefined and the op is handed nothing.
 - **A window with an opener is a realm in its opener's process**
   (`scripts/popups.ts` on the host, `scripts/windows.ts` in the page,
   `src/html/popups.ts` for the seam, docs/prd-popups.md). `window.open` answers
@@ -7260,7 +7265,11 @@ closes a way out a DOM binding opens by accident:
   acts on what it is called on, never on the window it was read from:
   YouTube binds a hidden `about:blank` frame's `history.replaceState` to
   the page's `history`, and one that kept its frame's session refused the
-  page's URL (`historyOf`). A mixin's members are each interface's own,
+  page's URL (`historyOf`). And one called on what another realm of the
+  page's made acts in that realm, as a member of its relevant realm's: a
+  `History` member called on a same-origin frame's `history` is handed to
+  that realm's own member (`inOtherRealm`), where this realm's session map
+  knows nothing of it. A mixin's members are each interface's own,
   never a class's between it and its parent: ParentNode's `children` was,
   Shady DOM's copy off `Element.prototype` was nothing, and YouTube's
   stamper stamped its masthead twice. **A new mixin is copied onto its
@@ -8114,6 +8123,14 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  What a window or a location of another origin hands out — `postMessage`,
+  `close`, `replace`, the accessors' getters and `href`'s setter — is made
+  once for each of them, named and of the length the IDL gives it, as a
+  realm's CrossOriginPropertyDescriptorMap holds it (HTML 7.2.3.4):
+  `crossOriginWindow` and `crossWindow` write their accessors as getters for
+  that, and `postMessage` is theirs, which forwards to `post()`, never the
+  function `post()` makes. **Anything new handed across origins is made
+  once, by name**.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a
