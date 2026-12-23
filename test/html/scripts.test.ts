@@ -11305,6 +11305,31 @@ test('an attribute node is a Node with no parent and no children, which nothing 
   );
 });
 
+test('an attribute node is a Node in no tree, which goes in none and roots a range of its own', async () => {
+  // DOM 4.9 and 4.5 (WPT's attributes-are-nodes, Range-attribute-nodes):
+  // it was no Node, so every Node-taking method turned it down with a
+  // TypeError
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var t = function (f) { try { return String(f()); } catch (e) { return e.name; } };' +
+      'var d = document.createElement("div"); d.setAttribute("x", "abc"); var a = d.getAttributeNode("x");' +
+      'r.push(a instanceof Node, Attr.prototype instanceof Node, a.parentNode, a.childNodes.length, a.hasChildNodes());' +
+      'r.push(t(function () { document.body.appendChild(a); }), t(function () { a.appendChild(document.createElement("i")); }));' +
+      'var range = new Range(); range.setStart(a, 0);' +
+      'r.push(range.startContainer === a, range.collapsed, String(range));' +
+      'r.push(t(function () { range.setStart(a, 1); }), t(function () { range.selectNode(a); }));' +
+      'r.push(t(function () { return range.comparePoint(document.body, 0); }), range.intersectsNode(a), range.isPointInRange(document.body, 0));' +
+      'r.push(t(function () { range.insertNode(document.createElement("i")); }), range.cloneRange().startContainer === a);' +
+      'range.setStart(document.body, 0); r.push(range.startContainer === document.body, range.endContainer === document.body);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true|true||0|false|HierarchyRequestError|HierarchyRequestError|true|true||IndexSizeError|InvalidNodeTypeError|WrongDocumentError|true|false|HierarchyRequestError|true|true|true',
+  );
+});
+
 test('an attribute map answers an attribute by its name, which it does not enumerate, under its own members', async () => {
   const doc = await hosted(
     '<div id="d" title="t" length="9"></div><p id="out"></p><script>' +
