@@ -15165,7 +15165,9 @@ function containingBlockFor(box: Box): Box | null {
 export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
   return (
     (!fixed && box.style.position !== 'static') ||
-    transformed(box.style) ||
+    // a transform and a perspective apply to no inline box, which is not
+    // transformable (CSS Transforms 1, 3; WPT's filter-cb-abspos-inline-003)
+    (box.kind !== 'inline' && transformed(box.style)) ||
     contained(box, CONTAIN_LAYOUT | CONTAIN_PAINT) ||
     holdsOutOfFlow(box, fixed) ||
     holds3d(box)

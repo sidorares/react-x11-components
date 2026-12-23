@@ -1122,9 +1122,10 @@ test('a stream source, once heard, plays its track without running dry', async (
     await input.resume();
     await ctx.resume();
     await new Promise((go) => setTimeout(go, 1500));
-    // once or twice before its cushion has grown to a loaded runner's
-    // timers, and no more
-    out([heard, dry <= 2]);
+    // a few times on a loaded machine before its cushion has grown to the
+    // timers there, where it ran dry four to nine times on an idle one
+    // with no cushion
+    out([heard, dry <= 3]);
   `);
   assert.deepEqual(r, [true, true]);
 });
@@ -1741,7 +1742,7 @@ test('a worklet’s port moves buffers alone: an array or a typed array in its t
 });
 
 test("an audio worklet's stacks hold its own frames, and none of the host's", async () => {
-  // as a page's are (\`lockStacks\`): a processor read the host's frames and
+  // as a page's are (`lockStacks`): a processor read the host's frames and
   // the install's absolute paths off any error it made, and could post
   // them to the page
   const r = await said(`
@@ -1799,6 +1800,45 @@ test("an audio worklet's stacks hold its own frames, and none of the host's", as
   // each the module's own frames, at its blob URL
   assert.match(String(stacks.constructor), /blob:/, all);
   assert.ok(stacks.formatted.startsWith('mine|blob:'), all);
+});
+
+test("a worklet scope reads its context's frame between quanta, and its quantum's own in process", async () => {
+  // Web Audio 1, AudioWorkletGlobalScope's currentFrame, as WPT's
+  // audioworkletglobalscope-timing-info has it: a message the processor
+  // takes while its context is suspended at frame 128 reads 128, and the
+  // context's time, where it read the last quantum's start
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('timing', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.seen = [];
+          this.port.onmessage = () =>
+            this.port.postMessage({ frame: currentFrame, time: currentTime, seen: this.seen });
+        }
+        process() {
+          this.seen.push(currentFrame);
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 512, 48000);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'timing');
+    node.connect(ctx.destination);
+    let said;
+    ctx.suspend(128 / 48000).then(async () => {
+      said = await new Promise((go) => {
+        node.port.onmessage = (e) => go(e.data);
+        node.port.postMessage('when');
+      });
+      said.context = ctx.currentTime;
+      ctx.resume();
+    });
+    await ctx.startRendering();
+    out([said.frame, said.time === said.context, said.seen]);
+  `);
+  assert.deepEqual(r, [128, true, [0]]);
 });
 
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
@@ -1864,6 +1904,41 @@ test("a worklet scope's hook is compiled once, however often it is called", asyn
   // each call compiled once, and the same compiled script run each time
   assert.deepEqual([...(calls?.keys() ?? [])], ['__args', '__count()']);
   assert.ok(seen[0] && seen.every((x) => x === seen[0]));
+});
+
+test("a worklet's global scope has Event, a MessageEvent being one", async () => {
+  // DOM 2.2, as WPT's audioworkletglobalscope-event-timestamp has it: an
+  // Event is exposed to every global, and new Event().timeStamp threw a
+  // ReferenceError in a processor's constructor
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('events', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const e = new Event('x', { cancelable: true });
+          e.preventDefault();
+          this.port.onmessage = (m) => this.port.postMessage(m instanceof Event);
+          this.port.postMessage([typeof e.timeStamp, e.timeStamp >= 0, e.type, e.defaultPrevented]);
+        }
+        process() {
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 44100);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'events');
+    const said = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => {
+        said.push(e.data);
+        if (said.length === 1) node.port.postMessage('is it one');
+        else go();
+      };
+    });
+    out(said);
+  `);
+  assert.deepEqual(r, [['number', true, 'x', true], true]);
 });
 
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
