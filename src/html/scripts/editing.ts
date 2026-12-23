@@ -843,6 +843,43 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return node && !isBlockNode(node);
   }
 
+  /** An editing host that is inline: emptied, it holds no line of its own,
+   *  so no `<br>` goes in to hold one, as Blink has it (WPT's
+   *  br-tag-not-added-with-inline-root-editable-element). */
+  function inlineHost(node: Any): boolean {
+    return isEditingHost(node) && isInlineNode(node);
+  }
+
+  /** Whether the active range has an end in `node` or in what it holds:
+   *  a deletion that goes on into a block joins the line to it, and leaves
+   *  no line of its own (WPT's delete-without-unwrapping-first-line-of-
+   *  child-block). */
+  function reachesInto(node: Any): boolean {
+    const range = getActiveRange();
+    if (!node || !range) return false;
+    return (
+      node == range.startContainer ||
+      node == range.endContainer ||
+      isDescendant(range.startContainer, node) ||
+      isDescendant(range.endContainer, node)
+    );
+  }
+
+  /** Whether what stood between `prev` and `next` in `parent` was a line of
+   *  its own, a block or nothing either side and one of them there: taken
+   *  out, a `<br>` goes in its place to hold the line, as Blink has it
+   *  (WPT's insert-br-tag-on-text-node-removal-with-non-editable-elements).
+   *  Where nothing is either side, the block's own rule puts one in. */
+  function heldALine(prev: Any, next: Any, parent: Any): boolean {
+    return (
+      !!(prev || next) &&
+      (!prev || isBlockNode(prev)) &&
+      (!next || isBlockNode(next)) &&
+      isBlockNode(parent) &&
+      (isEditable(parent) || isEditingHost(parent))
+    );
+  }
+
   // "An editing host is a node that is either an HTML element with a
   // contenteditable attribute set to the true state, or the HTML element child
   // of a Document whose designMode is enabled."
@@ -5834,6 +5871,29 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // node."
       startNode.deleteData(startOffset, endOffset - startOffset);
 
+      // a text emptied that was a line of its own leaves a `<br>` in its
+      // place (`heldALine`)
+      const parentOfText = startNode.parentNode;
+      if (
+        !startNode.length &&
+        parentOfText &&
+        heldALine(
+          startNode.previousSibling,
+          startNode.nextSibling,
+          parentOfText,
+        )
+      ) {
+        const br = document.createElement('br');
+        parentOfText.insertBefore(br, startNode);
+        parentOfText.removeChild(startNode);
+        const at = getNodeIndex(br);
+        getSelection().collapse(parentOfText, at);
+        getActiveRange().setStart(parentOfText, at);
+        getActiveRange().collapse(true);
+        restoreStatesAndValues(overrides);
+        return;
+      }
+
       // "Canonicalize whitespace at (start node, start offset), with fix
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
@@ -5890,7 +5950,19 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       var parent_ = node.parentNode;
 
       // "Remove node from parent."
+      const before = node.previousSibling;
+      const after = node.nextSibling;
       parent_.removeChild(node);
+      // and an inline one that was a line of its own leaves a `<br>` in its
+      // place (`heldALine`)
+      if (
+        !isBlockNode(node) &&
+        heldALine(before, after, parent_) &&
+        !reachesInto(before) &&
+        !reachesInto(after)
+      ) {
+        parent_.insertBefore(document.createElement('br'), after);
+      }
 
       // "If the block node of parent has no visible children, and parent is
       // editable or an editing host, call createElement("br") on the context
@@ -5900,7 +5972,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           getBlockNodeOf(parent_).childNodes,
           isVisible,
         ) &&
-        (isEditable(parent_) || isEditingHost(parent_))
+        (isEditable(parent_) || isEditingHost(parent_)) &&
+        !inlineHost(parent_)
       ) {
         parent_.appendChild(document.createElement('br'));
       }
@@ -6303,7 +6376,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
     // "If start block has no children, call createElement("br") on the context
     // object and append the result as the last child of start block."
-    if (!startBlock.hasChildNodes()) {
+    if (!startBlock.hasChildNodes() && !inlineHost(startBlock)) {
       startBlock.appendChild(document.createElement('br'));
     }
 

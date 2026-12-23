@@ -355,3 +355,16 @@ nodeTest(
     );
   },
 );
+
+nodeTest("a circle's and an ellipse's radius may be a corner's", () => {
+  // CSS Shapes 2, 3.2: `closest-corner` and `farthest-corner`, which the
+  // layout read and the grammar refused (WPT's circle-function-valid)
+  assert.equal(
+    shapeOutsideSpecified('circle(closest-corner at center)'),
+    'circle(closest-corner at center center)',
+  );
+  assert.equal(
+    shapeOutsideSpecified('ellipse(farthest-corner 20%)'),
+    'ellipse(farthest-corner 20%)',
+  );
+});

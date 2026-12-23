@@ -988,6 +988,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           scheduleEnd(n);
           return;
         }
+        // and where the context renders what reaches it, once its render
+        // has come to the end: a source a frame long ended at its time on
+        // the clock before the pump rendered the quantum it plays in, and
+        // a worklet it feeds heard none of it
+        if (
+          c.pumping &&
+          c.frame !== undefined &&
+          c.frame < end * c.sampleRate
+        ) {
+          setTimer(() => {
+            n.serial += 1;
+            scheduleEnd(n);
+          }, 5);
+          return;
+        }
         endSource(n);
       },
       max(0, due),
@@ -5463,7 +5478,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       QUANTUM = c.quantum;
       const due = floor((timeOf(c) * c.sampleRate) / QUANTUM) * QUANTUM;
-      c.frame ??= due;
+      // from where the context's time was as it began to run, as a
+      // device's render is, so what a page scheduled at its start plays in
+      // the render: from the first tick, a source at time 0 was behind it
+      c.frame ??= floor((c.time * c.sampleRate) / QUANTUM) * QUANTUM;
       if (due - c.frame > QUANTUM * 64) c.frame = due - QUANTUM * 64;
       if (c.frame < due) {
         const muted = mutedCycles(c);
