@@ -2217,6 +2217,8 @@ them, and to another peer the host can reach.
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed.
+  An `AudioContext`'s `playbackStats` is the time it has played, with no
+  underrun and its base latency, a read's numbers held until a microtask.
   An `AudioContext`'s `sinkId` is the empty string, the default device, or
   an `AudioSinkInfo` of `type: 'none'`; `setSinkId()` changes it, and any
   other device id is a `NotFoundError`, since no output device is

@@ -2988,6 +2988,73 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return c;
   };
 
+  /**
+   * How a context's playback has gone (Web Audio 1, AudioPlaybackStats):
+   * the time it has played, with no underrun, at its base latency once it
+   * has played. A read takes the numbers for the rest of the task, a
+   * microtask clearing them, so a page's script sees them hold still
+   * however long it runs and move after an `await`.
+   */
+  class AudioPlaybackStats {
+    constructor(token: Any = undefined, c: Any = undefined) {
+      if (token !== TOKEN) throw illegalConstructor();
+      apply(wmSet, slots, [this, { playbackStats: true, c, seen: null }]);
+    }
+    get underrunDuration(): number {
+      return statsOf(this).underrunDuration;
+    }
+    get underrunEvents(): number {
+      return statsOf(this).underrunEvents;
+    }
+    get totalDuration(): number {
+      return statsOf(this).totalDuration;
+    }
+    get averageLatency(): number {
+      return statsOf(this).averageLatency;
+    }
+    get minimumLatency(): number {
+      return statsOf(this).minimumLatency;
+    }
+    get maximumLatency(): number {
+      return statsOf(this).maximumLatency;
+    }
+    /** Starts the latencies over from the latency now, which is all of
+     *  them then. */
+    resetLatency(): void {
+      const s = slotOf(this, 'playbackStats');
+      s.seen = null;
+    }
+    toJSON(): Any {
+      const seen = statsOf(this);
+      return {
+        underrunDuration: seen.underrunDuration,
+        underrunEvents: seen.underrunEvents,
+        totalDuration: seen.totalDuration,
+        averageLatency: seen.averageLatency,
+        minimumLatency: seen.minimumLatency,
+        maximumLatency: seen.maximumLatency,
+      };
+    }
+  }
+  const statsOf = (self: Any): Any => {
+    const s = slotOf(self, 'playbackStats');
+    if (s.seen) return s.seen;
+    const c = s.c;
+    const total = timeOf(c);
+    const latency = total > 0 ? c.baseLatency : 0;
+    s.seen = {
+      underrunDuration: 0,
+      underrunEvents: 0,
+      totalDuration: total,
+      averageLatency: latency,
+      minimumLatency: latency,
+      maximumLatency: latency,
+    };
+    P.resolve().then(() => {
+      s.seen = null;
+    });
+    return s.seen;
+  };
   /** What a context plays to where that is no device (Web Audio 1,
    *  AudioSinkInfo): its `type`, `none`, a silent sink. */
   class AudioSinkInfo {
@@ -3118,6 +3185,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (c.state === 'suspended' && !closing(c)) setState(c, 'running');
         }, 0),
       );
+    }
+    get playbackStats(): Any {
+      const c = slotOf(this, 'context');
+      return (c.stats ??= new AudioPlaybackStats(TOKEN, c));
     }
     get sinkId(): Any {
       return slotOf(this, 'context').sinkId;
@@ -4959,6 +5030,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   idl({
     BaseAudioContext,
     AudioContext,
+    AudioPlaybackStats,
     AudioSinkInfo,
     AudioNode,
     AudioParam,
@@ -4991,6 +5063,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   return {
     BaseAudioContext,
     AudioContext,
+    AudioPlaybackStats,
     AudioSinkInfo,
     OfflineAudioContext,
     OfflineAudioCompletionEvent,
