@@ -5801,6 +5801,13 @@ serializes part of the document for a page bounds `renderedText` with its
 `part` and `skip` seams**, and a range's own `toString()` stays its raw
 text, as the DOM has it.
 
+**A selection a page's script sets through the Selection API focuses the
+editing host both its ends are in** (`Selection._set`'s `byPage`), as Chrome
+and Firefox focus it, though it is the same selection as before. An editing
+command's own selection focuses nothing (`commandsRunning`), nor does one
+from what cannot be edited into a host. **Anything new that sets a selection
+for the page, and not for an edit, passes `byPage`.**
+
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
 `rangeHere`). The engines add a range an editing host in a shadow root is
