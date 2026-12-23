@@ -11168,11 +11168,10 @@ anything a script names after the drawing was scanned.
 
 **A style's images are asked for as the boxes are built, used or not**
 (`_requestBackgrounds`, over `namesImages`), as a browser fetches what a
-computed style names: a background, a border image, a mask, a cursor's
-images (`cursorImages`) and a list image on what is no list item, whose
-marker asks for nothing. A cursor and a list image both inherit, so
-**anything new `namesImages` asks of an inherited property costs a request a
-box**, which the store answers from its first ask.
+computed style names: a background, a border image, a mask and a list image
+on what is no list item, whose marker asks for nothing. A list image
+inherits, so **anything new `namesImages` asks of an inherited property
+costs a request a box**, which the store answers from its first ask.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

@@ -392,7 +392,6 @@ import {
   intrinsicsOf,
   textFade,
   CUE_VIDEOS,
-  cursorImages,
 } from './layout/boxes.js';
 import type {
   Box,
@@ -5228,11 +5227,8 @@ export class HtmlViewNode extends Node {
         }
       }
       // what a style names that a browser asks for as it is computed: a
-      // cursor's images, and a list image on what is no list item (WPT's
-      // fetch/metadata css-images)
-      for (const url of cursorImages(box.style.cursor)) {
-        this._resources.request({ url, kind: 'image', element }, true);
-      }
+      // list image on what is no list item (WPT's fetch/metadata
+      // css-images); a cursor's are `_cursorsAsked`'s
       const list =
         box.style.display === 'list-item'
           ? null
