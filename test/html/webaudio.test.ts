@@ -487,7 +487,11 @@ test('a context plays to a sink it is told of, suspended around a change, and re
     ctx.onsinkchange = () => events.push('sinkchange ' + ctx.sinkId.type);
     const before = ctx.sinkId;
     await ctx.setSinkId({ type: 'none' }).then(() => events.push('resolved'));
-    await new Promise((go) => setTimeout(go, 20));
+    // until the context runs again, which it says from a timer of its own
+    // after the change: a fixed wait could come first on a loaded runner
+    for (let tries = 0; tries < 200 && !events.includes('statechange running'); tries += 1) {
+      await new Promise((go) => setTimeout(go, 10));
+    }
     const refused = [
       await settles(ctx.setSinkId('no-such-device')),
       await settles(ctx.setSinkId({ type: 'loud' })),
@@ -1053,6 +1057,77 @@ test('a stream source hears the audio track whose id sorts first, for its life, 
     out([before, await loudest()]);
   `);
   assert.deepEqual(r, ['first', 'first']);
+});
+
+test('a track source renders the audio track it is handed, and takes nothing that is no audio track', async () => {
+  // Web Audio 1, 1.25, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate and idlharness have it: there was no
+  // MediaStreamTrackAudioSourceNode
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 44100 });
+    const processor = ctx.createScriptProcessor(1024, 1, 1);
+    let peak = 0;
+    processor.onaudioprocess = (e) => {
+      for (const v of e.inputBuffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
+    };
+    const source = ctx.createMediaStreamTrackSource(destination.stream.getAudioTracks()[0]);
+    source.connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 600));
+    const video = document.createElement('canvas').captureStream().getVideoTracks()[0];
+    out([
+      source instanceof MediaStreamTrackAudioSourceNode,
+      MediaStreamTrackAudioSourceNode.length,
+      'mediaStream' in source,
+      peak > 0.9,
+      name(() => new MediaStreamTrackAudioSourceNode(ctx, { mediaStreamTrack: {} })),
+      name(() => ctx.createMediaStreamTrackSource(video)),
+    ]);
+  `);
+  assert.deepEqual(r, [true, 2, false, true, 'TypeError', 'InvalidStateError']);
+});
+
+test('a stream source, once heard, plays its track without running dry', async () => {
+  // Web Audio 1, 1.24, as WPT's mediastreamaudiosourcenode-from-context-
+  // with-different-rate has it: a source that played to the last frame the
+  // host had given was silence and sound by turns, which a detector takes
+  // for the stream going quiet
+  const r = await said(`
+    const input = new AudioContext({ sampleRate: 48000 });
+    const tone = new OscillatorNode(input, { frequency: 440 });
+    const destination = input.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    const ctx = new AudioContext({ sampleRate: 96000 });
+    const processor = ctx.createScriptProcessor(256, 1, 1);
+    let heard = false;
+    let dry = 0;
+    processor.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      let run = 0;
+      for (const v of data) {
+        if (v !== 0) { heard = true; run = 0; }
+        else if (heard && ++run === 128) dry += 1;
+      }
+    };
+    ctx.createMediaStreamSource(destination.stream).connect(processor);
+    processor.connect(ctx.destination);
+    await input.resume();
+    await ctx.resume();
+    await new Promise((go) => setTimeout(go, 1500));
+    // a few times on a loaded machine before its cushion has grown to the
+    // timers there, where it ran dry four to nine times on an idle one
+    // with no cushion
+    out([heard, dry <= 3]);
+  `);
+  assert.deepEqual(r, [true, true]);
 });
 
 test('an analyser takes its minimum and maximum decibels as a pair, each against the other as given', async () => {
@@ -1666,6 +1741,45 @@ test('a worklet’s port moves buffers alone: an array or a typed array in its t
   ]);
 });
 
+test("a worklet scope reads its context's frame between quanta, and its quantum's own in process", async () => {
+  // Web Audio 1, AudioWorkletGlobalScope's currentFrame, as WPT's
+  // audioworkletglobalscope-timing-info has it: a message the processor
+  // takes while its context is suspended at frame 128 reads 128, and the
+  // context's time, where it read the last quantum's start
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('timing', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.seen = [];
+          this.port.onmessage = () =>
+            this.port.postMessage({ frame: currentFrame, time: currentTime, seen: this.seen });
+        }
+        process() {
+          this.seen.push(currentFrame);
+          return true;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 512, 48000);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'timing');
+    node.connect(ctx.destination);
+    let said;
+    ctx.suspend(128 / 48000).then(async () => {
+      said = await new Promise((go) => {
+        node.port.onmessage = (e) => go(e.data);
+        node.port.postMessage('when');
+      });
+      said.context = ctx.currentTime;
+      ctx.resume();
+    });
+    await ctx.startRendering();
+    out([said.frame, said.time === said.context, said.seen]);
+  `);
+  assert.deepEqual(r, [128, true, [0]]);
+});
+
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
   // the scope's own hooks are fixed before any module runs, so this one is
   // put in from outside, standing in for a hook that ever slipped: what it
@@ -1694,6 +1808,76 @@ test('the host takes a string or a number from a worklet scope’s hook and noth
   assert.equal(vm.runInContext('coerced', scope.context as never), false);
   assert.equal(host._hook(scope, '__said', []), 'said');
   assert.equal(host._hook(scope, '__count', []), 7);
+});
+
+test("a worklet scope's hook is compiled once, however often it is called", async () => {
+  // a processor is called a quantum at a time, and a script compiled with
+  // an \`importModuleDynamically\` keeps no code cache: compiled at each
+  // call, a few contexts at 96 kHz held the thread, and the render fell
+  // further behind with each (WPT's mediastreamaudiosourcenode-from-
+  // context-with-different-rate)
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    'globalThis.calls = 0; globalThis.__count = () => ++calls;',
+    scope.context as never,
+  );
+  const calls = (scope as { calls?: Map<string, unknown> }).calls;
+  const seen: unknown[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    host._hook(scope, '__count', [i]);
+    seen.push(calls?.get('__count()'));
+  }
+  assert.equal(vm.runInContext('calls', scope.context as never), 5);
+  // each call compiled once, and the same compiled script run each time
+  assert.deepEqual([...(calls?.keys() ?? [])], ['__args', '__count()']);
+  assert.ok(seen[0] && seen.every((x) => x === seen[0]));
+});
+
+test("a worklet's global scope has Event, a MessageEvent being one", async () => {
+  // DOM 2.2, as WPT's audioworkletglobalscope-event-timestamp has it: an
+  // Event is exposed to every global, and new Event().timeStamp threw a
+  // ReferenceError in a processor's constructor
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('events', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const e = new Event('x', { cancelable: true });
+          e.preventDefault();
+          this.port.onmessage = (m) => this.port.postMessage(m instanceof Event);
+          this.port.postMessage([typeof e.timeStamp, e.timeStamp >= 0, e.type, e.defaultPrevented]);
+        }
+        process() {
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 44100);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'events');
+    const said = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => {
+        said.push(e.data);
+        if (said.length === 1) node.port.postMessage('is it one');
+        else go();
+      };
+    });
+    out(said);
+  `);
+  assert.deepEqual(r, [['number', true, 'x', true], true]);
 });
 
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {

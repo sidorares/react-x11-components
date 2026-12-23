@@ -770,10 +770,14 @@ export function validVars(value: string): boolean {
     const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
     // an `inherit()` may name a property, or nothing: the one declared;
     // an `env()` names a variable, and its indices if it is an array
+    // what an `env()` names is judged as it is substituted, as a `var()`'s
+    // value is: as it is parsed, any head but none, or one with a `{}`
+    // block in it (WPT's css-env/syntax: `env(10px)` is invalid at
+    // computed-value time, `env({})` as it is parsed)
     const named =
       kind === 'inherit'
         ? !name || INHERIT_NAME.test(name)
-        : kind === 'env' && ENV_HEAD.test(name);
+        : kind === 'env' && name !== '' && !/[{}]/.test(name);
     // and a `var()`'s name may be an `ident()`, read as it is substituted
     const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
     if (!named && !made && !NAME.test(name)) return false;
@@ -782,6 +786,8 @@ export function validVars(value: string): boolean {
       if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
         return false;
       }
+      // a bracket in it that nothing closes is no value at all
+      if (unbalanced(fallback)) return false;
       if (hasVar(fallback) && !validVars(fallback)) return false;
     }
     i = close + 1;

@@ -2183,6 +2183,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       n.since = Number.MAX_SAFE_INTEGER;
       n.queue = new F32(0);
       n.pos = 0;
+      n.primed = false;
+      n.cushion = 0.04;
     }
     const text = call('mdSince', source, n.since);
     if (typeof text === 'string' && text) {
@@ -2201,9 +2203,20 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     const step = (n.sourceRate ?? rate) / rate;
     const queue = n.queue;
-    for (let i = 0; i < QUANTUM; i += 1) {
+    // a few hundredths of a second held before it plays, and again, twice
+    // as many up to a quarter of a second, each time it runs dry: the host
+    // gives its chunks when its timers run, and a queue played to its last
+    // frame each time would be silence and sound by turns, which whatever
+    // hears it takes for the stream going quiet
+    const cushion = floor((n.sourceRate ?? rate) * n.cushion);
+    if (!n.primed && queue.length >= cushion) n.primed = true;
+    for (let i = 0; i < QUANTUM && n.primed; i += 1) {
       const whole = floor(n.pos);
-      if (whole + 1 >= queue.length) break;
+      if (whole + 1 >= queue.length) {
+        n.primed = false;
+        n.cushion = min(n.cushion * 2, 0.25);
+        break;
+      }
       const frac = n.pos - whole;
       out[0][i] = queue[whole] + (queue[whole + 1] - queue[whole]) * frac;
       n.pos += step;
@@ -2410,6 +2423,29 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     get mediaStream(): Any {
       return slotOf(this, 'streamSource').stream;
+    }
+  }
+
+  /** A track's audio, as a node (Web Audio 1, 1.25): the track it is
+   *  handed, which must be an audio one, rendered as a stream source's is. */
+  class MediaStreamTrackAudioSourceNode extends AudioNode {
+    constructor(context: Any, options: Any) {
+      super(TOKEN);
+      const c = contextOf(context, 'MediaStreamTrackAudioSourceNode');
+      const o = dict(options, 'MediaStreamTrackAudioSourceOptions');
+      if (!D.isTrack(o.mediaStreamTrack)) {
+        throw typeError(
+          "Failed to construct 'MediaStreamTrackAudioSourceNode': required member mediaStreamTrack is not a MediaStreamTrack.",
+        );
+      }
+      if (o.mediaStreamTrack.kind !== 'audio') {
+        throw domError('The track is not an audio track.', 'InvalidStateError');
+      }
+      makeNode(this, c, SHAPE(0, 1), {
+        streamSource: true,
+        stream: null,
+        track: o.mediaStreamTrack,
+      });
     }
   }
 
@@ -3603,6 +3639,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     createMediaStreamSource(mediaStream: Any): Any {
       return new MediaStreamAudioSourceNode(this, { mediaStream });
+    }
+    createMediaStreamTrackSource(mediaStreamTrack: Any): Any {
+      return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack });
     }
     createMediaElementSource(mediaElement: Any): Any {
       return new MediaElementAudioSourceNode(this, { mediaElement });
@@ -5560,6 +5599,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,
@@ -5598,6 +5638,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,
