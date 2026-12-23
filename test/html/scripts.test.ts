@@ -1311,6 +1311,25 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
+  // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
+  // a frame's `<body onload="top.go()">`, which nothing ever ran
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe id="f" src="f.html" onload="r.push(\'frame\', typeof this.contentWindow.onload);' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<body onload="parent.r.push(\'window\')">x</body>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'window|frame|function',
+    logs.join('\n'),
+  );
+});
+
 test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
   // CSSOM 9's resolved values: a percentage height is the used one (WPT's
   // quirks/percentage-height-calculation, which writes its frames)
@@ -2271,6 +2290,23 @@ test('script blocking=render holds animation frames until it loads, then paint t
     'held|fired|first-paint,first-contentful-paint',
     doc.logs.join('\n'),
   );
+});
+
+test('a stylesheet a script put in the head holds no animation frame, unless its blocking says render', async () => {
+  // HTML 3.1.6: only the parser's sheets are implicitly render-blocking,
+  // and taking `blocking` off unblocks one (WPT's
+  // render-blocking/remove-attr-unblocks-rendering)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'var a = document.createElement("link"); a.rel = "stylesheet"; a.href = "slow.css";' +
+      'var b = document.createElement("link"); b.rel = "stylesheet"; b.href = "held.css";' +
+      'b.blocking = "render"; document.head.append(a, b); b.blocking = "";' +
+      'requestAnimationFrame(function () { document.getElementById("out").textContent = "frame"; });' +
+      '</script></head><body><p id="out">-</p></body>',
+    { held },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'frame');
 });
 
 test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
@@ -6282,6 +6318,24 @@ test('Select All selects what a modal dialog holds while one is open, and the bo
   );
   await settle();
   assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
+});
+
+test("the editing commands are an HTML document's, and every one of them throws InvalidStateError in an XML one", async () => {
+  // HTML 6.9.2 (WPT's user-interaction-editing-designMode-svg and -xml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString("<svg xmlns=\'http://www.w3.org/2000/svg\'/>", "image/svg+xml");' +
+      'var got = ["execCommand", "queryCommandSupported", "queryCommandEnabled", "queryCommandState",' +
+      '  "queryCommandIndeterm", "queryCommandValue"].map(function (m) {' +
+      '  try { x[m]("bold"); return "ran"; } catch (e) { return e.name; } });' +
+      'got.push(typeof document.queryCommandSupported("bold"));' +
+      'document.getElementById("out").textContent = got.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError boolean',
+  );
 });
 
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
@@ -13050,6 +13104,25 @@ test('a selection takes a range in a shadow tree of its document, and none of an
   );
 });
 
+test('a selection a script puts in an editing host focuses it, the same selection as before as well', async () => {
+  // as Chrome and Firefox have it (WPT's selection/contenteditable/collapse)
+  const doc = await hosted(
+    '<button id="b"></button><div contenteditable id="h1"></div>' +
+      '<div contenteditable id="h2"><div contenteditable="false"><div contenteditable id="h3"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], s = getSelection(), b = document.getElementById("b");' +
+      'var at = function (id) { return document.getElementById(id); };' +
+      'b.focus(); s.collapse(at("h1")); r.push(document.activeElement.id);' +
+      's.collapse(at("h2")); r.push(document.activeElement.id);' +
+      's.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.selectAllChildren(at("out")); r.push(document.activeElement.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'h1|h2|h3|h3|b');
+});
+
 test("a frame's selection takes a range the page's realm made at its points, and a frame with no realm has a selection of its own", async () => {
   // WPT's editing helpers make a range with the page's
   // `document.createRange()` and add it to the frame's selection: with a
@@ -18002,6 +18075,21 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(surface.selectedText(), '');
 });
 
+test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
+  // a range round an element keeps its points as the element's text is
+  // replaced, and the document draws a selection by places in its text:
+  // drawn as it was, it covered as much of the new text as the old held
+  // (WPT's highlight-currentcolor-root-implicit-default-002)
+  const doc = await hosted('<p id="out"></p><main id="m">foo</main>');
+  const surface = doc.view.parent as unknown as DrawnNode;
+  doc.run(
+    'var m = document.getElementById("m"), r = new Range(); r.selectNode(m);' +
+      'getSelection().addRange(r); m.textContent = "rgb(0, 128, 0)";',
+  );
+  await settled(doc, 'out', () => surface.selectedText() === 'rgb(0, 128, 0)');
+  assert.equal(surface.selectedText(), 'rgb(0, 128, 0)');
+});
+
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
   // past white space the document collapses and on into an element's
   // text, as a caret moved by the arrow keys goes
@@ -20945,6 +21033,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   assert.equal(
     await rootLog(doc, (t) => t.includes('module')),
     'defer:rgb(0, 0, 255) module:rgb(0, 0, 255)',
+  );
+});
+
+test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
+  // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
+  // Range-mutations-normalize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var p = document.createElement("p"), t = document.createTextNode("Hello, world");' +
+      'p.appendChild(t); var rest = t.splitText(5);' +
+      'var a = document.createRange(); a.selectNode(t);' +
+      'var b = document.createRange(); b.setStart(rest, 2); b.setEnd(rest, 4);' +
+      'p.normalize();' +
+      'document.getElementById("out").textContent = [a.toString(), b.toString(),' +
+      '  a.endContainer === t, a.endOffset, b.startContainer === t, b.startOffset].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Hello|wo|true|5|true|7',
   );
 });
 

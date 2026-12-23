@@ -6688,6 +6688,64 @@ test('a registered property of the universal syntax that is invalid at computed-
   );
 });
 
+test("an ident() a custom property's substitution brings together computes to the name it comes to", async () => {
+  // CSS Values 5, 6.2 (WPT's ident-function-taint-animation and
+  // ident-function-substitution): `--d: ident(var(--s))` stayed
+  // `ident(foo)`
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--s', 'foo']]), null);
+  const own = customProperties(
+    new Map([
+      ['--d', 'ident(var(--s))'],
+      ['--n', 'ident("item-" var(--i))'],
+      ['--i', '3'],
+      // with no var() in it, one in another's argument, and one that is
+      // no name, which leaves the property invalid
+      ['--x', 'ident("x")'],
+      ['--m', 'ident(ident("my") ident("name"))'],
+      ['--bad', 'ident(5px)'],
+      // and a var() whose name one makes, which falls back where it is no
+      // custom property's name
+      ['--item-3', 'PASS'],
+      ['--by', 'var(ident("--item-" var(--i)), FAIL)'],
+      ['--nodash', 'var(ident("nodash"), PASS)'],
+    ]),
+    parent,
+  );
+  assert.deepEqual(
+    ['--d', '--n', '--x', '--m', '--bad', '--by', '--nodash'].map((name) =>
+      own.get(name),
+    ),
+    ['foo', 'item-3', 'x', 'myname', undefined, 'PASS', 'PASS'],
+  );
+});
+
+test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
+  // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
+  // down, kept as null where they are those across, did not run
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const round = { borderRadius: [20, 20, 20, 20], borderRadiusY: null };
+  const oval = {
+    borderRadius: [10, 10, 10, 10],
+    borderRadiusY: [30, 30, 30, 30],
+  };
+  assert.deepEqual(
+    interpolateField(
+      'borderRadiusY',
+      colorEnd(round, 'borderRadiusY'),
+      colorEnd(oval, 'borderRadiusY'),
+      0.5,
+    ),
+    [25, 25, 25, 25],
+  );
+  assert.deepEqual(
+    interpolateField('borderRadius', [10, 0, 0, 0], [{ pct: 100 }, 0, 0, 0], 0),
+    [{ pct: 0, px: 10 }, 0, 0, 0],
+  );
+});
+
 test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
   // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
   // fallback): it was taken as `unset`, the parent's value
@@ -6739,4 +6797,81 @@ test('a declaration value has no bad string or URL, no stray bracket and no top-
   ]) {
     assert.ok(!isDeclarationValue(bad), bad);
   }
+});
+
+test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as the sRGB colour that comes to', async () => {
+  // CSS Color 4, 12.4 (WPT's box-shadow-interpolation): a shadow's colour
+  // kept nothing of how it was written, and ran in sRGB
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd, parseColor } = await import('../../src/html/css/values.js');
+  const black = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      { x: 1, y: 1, blur: 1, spread: 1, color: '#000000', inset: false },
+    ],
+  };
+  const white = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      {
+        x: 1,
+        y: 1,
+        blur: 1,
+        spread: 1,
+        color: parseColor('color(srgb 1 1 1)')!,
+        source: 'color(srgb 1 1 1)',
+        inset: false,
+      },
+    ],
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(white, 'boxShadow'),
+    0.3,
+  ) as { color: string }[];
+  assert.equal(mixed[0].color, '#2e2e2e');
+});
+
+test('a shadow in currentColor runs against a shadow of another colour as the colour it is on the element', async () => {
+  // CSS Backgrounds 3, 7.2 (WPT's box-shadow-interpolation): the keyword
+  // mixed with no colour, and the whole list went over at once
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const shadow = (color: string) => [
+    { x: 10, y: 10, blur: 10, spread: 10, color, inset: false },
+  ];
+  const black = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('#000000'),
+  };
+  const ink = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('currentColor'),
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(ink, 'boxShadow'),
+    0.5,
+  ) as { color: string }[] | undefined;
+  assert.ok(mixed, 'it runs');
+  assert.equal(mixed[0].color, '#004000');
+});
+
+test('initial-letter computes as written, a size and a sink, and normal where it is none', async () => {
+  // CSS Inline 3, 7.2 (WPT's various-values-important): it was no passive
+  // property, and read as nothing
+  const { PASSIVE } = await import('../../src/html/css/passive-properties.js');
+  const take = PASSIVE['initial-letter'].take;
+  assert.equal(PASSIVE['initial-letter'].initial, 'normal');
+  assert.equal(take('123'), '123');
+  assert.equal(take('3 DROP'), '3 drop');
+  assert.equal(take('0.5'), null);
 });

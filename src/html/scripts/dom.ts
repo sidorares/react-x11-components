@@ -2576,6 +2576,16 @@ export function installDom(
         ? body
         : null;
     }
+    // a frame's window this realm runs: its document's `<body>`, as the
+    // page's is the page's window's (HTML 8.1.8.1)
+    if (WINDOW_REFLECTING.has(type) && targetWindows.has(target)) {
+      const doc = targetWindows.get(target)?.document;
+      const body = doc?.body;
+      return body instanceof HTMLBodyElement ||
+        body instanceof HTMLFrameSetElement
+        ? body
+        : null;
+    }
     // an attribute is a handler only where the element has the handler
     // (HTML 8.1.8.1): `onreadystatechange` is a document's alone, and on a
     // `<div>` it is an attribute like any
@@ -2799,12 +2809,15 @@ export function installDom(
     // the window's, for a `<body>` or a `<frameset>` of its document
     // wherever it is (HTML 8.1.8.1, "determining the target of an event
     // handler")
-    const target =
+    const body =
       WINDOW_REFLECTING.has(type) &&
-      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement) &&
-      el.ownerDocument === document
+      (el instanceof HTMLBodyElement || el instanceof HTMLFrameSetElement);
+    // and a frame's document's, its own window's, where this realm runs it
+    const target = !body
+      ? el
+      : el.ownerDocument === document
         ? windowTarget
-        : el;
+        : (frameTargetOf(el.ownerDocument) ?? el);
     if (target === windowTarget) {
       if (set) windowAttributes.set(type, el);
       else if (windowAttributes.get(type) === el) windowAttributes.delete(type);
@@ -5392,7 +5405,9 @@ export function installDom(
     if (name.startsWith('--')) {
       if (!text.trim())
         fail('The value provided is not a valid custom property value.');
-      return [styleValueOf(text.trim())];
+      // a custom property's value is unparsed whatever is registered of it
+      // (CSS Typed OM 1, 5.1; WPT's typedom)
+      return [unparsedOf(text.trim())];
     }
     if (!isStyleProperty(name)) fail(`Invalid property name: ${raw}`);
     if (
@@ -11877,14 +11892,24 @@ export function installDom(
             child = next;
             continue;
           }
+          // DOM 4.4's order: the contiguous texts' data appended, then each
+          // one's live ranges moved into this one, then each taken out
+          const merged: Any[] = [];
           let data = '';
           while (next && next.nodeType === 3) {
+            merged.push(next);
             data += next.data;
-            const after = next.nextSibling;
-            next.remove();
-            next = after;
+            next = next.nextSibling;
           }
-          if (data) child.appendData(data);
+          if (merged.length) {
+            let length = child.length - 0;
+            child.appendData(data);
+            for (const current of merged) {
+              call('normalizeMerged', child._id, current._id, length);
+              length += current.length;
+            }
+            for (const current of merged) current.remove();
+          }
           child = next;
         }
       };
@@ -20697,6 +20722,67 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `Object` and a `Proxy` of their own the same way, whose
+    // objects as a callback interface (an `EventListener`'s `handleEvent`)
+    // are this window's (WPT's EventListener-handleEvent-cross-realm)
+    const PageObject = win.Object;
+    if (typeof PageObject === 'function') {
+      const OwnObject = function Object(this: Any, value?: Any): Any {
+        const made = reflectApply(PageObject, undefined, [value]);
+        if (value === undefined || value === null) {
+          FUNCTION_WINDOWS.set(made, target);
+        }
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PageObject)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PageObject, key);
+        if (d) Object.defineProperty(OwnObject, key, d);
+      }
+      Object.defineProperty(OwnObject, 'prototype', {
+        value: PageObject.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnObject, 'length', { value: 1 });
+      Object.defineProperty(win, 'Object', {
+        value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    const PageProxy = win.Proxy;
+    if (typeof PageProxy === 'function') {
+      const OwnProxy = function Proxy(
+        this: Any,
+        object: Any,
+        handler: Any,
+      ): Any {
+        if (!new.target) {
+          throw new TypeError("Constructor Proxy requires 'new'");
+        }
+        const made = new PageProxy(object, handler);
+        FUNCTION_WINDOWS.set(made, target);
+        return made;
+      };
+      Object.defineProperty(OwnProxy, 'length', { value: 2 });
+      Object.defineProperty(OwnProxy, 'revocable', {
+        value: function revocable(object: Any, handler: Any): Any {
+          const made = PageProxy.revocable(object, handler);
+          FUNCTION_WINDOWS.set(made.proxy, target);
+          return made;
+        },
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(win, 'Proxy', {
+        value: OwnProxy,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     const size = (): number[] =>
       String(call('frameSize', current._id)).split(' ').map(Number);
     const own: Record<string, () => Any> = {
@@ -20981,7 +21067,8 @@ export function installDom(
     // among them, which a page sets on a frame's window to hear its history
     for (const type of windowHandlerTypes) {
       Object.defineProperty(win, `on${type.toLowerCase()}`, {
-        get: () => target._handlers[type] ?? null,
+        // a property's, or the `<body>` attribute's (`handlerElement`)
+        get: () => handlerOf(target, type),
         set: (fn: Any) => {
           setHandler(target, type, typeof fn === 'function' ? fn : null);
           if (type === 'resize' && typeof fn === 'function') {
@@ -21350,6 +21437,9 @@ export function installDom(
     closed(): boolean;
     seen(key: PropertyKey, value: Any, win: Any): Any;
     quiet(): boolean;
+    /** A property reached, got or set, which a report-only opener policy
+     *  may report (`coopAccess`). */
+    reached?(key: PropertyKey, set: boolean): void;
   }): Any => {
     const { current, across } = spec;
     // what a cross-origin window answers undefined to rather than throwing,
@@ -21368,6 +21458,7 @@ export function installDom(
         // receiver of a page's — which a getter of the window's is handed
         // to refuse (`globalThisOf`)
         get(_t, key, receiver) {
+          spec.reached?.(key, false);
           if (key === 'postMessage') {
             const post = spec.post();
             if (post) return post;
@@ -21386,6 +21477,7 @@ export function installDom(
           throw crossOrigin();
         },
         set(_t, key, value, receiver) {
+          spec.reached?.(key, true);
           const win = current();
           if (win) {
             return Reflect.set(
@@ -30804,11 +30896,26 @@ export function installDom(
     set media(v: Any) {
       this.media.mediaText = v;
     }
+    // whether its media query list holds (CSS Conditional 5, 6.1)
+    get matches(): boolean {
+      return !!matchMedia(String(this.media.mediaText)).matches;
+    }
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
     override _prelude(): string {
       return `@supports ${this.conditionText}`;
+    }
+    // whether its condition holds (CSS Conditional 5, 6.2)
+    get matches(): boolean {
+      return (
+        call(
+          'supports',
+          this.conditionText,
+          true,
+          document.documentElement?._id,
+        ) === true
+      );
     }
   }
   interface ImportPrelude {
@@ -35379,12 +35486,7 @@ export function installDom(
       return wrap(Number(call('byId', str(id), this._id)));
     }
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
-      if (this._type && this._type !== 'application/xhtml+xml') {
-        throw new DOMException(
-          "Failed to execute 'execCommand' on 'Document': execCommand is only supported on HTML documents.",
-          'InvalidStateError',
-        );
-      }
+      htmlCommands(this, 'execCommand');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
@@ -35392,6 +35494,7 @@ export function installDom(
       return editingCommand(this, name, str(value));
     }
     queryCommandEnabled(id: Any): boolean {
+      htmlCommands(this, 'queryCommandEnabled');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandEnabled(name);
       const field = fieldFor(name);
@@ -35399,22 +35502,26 @@ export function installDom(
       return askEditing(this, 'queryCommandEnabled', name, false);
     }
     queryCommandIndeterm(id: Any): boolean {
+      htmlCommands(this, 'queryCommandIndeterm');
       const name = commandName(id);
       if (commandField()) return false;
       return askEditing(this, 'queryCommandIndeterm', name, false);
     }
     queryCommandState(id: Any): boolean {
+      htmlCommands(this, 'queryCommandState');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return false;
       return askEditing(this, 'queryCommandState', name, false);
     }
     queryCommandSupported(id: Any): boolean {
+      htmlCommands(this, 'queryCommandSupported');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandSupported(name);
       if (name === 'undo' || name === 'redo') return true;
       return EDITING().queryCommandSupported(name);
     }
     queryCommandValue(id: Any): string {
+      htmlCommands(this, 'queryCommandValue');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return '';
       return askEditing(this, 'queryCommandValue', name, '');
@@ -62679,6 +62786,9 @@ export function installDom(
       /** The composed range's points, where they are not the range's:
        *  `setBaseAndExtent`'s across trees. */
       composed: [Any, number, Any, number] | null = null,
+      /** Whether a page's script set it through the API, which focuses the
+       *  editing host it lands in; an edit's own selection does not. */
+      byPage = false,
     ): void {
       const points: [Any, number, Any, number] | null = range
         ? (composed ?? [
@@ -62736,6 +62846,24 @@ export function installDom(
       // and the range itself, live, which the host draws a caret at where
       // it is collapsed in an editing host that has the focus
       call('documentCaret', range ? range._id : 0);
+      // a selection a script puts in an editing host focuses it, as Chrome
+      // and Firefox have it, the same selection as before as well (WPT's
+      // selection/contenteditable/collapse), but for one an editing
+      // command sets (`commandsRunning`)
+      if (byPage && points && !commandsRunning) {
+        // both of its ends in the one host: a selection from what cannot
+        // be edited into a host focuses nothing, and edits nothing
+        const host = editingHostOf(points[0]);
+        if (
+          host &&
+          editingHostOf(points[2]) === host &&
+          host.nodeType === 1 &&
+          host.isConnected &&
+          focusedIn(document) !== host
+        ) {
+          host.focus({ preventScroll: true });
+        }
+      }
     }
     get rangeCount(): number {
       return this._range ? 1 : 0;
@@ -62852,7 +62980,7 @@ export function installDom(
       // take a range in a shadow tree, which an editing host in one is
       // selected by (WPT's editing/other/*-shadow-*)
       if (!this._holds(here.startContainer)) return;
-      this._set(here, false);
+      this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
       if (range !== this._range) {
@@ -62878,7 +63006,7 @@ export function installDom(
       if (!this._holds(node)) return;
       const range = document.createRange();
       range.setStart(node, at);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     setPosition(node: Any, offset: Any = 0): void {
       this.collapse(node, offset);
@@ -62926,7 +63054,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(points[0], points[1]);
       range.setEnd(points[2], points[3]);
-      this._set(range, backward, points);
+      this._set(range, backward, points, true);
     }
     selectAllChildren(node: Any): void {
       if (node?.nodeType === 10) {
@@ -62941,7 +63069,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(node, 0);
       range.setEnd(node, node.childNodes.length);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     deleteFromDocument(): void {
       this._range?.deleteContents();
@@ -63166,6 +63294,9 @@ export function installDom(
   // the DOM it sees made, through its `MutationObserver`.
 
   /** The editing host an element is in, or null. */
+  /** How many editing commands are running: the selection they set is
+   *  theirs, and focuses no editing host (`Selection._set`). */
+  let commandsRunning = 0;
   const editingHostOf = (node: Any): Any => {
     for (let at = node; at; at = at.parentNode) {
       if (at.nodeType !== 1) continue;
@@ -63840,6 +63971,20 @@ export function installDom(
     return null;
   };
   /** The name a page gave a command, as it is compared (ASCII caseless). */
+  /** The editing commands are an HTML document's (HTML 6.9.2, `execCommand`
+   *  and the `queryCommand` methods): in any other an `InvalidStateError`,
+   *  an XHTML one aside, as before. */
+  const htmlCommands = (doc: Any, method: string): void => {
+    // a document made to show an image or a media file is HTML whatever
+    // type it says it shows, and none of those is XML
+    const type = str(doc.contentType);
+    if (/xml/i.test(type) && type !== 'application/xhtml+xml') {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': ${method} is only supported on HTML documents.`,
+        'InvalidStateError',
+      );
+    }
+  };
   const commandName = (id: Any): string => str(id).toLowerCase();
   /** A clipboard command, which only a host with a clipboard does. */
   const commandSupported = (_name: string): boolean => hasClipboard();
@@ -64112,7 +64257,12 @@ export function installDom(
       }
     }
     editStylesAt = -1;
-    EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    commandsRunning += 1;
+    try {
+      EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    } finally {
+      commandsRunning -= 1;
+    }
     if (selection._kept) selection._set(selection._kept, selection._backward);
   };
   /** A query, answered for this realm's document. */
@@ -64406,7 +64556,14 @@ export function installDom(
     const edits = opEdits;
     editStylesAt = -1;
     let done = false;
-    const change = () => (done = E.execCommand(name, value));
+    const change = () => {
+      commandsRunning += 1;
+      try {
+        done = E.execCommand(name, value);
+      } finally {
+        commandsRunning -= 1;
+      }
+    };
     if (host) recorded(host, false, change);
     else change();
     if (!done) return false;
@@ -67127,7 +67284,12 @@ export function installDom(
     // A declaration it cannot answer by its grammar is asked as setting it
     // would take it (`supportsDeclaration`): a name a style has not got,
     // and a value that property does not take, are false
-    supports: (...args: Any[]): boolean => {
+    // a method of one parameter, which is its `length` (Web IDL 3.7.8:
+    // `supports(property, value)` and `supports(conditionText)` both
+    // have one required argument)
+    supports(first: Any): boolean {
+      const args: Any[] = Array.prototype.slice.call(arguments);
+      void first;
       if (!args.length) {
         throw new TypeError(
           "Failed to execute 'supports' on 'CSS': 1 argument required, but only 0 present.",
@@ -72728,6 +72890,33 @@ export function installDom(
     }
     return true;
   });
+  // a frame's document this realm runs has loaded: its window hears `load`
+  // before its frame does (HTML 13.2.7, "the end"), a `<body onload>` of
+  // its document among what listens there. A window no script made has no
+  // listener but such an attribute, so one is made only for it
+  entry('__frameWindowLoad', () => {
+    const [frameId] = input();
+    const frame = wrap(frameId);
+    const doc = frame && frameDocumentOf(frame);
+    if (!doc) return false;
+    let target = frameTargets.get(doc);
+    if (!target) {
+      const body = doc.body;
+      if (
+        !(
+          body instanceof HTMLBodyElement || body instanceof HTMLFrameSetElement
+        ) ||
+        !body.hasAttribute('onload')
+      ) {
+        return false;
+      }
+      frameWindowOf(doc, frame);
+      target = frameTargets.get(doc);
+      if (!target) return false;
+    }
+    dispatchOverridden(target, doc, asTrusted(new Event('load')));
+    return true;
+  });
   // a frame's document in this realm is going: the host puts another in
   // its place, or its frame left the document
   entry('__unloadDocument', () => {
@@ -73152,6 +73341,9 @@ export function installDom(
     deliverInto,
     postAcross,
     windowProxy,
+    // a report a window access made, to this document's observers
+    queueReport: (type: string, url: string, body: Any) =>
+      cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
     unloading: () => !!document._unloaded || document._unloadCounter > 0,

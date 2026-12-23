@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.75.0](https://github.com/sidorares/react-x11-components/compare/v0.74.1...v0.75.0) (2026-12-23)
+
+
+### Features
+
+* **html:** an access between windows a report-only opener policy would have parted is reported ([#3902](https://github.com/sidorares/react-x11-components/issues/3902)) ([d1a0374](https://github.com/sidorares/react-x11-components/commit/d1a03747aa66bc7ec69549206ce72ce3145966ec))
+* **html:** MediaStreamTrackAudioSourceNode, a track's audio as a node, and createMediaStreamTrackSource ([#3905](https://github.com/sidorares/react-x11-components/issues/3905)) ([693e1d7](https://github.com/sidorares/react-x11-components/commit/693e1d7320f69479058f216ca768cff237e84198))
+
+
+### Bug Fixes
+
+* **html:** ::part() and ::slotted() reach a highlight's pseudo-elements, ::target-text and ::highlight() among them ([#3888](https://github.com/sidorares/react-x11-components/issues/3888)) ([637ff28](https://github.com/sidorares/react-x11-components/commit/637ff28d18d01733de62027700c4711f3336796a))
+* **html:** a corner of one radius runs against an elliptical one by its radii, and a radius run from a length to a percentage starts as their sum ([#3882](https://github.com/sidorares/react-x11-components/issues/3882)) ([1c089cc](https://github.com/sidorares/react-x11-components/commit/1c089cc00fc23b4bdf60d22bc22d01a9e06fb3c3))
+* **html:** a field the page left its look draws no background an animation or a transition gives it ([#3897](https://github.com/sidorares/react-x11-components/issues/3897)) ([5bda35b](https://github.com/sidorares/react-x11-components/commit/5bda35b09718aefd14574c801164d3d2d656854e))
+* **html:** a frame's window this realm runs hears its document's load, and its &lt;body onload&gt; is its handler ([#3909](https://github.com/sidorares/react-x11-components/issues/3909)) ([a9a88f3](https://github.com/sidorares/react-x11-components/commit/a9a88f36c8532298ddf9ff29e76e168a77c7349b))
+* **html:** a list item with no line of its own sets its outside marker past the floats beside it, not its own ([#3899](https://github.com/sidorares/react-x11-components/issues/3899)) ([0fd79f4](https://github.com/sidorares/react-x11-components/commit/0fd79f478eb18b0cd7425f026d6189a4a08cac7b))
+* **html:** a media rule and a supports rule say whether their condition holds, and CSS.supports() takes one argument ([#3900](https://github.com/sidorares/react-x11-components/issues/3900)) ([a673f46](https://github.com/sidorares/react-x11-components/commit/a673f468fd807e3c8c5ffaa13a9470a2e3e3467a))
+* **html:** a script a blob URL names is held to the document's policies ([#3903](https://github.com/sidorares/react-x11-components/issues/3903)) ([c265b03](https://github.com/sidorares/react-x11-components/commit/c265b03d5d371fe3204ce7a75aa89cbee267c57c))
+* **html:** a selection a script puts in an editing host focuses it ([#3889](https://github.com/sidorares/react-x11-components/issues/3889)) ([ee42dbf](https://github.com/sidorares/react-x11-components/commit/ee42dbf09b4ac10250ae4d5bbd439ace62039602))
+* **html:** a shadow in currentColor runs against a shadow of another colour as the colour it is on the element ([#3893](https://github.com/sidorares/react-x11-components/issues/3893)) ([982a3a8](https://github.com/sidorares/react-x11-components/commit/982a3a8640cfb466a86171b43daf3fd567710a1f))
+* **html:** a shadow whose colour is no legacy colour runs in Oklab, and is drawn as the sRGB colour that comes to ([#3895](https://github.com/sidorares/react-x11-components/issues/3895)) ([70bfedd](https://github.com/sidorares/react-x11-components/commit/70bfedd7e1d510b310ae5ee06182a75ddbbfc280))
+* **html:** a worklet scope's hook is compiled once, where it was compiled twice a call, a quantum at a time ([#3904](https://github.com/sidorares/react-x11-components/issues/3904)) ([51916c8](https://github.com/sidorares/react-x11-components/commit/51916c8a224be34840e03eef890d70a938350e1c))
+* **html:** an EventListener object or a proxy a frame's window made reports what its handleEvent throws in that window ([#3890](https://github.com/sidorares/react-x11-components/issues/3890)) ([5044db7](https://github.com/sidorares/react-x11-components/commit/5044db7e0acc0495e11f8cd7881ea9d845ea2bf7))
+* **html:** an ident() in a custom property comes to the name it makes, and a var()'s name may be one ([#3864](https://github.com/sidorares/react-x11-components/issues/3864)) ([f909e51](https://github.com/sidorares/react-x11-components/commit/f909e51432cf44282a30335ccd1447336d8fcdec))
+* **html:** CSSStyleValue.parse() reads a custom property's value as a CSSUnparsedValue ([#3892](https://github.com/sidorares/react-x11-components/issues/3892)) ([7094c2e](https://github.com/sidorares/react-x11-components/commit/7094c2e35d25ae5dd3f653e5448ebe32f2764ad9))
+* **html:** initial-letter computes as written, a size and a sink ([#3898](https://github.com/sidorares/react-x11-components/issues/3898)) ([c9be57c](https://github.com/sidorares/react-x11-components/commit/c9be57c5ff8685fbb44fb90334da418bb5668ff2))
+* **html:** normalize moves a live range in a text it merges, or just before one, into the text it merges into ([#3887](https://github.com/sidorares/react-x11-components/issues/3887)) ([3d0c2d0](https://github.com/sidorares/react-x11-components/commit/3d0c2d01f319a923458ede4612a6d9daeec6e92b))
+* **html:** what the page selected is drawn again where text is written into an element its range holds whole ([#3896](https://github.com/sidorares/react-x11-components/issues/3896)) ([a862986](https://github.com/sidorares/react-x11-components/commit/a862986264bc6ff45d235f12dad1c0acc9cfb1a4))
+
+## [0.74.1](https://github.com/sidorares/react-x11-components/compare/v0.74.0...v0.74.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **html:** a border width a style read gets is the style's where its layout took it as that, so one an animation brings to now reads where it has it ([#3881](https://github.com/sidorares/react-x11-components/issues/3881)) ([c284a5d](https://github.com/sidorares/react-x11-components/commit/c284a5db6a7708c7a5451514597cdad9a75ed962))
+* **html:** a buffer source started a hair past a frame plays, and past its last frame goes on along its last two, so buffers played one after another meet ([#3871](https://github.com/sidorares/react-x11-components/issues/3871)) ([6777b7b](https://github.com/sidorares/react-x11-components/commit/6777b7bd5a12a60eb6f47c4ed759e47db358a4dd))
+* **html:** a filter's amount and turn take a length of the element's units in a calculation ([#3883](https://github.com/sidorares/react-x11-components/issues/3883)) ([f24388b](https://github.com/sidorares/react-x11-components/commit/f24388bc808d7d3a71cc227345040886e27a74bd))
+* **html:** a media element source plays its element's WAV, where it was silence, and silence for another origin's the page may not read ([#3869](https://github.com/sidorares/react-x11-components/issues/3869)) ([9c3ad94](https://github.com/sidorares/react-x11-components/commit/9c3ad945d8c94e20ad608615b338b512a06a4b5f))
+* **html:** a merger and a convolver are no input once nothing actively processing reaches them, a convolver after its tail ([#3873](https://github.com/sidorares/react-x11-components/issues/3873)) ([afc3c11](https://github.com/sidorares/react-x11-components/commit/afc3c11fc98b4504af4cd1da3b4caacc108c1c4b))
+* **html:** a registered property's initial value is a declaration value and no CSS-wide keyword, whatever its syntax ([#3877](https://github.com/sidorares/react-x11-components/issues/3877)) ([4301e18](https://github.com/sidorares/react-x11-components/commit/4301e189eb28f8bce174c44c8d8771b6515481d4))
+* **html:** a script processor connected to nothing hears audioprocess, and a block written past its ring's end no longer stops the render ([#3878](https://github.com/sidorares/react-x11-components/issues/3878)) ([f732e55](https://github.com/sidorares/react-x11-components/commit/f732e55bfccb49fbe97a2458bc58e8ec80187884))
+* **html:** a stream source hears the audio track whose id sorts first, for its life, where it heard the stream's first live track at each read ([#3879](https://github.com/sidorares/react-x11-components/issues/3879)) ([8eb0b4a](https://github.com/sidorares/react-x11-components/commit/8eb0b4a759c7f02a7bd21a20004164920c94ed93))
+* **html:** a stream source renders its track into its context's graph at its context's rate, where only an analyser heard it ([#3886](https://github.com/sidorares/react-x11-components/issues/3886)) ([3a705f0](https://github.com/sidorares/react-x11-components/commit/3a705f079a7da7c920fb20ecf4d3c425f9bcef26))
+* **html:** an HRTF panner sends each ear through its pinna, so a source above sounds other than one below ([#3875](https://github.com/sidorares/react-x11-components/issues/3875)) ([62b3ecc](https://github.com/sidorares/react-x11-components/commit/62b3eccff9147a0bbf5af7e20fff2abc1a979ddd))
+* **html:** el.style keeps the mask shorthand as its longhands ([#3880](https://github.com/sidorares/react-x11-components/issues/3880)) ([565f0d8](https://github.com/sidorares/react-x11-components/commit/565f0d884374ead635a7177830295da8ec89970f))
+* **html:** every editing command throws InvalidStateError in an XML document, which says its own content type ([#3884](https://github.com/sidorares/react-x11-components/issues/3884)) ([b323b1b](https://github.com/sidorares/react-x11-components/commit/b323b1bafc2118aa859fc3f69a859032b9ebeb56))
+* **html:** location.hash set to the fragment the address has navigates nowhere, and an empty one scrolls a frame to its top ([#3870](https://github.com/sidorares/react-x11-components/issues/3870)) ([af39d48](https://github.com/sidorares/react-x11-components/commit/af39d48517a48ffdab71196e092e0805546d62df))
+* **html:** only a render-blocking stylesheet holds the first rendering, and one whose blocking is taken away holds none ([#3885](https://github.com/sidorares/react-x11-components/issues/3885)) ([5600a3e](https://github.com/sidorares/react-x11-components/commit/5600a3e5c3d628525fe08b0a62607019f4bd5418))
+* **html:** what a box decides in a frame's document is read from the view that draws it ([#3872](https://github.com/sidorares/react-x11-components/issues/3872)) ([2f3a496](https://github.com/sidorares/react-x11-components/commit/2f3a49624a3bb2fb555b9d2b036e864bdd732363))
+* **html:** what a command inserts in a field is held to its maxlength ([#3876](https://github.com/sidorares/react-x11-components/issues/3876)) ([9a47b16](https://github.com/sidorares/react-x11-components/commit/9a47b16e0999b3ec4758982fe074dfc92d32b425))
+
 ## [0.74.0](https://github.com/sidorares/react-x11-components/compare/v0.73.0...v0.74.0) (2026-12-23)
 
 

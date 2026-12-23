@@ -3726,6 +3726,48 @@ test('a policy is read from a response as HTML reads one', () => {
   );
 });
 
+test('an access to a window a report-only policy would have parted from its opener is reported to its observers and its endpoint', async () => {
+  // HTML 7.1.3.3: WPT's cross-origin-opener-policy/reporting/access-reporting.
+  // The popup's report-only switch gives it a virtual group of its own, and
+  // the opener's `blur()` of it is reported, with Chromium's names
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}side');
+      const timer = setInterval(() => {
+        if (!w.document || w.document.URL !== '${APP}side') return;
+        clearInterval(timer);
+        const observer = new ReportingObserver(() => {});
+        observer.observe();
+        w.blur();
+        w.name;
+        const [r] = observer.takeRecords();
+        console.log('reports', r && [r.type, r.url, r.body.type, r.body.property,
+          r.body.effectivePolicy, r.body.openeeURL, r.body.initialPopupURL].join(' '));
+      }, 5);
+    `),
+    { [`${APP}side`]: page(`console.log('side')`) },
+    {
+      popups: { unblocked: true },
+      headers: [
+        [
+          'cross-origin-opener-policy-report-only',
+          'same-origin; report-to="r"',
+        ],
+        ['reporting-endpoints', 'r="/report"'],
+      ],
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('reports'),
+    `coop-access-violation ${APP} access-from-coop-page-to-openee blur same-origin ${APP}side ${APP}side`,
+  );
+  await s.when(
+    () => s.requests.includes(`POST ${APP}report`),
+    'the report was sent',
+  );
+});
+
 test('a group switch, and one a report-only policy would make, is reported to the endpoints both documents name', () => {
   // HTML 7.1.3.4: WPT's cross-origin-opener-policy/reporting/navigation-reporting
   const endpoints = new Map([
