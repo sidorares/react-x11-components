@@ -1789,6 +1789,9 @@ export class HtmlViewNode extends Node {
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
   private _urls = new UrlResolver();
+  /** A presentational hint's URL, resolved as the document's markup is
+   *  (`Cascade.hintUrl`), one function for the document's life. */
+  private _hintUrl = (url: string): string => this._urls.resolve(url);
   private _resources: ResourceStore;
   /** The sources the `<img srcset>`s and `<picture>`s have chosen, and what
    *  each shows while its choice is on its way (`srcset.ts`). */
@@ -7471,6 +7474,7 @@ export class HtmlViewNode extends Node {
     cascade.dimensionSource = this._dimensionSource;
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
+    cascade.hintUrl = this._hintUrl;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
     // box takes the size in place and the document is laid out again
