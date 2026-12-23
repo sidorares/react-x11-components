@@ -1969,6 +1969,10 @@ export class ScriptRunner {
    *  parse met have all run. */
   loaded(): void {
     if (this.host.writingOwn) return;
+    // what the scripts asked for since `<Html>` found nothing on its way,
+    // a microtask before this, holds it until `<Html>` tells it again
+    if (this._ready === 'interactive' && this._options.handle.loadHeldAgain?.())
+      return;
     this._loaded = true;
     if (this._ready === 'interactive') this._complete();
   }
