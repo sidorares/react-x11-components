@@ -589,16 +589,25 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     return self;
   };
   const paramSlot = (p: Any): Any => apply(wmGet, slots, [p]);
-  /** An `AudioBuffer`'s content acquired (Web Audio 1, 1.4, "acquire the
-   *  content"): a copy of each channel, which nothing the page does to the
-   *  buffer after reaches; none at all where a channel's data was
-   *  detached, as a transfer of it does, which is silence. */
+  /**
+   * An `AudioBuffer`'s content acquired (Web Audio 1, 1.4, "acquire the
+   * content"): a copy of each channel, which nothing the page does to the
+   * buffer after reaches; none at all where a channel's data was
+   * detached, as a transfer of it does, which is silence. The buffer then
+   * holds the content in new arrays, so what is written through the ones
+   * `getChannelData` handed out before reaches neither it nor the node.
+   * Those are left whole, as Chromium leaves them, since a page reads its
+   * own arrays back after a source started.
+   */
   const acquire = (buffer: Any): Any => {
     const b = apply(wmGet, slots, [buffer]);
     const channels: Any[] = [];
     for (const channel of b.channels) {
       if (channel.length !== b.length) return null;
       channels.push(new F32(channel));
+    }
+    for (let ch = 0; ch < b.channels.length; ch += 1) {
+      b.channels[ch] = new F32(channels[ch]);
     }
     return { channels, length: b.length, sampleRate: b.sampleRate };
   };
