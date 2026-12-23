@@ -5392,7 +5392,9 @@ export function installDom(
     if (name.startsWith('--')) {
       if (!text.trim())
         fail('The value provided is not a valid custom property value.');
-      return [styleValueOf(text.trim())];
+      // a custom property's value is unparsed whatever is registered of it
+      // (CSS Typed OM 1, 5.1; WPT's typedom)
+      return [unparsedOf(text.trim())];
     }
     if (!isStyleProperty(name)) fail(`Invalid property name: ${raw}`);
     if (
