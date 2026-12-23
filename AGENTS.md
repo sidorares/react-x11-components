@@ -8145,6 +8145,22 @@ closes a way out a DOM binding opens by accident:
   **What a policy reports is on its `PolicyOf`** (`OpenerReporting`), never
   read again from a document: the document it leaves may be gone by the time
   the next one comes.
+- **An access between windows a report-only policy would have parted is
+  reported** (`WindowSlot.access`, `accessReports`, HTML 7.1.3.3). A slot's
+  virtual group is its opener's as it is made, a frame's slot its top's, and a
+  new one where `arrives` finds its report-only policy would have switched
+  groups; a script that gets a cross-origin accessible property of a window, a
+  frame by index or name, or sets its `location`, of another virtual group, has
+  an `access-from-coop-page-to-*` sent from its top-level document and an
+  `access-to-coop-page-from-*` from the window's, with Chromium's field names,
+  which WPT reads. The accessor is the realm whose code runs
+  (`incumbentRunner`), since `openee.other` is the openee's proxy, and its own
+  observers are handed the report as the access is made, which a page reads at
+  once with `takeRecords()`. Nothing is asked of the host until a document of the
+  group has a report-only policy (`coopWatched`, `__coopWatch`), so a page with
+  none pays nothing at a window's property. **Anything new that reaches another
+  window's properties goes through `windowProxy`'s traps**, which call
+  `reached`.
 - **A document's agent cluster is decided once, as its runner is made**
   (`agent-cluster.ts`, HTML 7.1.2.2). Its group is its `DomShared`, and the
   group's history says where each origin went first: by its site, or by its
