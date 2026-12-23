@@ -1986,8 +1986,24 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       // (Web Audio 1, 2.4, "AnalyserNode ... is actively processing")
       (c.pulled ??= new Set()).add(n);
       if (o.fftSize !== undefined) this.fftSize = o.fftSize;
-      if (o.maxDecibels !== undefined) this.maxDecibels = o.maxDecibels;
-      if (o.minDecibels !== undefined) this.minDecibels = o.minDecibels;
+      // the two together, each against the other as given (Web Audio 1,
+      // 1.8.2: the pair, not each against the other's default)
+      const low =
+        o.minDecibels === undefined
+          ? n.minDecibels
+          : finite(o.minDecibels, 'double value');
+      const high =
+        o.maxDecibels === undefined
+          ? n.maxDecibels
+          : finite(o.maxDecibels, 'double value');
+      if (low >= high) {
+        throw domError(
+          'minDecibels must be below maxDecibels.',
+          'IndexSizeError',
+        );
+      }
+      n.minDecibels = low;
+      n.maxDecibels = high;
       if (o.smoothingTimeConstant !== undefined) {
         this.smoothingTimeConstant = o.smoothingTimeConstant;
       }
