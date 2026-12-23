@@ -605,6 +605,27 @@ test('an oscillator past Nyquist is silent, and a buffer source’s rate takes w
   assert.deepEqual(r, [true, true, [0, 0.5, 1, 1.5]]);
 });
 
+test('a buffer source started with no buffer ends at the next quantum, and a buffer given it after goes unplayed', async () => {
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 8000, 8000);
+    const source = ctx.createBufferSource();
+    source.connect(ctx.destination);
+    let ended = -1;
+    source.onended = () => { ended = ctx.currentTime; };
+    source.start(0.5);
+    ctx.suspend(0.25).then(() => {
+      const late = ctx.createBuffer(1, 8000, 8000);
+      late.getChannelData(0).fill(1);
+      source.buffer = late;
+      ctx.resume();
+    });
+    const data = (await ctx.startRendering()).getChannelData(0);
+    out([ended, data[4000]]);
+  `);
+  // told at the suspension, a quantum boundary: 2048 frames
+  assert.deepEqual(r, [0.256, 0]);
+});
+
 test('an offline render hands an analyser its input down-mixed to mono, whether or not it reaches the destination', async () => {
   // Web Audio 1, 1.8: its time-domain data is the newest fftSize frames,
   // and its frequency data a peak at a sine's bin
