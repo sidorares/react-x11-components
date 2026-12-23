@@ -5675,6 +5675,9 @@ function paintBackdrop(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** Where it is drawn: the box, or a fragment of an inline box on a line
+   *  (`paintInlineFragment`). */
+  frame: Frame = box,
 ): void {
   const bp = options.backdrop;
   if (
@@ -5682,7 +5685,7 @@ function paintBackdrop(
     !options.surface ||
     !ctx.drawImage ||
     !canClip(ctx) ||
-    box.kind === 'inline' ||
+    (box.kind === 'inline' && frame === box) ||
     hidesBackdrop(box.style)
   ) {
     return;
@@ -5696,12 +5699,12 @@ function paintBackdrop(
   // the border box with each edge on the pixel it falls nearest, as its
   // background's is (`clipArea`), or a box half a pixel down drew half a
   // row of its backdrop over what is above it
-  const left = box.x + options.originX;
-  const top = box.y + options.originY;
+  const left = frame.x + options.originX;
+  const top = frame.y + options.originY;
   const x = Math.round(left);
   const y = Math.round(top);
-  const w = Math.round(left + box.width) - x;
-  const h = Math.round(top + box.height) - y;
+  const w = Math.round(left + frame.width) - x;
+  const h = Math.round(top + frame.height) - y;
   if (!(w > 0 && h > 0)) return;
   // where the box is in the window, which the document is painted in
   const sx = options.surfaceX ?? 0;
@@ -25187,6 +25190,16 @@ function paintInlineFragment(
   fade: number,
   interleave: Interleave | null = null,
 ): void {
+  // a paint of what is behind an inline box with a backdrop filter ends at
+  // it, as one of a box's ends at the box (`paintBox`)
+  const until = options.backdrop?.until;
+  if (until) {
+    if (until.reached) return;
+    if (box === until.box) {
+      until.reached = true;
+      return;
+    }
+  }
   const shifted = SHIFTED_LINES.has(line);
   {
     const face = box.decoration!;
@@ -25240,6 +25253,9 @@ function paintInlineFragment(
       if (strip && shadows) caster = strip;
     }
     const draw = (): void => {
+      // what is behind it filtered, under all it draws (Filter Effects 2,
+      // 3; WPT's filter-effects/backdrop-filter-inline-positioning)
+      if (style.backdropFilter) paintBackdrop(ctx, box, options, fragment);
       const faded = fade < 1 && typeof ctx.globalAlpha === 'number';
       if (faded) {
         ctx.save();

@@ -12513,6 +12513,12 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**An inline box's backdrop is drawn under each of its fragments**
+(`paintInlineFragment`, `paintBackdrop`'s `frame`): an inline box was passed
+over, and one with nothing else to draw had no fragments at all, so a
+backdrop filter is a decoration (`inlineDecoration`). The paint of what is
+behind it stops at its fragment, as one of a box's stops at the box.
+
 **A backdrop is read from the nearest backdrop root around the box**
 (`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
 mask, a clip path, a backdrop filter, a blend, a view transition name, or
