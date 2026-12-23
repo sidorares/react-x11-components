@@ -2257,8 +2257,10 @@ them, and to another peer the host can reach.
   after that input began, as browsers have it; a realtime context runs one
   as its clock goes.
   A panner pans by the source's azimuth from the listener with equal
-  power, `HRTF` the same way since no head-related responses are here, at
-  the gains of its distance model and its cone.
+  power, at the gains of its distance model and its cone; `HRTF` the same
+  way, since no measured head-related responses are here, and then through
+  each ear's pinna as Brown and Duda's structural model has it, so a source
+  above sounds other than one below.
   A compressor puts out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
