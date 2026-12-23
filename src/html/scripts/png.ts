@@ -189,7 +189,9 @@ export function encodeJpeg(
 ): Uint8Array | null {
   if (jpegEncode === undefined) {
     try {
-      const require = moduleApi.createRequire(import.meta.url);
+      const require = moduleApi.createRequire(
+        (import.meta as { url: string }).url,
+      );
       jpegEncode = require('jpeg-js/lib/encoder.js') as JpegEncode;
     } catch {
       jpegEncode = null;
