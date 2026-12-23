@@ -934,6 +934,25 @@ test('cancelAndHoldAtTime ends a ramp under way where it is, and holds what came
   assert.deepEqual(r, [0.25, 0.5, 0.5, 0.5, 0.5]);
 });
 
+test('quad up-mixed to 5.1 puts its surrounds in 5.1’s and leaves centre and LFE silent', async () => {
+  // Web Audio 1, 1.5.5's speakers up-mix
+  const r = await said(`
+    const ctx = new OfflineAudioContext(6, 128, 8000);
+    const merger = new ChannelMergerNode(ctx, { numberOfInputs: 4 });
+    const sources = [1, 2, 3, 4].map((v, k) => {
+      const source = new ConstantSourceNode(ctx, { offset: v });
+      source.connect(merger, 0, k);
+      return source;
+    });
+    const gain = new GainNode(ctx, { channelCount: 6, channelCountMode: 'explicit' });
+    merger.connect(gain).connect(ctx.destination);
+    sources.forEach((source) => source.start());
+    const b = await ctx.startRendering();
+    out([0, 1, 2, 3, 4, 5].map((ch) => b.getChannelData(ch)[64]));
+  `);
+  assert.deepEqual(r, [1, 2, 0, 0, 3, 4]);
+});
+
 test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
   // WPT's webaudio destination, ctor-channelsplitter, ctor-channelmerger,
   // ctor-dynamicscompressor, ctor-convolver, ctor-panner,

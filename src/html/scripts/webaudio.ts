@@ -3806,8 +3806,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           addTo(out[0], input[0]);
           addTo(out[1], input[0]);
         }
+      } else if (from === 4 && to === 6) {
+        // quad into 5.1: its surrounds into 5.1's, its centre and LFE
+        // silent (Web Audio 1, 1.5.5)
+        addTo(out[0], input[0]);
+        addTo(out[1], input[1]);
+        addTo(out[4], input[2]);
+        addTo(out[5], input[3]);
       } else {
-        // stereo or quad into what has more: its channels where they are
+        // stereo into quad or 5.1: its channels where they are
         for (let ch = 0; ch < from; ch += 1) addTo(out[ch], input[ch]);
       }
       return;
