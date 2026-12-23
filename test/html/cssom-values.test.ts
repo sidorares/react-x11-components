@@ -1525,3 +1525,14 @@ test('a calculation where an <integer> is taken is rounded to one, and a number 
   );
   assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
 });
+
+test('a media rule and a supports rule say whether their condition holds, and CSS.supports() takes one argument', async () => {
+  // CSS Conditional 5, 6 (WPT's css-conditional/idlharness): neither had
+  // a `matches`, and `supports` was a function of no parameters
+  const out = await inPage(
+    '<style id="s">@media all { a {} } @media not all { b {} } @supports (color: red) { c {} } @supports (display: nonsense) { d {} }</style>',
+    `var rules = document.querySelector('style#s').sheet.cssRules;
+     return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
+  );
+  assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
