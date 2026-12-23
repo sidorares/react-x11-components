@@ -8918,6 +8918,18 @@ function breakAround(inline: Box): Box[] | null {
   ) {
     for (const block of blocks) lendFilter(block, filter);
   }
+  // and its mask too, to a block of no mask of its own (CSS Masking 1,
+  // 7: a mask applies to all an element draws), as Chromium masks a block
+  // in a masked inline box (WPT's mask-image-ib-split)
+  const mask = inline.style.mask;
+  if (mask !== NO_MASK) {
+    for (const block of blocks) {
+      if (block.style.mask !== NO_MASK) continue;
+      const style = copyStyle(block.style);
+      style.mask = mask;
+      block.style = style;
+    }
+  }
   return out;
 }
 
