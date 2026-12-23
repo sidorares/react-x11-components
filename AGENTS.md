@@ -11032,8 +11032,9 @@ icon a sprite draws stayed empty.
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
 (`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
-attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
-marker, which the shape cascade does not read), and once in, the
+attribute, a `style` and a rule alike (`shapeDocuments`; a rule's
+`marker-start`, `marker-mid`, `marker-end` and `marker` are the shape
+cascade's as much as its paint), and once in, the
 element it names brought into the copy under an id of its own, as a `data:`
 document's is (`dataRefs`, run again after the rules are written in). Three
 things are load-bearing. **Only a document the page may read is drawn from**
@@ -11047,9 +11048,14 @@ copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 came to its fallback. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
-nothing, and its mask was asked for by nothing. All of it is still the paint's
-to ask, so a drawing nothing has painted, below the fold, has asked for
-nothing, where a browser fetches what a style names.
+nothing, and its mask was asked for by nothing. **What an element's own
+attributes and `style` name is asked for as the drawing is first scanned**
+(`_sweep`, `_drawingsAsked`), as a browser fetches what a style names, so a
+drawing below the fold that nothing has painted asks too: WPT's
+referrer-policy/css-integration/svg appends one 400px drawing a property,
+and every one past the fold asked for nothing. A rule's are still the
+paint's to ask, since no drawing's cascade runs before its paint, and so is
+anything a script names after the drawing was scanned.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

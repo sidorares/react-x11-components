@@ -168,6 +168,13 @@ const PROPS: Record<string, boolean> = {
   'fill-opacity': true,
   'stroke-opacity': true,
   'clip-rule': true,
+  // the markers a rule gives a shape (SVG 2, 11.6.2), which may be in
+  // another document: a rule's were never drawn, nor asked for
+  'marker-start': true,
+  'marker-mid': true,
+  'marker-end': true,
+  // a shorthand for the three, which the cascade writes out
+  marker: true,
   color: true,
   visibility: true,
   // what a `<text>` is set in: `text { font: 10px/1 Ahem }` sets it as a
@@ -318,6 +325,9 @@ const INITIAL: Record<string, string> = {
   opacity: '1',
   display: 'inline',
   'clip-path': 'none',
+  'marker-start': 'none',
+  'marker-mid': 'none',
+  'marker-end': 'none',
   filter: 'none',
   'stop-color': '#000000',
   'stop-opacity': '1',
@@ -604,6 +614,14 @@ export function shapeValue(
     case 'clip-rule': {
       const v = value.toLowerCase();
       return v === 'nonzero' || v === 'evenodd' ? v : null;
+    }
+    case 'marker-start':
+    case 'marker-mid':
+    case 'marker-end': {
+      // `none`, or the `<marker>` a `url()` names
+      if (value.toLowerCase() === 'none') return 'none';
+      const url = URL_PAINT.exec(value);
+      return url && url[0].length === value.length ? `url(${url[2]})` : null;
     }
     case 'filter':
       // a list as written, which the copy reads (`filterListOf`)
