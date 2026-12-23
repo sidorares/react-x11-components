@@ -634,6 +634,7 @@ export function installDom(
     'scrollState',
     'clientBox',
     'visible',
+    'skipped',
     'value',
     'validity',
     'willValidate',
@@ -1995,11 +1996,23 @@ export function installDom(
     ev.data = init.data;
     return ev;
   };
+  /** `popstate` (HTML 7.4.3): the state of the entry gone to, and whether
+   *  the user agent showed a transition of its own for it, which nothing
+   *  here does. Both are the prototype's attributes, over what the event
+   *  keeps (`keptBy`). */
   class PopStateEvent extends Event {
-    readonly state: Any;
+    declare _state: Any;
+    declare _hasUA: boolean;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.state = init.state ?? null;
+      keptBy(this, '_state', init?.state ?? null);
+      keptBy(this, '_hasUA', !!init?.hasUAVisualTransition);
+    }
+    get state(): Any {
+      return this._state;
+    }
+    get hasUAVisualTransition(): boolean {
+      return this._hasUA;
     }
   }
   /** A `ToggleEventInit`'s or a `CommandEventInit`'s `source`: an element,
@@ -2983,7 +2996,7 @@ export function installDom(
   let frameTargetOf = (_doc: Any): Any => null;
   const pathOf = (target: Any, event: Any): [PathStep[], boolean] => {
     const related = event._related ?? null;
-    if (!(target instanceof Node)) {
+    if (!(target instanceof Node) || target instanceof Attr) {
       const seen = listenedAs(target);
       return [
         [{ at: target, seen, adjusted: seen, target: seen, related, flags: 0 }],
@@ -8508,6 +8521,16 @@ export function installDom(
     autofocusDone = true;
     wrap(id)?.focus?.();
   };
+  /** Whether a CSS animation or transition is its rule's still, and its
+   *  element is where `content-visibility` skips (`skipped`): one the
+   *  page took over, no longer listed by the cascade, goes on as any. */
+  const skippedNow = (a: Any): boolean => {
+    const owned =
+      (a instanceof CSSAnimation && cssAnimationObjects.get(a._key) === a) ||
+      (a instanceof CSSTransition && cssTransitionObjects.get(a._key) === a);
+    const target = owned ? a.effect?.target : null;
+    return !!target && call('skipped', target._id) === true;
+  };
   const runFrame = (): void => {
     // in the frame: a frame its steps ask for is the next one
     // (`nextFrame`), and not one more beside this
@@ -8590,12 +8613,22 @@ export function installDom(
     // last frame, their finished state updated here, so that what a
     // finished promise's reaction asks of the frame runs in it
     let finishedNow = false;
+    let held = false;
     for (const a of [...dueAnimations]) {
+      // but a CSS animation's or transition's whose element is in a subtree
+      // `content-visibility` skips, which is not updated (CSS Containment
+      // 2, 4.1, as Chromium has it): its `finished` waits until the
+      // subtree is shown again, asked at each frame till then
+      if (skippedNow(a)) {
+        held = true;
+        continue;
+      }
       dueAnimations.delete(a);
       a._updateFinished(false, false);
       a._changed();
       if (a.playState === 'finished') finishedNow = true;
     }
+    if (held) wantFrame();
     removeReplaced();
     cssOwed = false;
     try {
@@ -11305,6 +11338,17 @@ export function installDom(
     return node;
   };
   const wrapAll = (s: Any): Any[] => idList(s).map(wrap);
+  /** An attribute is a node, and no node's child: one handed to what
+   *  inserts a node is a HierarchyRequestError (DOM 4.2.3, "ensure
+   *  pre-insert validity"), where what it is first decides. */
+  const notAttr = (node: Any): void => {
+    if (node instanceof Attr) {
+      throw new DOMException(
+        'Nodes of type Attr may not be inserted.',
+        'HierarchyRequestError',
+      );
+    }
+  };
   const idOf = (node: Any, what = 'parameter'): number => {
     if (!node || typeof node._id !== 'number') {
       throw new TypeError(`${what} is not of type 'Node'.`);
@@ -11836,18 +11880,22 @@ export function installDom(
     }
     contains(other: Any): boolean {
       if (!other) return false;
+      // an attribute is in no node's children (DOM 4.9)
+      if (other instanceof Attr) return false;
       return !!call('contains', this._id, idOf(other));
     }
     isSameNode(other: Any): boolean {
       return this === other;
     }
     isEqualNode(other: Any): boolean {
+      if (other instanceof Attr) return false;
       return !!other && call('equal', this._id, idOf(other));
     }
     compareDocumentPosition(other: Any): number {
       return Number(call('position', this._id, idOf(other)));
     }
     appendChild(child: Any): Any {
+      notAttr(child);
       call('insert', this._id, idOf(child), 0);
       return child;
     }
@@ -11858,6 +11906,7 @@ export function installDom(
           "Failed to execute 'insertBefore' on 'Node': 2 arguments required.",
         );
       }
+      notAttr(child);
       call('insert', this._id, idOf(child), before == null ? 0 : idOf(before));
       return child;
     }
@@ -11872,6 +11921,7 @@ export function installDom(
       return child;
     }
     replaceChild(child: Any, old: Any): Any {
+      notAttr(child);
       call('replace', this._id, idOf(child), idOf(old));
       return old;
     }
@@ -11978,6 +12028,7 @@ export function installDom(
   /** What `append`, `before` and their kin take: nodes, and strings that
    *  are text. */
   const nodesFrom = (items: Any[]): number => {
+    for (const item of items) notAttr(item);
     if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
     const fragment = Number(call('create', 'fragment', ''));
     for (const item of items) {
@@ -13461,7 +13512,70 @@ export function installDom(
       copy._doc = this.ownerDocument;
       return copy;
     }
+    // a node with no parent and no children (DOM 4.9): what Node would ask
+    // the host of it, which has no such node
+    get parentNode(): Any {
+      return null;
+    }
+    get parentElement(): Any {
+      return null;
+    }
+    get childNodes(): Any {
+      return (this._kids ??= liveList(() => []));
+    }
+    declare _kids: Any;
+    get firstChild(): Any {
+      return null;
+    }
+    get lastChild(): Any {
+      return null;
+    }
+    get nextSibling(): Any {
+      return null;
+    }
+    get previousSibling(): Any {
+      return null;
+    }
+    get isConnected(): boolean {
+      return false;
+    }
+    get baseURI(): string {
+      return this.ownerDocument.baseURI;
+    }
+    hasChildNodes(): boolean {
+      return false;
+    }
+    getRootNode(): Any {
+      return this;
+    }
+    contains(other: Any): boolean {
+      return other === this;
+    }
+    isEqualNode(other: Any): boolean {
+      return (
+        other instanceof Attr &&
+        other.namespaceURI === this.namespaceURI &&
+        other.localName === this.localName &&
+        other.value === this.value
+      );
+    }
+    appendChild(): never {
+      throw new DOMException(
+        'Nodes of type Attr may not have children.',
+        'HierarchyRequestError',
+      );
+    }
+    insertBefore(): never {
+      return this.appendChild();
+    }
+    replaceChild(): never {
+      return this.appendChild();
+    }
+    normalize(): void {}
   }
+  // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
+  Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
     let attrs = attrNodes.get(el);
@@ -20909,10 +21023,16 @@ export function installDom(
       enumerable: true,
     });
     WINDOWS?.bars(win, () => frame.isConnected);
-    // `location` set is a navigation, as the page's is
+    // `location` set is a navigation, as the page's is, and its accessor
+    // the window's alone (WebIDL 3.7.6): read through an object made of
+    // the window, or for a receiver of a page's, a `TypeError`
     Object.defineProperty(win, 'location', {
-      get: () => frameLocationOf(frame),
-      set: (v: Any) => {
+      get: function location(this: Any) {
+        if (this !== win) throw new TypeError('Illegal invocation');
+        return frameLocationOf(frame);
+      },
+      set: function location(this: Any, v: Any) {
+        if (this !== win) throw new TypeError('Illegal invocation');
         frameLocationOf(frame).href = v;
       },
       configurable: true,
@@ -21112,10 +21232,18 @@ export function installDom(
   };
   /** What a page may reach of another origin's window (HTML 7.2.3.1,
    *  CrossOriginProperties), and nothing else. */
-  const crossOriginWindow = (frame: Any, proxy: Any): Any => ({
-    window: proxy,
-    self: proxy,
-    frames: proxy,
+  const crossOriginWindow = (frame: Any, proxy: Any, post: () => Any): Any => ({
+    // accessors and methods of the names and lengths the IDL gives them,
+    // the same each time (HTML 7.2.3.4, CrossOriginPropertyDescriptorMap)
+    get window() {
+      return proxy;
+    },
+    get self() {
+      return proxy;
+    },
+    get frames() {
+      return proxy;
+    },
     get location() {
       return frameLocationOf(frame);
     },
@@ -21125,21 +21253,30 @@ export function installDom(
     get parent() {
       return windowOfDocument(frame.ownerDocument) ?? proxy;
     },
-    top: G,
-    opener: null,
+    get top() {
+      return G;
+    },
+    get opener() {
+      return null;
+    },
     get closed() {
       return !frame.isConnected;
     },
-    length: 0,
+    get length() {
+      return 0;
+    },
     close() {},
     // its document takes the focus, whichever realm runs it
     focus() {
       call('focusDocument', frame._id);
     },
     blur() {},
-    // nothing of another origin's runs here, so nothing hears it
-    postMessage() {
+    // to the realm that runs it, where one does, and else to nothing
+    postMessage(message: Any) {
+      const to = post();
+      if (to) return reflectApply(to, undefined, Array.from(arguments));
       messageRequired(arguments.length, 'Window');
+      void message;
     },
   });
   /** A frame's WindowProxy: the window of the document it holds now where
@@ -21341,7 +21478,10 @@ export function installDom(
     let cross: Any = null;
     proxy = windowProxy({
       current,
-      across: () => (cross ??= crossOriginWindow(frame, proxy)),
+      across: () =>
+        (cross ??= crossOriginWindow(frame, proxy, () =>
+          crossLinked.has(frame._id) ? postAcross(frame._id) : null,
+        )),
       post() {
         const linked = linkedFrames.get(frame._id);
         if (linked) return deliverInto(linked, 0, frame._id);
@@ -21468,7 +21608,17 @@ export function installDom(
           spec.reached?.(key, false);
           if (key === 'postMessage') {
             const post = spec.post();
-            if (post) return post;
+            // another origin's window's is its cross-origin method, the same
+            // each time (HTML 7.2.3.4), which posts as this one would
+            if (post) {
+              if (!current()) {
+                const others = across();
+                if (typeof others.postMessage === 'function') {
+                  return others.postMessage;
+                }
+              }
+              return post;
+            }
           }
           if (key === 'closed' && spec.closed()) return true;
           const win = current();
@@ -21495,6 +21645,9 @@ export function installDom(
             );
           }
           if (key !== 'location') throw crossOrigin();
+          // its setter, on anything but the window (HTML 7.2.3.3,
+          // CrossOriginSet): the brand check's `TypeError`
+          if (receiver !== proxy) throw new TypeError('Illegal invocation');
           across().location = value;
           return true;
         },
@@ -21579,8 +21732,23 @@ export function installDom(
    * configurable, since a property another origin is told of is.
    */
   const locationAcross = (own: Any, sameOrigin: () => boolean): Any => {
-    const replace = own.replace;
-    const setHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    // the functions another origin is handed, named as the IDL has them and
+    // the same each time (HTML 7.2.3.4, CrossOriginPropertyDescriptorMap)
+    const ownReplace = own.replace;
+    const ownSetHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    const replace = {
+      replace(url: Any) {
+        return reflectApply(ownReplace, own, [url]);
+      },
+    }.replace;
+    const setHref = Object.getOwnPropertyDescriptor(
+      {
+        set href(url: Any) {
+          reflectApply(ownSetHref!, own, [url]);
+        },
+      },
+      'href',
+    )!.set;
     const allowed = (key: PropertyKey): PropertyDescriptor | undefined =>
       key === 'href'
         ? {
@@ -21609,9 +21777,14 @@ export function installDom(
       if (!d) throw crossOrigin();
       return d;
     };
-    return new Proxy(own, {
-      get(t, key) {
-        if (sameOrigin()) return Reflect.get(t, key);
+    const proxy: Any = new Proxy(own, {
+      // what reads through it is the location, but where it reads for
+      // something else — an object made of it, a receiver of a page's —
+      // which an accessor of the location's is handed to refuse
+      get(t, key, receiver) {
+        if (sameOrigin()) {
+          return Reflect.get(t, key, receiver === proxy ? t : receiver);
+        }
         const d = across(key);
         // `href` has a setter and no getter there (CrossOriginGet)
         if ('get' in d) throw crossOrigin();
@@ -21619,8 +21792,14 @@ export function installDom(
       },
       // through this proxy, so that `__proto__` meets the prototype's rule
       set(t, key, value, receiver) {
-        if (sameOrigin()) return Reflect.set(t, key, value, receiver);
+        if (sameOrigin()) {
+          return Reflect.set(t, key, value, receiver === proxy ? t : receiver);
+        }
         if (key !== 'href') throw crossOrigin();
+        // the setter another origin may call, on what it is set through
+        // (HTML 7.2.4.7, CrossOriginSet): on anything but the location, its
+        // brand check's `TypeError`
+        if (receiver !== proxy) throw new TypeError('Illegal invocation');
         setHref!.call(t, value);
         return true;
       },
@@ -21654,6 +21833,70 @@ export function installDom(
       },
       preventExtensions: () => false,
     });
+    LOCATIONS_ACROSS.set(proxy, sameOrigin);
+    LOCATION_OWNERS.add(proxy);
+    return proxy;
+  };
+  /** The `Location`s of other windows this realm holds, and whether each is
+   *  of its origin-domain now (`locationAcross`), which a page's own
+   *  `Location` member called on one asks (`isLocation`). */
+  const LOCATIONS_ACROSS = new WeakMap<object, () => boolean>();
+  /** What a frame's `Location` member may be called on: the location, or
+   *  the proxy over it (`brandedLocation`). */
+  const LOCATION_OWNERS = new WeakSet<object>();
+  /** A frame's `Location`'s own members, each brand-checked as WebIDL's
+   *  are (3.7.6): called on anything but a location of this realm's, a
+   *  `TypeError`, where they read the frame's address whatever they were
+   *  called on. */
+  const brandedLocation = (loc: Any): void => {
+    LOCATION_OWNERS.add(loc);
+    const check = (self: Any): void => {
+      if (!LOCATION_OWNERS.has(self)) throw new TypeError('Illegal invocation');
+    };
+    const named = (fn: Any, name: string, length: number): Any => {
+      Object.defineProperty(fn, 'name', { value: name });
+      Object.defineProperty(fn, 'length', { value: length });
+      return fn;
+    };
+    for (const key of Reflect.ownKeys(loc)) {
+      const d = Reflect.getOwnPropertyDescriptor(loc, key)!;
+      const label = typeof key === 'symbol' ? '' : key;
+      if (d.get || d.set) {
+        const { get, set } = d;
+        if (get) {
+          d.get = named(
+            function (this: Any) {
+              check(this);
+              return reflectApply(get, this, []);
+            },
+            `get ${label}`,
+            0,
+          );
+        }
+        if (set) {
+          d.set = named(
+            function (this: Any, v: Any) {
+              check(this);
+              return reflectApply(set, this, [v]);
+            },
+            `set ${label}`,
+            1,
+          );
+        }
+        Reflect.defineProperty(loc, key, d);
+      } else if (typeof d.value === 'function') {
+        const fn = d.value;
+        d.value = named(
+          function (this: Any, ...args: Any[]) {
+            check(this);
+            return reflectApply(fn, this, args);
+          },
+          fn.name,
+          fn.length,
+        );
+        Reflect.defineProperty(loc, key, d);
+      }
+    }
   };
   /** The `Location` of a window of another origin that this realm has
    *  nothing of but a way to send it (`go`): a parent's, a sibling's. */
@@ -21697,6 +21940,10 @@ export function installDom(
       return String(call('frameLocation', frame._id));
     };
     const go = (url: Any, replace = false): void => {
+      // a `USVString`, which a symbol is none of (WebIDL 3.2.10)
+      if (typeof url === 'symbol') {
+        throw new TypeError('Cannot convert a Symbol value to a string');
+      }
       // against the frame's address, not the page's: `?1` on a blank
       // frame is that blank's query, as a browser resolves a frame's
       // `location` — and encoding-parsed, in the encoding of the document
@@ -21820,6 +22067,7 @@ export function installDom(
       enumerable: true,
       configurable: true,
     });
+    brandedLocation(loc);
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
@@ -36963,8 +37211,14 @@ export function installDom(
 
   class AbstractRange {
     _id = 0;
+    /** The Attr a range is rooted at, where it is: an Attr has no children
+     *  and no length (DOM 4.4), so both points are it at 0, and the host,
+     *  which keeps a range by its nodes' ids, holds none of it (WPT's
+     *  Range-attribute-nodes). */
+    declare _attr: Any;
     /** The two boundary points, as the host has them now. */
     _points(): [Any, number, Any, number] {
+      if (this._attr) return [this._attr, 0, this._attr, 0];
       const [a, b, c, d] = String(call('rangeGet', this._id)).split(',');
       return [wrap(Number(a)), Number(b), wrap(Number(c)), Number(d)];
     }
@@ -36981,6 +37235,7 @@ export function installDom(
       return this._points()[3];
     }
     get collapsed(): boolean {
+      if (this._attr) return true;
       const [a, b, c, d] = String(call('rangeGet', this._id)).split(',');
       return a === c && b === d;
     }
@@ -36995,38 +37250,104 @@ export function installDom(
       held(this, Number(call('rangeNew', (rangeDocument ?? document)._id)));
     }
     get commonAncestorContainer(): Any {
+      if (this._attr) return this._attr;
       return wrap(Number(call('rangeCommon', this._id)));
     }
+    /** A boundary point set in an Attr, at 0, its length (DOM 4.5, "set the
+     *  start or end"): the other point is in another root, or the Attr too,
+     *  so both are it. Set in a node of the tree while rooted at an Attr,
+     *  the other point is in another root, and both are the new one. */
+    _setPoint(node: Any, offset: Any, start: boolean): void {
+      const at = Number(offset) >>> 0;
+      if (node instanceof Attr) {
+        if (at > 0) {
+          throw new DOMException(
+            `Failed to execute '${start ? 'setStart' : 'setEnd'}' on 'Range': There is no child at offset ${at}.`,
+            'IndexSizeError',
+          );
+        }
+        this._attr = node;
+        return;
+      }
+      if (this._attr) {
+        const id = idOf(node);
+        call('rangeSet', this._id, id, at, true);
+        call('rangeSet', this._id, id, at, false);
+        this._attr = null;
+        return;
+      }
+      call('rangeSet', this._id, idOf(node), at, start);
+    }
     setStart(node: Any, offset: Any): void {
-      call('rangeSet', this._id, idOf(node), Number(offset) >>> 0, true);
+      this._setPoint(node, offset, true);
     }
     setEnd(node: Any, offset: Any): void {
-      call('rangeSet', this._id, idOf(node), Number(offset) >>> 0, false);
+      this._setPoint(node, offset, false);
+    }
+    /** What is beside an Attr, which has no parent (DOM 4.5). */
+    _beside(node: Any, what: string): void {
+      if (node instanceof Attr) {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'Range': the given Node has no parent.`,
+          'InvalidNodeTypeError',
+        );
+      }
     }
     setStartBefore(node: Any): void {
+      this._beside(node, 'setStartBefore');
       call('rangeBeside', this._id, idOf(node), 'startBefore');
+      this._attr = null;
     }
     setStartAfter(node: Any): void {
+      this._beside(node, 'setStartAfter');
       call('rangeBeside', this._id, idOf(node), 'startAfter');
+      this._attr = null;
     }
     setEndBefore(node: Any): void {
+      this._beside(node, 'setEndBefore');
       call('rangeBeside', this._id, idOf(node), 'endBefore');
+      this._attr = null;
     }
     setEndAfter(node: Any): void {
+      this._beside(node, 'setEndAfter');
       call('rangeBeside', this._id, idOf(node), 'endAfter');
+      this._attr = null;
     }
     collapse(toStart = false): void {
+      if (this._attr) return;
       call('rangeCollapse', this._id, !!toStart);
     }
     selectNode(node: Any): void {
+      this._beside(node, 'selectNode');
       call('rangeSelect', this._id, idOf(node), false);
+      this._attr = null;
     }
     selectNodeContents(node: Any): void {
+      if (node instanceof Attr) {
+        this._attr = node;
+        return;
+      }
       call('rangeSelect', this._id, idOf(node), true);
+      this._attr = null;
+    }
+    /** The root a range is in where it is an Attr's, or a node's root. */
+    _rootOf(node: Any): Any {
+      return node instanceof Attr ? node : node.getRootNode();
     }
     compareBoundaryPoints(how: Any, source: Any): number {
       if (!(source instanceof Range)) {
         throw new TypeError("parameter 2 is not of type 'Range'.");
+      }
+      if (this._attr || (source as Any)._attr) {
+        const a = this._attr ?? this.startContainer.getRootNode();
+        const b = (source as Any)._attr ?? source.startContainer.getRootNode();
+        if (a !== b) {
+          throw new DOMException(
+            "Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range.",
+            'WrongDocumentError',
+          );
+        }
+        return 0;
       }
       return Number(
         call(
@@ -37038,28 +37359,56 @@ export function installDom(
       );
     }
     deleteContents(): void {
+      if (this._attr) return;
       call('rangeDelete', this._id);
     }
     extractContents(): Any {
+      if (this._attr) return this._attr.ownerDocument.createDocumentFragment();
       return wrap(Number(call('rangeContents', this._id, true)));
     }
     cloneContents(): Any {
+      if (this._attr) return this._attr.ownerDocument.createDocumentFragment();
       return wrap(Number(call('rangeContents', this._id, false)));
     }
+    /** Nothing goes in a range rooted at an Attr, and an Attr goes in no
+     *  range (DOM 4.5, "insert"). */
+    _noAttr(node: Any, what: string): void {
+      if (this._attr || node instanceof Attr) {
+        throw new DOMException(
+          `Failed to execute '${what}' on 'Range': Nodes of type '#attribute' may not be inserted inside nodes of type '#element'.`,
+          'HierarchyRequestError',
+        );
+      }
+    }
     insertNode(node: Any): void {
+      this._noAttr(node, 'insertNode');
       call('rangeInsert', this._id, idOf(node));
     }
     surroundContents(node: Any): void {
+      this._noAttr(node, 'surroundContents');
       call('rangeSurround', this._id, idOf(node));
     }
     cloneRange(): Any {
-      return held(
+      const copy = held(
         Object.create(Range.prototype),
         Number(call('rangeClone', this._id)),
       );
+      if (this._attr) copy._attr = this._attr;
+      return copy;
     }
     detach(): void {}
     isPointInRange(node: Any, offset: Any): boolean {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        if (this._rootOf(node) !== root) return false;
+        if (Number(offset) >>> 0 > 0) {
+          throw new DOMException(
+            "Failed to execute 'isPointInRange' on 'Range': There is no child at that offset.",
+            'IndexSizeError',
+          );
+        }
+        return true;
+      }
       return !!call(
         'rangePoint',
         this._id,
@@ -37069,14 +37418,35 @@ export function installDom(
       );
     }
     comparePoint(node: Any, offset: Any): number {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        if (this._rootOf(node) !== root) {
+          throw new DOMException(
+            "Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree.",
+            'WrongDocumentError',
+          );
+        }
+        if (Number(offset) >>> 0 > 0) {
+          throw new DOMException(
+            "Failed to execute 'comparePoint' on 'Range': There is no child at that offset.",
+            'IndexSizeError',
+          );
+        }
+        return 0;
+      }
       return Number(
         call('rangePoint', this._id, idOf(node), Number(offset) >>> 0, true),
       );
     }
     intersectsNode(node: Any): boolean {
+      if (this._attr || node instanceof Attr) {
+        const root = this._attr ?? this.startContainer.getRootNode();
+        return this._rootOf(node) === root;
+      }
       return !!call('rangeIntersects', this._id, idOf(node));
     }
     override toString(): string {
+      if (this._attr) return '';
       return String(call('rangeText', this._id));
     }
     /** Where the range's text is drawn, a rectangle a line, as the
@@ -40906,7 +41276,7 @@ export function installDom(
       return String(call('location'));
     },
     set href(v: Any) {
-      isLocation(this);
+      isLocation(this, true);
       navigateDocument(
         locationUrl(v, "Failed to set the 'href' property"),
         false,
@@ -40917,7 +41287,7 @@ export function installDom(
       navigateDocument(locationUrl(url, "Failed to execute 'assign'"), false);
     },
     replace(url: Any): void {
-      isLocation(this);
+      isLocation(this, true);
       navigateDocument(locationUrl(url, "Failed to execute 'replace'"), true);
     },
     // another document, which unloads this one — but `navigate` fires first
@@ -40941,8 +41311,13 @@ export function installDom(
   });
   /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
    *  but this realm's `location`, a `TypeError`. */
-  function isLocation(self: Any): void {
+  function isLocation(self: Any, across = false): void {
     if (self !== location && self !== locationOwn) {
+      // another window's `Location`, which is one, and which a member
+      // another origin may not reach refuses for being of another origin
+      // (HTML 7.2.4: a `SecurityError`, of this realm's)
+      const sameOrigin = LOCATIONS_ACROSS.get(self);
+      if (sameOrigin && !across && !sameOrigin()) throw crossOrigin();
       throw new TypeError('Illegal invocation');
     }
   }
@@ -47824,6 +48199,9 @@ export function installDom(
   });
   const deserializeClone = (text: string): Any =>
     remake(JSON.parse(text), new Map());
+  /** What a worklet's scope posts comes from: a scope of the document's,
+   *  in its agent cluster, which writes no cluster of its own. */
+  const WORKLET_ACROSS: Across = { key: 'tworklet', send: () => {} };
   /** A property made an object's own, as structured deserialization makes
    *  each (CreateDataProperty), past a setter or a value a prototype has:
    *  assigned, `id` reached a setter on `Object.prototype`, and
@@ -57170,6 +57548,11 @@ export function installDom(
     /** Where the document was scrolled to as it left the entry (HTML
      *  7.4.1, "scroll position data"), which going back to it restores. */
     scroll?: [number, number];
+    /** Its scroll restoration mode is `manual` (HTML 7.4.1): `history.
+     *  scrollRestoration` is the current entry's, a same-document push or
+     *  replace copies it, and a traversal to the entry restores where it was
+     *  scrolled to only where it is `auto`. A new document's is `auto`. */
+    manual?: boolean;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -57303,9 +57686,10 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
-    /** `history.scrollRestoration`: whether a traversal restores where the
-     *  entry it goes to was scrolled to. */
-    restoration: 'auto' | 'manual';
+    /** How many navigations to another document the session has started,
+     *  which a `javascript:` URL whose task has yet to run gives way to
+     *  where one starts after it (`navigateToJavascript`). */
+    leftFor?: number;
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
@@ -58635,6 +59019,9 @@ export function installDom(
     );
     entry.state = state;
     entry.navState = navState;
+    // its scroll restoration mode is the one it leaves (HTML 7.4.6.2, "URL
+    // and history update steps")
+    if (old.manual) entry.manual = true;
     let dropped: SessionEntry[];
     // the other navigables' entries a push clears, told after its own
     let others = (): void => {};
@@ -58711,13 +59098,20 @@ export function installDom(
     url: string,
     toTop?: () => void,
   ): boolean => {
-    let name = hashOf(url).slice(1);
+    // the fragment as written, and only then percent-decoded (HTML 7.4.6.3,
+    // "find a potential indicated element"): `#a%20b` is the element whose
+    // id is `a%20b` where there is one, ahead of one whose id is `a b`
+    const raw = hashOf(url).slice(1);
+    let decoded = raw;
     try {
-      name = decodeURIComponent(name);
+      decoded = decodeURIComponent(raw);
     } catch {}
-    const el =
+    const find = (name: string): Any =>
       (name && doc.getElementById(name)) ||
-      (name && doc.querySelector(`a[name="${cssEscape(name)}"]`));
+      (name && doc.querySelector(`a[name="${cssEscape(name)}"]`)) ||
+      null;
+    const name = decoded;
+    const el = find(raw) || (decoded !== raw ? find(decoded) : null);
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) el.scrollIntoView?.();
@@ -58948,6 +59342,11 @@ export function installDom(
         s.ctx.ran?.();
       }
     };
+    // a later navigation of the navigable to another document takes its
+    // place before its task runs (HTML 7.4.2.2, "navigate to a javascript:
+    // URL": the ongoing navigation is no longer its navigation ID), and
+    // another `javascript:` URL does not
+    const left = s.leftFor ?? 0;
     if (now) queueMicrotask(run);
     else {
       call('loadDelayed', true);
@@ -58955,6 +59354,7 @@ export function installDom(
     }
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
+      if ((s.leftFor ?? 0) !== left) return;
       const value = s.ctx.evaluate?.(javascriptSource(url));
       if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
         // the documents it unloads are not asked first: no `beforeunload`
@@ -59029,6 +59429,9 @@ export function installDom(
     // a `submit()` aimed at a frame is where the frame goes, as every
     // engine has it
     if (!fragment && !downloading) cancelPlanned(s);
+    // and the `javascript:` URL it was sent to before, whose task has yet
+    // to run (`navigateToJavascript`)
+    if (!fragment) s.leftFor = (s.leftFor ?? 0) + 1;
     // a fragment navigation no `navigate()` started — `location`'s, a
     // link's — keeps the Navigation API state the entry it leaves has
     // (HTML 7.4.2.2, "navigate": a null state is the active entry's)
@@ -59748,7 +60151,7 @@ export function installDom(
           );
           // where it was scrolled to, as it is restored (HTML 7.4.6.3,
           // "restore persisted state"), unless a handler has it
-          if (!intercepted && s.restoration === 'auto' && target.scroll) {
+          if (!intercepted && !target.manual && target.scroll) {
             s.ctx.scrollTo(target.scroll[0], target.scroll[1]);
           }
           queueHashChange(s, fromUrl, target.url);
@@ -60256,6 +60659,7 @@ export function installDom(
     scroll: Array.isArray(r.scroll)
       ? [Number(r.scroll[0]) || 0, Number(r.scroll[1]) || 0]
       : undefined,
+    ...(r.manual === true ? { manual: true } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -60276,6 +60680,7 @@ export function installDom(
     state: e.state,
     navState: e.navState ?? null,
     scroll: e.scroll ?? null,
+    ...(e.manual ? { manual: true } : {}),
     mine: !e.other,
   });
 
@@ -60318,12 +60723,14 @@ export function installDom(
       return historyStateOf(currentOf(historyOf(this)));
     }
     get scrollRestoration(): string {
-      return historyOf(this).restoration;
+      return currentOf(historyOf(this)).manual ? 'manual' : 'auto';
     }
     set scrollRestoration(value: Any) {
       const s = historyOf(this);
       const v = str(value);
-      if (v === 'auto' || v === 'manual') s.restoration = v;
+      if (v !== 'auto' && v !== 'manual') return;
+      currentOf(s).manual = v === 'manual';
+      persist(s);
     }
     back(): void {
       const s = historyOf(this);
@@ -60352,6 +60759,69 @@ export function installDom(
     value: 'History',
     configurable: true,
   });
+  // a `History` of another realm of the page's — a same-origin frame's — is
+  // one too, and a member called on it acts in its own realm (HTML 7.4.3,
+  // the relevant realm's): `History.prototype.go.call(frame.history, 0)`
+  // reloads the frame. Its realm's own member is on its prototype
+  const inOtherRealm = (
+    h: Any,
+    name: string,
+    kind: 'get' | 'set' | 'value',
+  ) => {
+    if (historySessions.has(h) || h === null || typeof h !== 'object') {
+      return null;
+    }
+    const proto = Object.getPrototypeOf(h);
+    if (!proto || proto === History.prototype) return null;
+    const d = Object.getOwnPropertyDescriptor(proto, name);
+    const theirs = d?.[kind];
+    if (typeof theirs !== 'function') return null;
+    if (proto[Symbol.toStringTag] !== 'History') return null;
+    return theirs;
+  };
+  for (const name of Object.getOwnPropertyNames(History.prototype)) {
+    if (name === 'constructor') continue;
+    const d = Object.getOwnPropertyDescriptor(History.prototype, name)!;
+    const forward = (kind: 'get' | 'set' | 'value', ours: Any) =>
+      function (this: Any, ...args: Any[]): Any {
+        const theirs = inOtherRealm(this, name, kind);
+        return reflectApply(theirs ?? ours, this, args);
+      };
+    if (typeof d.value === 'function') {
+      const ours = d.value;
+      d.value = { [name]: forward('value', ours) }[name];
+      // of the IDL's length: `pushState`'s and `replaceState`'s URL is
+      // optional
+      Object.defineProperty(d.value, 'length', {
+        value:
+          name === 'pushState' || name === 'replaceState' ? 2 : ours.length,
+      });
+    } else {
+      if (d.get) {
+        const ours = d.get;
+        d.get = Object.getOwnPropertyDescriptor(
+          {
+            get [name]() {
+              return reflectApply(forward('get', ours), this, []);
+            },
+          },
+          name,
+        )!.get;
+      }
+      if (d.set) {
+        const ours = d.set;
+        d.set = Object.getOwnPropertyDescriptor(
+          {
+            set [name](v: Any) {
+              reflectApply(forward('set', ours), this, [v]);
+            },
+          },
+          name,
+        )!.set;
+      }
+    }
+    Object.defineProperty(History.prototype, name, d);
+  }
 
   /** A window's session history, and its `history` and `navigation`. */
   const makeSession = (
@@ -60363,7 +60833,6 @@ export function installDom(
       entries: [{ ...sessionEntry(ctx.url(), undefined, 0), step: 0 }],
       index: 0,
       ongoing: null,
-      restoration: 'auto',
       focusChanged: false,
       transition: null,
       activation: null,
@@ -64365,8 +64834,21 @@ export function installDom(
   /** A command where no field has the focus: made by the specification's
    *  algorithms at the selection, and told as an `input` at the editing
    *  host it changed. */
+  /** Whether a page's `execCommand` is running, the events it tells
+   *  included: one made from inside it does nothing and answers false, as
+   *  Blink and Gecko have it (WPT's recursive-exec-command-calls,
+   *  w3c/editing#200). */
+  let execRunning = false;
   const editingCommand = (doc: Any, name: string, value: string): boolean => {
-    if (doc !== document) return false;
+    if (doc !== document || execRunning) return false;
+    execRunning = true;
+    try {
+      return editingCommandNow(name, value);
+    } finally {
+      execRunning = false;
+    }
+  };
+  const editingCommandNow = (name: string, value: string): boolean => {
     const E = EDITING();
     if (name === 'selectall') {
       if (!E.queryCommandEnabled(name)) return false;
@@ -64676,11 +65158,18 @@ export function installDom(
       at?.localName === 'textarea' ||
       (at?.localName === 'input' && selects(at))
     ) {
-      return at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      const own = at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
+      // where nothing is selected in it, the document's selection a page
+      // set since, as Chromium copies its frame's selection
+      if (own || !selection._range || selection._range.collapsed) return own;
     }
-    // `_range` first: it tells the host of a selection this realm made
+    // `_range` first: it tells the host of a selection this realm made;
+    // and the text as a selection serializes it, line breaks between its
+    // blocks and all, which core's copy of the node's text runs together
+    // (WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-
+    // content)
     if (!selection._range) return '';
-    return str(call('selectedText') ?? '') || selection.toString();
+    return selection.toString() || str(call('selectedText') ?? '');
   };
 
   /** A paste no listener cancelled: into the field that has the focus, or
@@ -66785,9 +67274,19 @@ export function installDom(
   // an address assigned to it is a navigation, as `location.href = …` is:
   // a data property took the string in place of the location, and every
   // read of it after was the string's
+  // called on another window of this realm's, a frame's, it is that
+  // window's location it reads and sets, which the window holds as its own
+  // (`frameWindowOf`)
   Object.defineProperty(G, 'location', {
-    get: branded(() => workerLocation ?? location, 'get location'),
-    set: branded((v: Any) => {
+    get: branded(function (this: Any) {
+      if (this && this !== G) return Reflect.get(this, 'location', this);
+      return workerLocation ?? location;
+    }, 'get location'),
+    set: branded(function (this: Any, v: Any) {
+      if (this && this !== G) {
+        Reflect.set(this, 'location', v, this);
+        return;
+      }
       if (!workerLocation) location.href = v;
     }, 'set location'),
     configurable: false,
@@ -68145,6 +68644,13 @@ export function installDom(
     // a stop while the document is parsed aborts its parser, after which
     // `open` does nothing to it (HTML 8.4.2, "active parser was aborted")
     if (document._ready === 'loading') document._parserAborted = true;
+    // and a document not yet completely loaded is aborted (HTML 7.4.2.4,
+    // "abort a document"): it is complete when its load would have ended,
+    // and hears no `load` and no `pageshow`, as every engine has it (WPT's
+    // window-stop-in-image-load-handler)
+    if (document._ready !== 'complete' || !completelyLoaded) {
+      document._loadAborted = true;
+    }
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
@@ -69727,8 +70233,18 @@ export function installDom(
         port._other = { _deliver: (data: Any) => post(data), _closed: false };
         return port;
       },
-      serialize: (value: Any) => serializeClone(value),
-      deserialize: (text: string) => deserializeClone(text),
+      // a message, which a WebAssembly.Module may be, to and from a scope
+      // of the document's own agent cluster (\`J\`)
+      serialize: (value: Any) => {
+        serializingMessage = true;
+        try {
+          return serializeClone(value);
+        } finally {
+          serializingMessage = false;
+        }
+      },
+      deserialize: (text: string) =>
+        remake(JSON.parse(text), new Map(), WORKLET_ACROSS),
     });
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
@@ -72669,6 +73185,10 @@ export function installDom(
       // which its `load` taking the `<meta>` out does not undo, and one
       // its `load` put in
       declarativeRefresh(document, pageSession.session, navigation);
+      if (document._loadAborted) {
+        completelyLoaded = true;
+        return true;
+      }
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
@@ -72716,7 +73236,11 @@ export function installDom(
   });
   /** `pageshow`, not persisted, where the document is not shown yet. */
   const pageShown = (): void => {
-    if (!document._pageShowing && !document._unloaded) {
+    if (
+      !document._pageShowing &&
+      !document._unloaded &&
+      !document._loadAborted
+    ) {
       document._pageShowing = true;
       dispatchOverridden(
         windowTarget,

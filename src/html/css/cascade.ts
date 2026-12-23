@@ -312,6 +312,10 @@ const FONT_PARENT_UNITS = new Set([
   'font-size-adjust',
   'font-feature-settings',
   'font-variation-settings',
+  // and what names a palette or an alternate, as an `ident()` in it reads
+  // its lengths (WPT's using-font-relative-units-in-font-properties)
+  'font-palette',
+  'font-variant-alternates',
 ]);
 
 /** Where a declaration came from. Higher wins before specificity is asked. */
@@ -9574,6 +9578,13 @@ export class Cascade {
       size,
       (name) => style.custom?.get(name),
       (text) => {
+        // a `var()` in a length it compares with is the container's too
+        // (WPT's var-evaluation, w3c/csswg-drafts#8088)
+        if (hasVar(text)) {
+          const out = substitute(text, style.custom ?? this._registeredBase);
+          if (out === null) return null;
+          text = out;
+        }
         // a query's relative lengths are the container's (3.2), and its
         // lengths at the container's zoom, since its size is: a query is
         // in the container's CSS pixels (CSS Viewport 1, 5)
@@ -9693,7 +9704,14 @@ export class Cascade {
     if (!stylesOf) return null;
     for (let at = self ? el : flatParentOf(el); at; at = flatParentOf(at)) {
       const style = stylesOf(at);
-      if (!style) continue;
+      if (!style) {
+        // an element of a drawing has no style of its own here, and one
+        // that declares itself a size container is the container a size
+        // query finds, which takes no size containment and never matches
+        // (WPT's never-match-container)
+        if (query.axes && this._drawingContainer(at, query)) return null;
+        continue;
+      }
       if (
         query.name !== null &&
         !` ${style.containerName} `.includes(` ${query.name} `)
@@ -9713,6 +9731,28 @@ export class Cascade {
       return [at, style];
     }
     return null;
+  }
+
+  /** Whether an element with no style, an SVG one in a drawing, declares
+   *  itself a container a size query would find: its last `container-type`
+   *  or `container` declaration a size one, and its name the query's. */
+  private _drawingContainer(el: Element, query: ContainerQuery): boolean {
+    if (namespaceOf(el) !== SVG_NS) return false;
+    let type = 'normal';
+    let names = '';
+    for (const d of this.declarationsOf(el).normal) {
+      const prop = d.prop.toLowerCase();
+      const v = d.value.trim().toLowerCase();
+      if (prop === 'container-type') type = v;
+      else if (prop === 'container-name') names = v;
+      else if (prop === 'container') {
+        const [n, t] = v.split('/');
+        names = n.trim();
+        type = t?.trim() ?? 'normal';
+      }
+    }
+    if (type !== 'size' && type !== 'inline-size') return false;
+    return query.name === null || ` ${names} `.includes(` ${query.name} `);
   }
 
   /** Whether any rule styles a `::scroll-button()`, whose state the

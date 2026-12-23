@@ -3493,6 +3493,12 @@ the two answered first. A frame the URL took out hears no `load`. So
 **every way such a URL ends tells `ran`**, refused or run, or the frame's
 `load`, and the page's with it, never comes. Its script sees the frame's own
 `frameElement` (`FRAME_OWN`), where the bare name read the page's null.
+A navigation to another document before that task runs takes its place
+(`Session.leftFor`, HTML 7.4.2.2's navigation ID): a link whose `onclick`
+sends its target frame to a `javascript:` URL goes to the link's `href`,
+and **anything new that starts a navigation of a session to another
+document counts in `leftFor`**, as `navigateTo` does. Another `javascript:`
+URL takes no place: a form's and a link's, one after the other, both run.
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
@@ -6861,6 +6867,11 @@ closes a way out a DOM binding opens by accident:
   **anything that asks whether a node is a doctype asks `isDoctype`**, never
   `instanceof ProcessingInstruction`. **An attribute's name goes through
   `_attrName`**: `toLowerCase()` on one made draw.io's `vertexLabel` unreadable.
+  An `Attr` is a `Node` (DOM 4.9), its prototype under `Node.prototype`, with
+  no host node behind it: so **an `Attr` answers every `Node` member that
+  would ask the host itself**, and what inserts a node or takes one as an
+  argument asks `instanceof Attr` before `idOf` (`notAttr`), or `_id` is
+  undefined and the op is handed nothing.
 - **A window with an opener is a realm in its opener's process**
   (`scripts/popups.ts` on the host, `scripts/windows.ts` in the page,
   `src/html/popups.ts` for the seam, docs/prd-popups.md). `window.open` answers
@@ -7260,7 +7271,11 @@ closes a way out a DOM binding opens by accident:
   acts on what it is called on, never on the window it was read from:
   YouTube binds a hidden `about:blank` frame's `history.replaceState` to
   the page's `history`, and one that kept its frame's session refused the
-  page's URL (`historyOf`). A mixin's members are each interface's own,
+  page's URL (`historyOf`). And one called on what another realm of the
+  page's made acts in that realm, as a member of its relevant realm's: a
+  `History` member called on a same-origin frame's `history` is handed to
+  that realm's own member (`inOtherRealm`), where this realm's session map
+  knows nothing of it. A mixin's members are each interface's own,
   never a class's between it and its parent: ParentNode's `children` was,
   Shady DOM's copy off `Element.prototype` was nothing, and YouTube's
   stamper stamped its masthead twice. **A new mixin is copied onto its
@@ -8114,6 +8129,22 @@ closes a way out a DOM binding opens by accident:
   frame whose document has not completely loaded is a replace too. **Anything
   new that navigates another origin's window from a realm says which**, or
   its next document comes by a push.
+  Its members are brand-checked as WebIDL's are (`brandedLocation`): read
+  through an object made of it, or for a receiver of a page's, a
+  `TypeError`. So **the proxy hands the location its receiver**, the target
+  for itself and anything else as it came, and **anything new on the object
+  goes on before `brandedLocation` wraps it**. The page's own `Location`
+  member called on a frame's of another origin is a `SecurityError`
+  (`isLocation`), and the page's `window.location` accessor called on a
+  frame's window is that window's.
+  What a window or a location of another origin hands out — `postMessage`,
+  `close`, `replace`, the accessors' getters and `href`'s setter — is made
+  once for each of them, named and of the length the IDL gives it, as a
+  realm's CrossOriginPropertyDescriptorMap holds it (HTML 7.2.3.4):
+  `crossOriginWindow` and `crossWindow` write their accessors as getters for
+  that, and `postMessage` is theirs, which forwards to `post()`, never the
+  function `post()` makes. **Anything new handed across origins is made
+  once, by name**.
 - **A window leaves its group by being a new one** (`coop.ts`,
   `WindowSlot.arrives`, docs/prd-popups.md). `Cross-Origin-Opener-Policy` is
   decided on the host, in the runner's constructor, before the document has a
@@ -8629,7 +8660,12 @@ order.
   current entry of its origin) — an index, a key looked up, `canGoBack`,
   `back()` — while `history` counts and steps through all of them; with no
   session the two are one list, which is why every test of a document's
-  own history passed either way. A frame's initial `about:blank` has its
+  own history passed either way. A scroll restoration mode is an entry's
+  (`SessionEntry.manual`, HTML 7.4.1), which a same-document push or replace
+  copies and a traversal reads, so **anything that makes a session record
+  of an entry keeps `manual`** (`sessionRecordOf`, `seedEntry`,
+  `writeSession`), or a page's `manual` comes back `auto` from a step.
+  A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
   not disabled**, and through the host's `frameNavigate` otherwise: the
@@ -9851,7 +9887,14 @@ a frame's view included. **Wait for the layout, never for a count of turns**: th
 the window's clock, a vertical blank away where the display paces it, and
 the eight `setImmediate`s the parse once waited were spent in a millisecond
 of it, so on an X server a page's first scripts measured a document laid
-out at one pixel, with `innerWidth` 0. Three more things:
+out at one pixel, with `innerWidth` 0. `onLoaded` can be told in the
+same pass as `onParsed`, so the page's `DOMContentLoaded` handlers run
+after `<Html>` said nothing was on its way: **the runner asks
+`loadHeldAgain` before it tells `load`**, and an image a handler put in,
+owed to the next update and in nothing pending yet, holds it until
+`<Html>` tells `onLoaded` again. And a `window.stop()` before the document
+has completely loaded aborts it (`_loadAborted`): it comes to `complete`
+and hears no `load` and no `pageshow`. Three more things:
 
 - **The engine's Node is written out** (`scripts/platform.ts`): `node:vm`,
   `node:util` and `node:worker_threads` are loaded with a specifier the
@@ -11165,6 +11208,13 @@ referrer-policy/css-integration/svg appends one 400px drawing a property,
 and every one past the fold asked for nothing. A rule's are still the
 paint's to ask, since no drawing's cascade runs before its paint, and so is
 anything a script names after the drawing was scanned.
+
+**A style's images are asked for as the boxes are built, used or not**
+(`_requestBackgrounds`, over `namesImages`), as a browser fetches what a
+computed style names: a background, a border image, a mask and a list image
+on what is no list item, whose marker asks for nothing. A list image
+inherits, so **anything new `namesImages` asks of an inherited property
+costs a request a box**, which the store answers from its first ask.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

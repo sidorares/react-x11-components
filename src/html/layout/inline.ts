@@ -1141,10 +1141,8 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
     const box = stack.pop()!;
     if (box.outOfFlow || box.isFloat) continue;
     if (box.kind === 'text') {
-      for (const char of box.text) {
-        if (STRONG_RTL.test(char)) return 'rtl';
-        if (STRONG_LTR.test(char)) return 'ltr';
-      }
+      const found = strongDirection(box.text);
+      if (found) return found;
       continue;
     }
     if (box.kind !== 'inline') continue;
@@ -1212,17 +1210,12 @@ function plaintextParagraphs(
     // one with none is left to right (UAX #9 P3), whatever the block's
     // direction, which its first paragraph may have given it
     let direction: 'ltr' | 'rtl' = 'ltr';
-    find: for (const item of group) {
+    for (const item of group) {
       if (item.kind !== 'text' || item.control) continue;
-      for (const char of item.run.text) {
-        if (STRONG_RTL.test(char)) {
-          direction = 'rtl';
-          break find;
-        }
-        if (STRONG_LTR.test(char)) {
-          direction = 'ltr';
-          break find;
-        }
+      const found = strongDirection(item.run.text);
+      if (found) {
+        direction = found;
+        break;
       }
     }
     if (direction !== own) differs = true;
@@ -1309,14 +1302,19 @@ function layoutParagraphs(
   return cut ? { lines, height: y, width, cut } : { lines, height: y, width };
 }
 
-/** A letter of a right-to-left script: Hebrew, Arabic and their kin (UAX
- *  #9's R and AL), and a letter of any other script, which reads left to
- *  right (L) — and the marks that are strong and no letter, RIGHT-TO-LEFT
- *  MARK and LEFT-TO-RIGHT MARK, which a `dir=auto` paragraph starts with to
- *  say its direction (WPT's text-align-start-009). */
-const STRONG_RTL =
-  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-const STRONG_LTR = /[\p{L}\u200e]/u;
+/** The direction a text's first strong letter gives, by its bidi class
+ *  (UAX #9 P2): L, or R or AL, and null where it has none. A neutral of
+ *  an Arabic or a Hebrew block, U+06E9's place of sajdah among them, is no
+ *  strong letter, where a range of the blocks took it for one. */
+function strongDirection(text: string): 'ltr' | 'rtl' | null {
+  const { getBidiCharTypeName } = bidiJs();
+  for (const letter of text) {
+    const type = getBidiCharTypeName(letter);
+    if (type === 'L') return 'ltr';
+    if (type === 'R' || type === 'AL') return 'rtl';
+  }
+  return null;
+}
 
 function layoutInlineIn(block: Box, options: InlineOptions): InlineResult {
   const result = layoutLines(block, options);
@@ -7267,6 +7265,15 @@ function collect(
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
+          if (
+            (run.underline || run.overline) &&
+            fonts &&
+            (child.style.writingMode === 'vertical-rl' ||
+              child.style.writingMode === 'vertical-lr') &&
+            child.style.textOrientation !== 'sideways'
+          ) {
+            sideRules(run, child, fonts);
+          }
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -10266,6 +10273,65 @@ export function runFor(
   // colours of the elements that set them (`decorate`)
   ruleRun(run, style);
   return run;
+}
+
+/**
+ * A vertical run's underline and overline on the sides of the line
+ * `text-underline-position` puts them (CSS Text Decoration 3, 2.4): an
+ * underline goes on the line's right where it says `right`, or says neither
+ * side in Japanese, Korean or Mongolian, whose underline is set on the
+ * right, and an overline then goes on the side it leaves. Only where the
+ * line's typography is vertical: set sideways, its underline is under it.
+ * The right is a vertical line's over side, so the underline is drawn where
+ * an overline is and the overline where an underline is: the frame draws
+ * both from the line's under and over sides (WPT's
+ * text-underline-position-vertical, -vertical-ja and -auto-001). Read from
+ * the element that set each, as `decorate` takes them.
+ */
+function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
+  const setter = (line: string): Box | null => {
+    let at: Box | null = text.parent;
+    while (at && !at.style.textDecorationLine.split(' ').includes(line)) {
+      at = at.parent;
+    }
+    return at;
+  };
+  const decorating = setter(run.underline ? 'underline' : 'overline');
+  if (!decorating) return;
+  const said = passiveValue(
+    decorating.style.passiveInherited,
+    'text-underline-position',
+  );
+  let right = said.includes('right');
+  if (!right && !said.includes('left')) {
+    let el: Box | null = decorating;
+    while (el && !el.el) el = el.parent;
+    right = !!el?.el && /^(?:ja|ko|mn)(?:-|$)/i.test(languageOf(el.el));
+  }
+  if (!right) return;
+  const { underline, underlineStyle, underlineThickness, overline } = run;
+  const { overlineStyle, overlineThickness } = run;
+  delete run.underline;
+  delete run.underlineStyle;
+  delete run.underlineThickness;
+  delete run.underlineOffset;
+  delete run.overline;
+  delete run.overlineStyle;
+  delete run.overlineThickness;
+  delete run.overlineAscent;
+  if (underline) {
+    run.overline = underline;
+    run.overlineStyle = underlineStyle;
+    run.overlineThickness = underlineThickness;
+    const at = setter('underline');
+    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+  }
+  if (overline) {
+    run.underline = overline;
+    run.underlineStyle = overlineStyle;
+    const band = overlineThickness ?? 1;
+    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+  }
 }
 
 /**

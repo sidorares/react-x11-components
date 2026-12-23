@@ -192,6 +192,7 @@ import {
   GENERATED_FROM,
   INLINE_OFFSETS,
   MOVED_OFF_LINES,
+  FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
   SHIFTED_LINES,
@@ -2159,6 +2160,12 @@ function layoutDocumentPass(
   if (body) STANDS_FOR_BODY.add(root);
   const own = standInHeight(tree, viewportHeight);
   if (own !== null && own.outer !== null) handPercentBase(root, own.inner);
+  // what a `<foreignObject>` holds is laid out in the object's rectangle,
+  // whose height its percentages are of, as Chromium has it (WPT's
+  // mask-clip-5: a `<div>` of `height: 100%` filled it)
+  else if (FOREIGN_ROOTS.has(root)) {
+    handPercentBase(root, Math.max(0, viewportHeight - root.verticalExtra));
+  }
   if (body || tree.impliedRoot) {
     // and is as wide as that element is, a block in a containing block the
     // viewport wide — the `<html>` implied around a body, with no edges
@@ -9898,7 +9905,13 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0
+    style.textIndent !== 0 ||
+    // `break-spaces` keeps its spaces where a line ends and breaks after
+    // each, so they hang nowhere, and the layout a block keeps has them as
+    // no-break spaces (`layoutBreakSpaces`), which read as one word: a
+    // table's cell read so was as wide as its whole text, and its table
+    // with it (WPT's ws-break-spaces-applies-to-006)
+    style.breakSpaces
   ) {
     return null;
   }
