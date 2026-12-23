@@ -1311,6 +1311,27 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame of another origin's window and location hand out methods and accessors of the IDL's names and lengths, the same each time", async () => {
+  // HTML 7.2.3.4, CrossOriginPropertyDescriptorMap: WPT's
+  // cross-origin-objects-function-{name,length,caching}
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="https://other.test/f.html" onload="' +
+      'var w = this.contentWindow, d = Object.getOwnPropertyDescriptor;' +
+      "document.getElementById('out').textContent = [w.postMessage.name, w.postMessage.length," +
+      " w.postMessage === w.postMessage, d(w, 'window').get.name, d(w, 'length').get === d(w, 'length').get," +
+      " w.location.replace.name, w.location.replace === w.location.replace, d(w.location, 'href').set.name].join('|')\"></iframe>",
+    { 'f.html': '<script>onmessage = function () {};</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'postMessage|1|true|get window|true|replace|true|set href',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran

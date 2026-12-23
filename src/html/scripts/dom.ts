@@ -21133,10 +21133,18 @@ export function installDom(
   };
   /** What a page may reach of another origin's window (HTML 7.2.3.1,
    *  CrossOriginProperties), and nothing else. */
-  const crossOriginWindow = (frame: Any, proxy: Any): Any => ({
-    window: proxy,
-    self: proxy,
-    frames: proxy,
+  const crossOriginWindow = (frame: Any, proxy: Any, post: () => Any): Any => ({
+    // accessors and methods of the names and lengths the IDL gives them,
+    // the same each time (HTML 7.2.3.4, CrossOriginPropertyDescriptorMap)
+    get window() {
+      return proxy;
+    },
+    get self() {
+      return proxy;
+    },
+    get frames() {
+      return proxy;
+    },
     get location() {
       return frameLocationOf(frame);
     },
@@ -21146,21 +21154,30 @@ export function installDom(
     get parent() {
       return windowOfDocument(frame.ownerDocument) ?? proxy;
     },
-    top: G,
-    opener: null,
+    get top() {
+      return G;
+    },
+    get opener() {
+      return null;
+    },
     get closed() {
       return !frame.isConnected;
     },
-    length: 0,
+    get length() {
+      return 0;
+    },
     close() {},
     // its document takes the focus, whichever realm runs it
     focus() {
       call('focusDocument', frame._id);
     },
     blur() {},
-    // nothing of another origin's runs here, so nothing hears it
-    postMessage() {
+    // to the realm that runs it, where one does, and else to nothing
+    postMessage(message: Any) {
+      const to = post();
+      if (to) return reflectApply(to, undefined, Array.from(arguments));
       messageRequired(arguments.length, 'Window');
+      void message;
     },
   });
   /** A frame's WindowProxy: the window of the document it holds now where
@@ -21362,7 +21379,10 @@ export function installDom(
     let cross: Any = null;
     proxy = windowProxy({
       current,
-      across: () => (cross ??= crossOriginWindow(frame, proxy)),
+      across: () =>
+        (cross ??= crossOriginWindow(frame, proxy, () =>
+          crossLinked.has(frame._id) ? postAcross(frame._id) : null,
+        )),
       post() {
         const linked = linkedFrames.get(frame._id);
         if (linked) return deliverInto(linked, 0, frame._id);
@@ -21489,7 +21509,17 @@ export function installDom(
           spec.reached?.(key, false);
           if (key === 'postMessage') {
             const post = spec.post();
-            if (post) return post;
+            // another origin's window's is its cross-origin method, the same
+            // each time (HTML 7.2.3.4), which posts as this one would
+            if (post) {
+              if (!current()) {
+                const others = across();
+                if (typeof others.postMessage === 'function') {
+                  return others.postMessage;
+                }
+              }
+              return post;
+            }
           }
           if (key === 'closed' && spec.closed()) return true;
           const win = current();
@@ -21600,8 +21630,23 @@ export function installDom(
    * configurable, since a property another origin is told of is.
    */
   const locationAcross = (own: Any, sameOrigin: () => boolean): Any => {
-    const replace = own.replace;
-    const setHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    // the functions another origin is handed, named as the IDL has them and
+    // the same each time (HTML 7.2.3.4, CrossOriginPropertyDescriptorMap)
+    const ownReplace = own.replace;
+    const ownSetHref = Object.getOwnPropertyDescriptor(own, 'href')!.set;
+    const replace = {
+      replace(url: Any) {
+        return reflectApply(ownReplace, own, [url]);
+      },
+    }.replace;
+    const setHref = Object.getOwnPropertyDescriptor(
+      {
+        set href(url: Any) {
+          reflectApply(ownSetHref!, own, [url]);
+        },
+      },
+      'href',
+    )!.set;
     const allowed = (key: PropertyKey): PropertyDescriptor | undefined =>
       key === 'href'
         ? {
