@@ -9578,6 +9578,13 @@ export class Cascade {
       size,
       (name) => style.custom?.get(name),
       (text) => {
+        // a `var()` in a length it compares with is the container's too
+        // (WPT's var-evaluation, w3c/csswg-drafts#8088)
+        if (hasVar(text)) {
+          const out = substitute(text, style.custom ?? this._registeredBase);
+          if (out === null) return null;
+          text = out;
+        }
         // a query's relative lengths are the container's (3.2), and its
         // lengths at the container's zoom, since its size is: a query is
         // in the container's CSS pixels (CSS Viewport 1, 5)
