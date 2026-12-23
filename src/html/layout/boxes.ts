@@ -9005,7 +9005,9 @@ function namesImages(style: ComputedStyle): boolean {
     // what a browser fetches as the style is computed, used or not: a list
     // image on what is no list item, which a list item's marker asks for
     // itself (`_contentImages`)
-    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null)
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null) ||
+    // and a `filter` that names another document's `<filter>`
+    !!style.filter?.some((f) => f.fn === 'url' && f.url[0] !== '#')
   );
 }
 
