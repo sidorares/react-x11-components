@@ -68545,6 +68545,13 @@ export function installDom(
     // a stop while the document is parsed aborts its parser, after which
     // `open` does nothing to it (HTML 8.4.2, "active parser was aborted")
     if (document._ready === 'loading') document._parserAborted = true;
+    // and a document not yet completely loaded is aborted (HTML 7.4.2.4,
+    // "abort a document"): it is complete when its load would have ended,
+    // and hears no `load` and no `pageshow`, as every engine has it (WPT's
+    // window-stop-in-image-load-handler)
+    if (document._ready !== 'complete' || !completelyLoaded) {
+      document._loadAborted = true;
+    }
     const s = pageSession.session;
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
@@ -73079,6 +73086,10 @@ export function installDom(
       // which its `load` taking the `<meta>` out does not undo, and one
       // its `load` put in
       declarativeRefresh(document, pageSession.session, navigation);
+      if (document._loadAborted) {
+        completelyLoaded = true;
+        return true;
+      }
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
@@ -73126,7 +73137,11 @@ export function installDom(
   });
   /** `pageshow`, not persisted, where the document is not shown yet. */
   const pageShown = (): void => {
-    if (!document._pageShowing && !document._unloaded) {
+    if (
+      !document._pageShowing &&
+      !document._unloaded &&
+      !document._loadAborted
+    ) {
       document._pageShowing = true;
       dispatchOverridden(
         windowTarget,

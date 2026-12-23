@@ -16535,6 +16535,49 @@ test('a History method acts on the history it is called on, whichever window it 
   );
 });
 
+test('window.stop() before a document has completely loaded aborts it: it comes to complete, and hears no load and no pageshow', async () => {
+  // HTML 7.4.2.4, "abort a document" (WPT's
+  // window-stop-in-image-load-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'addEventListener("load", function () { r.push("load"); });' +
+      'addEventListener("pageshow", function () { r.push("pageshow"); });' +
+      'document.addEventListener("DOMContentLoaded", function () {' +
+      '  r.push("ready " + document.readyState); stop();' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.concat(document.readyState).join("|");' +
+      '  }, 100);' +
+      '});' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ready interactive|complete',
+  );
+});
+
+test('an image a DOMContentLoaded handler puts in holds the load, which comes after it', async () => {
+  // HTML 13.2.7, "the end": `<Html>` had said everything was in before the
+  // handler ran (WPT's window-stop-in-image-load-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'addEventListener("load", function () {' +
+      '  r.push("load"); document.getElementById("out").textContent = r.join("|");' +
+      '});' +
+      'document.addEventListener("DOMContentLoaded", function () {' +
+      '  var img = document.createElement("img");' +
+      '  img.onload = function () { r.push("image"); };' +
+      '  img.src = "https://example.test/late.png";' +
+      '  document.body.append(img);' +
+      '});' +
+      '</script>',
+    { images: { 'https://example.test/late.png': solidPng(2, 2, [0, 0, 0]) } },
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'image|load');
+});
+
 test('window.stop() aborts an ongoing navigation: its signal, after dispatch and inside navigate, and an intercept’s finished', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +

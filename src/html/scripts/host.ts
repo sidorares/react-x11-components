@@ -1184,6 +1184,10 @@ export interface HandleInternals {
   /** The script the parse waits at has run, and the parse goes on
    *  (`HtmlViewNode.parserResume`). */
   parserResume(script: Element): void;
+  /** Whether what the document's scripts asked for since `onLoaded` was
+   *  told still holds its `load`, which is told again once it is in
+   *  (`HtmlViewNode.loadHeldAgain`). */
+  loadHeldAgain?(): boolean;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
