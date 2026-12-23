@@ -824,6 +824,30 @@ test('a panner pans a source by its azimuth from the listener with equal power, 
   ]);
 });
 
+test('cancelAndHoldAtTime ends a ramp under way where it is, and holds what came before an event at its time', async () => {
+  // Web Audio 1, 1.6.2, as WPT's audioparam-cancel-and-hold has it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 4096, 4096);
+    const a = new ConstantSourceNode(ctx, { offset: 0 });
+    a.offset.setValueAtTime(0, 0);
+    a.offset.linearRampToValueAtTime(1, 1);
+    a.offset.cancelAndHoldAtTime(0.5);
+    a.connect(ctx.destination);
+    a.start();
+    const ramp = (await ctx.startRendering()).getChannelData(0);
+    const ctx2 = new OfflineAudioContext(1, 4096, 4096);
+    const c = new ConstantSourceNode(ctx2, { offset: 0 });
+    c.offset.setValueAtTime(0.5, 0);
+    c.offset.setValueCurveAtTime([-1, 1], 0.5, 0.1);
+    c.offset.cancelAndHoldAtTime(0.5);
+    c.connect(ctx2.destination);
+    c.start();
+    const curve = (await ctx2.startRendering()).getChannelData(0);
+    out([ramp[1024], ramp[2048], ramp[4000], curve[2048], curve[2300]]);
+  `);
+  assert.deepEqual(r, [0.25, 0.5, 0.5, 0.5, 0.5]);
+});
+
 test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
   // WPT's webaudio destination, ctor-channelsplitter, ctor-channelmerger,
   // ctor-dynamicscompressor, ctor-convolver, ctor-panner,
