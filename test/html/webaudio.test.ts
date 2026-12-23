@@ -1797,7 +1797,7 @@ test("an audio worklet's stacks hold its own frames, and none of the host's", as
     assert.ok(!stack.includes(process.cwd()), all);
   }
   // each the module's own frames, at its blob URL
-  assert.match(stacks.constructor, /blob:/, all);
+  assert.match(String(stacks.constructor), /blob:/, all);
   assert.ok(stacks.formatted.startsWith('mine|blob:'), all);
 });
 
