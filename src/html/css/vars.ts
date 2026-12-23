@@ -203,7 +203,9 @@ export function customProperties(
     // one with a `var()` in it is computed once it is substituted
     out.own.set(
       name,
-      hasVar(value) ? value : (computed(name, value) ?? unset(name)),
+      hasVar(value) || hasIdentFunction(value)
+        ? value
+        : (computed(name, value) ?? unset(name)),
     );
     if (tainted?.has(name)) taint(name);
   }
@@ -232,7 +234,7 @@ export function customProperties(
     state.set(name, false);
     stack.push(name);
     const raw = out.own.get(name);
-    if (raw && hasVar(raw)) {
+    if (raw && (hasVar(raw) || hasIdentFunction(raw))) {
       // tainted as a whole where anything it was made from was
       const before = taints;
       // an `inherit()` finds the parent's, its own name's where it names
@@ -522,6 +524,12 @@ function identOf(
       name += unescapeName(arg.slice(1, arg.endsWith(arg[0]) ? -1 : undefined));
     } else if (/^[+-]?\d+$/.test(arg)) {
       name += String(Number(arg));
+    } else if (/^ident\(/i.test(arg)) {
+      // one in another's argument is the name it comes to (WPT's
+      // ident-function-substitution)
+      const inner = resolveIdentFunctions(arg, integer);
+      if (inner === null) return null;
+      name += unescapeName(inner);
     } else if (/^[\w-]+\(/.test(arg)) {
       const n = integer(arg);
       if (n === null || !Number.isFinite(n)) return null;

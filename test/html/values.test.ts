@@ -6699,11 +6699,16 @@ test("an ident() a custom property's substitution brings together computes to th
       ['--d', 'ident(var(--s))'],
       ['--n', 'ident("item-" var(--i))'],
       ['--i', '3'],
+      // with no var() in it, one in another's argument, and one that is
+      // no name, which leaves the property invalid
+      ['--x', 'ident("x")'],
+      ['--m', 'ident(ident("my") ident("name"))'],
+      ['--bad', 'ident(5px)'],
     ]),
     parent,
   );
   assert.deepEqual(
-    ['--d', '--n'].map((name) => own.get(name)),
-    ['foo', 'item-3'],
+    ['--d', '--n', '--x', '--m', '--bad'].map((name) => own.get(name)),
+    ['foo', 'item-3', 'x', 'myname', undefined],
   );
 });
