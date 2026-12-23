@@ -1097,3 +1097,30 @@ scripted(
     }
   },
 );
+
+scripted(
+  "a script a blob URL names is held to the document's policies, where a blob URL matches no 'self' and no *",
+  async () => {
+    // read from the realm that made it, the blob went past them (CSP 3,
+    // 6.7.2.5 and 6.7.2.7; WPT's blob-urls-do-not-match-self and
+    // script-src-wildcards-disallowed)
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="script-src 'self' * 'nonce-n'">${LISTEN}`,
+      `<script nonce="n">
+     window.ran = false;
+     var s = document.createElement('script');
+     s.src = URL.createObjectURL(new Blob(['window.ran = true'], { type: 'text/javascript' }));
+     s.onerror = function () { setTimeout(function () {
+       console.log('done ' + JSON.stringify([window.ran, seen.map(function (v) { return v[1]; })]));
+     }, 50); };
+     s.onload = function () { console.log('done ' + JSON.stringify([window.ran, []])); };
+     document.body.appendChild(s);
+     </script>`,
+    );
+    assert.deepEqual(JSON.parse(await page.until('done')), [
+      false,
+      ['script-src-elem'],
+    ]);
+    page.unmount();
+  },
+);
