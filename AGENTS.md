@@ -10223,6 +10223,13 @@ Letters spaced apart take no optional ligature, which comes between the two (CSS
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 
+**A font-relative length in what picks a face is the parent's font's**
+(`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,
+`font-style`, `font-stretch`, `font-size-adjust` and the two settings read
+`em`, `ex`, `cap`, `ch` and `ic` as `font-size` does, in the second pass as
+much as in the first, or the face is measured in itself. **A property that
+picks the face joins `FONT_PARENT_UNITS`.**
+
 **An element's `font-size-adjust` sets its text at a size of its own, and
 nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
 The cascade works it out as a style is finished (`_settleAdjust`): the first available font's metric over `font-size`, against the aspect the property says, a `from-font` made the number it is so that a child inherits it.

@@ -5763,7 +5763,7 @@ export function applyDeclaration(
       return;
     }
     case 'font-stretch': {
-      const stretch = parseStretch(value);
+      const stretch = parseStretch(value, false, ctx);
       if (stretch !== null) style.fontStretch = stretch;
       return;
     }
