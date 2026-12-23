@@ -55,6 +55,16 @@ test('innerText collapses white space as it is drawn and breaks lines around blo
   ]);
 });
 
+test('innerText keeps each segment break pre-line keeps, one a text node ends with among them', async () => {
+  // WPT's innertext-whitespace-pre-line: a node that ends in a line feed
+  // and spaces, before a comment, keeps its line feed
+  const out = await innerTexts([
+    '<div style="white-space:pre-line">two\n   <!-- c -->\n three</div>',
+    '<div style="white-space:pre-line">abc <br>def</div>',
+  ]);
+  assert.deepEqual(out, ['two\n\nthree', 'abc\ndef']);
+});
+
 test('innerText leaves out what is hidden or not rendered', async () => {
   const out = await innerTexts([
     '<div>123<span style="display:none">abc</span></div>',

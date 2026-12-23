@@ -157,7 +157,7 @@ test('a bitmap is a PNG: convertToBlob, toBlob and toDataURL, which a decoder re
       'function b64(bytes) { var s = ""; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }' +
       'var oc = new OffscreenCanvas(3, 2); var x = oc.getContext("2d");' +
       'x.fillStyle = "#ff0000"; x.fillRect(0, 0, 1, 2); x.fillStyle = "rgba(0, 0, 255, 0.5)"; x.fillRect(1, 0, 1, 2);' +
-      'oc.convertToBlob({ type: "image/jpeg", quality: 0.5 }).then(function (blob) {' +
+      'oc.convertToBlob({ type: "image/webp", quality: 0.5 }).then(function (blob) {' +
       '  return blob.arrayBuffer().then(function (buf) { var bytes = new Uint8Array(buf);' +
       '    log("blob", blob instanceof Blob, blob.type, hex(bytes)); log("png", b64(bytes)); }); });' +
       'new OffscreenCanvas(0, 4).convertToBlob().catch(function (e) { log("empty", e.name); });' +

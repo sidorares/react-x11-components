@@ -1311,6 +1311,34 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
+  // CSSOM 9's resolved values: a percentage height is the used one (WPT's
+  // quirks/percentage-height-calculation, which writes its frames)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:100px;height:200px"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.open();' +
+      '  w.document.write("<!doctype html><div style=\\"height:80px\\"><div id=t style=\\"height:50%\\"></div></div>");' +
+      '  w.document.close();' +
+      '  var tries = 0; (function look() {' +
+      '    var h = w.getComputedStyle(w.document.getElementById("t")).height;' +
+      '    if (h === "40px" || ++tries > 50) document.getElementById("out").textContent = h;' +
+      '    else setTimeout(look, 20); })(); };' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '40px',
+    logs.join('\n'),
+  );
+});
+
 test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
   // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
   // `allow` turns `media-playback-while-not-visible` off
@@ -6254,6 +6282,24 @@ test('Select All selects what a modal dialog holds while one is open, and the bo
   );
   await settle();
   assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
+});
+
+test("the editing commands are an HTML document's, and every one of them throws InvalidStateError in an XML one", async () => {
+  // HTML 6.9.2 (WPT's user-interaction-editing-designMode-svg and -xml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString("<svg xmlns=\'http://www.w3.org/2000/svg\'/>", "image/svg+xml");' +
+      'var got = ["execCommand", "queryCommandSupported", "queryCommandEnabled", "queryCommandState",' +
+      '  "queryCommandIndeterm", "queryCommandValue"].map(function (m) {' +
+      '  try { x[m]("bold"); return "ran"; } catch (e) { return e.name; } });' +
+      'got.push(typeof document.queryCommandSupported("bold"));' +
+      'document.getElementById("out").textContent = got.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError boolean',
+  );
 });
 
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
@@ -15680,6 +15726,26 @@ test('a fragment navigation tells popstate at once, and hashchange a task on, on
       '3',
       'hash #foo',
     ].join('|'),
+  );
+});
+
+test("location.hash set to the fragment the address has, as parsed, navigates nowhere, and one that differs only in its escapes' case does", async () => {
+  // whatwg/html#7386 (WPT's same-hash): `te<st` parses to the `te%3Cst`
+  // there, and `te%3cst` is another fragment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onpopstate = function () { r.push("pop " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "te<st"; location.hash = "#te%3Cst"; location.hash = "te<st";' +
+      '  location.hash = "te%3cst";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'pop #te%3Cst|pop #te%3cst',
   );
 });
 

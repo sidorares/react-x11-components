@@ -1826,7 +1826,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 (`layout/pretty.ts`), which is the engines' opinion and no third one. It
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
-it with that layout from an app that renders no `<Html>`.
+it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
+seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
+encoder (`encodeJpeg`), required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -7716,7 +7718,11 @@ closes a way out a DOM binding opens by accident:
   a canvas nothing shows marks nothing, and a placeholder's own bitmap
   must never reach the host over the frames of the canvas it gave its
   control to. A bitmap as a file is a PNG the host makes (`encodeImage`,
-  `png.ts`, over node's zlib), whatever type was asked for. **A bitmap is in
+  `png.ts`, over node's zlib), whatever type was asked for, but a JPEG
+  where `image/jpeg` is (`encodeJpeg`, over `jpeg-js`), made opaque over
+  black and in sRGB: a page that edits a JPEG's EXIF refuses a PNG.
+  **Anything new that hands a page a bitmap as a file reads the type and
+  quality through `jpegQuality`.** **A bitmap is in
   its context's colour space** (`colorSpace`, HTML 4.12.5.1.1), a colour
   set on it converted there before it is clipped (`colourIn`, the host's
   `rgbaIn`), so **anything new that moves pixels into a canvas or out of one
@@ -8460,12 +8466,20 @@ closes a way out a DOM binding opens by accident:
   page elsewhere where it meant the frame it was in. **Anything new that
   links a frame to its parent asks where its element is**, not which realm
   holds it.
-- **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
-  HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
-  scroll and before the `hashchange` a task on, which only a changed fragment
-  tells. A navigation a handler intercepted is no fragment navigation and
-  tells neither. Anything new that commits a fragment navigation keeps that
-  order.
+- **`location.hash` set to the fragment the address has navigates nowhere**
+  (`hashTarget`, the page's `location` and a frame's alike; whatwg/html#7386):
+  the value is parsed as a fragment first, so `te<st` is the `te%3Cst` there and
+  `te%3cst` is another. And an empty fragment, or `top`, scrolls to the top of
+  the document it is a fragment of, a frame's as much as the page's
+  (`scrollToFragment`'s `toTop`).
+
+**A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
+HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
+scroll and before the `hashchange` a task on, which only a changed fragment
+tells. A navigation a handler intercepted is no fragment navigation and
+tells neither. Anything new that commits a fragment navigation keeps that
+order.
+
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
   `load`, by the realm's `load` path, and one a script inserts into a document
@@ -10098,6 +10112,13 @@ A value the grammar does not read is kept as written, as every `background`
 was before, and the cascade judges it. So **anything new a layer takes is
 read by `readLayer` before the cascade sees it**, or a value the cascade draws
 reads back from `el.style` as nothing.
+
+**And of `mask` the same** (`mask-shorthand.ts`): each layer's image,
+position, size, repeat, boxes, compositing operator and mode, and
+`mask-border`'s longhands at their initial values, which the shorthand sets
+back, composed back as Chromium writes it and as `cssText` collapses it
+(`collapseMasks`). A value its grammar does not read is kept as written for
+the cascade to judge, as `background`'s is.
 
 **A `@font-face`'s descriptors are read by their own grammar, and no
 property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
@@ -13760,7 +13781,9 @@ never `look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight
-after.
+after. What a box decides (`comesFromBox`) is taken from the view that draws
+the frame's document (`_frameStyle`), the rest from the cascade, which is
+current as soon as a page sets it.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or

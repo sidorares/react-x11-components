@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -338,7 +339,7 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar } from '../css/vars.js';
+import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -605,7 +606,7 @@ import {
   basicAuthorization,
   keepAuthEntry,
 } from '../auth-entries.js';
-import { encodePng, taggedColours } from './png.js';
+import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -2875,8 +2876,10 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBackgrounds(
-    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseMasks(
+    collapseBackgrounds(
+      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+    ),
   )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
@@ -2936,6 +2939,16 @@ function declarationsIn(block: string | null | undefined) {
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
+    }
+    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+    if (d.prop === 'mask') {
+      const specified = specifiedValue('mask', value);
+      if (specified === null) return [];
+      const mask =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : maskLonghands(specified ?? value);
+      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -11787,7 +11800,7 @@ export class DomHost {
     ],
     // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
     // size and its straight RGBA as base64, and the PNG as base64, the
-    // one type every bitmap is had as
+    // one type every bitmap is had as, or the JPEG a quality asks for
     [
       'encodeImage',
       function (op, a, b, c, d) {
@@ -11795,6 +11808,17 @@ export class DomHost {
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
         if (rgba.length !== width * height * 4) return '';
+        // a JPEG at the quality the page asked for, the bitmap made opaque
+        // over black, since the type has no alpha (HTML 4.12.5)
+        const quality = text(d) === '' ? NaN : Number(text(d));
+        if (quality >= 0 && quality <= 1) {
+          const jpeg = encodeJpeg(width, height, rgba, quality);
+          return jpeg
+            ? Buffer.from(jpeg.buffer, jpeg.byteOffset, jpeg.length).toString(
+                'base64',
+              )
+            : '';
+        }
         const png = encodePng(width, height, rgba, c === 'display-p3');
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',
@@ -12085,6 +12109,16 @@ export class DomHost {
           return syntax.trim() === '*'
             ? ''
             : "An initial value must be provided if the syntax is not '*'";
+        }
+        // an initial value is a `<declaration-value>`, and no CSS-wide
+        // keyword, whatever the syntax
+        if (
+          !isDeclarationValue(initial) ||
+          /^\s*(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)\s*$/i.test(
+            initial,
+          )
+        ) {
+          return 'The initial value provided does not parse for the given syntax.';
         }
         if (syntax.trim() !== '*' && !matchesSyntax(initial, syntax)) {
           return 'The initial value provided does not parse for the given syntax.';
@@ -15311,7 +15345,9 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
       },
     ],
     [
@@ -22555,7 +22591,22 @@ export class DomHost {
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
     const style = this._frameComputed(el, pseudo);
-    return style ? cssomStyle(style, 1, null) : null;
+    if (!style) return null;
+    const read = cssomStyle(style, 1, null);
+    // what a box decides — a used height, a margin a flex box gave — is the
+    // view's that draws the document, where one does (CSSOM 9, resolved
+    // values; WPT's quirks/percentage-height-calculation reads a written
+    // frame's): the rest is the cascade's, current as soon as it is set
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    const view = this._s.drawn.get(top as Document);
+    const used = view?.computedStyle(el, pseudo);
+    if (used) {
+      for (const key of Object.keys(read)) {
+        if (comesFromBox(key) && key in used) read[key] = used[key];
+      }
+    }
+    return read;
   }
 
   /** `_frameStyle`, as the cascade computed it. */
