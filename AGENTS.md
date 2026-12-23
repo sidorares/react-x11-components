@@ -8407,6 +8407,14 @@ closes a way out a DOM binding opens by accident:
   tells. A navigation a handler intercepted is no fragment navigation and
   tells neither. Anything new that commits a fragment navigation keeps that
   order.
+- **A refresh pragma runs as its document finishes loading, or as it is put
+  in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
+  `load`, by the realm's `load` path, and one a script inserts into a document
+  that has completely loaded — from a `hashchange` the parse's own
+  `location.hash` set, say — told by the host as it is connected
+  (`_connected`, `__declarativeRefresh`). Only the first runs
+  (`_refreshing`). Anything new that makes a document complete without its
+  `load` path runs it too, as a written window's `close()` does.
 - **A frame's document says what referred it, and a navigation of its own is
   referred by it** (`DomShared.referrers`, `_frameSources`). Its `referrer` is
   what its request was made with, which a realm of its own reads as much as the

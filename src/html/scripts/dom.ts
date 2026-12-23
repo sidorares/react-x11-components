@@ -72510,6 +72510,25 @@ export function installDom(
   // a frame of this realm's whose `src` became a `javascript:` URL: its
   // script runs in the frame's document, as a navigation to it does
   // (`navigateToJavascript`)
+  // a `<meta http-equiv=refresh>` put in (`DomHost._connected`): where its
+  // document has completely loaded, the refresh it declares runs from now,
+  // and else its `load` runs it
+  entry('__declarativeRefresh', () => {
+    const [id] = input();
+    const doc = wrap(Number(id));
+    if (!doc || doc.readyState !== 'complete') return false;
+    if (doc === document) {
+      declarativeRefresh(document, pageSession.session, navigation);
+      return true;
+    }
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    if (!frame || frameDocumentOf(frame) !== doc) return false;
+    void frameWindowOf(doc, frame).navigation;
+    const made = frameSessions.get(doc);
+    if (made) declarativeRefresh(doc, made.session, made.navigation);
+    return true;
+  });
+
   entry('__javascriptUrl', () => {
     const [id, url] = input();
     const frame = wrap(id);
