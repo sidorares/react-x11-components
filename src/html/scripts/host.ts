@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -2875,8 +2876,10 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBackgrounds(
-    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseMasks(
+    collapseBackgrounds(
+      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+    ),
   )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
@@ -2936,6 +2939,16 @@ function declarationsIn(block: string | null | undefined) {
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
       }
+    }
+    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+    if (d.prop === 'mask') {
+      const specified = specifiedValue('mask', value);
+      if (specified === null) return [];
+      const mask =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : maskLonghands(specified ?? value);
+      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
