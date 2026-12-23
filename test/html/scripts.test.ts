@@ -1332,6 +1332,25 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
+  // HTML 4.8.5, the element's node document: WPT's
+  // assign-replace-from-top-to-nested-iframe
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script><iframe src="f.html"></iframe>',
+    {
+      'f.html': '<iframe src="g.html"></iframe>',
+      'g.html': "<script>top.postMessage(document.referrer, '*');</script>",
+    },
+  );
+  const said = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran
