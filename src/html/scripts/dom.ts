@@ -63597,6 +63597,16 @@ export function installDom(
       if (inputType === 'deleteContentBackward') from = Math.max(0, from - 1);
       else if (inputType === 'deleteContentForward') to += 1;
     }
+    // what goes in is held to `maxlength` (HTML 4.10.18.3), a command's as
+    // much as a paste's, and never cut through a pair of surrogates
+    if (data && field.maxLength >= 0) {
+      const room = field.maxLength - field.value.length + (to - from);
+      if (data.length > room) {
+        data = data.slice(0, Math.max(0, room));
+        if (/[\ud800-\udbff]$/.test(data)) data = data.slice(0, -1);
+        if (!data && from === to) return;
+      }
+    }
     const before = fieldPoint(field);
     field.setRangeText(data ?? '', from, to, 'end');
     noteFieldStep(field, before);
