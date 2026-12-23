@@ -286,8 +286,25 @@ export function interpolateField(
   if (INTEGERS.has(key)) {
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
+  // a border's and an outline's width part of the way computes as one
+  // does: snapped as a border width, a hairline up to a pixel (CSS Values
+  // 4; WPT's border-width-interpolation, `medium` to 13px at -0.25)
+  if (SNAPPED_WIDTHS.has(key)) {
+    return value > 0 && value < 1 ? 1 : Math.max(0, Math.floor(value + 1e-6));
+  }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
 }
+
+/** The widths that compute snapped as a border width (`snapBorderWidth`
+ *  in `style.ts`), in device pixels. A column rule's is not, as Chromium
+ *  runs it. */
+const SNAPPED_WIDTHS: ReadonlySet<string> = new Set([
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'outlineWidth',
+]);
 
 /**
  * A percentage a field of `NOT_NEGATIVE` came to, at no less than nothing,

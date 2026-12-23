@@ -6715,3 +6715,16 @@ test("a var()'s fallback that comes to revert-layer or revert-rule on a custom p
     ['PASS', 'PASS', undefined],
   );
 });
+
+test("a border's width part of the way is snapped as a border width, and a column rule's is not", async () => {
+  // CSS Values 4, "snap as a border width" (WPT's border-width-
+  // interpolation, `medium` to 13px at -0.25, and column-rule-width-
+  // interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  assert.equal(interpolateField('borderLeftWidth', 3, 13, -0.25), 1);
+  assert.equal(interpolateField('borderLeftWidth', 3, 13, -0.3), 0);
+  assert.equal(interpolateField('outlineWidth', 10, 20, 0.25), 12);
+  const rule = interpolateField('columnRuleWidth', 3, 20, 0.3) as number;
+  assert.ok(Math.abs(rule - 8.1) < 1e-9, String(rule));
+});
