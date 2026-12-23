@@ -1549,3 +1549,28 @@ test('a shorthand declared with a var() reads as written only while no later dec
   );
   assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
 });
+
+test('scroll-state(scrolled) keeps the way an axis went last through a scroll along the other', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-scrolled-hv): a scroll
+  // down cleared that the container had been scrolled right
+  const page = await scriptedPage(
+    `<style>
+       #s { width: 100px; height: 100px; overflow: scroll; container-type: scroll-state }
+       #f { width: 400px; height: 400px }
+       #t { --x: no; @container scroll-state(scrolled: right) { --x: yes } }
+     </style>
+     <div id="s"><div id="f"><div id="t"></div></div></div>
+     <script>(async () => {
+       const frames = () => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)));
+       const s = document.getElementById('s');
+       s.scrollBy(50, 0);
+       await frames();
+       s.scrollBy(0, 50);
+       await frames();
+       console.log('out ' + getComputedStyle(document.getElementById('t')).getPropertyValue('--x'));
+     })();</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.strictEqual(out.trim(), 'yes');
+});
