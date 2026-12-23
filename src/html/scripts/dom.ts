@@ -11877,14 +11877,24 @@ export function installDom(
             child = next;
             continue;
           }
+          // DOM 4.4's order: the contiguous texts' data appended, then each
+          // one's live ranges moved into this one, then each taken out
+          const merged: Any[] = [];
           let data = '';
           while (next && next.nodeType === 3) {
+            merged.push(next);
             data += next.data;
-            const after = next.nextSibling;
-            next.remove();
-            next = after;
+            next = next.nextSibling;
           }
-          if (data) child.appendData(data);
+          if (merged.length) {
+            let length = child.length - 0;
+            child.appendData(data);
+            for (const current of merged) {
+              call('normalizeMerged', child._id, current._id, length);
+              length += current.length;
+            }
+            for (const current of merged) current.remove();
+          }
           child = next;
         }
       };
@@ -20692,6 +20702,67 @@ export function installDom(
     if (typeof PageFunction === 'function') {
       Object.defineProperty(win, 'Function', {
         value: OwnFunction,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    // and an `Object` and a `Proxy` of their own the same way, whose
+    // objects as a callback interface (an `EventListener`'s `handleEvent`)
+    // are this window's (WPT's EventListener-handleEvent-cross-realm)
+    const PageObject = win.Object;
+    if (typeof PageObject === 'function') {
+      const OwnObject = function Object(this: Any, value?: Any): Any {
+        const made = reflectApply(PageObject, undefined, [value]);
+        if (value === undefined || value === null) {
+          FUNCTION_WINDOWS.set(made, target);
+        }
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PageObject)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PageObject, key);
+        if (d) Object.defineProperty(OwnObject, key, d);
+      }
+      Object.defineProperty(OwnObject, 'prototype', {
+        value: PageObject.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnObject, 'length', { value: 1 });
+      Object.defineProperty(win, 'Object', {
+        value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    const PageProxy = win.Proxy;
+    if (typeof PageProxy === 'function') {
+      const OwnProxy = function Proxy(
+        this: Any,
+        object: Any,
+        handler: Any,
+      ): Any {
+        if (!new.target) {
+          throw new TypeError("Constructor Proxy requires 'new'");
+        }
+        const made = new PageProxy(object, handler);
+        FUNCTION_WINDOWS.set(made, target);
+        return made;
+      };
+      Object.defineProperty(OwnProxy, 'length', { value: 2 });
+      Object.defineProperty(OwnProxy, 'revocable', {
+        value: function revocable(object: Any, handler: Any): Any {
+          const made = PageProxy.revocable(object, handler);
+          FUNCTION_WINDOWS.set(made.proxy, target);
+          return made;
+        },
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      Object.defineProperty(win, 'Proxy', {
+        value: OwnProxy,
         writable: true,
         configurable: true,
         enumerable: false,
@@ -35384,12 +35455,7 @@ export function installDom(
       return wrap(Number(call('byId', str(id), this._id)));
     }
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
-      if (this._type && this._type !== 'application/xhtml+xml') {
-        throw new DOMException(
-          "Failed to execute 'execCommand' on 'Document': execCommand is only supported on HTML documents.",
-          'InvalidStateError',
-        );
-      }
+      htmlCommands(this, 'execCommand');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
@@ -35397,6 +35463,7 @@ export function installDom(
       return editingCommand(this, name, str(value));
     }
     queryCommandEnabled(id: Any): boolean {
+      htmlCommands(this, 'queryCommandEnabled');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandEnabled(name);
       const field = fieldFor(name);
@@ -35404,22 +35471,26 @@ export function installDom(
       return askEditing(this, 'queryCommandEnabled', name, false);
     }
     queryCommandIndeterm(id: Any): boolean {
+      htmlCommands(this, 'queryCommandIndeterm');
       const name = commandName(id);
       if (commandField()) return false;
       return askEditing(this, 'queryCommandIndeterm', name, false);
     }
     queryCommandState(id: Any): boolean {
+      htmlCommands(this, 'queryCommandState');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return false;
       return askEditing(this, 'queryCommandState', name, false);
     }
     queryCommandSupported(id: Any): boolean {
+      htmlCommands(this, 'queryCommandSupported');
       const name = commandName(id);
       if (CLIPBOARD_COMMANDS.has(name)) return commandSupported(name);
       if (name === 'undo' || name === 'redo') return true;
       return EDITING().queryCommandSupported(name);
     }
     queryCommandValue(id: Any): string {
+      htmlCommands(this, 'queryCommandValue');
       const name = commandName(id);
       if (!DOCUMENT_COMMANDS.has(name) && commandField()) return '';
       return askEditing(this, 'queryCommandValue', name, '');
@@ -62684,6 +62755,9 @@ export function installDom(
       /** The composed range's points, where they are not the range's:
        *  `setBaseAndExtent`'s across trees. */
       composed: [Any, number, Any, number] | null = null,
+      /** Whether a page's script set it through the API, which focuses the
+       *  editing host it lands in; an edit's own selection does not. */
+      byPage = false,
     ): void {
       const points: [Any, number, Any, number] | null = range
         ? (composed ?? [
@@ -62741,6 +62815,24 @@ export function installDom(
       // and the range itself, live, which the host draws a caret at where
       // it is collapsed in an editing host that has the focus
       call('documentCaret', range ? range._id : 0);
+      // a selection a script puts in an editing host focuses it, as Chrome
+      // and Firefox have it, the same selection as before as well (WPT's
+      // selection/contenteditable/collapse), but for one an editing
+      // command sets (`commandsRunning`)
+      if (byPage && points && !commandsRunning) {
+        // both of its ends in the one host: a selection from what cannot
+        // be edited into a host focuses nothing, and edits nothing
+        const host = editingHostOf(points[0]);
+        if (
+          host &&
+          editingHostOf(points[2]) === host &&
+          host.nodeType === 1 &&
+          host.isConnected &&
+          focusedIn(document) !== host
+        ) {
+          host.focus({ preventScroll: true });
+        }
+      }
     }
     get rangeCount(): number {
       return this._range ? 1 : 0;
@@ -62857,7 +62949,7 @@ export function installDom(
       // take a range in a shadow tree, which an editing host in one is
       // selected by (WPT's editing/other/*-shadow-*)
       if (!this._holds(here.startContainer)) return;
-      this._set(here, false);
+      this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
       if (range !== this._range) {
@@ -62883,7 +62975,7 @@ export function installDom(
       if (!this._holds(node)) return;
       const range = document.createRange();
       range.setStart(node, at);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     setPosition(node: Any, offset: Any = 0): void {
       this.collapse(node, offset);
@@ -62931,7 +63023,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(points[0], points[1]);
       range.setEnd(points[2], points[3]);
-      this._set(range, backward, points);
+      this._set(range, backward, points, true);
     }
     selectAllChildren(node: Any): void {
       if (node?.nodeType === 10) {
@@ -62946,7 +63038,7 @@ export function installDom(
       const range = document.createRange();
       range.setStart(node, 0);
       range.setEnd(node, node.childNodes.length);
-      this._set(range, false);
+      this._set(range, false, null, true);
     }
     deleteFromDocument(): void {
       this._range?.deleteContents();
@@ -63171,6 +63263,9 @@ export function installDom(
   // the DOM it sees made, through its `MutationObserver`.
 
   /** The editing host an element is in, or null. */
+  /** How many editing commands are running: the selection they set is
+   *  theirs, and focuses no editing host (`Selection._set`). */
+  let commandsRunning = 0;
   const editingHostOf = (node: Any): Any => {
     for (let at = node; at; at = at.parentNode) {
       if (at.nodeType !== 1) continue;
@@ -63845,6 +63940,20 @@ export function installDom(
     return null;
   };
   /** The name a page gave a command, as it is compared (ASCII caseless). */
+  /** The editing commands are an HTML document's (HTML 6.9.2, `execCommand`
+   *  and the `queryCommand` methods): in any other an `InvalidStateError`,
+   *  an XHTML one aside, as before. */
+  const htmlCommands = (doc: Any, method: string): void => {
+    // a document made to show an image or a media file is HTML whatever
+    // type it says it shows, and none of those is XML
+    const type = str(doc.contentType);
+    if (/xml/i.test(type) && type !== 'application/xhtml+xml') {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': ${method} is only supported on HTML documents.`,
+        'InvalidStateError',
+      );
+    }
+  };
   const commandName = (id: Any): string => str(id).toLowerCase();
   /** A clipboard command, which only a host with a clipboard does. */
   const commandSupported = (_name: string): boolean => hasClipboard();
@@ -64117,7 +64226,12 @@ export function installDom(
       }
     }
     editStylesAt = -1;
-    EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    commandsRunning += 1;
+    try {
+      EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+    } finally {
+      commandsRunning -= 1;
+    }
     if (selection._kept) selection._set(selection._kept, selection._backward);
   };
   /** A query, answered for this realm's document. */
@@ -64411,7 +64525,14 @@ export function installDom(
     const edits = opEdits;
     editStylesAt = -1;
     let done = false;
-    const change = () => (done = E.execCommand(name, value));
+    const change = () => {
+      commandsRunning += 1;
+      try {
+        done = E.execCommand(name, value);
+      } finally {
+        commandsRunning -= 1;
+      }
+    };
     if (host) recorded(host, false, change);
     else change();
     if (!done) return false;
