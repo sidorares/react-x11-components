@@ -2426,6 +2426,29 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
   }
 
+  /** A track's audio, as a node (Web Audio 1, 1.25): the track it is
+   *  handed, which must be an audio one, rendered as a stream source's is. */
+  class MediaStreamTrackAudioSourceNode extends AudioNode {
+    constructor(context: Any, options: Any) {
+      super(TOKEN);
+      const c = contextOf(context, 'MediaStreamTrackAudioSourceNode');
+      const o = dict(options, 'MediaStreamTrackAudioSourceOptions');
+      if (!D.isTrack(o.mediaStreamTrack)) {
+        throw typeError(
+          "Failed to construct 'MediaStreamTrackAudioSourceNode': required member mediaStreamTrack is not a MediaStreamTrack.",
+        );
+      }
+      if (o.mediaStreamTrack.kind !== 'audio') {
+        throw domError('The track is not an audio track.', 'InvalidStateError');
+      }
+      makeNode(this, c, SHAPE(0, 1), {
+        streamSource: true,
+        stream: null,
+        track: o.mediaStreamTrack,
+      });
+    }
+  }
+
   class MediaElementAudioSourceNode extends AudioNode {
     constructor(context: Any, options: Any = undefined) {
       super(TOKEN);
@@ -3616,6 +3639,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     createMediaStreamSource(mediaStream: Any): Any {
       return new MediaStreamAudioSourceNode(this, { mediaStream });
+    }
+    createMediaStreamTrackSource(mediaStreamTrack: Any): Any {
+      return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack });
     }
     createMediaElementSource(mediaElement: Any): Any {
       return new MediaElementAudioSourceNode(this, { mediaElement });
@@ -5573,6 +5599,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,
@@ -5611,6 +5638,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,

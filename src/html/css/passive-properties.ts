@@ -11,7 +11,7 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
-import { readString, scrollMarkerGroup } from './grammars.js';
+import { GRAMMARS, readString, scrollMarkerGroup } from './grammars.js';
 import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
@@ -736,6 +736,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // is the image as its file stores it, with no EXIF turn (CSS Images
     // 3, 5.3)
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
+    // nothing lays a letter out by it yet, and a page reads it as it computes
+    // (CSS Inline 3, 7.2; WPT's various-values-important)
+    'initial-letter': own(
+      'normal',
+      (v) => GRAMMARS['initial-letter'](v.trim()) ?? null,
+    ),
     // read where MathML lays a formula out (`layout/math.ts`): `compact`
     // sets fractions and limits tighter and keeps a large operator its own
     // size, and `math-shift: compact` raises a superscript less (MathML

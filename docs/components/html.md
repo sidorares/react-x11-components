@@ -2264,6 +2264,8 @@ them, and to another peer the host can reach.
   It holds a few hundredths of a second of what the host has given before
   it plays, and more each time it runs dry, up to a quarter of a second,
   so it does not go silent and sound by turns as the host's timers run.
+  A `MediaStreamTrackAudioSourceNode` renders the audio track it is handed
+  the same way, and takes nothing that is no audio track.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
