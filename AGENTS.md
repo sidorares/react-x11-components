@@ -5519,9 +5519,12 @@ and no pointer (`pointerId` -1). **Ask by that shape, never by a
 `keycode`**: a real press's native event has one too, the button's number,
 and taken for a key's, every click of the page lost its pointer. And **a
 widget swapped for another while its element has the focus owes the focus
-to the element** (the `gone` hook), which the next widget takes with
-nothing told: a `type` changed and a `focus()` in one task put the focus in
-the old widget, and it went with it.
+to the element** (the `gone` and `came` hooks), which the next widget takes
+with nothing told: a `type` changed and a `focus()` in one task put the
+focus in the old widget, and it went with it. Only where the new widget
+comes in the same commit, which a microtask after `gone` says: a field
+whose widget goes for good, under `display: none`, loses its `:focus` as it
+did.
 
 **The top layer has one owner: the markup where nothing runs the
 document, and the engine's DOM where something does** (`top-layer.ts`,
