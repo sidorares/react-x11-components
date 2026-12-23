@@ -56271,6 +56271,80 @@ export function installDom(
     : userAgent.includes('WebKit')
       ? 'webkit'
       : 'gecko';
+  /** The schemes a page may hand to a handler of its own (HTML 8.9.1.3). */
+  const SAFELISTED_SCHEMES = new Set([
+    'bitcoin',
+    'ftp',
+    'ftps',
+    'geo',
+    'im',
+    'irc',
+    'ircs',
+    'magnet',
+    'mailto',
+    'matrix',
+    'mms',
+    'news',
+    'nntp',
+    'openpgp4fpr',
+    'sftp',
+    'sip',
+    'sms',
+    'smsto',
+    'ssh',
+    'tel',
+    'urn',
+    'webcal',
+    'wtai',
+    'xmpp',
+  ]);
+  /**
+   * HTML's "normalize protocol handler parameters" (8.9.1.3), which both
+   * `registerProtocolHandler` and `unregisterProtocolHandler` run and then
+   * do nothing with: a user agent may ignore a registration, and a host
+   * here has no way to hand a scheme to a page. The scheme is checked before
+   * the URL, as the steps have it, and the URL against the document's base.
+   */
+  const protocolHandler = (nav: object, scheme: unknown, url: unknown) => {
+    const name = String(scheme).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (!SAFELISTED_SCHEMES.has(name) && !/^web\+[a-z]+$/.test(name)) {
+      throw new DOMException(
+        `The scheme '${name}' is not safelisted, nor web+ and ASCII letters.`,
+        'SecurityError',
+      );
+    }
+    const text = String(url);
+    if (!text.includes('%s')) {
+      throw new DOMException(
+        `The URL '${text}' does not contain '%s'.`,
+        'SyntaxError',
+      );
+    }
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let parsed: URL;
+    try {
+      parsed = new URL(encodingParse(text, str(doc.baseURI), doc));
+    } catch {
+      throw new DOMException(
+        `The URL '${text}' could not be parsed.`,
+        'SyntaxError',
+      );
+    }
+    const trustworthy =
+      parsed.protocol === 'https:' ||
+      /^(localhost|127\.0\.0\.1|\[::1\])$/.test(parsed.hostname) ||
+      parsed.hostname.endsWith('.localhost');
+    if (
+      !/^https?:$/.test(parsed.protocol) ||
+      parsed.origin !== documentOrigin() ||
+      !trustworthy
+    ) {
+      throw new DOMException(
+        `The URL '${parsed.href}' is not of the document's origin, or not secure.`,
+        'SecurityError',
+      );
+    }
+  };
   const navigator = {
     userAgent,
     appCodeName: 'Mozilla',
@@ -56318,6 +56392,22 @@ export function installDom(
     // a page asks for them with `in`, and takes one that is there for one
     // it can use
     javaEnabled: () => false,
+    registerProtocolHandler(scheme: string, url: string, _title: string) {
+      if (arguments.length < 3) {
+        throw new TypeError(
+          `Failed to execute 'registerProtocolHandler' on 'Navigator': 3 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
+    unregisterProtocolHandler(scheme: string, url: string) {
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      protocolHandler(this, scheme, url);
+    },
     userActivation: new UserActivation(ACTIVATION_KEY),
     permissions: madePermissions(),
   };
