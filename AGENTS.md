@@ -3496,7 +3496,8 @@ the two answered first. A frame the URL took out hears no `load`. So
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
-(`_renderBlocked`), as a browser holds a page: built before then, the
+(`_renderBlocked`), where it is render-blocking — the parser made it, or its
+`blocking` names `render` (HTML 3.1.6) — as a browser holds a page: built before then, the
 document was built, laid out and painted unstyled and built again for
 each sheet. An image only a background, a border image or a mask paints
 is painted where it lands (`_imagePainted`), the store having been told
@@ -5801,6 +5802,13 @@ serializes part of the document for a page bounds `renderedText` with its
 `part` and `skip` seams**, and a range's own `toString()` stays its raw
 text, as the DOM has it.
 
+**A selection a page's script sets through the Selection API focuses the
+editing host both its ends are in** (`Selection._set`'s `byPage`), as Chrome
+and Firefox focus it, though it is the same selection as before. An editing
+command's own selection focuses nothing (`commandsRunning`), nor does one
+from what cannot be edited into a host. **Anything new that sets a selection
+for the page, and not for an edit, passes `byPage`.**
+
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
 `rangeHere`). The engines add a range an editing host in a shadow root is
@@ -6948,6 +6956,10 @@ closes a way out a DOM binding opens by accident:
   is called on. **Anything new that runs a page's callback reports what it
   throws through `reportFor`**, or a frame's function's error reaches the
   page's `onerror`.
+  Its `Object` and `Proxy` note what they make the same way, for a listener
+  object or a proxy whose `handleEvent` throws (WPT's
+  EventListener-handleEvent-cross-realm): each forwards the page's statics,
+  and its `prototype` is the page's, so `instanceof` holds either way.
   An `on…` attribute of one of its document's elements is compiled with
   that window outside its scope (`HANDLER_WINDOWS`), and is the incumbent
   while it runs (`incumbentWindow`, which `postTo` reads for a message's

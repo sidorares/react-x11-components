@@ -9454,6 +9454,17 @@ export class DomHost {
         return null;
       },
     ],
+    // a text `normalize()` merges into another, which moves the live ranges
+    // in it or just before it there (`Ranges.merged`)
+    [
+      'normalizeMerged',
+      function (op, a, b, c, d) {
+        if (this._ranges.watching) {
+          this._ranges.merged(this._node(a), this._node(b), Number(c));
+        }
+        return null;
+      },
+    ],
     [
       'splitText',
       function (op, a, b, c, d) {
@@ -15342,7 +15353,9 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
       },
     ],
     [

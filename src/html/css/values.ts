@@ -690,6 +690,10 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // any colour does (CSS Color 4, 12.3): kept as null, its initial value,
   // it ran to nothing and no transition started from it
   if (value === null && key === 'backgroundColor') return 'rgba(0, 0, 0, 0)';
+  // a corner's radii down are its radii across where it says none, which
+  // runs against an elliptical corner as those numbers (WPT's
+  // border-radius-interpolation: `20px` to `10px 30px`)
+  if (value === null && key === 'borderRadiusY') return style.borderRadius;
   // a shadow in `currentColor` runs as the colour it is on the element,
   // against a shadow of any other (WPT's box-shadow-interpolation): kept
   // as the keyword, no colour mixed with it and the list went over whole

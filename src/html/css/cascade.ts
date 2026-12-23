@@ -1229,6 +1229,13 @@ interface KeptPart {
   style: ComputedStyle;
 }
 
+/** What a highlight rule at a shadow tree's edge is filed as among its
+ *  tree's lists, by the highlight's name (`highlightKey`): no pseudo-element
+ *  of `PseudoElement`'s has a space or a colon in it, so no two meet. */
+function highlightTarget(name: string): PseudoTarget {
+  return `highlight:${name}` as PseudoTarget;
+}
+
 /** A selector's trailing `::before`, `::after`, `::first-letter`,
  *  `::first-line`, `::marker`, `::selection`, `::placeholder`,
  *  `::backdrop`, `::file-selector-button`, `::target-text` or a
@@ -8798,13 +8805,23 @@ export class Cascade {
    */
   private _addScoped(rule: StyleRule, rules: TreeRules): boolean | 'also' {
     const pseudo = splitPseudoElement(rule);
-    // a custom highlight's is the document's, by its name, wherever it is,
-    // and a scroll button's is filed by its directions, as the document's
-    if (pseudo?.which === 'highlight' || pseudo?.which === 'scroll-button') {
+    // a highlight's is the document's, by its name, wherever it is — but
+    // a part's or a slotted element's, which no index matches, is filed
+    // with them by its name (`highlightTarget`) — and a scroll button's is
+    // filed by its directions, as the document's
+    if (
+      pseudo?.which === 'scroll-button' ||
+      (pseudo?.which === 'highlight' &&
+        readPart(pseudo.rule.selector) === undefined &&
+        readSlotted(pseudo.rule.selector) === undefined)
+    ) {
       return false;
     }
     if (pseudo) this._restated.push(pseudo.rule, rule);
-    const which: PseudoTarget = pseudo?.which ?? '';
+    const which: PseudoTarget =
+      pseudo?.which === 'highlight'
+        ? highlightTarget(pseudo.name!)
+        : (pseudo?.which ?? '');
     const subject = pseudo?.rule ?? rule;
     const selector = subject.selector;
     const shadow = rules !== this._document;
@@ -11553,15 +11570,13 @@ export class Cascade {
       this._matchInto(index, el, out);
       reached = true;
     }
-    // a `::part()`'s or a `::slotted()`'s `::selection`, at a shadow tree's
-    // edges, which no index holds
-    if (
-      key === SELECTION &&
-      this._scoped &&
-      this._scopedPseudos.has('selection')
-    ) {
+    // a `::part()`'s or a `::slotted()`'s highlight, at a shadow tree's
+    // edges, which no index holds (CSS Shadow 1, 4.2.1: WPT's
+    // pseudo-elements-after-part)
+    const edge = key === SELECTION ? 'selection' : highlightTarget(key);
+    if (this._scoped && this._scopedPseudos.has(edge)) {
       const before = out.length;
-      this._scopedInto(el, 'selection', out);
+      this._scopedInto(el, edge, out);
       if (out.length > before) reached = true;
     }
     // a custom highlight's, which `::highlight(*)` names: none of the
