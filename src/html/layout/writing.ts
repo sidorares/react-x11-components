@@ -721,7 +721,12 @@ function negated(len: Len): Len {
   if (len.of) {
     return {
       ...len,
-      of: { max: !len.of.max, args: len.of.args.map(negated) },
+      of: {
+        ...len.of,
+        // a weighted sum is negated term by term, and keeps its weights
+        max: len.of.weights ? len.of.max : !len.of.max,
+        args: len.of.args.map(negated),
+      },
     };
   }
   return len.px === undefined
