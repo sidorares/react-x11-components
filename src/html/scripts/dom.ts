@@ -57332,15 +57332,9 @@ export function installDom(
     detaching?: boolean;
     activation: Any;
     navigation: Any;
-<<<<<<< HEAD
-    /** `history.scrollRestoration`: whether a traversal restores where the
-     *  entry it goes to was scrolled to. */
-    restoration: 'auto' | 'manual';
     /** The navigation of a `javascript:` URL whose task has yet to run,
      *  which a navigation to another document takes the place of. */
     javascriptNav?: object | null;
-=======
->>>>>>> origin/master
     /** Whether focus moved while a navigation was under way (HTML,
      *  "focus changed during ongoing navigation"): an intercepted end
      *  then leaves the focus where it is. */
