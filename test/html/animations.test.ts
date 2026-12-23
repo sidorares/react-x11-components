@@ -7183,3 +7183,21 @@ test("a CSS animation's frames are added onto what is under them as its animatio
   assert.strictEqual(transform('a')?.length, 2);
   assert.strictEqual(transform('r')?.length, 1, 'and replaced where not');
 });
+
+test('a min() or a max() with a percentage in it runs as the weighted sum of the two ends', async () => {
+  // CSS Values 4, 10.11 (WPT's min-max-percentage-length-interpolation):
+  // no sum of a percentage and a length says either, so it went over at
+  // the half-way point
+  const { resolve } = await import('../../src/html/css/values.js');
+  const from = { pct: 0, of: { max: false, args: [50, { pct: 30 }] } };
+  const to = { pct: 0, of: { max: true, args: [{ pct: 75 }, 100] } };
+  const half = interpolateField('width', from, to, 0.5) as Parameters<
+    typeof resolve
+  >[0];
+  // of 200: min(50px, 60px) and max(150px, 100px), half way
+  assert.strictEqual(resolve(half, 200), 100);
+  assert.strictEqual(
+    resolve(interpolateField('width', from, to, 0) as never, 200),
+    50,
+  );
+});

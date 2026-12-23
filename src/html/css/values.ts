@@ -39,7 +39,7 @@ export interface Pct {
   px?: number;
   /** In place of the two: `min()` or `max()` with a percentage among its
    *  arguments, which is a different sum at every base (`calc.ts`). */
-  of?: { max: boolean; args: Len[] };
+  of?: { max: boolean; args: Len[]; weights?: number[] };
 }
 
 export const AUTO = 'auto';
@@ -88,7 +88,18 @@ function ofBase(len: Pct, base: number): number {
   return (len.pct / 100) * base + (len.px ?? 0);
 }
 
-function compared(of: { max: boolean; args: Len[] }, base: number): number {
+function compared(
+  of: { max: boolean; args: Len[]; weights?: number[] },
+  base: number,
+): number {
+  // a weighted sum, which an interpolation makes of two (`mix`)
+  if (of.weights) {
+    let sum = 0;
+    for (let i = 0; i < of.args.length; i += 1) {
+      sum += (of.weights[i] ?? 0) * resolve(of.args[i], base);
+    }
+    return sum;
+  }
   let out = of.max ? -Infinity : Infinity;
   for (const arg of of.args) {
     const v = resolve(arg, base);
