@@ -6791,7 +6791,36 @@ export class DomHost {
   private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
+    // a frame's document of this realm's whose own frames held its `load`
+    for (const [doc, loaded] of [...this._loadsAfterFrames]) {
+      if (this._framesInside(doc)) continue;
+      this._loadsAfterFrames.delete(doc);
+      loaded();
+    }
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+  /** The `load` each frame's document of this realm's owes its frame once
+   *  the frames in it have loaded (`_afterFramesIn`). */
+  private readonly _loadsAfterFrames = new Map<Document, () => void>();
+  /** Whether a frame in a document of this realm's, or in a frame's
+   *  document inside it, is still loading. */
+  private _framesInside(doc: Document): boolean {
+    for (const frame of this._framesLoading) {
+      if (!this._loadsFrame(frame)) continue;
+      for (let at = documentHolding(frame); at;) {
+        if (at === doc) return true;
+        const up = this._frameOf.get(at);
+        at = up ? documentHolding(up) : null;
+      }
+    }
+    return false;
+  }
+  /** A frame's document of this realm's is completely loaded only once its
+   *  own frames are (HTML 13.2.7, "the end": their navigations delay its
+   *  load event), its frame's `load` held until then. */
+  private _afterFramesIn(doc: Document, loaded: () => void): void {
+    if (!this._framesInside(doc)) loaded();
+    else this._loadsAfterFrames.set(doc, loaded);
   }
 
   /** What each `<object>` came to represent (HTML 4.8.7): its fallback
@@ -6914,7 +6943,7 @@ export class DomHost {
     const owed = this._loadsOwed.get(doc);
     if (!owed) return;
     this._loadsOwed.delete(doc);
-    owed();
+    this._afterFramesIn(doc, owed);
   }
 
   /**
@@ -20929,7 +20958,7 @@ export class DomHost {
     if (this._seams.drawsFrames && this._holdsFrames(doc)) {
       this._framesIn(doc.children);
     }
-    if (!owed) loaded();
+    if (!owed) this._afterFramesIn(doc, loaded);
   }
 
   /**
