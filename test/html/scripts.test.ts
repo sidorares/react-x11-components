@@ -1311,6 +1311,53 @@ test("a script in a declarative shadow root runs, in a written frame's document,
   );
 });
 
+test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
+  // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
+  // a frame's `<body onload="top.go()">`, which nothing ever ran
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe id="f" src="f.html" onload="r.push(\'frame\', typeof this.contentWindow.onload);' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    { 'f.html': '<body onload="parent.r.push(\'window\')">x</body>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'window|frame|function',
+    logs.join('\n'),
+  );
+});
+
+test("what a box decides in a written frame's document is read as the view that draws it laid it out", async () => {
+  // CSSOM 9's resolved values: a percentage height is the used one (WPT's
+  // quirks/percentage-height-calculation, which writes its frames)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:100px;height:200px"></iframe><script>' +
+      'onload = function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  w.document.open();' +
+      '  w.document.write("<!doctype html><div style=\\"height:80px\\"><div id=t style=\\"height:50%\\"></div></div>");' +
+      '  w.document.close();' +
+      '  var tries = 0; (function look() {' +
+      '    var h = w.getComputedStyle(w.document.getElementById("t")).height;' +
+      '    if (h === "40px" || ++tries > 50) document.getElementById("out").textContent = h;' +
+      '    else setTimeout(look, 20); })(); };' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '40px',
+    logs.join('\n'),
+  );
+});
+
 test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
   // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
   // `allow` turns `media-playback-while-not-visible` off
@@ -1917,6 +1964,44 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
+  // HTML 8.4.2, the ignore-opens-during-unload counter (WPT's
+  // ignore-opens-during-unload): the page opens the frame's document from a
+  // `pagehide` the frame's own frame hears as the frame is sent elsewhere,
+  // which unloads both
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="outer.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  f.onload = null;' +
+      '  var doc = f.contentDocument;' +
+      '  var inner = doc.body.appendChild(doc.createElement("iframe"));' +
+      '  inner.src = "inner.html";' +
+      '  inner.onload = function () {' +
+      '    inner.contentWindow.addEventListener("pagehide", function () {' +
+      '      var same = doc.open() === doc;' +
+      '      document.getElementById("out").textContent = same + "," + (doc.childNodes.length > 0);' +
+      '    });' +
+      '    f.src = "about:blank";' +
+      '  };' +
+      '};' +
+      '</script>',
+    {
+      'outer.html': '<!doctype html><p>outer',
+      'inner.html': '<!doctype html><p>inner',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'true,true',
+    logs.join('\n'),
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -2205,6 +2290,23 @@ test('script blocking=render holds animation frames until it loads, then paint t
     'held|fired|first-paint,first-contentful-paint',
     doc.logs.join('\n'),
   );
+});
+
+test('a stylesheet a script put in the head holds no animation frame, unless its blocking says render', async () => {
+  // HTML 3.1.6: only the parser's sheets are implicitly render-blocking,
+  // and taking `blocking` off unblocks one (WPT's
+  // render-blocking/remove-attr-unblocks-rendering)
+  const held = new HeldSheets();
+  const doc = await hosted(
+    '<head><script>' +
+      'var a = document.createElement("link"); a.rel = "stylesheet"; a.href = "slow.css";' +
+      'var b = document.createElement("link"); b.rel = "stylesheet"; b.href = "held.css";' +
+      'b.blocking = "render"; document.head.append(a, b); b.blocking = "";' +
+      'requestAnimationFrame(function () { document.getElementById("out").textContent = "frame"; });' +
+      '</script></head><body><p id="out">-</p></body>',
+    { held },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== '-'), 'frame');
 });
 
 test('first contentful paint waits for something contentful, and an entry has its paint time', async () => {
@@ -4343,6 +4445,25 @@ test('navigator.globalPrivacyControl is the host’s, in a worker as on the page
   );
 });
 
+test('registerProtocolHandler checks the scheme, then the %s, then the URL, and takes what is left', async () => {
+  // HTML 8.9.1.3 (WPT's the-navigator-object/protocol.https)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var tries = [["tel", "x?%s"], ["web+Ab", "/%s"], ["foo", "%s"], ["web+a1", "%s"],' +
+      ' ["mailto", "x"], ["mailto", "http://%s.com"], ["mailto", "https://other.test/%s"],' +
+      ' ["mailto", "mailto:%s"]];' +
+      'document.getElementById("out").textContent = tries.map(function (t) {' +
+      '  try { navigator.registerProtocolHandler(t[0], t[1], "t");' +
+      '    navigator.unregisterProtocolHandler(t[0], t[1]); return "ok"; }' +
+      '  catch (e) { return e.name; } }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ok ok SecurityError SecurityError SyntaxError SyntaxError SecurityError SecurityError',
+  );
+});
+
 test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
   // WPT's navigator/007 and 008.worker: as own data properties, an
   // assignment changed what every script read after it
@@ -6197,6 +6318,24 @@ test('Select All selects what a modal dialog holds while one is open, and the bo
   );
   await settle();
   assert.equal(doc.text('out'), 'd|inside|m|BODY', doc.logs.join('\n'));
+});
+
+test("the editing commands are an HTML document's, and every one of them throws InvalidStateError in an XML one", async () => {
+  // HTML 6.9.2 (WPT's user-interaction-editing-designMode-svg and -xml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString("<svg xmlns=\'http://www.w3.org/2000/svg\'/>", "image/svg+xml");' +
+      'var got = ["execCommand", "queryCommandSupported", "queryCommandEnabled", "queryCommandState",' +
+      '  "queryCommandIndeterm", "queryCommandValue"].map(function (m) {' +
+      '  try { x[m]("bold"); return "ran"; } catch (e) { return e.name; } });' +
+      'got.push(typeof document.queryCommandSupported("bold"));' +
+      'document.getElementById("out").textContent = got.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError InvalidStateError boolean',
+  );
 });
 
 test('execCommand edits an editing host and a text field, tells each edit as an input, and with nothing selected does nothing', async () => {
@@ -12965,6 +13104,25 @@ test('a selection takes a range in a shadow tree of its document, and none of an
   );
 });
 
+test('a selection a script puts in an editing host focuses it, the same selection as before as well', async () => {
+  // as Chrome and Firefox have it (WPT's selection/contenteditable/collapse)
+  const doc = await hosted(
+    '<button id="b"></button><div contenteditable id="h1"></div>' +
+      '<div contenteditable id="h2"><div contenteditable="false"><div contenteditable id="h3"></div></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], s = getSelection(), b = document.getElementById("b");' +
+      'var at = function (id) { return document.getElementById(id); };' +
+      'b.focus(); s.collapse(at("h1")); r.push(document.activeElement.id);' +
+      's.collapse(at("h2")); r.push(document.activeElement.id);' +
+      's.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.collapse(at("h3")); r.push(document.activeElement.id);' +
+      'b.focus(); s.selectAllChildren(at("out")); r.push(document.activeElement.id);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'h1|h2|h3|h3|b');
+});
+
 test("a frame's selection takes a range the page's realm made at its points, and a frame with no realm has a selection of its own", async () => {
   // WPT's editing helpers make a range with the page's
   // `document.createRange()` and add it to the frame's selection: with a
@@ -13457,6 +13615,29 @@ async function pressOn(doc: Hosted, id: string): Promise<string> {
 
 /** Whom `activeElement` names, by id. */
 const activeIn = (doc: Hosted) => doc.handle.activeElement?.attribs.id ?? null;
+
+test('a release is found before the page hears of it: a label a click listener makes inert still checks its radio', async () => {
+  // a browser hit-tests a release before it dispatches anything, so what a
+  // listener does to the document in the click changes nothing of where
+  // the click went (WPT's inert-form-control)
+  const doc = await hosted(
+    '<style>label{display:block}</style><div id="a">' +
+      '<label><input type=radio name=f value=1 checked> one</label>' +
+      '<label id="t"><input id="r" type=radio name=f value=2> two</label>' +
+      '</div><p id="out"></p><script>var log = [];' +
+      'document.getElementById("a").addEventListener("click", function () {' +
+      '  document.getElementById("a").inert = true; });' +
+      '</script>',
+  );
+  await settle();
+  await pressOn(doc, 't');
+  await act(() =>
+    doc.run(
+      'document.getElementById("out").textContent = String(document.getElementById("r").checked)',
+    ),
+  );
+  assert.equal(doc.text('out'), 'true');
+});
 
 test('a link being edited is followed by no click, a user’s or a script’s', async () => {
   // WPT's anchor-contenteditable-navigate: Blink's `IsLiveLink`, which every
@@ -15319,6 +15500,22 @@ test('a slotted node knows its slot, a slot what it is assigned, and a popover i
   );
 });
 
+test("a slot's fallback has no computed style while the slot is assigned something, and has one again as it is not", async () => {
+  // CSSOM's getComputedStyle: what is no part of the flat tree has none
+  // (WPT's dir-shadow-39)
+  const doc = await hosted(
+    '<p id="out"></p><div id="h">slotted</div><script>' +
+      'var root = document.getElementById("h").attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<slot><div>fallback</div></slot>";' +
+      'var fb = root.firstChild.firstChild, got = [getComputedStyle(fb).display];' +
+      'document.getElementById("h").textContent = "";' +
+      'got.push(getComputedStyle(fb).display);' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
+});
+
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {
   const doc = await hosted(
     '<div id="a" popover>A<div id="a-child" popover>child</div></div>' +
@@ -15607,6 +15804,26 @@ test('a fragment navigation tells popstate at once, and hashchange a task on, on
       '3',
       'hash #foo',
     ].join('|'),
+  );
+});
+
+test("location.hash set to the fragment the address has, as parsed, navigates nowhere, and one that differs only in its escapes' case does", async () => {
+  // whatwg/html#7386 (WPT's same-hash): `te<st` parses to the `te%3Cst`
+  // there, and `te%3cst` is another fragment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onpopstate = function () { r.push("pop " + location.hash); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "te<st"; location.hash = "#te%3Cst"; location.hash = "te<st";' +
+      '  location.hash = "te%3cst";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'pop #te%3Cst|pop #te%3cst',
   );
 });
 
@@ -17856,6 +18073,45 @@ test('what the page selected is drawn again where a change to the tree moves its
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|later');
   await settled(doc, 'out', () => surface.selectedText() === '');
   assert.equal(surface.selectedText(), '');
+});
+
+test("an animation frame callback a frame's event asks for runs in that frame, before a timer the event set", async () => {
+  // what a rendering update tells comes before its animation frame
+  // callbacks, which run ahead of a timer that came due meanwhile (WPT's
+  // element-request-fullscreen-timing)
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0.5 } } .a { animation: k 10s }</style>' +
+      '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'd.addEventListener("animationstart", function () {' +
+      '  setTimeout(function () { r.push("timer"); }, 0);' +
+      '  requestAnimationFrame(function () { r.push("frame"); });' +
+      '  setTimeout(function () { setTimeout(function () {' +
+      '    document.getElementById("out").textContent = r.join("|"); }, 50); }, 0);' +
+      '});' +
+      'd.className = "a";' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame|timer',
+    doc.logs.join('\n'),
+  );
+});
+
+test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
+  // a range round an element keeps its points as the element's text is
+  // replaced, and the document draws a selection by places in its text:
+  // drawn as it was, it covered as much of the new text as the old held
+  // (WPT's highlight-currentcolor-root-implicit-default-002)
+  const doc = await hosted('<p id="out"></p><main id="m">foo</main>');
+  const surface = doc.view.parent as unknown as DrawnNode;
+  doc.run(
+    'var m = document.getElementById("m"), r = new Range(); r.selectNode(m);' +
+      'getSelection().addRange(r); m.textContent = "rgb(0, 128, 0)";',
+  );
+  await settled(doc, 'out', () => surface.selectedText() === 'rgb(0, 128, 0)');
+  assert.equal(surface.selectedText(), 'rgb(0, 128, 0)');
 });
 
 test('Selection.modify moves through the text the document draws, from one node into the next, by a letter or a word', async () => {
@@ -20801,6 +21057,26 @@ test('an async script waits for no sheet, and a deferred one or a module for eve
   assert.equal(
     await rootLog(doc, (t) => t.includes('module')),
     'defer:rgb(0, 0, 255) module:rgb(0, 0, 255)',
+  );
+});
+
+test('normalize moves a live range in a text it merges, or just before one, into the text it merges into', async () => {
+  // DOM 4.4, normalize() steps 6.4.1 to 6.4.4 (WPT's Node-normalize-2 and
+  // Range-mutations-normalize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var p = document.createElement("p"), t = document.createTextNode("Hello, world");' +
+      'p.appendChild(t); var rest = t.splitText(5);' +
+      'var a = document.createRange(); a.selectNode(t);' +
+      'var b = document.createRange(); b.setStart(rest, 2); b.setEnd(rest, 4);' +
+      'p.normalize();' +
+      'document.getElementById("out").textContent = [a.toString(), b.toString(),' +
+      '  a.endContainer === t, a.endOffset, b.startContainer === t, b.startOffset].join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Hello|wo|true|5|true|7',
   );
 });
 

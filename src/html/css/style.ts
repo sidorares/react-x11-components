@@ -341,6 +341,9 @@ export interface BoxShadow {
   spread: number;
   /** A colour as `parseColor` leaves it, `currentColor` included. */
   color: string;
+  /** The colour as written where it is no legacy sRGB colour
+   *  (`keptColorText`), which runs in Oklab (`colorEnd`). */
+  source?: string;
   inset: boolean;
 }
 
@@ -4178,6 +4181,15 @@ export function applyDeclaration(
       }
       const counts = words.filter((w) => w !== 'auto');
       if (counts.length !== 1 || words.length > 2) return;
+      // a calculation rounded half up and held to 1, as an <integer
+      // [1,∞]> is (CSS Values 4, 10.9; WPT's calc-rounds-to-integer)
+      if (/^[a-z-]+\(/.test(counts[0])) {
+        const n = mathNumberIn(counts[0], ctx);
+        if (n === null || !Number.isFinite(n)) return;
+        style.maxLines = Math.max(1, Math.floor(n + 0.5));
+        style.maxLinesAuto = words.length === 2;
+        return;
+      }
       if (!/^\d+$/.test(counts[0]) || Number(counts[0]) < 1) return;
       style.maxLines = Number(counts[0]);
       style.maxLinesAuto = words.length === 2;
@@ -4260,7 +4272,7 @@ export function applyDeclaration(
         style.shapeOutside = null;
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
-        style.shapeOutside = v;
+        style.shapeOutside = absoluteImageText(v, ctx);
         style.shapeImage = backgroundImageOf(v, ctx) ?? null;
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
@@ -7065,7 +7077,7 @@ function overflowKeyword(
 /** A `container-type` value as the type it computes to, or null where it
  *  is none: `normal`, or `size` or `inline-size` — either beside
  *  `scroll-state`, which no query here reads. */
-function containerTypeOf(value: string): {
+export function containerTypeOf(value: string): {
   type: ComputedStyle['containerType'];
   scroll: boolean;
   anchored: boolean;
@@ -7248,7 +7260,7 @@ function setAnchorSize(
 
 /** A `container-name` value as the names it gives, one space between, ''
  *  for `none`; null where it is none. */
-function containerNamesOf(value: string): string | null {
+export function containerNamesOf(value: string): string | null {
   const words = value.trim().split(/\s+/);
   if (words.length === 1 && words[0].toLowerCase() === 'none') return '';
   for (const word of words) {
@@ -11877,6 +11889,7 @@ function parseBoxShadow(
   for (const part of splitCommas(value)) {
     let inset = false;
     let color: string | null = null;
+    let source: string | null = null;
     const lengths: number[] = [];
     // the lengths are written together, with nothing between them
     let closed = false;
@@ -11896,6 +11909,7 @@ function parseBoxShadow(
       const c = parseColor(token);
       if (c === null || color !== null) return undefined;
       color = c;
+      source = keptColorText(token, c);
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
@@ -11903,7 +11917,11 @@ function parseBoxShadow(
     if (blur < 0) return undefined;
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
-    out.push({ x, y, blur, spread, color: ink, inset });
+    out.push(
+      source
+        ? { x, y, blur, spread, color: ink, source, inset }
+        : { x, y, blur, spread, color: ink, inset },
+    );
   }
   return out.length ? out : null;
 }

@@ -235,7 +235,7 @@ function sumText(value: { pct: number; px?: number }, scale: number): string {
  *  as CSS Values 4 serializes a computed one, each argument a sum or a
  *  comparison of its own: `min(20px, 10%)`. */
 function comparedText(
-  of: { max: boolean; args: Len[]; weights?: number[] },
+  of: { max: boolean; args: Len[]; weights?: number[]; text?: string },
   scale: number,
 ): string {
   const args = of.args.map((arg) =>
@@ -247,6 +247,8 @@ function comparedText(
           ? comparedText(arg.of, scale)
           : sumText(arg, scale),
   );
+  // a calculation a percentage made a number in, as it was written
+  if (of.text !== undefined) return of.text;
   // a weighted sum an interpolation made, as Chromium serializes one
   if (of.weights) {
     return `calc(${args
@@ -309,7 +311,7 @@ function scaleText(t: ComputedStyle['scale']): string {
  *  one, which the length beside it stands in for. `fit-content()` is no
  *  keyword a browser takes on a size, so what it reads is what it reads
  *  where it is refused. */
-function sizeText(
+export function sizeText(
   value: Len | 'none' | 'content',
   keyword: ContentSize | null,
   sized: SizeOf | null,
@@ -338,7 +340,12 @@ function calcSizeText(
       : value === 'content'
         ? value
         : 'auto';
-  return `calc-size(${basis}, ${serializeLinear(sized.size, px / scale, pct)})`;
+  // the sum an interpolation made has both its terms, as Chrome writes
+  // one, a size of none or all of the keyword's among them: `150px +
+  // (0 * size)`, `0px + size` (WPT's interpolate-size-*-interpolation)
+  const plus = serializeLinear(0, px / scale, pct);
+  const times = sized.size === 1 ? 'size' : `(${num(sized.size)} * size)`;
+  return `calc-size(${basis}, ${plus} + ${times})`;
 }
 
 /** `min-width` or `min-height` as a page reads it: `auto` resolves to zero
@@ -708,10 +715,16 @@ export function cssomColor(
  * an `image-set()` option's resolution in `dppx`, `1dppx` where it gives
  * none. What none of that reads is as written.
  */
-export function backgroundImageText(text: string | null): string {
+export function backgroundImageText(
+  text: string | null,
+  /** What a gradient's `currentcolor` stop computes to, as Chrome and
+   *  Firefox read one in `border-image-source`; kept as the keyword where
+   *  none is given. */
+  current: string | null = null,
+): string {
   if (text === null) return 'none';
   return splitCommas(text)
-    .map((layer) => imageText(layer.trim()))
+    .map((layer) => imageText(layer.trim(), current))
     .join(', ');
 }
 
@@ -745,7 +758,7 @@ function cursorText(cursor: string | null): string {
     .join(', ');
 }
 
-function imageText(text: string): string {
+function imageText(text: string, current: string | null = null): string {
   const lower = text.toLowerCase();
   if (lower === 'none') return 'none';
   if (lower.startsWith('url(')) {
@@ -795,7 +808,11 @@ function imageText(text: string): string {
   }
   if (GRADIENT.test(name)) {
     const canonical = gradientText(name, args, {
-      colour: colorText,
+      colour:
+        current === null
+          ? colorText
+          : (word) =>
+              /^currentcolor$/i.test(word) ? current : colorText(word),
       computed: true,
     });
     if (canonical !== null) return canonical;
@@ -1115,7 +1132,9 @@ export function shapeOutsideText(
   scale: number,
 ): string {
   if (shape === null) return 'none';
-  if (typeof shape === 'string') return shape;
+  // an image, as `background-image` reads one (WPT's
+  // shape-outside-gradient-computed)
+  if (typeof shape === 'string') return backgroundImageText(shape);
   const L = (v: Len) => len(v, scale);
   const far = (v: Len): Len =>
     typeof v === 'number'
@@ -3088,7 +3107,12 @@ const SHORTHANDS: Record<string, Composer> = {
     if (!source) return 'none';
     const url = urlOf(source);
     if (url !== null) return urlText(url);
-    return sourceText === null ? '' : backgroundImageText(sourceText);
+    return sourceText === null
+      ? ''
+      : backgroundImageText(
+          sourceText,
+          cssomColor('currentColor', null, style.color, style.colorSource),
+        );
   },
   'border-image-slice': (_, style) =>
     shortest(

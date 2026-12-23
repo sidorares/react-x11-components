@@ -11,7 +11,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { scriptedPage, withDensity } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -1040,4 +1040,57 @@ test("a layer's filter objects are run over it, and a clip there was cuts it aft
     [0, 255, 0, 255],
     [0, 0, 0, 0],
   ]);
+});
+
+test('a canvas asked for image/jpeg is had as a JPEG, and as a PNG for any other type', async () => {
+  // HTML 4.12.5 (WPT density-size-correction/density-corrected-natural-
+  // size, whose piexif refused the PNG `toDataURL('image/jpeg')` gave)
+  const out = await inPage(
+    `x.fillStyle = 'rgba(0, 128, 0, 0.5)'; x.fillRect(0, 0, 100, 50);
+     var jpeg = c.toDataURL('image/jpeg', 0.9);
+     var bytes = atob(jpeg.slice(jpeg.indexOf(',') + 1));
+     return [jpeg.slice(0, 23), bytes.charCodeAt(0), bytes.charCodeAt(1),
+       c.toDataURL('image/webp').slice(0, 22),
+       c.toDataURL().slice(0, 22)];`,
+  );
+  assert.deepEqual(out, [
+    'data:image/jpeg;base64,',
+    0xff,
+    0xd8,
+    'data:image/png;base64,',
+    'data:image/png;base64,',
+  ]);
+});
+
+test("an image's source rectangle is in its density-corrected size, which its EXIF makes other than its pixels'", async () => {
+  // HTML 4.12.5.1.14 (WPT's density-corrected-image-in-canvas): a JPEG of
+  // 20 by 10 pixels made at 144 dpi is 10 by 5, so a source rectangle from
+  // x 5 is its right half, which is blue, where it read its left, red
+  const jpeg = (await import('jpeg-js')).default;
+  const data = new Uint8Array(20 * 10 * 4);
+  for (let i = 0; i < 200; i += 1) {
+    const right = i % 20 >= 10;
+    data.set(right ? [0, 0, 255, 255] : [255, 0, 0, 255], i * 4);
+  }
+  const bytes = withDensity(
+    new Uint8Array(jpeg.encode({ data, width: 20, height: 10 }, 95).data),
+    { x: 144, y: 144, width: 10, height: 5 },
+  );
+  const page = await scriptedPage(
+    `<img id="i" src="dense.jpg"><script>
+      onload = function () {
+        var i = document.getElementById('i');
+        var c = document.createElement('canvas'); c.width = c.height = 4;
+        var x = c.getContext('2d');
+        x.drawImage(i, 5, 0, 5, 5, 0, 0, 4, 4);
+        var p = x.getImageData(2, 2, 1, 1).data;
+        console.log('out ' + JSON.stringify([i.naturalWidth, p[0] < 64, p[2] > 192]));
+      };
+    </script>`,
+    5000,
+    { 'https://example.test/dense.jpg': bytes },
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [10, true, true]);
 });

@@ -26,6 +26,11 @@
 // a value changes and again at each automation event's time. Anything else
 // on a path — a filter, a buffer source, a stream's source — is silence
 // there, which is what the host is told it is.
+//
+// A media element source plays its element's audio where that is a WAV the
+// page may read (`elementQuantum`): the realm fetches the resource again
+// in the element's CORS mode, so another origin's that answers opaque is
+// silence, and nothing of it reaches the realm.
 
 /** What `installDom` hands this. */
 export interface WebAudioDeps {
@@ -103,6 +108,11 @@ export interface WebAudioDeps {
   ): string | null;
   /** The page's `ErrorEvent`, which a `processorerror` is. */
   ErrorEvent?: unknown;
+  /** A media element's resource, fetched as the element is, by its
+   *  `crossorigin`: null where it fails or is another origin's that the
+   *  page may not read, which a `MediaElementAudioSourceNode` is silence
+   *  for (Web Audio 1, 1.21). */
+  mediaBytes?(element: unknown): Promise<ArrayBuffer | null>;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
   /** The frame's document a frame window's own constructor is making a
@@ -2148,9 +2158,86 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
   }
 
-  /** What reaches a node through gains from a page's media streams: each
-   *  stream's first live, enabled audio track's host source, with the gain
-   *  the path multiplies it by. */
+  /**
+   * A quantum of a stream source's track (Web Audio 1, 1.24): what the
+   * host's source gave since the last, from the quantum the source was first
+   * heard on, at the source's rate taken to the context's, and silence while
+   * the track is not live and enabled or the host has not given enough yet.
+   */
+  const streamQuantum = (n: Any, frame0: number, rate: number): Bus => {
+    const out = busOf(1);
+    n.quantum = frame0;
+    const track = n.track;
+    // actively processing while its track is live, silence while it is
+    // disabled
+    if (track && track.readyState === 'live') n.playedAt = n.quantum;
+    const heard = track && track.readyState === 'live' && track.enabled;
+    const source = heard ? (D.sourceOf?.(track) ?? -1) : -1;
+    if (source < 0 || !D.bytesOfBase64) {
+      n.heardFrom = -1;
+      return out;
+    }
+    if (n.heardFrom !== source) {
+      // from what it gives from now on, not what it gave before
+      n.heardFrom = source;
+      n.since = Number.MAX_SAFE_INTEGER;
+      n.queue = new F32(0);
+      n.pos = 0;
+      n.primed = false;
+      n.cushion = 0.04;
+    }
+    const text = call('mdSince', source, n.since);
+    if (typeof text === 'string' && text) {
+      const comma = text.indexOf(',');
+      const second = text.indexOf(',', comma + 1);
+      n.sourceRate = +text.slice(0, comma) || rate;
+      n.since = +text.slice(comma + 1, second);
+      const body = text.slice(second + 1);
+      if (body) {
+        const got = new F32(D.bytesOfBase64(body).slice().buffer);
+        const queue = new F32(n.queue.length + got.length);
+        queue.set(n.queue);
+        queue.set(got, n.queue.length);
+        n.queue = queue;
+      }
+    }
+    const step = (n.sourceRate ?? rate) / rate;
+    const queue = n.queue;
+    // a few hundredths of a second held before it plays, and again, twice
+    // as many up to a quarter of a second, each time it runs dry: the host
+    // gives its chunks when its timers run, and a queue played to its last
+    // frame each time would be silence and sound by turns, which whatever
+    // hears it takes for the stream going quiet
+    const cushion = floor((n.sourceRate ?? rate) * n.cushion);
+    if (!n.primed && queue.length >= cushion) n.primed = true;
+    for (let i = 0; i < QUANTUM && n.primed; i += 1) {
+      const whole = floor(n.pos);
+      if (whole + 1 >= queue.length) {
+        n.primed = false;
+        n.cushion = min(n.cushion * 2, 0.25);
+        break;
+      }
+      const frac = n.pos - whole;
+      out[0][i] = queue[whole] + (queue[whole + 1] - queue[whole]) * frac;
+      n.pos += step;
+    }
+    // what has been read goes, the frame it is between kept
+    const used = min(floor(n.pos), queue.length);
+    if (used > 0) {
+      n.queue = queue.slice(used);
+      n.pos -= used;
+    }
+    // no more than a second behind what the host gives
+    if (n.queue.length > (n.sourceRate ?? rate)) {
+      const drop = n.queue.length - floor((n.sourceRate ?? rate) / 10);
+      n.queue = n.queue.slice(drop);
+      n.pos = 0;
+    }
+    return out;
+  };
+  /** What reaches a node through gains from a page's media streams: the
+   *  host source of each stream source's track while it is live and
+   *  enabled, with the gain the path multiplies it by. */
   const streamsInto = (target: Any): { source: number; gain: number }[] => {
     const out: { source: number; gain: number }[] = [];
     const t = timeOf(target.context);
@@ -2158,10 +2245,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       if (depth > 64) return;
       for (const from of n.inputs) {
         if (from.streamSource) {
-          const track = from.stream
-            .getAudioTracks()
-            .find((x: Any) => x.readyState === 'live' && x.enabled);
-          const source = track ? (D.sourceOf?.(track) ?? -1) : -1;
+          const track = from.track;
+          const heard = track.readyState === 'live' && track.enabled;
+          const source = heard ? (D.sourceOf?.(track) ?? -1) : -1;
           if (source >= 0) out.push({ source, gain });
         } else if (from.gainNode) {
           walk(from, gain * valueAt(paramSlot(from.gain), t), depth + 1);
@@ -2176,15 +2262,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const heardWave = (n: Any): Any => {
     const wave = new F32(n.fftSize);
     // what a render handed it, an offline one's or a running context's
-    // pump's, which holds still while its context is suspended; a
-    // realtime context's hears its streams from the host besides, a
-    // microphone a meter shows, which no render reaches
+    // pump's, which holds still while its context is suspended and holds
+    // its streams' sources (`streamQuantum`); before the pump has rendered
+    // any, a realtime context's hears its streams from the host
     if (n.recent) {
       const size = n.recent.length;
       for (let i = 0; i < n.fftSize; i += 1) {
         wave[i] = n.recent[(n.recentAt - n.fftSize + i + size) % size];
       }
-      if (!n.context.realtime) return wave;
+      return wave;
     }
     if (n.context.state !== 'running' || !D.bytesOfBase64) return wave;
     for (const { source, gain } of streamsInto(n)) {
@@ -2321,16 +2407,45 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           "Failed to construct 'MediaStreamAudioSourceNode': required member mediaStream is not a MediaStream.",
         );
       }
-      if (!o.mediaStream.getAudioTracks().length) {
+      const tracks = o.mediaStream.getAudioTracks();
+      if (!tracks.length) {
         throw domError('The stream has no audio track.', 'InvalidStateError');
       }
+      // its track, for its life: the audio track whose id sorts first by
+      // code units (Web Audio 1, 1.24), whatever the stream comes to hold
+      let track = tracks[0];
+      for (const t of tracks) if (String(t.id) < String(track.id)) track = t;
       makeNode(this, c, SHAPE(0, 1), {
         streamSource: true,
         stream: o.mediaStream,
+        track,
       });
     }
     get mediaStream(): Any {
       return slotOf(this, 'streamSource').stream;
+    }
+  }
+
+  /** A track's audio, as a node (Web Audio 1, 1.25): the track it is
+   *  handed, which must be an audio one, rendered as a stream source's is. */
+  class MediaStreamTrackAudioSourceNode extends AudioNode {
+    constructor(context: Any, options: Any) {
+      super(TOKEN);
+      const c = contextOf(context, 'MediaStreamTrackAudioSourceNode');
+      const o = dict(options, 'MediaStreamTrackAudioSourceOptions');
+      if (!D.isTrack(o.mediaStreamTrack)) {
+        throw typeError(
+          "Failed to construct 'MediaStreamTrackAudioSourceNode': required member mediaStreamTrack is not a MediaStreamTrack.",
+        );
+      }
+      if (o.mediaStreamTrack.kind !== 'audio') {
+        throw domError('The track is not an audio track.', 'InvalidStateError');
+      }
+      makeNode(this, c, SHAPE(0, 1), {
+        streamSource: true,
+        stream: null,
+        track: o.mediaStreamTrack,
+      });
     }
   }
 
@@ -2344,10 +2459,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           "Failed to construct 'MediaElementAudioSourceNode': required member mediaElement is undefined.",
         );
       }
-      makeNode(this, c, SHAPE(0, 1), {
+      const n = makeNode(this, c, SHAPE(0, 1), {
         elementSource: true,
         element: o.mediaElement,
       });
+      (c.elements ??= new Set()).add(n);
+      elementAudio(n);
+      if (c.realtime) realtimePump(c);
     }
     get mediaElement(): Any {
       return slotOf(this, 'elementSource').element;
@@ -2995,6 +3113,83 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    * for each it could not read. Everything else is the `EncodingError` a
    * browser gives what it cannot decode.
    */
+  /** The element's resource a media element source plays, fetched again
+   *  where the element's source has moved, and decoded where it is a WAV
+   *  the page may read (`mediaBytes`). */
+  const elementAudio = (n: Any): void => {
+    const el = n.element;
+    let url = '';
+    try {
+      url = String(el.currentSrc || el.src || '');
+    } catch {
+      // not a media element: silence
+    }
+    if (url === n.url) return;
+    n.url = url;
+    n.pcm = null;
+    n.cursor = null;
+    if (!url || !D.mediaBytes) return;
+    D.mediaBytes(el).then(
+      (bytes: Any) => {
+        if (n.url !== url || !bytes) return;
+        n.pcm = decodeWav(bytes, n.context.sampleRate);
+      },
+      () => {},
+    );
+  };
+  /**
+   * A quantum of what a media element plays (Web Audio 1, 1.21): its
+   * resource from where the element was as it began to play, at its
+   * volume, silence while it does not, and once begun played out to its
+   * end however soon the element's clock says it ended. One the element's
+   * clock has gone a long way from is sought to where the clock is.
+   */
+  const elementQuantum = (n: Any, rate: number): Bus => {
+    const el = n.element;
+    elementAudio(n);
+    let paused = true;
+    let ended = false;
+    let at = 0;
+    let gain = 1;
+    let loop = false;
+    try {
+      paused = !!el.paused;
+      ended = !!el.ended;
+      at = +el.currentTime || 0;
+      gain = el.muted ? 0 : +el.volume;
+      loop = !!el.loop;
+    } catch {
+      return busOf(1);
+    }
+    if (!(gain >= 0)) gain = 1;
+    const b = n.pcm ? apply(wmGet, slots, [n.pcm]) : null;
+    const length = b ? b.length : 0;
+    // where it was as it began to play, kept while it is paused, which its
+    // resource arriving after the play does not move
+    if (paused && !(ended && n.cursor !== null && n.cursor < length)) {
+      n.held = at;
+      n.cursor = null;
+      return busOf(b ? b.channels.length : 1);
+    }
+    if (!b) return busOf(1);
+    const out = busOf(b.channels.length);
+    if (n.cursor === null) {
+      n.cursor = floor((n.held ?? at) * rate);
+    } else if (!ended && abs(at * rate - n.cursor) > rate / 2) {
+      n.cursor = floor(at * rate);
+    }
+    for (let i = 0; i < QUANTUM; i += 1) {
+      if (n.cursor >= length) {
+        if (!loop || ended) break;
+        n.cursor = 0;
+      }
+      for (let ch = 0; ch < out.length; ch += 1) {
+        out[ch][i] = b.channels[ch][n.cursor] * gain;
+      }
+      n.cursor += 1;
+    }
+    return out;
+  };
   const decodeWav = (data: Any, rate: number): Any => {
     const view = new DataView(data);
     const tag = (at: number): string =>
@@ -3445,6 +3640,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     createMediaStreamSource(mediaStream: Any): Any {
       return new MediaStreamAudioSourceNode(this, { mediaStream });
     }
+    createMediaStreamTrackSource(mediaStreamTrack: Any): Any {
+      return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack });
+    }
     createMediaElementSource(mediaElement: Any): Any {
       return new MediaElementAudioSourceNode(this, { mediaElement });
     }
@@ -3876,8 +4074,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         if (link.to === n && link.input === input) {
           const bus = outputsOf(m)[link.output];
           // a scheduled source counts only for a quantum it plays part of,
-          // its only time actively processing (Web Audio 1, 1.8)
-          if (m.scheduled && m.playedAt !== m.quantum) continue;
+          // its only time actively processing (Web Audio 1, 1.8), and so do
+          // a merger, while something actively processing reaches it, a
+          // convolver, until its response's tail has gone by, and a stream
+          // source, while its track is live
+          if (
+            (m.scheduled || m.merger || m.convolver || m.streamSource) &&
+            m.playedAt !== m.quantum
+          ) {
+            continue;
+          }
           if (bus) buses.push(bus);
         }
       }
@@ -4019,6 +4225,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const values = (p: Any): Any =>
       paramValues(paramSlot(p), frame0, rate, outputsOf);
     if (n.scheduled) n.quantum = frame0;
+    if (n.elementSource) return [elementQuantum(n, rate)];
+    if (n.streamSource) return [streamQuantum(n, frame0, rate)];
     if (n.constant) {
       const offset = values(n.offset);
       const out = busOf(1);
@@ -4099,9 +4307,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (n.loop && step >= 0 && n.pos >= le) n.pos = ls;
           else if (n.loop && step < 0 && n.pos < ls) n.pos = ls;
           else if (!n.loop && step < 0 && n.pos > length) n.pos = length;
-          n.pos += (frame - n.start * rate) * step;
+          // a start a hair past this frame, as seconds and back make one
+          // ((90 / 44100) * 44100 is 90.00000000000001), starts at it, or the
+          // position before the buffer would end it unplayed
+          const into = max(0, frame - n.start * rate);
+          n.pos += into * step;
           // how much of its duration that fraction of a frame already took
-          n.played = (frame - n.start * rate) * abs(step);
+          n.played = into * abs(step);
         }
         if (n.length !== null && n.played >= n.length * b.sampleRate - 1e-9) {
           n.done = true;
@@ -4129,7 +4341,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         for (let ch = 0; ch < out.length; ch += 1) {
           const data = b.channels[ch];
           const a = data[i0] ?? 0;
-          const next = i1 < length ? data[i1] : 0;
+          // past its last frame, the line through the last two goes on, as
+          // browsers have it, so buffers played one after another at
+          // another rate meet where the wave does
+          const next =
+            i1 < length ? data[i1] : i0 > 0 ? 2 * a - data[i0 - 1] : 0;
           out[ch][i] = frac ? a + (next - a) * frac : a;
         }
         n.pos = pos + step;
@@ -4148,10 +4364,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return outs;
     }
     if (n.merger) {
+      n.quantum = frame0;
       const out = busOf(n.shape.inputs);
       for (let k = 0; k < n.shape.inputs; k += 1) {
         const input = inputBus(n, k, outputsOf);
-        if (input) out[k].set(input[0]);
+        if (input) {
+          out[k].set(input[0]);
+          n.playedAt = frame0;
+        }
       }
       return [out];
     }
@@ -4298,6 +4518,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return [out];
     }
     if (n.convolver) {
+      // actively processing while its input is, and for its response's
+      // length after (Web Audio 1, 1.19)
+      n.quantum = frame0;
+      if (input) n.heardAt = frame0;
+      const tail = n.content ? n.content.length : 0;
+      if (n.heardAt !== undefined && frame0 < n.heardAt + QUANTUM + tail) {
+        n.playedAt = frame0;
+      }
       const b = n.content;
       if (!b) return [busOf(1)];
       const response: Any[] = b.channels;
@@ -4379,7 +4607,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    * the listener, panned with equal power, and the gains of its distance
    * model and its cone, each frame where a position or an orientation moves
    * over the quantum. `HRTF` is panned with equal power too, since no
-   * head-related responses are here.
+   * measured head-related responses are here, and then through each ear's
+   * pinna as Brown and Duda's structural model has it (`pinna`), so a
+   * source above sounds other than one below.
    */
   const processPanner = (
     n: Any,
@@ -4416,17 +4646,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       for (let i = 1; i < QUANTUM && still; i += 1) still = v[i] === v[0];
     }
     let azimuth = 0;
+    let elevation = 0;
     let gain = 1;
+    const hrtf = n.panningModel === 'HRTF';
+    const rate = n.context.sampleRate;
     for (let i = 0; i < QUANTUM; i += 1) {
       if (i === 0 || !still) {
         const at = (v: Any): number => v[i];
-        const [az] = azimuthElevation(
+        const [az, el] = azimuthElevation(
           [at(px), at(py), at(pz)],
           [at(lx), at(ly), at(lz)],
           [at(fx), at(fy), at(fz)],
           [at(ux), at(uy), at(uz)],
         );
         azimuth = az;
+        elevation = el;
         const dx = at(px) - at(lx);
         const dy = at(py) - at(ly);
         const dz = at(pz) - at(lz);
@@ -4456,8 +4690,56 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         out[0][i] = input[0][i] * cos(x) * gain;
         out[1][i] = (input[1][i] + input[0][i] * sin(x)) * gain;
       }
+      if (hrtf) pinna(n, out, i, azimuth, elevation, rate);
     }
     return [out];
+  };
+  /** Brown and Duda's pinna echoes (A Structural Model for Binaural Sound
+   *  Synthesis, 1998, table 1): each a reflection at a delay, in frames at
+   *  44.1 kHz, that the source's azimuth from the ear and its elevation
+   *  set. */
+  const PINNA_RHO = [0.5, -1, 0.5, -0.25, 0.25];
+  const PINNA_A = [1, 5, 5, 5, 5];
+  const PINNA_B = [2, 4, 7, 11, 13];
+  const PINNA_D = [1, 0.5, 0.5, 0.5, 0.5];
+  const PINNA_FRAMES = 64;
+  /** A frame of each ear through its pinna: what reached the ear, and the
+   *  echoes of what reached it before, read from a short history. */
+  const pinna = (
+    n: Any,
+    out: Bus,
+    i: number,
+    azimuth: number,
+    elevation: number,
+    rate: number,
+  ): void => {
+    n.pinna ??= [new F32(PINNA_FRAMES), new F32(PINNA_FRAMES)];
+    n.pinnaAt = ((n.pinnaAt ?? 0) + 1) % PINNA_FRAMES;
+    const scale = rate / 44100;
+    for (let ear = 0; ear < 2; ear += 1) {
+      const history = n.pinna[ear];
+      const x = out[ear][i];
+      history[n.pinnaAt] = x;
+      // the azimuth from this ear: the left ear's is the source's mirrored
+      const theta = ((ear ? azimuth : -azimuth) * PI) / 180;
+      let y = x;
+      for (let k = 0; k < PINNA_RHO.length; k += 1) {
+        const tau =
+          (PINNA_A[k] *
+            cos(theta / 2) *
+            sin((PINNA_D[k] * (90 - elevation) * PI) / 180) +
+            PINNA_B[k]) *
+          scale;
+        const back = min(PINNA_FRAMES - 2, max(0, tau));
+        const whole = floor(back);
+        const frac = back - whole;
+        const a = history[(n.pinnaAt - whole + PINNA_FRAMES) % PINNA_FRAMES];
+        const b =
+          history[(n.pinnaAt - whole - 1 + PINNA_FRAMES) % PINNA_FRAMES];
+        y += PINNA_RHO[k] * (a + (b - a) * frac);
+      }
+      out[ear][i] = y;
+    }
   };
   type Vec = number[];
   const dot = (a: Vec, b: Vec): number =>
@@ -5068,6 +5350,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     // destination (Web Audio 1, 2.4, "render a quantum": each node in the
     // ordered list)
     if (c.worklets) for (const m of c.worklets) outputsOf(m);
+    // and so does every script processor, told `audioprocess` whatever it
+    // is connected to
+    if (c.scripts) for (const m of c.scripts) outputsOf(m);
     if (c.pulled) for (const m of c.pulled) outputsOf(m);
     // and the delays in cycles fed what reached them this quantum
     for (const m of muted.delays) {
@@ -5135,11 +5420,15 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         }),
       );
       const ob = apply(wmGet, slots, [outputBuffer]);
+      // around the ring: a realtime context's first frame is a quantum's,
+      // not a block's, so a block may start anywhere in it
       const to = (start + size * 2) % ringSize;
+      const first = min(size, ringSize - to);
       for (let ch = 0; ch < outs; ch += 1) {
         const data = ob.channels[ch];
         if (data.length !== size) continue;
-        n.ring[ch].set(data, to);
+        n.ring[ch].set(data.subarray(0, first), to);
+        if (first < size) n.ring[ch].set(data.subarray(first), 0);
       }
     }
     return [out];
@@ -5163,7 +5452,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     const tick = (): void => {
       if (
         c.state !== 'running' ||
-        (!c.worklets?.size && !c.scripts?.size && !c.pulled?.size) ||
+        (!c.worklets?.size &&
+          !c.scripts?.size &&
+          !c.pulled?.size &&
+          !c.elements?.size) ||
         !live(c)
       ) {
         c.pumping = false;
@@ -5307,6 +5599,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,
@@ -5345,6 +5638,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     AudioDestinationNode,
     MediaStreamAudioDestinationNode,
     MediaStreamAudioSourceNode,
+    MediaStreamTrackAudioSourceNode,
     MediaElementAudioSourceNode,
     AudioBuffer,
     PeriodicWave,

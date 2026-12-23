@@ -25,6 +25,7 @@
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
 import { Parser } from 'htmlparser2';
+import { followScriptData } from './script-data.js';
 import {
   DomHandler,
   Document as DomDocument,
@@ -891,6 +892,17 @@ export function imageUrlOf(el: Element): string | undefined {
   }
   const src = attr(el, 'src');
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
+}
+
+/** What an SVG `<feImage>` fetches as it is put in, as Chrome asks for it
+ *  whether or not anything it filters is drawn (Filter Effects 1, 15.10):
+ *  its `href`, or `xlink:href` where it has none, undefined where it names
+ *  nothing or an element of its own document. */
+export function feImageUrlOf(el: Element): string | undefined {
+  if (!inDrawing(el) && el.namespace !== SVG_NS) return undefined;
+  if (el.name.toLowerCase() !== 'feimage') return undefined;
+  const href = svgImageHref(el);
+  return href === undefined || href.trim().startsWith('#') ? undefined : href;
 }
 
 /** Whether an element is SVG's `<image>`, which fetches what its `href`
@@ -3479,6 +3491,8 @@ function scanElements(
       ) {
         facts.resources.push(el);
       }
+    } else if (tag === 'feimage' && feImageUrlOf(el)) {
+      facts.resources.push(el);
     } else if (tag === 'svg') {
       if (!inDrawing(el)) facts.drawings.push(el);
     } else if (shadow) {
@@ -3852,7 +3866,17 @@ class Handler extends TreeHandler {
     if (this.marksSheets && name === 'script') {
       PARSER_SCRIPTS.set(opened, this.root);
     }
-    if (MARKED.has(name)) {
+    if (
+      (name === 'mglyph' || name === 'malignmark') &&
+      opened.parent &&
+      isElement(opened.parent) &&
+      MATHML_POINTS.has(opened.parent.name.toLowerCase()) &&
+      namespaceIn(opened.parent.parent) === MATHML_NS
+    ) {
+      // a MathML text integration point takes these two as MathML's (HTML
+      // 13.2.6, the tree construction dispatcher), which no walk up says
+      opened.namespace = MATHML_NS;
+    } else if (MARKED.has(name)) {
       const namespace = namespaceIn(opened.parent);
       if (
         namespace !== undefined &&
@@ -5344,6 +5368,7 @@ class DocumentParser extends Parser {
       sectionStart: number;
       handleTrailingMarkupDeclaration(endIndex: number): boolean;
     };
+    followScriptData(tokenizer);
     const trailing = tokenizer.handleTrailingMarkupDeclaration;
     tokenizer.handleTrailingMarkupDeclaration = (endIndex: number) => {
       const self = this as unknown as ParserInternals;

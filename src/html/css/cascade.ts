@@ -270,6 +270,7 @@ import {
   CustomProps,
   countTree,
   customProperties,
+  type CustomReverts,
   hasIdentFunction,
   hasInherit,
   hasRandomItem,
@@ -1226,6 +1227,13 @@ interface KeptPart {
   from: ComputedStyle;
   key: string;
   style: ComputedStyle;
+}
+
+/** What a highlight rule at a shadow tree's edge is filed as among its
+ *  tree's lists, by the highlight's name (`highlightKey`): no pseudo-element
+ *  of `PseudoElement`'s has a space or a colon in it, so no two meet. */
+function highlightTarget(name: string): PseudoTarget {
+  return `highlight:${name}` as PseudoTarget;
 }
 
 /** A selector's trailing `::before`, `::after`, `::first-letter`,
@@ -6522,6 +6530,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** What a presentational hint's URL resolves to, against the document's
+   *  base and in its encoding (HTML 2.4.2, "encoding-parse a URL"): a
+   *  `background` attribute's. The node sets it; null leaves it as written. */
+  hintUrl: ((url: string) => string) | null = null;
   /** Whether a `content-visibility: auto` element is not relevant to the
    *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
    *  style is its own alone (`_running`). */
@@ -7963,6 +7975,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (hints.length) {
       // above the user agent's rules, as the cascade has them
@@ -8792,13 +8805,23 @@ export class Cascade {
    */
   private _addScoped(rule: StyleRule, rules: TreeRules): boolean | 'also' {
     const pseudo = splitPseudoElement(rule);
-    // a custom highlight's is the document's, by its name, wherever it is,
-    // and a scroll button's is filed by its directions, as the document's
-    if (pseudo?.which === 'highlight' || pseudo?.which === 'scroll-button') {
+    // a highlight's is the document's, by its name, wherever it is — but
+    // a part's or a slotted element's, which no index matches, is filed
+    // with them by its name (`highlightTarget`) — and a scroll button's is
+    // filed by its directions, as the document's
+    if (
+      pseudo?.which === 'scroll-button' ||
+      (pseudo?.which === 'highlight' &&
+        readPart(pseudo.rule.selector) === undefined &&
+        readSlotted(pseudo.rule.selector) === undefined)
+    ) {
       return false;
     }
     if (pseudo) this._restated.push(pseudo.rule, rule);
-    const which: PseudoTarget = pseudo?.which ?? '';
+    const which: PseudoTarget =
+      pseudo?.which === 'highlight'
+        ? highlightTarget(pseudo.name!)
+        : (pseudo?.which ?? '');
     const subject = pseudo?.rule ?? rule;
     const selector = subject.selector;
     const shadow = rules !== this._document;
@@ -9326,7 +9349,13 @@ export class Cascade {
    *  come to for `el`: a container's, in what a query of it compares
    *  (`_ask`), as much as the element being styled's. */
   private _countedAt(el: Element | null, value: string): string {
-    const siblings = el ? elementParent(el)?.children : undefined;
+    // a shadow root's children are siblings of one another as an
+    // element's are (WPT's calc-sibling-function-in-shadow-dom)
+    const siblings = !el
+      ? undefined
+      : el.parent instanceof ShadowRoot
+        ? el.parent.children
+        : elementParent(el)?.children;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
     let count = 0;
@@ -9886,6 +9915,9 @@ export class Cascade {
     const own = new Map<string, string>();
     // what a transition run from an attr()-tainted value set (`tainted`)
     let tainted: Set<string> | null = null;
+    // what a `revert-layer` and a `revert-rule` a fallback comes to roll
+    // back to, by property (`customProperties`' `reverts`)
+    let reverts: Map<string, CustomReverts> | null = null;
     if (resets) {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
@@ -9905,6 +9937,19 @@ export class Cascade {
           own.set(d.prop, d.value);
           if (d.tainted) (tainted ??= new Set()).add(d.prop);
           else tainted?.delete(d.prop);
+          // a `var()` whose fallback may come to a `revert-layer` or a
+          // `revert-rule` rolls back as one written there does, which only
+          // its substitution can tell (WPT's revert-layer-in-fallback)
+          if (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) {
+            before ??= customBefore(candidates, c, resets);
+            (reverts ??= new Map()).set(d.prop, {
+              layer:
+                customUnder(d.prop, candidates, c) ??
+                resets?.get(d.prop) ??
+                undefined,
+              rule: before.get(d.prop),
+            });
+          } else reverts?.delete(d.prop);
           continue;
         }
         // what the layers under this one say, and nothing where they say
@@ -9928,6 +9973,8 @@ export class Cascade {
       withAttributes,
       this._registered,
       tainted,
+      null,
+      reverts,
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
@@ -11523,15 +11570,13 @@ export class Cascade {
       this._matchInto(index, el, out);
       reached = true;
     }
-    // a `::part()`'s or a `::slotted()`'s `::selection`, at a shadow tree's
-    // edges, which no index holds
-    if (
-      key === SELECTION &&
-      this._scoped &&
-      this._scopedPseudos.has('selection')
-    ) {
+    // a `::part()`'s or a `::slotted()`'s highlight, at a shadow tree's
+    // edges, which no index holds (CSS Shadow 1, 4.2.1: WPT's
+    // pseudo-elements-after-part)
+    const edge = key === SELECTION ? 'selection' : highlightTarget(key);
+    if (this._scoped && this._scopedPseudos.has(edge)) {
       const before = out.length;
-      this._scopedInto(el, 'selection', out);
+      this._scopedInto(el, edge, out);
       if (out.length > before) reached = true;
     }
     // a custom highlight's, which `::highlight(*)` names: none of the
@@ -14900,6 +14945,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (
       !this.directionHinted &&
@@ -15988,6 +16034,9 @@ function usesVars(declarations: readonly Declaration[]): boolean {
 const ATTR_IN = /(?:^|[^\w-])attr\(/i;
 const REVERT = /^\s*revert\s*$/i;
 const REVERT_LAYER = /^\s*revert-layer\s*$/i;
+
+/** A `revert-layer` or a `revert-rule` anywhere in a value. */
+const REVERT_IN_FALLBACK = /(?<![\w-])revert-(?:layer|rule)(?![\w-])/i;
 const REVERT_RULE = /^\s*revert-rule\s*$/i;
 
 /**
@@ -16926,6 +16975,7 @@ function presentationHints(
   el: Element,
   dimensionSource: ((img: Element) => Element) | null = null,
   frameElement: Element | null = null,
+  hintUrl: ((url: string) => string) | null = null,
 ): Declaration[] {
   const out: Declaration[] = [];
   const tag = tagOf(el);
@@ -17020,7 +17070,8 @@ function presentationHints(
   if (BACKGROUNDS.has(tag)) {
     const background = attr(el, 'background')?.trim();
     if (background) {
-      push('background-image', `url("${background.replace(/["\\\n]/g, '')}")`);
+      const url = hintUrl ? hintUrl(background) : background;
+      push('background-image', `url("${url.replace(/["\\\n]/g, '')}")`);
     }
   }
   if (tag === 'body') {

@@ -403,6 +403,28 @@ test('a filter makes a box the containing block of the absolute and the fixed bo
   assert.ok(boxOf(el, 'd').x > 70, 'the inline box holds it');
 });
 
+test('a transform or a perspective on an inline box makes it the containing block of nothing', async () => {
+  // an inline box is not transformable (CSS Transforms 1, 3), so neither
+  // applies to it, and an absolute box in it is placed in the block
+  // around it (WPT's filter-cb-abspos-inline-003)
+  const { node } = await render(
+    '<style>body { margin: 0 }' +
+      '.at { position: absolute; right: 0; top: 0; width: 4px; height: 4px }' +
+      '</style>' +
+      '<p style="margin: 0 0 0 70px">x <span style="perspective: 100px">y' +
+      '<span id="a" class="at"></span></span></p>' +
+      '<p style="margin: 0 0 0 70px">x <span style="transform: scale(1)">y' +
+      '<span id="b" class="at"></span></span></p>',
+  );
+  const el = view(node);
+  const right = el.abs.width;
+  for (const id of ['a', 'b']) {
+    const box = boxOf(el, id);
+    assert.equal(box.x + box.width, right, `${id} is at the right edge`);
+    assert.equal(box.y, 0, `${id} is at the top`);
+  }
+});
+
 test('a filter makes a box a stacking context, which paints a box with a negative z-index in it over its background', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   const result = await drawn(
@@ -1848,6 +1870,21 @@ test('a share of the effect is no more than all of it, and a math function below
   assert.strictEqual(parseFilter('contrast(-10)', ctx), undefined);
 });
 
+test("a filter's amount and turn take a length of the element's units in a calculation", () => {
+  // CSS Values 4, 10.11: `sign(1em - 1px)` is a number, whose lengths are
+  // the element's; read with no units, the function was no filter (WPT's
+  // filter-effects/filter-sign-function)
+  const ctx = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+  assert.deepStrictEqual(
+    parseFilter('contrast(calc(sign(1em - 1px) * 2))', ctx),
+    [{ fn: 'contrast', amount: 2 }],
+  );
+  assert.deepStrictEqual(
+    parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
+    [{ fn: 'hue-rotate', angle: 2 }],
+  );
+});
+
 test('none run to a filter list is that list at nothing at either end', () => {
   // Filter Effects 1, 10.4: `contrast(0)` to `none` is `contrast(1)` at its
   // end, where the end was taken as written, `none`
@@ -2656,6 +2693,28 @@ test("a box's filter shows the image an feImage names, once it is in", async (t:
   const ctx = result.ctx;
   await waitForPixel(ctx, 5, 10, '#ff0000', { message: 'its red half' });
   await waitForPixel(ctx, 35, 10, '#008000', { message: 'its green half' });
+});
+
+test('an feImage asks for the image it names as it is put in, though nothing it filters is drawn, and not for an element of its document', async () => {
+  // WPT's query-encoding `SVG <feImage>`: the filter is on a rect of no size,
+  // so no paint ever compiles it, and Chrome fetches the image all the same
+  const asked: string[] = [];
+  await renderX11(
+    h(Html, {
+      source:
+        '<svg><filter id="f"><feImage href="pic.png"/>' +
+        '<feImage href="#r"/></filter><rect id="r" filter="url(#f)"/></svg>',
+      partial: false,
+      baseUrl: 'https://a.test/',
+      onResource: (r: { url: string }) => {
+        asked.push(r.url);
+        return null;
+      },
+    }),
+    { backend: 'mock' },
+  );
+  await waitFor(() => assert.ok(asked.length > 0, 'nothing asked'));
+  assert.deepStrictEqual(asked, ['https://a.test/pic.png']);
 });
 
 test('a <filter> handed to a context is its primitives as numbers: lengths in region pixels, colours premultiplied, a tainted map moving nothing, and no feImage', () => {
