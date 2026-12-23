@@ -1780,6 +1780,37 @@ test("a worklet scope reads its context's frame between quanta, and its quantum'
   assert.deepEqual(r, [128, true, [0]]);
 });
 
+test("a worklet's first quantum in a running context hears a source started at its start, and puts out its channels", async () => {
+  // Web Audio 1, 1.32.4.3, as WPT's audioworkletnode-output-channel-count
+  // has it: a source a frame long, started as the context starts, was
+  // ended on the clock before the render reached it, and the render began
+  // where the clock was at its first tick, past the source
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('count', class extends AudioWorkletProcessor {
+        process(inputs, outputs) {
+          this.port.postMessage([inputs[0].length, outputs[0].length]);
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new AudioContext();
+    await ctx.audioWorklet.addModule(module);
+    const buffer = new AudioBuffer({
+      numberOfChannels: 17,
+      length: 1,
+      sampleRate: ctx.sampleRate,
+    });
+    const source = new AudioBufferSourceNode(ctx, { buffer });
+    const node = new AudioWorkletNode(ctx, 'count');
+    const first = new Promise((go) => { node.port.onmessage = (e) => go(e.data); });
+    source.connect(node).connect(ctx.destination);
+    source.start();
+    out(await first);
+  `);
+  assert.deepEqual(r, [17, 17]);
+});
+
 test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
   // the scope's own hooks are fixed before any module runs, so this one is
   // put in from outside, standing in for a hook that ever slipped: what it
