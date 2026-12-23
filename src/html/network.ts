@@ -2134,7 +2134,8 @@ export class HtmlNetwork {
     const key =
       this._cacheKey(url, page) +
       (cors ? ` cors ${cors.origin} ${cors.mode}` : '') +
-      (opaque ? ' opaque' : '');
+      (opaque ? ' opaque' : '') +
+      (asker.credentialless && !cors ? ' credentialless' : '');
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2194,6 +2195,9 @@ export class HtmlNetwork {
                 origin: opaque ? 'null' : originOf(asker.client ?? page),
                 referrer,
                 referrerPolicy: policy,
+                ...(asker.credentialless && !cors
+                  ? { credentialless: true }
+                  : null),
               },
               asker.nextHop,
               clock,
@@ -3674,8 +3678,13 @@ export class HtmlNetwork {
       // request does (credentials mode `include`); one asked for by CORS, as
       // a module is, only as far as it says, at every hop of its way
       const { cors } = options;
+      // and under a `credentialless` embedder policy a `no-cors` one only
+      // while it has not left the page's origin, as `same-origin` has it
       const credentials =
-        cors?.mode === 'anonymous' ? 'same-origin' : 'include';
+        cors?.mode === 'anonymous' ||
+        (!cors && options.metadata?.credentialless)
+          ? 'same-origin'
+          : 'include';
       const hops: HtmlDocumentHop[] = [];
       const response = await this._exchange(
         url,

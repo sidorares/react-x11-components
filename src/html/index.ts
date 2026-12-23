@@ -136,6 +136,8 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { fontAllowed } from './scripts/script-origin.js';
+import { embedderPolicyOf } from './scripts/coop.js';
+import { trustworthy } from './fetch-metadata.js';
 import type {
   ConsoleProperty,
   ConsoleResult,
@@ -1478,6 +1480,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     if (!given) return given;
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
+    // what its response's `Cross-Origin-Embedder-Policy` says of its
+    // subresources' cookies (HTML 7.1.4), in a secure context alone
+    const credentialless =
+      !!headers &&
+      !!baseUrl &&
+      embedderPolicyOf(headers, trustworthy(baseUrl)) === 'credentialless';
     return (resource: ResourceRequest) => {
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
@@ -1496,7 +1504,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       const request = policy
         ? { ...resource, referrerPolicy: policy }
         : resource;
-      const asked = opaque ? { ...request, opaqueOrigin: true } : request;
+      const marked = opaque ? { ...request, opaqueOrigin: true } : request;
+      // a `no-cors` request alone: a CORS one, a sheet's or a script's
+      // whose element says how (`crossorigin`), goes by its own mode
+      const asked =
+        credentialless &&
+        !request.cors &&
+        attr(request.element, 'crossorigin') === undefined
+          ? { ...marked, credentialless: true }
+          : marked;
       if (
         request.kind !== 'font' ||
         origin === null ||
