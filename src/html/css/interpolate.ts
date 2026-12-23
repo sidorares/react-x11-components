@@ -997,6 +997,18 @@ function mix(a: unknown, b: unknown, q: number): unknown {
     if (px !== 0) out.px = px;
     return out;
   }
+  // a `min()` or a `max()` with a percentage in it, which is no sum of a
+  // percentage and a length, runs as the weighted sum of the two ends,
+  // resolved where layout knows the base (CSS Values 4, 10.11): it went
+  // over at the half-way point
+  if (comparedLength(a) || comparedLength(b)) {
+    if (!lengthLike(a) || !lengthLike(b)) return undefined;
+    const out: Pct = {
+      pct: 0,
+      of: { max: false, args: [a, b], weights: [1 - q, q] },
+    };
+    return out;
+  }
   if (typeof a === 'string' && typeof b === 'string') {
     if (inOklab(a) || inOklab(b)) {
       return mixInOklab(a, b, q) ?? undefined;
@@ -1165,6 +1177,17 @@ function clampSides(key: string, sides: unknown): unknown {
 
 /** A length as a percentage and pixels: a number is pixels, a `Pct` with
  *  no `min()` or `max()` in it is its sum; null for anything else. */
+/** Whether a value is a length a comparison function holds a percentage
+ *  in (`Pct.of`). */
+function comparedLength(v: unknown): v is Pct {
+  return isRecord(v) && typeof v.pct === 'number' && 'of' in v;
+}
+
+/** Whether a value is a length of any kind a style holds as a `Len`. */
+function lengthLike(v: unknown): v is number | Pct {
+  return typeof v === 'number' || (isRecord(v) && typeof v.pct === 'number');
+}
+
 function linear(v: unknown): { pct: number; px: number } | null {
   if (typeof v === 'number') return { pct: 0, px: v };
   if (!isRecord(v) || typeof v.pct !== 'number' || 'of' in v) return null;

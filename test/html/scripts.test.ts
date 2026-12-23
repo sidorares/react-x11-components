@@ -30264,6 +30264,35 @@ test("a push of one frame clears another frame's forward entries kept apart, so 
   );
 });
 
+test('a refresh pragma a script puts in once its document has loaded runs from then, where only one there at its load ran', async () => {
+  // WPT's refresh/after-same-document-navigation: the `<meta>` goes in from a
+  // `hashchange`, after the frame's `load`, and is inserted into a document
+  // that has completely loaded (HTML 4.2.5.3, the refresh state)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="r.html"></iframe><p id="out"></p><script>' +
+      'var n = 0, f = document.getElementById("f"), seen = [];' +
+      'f.onload = function () { n++; seen.push(n + ":" + f.contentWindow.location.pathname + f.contentWindow.location.hash); if (n === 2) document.getElementById("out").textContent = seen.join(" "); };' +
+      'setTimeout(function () { document.getElementById("out").textContent = "timeout " + seen.join(" "); }, 3000);' +
+      '</script>',
+    {
+      'r.html':
+        '<!doctype html><p>r</p><script>' +
+        'addEventListener("hashchange", function () { var m = document.createElement("meta"); m.httpEquiv = "refresh"; m.content = "0; url=t.txt"; document.documentElement.appendChild(m); });' +
+        'location.hash = "#section";</script>',
+      't.txt': 'refreshed',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1:/dir/r.html#section 2:/dir/t.txt',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
   // WPT's replace-before-load: what the frame's own realm pushes is a step
   // of the traversable above it, whichever realm keeps it

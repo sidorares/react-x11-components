@@ -11790,6 +11790,10 @@ export class Cascade {
     style: ComputedStyle,
     unit: string,
     rootStyle: ComputedStyle | null = null,
+    /** Whose length it is, which its container units are of: the content
+     *  box of the nearest size container above it (CSS Conditional 5,
+     *  3.1), where with none they were the viewport's. */
+    el: Element | null = null,
   ): number | null {
     const zoom = style.effectiveZoom;
     const root = rootStyle ?? this._root ?? this.initial;
@@ -11812,6 +11816,14 @@ export class Cascade {
       rcap: () => this._capOf(root) * rootZoom,
       rch: () => this._chIn(root, root) * rootZoom,
       ric: () => this._icIn(root, root) * rootZoom,
+      ...(el && {
+        // a script's measure, which notes no read of a container's
+        cq: (axis: 'inline' | 'block') => {
+          const query = axis === 'inline' ? CQ_INLINE : CQ_BLOCK;
+          const found = this._containerFor(query, el, false, true);
+          return this._unitBasis(query, found ? this._sizeOf(found[0]) : null);
+        },
+      }),
     };
     const len = parseLength(`1${unit}`, ctx);
     this._faceRead = read;
