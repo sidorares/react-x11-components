@@ -1173,6 +1173,9 @@ export interface HandleInternals {
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
+  /** What a script took out of the document with the focus has it no more,
+   *  with nothing told (`DocumentInteraction.forgetFocus`). */
+  forgetFocus?(element: Element): void;
   /** The element whose stop has the focus (`DocumentInteraction.focusHeld`),
    *  which the fixup asks about whether or not its stop is still there. */
   focusHeld?(): Element | null;
@@ -15018,6 +15021,10 @@ export class DomHost {
         // back to that as it closes. Not one that can take no focus at
         // all, which a page focuses to find out whether it can.
         this._focusing = null;
+        // what a script took out with the focus has it no more (HTML's
+        // removing steps), which `<Html>` still holds until its next render:
+        // let go of quietly, so that a focus given back to it is told
+        if (this._focusFixedUp) this._handle.forgetFocus?.(this._focusFixedUp);
         this._focusFixedUp = null;
         // whether the page asked for the focus to show, or not (FocusOptions'
         // `focusVisible`), or left it to the document

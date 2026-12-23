@@ -1403,6 +1403,25 @@ test('moveBefore keeps what a remove and an insert would undo, and tells a custo
   ]);
 });
 
+test('an element taken out with the focus has it no more, with nothing told, and a focus given back to it is told', async () => {
+  const out = await inPage(
+    `var b = document.createElement('button'); b.id = 'b';
+     var s1 = document.createElement('section'), s2 = document.createElement('section');
+     s1.append(b); document.body.append(s1, s2);
+     var log = [];
+     document.addEventListener('focusin', function (e) { log.push('in:' + e.target.id); });
+     document.addEventListener('focusout', function (e) { log.push('out:' + e.target.id); });
+     b.focus();
+     s2.moveBefore(b, null);
+     var moved = document.activeElement.id;
+     s1.append(b);
+     var appended = document.activeElement.localName;
+     b.focus();
+     return [moved, appended, document.activeElement.id, log];`,
+  );
+  assert.deepEqual(out, ['b', 'body', 'b', ['in:b', 'in:b']]);
+});
+
 test('moveBefore keeps an element’s CSS animation, where taking it out and putting it back starts another', async () => {
   // DOM 4.2.3, "move": the removing steps, which cancel what runs, are
   // not run for it (CSS Animations 1, 3)

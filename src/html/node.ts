@@ -1178,6 +1178,9 @@ export interface DocumentInteraction {
    *  a render: a widget or a stop mounted in it. */
   settleFocus(): void;
   blur(): void;
+  /** `el` was taken out of its document with the focus, which it has no
+   *  more, with nothing told (`Forms.forget`). */
+  forgetFocus(el: Element): void;
   activeElement(): Element | null;
   /** What had the focus and lost what took it for it, which the page has
    *  focused until the rendering update's fixup (`Forms.lost`). */
