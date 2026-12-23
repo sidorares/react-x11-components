@@ -1387,6 +1387,9 @@ export class ScriptRunner {
           seedSession(session, given.entries, given.replace);
         }
       }
+      // where a `location.replace()` sent the frame here, this document
+      // takes the place of its last entry (`takeFrameReplace`)
+      if (session && this.host.takeFrameReplace(frame)) session.replace();
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
       seat = Object.assign(made, {
         runner: new ScriptRunner(
