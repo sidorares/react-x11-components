@@ -8479,7 +8479,12 @@ closes a way out a DOM binding opens by accident:
   one it leaves first, after its `navigate` (`unloadAllowed`). **Anything
   new that swaps a frame's document, drops a runner or hands the host a
   navigation goes through these**, or a page never hears its `pagehide`,
-  and its window's `navigation` answers for a document that is gone.
+  and its window's `navigation` answers for a document that is gone. While
+  any document of a tree hears `beforeunload` or unloads, every document of
+  it ignores `open()` (`_ignoreOpens`, HTML's ignore-opens-during-unload
+  counter), which is apart from the unload counter (`_unloadCounter`) the
+  navigation checks read: raising that one tree-wide would refuse a
+  navigation the page makes from a frame's `pagehide`.
 - **A frame's document in a realm of its own is hidden and shown with the page
   it is in** (`_hideAll`, `_thawAll`): `pagehide` with `persisted` true frames
   first, and `pageshow` the page first, as `hideTree` and `showTree` order a

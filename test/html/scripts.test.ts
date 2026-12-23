@@ -1917,6 +1917,44 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
+  // HTML 8.4.2, the ignore-opens-during-unload counter (WPT's
+  // ignore-opens-during-unload): the page opens the frame's document from a
+  // `pagehide` the frame's own frame hears as the frame is sent elsewhere,
+  // which unloads both
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="outer.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  f.onload = null;' +
+      '  var doc = f.contentDocument;' +
+      '  var inner = doc.body.appendChild(doc.createElement("iframe"));' +
+      '  inner.src = "inner.html";' +
+      '  inner.onload = function () {' +
+      '    inner.contentWindow.addEventListener("pagehide", function () {' +
+      '      var same = doc.open() === doc;' +
+      '      document.getElementById("out").textContent = same + "," + (doc.childNodes.length > 0);' +
+      '    });' +
+      '    f.src = "about:blank";' +
+      '  };' +
+      '};' +
+      '</script>',
+    {
+      'outer.html': '<!doctype html><p>outer',
+      'inner.html': '<!doctype html><p>inner',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'true,true',
+    logs.join('\n'),
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
