@@ -121,6 +121,13 @@ const FOLD_DEPTH = 16;
 
 /** A custom property an `@property` rule registered, as the cascade
  *  reads it: whether it inherits, and its initial value, null for none. */
+/** What a custom property's `revert-layer` and `revert-rule` roll back
+ *  to, as written, or undefined for nothing (`customProperties`). */
+export interface CustomReverts {
+  layer: string | undefined;
+  rule: string | undefined;
+}
+
 export interface Registration {
   inherits: boolean;
   initial: string | null;
@@ -154,6 +161,10 @@ export function customProperties(
   compute:
     | ((value: string, syntax: string, name: string) => string | null)
     | null = null,
+  /** What a `revert-layer` and a `revert-rule` a `var()`'s fallback comes
+   *  to roll back to, by property, as the cascade has them: undefined
+   *  where nothing is under, which leaves it its parent's. */
+  reverts: ReadonlyMap<string, CustomReverts> | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
   const taint = (name: string): void => {
@@ -183,6 +194,20 @@ export function customProperties(
       out.own.set(name, registered?.get(name)?.initial ?? null);
     } else if (keyword === 'inherit') {
       out.own.set(name, inherited(name));
+    } else if (
+      (keyword === 'revert-layer' || keyword === 'revert-rule') &&
+      reverts?.has(name)
+    ) {
+      // the value the layers, or the rules, under its declaration give,
+      // as one written there gives it (CSS Cascade 5, 7.3.6)
+      const back =
+        reverts.get(name)![keyword === 'revert-layer' ? 'layer' : 'rule'];
+      out.own.set(
+        name,
+        back === undefined || hasVar(back)
+          ? unset(name)
+          : (computed(name, back) ?? unset(name)),
+      );
     } else if (
       keyword === 'unset' ||
       keyword === 'revert' ||

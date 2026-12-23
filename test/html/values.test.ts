@@ -6687,3 +6687,31 @@ test('a registered property of the universal syntax that is invalid at computed-
     [undefined, undefined, '4px'],
   );
 });
+
+test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
+  // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
+  // fallback): it was taken as `unset`, the parent's value
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--x', 'FAIL']]), null);
+  const own = customProperties(
+    new Map([
+      ['--x', 'var(--unknown, revert-layer)'],
+      ['--y', 'var(--unknown, revert-rule)'],
+      ['--z', 'var(--unknown, revert-layer)'],
+    ]),
+    parent,
+    null,
+    null,
+    null,
+    null,
+    new Map([
+      ['--x', { layer: 'PASS', rule: undefined }],
+      ['--y', { layer: undefined, rule: 'PASS' }],
+      ['--z', { layer: undefined, rule: undefined }],
+    ]),
+  );
+  assert.deepEqual(
+    ['--x', '--y', '--z'].map((name) => own.get(name)),
+    ['PASS', 'PASS', undefined],
+  );
+});
