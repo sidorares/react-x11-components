@@ -21582,10 +21582,11 @@ export function installDom(
     const go = (url: Any, replace = false): void => {
       // against the frame's address, not the page's: `?1` on a blank
       // frame is that blank's query, as a browser resolves a frame's
-      // `location`
+      // `location` — and encoding-parsed, in the encoding of the document
+      // whose script sets it, the entry settings object's (HTML 7.2.4)
       let href: string;
       try {
-        href = new URL(str(url), at()).href;
+        href = encodingParse(str(url), at(), document);
       } catch {
         href = String(call('resolve', str(url)));
       }
