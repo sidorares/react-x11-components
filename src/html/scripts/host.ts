@@ -338,7 +338,7 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar } from '../css/vars.js';
+import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -12093,6 +12093,16 @@ export class DomHost {
           return syntax.trim() === '*'
             ? ''
             : "An initial value must be provided if the syntax is not '*'";
+        }
+        // an initial value is a `<declaration-value>`, and no CSS-wide
+        // keyword, whatever the syntax
+        if (
+          !isDeclarationValue(initial) ||
+          /^\s*(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)\s*$/i.test(
+            initial,
+          )
+        ) {
+          return 'The initial value provided does not parse for the given syntax.';
         }
         if (syntax.trim() !== '*' && !matchesSyntax(initial, syntax)) {
           return 'The initial value provided does not parse for the given syntax.';
