@@ -3261,6 +3261,26 @@ function tidyValue(value: string): string {
 
 /** What a block declares a property as, as `getPropertyValue` reads it: a
  *  shorthand it keeps as its longhands composed from them. */
+/** Whether a shorthand declared with a substitution in it has a longhand
+ *  declared after it, as important as it or more: a name of its own name
+ *  and a dash, which a border shorthand's longhands are (`declarationsIn`
+ *  writes `border-color` out as them). */
+function pendingShorthandOverridden(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+  found: { prop: string; value: string; important: boolean },
+): boolean {
+  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  const at = decls.lastIndexOf(found);
+  const prefix = `${found.prop}-`;
+  for (let i = at + 1; i < decls.length; i += 1) {
+    const d = decls[i];
+    if (d.prop.startsWith(prefix) && (d.important || !found.important)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function declarationValue(
   block: string | null | undefined,
   name: string,
@@ -3268,6 +3288,11 @@ function declarationValue(
   name = blockName(name);
   const decls = declarationsIn(block);
   const found = standingDeclaration(decls, name);
+  // a shorthand whose value waits on a substitution reads as written only
+  // while every longhand of it is still that value (CSSOM 6.7.2): a later
+  // declaration of one, as important or more, leaves it nothing to say
+  // (WPT's variable-reference-shorthands and border-shorthand-keyword)
+  if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
   if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';

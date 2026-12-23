@@ -6893,3 +6893,29 @@ test('initial-letter computes as written, a size and a sink, and normal where it
   assert.equal(take('3 DROP'), '3 drop');
   assert.equal(take('0.5'), null);
 });
+
+test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
+  // CSS Conditional 5, 3.3 (WPT's container-parsing): it was kept as
+  // written, `/ normal` and all, and took `calc(3px)` for a name
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.equal(specifiedValue('container', 'foo bar / normal'), 'foo bar');
+  assert.equal(specifiedValue('container', '  FOO  /size'), 'FOO / size');
+  assert.equal(specifiedValue('container', 'none / normal'), 'none');
+  assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
+});
+
+test("a word no calculation reads makes a property's math function no value of it", async () => {
+  // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
+  // kept as written, a word in one taken for a keyword of another function
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
+  assert.notEqual(
+    specifiedValue('width', 'calc-size(auto, size + 10px)'),
+    null,
+  );
+});

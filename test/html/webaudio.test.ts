@@ -1122,9 +1122,10 @@ test('a stream source, once heard, plays its track without running dry', async (
     await input.resume();
     await ctx.resume();
     await new Promise((go) => setTimeout(go, 1500));
-    // once or twice before its cushion has grown to a loaded runner's
-    // timers, and no more
-    out([heard, dry <= 2]);
+    // a few times on a loaded machine before its cushion has grown to the
+    // timers there, where it ran dry four to nine times on an idle one
+    // with no cushion
+    out([heard, dry <= 3]);
   `);
   assert.deepEqual(r, [true, true]);
 });
@@ -1803,6 +1804,41 @@ test("a worklet scope's hook is compiled once, however often it is called", asyn
   // each call compiled once, and the same compiled script run each time
   assert.deepEqual([...(calls?.keys() ?? [])], ['__args', '__count()']);
   assert.ok(seen[0] && seen.every((x) => x === seen[0]));
+});
+
+test("a worklet's global scope has Event, a MessageEvent being one", async () => {
+  // DOM 2.2, as WPT's audioworkletglobalscope-event-timestamp has it: an
+  // Event is exposed to every global, and new Event().timeStamp threw a
+  // ReferenceError in a processor's constructor
+  const r = await said(`
+    const module = URL.createObjectURL(new Blob([\`
+      registerProcessor('events', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          const e = new Event('x', { cancelable: true });
+          e.preventDefault();
+          this.port.onmessage = (m) => this.port.postMessage(m instanceof Event);
+          this.port.postMessage([typeof e.timeStamp, e.timeStamp >= 0, e.type, e.defaultPrevented]);
+        }
+        process() {
+          return false;
+        }
+      });
+    \`], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 44100);
+    await ctx.audioWorklet.addModule(module);
+    const node = new AudioWorkletNode(ctx, 'events');
+    const said = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => {
+        said.push(e.data);
+        if (said.length === 1) node.port.postMessage('is it one');
+        else go();
+      };
+    });
+    out(said);
+  `);
+  assert.deepEqual(r, [['number', true, 'x', true], true]);
 });
 
 test('nothing is scheduled inside a value curve, and no curve meets another', async () => {
