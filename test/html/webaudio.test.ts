@@ -626,6 +626,25 @@ test('a buffer source started with no buffer ends at the next quantum, and a buf
   assert.deepEqual(r, [0.256, 0]);
 });
 
+test('a buffer source that starts acquires its buffer’s content, and what is written through the arrays handed out before goes nowhere', async () => {
+  // Web Audio 1, 1.4, "acquire the content": the arrays handed out
+  // before are the page's still, and none of it
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const buf = ctx.createBuffer(1, 128, 8000);
+    const before = buf.getChannelData(0);
+    before.fill(1);
+    const source = new AudioBufferSourceNode(ctx, { buffer: buf });
+    source.connect(ctx.destination);
+    source.start();
+    before.fill(0.5);
+    const read = buf.getChannelData(0);
+    const rendered = (await ctx.startRendering()).getChannelData(0);
+    out([before[0], read !== before, read[0], read[127], rendered[0], rendered[127]]);
+  `);
+  assert.deepEqual(r, [0.5, true, 1, 1, 1, 1]);
+});
+
 test('an offline render hands an analyser its input down-mixed to mono, whether or not it reaches the destination', async () => {
   // Web Audio 1, 1.8: its time-domain data is the newest fftSize frames,
   // and its frequency data a peak at a sine's bin
