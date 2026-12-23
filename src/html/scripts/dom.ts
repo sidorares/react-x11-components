@@ -58711,13 +58711,20 @@ export function installDom(
     url: string,
     toTop?: () => void,
   ): boolean => {
-    let name = hashOf(url).slice(1);
+    // the fragment as written, and only then percent-decoded (HTML 7.4.6.3,
+    // "find a potential indicated element"): `#a%20b` is the element whose
+    // id is `a%20b` where there is one, ahead of one whose id is `a b`
+    const raw = hashOf(url).slice(1);
+    let decoded = raw;
     try {
-      name = decodeURIComponent(name);
+      decoded = decodeURIComponent(raw);
     } catch {}
-    const el =
+    const find = (name: string): Any =>
       (name && doc.getElementById(name)) ||
-      (name && doc.querySelector(`a[name="${cssEscape(name)}"]`));
+      (name && doc.querySelector(`a[name="${cssEscape(name)}"]`)) ||
+      null;
+    const name = decoded;
+    const el = find(raw) || (decoded !== raw ? find(decoded) : null);
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) el.scrollIntoView?.();
