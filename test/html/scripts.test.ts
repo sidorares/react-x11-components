@@ -14773,6 +14773,34 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
+  // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
+  // its policy, an origin alone across origins. A tab's document read none
+  // (WPT's form-submission-target/rel-*-target)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       window.open('${PAGE}?a', '_blank', 'noopener');
+       window.open('${PAGE}?b', '_blank', 'noopener,noreferrer');
+       document.getElementById('out').textContent = document.referrer;
+     </script>`,
+    {
+      sentBy: {
+        origin: 'https://other.test',
+        user: false,
+        referrer: 'https://other.test/from?q',
+        referrerPolicy: '',
+      },
+    },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'https://other.test/', doc.logs.join('\n'));
+  assert.deepEqual(
+    doc.tabs.map((t) => t?.referrer ?? null),
+    [PAGE, null],
+  );
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
