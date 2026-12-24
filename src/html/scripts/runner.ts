@@ -824,6 +824,14 @@ export class ScriptRunner {
           this.dispose(swap);
           return false;
         },
+        // a step of the host's own to another document: what the page's
+        // controls hold goes with its entries. A step the page's code asked
+        // for kept it as it asked (`keepFormState`)
+        leaving: () => {
+          if (!this._disposed && !this.engine.running) {
+            this.engine.call('__keepFormState', []);
+          }
+        },
         reactivate: (view) => this.reactivate(view),
         destroy: () => this.dispose(),
       });

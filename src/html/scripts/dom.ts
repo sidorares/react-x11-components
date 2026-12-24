@@ -74845,6 +74845,12 @@ export function installDom(
     wantFrame();
     return true;
   });
+  // a step the host takes to another document: what the controls hold
+  // goes with the document's entries (`keepFormState`)
+  entry('__keepFormState', () => {
+    keepFormState(pageSession.session);
+    persist(pageSession.session);
+  });
   // the host goes to one of the document's own entries, as its Back and
   // Forward do (`HtmlSessionHistory.go`): as `history.go` would, by a
   // user's hand

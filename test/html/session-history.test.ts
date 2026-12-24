@@ -329,6 +329,29 @@ test('a step back to a document made again puts back what its controls held as i
   );
 });
 
+test('a step the host takes by itself keeps what the controls of the document it leaves hold, for a step back to it', async () => {
+  // HTML 7.4.1, "persisted user state", by the host's Back and Forward
+  // (`HtmlSessionHistory.go`), which ask the page nothing: the session
+  // tells the document shown as it goes (`leaving`). The field came back
+  // empty
+  const page =
+    '<input id="t"><script>' +
+    'addEventListener("load", function () { setTimeout(function () {' +
+    '  console.log("field " + location.pathname + " " + document.getElementById("t").value);' +
+    '}, 0); });</script>';
+  const doc = await tab({ 'a.html': page, 'b.html': page }, `${SITE}a.html`);
+  await logged(doc, 'field ', 1);
+  doc.run('location.href = "b.html";');
+  await logged(doc, 'field ', 2);
+  doc.run('document.getElementById("t").value = "typed in b";');
+  const back = doc.session.go(-1)!;
+  await doc.show(back.url);
+  assert.equal((await logged(doc, 'field ', 3))[2], '/a.html ');
+  const forward = doc.session.go(1)!;
+  await doc.show(forward.url);
+  assert.equal((await logged(doc, 'field ', 4))[3], '/b.html typed in b');
+});
+
 test('the Navigation API shows the entries of its own origin, history.length all of them, and a step to another origin hears no navigate', async () => {
   const doc = await tab(
     {

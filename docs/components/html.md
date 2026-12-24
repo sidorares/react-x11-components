@@ -3226,10 +3226,10 @@ its markup does not goes with its entries: a field's text, a range's
 value, a box's or a radio button's check, a select's choice.
 A document a traversal makes again takes it back as its parse ends, and
 no `input` or `change` is told of it.
+A step the host takes itself, by `session.go`, keeps them as well: the
+session tells the document shown before it goes.
 A password, a file, a hidden input, a button and a control whose
 `autocomplete` is `off` are not kept.
-Not yet: a step the host takes by itself, its own Back button, which asks
-the page nothing as it goes.
 
 **A session with a back-forward cache keeps the documents a tab left, and
 a step back shows one again as it was** (HTML 7.4.1, "bfcache"). Made with
