@@ -16,6 +16,8 @@ import {
   attributeName,
   localNameOf,
   namespaceOf,
+  EXTRA_ATTRIBUTES,
+  attributeEntries,
 } from '../dom.js';
 
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -124,8 +126,17 @@ export function serializeHtml(
       const html = namespace === HTML_NAMESPACE;
       const tag = tagNameOf(current, namespace);
       out += `<${tag}`;
-      for (const [key, value] of Object.entries(current.attribs)) {
-        out += ` ${attributeNameOf(current, key, !html)}="${escapeAttribute(value)}"`;
+      // with what `attribs` cannot hold in its place in the list, where the
+      // element has any (`EXTRA_ATTRIBUTES`)
+      if (EXTRA_ATTRIBUTES.get(current)?.length) {
+        for (const [key, , value, extra] of attributeEntries(current)) {
+          const name = extra ? key : attributeNameOf(current, key, !html);
+          out += ` ${name}="${escapeAttribute(value)}"`;
+        }
+      } else {
+        for (const [key, value] of Object.entries(current.attribs)) {
+          out += ` ${attributeNameOf(current, key, !html)}="${escapeAttribute(value)}"`;
+        }
       }
       out += '>';
       if (html && VOID.has(tag)) return;

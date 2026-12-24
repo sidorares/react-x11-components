@@ -48,6 +48,27 @@ test('a growing source is written as a delta and keeps node identity', () => {
   assert.strictEqual(source.document.children.length, 2);
 });
 
+test("a CDATA section in a fragment is text where its context is SVG's or MathML's, an integration point among them, and a comment in HTML's", () => {
+  // HTML 13.2.5.42, the adjusted current node's namespace (WPT's
+  // cdata-in-integration-point-fragment)
+  const read = (namespace: string | undefined, name: string): string => {
+    const context = createElement(name);
+    if (namespace)
+      (context as Element & { namespace?: string }).namespace = namespace;
+    return parseFragment('x<![CDATA[y]]>', false, context)
+      .map(
+        (kid) => `${kid.type}:${(kid as ChildNode & { data?: string }).data}`,
+      )
+      .join(' ');
+  };
+  const MATHML = 'http://www.w3.org/1998/Math/MathML';
+  const SVG = 'http://www.w3.org/2000/svg';
+  assert.equal(read(MATHML, 'mi'), 'text:xy');
+  assert.equal(read(SVG, 'foreignObject'), 'text:xy');
+  assert.equal(read(SVG, 'path'), 'text:xy');
+  assert.equal(read(undefined, 'div'), 'text:x comment:[CDATA[y]]');
+});
+
 test('a document that arrives a character at a time is the tree it would be whole: a doctype keeps its ids, a comment and a CDATA section their text', () => {
   const shape = (source: HtmlSource): string => {
     const out: string[] = [];
