@@ -62795,7 +62795,14 @@ export function installDom(
           );
         }
         local = str(extending);
-        if (customName(local) || !/^[a-z][a-z0-9]*$/.test(local)) {
+        // a custom element's name, or an element whose interface is
+        // HTMLUnknownElement — `bgsound`, `blink` — extends nothing (HTML
+        // 4.13.4, define(), step 7)
+        if (
+          customName(local) ||
+          (classOf(ELEMENT_CLASSES, local) ?? htmlKind(local)) ===
+            HTMLUnknownElement
+        ) {
           fail(
             `"${local}" is not an HTML element to extend`,
             'NotSupportedError',

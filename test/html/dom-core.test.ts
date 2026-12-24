@@ -1034,6 +1034,28 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
+  // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
+  // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
+  // custom-elements/registries/define-customized-builtins)
+  const out = await inPage(
+    `var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     return ['bgsound', 'blink', 'spacer', 'nosuchelement', 'div', 'marquee'].map(function (name) {
+       return thrown(function () {
+         customElements.define('x-' + name, class {}, { extends: name });
+       });
+     });`,
+  );
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'none',
+    'none',
+  ]);
+});
+
 test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
   // HTML 13.2.6.4.4 and DOM 4.2.14, "attach a shadow root"; WPT
   // shadow-dom/declarative/declarative-with-disabled-shadow
