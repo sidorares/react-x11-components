@@ -6155,6 +6155,23 @@ test("a field the page left its look draws no background an animation gives it, 
   }
 });
 
+test("new FormData() takes a form of a same-origin frame's realm, which is of no class there", async () => {
+  // Web IDL asks a platform object's brand, not its realm (WPT's
+  // form-data-set-usv): a frame whose document has a script runs in a realm
+  // of its own, and the page's constructor took its form for no form
+  const page = await scriptedPage(
+    '<iframe id="f" srcdoc="<form><input name=a value=1><input name=b value=2></form><script>0</script>"></iframe>' +
+      '<script>f.onload = () => {' +
+      '  const form = f.contentDocument.querySelector("form");' +
+      '  const d = new FormData(form);' +
+      '  let r = [d instanceof FormData, [...d].map(([k, v]) => k + "=" + v).join("&")].join(" ");' +
+      '  try { new FormData({}); } catch (e) { r += " " + e.name; }' +
+      '  console.log("R " + r);' +
+      '};</script>',
+  );
+  assert.strictEqual(await page.until('R'), 'true a=1&b=2 TypeError');
+});
+
 test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
   // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
   // the gesture is asked about. Every one of them asked for the gesture

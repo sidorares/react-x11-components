@@ -50880,9 +50880,23 @@ export function installDom(
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
-        throw new TypeError(
-          "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
-        );
+        // a same-origin frame's realm's form is of no class here, and Web
+        // IDL asks a platform object's brand, not its realm: its own realm
+        // makes the entry list, whose controls are its own, and this one
+        // keeps what it came to
+        const Other =
+          typeof form === 'object' &&
+          form !== null &&
+          Object.prototype.toString.call(form) === '[object HTMLFormElement]' &&
+          form.ownerDocument?.defaultView?.FormData;
+        if (typeof Other !== 'function' || Other === FormData) {
+          throw new TypeError(
+            "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+          );
+        }
+        const made = new Other(form, submitter);
+        for (const [name, value] of made) this._entries.push([name, value]);
+        return;
       }
       // the button that submits it, which is in the entry list where it
       // stands (XHR's `FormData(form, submitter)`): one of the form's
