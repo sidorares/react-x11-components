@@ -528,6 +528,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'frameNavigable',
     'gpu',
     'codec',
     'info',
@@ -21090,12 +21091,16 @@ export function installDom(
       win: Any;
       doc: Any;
       initial: boolean;
+      /** The frame's navigable it is of (`frameNavigable`). */
+      navigable: number;
       setDoc: (doc: Any, fresh: boolean) => void;
     }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
   const proxiedFrames = new WeakMap<object, Any>();
+  /** The navigable each frame's proxy is of (`frameNavigable`). */
+  const proxyNavigables = new WeakMap<object, number>();
   /** Every window proxy this realm made (`windowProxy`), which `Origin`
    *  extracts an origin from as it does from the global. */
   const windowProxies = new WeakSet<object>();
@@ -21161,7 +21166,13 @@ export function installDom(
     // `about:blank` replaces that blank's empty history; every later one
     // keeps the entries `navigateTo` already wrote, or pushes where the
     // navigation came from outside that (a parent setting `src`).
-    const last = keptFrameWindows.get(frame);
+    let last = keptFrameWindows.get(frame);
+    // a window is of its navigable: a frame put back has a new one, whose
+    // documents keep nothing of the window a page may still hold (HTML 7.3.3)
+    if (last && last.navigable !== Number(call('frameNavigable', frame._id))) {
+      keptFrameWindows.delete(frame);
+      last = undefined;
+    }
     if (last && last.doc !== doc) {
       const wasInitial = last.initial;
       const previous = last.doc;
@@ -21874,6 +21885,7 @@ export function installDom(
       win,
       doc,
       initial,
+      navigable: Number(call('frameNavigable', frame._id)),
       setDoc: (d: Any, fresh: boolean) => {
         if (fresh) {
           basedFor.doc = current;
@@ -22152,15 +22164,30 @@ export function installDom(
     return loc;
   };
   const frameProxyOf = (frame: Any): Any => {
+    // of the frame's navigable: one put back has a new navigable, and a new
+    // proxy, where the one held from before stays the window it was (HTML
+    // 7.3.3; WPT's window-parent-null)
+    // asked again only once the tree has changed, which a frame leaving it
+    // or coming back does: a read through the proxy asks it each time
+    let askedAt = -1;
+    let asked = 0;
+    const navigable = (): number => {
+      if (askedAt !== treeEpoch) {
+        askedAt = treeEpoch;
+        asked = Number(call('frameNavigable', frame._id));
+      }
+      return asked;
+    };
     let proxy = frameProxies.get(frame);
-    if (proxy) return proxy;
+    if (proxy && proxyNavigables.get(proxy) === navigable()) return proxy;
+    const mine = navigable();
     // a frame taken out of the document discards its navigable, and the
     // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
     // with no document was given a new `about:blank`, whose window the
     // proxy then was (WPT's document-attribute.window)
     let last: Any = null;
     const current = (): Any => {
-      if (!frame.isConnected) return last;
+      if (!frame.isConnected || navigable() !== mine) return last;
       if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
       if (linked) return (last = linked);
@@ -22197,6 +22224,7 @@ export function installDom(
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    proxyNavigables.set(proxy, mine);
     // the window it is now, kept for after the frame goes: a proxy taken
     // and the frame taken out before anything was read through it was
     // none, which read as another origin's (WPT's settimeout-detached-iframe)
