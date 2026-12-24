@@ -1492,6 +1492,36 @@ test('an element named for a property of Object.prototype is an element like any
   ]);
 });
 
+test('names are DOM’s: ASCII white space alone excluded, setAttributeNS validated and extracted, and an XML document’s createElement keeps a colon in its local name', async () => {
+  const out = await inPage(
+    `var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+     var el = document.createElement('p');
+     var x = document.implementation.createDocument(null, 'r');
+     var e = x.createElement('f:oo');
+     return [
+       tried(function () { document.createElement('a\\u000b'); }),
+       tried(function () { document.createElement('a b'); }),
+       tried(function () { document.createAttribute('a"b'); }),
+       tried(function () { el.setAttributeNS('a', 'b:', 'x'); }),
+       tried(function () { el.setAttributeNS('', 'aa:bb', 'x'); }),
+       tried(function () { el.setAttributeNS('a', 'xmlns', 'x'); }),
+       tried(function () { document.createAttributeNS('a', 'xml:bb'); }),
+       e.localName + '|' + e.prefix, x.createAttribute('X').localName,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'ok',
+    'InvalidCharacterError',
+    'ok',
+    'InvalidCharacterError',
+    'NamespaceError',
+    'NamespaceError',
+    'NamespaceError',
+    'f:oo|null',
+    'X',
+  ]);
+});
+
 test('an event constructor and its legacy initializer take what their IDL says, and a report of an exception runs none of its getters', async () => {
   // HTML 8.1.6.1, 8.1.6.3 and 9.2.1; WPT's document-synthetic-errorevent,
   // promise-rejection-event-constructor and messageevent-constructor
