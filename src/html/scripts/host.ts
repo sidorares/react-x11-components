@@ -31,6 +31,7 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import { linksOf } from '../link-header.js';
 import {
   ceremonyJson,
   creationRequestOf,
@@ -120,13 +121,14 @@ import {
   PLACEHOLDER_SIZE,
   MEDIA_CUES,
   attachShadow,
+  decodeFragment,
   placeholderSize,
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
   streamingFragment,
 } from '../dom.js';
-import type { AdoptedSheet, ParsedReplace } from '../dom.js';
+import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
 import type { IdbPut, IdbQuery, IdbStep } from './idb-engine.js';
@@ -192,9 +194,16 @@ import {
   namespaceFor,
   namespaceOf,
   attributeNamespaceOf,
+  attributeEntries,
+  attributeIsExtra,
+  copyExtraAttributes,
+  EXTRA_ATTRIBUTES,
+  EXTRAS_MADE,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
+  ARIA_ELEMENTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
@@ -470,7 +479,12 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
-import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  embedderReportingOf,
+  type EmbedderPolicy,
+  type EmbedderReporting,
+} from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
@@ -1173,6 +1187,9 @@ export interface HandleInternals {
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
+  /** What the page has focused that nothing mounted holds yet
+   *  (`DocumentInteraction.focusOwed`). */
+  focusOwed?(): Element | null;
   /** The element whose stop has the focus (`DocumentInteraction.focusHeld`),
    *  which the fixup asks about whether or not its stop is still there. */
   focusHeld?(): Element | null;
@@ -1486,6 +1503,9 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** The element hidden until found that holds what a text directive not
+   *  found yet names (`HtmlViewNode.textFragmentHidden`). */
+  textFragmentHidden?(): Element | null;
   /** `window.find()`'s search (`HtmlViewNode.findText`). */
   findText?(
     query: string,
@@ -1591,6 +1611,16 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** A view of a frame's document that no window draws, laid out at its
+   *  content box, `width` by `height` CSS pixels, in this view's look: what
+   *  a read of the document is answered from before the frame's own view
+   *  is mounted (`HtmlViewNode.viewlessOf`, `DomHost._viewless`). */
+  viewless(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -2013,6 +2043,8 @@ type ComputedPseudo =
   | 'first-letter'
   | 'placeholder'
   | 'picker(select)'
+  | 'checkmark'
+  | 'picker-icon'
   | HighlightPseudo
   | null;
 
@@ -2027,7 +2059,9 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'first-line' ||
     b === 'first-letter' ||
     b === 'placeholder' ||
-    b === 'picker(select)'
+    b === 'picker(select)' ||
+    b === 'checkmark' ||
+    b === 'picker-icon'
   )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
@@ -2320,6 +2354,10 @@ const CONTENT_FRAGMENTS = new WeakSet<AnyNode>();
  *  inclusive ancestor" goes on through it, so nothing holding a template is
  *  put in its content, however many boundaries apart). */
 const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
+/** Each document's inert template document, and the documents that are
+ *  one (`_inertDocumentOf`). By the node, as the templates are. */
+const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
+const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -2344,9 +2382,21 @@ function templateContent(template: Element): Document {
   return content;
 }
 
+/** The submissions of forms in a frame's document no view draws yet, sent
+ *  as its view mounts (`DomHost.frameDrawn`). */
+const SUBMITS_OWED = new WeakMap<
+  Document,
+  {
+    form: Element;
+    submitter: Element | null;
+    entries: SubmittedEntry[] | undefined;
+  }[]
+>();
+
 /** The entry list a page's realm sent with a submission, as JSON of
- *  `[name, value, file]` triples: what the page wrote is no reason to
- *  throw, so anything else sends none. */
+ *  `[name, value, file]` triples, a file the page made with its type, its
+ *  last change and its bytes as base64 after them: what the page wrote is
+ *  no reason to throw, so anything else sends none. */
 function submittedEntries(json: string): SubmittedEntry[] | undefined {
   try {
     const list: unknown = JSON.parse(json);
@@ -2355,6 +2405,15 @@ function submittedEntries(json: string): SubmittedEntry[] | undefined {
       name: String(e[0]),
       value: String(e[1]),
       file: e[2] === 1,
+      made:
+        e[2] === 1 && typeof e[5] === 'string'
+          ? {
+              name: String(e[1]),
+              type: String(e[3] ?? ''),
+              lastModified: Number(e[4]) || 0,
+              bytes: bytesOf(e[5]),
+            }
+          : undefined,
     }));
   } catch {
     return undefined;
@@ -2519,7 +2578,12 @@ function hasScripts(doc: Document): boolean {
       (isClassicScriptType(scriptTypeOf(el)) ||
         scriptTypeOf(el) === 'module')) ||
     ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
-      Object.keys(el.attribs).some((name) => name.startsWith('on')));
+      Object.keys(el.attribs).some((name) => name.startsWith('on'))) ||
+    // and an element's `onload` or `onerror`, which its own resource fires:
+    // a `data:` page of `<img onerror>` alone told its parent nothing
+    // (WPT's dangling-markup-mitigation-data-url)
+    el.attribs.onload !== undefined ||
+    el.attribs.onerror !== undefined;
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
@@ -3062,10 +3126,19 @@ const CSS_WIDE_VALUE =
 
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
- *  keeps as `appearance` and reads back under both. */
+ *  keeps as `appearance` and reads back under both, and `word-wrap`
+ *  likewise. */
 const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
   Object.create(null),
-  { '-webkit-appearance': 'appearance' },
+  {
+    '-webkit-appearance': 'appearance',
+    // and CSS Text 3, 5.5's: `word-wrap`, which every engine reads
+    // `overflow-wrap` under
+    'word-wrap': 'overflow-wrap',
+    // and the Compatibility Standard's `-webkit-filter`, an alias of
+    // `filter` in every engine, which a block keeps as `filter`
+    '-webkit-filter': 'filter',
+  },
 );
 
 /** A property's standard name for a legacy one, or undefined. */
@@ -3076,8 +3149,8 @@ function legacyAlias(name: string): string | undefined {
 }
 
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`) its
- *  standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`,
+ *  `word-wrap`, `-webkit-filter`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
   const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
@@ -3897,10 +3970,11 @@ function withShadowTemplates(
     const attribs: Record<string, string> = { shadowrootmode: root.mode };
     if (root.delegatesFocus) attribs.shadowrootdelegatesfocus = '';
     if (root.serializable) attribs.shadowrootserializable = '';
-    if (root.clonable) attribs.shadowrootclonable = '';
+    // between serializable and clonable, as HTML 13.3 writes them
     if (root.slotAssignment === 'manual') {
       attribs.shadowrootslotassignment = 'manual';
     }
+    if (root.clonable) attribs.shadowrootclonable = '';
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -4138,6 +4212,14 @@ export function registerEntries(
   incumbentEntries = incumbent;
 }
 
+/** An `<iframe>`'s `referrerpolicy` as `location.ancestorOrigins` reads it
+ *  (`DomShared.framePolicies`): any other frame has none. */
+function iframePolicyOf(frame: Element): string {
+  return frame.name === 'iframe'
+    ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+    : '';
+}
+
 /** What a frame's `about:blank` takes of the document that navigated it
  *  there (`DomShared.blankInitiators`): that document's origin and base URL
  *  as they were, and the document its origin is had from (`_originRoot`),
@@ -4348,6 +4430,13 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
+   *  as the document it brought has it (HTML 7.4.2.2, "beginning
+   *  navigation", step 16), which its `location.ancestorOrigins` reads
+   *  (`ancestorOriginsOf`): a page that changes the attribute after
+   *  changes nothing of it. */
+  readonly startedFramePolicies = new WeakMap<Element, string>();
+  readonly framePolicies = new WeakMap<Document, string>();
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -4388,6 +4477,20 @@ export class DomShared {
 /** The longest wait a runtime timer takes (2^31 - 1 ms): Node fires a
  *  longer one after 1ms. */
 const LONGEST_WAIT = 2 ** 31 - 1;
+
+/** Whether a task goes ahead of the timers due: `true` of every one, as the
+ *  page's scheduler's urgent tasks do, `'page'` of the page's own timers
+ *  alone, as the rest of an animation frame does (`_runUrgent`). */
+type Urgency = boolean | 'page';
+interface DueTask {
+  at: number;
+  fire: () => void;
+  seq: number;
+  urgent: Urgency;
+  /** One of the page's `setTimeout`s and `setInterval`s, not a task the
+   *  user agent queued. */
+  page: boolean;
+}
 
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
@@ -4475,6 +4578,12 @@ function inTemplate(node: AnyNode): boolean {
   return false;
 }
 
+/** Whether a computed value is a length the cascade resolved to pixels:
+ *  one a box's layout has nothing to add to. */
+function resolvedLength(value: string | undefined): boolean {
+  return value !== undefined && /^-?\d+(?:\.\d+)?(?:e-?\d+)?px$/.test(value);
+}
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -4485,11 +4594,9 @@ export class DomHost {
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
    *  freeze takes off the clock (`pauseTimers`). An urgent one is a task of
-   *  the page's scheduler that goes ahead of a timer's (`_runDue`). */
-  private _due = new Map<
-    number,
-    { at: number; fire: () => void; seq: number; urgent: boolean }
-  >();
+   *  the page's scheduler that goes ahead of a timer's (`_runDue`), and one
+   *  urgent `'page'` goes ahead of the page's timers alone (`page`). */
+  private _due = new Map<number, DueTask>();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
@@ -5096,6 +5203,54 @@ export class DomHost {
 
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
+  /** `__event` for `dispatch`, its event as the realm reads it. */
+  private _dispatchEvent(
+    event: HtmlDomEvent,
+    activated: number[] | null,
+  ): unknown {
+    return this.entries?.call('__event', {
+      type: event.type,
+      target: this.idOf(event.target),
+      activated,
+      x: event.x,
+      y: event.y,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      samples: event.samples,
+      pointerType: event.pointerType,
+      width: event.width,
+      height: event.height,
+      pressure: event.pressure,
+      locks: event.locks,
+      button: event.button,
+      buttons: event.buttons,
+      deltaX: event.deltaX,
+      deltaY: event.deltaY,
+      detail: event.detail,
+      key: event.key,
+      code: event.code,
+      repeat: event.repeat,
+      data: event.data,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      submitter: event.submitter ? this.idOf(event.submitter) : 0,
+      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
+      pseudo: event.pseudo,
+      oldState: event.oldState,
+      newState: event.newState,
+      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
+      drag: event.drag && {
+        entries: event.drag.entries,
+        hasFiles: event.drag.hasFiles,
+        files: event.drag.files?.map((file) => this._toldFile(file)),
+        effectAllowed: event.drag.effectAllowed,
+        dropEffect: event.drag.dropEffect,
+      },
+    });
+  }
+
   dispatch(event: HtmlDomEvent): boolean {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
@@ -5167,47 +5322,22 @@ export class DomHost {
       this._activatedAt = Date.now();
       activated = this._notifyActivation(this._ownerOf(event.target));
     }
-    const answer = this.entries?.call('__event', {
-      type: event.type,
-      target: this.idOf(event.target),
-      activated,
-      x: event.x,
-      y: event.y,
-      screenX: event.screenX,
-      screenY: event.screenY,
-      samples: event.samples,
-      pointerType: event.pointerType,
-      width: event.width,
-      height: event.height,
-      pressure: event.pressure,
-      locks: event.locks,
-      button: event.button,
-      buttons: event.buttons,
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
-      detail: event.detail,
-      key: event.key,
-      code: event.code,
-      repeat: event.repeat,
-      data: event.data,
-      shiftKey: event.shiftKey,
-      ctrlKey: event.ctrlKey,
-      altKey: event.altKey,
-      metaKey: event.metaKey,
-      submitter: event.submitter ? this.idOf(event.submitter) : 0,
-      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
-      pseudo: event.pseudo,
-      oldState: event.oldState,
-      newState: event.newState,
-      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
-      drag: event.drag && {
-        entries: event.drag.entries,
-        hasFiles: event.drag.hasFiles,
-        files: event.drag.files?.map((file) => this._toldFile(file)),
-        effectAllowed: event.drag.effectAllowed,
-        dropEffect: event.drag.dropEffect,
-      },
-    });
+    // what had the focus hears `blur` and `focusout` with the viewport its
+    // document's focused area (HTML 6.6.3, the focus update steps), though
+    // core moved its focus on before it tells of it: `activeElement` is the
+    // body while they run
+    const unfocusing =
+      event.type === 'focusout' && event.target instanceof Element
+        ? this._ownerOf(event.target)
+        : null;
+    const wasUnfocusing = this._unfocusing;
+    if (unfocusing) this._unfocusing = unfocusing;
+    let answer: unknown;
+    try {
+      answer = this._dispatchEvent(event, activated);
+    } finally {
+      if (unfocusing) this._unfocusing = wasUnfocusing;
+    }
     // a press the page let go on takes the focus to the document it is in,
     // whatever it lands on, as the frame a press is in is focused in every
     // engine: a frame's editor loses it to a press on the page around it
@@ -5516,6 +5646,9 @@ export class DomHost {
    *  page's `no-cors` responses of another origin are its to refuse
    *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
   embedderPolicy: EmbedderPolicy = 'unsafe-none';
+  /** What the document's own response's embedder policies report to
+   *  (`_coepReport`), or null for a document of no response of its own. */
+  embedderReporting: EmbedderReporting | null = null;
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -5560,6 +5693,10 @@ export class DomHost {
    *  host and a port: what two documents of no address's origin compare. */
   get opaqueOrigin(): object | null {
     if (this._origin() !== 'null') return null;
+    // a sandbox that takes the origin away makes a new opaque origin,
+    // whatever made the document (HTML 7.3.1.2, "creating a new browsing
+    // context", step 4): a popup a sandboxed frame opened shared the frame's
+    if (this.sandbox & SB_ORIGIN) return this._opaqueOwn;
     return this.creatorOrigin ?? this._opaqueOwn;
   }
 
@@ -5581,6 +5718,10 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
+  /** Hands this realm the global of a frame beside its own, by its id in the
+   *  parent's document, where the two are of one origin-domain
+   *  (`ScriptRunner`, the `siblingGlobal` op). */
+  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -5642,7 +5783,15 @@ export class DomHost {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
     } else {
-      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+      // and refers it as any navigation, but where the page said not to
+      const source = this.tabSource(user, url);
+      this._seams.navigate(
+        url,
+        'tab',
+        null,
+        name,
+        noreferrer ? { ...source, referrer: null } : source,
+      );
     }
   }
 
@@ -6783,7 +6932,36 @@ export class DomHost {
   private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
+    // a frame's document of this realm's whose own frames held its `load`
+    for (const [doc, loaded] of [...this._loadsAfterFrames]) {
+      if (this._framesInside(doc)) continue;
+      this._loadsAfterFrames.delete(doc);
+      loaded();
+    }
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+  /** The `load` each frame's document of this realm's owes its frame once
+   *  the frames in it have loaded (`_afterFramesIn`). */
+  private readonly _loadsAfterFrames = new Map<Document, () => void>();
+  /** Whether a frame in a document of this realm's, or in a frame's
+   *  document inside it, is still loading. */
+  private _framesInside(doc: Document): boolean {
+    for (const frame of this._framesLoading) {
+      if (!this._loadsFrame(frame)) continue;
+      for (let at = documentHolding(frame); at;) {
+        if (at === doc) return true;
+        const up = this._frameOf.get(at);
+        at = up ? documentHolding(up) : null;
+      }
+    }
+    return false;
+  }
+  /** A frame's document of this realm's is completely loaded only once its
+   *  own frames are (HTML 13.2.7, "the end": their navigations delay its
+   *  load event), its frame's `load` held until then. */
+  private _afterFramesIn(doc: Document, loaded: () => void): void {
+    if (!this._framesInside(doc)) loaded();
+    else this._loadsAfterFrames.set(doc, loaded);
   }
 
   /** What each `<object>` came to represent (HTML 4.8.7): its fallback
@@ -6906,7 +7084,7 @@ export class DomHost {
     const owed = this._loadsOwed.get(doc);
     if (!owed) return;
     this._loadsOwed.delete(doc);
-    owed();
+    this._afterFramesIn(doc, owed);
   }
 
   /**
@@ -7811,11 +7989,17 @@ export class DomHost {
     this._leaving = true;
   }
 
-  private _arm(id: number, fire: () => void, ms: number, urgent = false): void {
+  private _arm(
+    id: number,
+    fire: () => void,
+    ms: number,
+    urgent: Urgency = false,
+    page = false,
+  ): void {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent, page });
       return;
     }
     this._due.set(id, {
@@ -7823,6 +8007,7 @@ export class DomHost {
       fire,
       seq: ++this._dueSeq,
       urgent,
+      page,
     });
     this._armClock(id, ms);
   }
@@ -7882,7 +8067,7 @@ export class DomHost {
       };
       const urgent = { left: URGENT_RUNS };
       for (const [other, due] of ready) {
-        this._runUrgent(urgent, fire);
+        this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
         fire(other, due);
@@ -7909,21 +8094,36 @@ export class DomHost {
   private _runUrgent(
     urgent: { left: number },
     fire: (other: number, due: { fire: () => void }) => void,
+    beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
     while (!this._paused && urgent.left > 0) {
       const now = timerClock.now();
-      let next: [number, { at: number; fire: () => void; seq: number }] | null =
-        null;
+      let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
         const due = entry[1];
         if (!due.urgent || due.at > now) continue;
+        // one urgent ahead of the page's timers waits its turn behind a
+        // task the user agent queued before it, in this batch or not
+        // (`setTimer`): the finish events of the update it is the rest of
+        if (due.urgent === 'page' && (!beforePage || this._uaAhead(due)))
+          continue;
         if (!next || due.seq < next[1].seq) next = entry;
       }
       if (!next) return;
       urgent.left -= 1;
       fire(next[0], next[1]);
     }
+  }
+
+  /** Whether a task the user agent queued, armed before `task` and due no
+   *  later, is still to run: one urgent `'page'` waits for it. */
+  private _uaAhead(task: DueTask): boolean {
+    for (const due of this._due.values()) {
+      if (due.page || due.urgent) continue;
+      if (due.seq < task.seq && due.at <= task.at) return true;
+    }
+    return false;
   }
 
   /**
@@ -7952,7 +8152,7 @@ export class DomHost {
     this._paused = null;
     for (const [id, left] of paused) {
       const due = this._due.get(id);
-      if (due) this._arm(id, due.fire, left, due.urgent);
+      if (due) this._arm(id, due.fire, left, due.urgent, due.page);
     }
   }
 
@@ -8193,7 +8393,11 @@ export class DomHost {
   }
 
   private _waitingFocus(): Element | null {
-    const el = this._focusing;
+    // the host's own for its first 16 ms, and the document's debt after,
+    // which a widget or a stop still to come pays: a field focused inside a
+    // shadow host its own `:focus` made `display: none` has neither coming,
+    // and waited for good (WPT's focus-shadowhost-display-none)
+    const el = this._focusing ?? this._handle.focusOwed?.() ?? null;
     return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
   }
 
@@ -8272,6 +8476,24 @@ export class DomHost {
     );
   }
 
+  /** A template's document's inert template document (HTML 4.12.3,
+   *  "appropriate template contents owner document"): one a document, made
+   *  as its first template's content is asked for, of no browsing context,
+   *  and its own where it is one. */
+  private _inertDocumentOf(owner: Document): Document {
+    if (INERT_TEMPLATE_DOCUMENTS.has(owner)) return owner;
+    let inert = TEMPLATE_DOCUMENTS.get(owner);
+    if (!inert) {
+      inert = new Document([]);
+      this._documents.add(inert);
+      INERT_TEMPLATE_DOCUMENTS.add(inert);
+      TEMPLATE_DOCUMENTS.set(owner, inert);
+      // an HTML document's is HTML, and an XML document's XML
+      if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
+    }
+    return inert;
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -8288,15 +8510,27 @@ export class DomHost {
   }
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
+  /** The node each adoption moved into a document, the root of what went
+   *  with it (`_adopt`). */
+  private _adoptedAlone = new WeakMap<AnyNode, Document>();
+
   private _adopt(node: AnyNode, doc: Document): void {
     const old = this._ownerOf(node);
     if (this._custom && old !== doc) {
       this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
-    // what it holds follows it, shadow trees and all (shadow-including)
+    // what it holds follows it, shadow trees and all (shadow-including),
+    // and a template's content goes to the new document's inert template
+    // document (HTML 4.12.3, the template's adopting steps)
     const forget = (at: AnyNode): void => {
+      const content =
+        old !== doc && at instanceof Element
+          ? TEMPLATE_CONTENTS.get(at)
+          : undefined;
+      if (content) this._owners.set(content, this._inertDocumentOf(doc));
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
+        this._adoptedAlone.delete(kid);
         forget(kid);
       }
       const root = at instanceof Element ? shadowRootOf(at) : null;
@@ -8306,6 +8540,10 @@ export class DomHost {
       }
     };
     forget(node);
+    // the node adopted is out of its parent as it is (DOM 4.5, "adopt"), and
+    // what it holds is adopted with it: which one it was, for the registry
+    // an element takes, its parent's or the document's (`adoptedAlone`)
+    if (old !== doc) this._adoptedAlone.set(node, doc);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
@@ -8322,6 +8560,7 @@ export class DomHost {
     this._cloneShadows(node, clone, deep);
     this._copiedScripts(node, clone, deep);
     this._copiedNonces(node, clone, deep);
+    copyExtraAttributes(node, clone, deep);
     const owner = this._ownerOf(node);
     if (owner !== this.document) this._owners.set(clone, owner);
     this._imagesMade([clone]);
@@ -9039,6 +9278,14 @@ export class DomHost {
   private _blurOther(doc: Document): void {
     const was = this._focusedFrom(doc);
     if (was === doc) return;
+    // a focus still owed there to a control with no widget yet goes too
+    // (`_focusing`, which `activeElement` answers for), or its window hears
+    // blur with the control still focused
+    const host = this._s.runs.get(was) as DomHost | undefined;
+    for (const at of host && host !== this ? [this, host] : [this]) {
+      const waiting = at._focusing;
+      if (waiting && at._ownerOf(waiting) === was) at._focusing = null;
+    }
     const view = this._viewOfDoc(was);
     if (view && view.activeElement) view.blur();
   }
@@ -9121,6 +9368,14 @@ export class DomHost {
       function () {
         this._s.screenReaders.add(this);
         return (this._screenSeen = this._screenOrientation());
+      },
+    ],
+    // a fragment percent-decoded as a URL's indicated part is matched
+    // (`decodeFragment`), where `decodeURIComponent` throws
+    [
+      'decodeFragment',
+      function (op, a) {
+        return decodeFragment(text(a));
       },
     ],
     // --- the tree
@@ -9324,16 +9579,18 @@ export class DomHost {
         if (node instanceof Text || node instanceof Comment) return node.data;
         if (node instanceof ProcessingInstruction) return node.data;
         if (node === this.document) return null;
-        // `innerText`: what the document draws of it, where it is drawn
-        if (
-          b === 'rendered' &&
-          node instanceof Element &&
-          this._inDocument(node)
-        ) {
-          this.flush();
-          const handle = this._seams.handle as Partial<HandleInternals>;
-          const shown = handle.innerText?.(node);
-          if (typeof shown === 'string') return shown;
+        // `innerText`: what the document draws of it, where it is drawn, by
+        // the view that draws it — a frame's for a frame's document of this
+        // realm's, whose elements read their text content otherwise
+        if (b === 'rendered' && node instanceof Element) {
+          const view = this._inDocument(node)
+            ? this._seams.handle
+            : this._drawing(node);
+          if (view) {
+            this.flush();
+            const shown = (view as Partial<HandleInternals>).innerText?.(node);
+            if (typeof shown === 'string') return shown;
+          }
         }
         return DomUtils.textContent(node);
       },
@@ -9391,6 +9648,31 @@ export class DomHost {
     // what a custom element's internals say of its ARIA semantics, by the
     // attribute it stands for, which the accessibility tree reads where
     // the element has no attribute of its own (`ARIA_DEFAULTS`)
+    // the elements a page's script set as an element's ARIA references,
+    // which its name is worked out from (`ARIA_ELEMENTS`): `c` their ids,
+    // joined by commas, or null where the page took them away
+    [
+      'ariaElements',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        // the internals' (`ARIA_DEFAULT_ELEMENTS`) where `d` says so
+        const map = d === true ? ARIA_DEFAULT_ELEMENTS : ARIA_ELEMENTS;
+        let held = map.get(el);
+        if (c === null || c === undefined) {
+          held?.delete(text(b));
+        } else {
+          if (!held) map.set(el, (held = new Map()));
+          held.set(
+            text(b),
+            text(c)
+              .split(',')
+              .filter(Boolean)
+              .map((id) => this._element(Number(id))),
+          );
+        }
+        return null;
+      },
+    ],
     [
       'ariaDefault',
       function (op, a, b, c, d) {
@@ -10042,6 +10324,126 @@ export class DomHost {
       },
     ],
     [
+      // the realm's microtasks run now, from inside an op of a host's entry
+      // whose page code has returned: `__drain` called from inside an op is
+      // run as a script, and every script run in the context ends in a
+      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
+      // falls between two dispatches of one host task (`takeCapture`)
+      'microtaskCheckpoint',
+      function (op, a, b, c, d) {
+        this.entries?.call('__drain', []);
+        return null;
+      },
+    ],
+    [
+      // an element's attributes in DOM order, where it has any `attribs`
+      // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
+      'attrEntries',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        return EXTRA_ATTRIBUTES.get(el)?.length
+          ? JSON.stringify(attributeEntries(el))
+          : '';
+      },
+    ],
+    [
+      // whether an attribute of a namespace and a qualified name goes in
+      // `EXTRA_ATTRIBUTES` rather than `attribs` (`attributeIsExtra`)
+      'attrIsExtra',
+      function (op, a, b, c, d) {
+        const ns = text(b);
+        return attributeIsExtra(this._element(a), ns || null, text(c));
+      },
+    ],
+    [
+      // one of those set, by its namespace and local name: its value where
+      // it is there, and a new one at the end of the list where it is not
+      'extraSet',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const name = text(c);
+        const local = name.slice(name.indexOf(':') + 1);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        const held = extras.find(
+          (x) => x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+        );
+        const oldValue = held ? held.value : null;
+        if (held) held.value = text(d);
+        else {
+          const keys = Object.keys(el.attribs);
+          extras.push({
+            name,
+            ns,
+            value: text(d),
+            after: keys.length ? keys[keys.length - 1] : null,
+          });
+        }
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: oldValue,
+        });
+        this._customExtra(el, local, oldValue, text(d), ns);
+        return null;
+      },
+    ],
+    [
+      'extraDelete',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const local = text(c);
+        const extras = EXTRA_ATTRIBUTES.get(el);
+        const at =
+          extras?.findIndex(
+            (x) =>
+              x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+          ) ?? -1;
+        if (!extras || at < 0) return null;
+        const [gone] = extras.splice(at, 1);
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue: gone.value,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: gone.value,
+        });
+        this._customExtra(el, local, gone.value, null, ns);
+        return null;
+      },
+    ],
+    [
       'attrSpace',
       function (op, a, b, c, d) {
         const el = this._element(a);
@@ -10377,13 +10779,14 @@ export class DomHost {
             "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
           );
         }
-        const [clonable, serializable, manual] = text(d).split(',');
+        const [clonable, serializable, manual, ...local] = text(d).split(',');
         const root = attachShadow(host, {
           mode,
           delegatesFocus: c === true,
           clonable: clonable === '1',
           serializable: serializable === '1',
           slotAssignment: manual === '1' ? 'manual' : 'named',
+          localName: local.length ? local.join(',') : undefined,
         });
         if (!root) {
           throw new DomError(
@@ -10558,6 +10961,15 @@ export class DomHost {
         return (this._node(a) as ShadowRoot).registryNull;
       },
     ],
+    // whether a node was moved into the document it is in on its own, and
+    // not with what held it (`_adopt`)
+    [
+      'adoptedAlone',
+      function (op, a, b, c, d) {
+        const node = this._node(a);
+        return this._adoptedAlone.get(node) === this._ownerOf(node);
+      },
+    ],
     // whether the parser has made an element or a root of no registry
     [
       'registriesParsedNull',
@@ -10604,6 +11016,19 @@ export class DomHost {
           }
           if (local === name || isValueOf(el) === name)
             found.push(this.idOf(el));
+        });
+        return found.join(',');
+      },
+    ],
+    // the elements of a document with an `accesskey`, in shadow-including
+    // tree order, open and closed shadow trees alike, whose access keys
+    // are assigned as the document's are (HTML 6.7.3)
+    [
+      'accessKeys',
+      function (op, a, b, c, d) {
+        const found: number[] = [];
+        this._customWalk(this._node(a), (el) => {
+          if (el.attribs.accesskey !== undefined) found.push(this.idOf(el));
         });
         return found.join(',');
       },
@@ -11081,7 +11506,19 @@ export class DomHost {
     [
       'content',
       function (op, a, b, c, d) {
-        return this.idOf(templateContent(this._element(a)));
+        const template = this._element(a);
+        const made = !TEMPLATE_CONTENTS.has(template);
+        const content = templateContent(template);
+        // its node document is its template's document's inert one (HTML
+        // 4.12.3, "appropriate template contents owner document"), which a
+        // page may then adopt it out of
+        if (made) {
+          this._owners.set(
+            content,
+            this._inertDocumentOf(this._ownerOf(template)),
+          );
+        }
+        return this.idOf(content);
       },
     ],
 
@@ -12289,14 +12726,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const sc = this._node(a);
         const ec = this._node(c);
-        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        // of the view that draws the range's document, a frame's the page
+        // runs as much as its own
+        if (!sc || !ec || this._ownerOf(sc) !== this._ownerOf(ec)) return null;
+        const view = (
+          this._ownerOf(sc) === this.document ? this._handle : this._drawing(sc)
+        ) as typeof this._handle | null;
         return (
-          this._handle.selectionText?.(
-            sc,
-            Number(b) || 0,
-            ec,
-            Number(d) || 0,
-          ) ?? null
+          view?.selectionText?.(sc, Number(b) || 0, ec, Number(d) || 0) ?? null
         );
       },
     ],
@@ -12603,6 +13040,7 @@ export class DomHost {
         return (
           !!doc &&
           this._initialBlank.has(doc) &&
+          !this._openedBlank.has(doc) &&
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
@@ -12626,6 +13064,29 @@ export class DomHost {
           this._s.frameNames.set(frame, text(b));
         }
         return this.frameName(frame);
+      },
+    ],
+    // the target names of a document's child navigables, in tree order, and
+    // whether each is one of another origin-domain that its container does
+    // not name so (HTML 7.2.3.3, "document-tree child navigable target name
+    // property set")
+    [
+      'childTargetNames',
+      function (op, a, b, c, d) {
+        const out: [string, boolean][] = [];
+        for (const id of text(a).split(',')) {
+          const frame = this._node(Number(id));
+          if (!(frame instanceof Element)) {
+            out.push(['', false]);
+            continue;
+          }
+          const name = this.frameName(frame);
+          out.push([
+            name,
+            !!name && frame.attribs.name !== name && !this._scriptable(frame),
+          ]);
+        }
+        return JSON.stringify(out);
       },
     ],
     [
@@ -12694,7 +13155,7 @@ export class DomHost {
         const frame = this._element(a);
         this._frameDocument(frame);
         const at = this._frameAt.get(frame) ?? 'about:blank';
-        if (!this._reaches(frame)) {
+        if (!this._scriptable(frame)) {
           throw new DomError(
             'SecurityError',
             "A frame of another origin's address is none of this document's.",
@@ -13070,7 +13531,17 @@ export class DomHost {
     [
       'parseDocument',
       function (op, a, b, c, d) {
-        const doc = this._documentOf(text(a));
+        // `Document.parseHTMLUnsafe` and `parseHTML` attach the shadow roots
+        // a template declares, where `DOMParser` and a response attach none
+        // (HTML 8.5.1, "parse HTML from a string")
+        const doc = this._documentOf(
+          text(a),
+          false,
+          false,
+          false,
+          true,
+          d === true,
+        );
         // a document response's bytes were in this (XHR 3.6.9)
         if (typeof c === 'string') this._s.encodings.set(doc, c);
         if (typeof b === 'string') {
@@ -13108,15 +13579,23 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
+        // the next document its frame shows has a window of its own
+        this._openedBlank.add(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
+        // whether its frame was navigating: fetching the next document
+        // (`frameAbort`), which stops this one loading (HTML 8.4.2, step 11)
+        let navigating = false;
         if (frame) {
-          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          const serial = this._frameLoads.get(frame) ?? 0;
+          navigating = this._frameFetches.get(frame) === serial;
+          this._frameLoads.set(frame, serial + 1);
           this._frameDone(frame);
         }
-        return null;
+        return navigating;
       },
     ],
     // the realm's own document made again of what it wrote between
@@ -13670,6 +14149,9 @@ export class DomHost {
         // is no part of the flat tree, and so has no computed style (CSSOM
         // 9, getComputedStyle; WPT's dir-shadow-39)
         if (inUsedFallback(this._element(a))) return '';
+        // and what an `<audio>` or a `<video>` holds, whose shadow tree has
+        // no slot (HTML 15.5.11; WPT's html/rendering/widgets/shadow-dom)
+        if (inMediaElement(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -13786,7 +14268,9 @@ export class DomHost {
             text(c),
             pseudo === 'backdrop' ||
               pseudo === 'picker(select)' ||
-              pseudo === 'placeholder'
+              pseudo === 'placeholder' ||
+              pseudo === 'checkmark' ||
+              pseudo === 'picker-icon'
               ? null
               : pseudo,
           ) ?? ''
@@ -13961,11 +14445,22 @@ export class DomHost {
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
         if (this.textDirective.atTop) return -1;
-        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
-        // first laid out and snapped, where nothing names text
+        // first laid out and snapped, where nothing names text. But after
+        // the page revealed what was hidden until found, which the view has
+        // to see before it searches again (`a`), and which an ask the
+        // directive was allowed to scroll by came to: whether it may is
+        // asked once, since the asking spends the activation it goes by
+        if (a === true) this.flush();
+        else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
-        return el && documentHolding(el) === this.document ? this.idOf(el) : 0;
+        if (el && documentHolding(el) === this.document) return this.idOf(el);
+        // where what it names is hidden until found, that element, for the
+        // page to reveal and ask again: `r` and its id
+        const hidden = this._handle.textFragmentHidden?.() ?? null;
+        return hidden && documentHolding(hidden) === this.document
+          ? `r${this.idOf(hidden)}`
+          : 0;
       },
     ],
     [
@@ -13980,6 +14475,15 @@ export class DomHost {
           typeof b === 'number' && Number.isFinite(b) ? b * z : undefined;
         const y =
           typeof c === 'number' && Number.isFinite(c) ? c * z : undefined;
+        // a text area's box scrolls nothing: its widget does, whose cut of a
+        // line follows (`scrollControl`)
+        if (
+          d !== true &&
+          typeof d !== 'number' &&
+          this._handle.scrollControl?.(el, x, y)
+        ) {
+          return '';
+        }
         const to = this._handle.scrollElementTo(
           el,
           { x, y },
@@ -15141,6 +15645,7 @@ export class DomHost {
         // container where the focus is in the navigable)
         const frame = this._frameToFocus(doc);
         if (frame) return this.idOf(frame);
+        if (this._unfocusing === doc) return 0;
         const waiting = this._focusing;
         const active =
           waiting?.parent && this._ownerOf(waiting) === doc
@@ -15177,13 +15682,29 @@ export class DomHost {
       'submit',
       function (op, a, b, c, d) {
         this.flush();
+        const form = this._element(a);
+        const submitter = b ? this._element(b) : null;
         // the entry list the page's `formdata` listeners added to, where
         // the page made one
-        this._handle.submitForm(
-          this._element(a),
-          b ? this._element(b) : null,
-          typeof c === 'string' ? submittedEntries(c) : undefined,
-        );
+        const entries = typeof c === 'string' ? submittedEntries(c) : undefined;
+        // a frame's document of this realm's whose view has not mounted yet,
+        // as a frame put in at a test's `onload` before the page lays it
+        // out: sent once its view is there (`frameDrawn`), where the page's
+        // view, which does not have the form, sent nothing
+        const doc = treeRootOf(form);
+        if (
+          !this._opView &&
+          doc !== this.document &&
+          doc instanceof Document &&
+          this._s.frameOf.has(doc) &&
+          !this._s.drawn.has(doc)
+        ) {
+          const owed = SUBMITS_OWED.get(doc) ?? [];
+          owed.push({ form, submitter, entries });
+          SUBMITS_OWED.set(doc, owed);
+          return null;
+        }
+        this._handle.submitForm(form, submitter, entries);
         return null;
       },
     ],
@@ -15687,6 +16208,18 @@ export class DomHost {
         return id;
       },
     ],
+    // whether this document's origin is the top-level document's
+    // (`showPicker()`'s cross-origin check, HTML 4.10.5.4): an opaque one is
+    // no other's
+    [
+      'sameOriginTop',
+      function (op, a, b, c, d) {
+        // the top-level document is itself, a `file:` page's too
+        if (!this.frameParent) return true;
+        const own = this._origin();
+        return own !== 'null' && own === originOf(this.top);
+      },
+    ],
     [
       'windowTab',
       function (op, a, b, c, d) {
@@ -15903,6 +16436,29 @@ export class DomHost {
           : -1;
       },
     ],
+    // a frame beside this document's, by its id in the parent's document,
+    // whose realm is of this one's origin-domain: its global handed to this
+    // realm (`handSibling`), and false where it is none
+    [
+      'siblingGlobal',
+      function (op, a) {
+        return this.handSibling?.(Number(a)) ?? false;
+      },
+    ],
+    // the first frame of the parent's document its navigable's name says,
+    // by its index among them, else -1 (`named` of a parent of another
+    // origin's)
+    [
+      'parentFrameNamed',
+      function (op, a) {
+        const name = text(a);
+        const parent = this.frameParent;
+        if (!name || !parent) return -1;
+        return this._parentFrames().findIndex(
+          (frame) => parent.frameName(frame) === name,
+        );
+      },
+    ],
     [
       'parentFrame',
       function (op, a, b, c, d) {
@@ -15983,6 +16539,23 @@ export class DomHost {
         return this.frameParent === null;
       },
     ],
+    // what the document's `location` and `URL` show: its address, but for a
+    // `srcdoc` document, which is shown at its parent's address for its base
+    // and its origin (`frames()`) and is at `about:srcdoc` (HTML 4.8.5), with
+    // the fragment it went to
+    [
+      'shownLocation',
+      function () {
+        const frame = this._frameOf.get(this.document);
+        if (!frame || this._frameAt.get(frame) !== 'about:srcdoc') {
+          return this.url;
+        }
+        const hash = this.url.indexOf('#');
+        return hash < 0
+          ? 'about:srcdoc'
+          : `about:srcdoc${this.url.slice(hash)}`;
+      },
+    ],
     [
       'opaqueSrcdoc',
       function (op, a, b, c, d) {
@@ -16013,6 +16586,20 @@ export class DomHost {
       'sandboxed',
       function (op, a, b, c, d) {
         return this.sandbox !== 0;
+      },
+    ],
+    // whether a document's sandbox takes away what happens by itself, a
+    // refresh among it (HTML 4.2.5.3, the shared declarative refresh steps:
+    // the sandboxed automatic features flag), of the document the pragma
+    // is in now, wherever it was made
+    [
+      'refreshSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) !== 0
+        );
       },
     ],
     // whether a document's sandbox takes its scripts away, which disables
@@ -16265,7 +16852,17 @@ export class DomHost {
       function (op, a, b, c, d) {
         const id = Number(a);
         const repeat = !!c;
-        const urgent = !!d && !repeat;
+        // the realm's bits (`setTimer`): 1 urgent, 4 urgent ahead of the
+        // page's timers alone, 2 a timer of the page's
+        const bits = Number(d) || 0;
+        const urgent: Urgency = repeat
+          ? false
+          : bits & 1
+            ? true
+            : bits & 4
+              ? 'page'
+              : false;
+        const page = !!(bits & 2);
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -16275,14 +16872,20 @@ export class DomHost {
           // callback runs, as Node arms one
           if (repeat) {
             repeats += 1;
-            this._arm(id, fire, repeats >= 5 ? Math.max(4, ms) : ms);
+            this._arm(
+              id,
+              fire,
+              repeats >= 5 ? Math.max(4, ms) : ms,
+              false,
+              page,
+            );
           } else {
             this._timers.delete(id);
             this._due.delete(id);
           }
           this.entries?.call('__timer', [id]);
         };
-        this._arm(id, fire, ms, urgent);
+        this._arm(id, fire, ms, urgent, page);
         return null;
       },
     ],
@@ -17649,10 +18252,20 @@ export class DomHost {
     for (const select of selects) {
       if (!this._inDocument(select)) continue;
       if (contents.has(select) || selectionMoved(select)) {
-        this._selectedUpdate(select);
+        // in an insert, at the post-connection steps of what brought it —
+        // the selectedcontent put in, else the option — which run in tree
+        // order with a script's (HTML 4.10.17 and 4.10.10, whatwg/html#12096)
+        const trigger = this._selectedAtSteps
+          ? stepOfSelect(added, select, contents.has(select))
+          : null;
+        if (trigger) this._selectedAtSteps!.set(trigger, select);
+        else this._selectedUpdate(select);
       }
     }
   }
+  /** In an insert, the selects to update and the element at whose
+   *  post-connection steps each is (`_connected`), null outside one. */
+  private _selectedAtSteps: Map<Element, Element> | null = null;
 
   /**
    * An option put into a select's list of options with its selectedness
@@ -17726,6 +18339,7 @@ export class DomHost {
       else DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, index, nodes.length);
+    this._selectedAtSteps = new Map();
     this._childList(parent, nodes, [], previous, before);
     this._connected(nodes, parent);
   }
@@ -17835,6 +18449,7 @@ export class DomHost {
       DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, 0, nodes.length);
+    this._selectedAtSteps = new Map();
     if (removed.length || nodes.length) {
       this._childList(parent, nodes, removed, null, null);
     }
@@ -18042,6 +18657,21 @@ export class DomHost {
 
   /** What happened to each element in `node` that may be a custom
    *  element, noted for the facade, as `kind` and its id and `more`. */
+  /** An attribute `EXTRA_ATTRIBUTES` holds set or taken away, which a
+   *  custom element hears of as of any (HTML 4.13.6): `_changed`, which
+   *  tells the rest, is not asked of one. */
+  private _customExtra(
+    el: Element,
+    local: string,
+    oldValue: string | null,
+    value: string | null,
+    ns: string,
+  ): void {
+    if (this._custom && this._customCandidate(el)) {
+      this._custom.log.push(['t', this.idOf(el), local, oldValue, value, ns]);
+    }
+  }
+
   private _customLog(
     kind: 'c' | 'd' | 'a' | 'u' | 'm',
     node: AnyNode,
@@ -18619,7 +19249,61 @@ export class DomHost {
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
-    return this._s.drawn.get(at as Document) ?? null;
+    return this._s.drawn.get(at as Document) ?? this._viewless(at);
+  }
+
+  /** The views no window draws, by the frame's document each is of, and
+   *  the content box each was laid out at (`_viewless`). */
+  private _viewlessViews = new Map<
+    Document,
+    { view: HtmlHandle; width: number; height: number }
+  >();
+
+  /**
+   * What a read of a frame's document of this realm's is answered from
+   * where no view draws it yet: a page that makes a frame and measures in
+   * its `about:blank`, or writes into it, in the same task finds it laid out
+   * and not unrendered, as a browser lays it out for the read (WPT's
+   * shadow-dom/untriaged/styles, which make a frame and read `offsetTop` in
+   * it at once). A view of the document laid out at the frame's content box
+   * in the page's look (`HtmlViewNode.viewlessOf`), made at the first read
+   * and kept until the document changes, the frame's size moves or the
+   * frame's own view mounts, so a frame that has a view, and one nothing
+   * reads, costs nothing. Null for anything but a frame's document of this
+   * realm's that is shown, in a frame that has a box.
+   */
+  private _viewless(at: AnyNode): HtmlHandle | null {
+    if (!(at instanceof Document) || at instanceof ShadowRoot) return null;
+    if (at === this.document || this._s.realms.has(at)) return null;
+    const frame = this._frameOf.get(at);
+    if (!frame || this._s.frames.get(frame) !== at) return null;
+    if (!this._inShownDocument(frame)) return null;
+    // a frame with no box lays nothing out, in a browser as here: its
+    // document is unrendered, as a `display: none` frame's is
+    this.flush();
+    const around = this._drawing(frame) ?? this._seams.handle;
+    if (!around.elementRect(frame)) return null;
+    const size = this._frameSize(at);
+    const kept = this._viewlessViews.get(at);
+    if (kept && kept.width === size.width && kept.height === size.height) {
+      return kept.view;
+    }
+    const view =
+      this._seams.handle.viewless?.(
+        at,
+        size,
+        this._documentBase(at),
+        this.encodingOfDocument(at),
+      ) ?? null;
+    if (view) this._viewlessViews.set(at, { view, ...size });
+    else this._viewlessViews.delete(at);
+    return view;
+  }
+
+  /** A frame's document's view mounted, or the document changed: the view
+   *  no window draws that stood in for it goes (`_viewless`). */
+  dropViewless(doc: Document): void {
+    this._viewlessViews.delete(doc);
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -19082,6 +19766,9 @@ export class DomHost {
       return;
     }
     this._s.foreignChanges += 1;
+    // what stood in for a view, which no change reaches, is made again at
+    // the next read (`_viewless`)
+    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -19358,6 +20045,7 @@ export class DomHost {
     // address to fetch
     if (
       url === 'about:srcdoc' &&
+      (how === 'traverse' || how === 'reload') &&
       frame.name === 'iframe' &&
       'srcdoc' in frame.attribs
     ) {
@@ -19613,7 +20301,19 @@ export class DomHost {
     if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return false;
+    if (!doc) return false;
+    // of this document's origin, or of another its `document.domain` makes
+    // one origin-domain with it, which is what HTML asks ("navigate to a
+    // `javascript:` URL"): a frame of another origin whose document set the
+    // domain this one set ran nothing (WPT's
+    // javascript-url-security-check-multi-globals)
+    const domain = this._domainOf(this.document);
+    if (
+      !this._reaches(frame) &&
+      (domain === null || domain !== this._domainOf(doc))
+    ) {
+      return false;
+    }
     if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
@@ -19737,7 +20437,19 @@ export class DomHost {
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
       this._loadFrame(frame, false, null, inserted);
     }
-    return this._reaches(frame) ? doc : null;
+    return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
+   *  IsPlatformObjectSameOrigin): one of its origin (`_reaches`) that is
+   *  of one origin-domain with it, so a page that set `document.domain`
+   *  reaches no frame of its origin that did not set it the same. A blank
+   *  another document navigated to answers this already, by its root. */
+  private _scriptable(frame: Element): boolean {
+    if (!this._reaches(frame)) return false;
+    const doc = this._frames.get(frame);
+    if (!doc || this._originWalk(doc).initiated) return true;
+    return this._domainOf(this.document) === this._domainOf(doc);
   }
 
   /** A frame's navigable's name: what its windows set, else its element's
@@ -19802,10 +20514,7 @@ export class DomHost {
     // what it holds, wherever else that origin is in the list: `no-referrer`
     // always, `same-origin` from another origin, as WPT's
     // `location-ancestor-origins` tests have it
-    const policy =
-      frame.name === 'iframe'
-        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
-        : '';
+    const policy = this._s.framePolicies.get(doc) ?? iframePolicyOf(frame);
     const masked =
       policy === 'no-referrer' ||
       (policy === 'same-origin' &&
@@ -19862,6 +20571,14 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The document whose focused element is hearing its `focusout` and
+   *  `blur` as the focus moves on (`dispatch`), which `active` answers the
+   *  body for. */
+  private _unfocusing: Document | null = null;
+  /** The initial `about:blank` documents a `document.open()` made no
+   *  longer so (`frameInitialBlank`), which keep the rest of what being
+   *  one says: the encoding they take, among others. */
+  private _openedBlank = new WeakSet<Document>();
 
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
@@ -20063,6 +20780,12 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
+    // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
+    // container's flags as the navigation begins), which a `sandbox` set
+    // straight after the frame went in changes nothing of (WPT's
+    // sandbox-navigation-timing)
+    const sandboxed = this._frameSandbox(frame);
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -20104,7 +20827,7 @@ export class DomHost {
       this._frameWritten.delete(frame);
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20149,9 +20872,13 @@ export class DomHost {
     // and by its first one too, which still shows its `about:blank` and
     // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
     // `javascript:` URL is navigated to whether or not it is the first)
+    // — but for an `<iframe srcdoc>`, whose `src` is not navigated to while
+    // it has one (HTML 4.8.5): run, its script ran before the srcdoc
+    // document came in (WPT's iframe_javascript_url_remove_srcdoc)
     if (
       !navigated &&
       frame.name !== 'object' &&
+      !(frame.name === 'iframe' && 'srcdoc' in frame.attribs) &&
       raw !== null &&
       /^javascript:/i.test(raw.trim()) &&
       this._frames.has(frame)
@@ -20169,7 +20896,7 @@ export class DomHost {
     if (srcdoc !== undefined) {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20194,10 +20921,18 @@ export class DomHost {
       this._objectFailed(frame);
       return;
     }
-    // a frame is never its own document's address again, which would hold
-    // the page in itself without end (HTML 7.8.1, the iframe's "process the
-    // iframe attributes", an ancestor's URL)
-    if (src && src.split('#')[0] === this.url.split('#')[0]) src = null;
+    // a frame is never the address of a document above the one it is in,
+    // which would hold the page in itself without end (HTML 4.8.5, "shared
+    // attribute processing steps": an ancestor navigable of the element's
+    // node navigable). Not of that document itself, which a page may hold
+    // once, as Chromium has it (WPT's location-ancestor-origins, a frame
+    // sent to its parent's own address)
+    if (src) {
+      const bare = src.split('#')[0];
+      if (this._urlsAbove(frame).some((url) => url.split('#')[0] === bare)) {
+        src = null;
+      }
+    }
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
@@ -20282,6 +21017,20 @@ export class DomHost {
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
         if (src ?? blankAt) this._frameAt.set(frame, (src ?? blankAt)!);
+        // an `<object>` or an `<embed>` sent to `about:blank` holds that
+        // document, which is no initial one it shows until a document
+        // comes (`holdsDocument`): its window is a child navigable's, and
+        // `window[name]` its window (WPT's frameElement.sub)
+        const named =
+          frame.name === 'object'
+            ? frame.attribs.data
+            : frame.name === 'embed'
+              ? frame.attribs.src
+              : undefined;
+        if (named && /^about:blank(?:[?#]|$)/i.test(named.trim())) {
+          const doc = this._frames.get(frame);
+          if (doc) this._initialBlank.delete(doc);
+        }
         // an `<iframe>` whose first document is `about:blank` runs its load
         // event steps as it is put in (HTML 4.8.5, "process the iframe
         // attributes" with initialInsertion), before the script that put it
@@ -20413,7 +21162,7 @@ export class DomHost {
               }),
             },
             new AbortController().signal,
-            this._frameSandbox(frame),
+            sandboxed,
             0,
             clock,
           );
@@ -20468,7 +21217,7 @@ export class DomHost {
         );
         if (disposition.attachment) {
           release(response);
-          if (!(this._frameSandbox(frame) & SB_DOWNLOADS)) {
+          if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
               url: response.url || src!,
               filename: disposition.filename ?? '',
@@ -20477,8 +21226,7 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        const sandbox =
-          this._frameSandbox(frame) | sandboxOfPolicy(response.headers);
+        const sandbox = sandboxed | sandboxOfPolicy(response.headers);
         const refused = this._refusedFraming(
           frame,
           response,
@@ -20553,7 +21301,7 @@ export class DomHost {
             true,
             !!this._seams.drawsFrames,
             false,
-            !(this._frameSandbox(frame) & SB_SCRIPTS),
+            !(sandboxed & SB_SCRIPTS),
           );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
@@ -20569,9 +21317,14 @@ export class DomHost {
           scripts = xml.wellFormed;
         } else {
           doc = this._documentOf(
-            type.startsWith('image/')
-              ? `<img src="${escapeAttribute(response.url || src)}">`
-              : `<pre>${escapeText(text)}</pre>`,
+            !type.startsWith('image/')
+              ? `<pre>${escapeText(text)}</pre>`
+              : // markup is no image by a raster's signature, and served as
+                // any image type but a drawing's, which is in no image
+                // document's `<img>`, a frame shows nothing of it
+                /^\uFEFF?\s*</.test(text)
+                ? ''
+                : `<img src="${escapeAttribute(response.url || src)}">`,
             true,
           );
           shownAs = type;
@@ -20675,6 +21428,24 @@ export class DomHost {
   /** Whether a document that is not this one's to read is loaded for a frame:
    *  one of the network's, a `data:` URL, which is its own body, and a `file:`
    *  one for a `file:` page, which the host's network has the say over. */
+  /** The addresses of the documents above the one a frame is in, nearest
+   *  first: those of this realm's frames it is in, and this document's
+   *  where it is in one of them, then each realm's above this one. */
+  private _urlsAbove(frame: Element): string[] {
+    const out: string[] = [];
+    let doc: Document | undefined = this._ownerOf(frame);
+    for (let depth = 0; doc && doc !== this.document && depth < 64; depth++) {
+      const holder = this._frameOf.get(doc);
+      if (!holder) break;
+      doc = this._ownerOf(holder);
+      out.push(this._documentUrl(doc));
+    }
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      out.push(host.url);
+    }
+    return out;
+  }
+
   private _framed(src: string): boolean {
     return (
       /^(?:https?|data):/i.test(src) ||
@@ -20805,21 +21576,109 @@ export class DomHost {
   ): boolean {
     const doc = this._ownerOf(frame);
     const parent = this._embedderPolicyOfDoc(doc);
-    if (parent === 'unsafe-none') return false;
     // a document of no response of its own takes the parent's
     if (!/^https?:/i.test(url)) return false;
+    // and a credentialless iframe's loads under any policy: it is fetched
+    // with no credentials, in a partition of its own (HTML's credentialless
+    // iframes, which "check a navigation response's adherence" passes over)
     if (
-      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
+      tagOf(frame) === 'iframe' &&
+      frame.attribs.credentialless !== undefined
     ) {
-      return true;
+      return false;
     }
     const origin = doc ? this._docOrigin(doc) : this._origin();
-    return corpBlocked(
-      origin,
-      url,
-      response.headers,
-      registrableSite,
-      'require-corp',
+    // what it violates of each policy, the response's CORP first, as Fetch
+    // checks it before the navigation response is seen (HTML 7.1.4)
+    const violated = (policy: EmbedderPolicy): 'corp' | 'navigation' | null =>
+      policy === 'unsafe-none'
+        ? null
+        : corpBlocked(
+              origin,
+              url,
+              response.headers,
+              registrableSite,
+              'require-corp',
+            )
+          ? 'corp'
+          : embedderPolicyOf(response.headers, trustworthy(url)) ===
+              'unsafe-none'
+            ? 'navigation'
+            : null;
+    const reporting = this._embedderReportingOfDoc(doc);
+    if (reporting) {
+      const enforced = violated(parent);
+      if (enforced) {
+        this._coepReport(doc, reporting.reportTo, enforced, url, 'enforce');
+      }
+      const reported = violated(reporting.reportOnly);
+      if (reported) {
+        this._coepReport(
+          doc,
+          reporting.reportOnlyTo,
+          reported,
+          url,
+          'reporting',
+        );
+      }
+    }
+    return violated(parent) !== null;
+  }
+
+  /** The embedder policies a document's own response sent, with what they
+   *  report to, or null for a document of no response of its own. */
+  private _embedderReportingOfDoc(
+    doc: Document | undefined,
+  ): EmbedderReporting | null {
+    if (!doc || doc === this.document) {
+      return this.embedderReporting;
+    }
+    const holder = this._frameOf.get(doc);
+    const address = holder ? this._frameAt.get(holder) : undefined;
+    if (!address || !/^https?:/i.test(address)) return null;
+    return embedderReportingOf(
+      this.responseHeadersOf(doc),
+      trustworthy(address),
+    );
+  }
+
+  /** A frame's response the embedder policy of the document it is in
+   *  refused, or would have, reported to the group the policy names
+   *  (HTML 7.1.4, "queue a cross-origin embedder policy CORP violation
+   *  report" and its navigation twin). */
+  private _coepReport(
+    doc: Document | undefined,
+    group: string | null,
+    type: 'corp' | 'navigation',
+    blocked: string,
+    disposition: 'enforce' | 'reporting',
+    destination = 'iframe',
+  ): void {
+    if (group === null) return;
+    const own = !doc || doc === this.document;
+    const holder = own ? undefined : this._frameOf.get(doc);
+    const docUrl = own ? this.url : (holder && this._frameAt.get(holder)) || '';
+    const endpoints = own
+      ? this.reportEndpoints
+      : reportEndpointsOf(this.responseHeadersOf(doc));
+    const endpoint = endpointUrl(endpoints.get(group), docUrl);
+    if (!endpoint) return;
+    const body =
+      type === 'corp'
+        ? { type, blockedURL: blocked, destination, disposition }
+        : { type, blockedURL: blocked, disposition };
+    this._sendReport(
+      endpoint,
+      JSON.stringify([
+        {
+          type: 'coep',
+          age: 0,
+          url: reportedUrl(docUrl),
+          user_agent: '',
+          body,
+        },
+      ]),
+      'application/reports+json',
     );
   }
 
@@ -21017,6 +21876,9 @@ export class DomHost {
       if (scripted) this._goLive(doc);
       return;
     }
+    // the dictionaries its response names, which no runner of its own asks
+    // for (`headerDictionaries`)
+    this.headerDictionaries(this.responseHeadersOf(doc), address);
     // what in it is `autofocus`, the top-level document's candidates, and
     // none the view that draws it takes for itself
     this._noteFrameAutofocus(
@@ -21042,7 +21904,7 @@ export class DomHost {
     if (this._seams.drawsFrames && this._holdsFrames(doc)) {
       this._framesIn(doc.children);
     }
-    if (!owed) loaded();
+    if (!owed) this._afterFramesIn(doc, loaded);
   }
 
   /**
@@ -21120,13 +21982,15 @@ export class DomHost {
       source.setDocument(true, true);
       source.setYields(true);
       source.recordMade();
-      parser = {
+      const made: FrameParser = {
         source,
         text: '',
         running: [],
         waiting: false,
         driving: false,
       };
+      parser = made;
+      source.custom = this._frameCustom(doc, made);
       this._openParsers.set(doc, parser);
       // its own, which its runner took as parsed and loaded: what this
       // parse reaches the end of is told again, its frame's `load` too
@@ -21142,11 +22006,45 @@ export class DomHost {
       )
     ) {
       parser.text += markup;
-      parser.source.setSource(parser.text, false);
+      const { source, text } = parser;
+      source.constructing(() => source.setSource(text, false));
     }
     this._frameParsed(doc, parser);
     this._frameDrive(doc, parser);
     return true;
+  }
+
+  /**
+   * What constructs the custom elements of a frame's document a script
+   * opened and writes into, as its parser meets their start tags (HTML
+   * 13.2.6.1, "will execute script"), as the runner's `parserCustom` does
+   * for the realm's own document: what the parser made before the tag put
+   * in the document and told the page, then the constructor run in that
+   * document, whose throw-on-dynamic-markup-insertion counter is up while
+   * it runs, and once the parser put the element in, its reactions run.
+   */
+  private _frameCustom(doc: Document, parser: FrameParser): ParserCustom {
+    const told = (): void => {
+      this._frameParsed(doc, parser);
+      this.entries?.call('__parserInserted', [false, '']);
+    };
+    return {
+      defined: (name, is) => this.customDefined(name, is),
+      construct: (name, attribs, parent) => {
+        if (!this.entries || this._disposed) return null;
+        told();
+        const constructed = this.entries.call('__construct', [
+          name,
+          Object.entries(attribs),
+          this.idOf(parent === parser.source.document ? doc : parent),
+          this.idOf(doc),
+        ]);
+        if (constructed !== 1) return null;
+        const id = this.entries.call('__constructed', null);
+        return typeof id === 'number' && id ? this.elementById(id) : null;
+      },
+      inserted: told,
+    };
   }
 
   /** `document.close` of a frame's document `_frameWrite` parses: the end
@@ -21156,7 +22054,8 @@ export class DomHost {
     if (into) return into.closeOwn();
     const parser = this._openParsers.get(doc);
     if (!parser) return false;
-    parser.source.setSource(parser.text, true);
+    const { source, text } = parser;
+    source.constructing(() => source.setSource(text, true));
     this._frameParsed(doc, parser);
     this._frameDrive(doc, parser);
     return true;
@@ -21166,6 +22065,16 @@ export class DomHost {
    *  document: what it made at the top moved in, and every node told as a
    *  node put in is (`_put`'s records), but for what is in one told. */
   private _frameParsed(doc: Document, parser: FrameParser): void {
+    // a run of characters flushed into a text already there by "replace
+    // data" (HTML 13.2.6.1, "insert a character"), which the page's
+    // observers hear among the nodes put in, in the order it came
+    const grown = parser.source.takeGrown().slice();
+    const tellGrown = (upTo: number): void => {
+      while (grown.length && grown[0].at <= upTo) {
+        const { text, old } = grown.shift()!;
+        if (text.parent) this._changed(text, 'characterData', null, old);
+      }
+    };
     const made = parser.source.takeMade();
     const root = parser.source.document;
     // its mode is its parser's, once a doctype or the lack of one said it
@@ -21174,7 +22083,10 @@ export class DomHost {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
     }
-    if (!made.length) return;
+    if (!made.length) {
+      tellGrown(Infinity);
+      return;
+    }
     // a script a page's script puts in the realm's own document is the
     // realm's to prepare, as any is (`_prepareScript`)
     if (doc !== this.document) this._scriptOpened.add(doc);
@@ -21184,12 +22096,15 @@ export class DomHost {
       }
     }
     const told = new Set<AnyNode>(made);
-    for (const node of made) {
+    for (let i = 0; i < made.length; i += 1) {
+      tellGrown(i);
+      const node = made[i];
       const parent = node.parent;
       if (!parent || (parent !== doc && told.has(parent))) continue;
       this._childList(parent, [node], [], node.prev, node.next);
       this._connected([node], parent);
     }
+    tellGrown(Infinity);
   }
 
   /** The parse of a frame's document goes on through each script it waits
@@ -21519,14 +22434,23 @@ export class DomHost {
   private _wroteFrame(doc: Document): void {
     const frame = this._frameOf.get(doc);
     if (!frame || this._frames.get(frame) !== doc) return;
-    const serial = (this._frameLoads.get(frame) ?? 0) + 1;
-    this._frameLoads.set(frame, serial);
+    // a count of its own, never the frame's loads': moved, it would take a
+    // navigation on its way to the frame for one that went on from it, and
+    // a page that sent its frame elsewhere from inside the writing (WPT's
+    // throw-on-dynamic-markup-insertion-counter-construct) had it dropped
+    const serial = (this._writtenLoads.get(frame) ?? 0) + 1;
+    this._writtenLoads.set(frame, serial);
+    const loads = this._frameLoads.get(frame);
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      if (this._frameLoads.get(frame) !== serial) return;
+      if (this._writtenLoads.get(frame) !== serial) return;
+      if (this._frames.get(frame) !== doc) return;
+      // and none where the frame was taken out since (`_discardNavigable`)
+      if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
       this.entries.call('__fire', [this.idOf(frame), 'load']);
     }, 0);
   }
+  private readonly _writtenLoads = new WeakMap<Element, number>();
 
   /** Markup read as a document is, by the parser `<Html>` reads one with,
    *  and made a document's tree; its scripts never run where it goes. */
@@ -21700,9 +22624,16 @@ export class DomHost {
     this._noteAutofocus(nodes, true);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
-    if (this._moving) return;
+    const atSteps = this._selectedAtSteps;
+    this._selectedAtSteps = null;
+    if (this._moving) {
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
+      return;
+    }
     const found = DomUtils.findAll(
       (el) =>
+        !!atSteps?.has(el) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
@@ -21713,7 +22644,11 @@ export class DomHost {
     );
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
-    if (found.length) this._renderBlocking.connected(found);
+    if (found.length) {
+      this._renderBlocking.connected(
+        atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
+      );
+    }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
     // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;
@@ -21746,6 +22681,12 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
+        const select = atSteps?.get(el);
+        if (select) {
+          atSteps!.delete(el);
+          this._selectedUpdate(select);
+          if (el.name !== 'script' && el.name !== 'style') continue;
+        }
         if (el.name === 'style') {
           this._contextlessStyle(el);
           continue;
@@ -21796,6 +22737,9 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      // what no step reached, a select in a shadow tree among it
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
     }
   }
 
@@ -22096,6 +23040,17 @@ export class DomHost {
    *  own: a candidate of the top-level document's that waited for one may
    *  take the focus now (`_autofocusFlush`). */
   frameDrawn(doc: Document): void {
+    const owed = SUBMITS_OWED.get(doc);
+    if (owed) {
+      SUBMITS_OWED.delete(doc);
+      void Promise.resolve().then(() => {
+        const view = this._s.drawn.get(doc);
+        if (!view || this._disposed) return;
+        for (const { form, submitter, entries } of owed) {
+          view.submitForm(form, submitter, entries);
+        }
+      });
+    }
     const top = this._realmOf(this._topOf(doc));
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
@@ -22163,6 +23118,71 @@ export class DomHost {
   }
 
   /**
+   * A compression dictionary fetched for a later response to be coded
+   * against (RFC 9842, 3; HTML's `compression-dictionary` link type): in
+   * CORS, under its `referrerpolicy`, and with no integrity. The network
+   * keeps it where its response says `Use-As-Dictionary`, once its body is
+   * in. Whether it came with a 2xx, for its element's `load` or `error`.
+   */
+  private _fetchDictionary(
+    url: string,
+    cors: string | undefined,
+    referrerPolicy: string | undefined,
+  ): Promise<boolean> {
+    return this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        cors !== undefined && cors.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: '',
+      initiator: 'link',
+      ...(referrerPolicy !== undefined && { referrerPolicy }),
+    }).then(
+      (response) => {
+        release(response);
+        return response.status >= 200 && response.status < 300;
+      },
+      () => false,
+    );
+  }
+
+  /**
+   * The dictionaries a document's response names in its `Link` header
+   * (HTML 4.6.4, "process link headers"; RFC 9842, 3): fetched as a
+   * `<link rel=compression-dictionary>` of the document would be, each
+   * target against the response's own URL, which no `<base>` moves. Asked
+   * of the realm's own document as it starts, and of a frame's document
+   * that has no realm of its own as it comes in.
+   */
+  headerDictionaries(headers: readonly [string, string][], base: string): void {
+    for (const { href, params } of linksOf(headers)) {
+      if (
+        !/(?:^|[\t\n\f\r ])compression-dictionary(?:[\t\n\f\r ]|$)/i.test(
+          params.rel ?? '',
+        )
+      ) {
+        continue;
+      }
+      let url: string;
+      try {
+        url = new URL(href, base).href;
+      } catch {
+        continue;
+      }
+      void this._fetchDictionary(
+        url,
+        params.crossorigin,
+        params.referrerpolicy,
+      );
+    }
+  }
+
+  /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
    * a sheet, an image, a script, a font): a preload `as=fetch` or
@@ -22197,30 +23217,11 @@ export class DomHost {
       // and is told nothing, against its own document's base
       const url = this._resolve(href, el, true);
       if (!url) return;
-      const cors = el.attribs.crossorigin;
-      this._timedFetch({
+      void this._fetchDictionary(
         url,
-        method: 'GET',
-        headers: [],
-        body: null,
-        mode: 'cors',
-        credentials:
-          cors !== undefined && cors.toLowerCase() === 'use-credentials'
-            ? 'include'
-            : 'same-origin',
-        destination: '',
-        initiator: 'link',
-        ...(el.attribs.referrerpolicy !== undefined && {
-          referrerPolicy: el.attribs.referrerpolicy,
-        }),
-      }).then(
-        (response) => {
-          release(response);
-          const { status } = response;
-          tell(status >= 200 && status < 300 ? 'load' : 'error');
-        },
-        () => tell('error'),
-      );
+        el.attribs.crossorigin,
+        el.attribs.referrerpolicy,
+      ).then((ok) => tell(ok ? 'load' : 'error'));
       return;
     }
     if (prefetch) {
@@ -22846,7 +23847,13 @@ export class DomHost {
     const used = view?.computedStyle(el, pseudo);
     if (used) {
       for (const key of Object.keys(read)) {
-        if (comesFromBox(key) && key in used) read[key] = used[key];
+        // only where the cascade could not say: a length it resolved is
+        // current, where the view's box may be from before a page's seek or
+        // resize it has not laid out yet (WPT's css-animations/responsive/
+        // fill-forwards-viewport-units, a frame's filled `vw`)
+        if (comesFromBox(key) && key in used && !resolvedLength(read[key])) {
+          read[key] = used[key];
+        }
       }
     }
     return read;
@@ -23086,13 +24093,14 @@ export class DomHost {
     live = false,
     srcdoc = false,
     scripting = true,
+    declarative = document,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
     const tree = this._htmlTree(
       markup,
       document && live,
-      document,
+      declarative,
       document && scripting,
     );
     const doc = new Document([]);
@@ -23203,6 +24211,18 @@ export class DomHost {
     if (!parent) {
       if (stream) throw hierarchy('The node has no parent.');
       return null;
+    }
+    // a child of a template's content goes beside it in the template's
+    // context, as what is appended to the template does (HTML 8.5.2, "parent
+    // for HTML insertion")
+    const host = CONTENT_HOSTS.get(parent);
+    if (host) {
+      return {
+        parent,
+        before:
+          where === 'before' ? (node as ChildNode) : (node as ChildNode).next,
+        context: host,
+      };
     }
     // HTML 8.5.2, "parent for HTML insertion"
     if (
@@ -23341,6 +24361,10 @@ export class DomHost {
    * `SyntaxError` where that is not well-formed. Its scripts never run.
    */
   private _parseXml(context: AnyNode, markup: string): ChildNode[] {
+    // a shadow root's fragment is parsed in its host's context, the
+    // namespaces in scope there and its own (DOM's fragment parsing
+    // algorithm, whose context element a shadow root's is its host)
+    if (context instanceof ShadowRoot) context = context.host;
     const scope = new Map<string, string>();
     for (let at: AnyNode | null = context; at; at = at.parent) {
       if (!(at instanceof Element)) continue;
@@ -23349,7 +24373,14 @@ export class DomHost {
         if (!scope.has(name)) scope.set(name, at.attribs[name]);
       }
     }
-    if (context instanceof Element && context.namespace !== undefined) {
+    // the default namespace in scope is the context's own where it has no
+    // prefix, and an ancestor's `xmlns` where it has one (DOM's "locate a
+    // namespace" for null): `html:span` under `xmlns="x"` reads `<b/>` as x's
+    if (
+      context instanceof Element &&
+      context.namespace !== undefined &&
+      !context.name.includes(':')
+    ) {
       scope.set('xmlns', namespaceOf(context));
     }
     const declared = [...scope]
@@ -23405,8 +24436,15 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`, and its own encoding
-      const doc = node ? this._frameDocumentOf(node) : null;
+      // its own address, and its own `<base>`, and its own encoding; and
+      // one in no tree, against its node document where a frame shows that
+      // (HTML 2.4.2: "relative to the element's node document"), what a
+      // frame document's `createElement` made
+      let doc = node ? this._frameDocumentOf(node) : null;
+      if (node && !doc && !node.parent) {
+        const owner = this._ownerOf(node);
+        if (owner !== this.document && this._frameOf.has(owner)) doc = owner;
+      }
       const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
@@ -25291,6 +26329,9 @@ export class DomHost {
     const started = this._s.startedContainers.get(frame);
     this._s.startedContainers.delete(frame);
     this._s.containers.set(doc, started ?? this._containerAttributes(frame));
+    const policy = this._s.startedFramePolicies.get(frame);
+    this._s.startedFramePolicies.delete(frame);
+    this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
   }
 
   /** What a frame's container policy is read from (Permissions Policy
@@ -26972,6 +28013,45 @@ export class DomHost {
       }
       // a `no-cors` response another origin keeps from this one, at any
       // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      // what the document's embedder policies keep or would keep from it is
+      // reported to the groups they name (HTML 7.1.4, "queue a
+      // cross-origin embedder policy CORP violation report")
+      const corpOf = (policy: EmbedderPolicy): boolean =>
+        request.mode === 'no-cors' &&
+        policy !== 'unsafe-none' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+          policy,
+          include,
+        );
+      if (this.embedderReporting && request.mode === 'no-cors') {
+        const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+        const blocked = response.url || hop.url;
+        const destination = request.destination ?? '';
+        if (corpOf(this.embedderPolicy)) {
+          this._coepReport(
+            undefined,
+            reportTo,
+            'corp',
+            blocked,
+            'enforce',
+            destination,
+          );
+        }
+        if (corpOf(reportOnly)) {
+          this._coepReport(
+            undefined,
+            reportOnlyTo,
+            'corp',
+            blocked,
+            'reporting',
+            destination,
+          );
+        }
+      }
       if (
         request.mode === 'no-cors' &&
         corpBlocked(
@@ -27880,6 +28960,18 @@ function parsesAsUrl(src: string): boolean {
   }
 }
 
+/** Whether an element is inside an `<audio>` or a `<video>`, however deep:
+ *  their shadow trees have no slot, so nothing they hold is in the flat
+ *  tree. */
+function inMediaElement(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if ((at.name === 'video' || at.name === 'audio') && !isForeign(at)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether an element is in the fallback of a `<slot>` that has light
  *  children assigned to it, and so out of the flat tree (CSS Scoping 1,
  *  2.2), however deep in the fallback. */
@@ -27890,4 +28982,24 @@ function inUsedFallback(el: Element): boolean {
     if (root && root.assignedTo(at).length) return true;
   }
   return false;
+}
+
+/** The element of what an insert put in at whose post-connection steps a
+ *  select's selectedcontent elements are updated: the first selectedcontent
+ *  put in, where one was, else the first option. */
+function stepOfSelect(
+  added: readonly AnyNode[],
+  select: Element,
+  content: boolean,
+): Element | null {
+  const name = content ? 'selectedcontent' : 'option';
+  return (
+    DomUtils.findOne(
+      (el) => el.name === name && el !== select,
+      added.filter((n): n is Element => n instanceof Element),
+      true,
+    ) ??
+    added.find((n): n is Element => n instanceof Element && n.name === name) ??
+    null
+  );
 }
