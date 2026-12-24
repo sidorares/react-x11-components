@@ -3377,13 +3377,14 @@ function useDocumentEvents(
       if (!onDomEvent || !down || !up) return true;
       const target = sharedAncestor(down, up);
       if (!target) return true;
-      // a disabled control hears no click (HTML 4.10.18.5)
-      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
-      // the others' click is a click of no default (UI Events 3.5)
+      // the others' click is a click of no default (UI Events 3.5), which
+      // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
         fire('auxclick', target, mouse(ev));
         return true;
       }
+      // a disabled control hears no click (HTML 4.10.18.5)
+      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (
