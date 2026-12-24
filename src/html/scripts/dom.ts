@@ -54459,6 +54459,7 @@ export function installDom(
     Object.create(null),
     {
       '-webkit-appearance': 'appearance',
+      'font-stretch': 'font-width',
       '-webkit-columns': 'columns',
       '-webkit-column-count': 'column-count',
       '-webkit-column-width': 'column-width',
