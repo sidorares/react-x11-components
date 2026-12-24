@@ -13199,6 +13199,17 @@ function positionedIn(
   const whole = positionedContaining(box, containing, ctx);
   const area =
     containing.kind === 'inline' ? null : gridArea(box, containing, ctx);
+  // what `getComputedStyle` reads its insets against, from the grid's
+  // padding box, which the grid's own place may move after (`placedIn`)
+  if (area) {
+    const pad = containingRect(containing, ctx);
+    GRID_AREA_IN.set(box, {
+      x: area.x - pad.x,
+      y: area.y - pad.y,
+      width: area.width,
+      height: area.height,
+    });
+  } else GRID_AREA_IN.delete(box);
   // and a box in a `position-area` is in the area's cells
   const placed = anchoring?.area ?? null;
   // which one too big for them shifts to stay inside of where it can: its
@@ -17009,7 +17020,18 @@ function placedIn(
       own: { width: own.width, height: own.height },
     };
   }
-  const cb = paddingRectOf(containing, viewportWidth, viewportHeight, true);
+  const pad = paddingRectOf(containing, viewportWidth, viewportHeight, true);
+  // a grid's area, where it was placed in one (WPT's
+  // css/cssom/getComputedStyle-insets-grid)
+  const area = GRID_AREA_IN.get(box);
+  const cb = area
+    ? {
+        x: pad.x + area.x,
+        y: pad.y + area.y,
+        width: area.width,
+        height: area.height,
+      }
+    : pad;
   // where layout placed them, before a scroll moved either: a scroll
   // moves a box back by its offset, which is added back
   const [bx, by] = scrolledBy(box);
@@ -17023,6 +17045,11 @@ function placedIn(
 }
 
 const INSET_SIDES = ['top', 'right', 'bottom', 'left'] as const;
+
+/** The grid area a box positioned in a grid was placed in, from the grid's
+ *  padding box (`positionedIn`): its containing block (CSS Grid 1, 9.1),
+ *  which `resolvedInsets` reads its insets against. */
+const GRID_AREA_IN = new WeakMap<Box, CbRect>();
 
 /**
  * The margins layout gave a box, top first, as `getComputedStyle` answers

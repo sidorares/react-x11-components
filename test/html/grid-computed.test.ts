@@ -292,3 +292,22 @@ metric(
     );
   },
 );
+
+metric(
+  "an absolute grid item's auto insets read against its grid area, its containing block",
+  async () => {
+    // CSS Grid 1, 9.1, and CSSOM 9's resolved values (WPT's
+    // css/cssom/getComputedStyle-insets-grid): they read against the
+    // grid's padding box, where a browser reads them against the area
+    const style = await computed(
+      '<div style="position:absolute;display:grid;' +
+        'grid-template-columns:100px 100px;grid-template-rows:100px 100px">' +
+        '<span></span><span id="t" style="position:absolute;grid-column:2;' +
+        'grid-row:2;width:60px;height:30px"></span></div>',
+    );
+    assert.deepStrictEqual(
+      [style.left, style.right, style.top, style.bottom],
+      ['0px', '40px', '0px', '70px'],
+    );
+  },
+);
