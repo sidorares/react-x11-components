@@ -8521,6 +8521,25 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("a promise a frame window's Promise made is told unhandled at that window", async () => {
+  // HTML 8.1.6.3, the promise's relevant global (WPT's
+  // promise-rejection-events-iframe)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow, seen = [];' +
+      'window.onunhandledrejection = function (e) { e.preventDefault(); seen.push("page"); };' +
+      'w.onunhandledrejection = function (e) { e.preventDefault(); seen.push("frame", e.promise instanceof Promise); };' +
+      'w.Promise.reject(new Error("x"));' +
+      'setTimeout(function () { document.getElementById("out").textContent = seen.join(); }, 50);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
