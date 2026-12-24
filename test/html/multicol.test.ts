@@ -84,6 +84,32 @@ const placed = (el: ReturnType<typeof view>, id: string, from: string) => {
   ]);
 };
 
+test("a break in a box's last child's bottom margin truncates it, and the box ends at the column's foot", async () => {
+  // CSS Fragmentation 3, 5.2; WPT's css-break/trailing-child-margin-000:
+  // nothing of the margin goes on into the next column, so a forced break
+  // at its top is none
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div id="a" style="display:flow-root">' +
+      '<div style="height:70px;margin-bottom:50px"></div></div>' +
+      '<div id="b" style="break-before:column;height:100px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'a') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [[0, 0, 100]],
+    'the box',
+  );
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 0], 'what follows it');
+});
+
 test('the blocks of a multicol container are set in its columns, as tall as balances them', async () => {
   // Five blocks of 20px, 10px of margin about each: 160px of content, its
   // first and last margins in it, over two columns is 80px a column. The
@@ -124,6 +150,31 @@ test('a row of columns the container has no height left for has columns a pixel 
     pieces.every((p) => p.height === 1),
     'each a pixel tall',
   );
+});
+
+test('what is positioned in the columns is clipped in each by the box around it that clips, and the columns it fills are ruled', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-109: an `overflow-x: clip`
+  // box of no height in the first column, and a box positioned in it 300px
+  // tall cut into the three columns. The clip goes on in each column, as
+  // the box that clips does, and the columns it fills hold something, so
+  // the rules are drawn between them
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:3;width:100px;column-rule:20px solid #00ff00;' +
+      'gap:20px;column-fill:auto;height:100px"><div style="overflow-x:clip">' +
+      '<div style="position:relative"><div style="position:absolute;' +
+      'width:100%;height:300px;background:#00ff00"></div></div></div></div>',
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  for (const x of [10, 30, 50, 70, 90]) {
+    const [r, g, b] = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + 50,
+      width: 1,
+      height: 1,
+    });
+    assert.deepStrictEqual([r, g, b], [0, 255, 0], `green at ${x}`);
+  }
 });
 
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
@@ -190,6 +241,22 @@ test('a multicol flex item a row stretches has columns as tall as the row', asyn
   );
   const b = boxOf(view(node), 'b');
   assert.deepStrictEqual([b.x, b.y], [50, 0]);
+});
+
+test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
+  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
+  // its narrowest is the least of its content and its column-width, and at
+  // its widest the most of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article id="min" style="width:min-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>' +
+      '<article id="max" style="width:max-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
 });
 
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
@@ -1462,6 +1529,34 @@ metric(
   },
 );
 
+test('what is positioned in a spanner of a multicol container the columns about it cut is laid out against its whole containing block and cut by those columns', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-077 to -080: the spanner is
+  // cut at the outer column's foot, 60px in the first and 100px in the
+  // second, and what is positioned in it, of its full 160px, with it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;height:100px;width:100px;column-fill:auto;' +
+      'column-gap:0"><div style="height:40px"></div>' +
+      '<div style="columns:2;width:50px;column-fill:auto;column-gap:0">' +
+      '<div style="position:relative;column-span:all;height:160px">' +
+      '<div id="a" style="position:absolute;top:0;bottom:0;width:50px">' +
+      '</div></div></div></div>',
+  );
+  const a = boxOf(view(node), 'a');
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(a as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 40, 50, 60],
+      [50, 0, 50, 100],
+    ],
+  );
+});
+
 test('what is positioned in a box that spans the columns, and in nothing in it, is positioned in the container', async () => {
   // CSS Multi-column 1, 6: a spanner's containing block is the multicol
   // container, past the boxes it is laid out through; and its offset
@@ -1875,6 +1970,26 @@ const piecesAt = (el: ReturnType<typeof view>, id: string, from: string) => {
   );
 };
 
+test('what a column flex item of a height of its own holds after a forced break in it goes on at the top of the next column', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-037: an
+  // item 100px tall whose second child a break is forced before. The break
+  // takes the rest of the first column out of the item, and the child
+  // goes on at the second column's top, the item after it below it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;' +
+      'column-gap:0"><div style="display:flex;flex-flow:column">' +
+      '<div style="height:100px;width:50px"><div style="height:50px"></div>' +
+      '<div id="c" style="height:10px;break-before:column"></div></div>' +
+      '<div id="n" style="height:50px;width:50px;margin-top:10px"></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const c = boxOf(el, 'c');
+  const n = boxOf(el, 'n');
+  assert.deepStrictEqual([c.x, c.y, n.x, n.y], [50, 0, 50, 10]);
+});
+
 test('a column flex box breaks between its items, and inside one', async () => {
   // single-line-column-flex-fragmentation-001
   const { node } = await render(
@@ -1897,6 +2012,42 @@ test('a column flex box breaks between its items, and inside one', async () => {
     'the second item down the rest of the columns',
   );
   assert.strictEqual(piecesAt(el, 'f', 'm').length, 4, 'and the box with it');
+});
+
+test('the room a column flex box leaves before items aligned to its end is cut by the columns, and an item that cannot break goes on in the next', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-063: a
+  // flex box 340px tall half way down the first of four columns, its two
+  // items of 50px that cannot break at its end. The room above them is
+  // room as any is, so the box is cut at each column's foot, and the first
+  // item, which the third column's foot would fall in, starts the fourth,
+  // taking the room rather than making the box taller
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="column-count:4;column-gap:0;column-fill:auto;width:100px;' +
+      'height:100px"><div style="height:50px"></div>' +
+      '<div id="f" style="display:flex;flex-direction:column;height:340px;' +
+      'border:5px solid;justify-content:end">' +
+      '<div id="a" style="contain:size;width:15px;height:50px"></div>' +
+      '<div style="contain:size;width:15px;height:50px"></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(el, 'f') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 50, 25, 50],
+      [25, 0, 25, 100],
+      [50, 0, 25, 100],
+      // and no taller than the box: the item pushed on took the room
+      [75, 0, 25, 100],
+    ],
+  );
+  const a = boxOf(el, 'a');
+  assert.deepStrictEqual([a.x, a.y], [80, 0]);
 });
 
 test('the items of a flex row are each cut where the columns end', async () => {
@@ -2201,6 +2352,19 @@ test("a subgrid's items are broken in their parent's rows, each on its own accou
     );
   }
   assert.deepStrictEqual(at(el, 'i7', 'm'), [200, 18, 20, 20], 'below');
+});
+
+test('balanced columns a forced break parts are as short as lets each run fill whole columns of its own', async () => {
+  // WPT's css-multicol/multicol-fill-balance-025: 20px before the break
+  // takes one column, the 200px after it two, so the columns are 100 tall
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:3;width:400px">' +
+      '<div style="float:left;width:100px"><div style="height:20px"></div>' +
+      '<div style="break-before:column;height:50px"></div></div>' +
+      '<div style="clear:both;height:150px"></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'm').height, 100);
 });
 
 test('a forced break goes before the box it is on, and keeps its margin', async () => {
@@ -2902,6 +3066,24 @@ test('a multicol container its content sizes is balanced over what is positioned
     [50, 0, 25, 100],
     [75, 0, 25, 100],
   ]);
+});
+
+test('a balanced container whose flow fills its columns is as tall as lets what is positioned after it in', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-094: two boxes of 100px
+  // that cannot break, and a box positioned 100px tall after them. Over
+  // 300px, two columns of 150px hold the flow, and leave the box a third
+  // column: 200px takes both boxes in the first, and the box in the second
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="width:200px;columns:2;column-gap:0">' +
+      '<div style="contain:size;height:100px"></div>' +
+      '<div style="contain:size;height:100px"></div>' +
+      '<div style="position:relative"><div id="a" style="position:absolute;' +
+      'height:100px;width:100%"></div></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'm').height, 200);
+  assert.deepStrictEqual(at(el, 'a', 'm'), [100, 0, 100, 100]);
 });
 
 test('a box positioned in a balanced container that fits one column after the container is laid out again keeps no pieces of the first cut', async () => {
@@ -3624,6 +3806,27 @@ test("a multicol fieldset's legend is in its border, and in none of its columns"
   assert.ok(l.width < a.width, 'as wide as its text');
   assert.strictEqual(a.x, l.x, 'block1 in the first column');
   assert.ok(a.y >= l.y + l.height, 'under the legend');
+});
+
+test('orphans give way where a break is avoided before a block and nothing before it can take the break', async () => {
+  // WPT's css-break/grid/grid-item-fragmentation-035: a grid row of 70px,
+  // and an item of two lines, 30px and 70px, after it, a break avoided
+  // before it, `orphans: 2`. Breaking before the item breaks between the
+  // rows, which is avoided, and leaves the first column half empty: the
+  // break goes between the lines, one in each column
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;gap:0;width:100px;height:100px">' +
+      '<div style="display:grid;orphans:2;widows:2;line-height:0">' +
+      '<div style="height:70px"></div><div style="break-before:avoid">' +
+      '<span id="a" style="display:inline-block;height:30px;width:50px">' +
+      '</span> <span id="b" style="display:inline-block;height:70px;' +
+      'width:50px"></span></div></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([a.x, a.y, b.x, b.y], [0, 70, 50, 0]);
 });
 
 test('a grid in columns with an item of any kind in a row a column ends inside is laid out, and the document after it', async () => {
