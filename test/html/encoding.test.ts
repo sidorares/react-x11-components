@@ -718,6 +718,25 @@ scripted('a document a host says nothing of is UTF-8', async () => {
 });
 
 scripted(
+  "a link in a document of the page's but none it shows resolves its query in that document's encoding",
+  async () => {
+    const p = await page(
+      LOG +
+        'var d = new Document();' +
+        'var a = d.createElementNS("http://www.w3.org/1999/xhtml", "a");' +
+        'a.href = "http://example.org/?\\u00e4";' +
+        'var b = document.createElement("a"); b.href = "http://example.org/?\\u00e4";' +
+        'log("href", a.href, b.href);',
+      { charset: 'windows-1252' },
+    );
+    assert.equal(
+      await p.until('href|'),
+      'http://example.org/?%C3%A4|http://example.org/?%E4',
+    );
+  },
+);
+
+scripted(
   'a TextDecoder takes every label, and answers with the name in lower case',
   async () => {
     const p = await page(
@@ -849,6 +868,39 @@ test("a form sends the entry list a page's script made, its formdata listeners' 
   assert.equal(
     formSubmission(form, null, { base: 'https://example.test/' })?.body,
     'q=a',
+  );
+});
+
+test("a file the page made goes in the entry list's multipart body with its own type and bytes", () => {
+  // a custom element's `setFormValue(file)` (HTML 4.10.21.4, step 5.12),
+  // which no control chose: WPT's ElementInternals-setFormValue
+  const doc = parseDocument(
+    '<form method=post enctype="multipart/form-data" action="/go"></form>',
+  );
+  const form = (doc.children[0] as Element) ?? null;
+  const sent = formSubmission(form, null, {
+    base: 'https://example.test/',
+    entries: [
+      {
+        name: 'a',
+        value: 'b\nc',
+        file: true,
+        made: {
+          name: 'b\nc',
+          type: 'text/plain',
+          lastModified: 0,
+          bytes: new TextEncoder().encode('xy'),
+        },
+      },
+    ],
+  });
+  const body =
+    typeof sent?.body === 'string'
+      ? sent.body
+      : new TextDecoder().decode(sent?.body as Uint8Array);
+  assert.match(
+    body,
+    /name="a"; filename="b%0Ac"\r\nContent-Type: text\/plain\r\n\r\nxy\r\n/,
   );
 });
 
