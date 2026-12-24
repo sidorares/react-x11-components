@@ -595,9 +595,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
       (name === 'svg' || name === 'math' ? rootNamespace(at, name) : undefined);
     if (namespace === SVG_NS) return svgPoint ? undefined : namespace;
     if (namespace === MATHML_NS) return mathPoint ? undefined : namespace;
-    if (namespace !== undefined) {
-      return namespace === HTML_NAMESPACE ? undefined : namespace;
-    }
+    // an element of any other namespace, or of none, holds what HTML's
+    // parser makes as HTML's: only an element the XML parser made, which
+    // says its namespace itself, is in its parent's (WPT's
+    // setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`)
+    if (namespace !== undefined) return undefined;
     // what broke out of a fragment's context still stands in it
     if (BREAKS_OUT.has(name)) return undefined;
   }
@@ -8179,7 +8181,7 @@ export function parseFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
       namespaceOf(context) !== HTML_NAMESPACE,
     );
@@ -8375,7 +8377,7 @@ export function streamingFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
       namespaceOf(context) !== HTML_NAMESPACE,
     );
@@ -8408,6 +8410,19 @@ export function streamingFragment(
 
 /** The nearest `<form>` at or around an element, which `innerHTML` reads with
  *  the form pointer on (HTML 13.4). */
+/** Whether an element is in a namespace of its own, or none, and not
+ *  HTML's, SVG's or MathML's: as a fragment's context it is no element the
+ *  parser knows by its name, an `<html>` of another namespace among them. */
+function otherNamespace(el: Element): boolean {
+  const said = el.namespace;
+  return (
+    said !== undefined &&
+    said !== HTML_NAMESPACE &&
+    said !== SVG_NS &&
+    said !== MATHML_NS
+  );
+}
+
 function formAround(context: Element): Element | null {
   for (let at: ParentNode | null = context; at; at = at.parent) {
     if (at instanceof Element && at.name === 'form') return at;
