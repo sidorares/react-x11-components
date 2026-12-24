@@ -1059,6 +1059,27 @@ test("a select's ::picker(select) reads its own computed style, not the select's
   );
 });
 
+test('a select drawn as a list box has no ::picker(select), and reads as itself', async () => {
+  // HTML 15.5.15: only a select drawn as a drop-down box has a picker; one
+  // a size or multiple makes a list box reads its own style for it (WPT's
+  // select-picker-pseudo-box-type)
+  const { node } = await render(
+    '<style>select::picker(select){background-color:rgb(1,2,3)}' +
+      'select{background-color:rgb(4,5,6)}</style>' +
+      '<select id="d"><option>x</option></select>' +
+      '<select id="s" size="4"><option>x</option></select>' +
+      '<select id="m" multiple><option>x</option></select>',
+  );
+  const el = view(node);
+  const bg = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'picker(select)')?.[
+      'background-color'
+    ];
+  assert.strictEqual(bg('d'), 'rgb(1, 2, 3)', 'a drop-down has one');
+  assert.strictEqual(bg('s'), 'rgb(4, 5, 6)', 'a list box by its size');
+  assert.strictEqual(bg('m'), 'rgb(4, 5, 6)', 'and by multiple');
+});
+
 test("an element in no top layer still reads a ::backdrop's computed style, inheriting what an attr() sets on it", async () => {
   const { node } = await render(
     '<style>#d::backdrop{background-color:rgb(1,2,3)}</style>' +

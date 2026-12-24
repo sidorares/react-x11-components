@@ -124,6 +124,7 @@ import {
   feImageUrlOf,
   isSvgImage,
   indicatedElement,
+  isDropDown,
   isElement,
   isForeign,
   isClassicScriptType,
@@ -13440,11 +13441,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
     }
-    // a customizable select's picker (CSS UI 4), of any select, as Chrome
-    // answers it: what its rules make of it, inheriting from the select,
-    // and never the select's own style, whose `appearance` is not its
-    if (pseudo === 'picker(select)') {
+    // a customizable select's picker (CSS UI 4), of a select drawn as a
+    // drop-down, as Chrome answers it: what its rules make of it,
+    // inheriting from the select, and never the select's own style, whose
+    // `appearance` is not its. A list box, by its `size` or `multiple`, has
+    // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
+    if (pseudo === 'picker(select)' && !isDropDown(element)) {
       if (tagOf(element) !== 'select') return null;
+    } else if (pseudo === 'picker(select)') {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -13476,7 +13480,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.backdropStyleFor(element, style);
       return cssomStyle(own, this._scale, null, computed, true);
     }
-    if (pseudo && pseudo !== 'file-selector-button') return null;
+    // a file input's button, and a list box's picker, which it has none
+    // of, read as the element itself
+    if (
+      pseudo &&
+      pseudo !== 'file-selector-button' &&
+      pseudo !== 'picker(select)'
+    )
+      return null;
     let box = this._measuredBoxOf(tree, element)?.box ?? null;
     // a box a script's animation has resized since it was laid out is laid
     // out again first: the box answers its used size, and a page that seeks
