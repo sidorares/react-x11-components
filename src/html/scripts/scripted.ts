@@ -83,6 +83,8 @@ import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { DocumentHop } from './coop.js';
+import { embedderPolicyOf } from './coop.js';
+import { trustworthy } from '../fetch-metadata.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -1119,6 +1121,24 @@ export function useScriptedHtml(
     load:
       config.load ??
       (async (url, element, cors, type, asker, encoding) => {
+        // a `no-cors` script is held to the document's embedder policy, as
+        // what `<Html>` asks for itself is (`HtmlDocument`'s `onResource`,
+        // HTML 7.1.4): asked for past that, a page under `require-corp`
+        // ran another origin's script that named no
+        // `Cross-Origin-Resource-Policy`
+        const noCorsEmbedder = (
+          mode: unknown,
+        ): { requireCorp?: true; credentialless?: true } => {
+          const base = latest.current.props.baseUrl;
+          const headers = config.headers ?? latest.current.props.headers;
+          if (mode || !base || !headers) return {};
+          const coep = embedderPolicyOf(headers, trustworthy(base));
+          return coep === 'require-corp'
+            ? { requireCorp: true }
+            : coep === 'credentialless'
+              ? { credentialless: true }
+              : {};
+        };
         const ask = latest.current.props.onResource;
         const owner = element ?? rootElement(handle.document);
         if (!ask || !owner) return null;
@@ -1137,6 +1157,7 @@ export function useScriptedHtml(
           ...(cors ? { cors } : {}),
           ...(type ? { type } : {}),
           ...asker,
+          ...noCorsEmbedder(cors),
         };
         return loadedScript(
           await preloaded(request, () =>
