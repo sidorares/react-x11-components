@@ -382,3 +382,17 @@ test('the stops and the widgets tell core’s accessibility tree what the handle
     page.result.unmount();
   },
 );
+
+test("an image map's area is rendered as its map is, and a link where it has an href", async () => {
+  // the sheet's `area { display: none }` (HTML 15.3.1) is no hiding: an
+  // area is drawn by the image its map serves (HTML-AAM, WPT's
+  // html-aam/area-role)
+  assert.deepStrictEqual(
+    await mismatches(
+      '<map name="m"><area id="link" shape="rect" coords="0,0,15,15" href="#" alt="x" data-role="link">' +
+        '<area id="plain" shape="rect" coords="15,15,31,31" alt="x" data-role="generic"></map>' +
+        '<img usemap="#m" alt="x" style="width:32px;height:32px">',
+    ),
+    [],
+  );
+});

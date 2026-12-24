@@ -6217,9 +6217,17 @@ function atomicRaise(
       if (!vertical || !centralBaseline(parent)) return 0;
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
-      return ownBaseline(box) === null
-        ? centred(fonts, box, parent)
-        : centralLift(fonts, parent) - centralLift(fonts, box.style);
+      {
+        const own = ownBaseline(box);
+        if (own === null) return centred(fonts, box, parent);
+        // an inline flex box or grid whose baseline its item made up, by
+        // that item's middle (WPT's synthesize-vrl-baseline)
+        const middle = middleBaseline(box);
+        if (middle !== null && middle !== own) {
+          return centralLift(fonts, parent) - own + middle;
+        }
+        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+      }
     case 'top':
     case 'bottom':
       return 0;
@@ -6634,7 +6642,23 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + item.height;
+  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+}
+
+/** Whether an item with no baseline makes one up in its middle, as one in
+ *  a vertical line's central baseline does, while `middleBaseline` asks. */
+let madeUpMiddles = false;
+
+/** An atomic's baseline with what its items make up made up in their
+ *  middles: the central baseline a vertical line lines it up by, where
+ *  the baseline it has is an item's made up (CSS Box Alignment 3, 9.1). */
+function middleBaseline(box: Box): number | null {
+  madeUpMiddles = true;
+  try {
+    return ownBaseline(box);
+  } finally {
+    madeUpMiddles = false;
+  }
 }
 
 /** The text engine a line's baseline is read with as its dominant one,
@@ -10439,8 +10463,8 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))
-      : (style.underlineThickness ?? 1)
-    : (style.underlineThickness ?? 1);
+      : (style.underlineThickness ?? autoThickness(style))
+    : (style.underlineThickness ?? autoThickness(style));
   let top: number;
   if (position && typeof fromPosition === 'number') {
     top = Math.round(-fromPosition * scale + (style.underlineOffset ?? 0));
@@ -10453,6 +10477,12 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   placeUnderline(run, band, top);
 }
 
+/** A rule's `auto` thickness, as the text it is drawn under has it: a
+ *  tenth of its font size, a pixel at the least (`usedThickness`). */
+function autoThickness(style: ComputedStyle): number {
+  return Math.max(1, style.fontSize / 10);
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -10462,13 +10492,14 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     run.underline = style.underline;
     run.underlineStyle = ruleStyle(style.underlineStyle);
     // The band the rule is drawn in: as thick as the box that set it made
-    // it (`usedThickness`), and as far under the baseline as that box said.
+    // it (`usedThickness`), or for `auto` as this text's font has it
+    // (`autoThickness`), and as far under the baseline as that box said.
     // `auto` leaves how far to the user agent, at or under the baseline
     // (CSS Text Decoration 4, 2.7 and 2.8), and it is half the rule's
     // thickness, a pixel at the least — Blink's gap, which keeps a thick
     // rule as clear of its letters as a thin one. A length is from the
     // baseline itself.
-    const band = style.underlineThickness ?? 1;
+    const band = style.underlineThickness ?? autoThickness(style);
     const top =
       style.underlineOffset === null
         ? Math.max(1, Math.ceil(band / 2))
@@ -10482,7 +10513,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     // underline's is: a solid rule fills the ones it covers, and dots and
     // dashes are the nearest whole pixel wide. Where it is drawn is each
     // run's own face's to say (`paintRunRules`).
-    const band = style.lineThroughThickness ?? 1;
+    const band = style.lineThroughThickness ?? autoThickness(style);
     run.strikeThickness =
       run.strikeStyle === 'dotted' || run.strikeStyle === 'dashed'
         ? Math.round(band)
@@ -10493,7 +10524,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     run.overlineStyle = ruleStyle(style.overlineStyle);
     // as thick as the box that set it made it, on whole pixels as the
     // line through's is; where it is drawn is each run's face's to say
-    const band = style.overlineThickness ?? 1;
+    const band = style.overlineThickness ?? autoThickness(style);
     run.overlineThickness =
       run.overlineStyle === 'dotted' || run.overlineStyle === 'dashed'
         ? Math.round(band)

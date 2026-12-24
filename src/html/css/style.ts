@@ -21,7 +21,7 @@ import {
   interestDelayLonghands,
   offsetLonghands,
 } from './passive-properties.js';
-import { MIXED_PASSIVE } from './passive-mix.js';
+import { MIXED_PASSIVE, MIXED_PASSIVE_INHERITED } from './passive-mix.js';
 import {
   AUTO,
   alphaOf,
@@ -2015,8 +2015,9 @@ export interface ComputedStyle {
   underline: string | null;
   underlineStyle: 'solid' | 'double' | 'dotted' | 'dashed' | 'wavy';
   /** And the underline's thickness and offset, the box's that set it: the
-   *  thickness the one used, which `auto` takes from that box's font size
-   *  (`usedThickness`), and the offset null where it is `auto`. */
+   *  thickness the one used (`usedThickness`), null where it is `auto`,
+   *  which each run takes from its own font size (`autoThickness`), and the
+   *  offset null where it is `auto`. */
   underlineThickness: number | null;
   underlineOffset: number | null;
   lineThrough: string | null;
@@ -12805,6 +12806,7 @@ export function animatedFields(
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -12882,8 +12884,10 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   ]) {
     for (const field of animatedFields(name) ?? []) fields.add(field);
   }
-  // and the passive record, whose offset properties run (`passive-mix.ts`)
+  // and the passive records, whose offset properties and counts of
+  // `hyphenate-limit-chars` run (`passive-mix.ts`)
   fields.add('passive');
+  fields.add('passiveInherited');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
   for (const field of [...SPACING_PARTS, ...POSITION_MIRRORS]) {
     fields.delete(field as keyof ComputedStyle);
@@ -14566,9 +14570,26 @@ function decorationLength(
  * `display: contents` has no box to decorate, nor to stop what comes from
  * above: what it holds takes that as it comes, and none of its own.
  */
-export function decorate(style: ComputedStyle): void {
+export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
   const display = style.display;
   if (display === 'contents') return;
+  // An `auto` thickness taken from above is the decorating box's: an inline
+  // box that set it draws one line through all it holds, and one a block
+  // propagates is drawn on the anonymous inline box around the block's own
+  // text (CSS Text Decoration 4, 2.9), in each case of the font of the box
+  // an inline box is in, which is where it is resolved
+  if (display === 'inline' && parent) {
+    const auto = Math.max(1, parent.fontSize / 10);
+    if (style.underline && style.underlineThickness === null) {
+      style.underlineThickness = auto;
+    }
+    if (style.lineThrough && style.lineThroughThickness === null) {
+      style.lineThroughThickness = auto;
+    }
+    if (style.overline && style.overlineThickness === null) {
+      style.overlineThickness = auto;
+    }
+  }
   if (
     style.float !== 'none' ||
     style.position === 'absolute' ||
@@ -14584,13 +14605,24 @@ export function decorate(style: ComputedStyle): void {
   const own = style.textDecorationLine;
   if (own === 'none') return;
   const lines = own.split(' ');
+  // `auto` is left to the user agent (CSS Text Decoration 4, 2.4.1), which
+  // takes it from the font of the text it is drawn under, as Chromium,
+  // Firefox and WebKit do: null here, for each run's own font
+  // (`autoThickness`). A box of 80px that underlines a paragraph of 20px
+  // drew its 8px rule under every line (WPT's
+  // text-decoration-subelements-004)
+  const thickness =
+    style.textDecorationThickness === null &&
+    style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
+      ? null
+      : usedThickness(style);
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
       style.color,
     );
     style.underlineStyle = style.textDecorationStyle;
-    style.underlineThickness = usedThickness(style);
+    style.underlineThickness = thickness;
     style.underlineOffset =
       style.textUnderlineOffset === null
         ? null
@@ -14603,7 +14635,7 @@ export function decorate(style: ComputedStyle): void {
       style.color,
     );
     style.lineThroughStyle = style.textDecorationStyle;
-    style.lineThroughThickness = usedThickness(style);
+    style.lineThroughThickness = thickness;
   }
   if (lines.includes('overline')) {
     style.overline = inkColor(
@@ -14611,7 +14643,7 @@ export function decorate(style: ComputedStyle): void {
       style.color,
     );
     style.overlineStyle = style.textDecorationStyle;
-    style.overlineThickness = usedThickness(style);
+    style.overlineThickness = thickness;
   }
 }
 
