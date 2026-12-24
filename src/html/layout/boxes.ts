@@ -6666,14 +6666,26 @@ class Builder {
           )
         : null;
     let marker = written?.text ?? '';
+    let flush = !!written?.flush;
     // its own `::marker`, the `::before::marker` rules', where any reach it
-    const markerStyle = marker
+    const markerStyle = written
       ? this._options.cascade.markerStyle(
           el,
           style,
           which === 'before' || which === 'after' ? which : undefined,
         )
       : null;
+    // and set as its `content`, as an element's `::marker` is: `none` is no
+    // marker, and strings and counters are what it says (WPT's css-lists/
+    // nested-marker-styling)
+    const markerContent = markerStyle?.content;
+    if (markerContent === 'none') marker = '';
+    else if (Array.isArray(markerContent) && markerStyle) {
+      marker = this._generated(markerContent, markerStyle, el)
+        .filter((piece) => typeof piece === 'string')
+        .join('');
+      flush = true;
+    }
     if (marker && style.listStylePosition !== 'inside') {
       box.marker = {
         text: markerStyle
@@ -6689,7 +6701,7 @@ class Builder {
         y: 0,
         style: markerStyle,
       };
-      if (written?.flush) box.marker.flush = true;
+      if (flush) box.marker.flush = true;
       marker = '';
     }
     placeInFlow(box, style, into);
@@ -6716,7 +6728,7 @@ class Builder {
       // (`_insideMarker`), and no part of what a first letter is found in
       const search = this._firstLetter;
       this._firstLetter = null;
-      const text = written?.flush ? marker : `${marker} `;
+      const text = flush ? marker : `${marker} `;
       this._insideMarker(text, style, markerStyle, box, el);
       this._firstLetter = search;
     }
