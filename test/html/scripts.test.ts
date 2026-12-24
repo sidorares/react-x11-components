@@ -1892,6 +1892,25 @@ test('a document a script reopens once its parse is over runs the scripts writte
   assert.equal(doc.byId('a'), null, 'the document was replaced');
 });
 
+test("a document a script reopens erases its window's handlers, so the written document's load runs none the page set before", async () => {
+  // HTML 8.4.2, "erase all event listeners and handlers": WPT's
+  // reload_document_open_write
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<script>onload = function () {' +
+      '  window.loads = (window.loads || 0) + 1;' +
+      '  setTimeout(function () {' +
+      '    document.open();' +
+      '    document.write(\'<p id="out"></p><script>setTimeout(function () { document.getElementById("out").textContent = String(window.loads); }, 200);<\\/script>\');' +
+      '    document.close();' +
+      '  }, 30);' +
+      '};</script></body></html>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), '1');
+});
+
 test('a write once the parse is over opens the document and parses what it writes there and then, so its script runs before the write returns, with no close', async () => {
   const doc = await hosted(
     '<!doctype html><html><body><p id="a">a</p>' +
