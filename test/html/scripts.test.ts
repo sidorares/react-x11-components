@@ -1408,6 +1408,31 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame's document with no script loads only once its own frames have", async () => {
+  // HTML 13.2.7, "the end": a frame's navigation delays its parent
+  // document's load event (WPT's beforeunload-on-navigation-of-parent)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe src="f.html" onload="r.push(\'frame\');' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    {
+      'f.html': '<iframe src="g.html"></iframe>',
+      // told straight into the page, which a message, a task of its own,
+      // would not be in order with the frame's `load`
+      'g.html':
+        "<script>onload = function () { top.r.push('inner'); };</script>",
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'inner|frame',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe
