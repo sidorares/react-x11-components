@@ -12588,6 +12588,7 @@ export class DomHost {
         return (
           !!doc &&
           this._initialBlank.has(doc) &&
+          !this._openedBlank.has(doc) &&
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
@@ -13093,6 +13094,9 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
+        // the next document its frame shows has a window of its own
+        this._openedBlank.add(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
@@ -19847,6 +19851,10 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The initial `about:blank` documents a `document.open()` made no
+   *  longer so (`frameInitialBlank`), which keep the rest of what being
+   *  one says: the encoding they take, among others. */
+  private _openedBlank = new WeakSet<Document>();
 
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */

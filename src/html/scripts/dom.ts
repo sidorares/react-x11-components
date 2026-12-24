@@ -21343,6 +21343,9 @@ export function installDom(
     // a frame's document is put in once it has loaded, and is shown from
     // then on (HTML 7.4.6.5): its initial `about:blank` is never
     if (!initial) doc._pageShowing = true;
+    /** What this window is made with, which a page's own properties on it
+     *  are not: those go with a new document's new window (`setDoc`). */
+    const madeWith = new Set<PropertyKey>(Reflect.ownKeys(win));
     keptFrameWindows.set(frame, {
       win,
       doc,
@@ -21352,6 +21355,14 @@ export function installDom(
           basedFor.doc = current;
           basedFor = { doc: null };
           defineBased();
+          // HTML 7.4.6.2 makes the next document a window of its own, where
+          // the one before was no initial `about:blank`: what the page set
+          // on the one before goes with it
+          for (const key of Reflect.ownKeys(win)) {
+            if (madeWith.has(key)) continue;
+            const d0 = Object.getOwnPropertyDescriptor(win, key);
+            if (d0?.configurable) delete win[key];
+          }
         }
         current = d;
       },
@@ -36362,6 +36373,12 @@ export function installDom(
         }
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
+        // and it is no initial `about:blank` any more (step 10): the next
+        // document its frame shows has a window of its own
+        if (frame) {
+          const kept = keptFrameWindows.get(wrap(frame));
+          if (kept && kept.doc === this) kept.initial = false;
+        }
         eraseListeners(this);
         // loading again, which no listener is left to hear (step 15)
         this._ready = 'loading';
