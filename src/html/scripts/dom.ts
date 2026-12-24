@@ -62468,11 +62468,17 @@ export function installDom(
       if (!custom) continue;
       while (custom.queue.length) {
         const reaction = custom.queue.shift()!;
+        // reported for the realm of what threw: an upgrade's definition's
+        // constructor, a callback's function (HTML 4.13.6, "invoke custom
+        // element reactions"), a frame's window where one made it
         try {
           if ('upgrade' in reaction) upgrade(el, reaction.upgrade);
           else reaction.fn.apply(el, reaction.args);
         } catch (error) {
-          report(error);
+          reportFor(
+            'upgrade' in reaction ? reaction.upgrade.ctor : reaction.fn,
+            error,
+          );
         }
       }
     }
@@ -62843,7 +62849,7 @@ export function installDom(
       } catch (error) {
         thrown = { error };
       }
-      return constructedElement(made, thrown, local, registry, doc);
+      return constructedElement(def, made, thrown, local, registry, doc);
     }
     return builtInElement(def, local, is, registry, doc);
   };
@@ -62852,6 +62858,7 @@ export function installDom(
    *  reported, and an `HTMLUnknownElement` made in its place (DOM 4.9,
    *  "create an element", step 6.1). */
   const constructedElement = (
+    def: CustomDefinition,
     made: Any,
     thrown: { error: Any } | null,
     local: string,
@@ -62885,7 +62892,8 @@ export function installDom(
         }
         return made;
       } catch (error) {
-        report(error);
+        // for its definition's constructor's realm (DOM 4.9, step 6.1.3)
+        reportFor(def.ctor, error);
         const el = wrap(Number(call('create', 'element', local, doc._id, '')));
         Object.setPrototypeOf(el, HTMLUnknownElement.prototype);
         pinRegistry(el, registry);
@@ -62909,7 +62917,7 @@ export function installDom(
     try {
       upgrade(el, def);
     } catch (error) {
-      report(error);
+      reportFor(def.ctor, error);
     }
     return el;
   };
@@ -71662,6 +71670,7 @@ export function installDom(
         el =
           pending.def.localName === pending.def.name
             ? constructedElement(
+                pending.def,
                 pending.made,
                 pending.thrown,
                 pending.name,
