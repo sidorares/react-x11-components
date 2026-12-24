@@ -3366,18 +3366,25 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // box scaled from its bottom drew its second column's content over its
   // first (WPT's css-break/transform-019)
   // one columns did not break is a piece of its own, which what it holds
-  // may still overflow into the columns after
+  // may still overflow into the columns after — where it is in columns at
+  // all: a box around a multicol container, the frame a vertical writing
+  // mode turns among them, is no fragment, and cut to the pieces of what
+  // it holds it drew no column past the multicol container's end (WPT's
+  // css-position/multicol/static-position/vlr-in-multicol-ref)
   const broken = columned.any
-    ? (COLUMN_PIECES.get(box) ?? [
-        {
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-          wholeY: box.y,
-          wholeHeight: box.height,
-        },
-      ])
+    ? (COLUMN_PIECES.get(box) ??
+      (!inMulticol(box)
+        ? undefined
+        : [
+            {
+              x: box.x,
+              y: box.y,
+              width: box.width,
+              height: box.height,
+              wholeY: box.y,
+              wholeHeight: box.height,
+            },
+          ]))
     : undefined;
   const pieces = broken && overflowPieces(box, broken);
   if (
@@ -3405,6 +3412,15 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     }
   }
   paintThrough(ctx, box, options, matrix, null);
+}
+
+/** Whether a box is laid out in a multicol container's columns: one is
+ *  around it. */
+function inMulticol(box: Box): boolean {
+  for (let up = box.parent; up; up = up.parent) {
+    if (up.style.columns) return true;
+  }
+  return false;
 }
 
 /**
