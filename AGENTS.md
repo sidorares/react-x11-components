@@ -2921,6 +2921,11 @@ Chromium and not off its sheet** (`rangeLook`, `ownThickness`): a thumb has no
 left a range at `appearance: none` with no thumb, and a range at `appearance:
 auto` draws no border or background of the page's (`themed` in `paint.ts`). Put
 a page beside Chromium's before changing either.
+A range with a `list` draws its ticks itself, under the slider and pressing
+nothing (`ticksOf`), wrapping `<Slider>` in a box only where there is one, so
+a range with no list is the slider alone. They are read as the widget renders:
+**anything new that has to show a change to the `<datalist>` at once asks for
+the range's render**, which a change of the list does not do yet.
 
 **A date or a time input is a row of segments and a picker, and the form
 holds its value** (`date-fields.ts`, `date-picker.ts`). The segments are a
