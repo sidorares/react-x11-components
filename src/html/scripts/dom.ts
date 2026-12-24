@@ -18138,6 +18138,7 @@ export function installDom(
     if (from > to) from = to;
     const direction = dir === 'forward' || dir === 'backward' ? dir : 'none';
     call('setSelection', el._id, from, to, direction);
+    selectionInField.set(el.ownerDocument, el);
     if (was.start === from && was.end === to && was.dir === direction) return;
     // and `selectionchange` at the field, bubbling, once however many
     // changes a task makes (Selection API 4.1, "schedule a selectionchange
@@ -18172,6 +18173,12 @@ export function installDom(
   };
   /** The fields a `select` is on its way to. */
   const selectOwed = new WeakSet<object>();
+  /** The text field a document's selection is in, by the document: one the
+   *  focus came into or a script selected in, until the page's selection is
+   *  set again, by a script or by the reader. `getSelection().toString()`
+   *  answers with the field's selected text only while the selection is
+   *  there, as Chrome's frame selection moves into a field and out of it. */
+  const selectionInField = new WeakMap<object, Any>();
   /** And those a `selectionchange` is on its way to. */
   const selectionChangeOwed = new WeakSet<object>();
   /** A value set that changed it puts the caret at its end (HTML
@@ -64822,6 +64829,7 @@ export function installDom(
         return this._kept;
       }
       this._kept = range;
+      selectionInField.delete(this._doc);
       // what the reader selected may run from one tree into another
       this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
       this._backward = false;
@@ -64883,6 +64891,7 @@ export function installDom(
             wasComposed[3] === points[3]));
       this._kept = range;
       this._backward = backward;
+      selectionInField.delete(this._doc);
       if (range && points) this._setComposed(range, points);
       if (!same) this._changed();
       // a frame's document's is the realm's to keep, and no host's to draw
@@ -65198,10 +65207,17 @@ export function installDom(
     toString(): string {
       // a text field with the focus: what it shows selected, as all three
       // engines answer, though no range of the document's is in it — but a
-      // password's, which none hands out
+      // password's, which none hands out — while the selection is in it:
+      // a selection the reader or a script makes elsewhere after the focus
+      // came in is the document's, though the field keeps the focus
+      const r = this._range;
       if (this._doc === document) {
         const field = focusedIn(document);
-        if (field && showsSelectedText(field)) {
+        if (
+          field &&
+          showsSelectedText(field) &&
+          (selectionInField.get(document) === field || !r)
+        ) {
           const text = str(call('fieldText', field._id) ?? '');
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
@@ -65213,7 +65229,6 @@ export function installDom(
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
-        const r = this._range;
         // in the document's own tree: the view's walk follows no shadow
         // tree, and a range in one keeps its own text
         if (
@@ -73677,6 +73692,10 @@ export function installDom(
         );
       // text the user selected in a field (HTML 4.10.5.2.10)
       case 'select':
+        // what the reader selected in a field is where the selection is
+        if (showsSelectedText(target)) {
+          selectionInField.set(target.ownerDocument, target);
+        }
         return dispatch(
           target,
           trusted(new Event('select', { bubbles: true })),
@@ -73711,6 +73730,10 @@ export function installDom(
         return go;
       }
       case 'focusin': {
+        // the selection goes into a text field the focus comes into
+        if (showsSelectedText(target)) {
+          selectionInField.set(target.ownerDocument, target);
+        }
         // a press or a widget that moved the focus during a navigation
         // (HTML's focus update steps set the flag)
         if (pageSession.session.ongoing) {

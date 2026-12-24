@@ -20187,6 +20187,29 @@ test('a focused field’s selected text is the document’s selection’s text, 
   );
 });
 
+test('a selection made elsewhere after a field took the focus is the document’s, whose text `getSelection().toString()` reads, and the field’s again once it selects', async () => {
+  // Chrome's frame selection goes into a field the focus comes into or a
+  // script selects in, and out of it with a selection set elsewhere, the
+  // field keeping the focus (WPT's text-selection-with-delegatesFocus drags
+  // over a shadow host's text, its input focused): the field's selected
+  // text was read whatever the document's selection was
+  const doc = await hosted(
+    '<p id="out"></p><p id="t">hello world</p><input id="i" value="abc">' +
+      '<script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t").firstChild, s = getSelection(), r = [];' +
+      'i.focus(); i.select(); r.push(s.toString());' +
+      's.setBaseAndExtent(t, 0, t, 5); r.push(s.toString(), document.activeElement.id);' +
+      'i.setSelectionRange(1, 3); r.push(s.toString());' +
+      's.collapse(t, 2); r.push(JSON.stringify(s.toString()));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'abc|hello|i|bc|""',
+  );
+});
+
 test('a select left with no option selected shows none in its widget, and its first again as the selectedness setting algorithm runs', async () => {
   // a select showing its first as no option's attribute says moves to none
   // and back with no option's change told, which is what renders the
