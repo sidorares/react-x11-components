@@ -448,15 +448,11 @@ function relative(name: string, body: string): Rgba | null {
     for (let i = 0; i < 3; i += 1) if (of.none & (1 << i)) missing.add(keys[i]);
   } else if (of && of.none & 7) {
     // and one of the analogous kind in another space (CSS Color 4,
-    // 12.2): a hue, a lightness, a colourfulness
-    const from = ANALOGOUS[of.space];
-    const to = ANALOGOUS[formSpaceOf(name, space)];
-    if (from && to) {
-      for (let i = 0; i < 3; i += 1) {
-        if (!(of.none & (1 << i)) || !from[i]) continue;
-        const j = to.indexOf(from[i]);
-        if (j >= 0) missing.add(keys[j]);
-      }
+    // 12.2): a hue, a lightness, a colourfulness (`carriedNone`)
+    const bits = carriedNone(of.space, of.none, formSpaceOf(name, space));
+    for (let i = 0; i < 3; i += 1) {
+      // and a hue the colour it comes to, a grey, has none of
+      if (bits & (1 << i) || Number.isNaN(coords[i])) missing.add(keys[i]);
     }
   }
   if (of && of.none & ALPHA) missing.add('alpha');
@@ -553,14 +549,56 @@ function alphaColor(body: string): Rgba | null {
 
 /** What kind each component of a space is, where it has an analogue in
  *  another (CSS Color 4, 12.2's analogous components). */
+const RGB_KINDS = ['red', 'green', 'blue'] as const;
 const ANALOGOUS: Record<string, readonly string[]> = {
-  hsl: ['hue', 'chroma', ''],
+  rgb: RGB_KINDS,
+  srgb: RGB_KINDS,
+  'srgb-linear': RGB_KINDS,
+  'display-p3': RGB_KINDS,
+  'display-p3-linear': RGB_KINDS,
+  'a98-rgb': RGB_KINDS,
+  'prophoto-rgb': RGB_KINDS,
+  rec2020: RGB_KINDS,
+  xyz: RGB_KINDS,
+  'xyz-d50': RGB_KINDS,
+  'xyz-d65': RGB_KINDS,
+  hsl: ['hue', 'chroma', 'light'],
   hwb: ['hue', '', ''],
-  lab: ['light', '', ''],
-  oklab: ['light', '', ''],
+  lab: ['light', 'a', 'b'],
+  oklab: ['light', 'a', 'b'],
   lch: ['light', 'chroma', 'hue'],
   oklch: ['light', 'chroma', 'hue'],
 };
+
+/**
+ * Which components of `to` are missing for those `none` (bits of `none`)
+ * in `from`: each of its kind (`ANALOGOUS`), and the kinds a group stands
+ * for, as Chrome carries them (WPT's color-computed-none): an opponent
+ * `a` and `b` both missing are a missing chroma, every component missing
+ * a missing colour, and HWB's whiteness and blackness both missing are
+ * HSL's saturation and lightness, and the other way round.
+ */
+function carriedNone(from: string, none: number, to: string): number {
+  const kinds = new Set<string>();
+  const own = ANALOGOUS[from];
+  const all = (none & 7) === 7;
+  if (own)
+    for (let i = 0; i < 3; i += 1)
+      if (none & (1 << i) && own[i]) kinds.add(own[i]);
+  if ((from === 'lab' || from === 'oklab') && (none & 6) === 6) {
+    kinds.add('chroma');
+  }
+  if (from === 'hwb' && (none & 6) === 6) kinds.add('chroma').add('light');
+  const dest = ANALOGOUS[to];
+  if (!dest) return 0;
+  // a colour missing all it is made of is missing all it comes to
+  if (all) return 7;
+  let out = 0;
+  for (let j = 0; j < 3; j += 1)
+    if (dest[j] && kinds.has(dest[j])) out |= 1 << j;
+  if (to === 'hwb' && kinds.has('chroma') && kinds.has('light')) out |= 6;
+  return out;
+}
 
 /** Each function's channel keywords, in order. */
 const CHANNEL_NAMES: Record<string, string> = {
@@ -971,17 +1009,15 @@ function inSpace(
   }
   // a component `none` in its own space is `none` in the mix's where that
   // has one of its kind (CSS Color 4, 12.2's analogous components)
-  const from = form && form.none & 7 ? ANALOGOUS[form.space] : undefined;
-  const to = ANALOGOUS[formSpaceOf('color', space)];
-  if (from && to) {
-    for (let i = 0; i < 3; i += 1) {
-      if (!(form!.none & (1 << i)) || !from[i]) continue;
-      const j = to.indexOf(from[i]);
-      if (j < 0) continue;
-      if (out === v) out = [v[0], v[1], v[2]];
-      out[j] = 0;
-      none |= 1 << j;
-    }
+  const bits =
+    form && form.none & 7
+      ? carriedNone(form.space, form.none, formSpaceOf('color', space))
+      : 0;
+  for (let j = 0; j < 3; j += 1) {
+    if (!(bits & (1 << j))) continue;
+    if (out === v) out = [v[0], v[1], v[2]];
+    out[j] = 0;
+    none |= 1 << j;
   }
   return { v: out, none };
 }
@@ -1017,9 +1053,14 @@ function formNumber(x: number): string {
   // and the largest value a calculation holds is the infinity it came to
   if (x >= LARGEST) return 'calc(infinity)';
   if (x <= -LARGEST) return 'calc(-infinity)';
-  const r = Number(finite(x).toPrecision(6));
+  const r = Number(finite(x).toPrecision(formDigits));
   return Math.abs(r) < 1e-6 ? '0' : String(r);
 }
+
+/** The significant digits a component is written with: six, as CSSOM
+ *  writes a computed value, and more for a colour inside another, which
+ *  the cascade computes from as it is kept (`specifiedColorText`). */
+let formDigits = 6;
 
 /**
  * A colour as `getComputedStyle` reads it where its computed value keeps
@@ -1104,7 +1145,16 @@ function oklabOf(value: string): { c: Triple; a: number } | null {
  * none this reads, and for a relative colour, whose calculations name its
  * origin's channels and are kept as written.
  */
-export function specifiedColorText(value: string): string | null {
+export function specifiedColorText(value: string, digits = 6): string | null {
+  if (digits !== formDigits) {
+    const was = formDigits;
+    formDigits = digits;
+    try {
+      return specifiedColorText(value, digits);
+    } finally {
+      formDigits = was;
+    }
+  }
   const v = value.trim();
   const open = v.indexOf('(');
   if (open < 0 || !v.endsWith(')')) return null;
@@ -1113,16 +1163,21 @@ export function specifiedColorText(value: string): string | null {
   const body = v.slice(open + 1, -1).trim();
   if (RELATIVE.test(body)) return null;
   const read = readRgbaFunction(v);
-  if (!read) return null;
+  // a calculation only the cascade works out, `sign(1em - 10px)`, reads as
+  // no colour yet, and is kept in its canonical form with the rest
+  if (!read && !/(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(body)) {
+    return null;
+  }
   // a component written plainly is the number it comes to, as its computed
   // value has it — a percentage of its range, a lightness within its own,
   // an alpha of 1 left out — and one written as math is the calculation
   // it simplifies to, which only the computed value works out (CSS Color 4,
   // 15.2): `lab(calc(50%) 50% 0.5)` is `lab(calc(50%) 62.5 0.5)`
-  const form = read.form;
+  const form = read?.form;
   // and an `rgb()` with a `none` in it is the `color(srgb …)` it reads as
   if (form && (name === 'rgb' || name === 'rgba')) return serializeForm(form);
   const plain = (token: string, i: number): string | null => {
+    if (!form && !token.includes('(')) return unresolvedPlain(name, token, i);
     if (!form || token.includes('(')) return null;
     const pct = (form.space === 'hsl' || form.space === 'hwb') && i > 0;
     return i === 3
@@ -1171,7 +1226,9 @@ export function specifiedColorText(value: string): string | null {
   }
   const slash = topLevelParts(body, '/');
   const tokens = words(slash[0]);
-  const space = name === 'color' ? `${tokens.shift()?.toLowerCase()} ` : '';
+  // `xyz` is the name of `xyz-d65`, which a colour is kept as
+  const written = name === 'color' ? tokens.shift()?.toLowerCase() : '';
+  const space = written ? `${written === 'xyz' ? 'xyz-d65' : written} ` : '';
   const out = pieces(tokens);
   const alpha = slash.length === 2 ? pieces(words(slash[1])) : [];
   if (!out || !alpha) return null;
@@ -1182,6 +1239,31 @@ export function specifiedColorText(value: string): string | null {
   // `hsla()` and `rgba()` are the names of `hsl()` and `rgb()` they are
   const fn = name === 'hsla' ? 'hsl' : name === 'rgba' ? 'rgb' : name;
   return `${fn}(${space}${out.join(' ')}${tail})`;
+}
+
+/** A component written plainly beside one only the cascade works out, as
+ *  `specifiedColorText` keeps it: a hue in degrees, an `hwb()`'s
+ *  whiteness and blackness and an alpha as numbers (WPT's color-valid-lab,
+ *  -hwb). Null to read it as written. */
+function unresolvedPlain(
+  name: string,
+  token: string,
+  i: number,
+): string | null {
+  const c = component(token);
+  if (!c || c.unit === 'none') return null;
+  const hueAt =
+    name === 'hwb' ? 0 : name === 'lch' || name === 'oklch' ? 2 : -1;
+  if (i === hueAt) {
+    const h = hue(c);
+    return h === null ? null : formNumber(h);
+  }
+  if (i === 3) {
+    const a = c.unit === '%' ? c.value / 100 : c.unit === '' ? c.value : NaN;
+    return Number.isNaN(a) ? null : formNumber(Math.min(1, Math.max(0, a)));
+  }
+  if (name === 'hwb' && c.unit === '%') return formNumber(c.value);
+  return null;
 }
 
 const SPECIFIED_FUNCTIONS = new Set([
@@ -1926,9 +2008,13 @@ export function usedColorScheme(
     words.splice(only, 1);
     if (!words.length) return null;
   }
-  let first: 'light' | 'dark' | null = null;
+  // every word is read before any is taken: `light normal` is no value,
+  // where the preferred scheme first had it taken as `light`
   for (const word of words) {
     if (!SCHEME_IDENT.test(word) || NOT_SCHEMES.has(word)) return null;
+  }
+  let first: 'light' | 'dark' | null = null;
+  for (const word of words) {
     if (word === preferred) return preferred;
     if (!first && (word === 'light' || word === 'dark')) first = word;
   }
@@ -2057,6 +2143,8 @@ export interface PaletteColors {
   borderColor: string;
   mutedColor: string;
   colorScheme: 'light' | 'dark';
+  /** What the selection is lit in, which `Highlight` is (`RootLook`). */
+  selection?: string;
 }
 
 /** Which of the palette's colours each system colour is: the window's
@@ -2072,6 +2160,8 @@ const FROM_PALETTE: Record<string, keyof PaletteColors> = {
   fieldtext: 'color',
   graytext: 'mutedColor',
   linktext: 'linkColor',
+  // the selection's own, as a browser lights it in `Highlight`
+  highlight: 'selection',
 };
 
 /**
@@ -2089,7 +2179,7 @@ export function systemColorTable(
   const pairOf = (name: string): string => {
     const pair = [...SYSTEM_COLORS[name]];
     const token = palette && FROM_PALETTE[name];
-    if (token) pair[own] = palette[token] as string;
+    if (token && palette[token]) pair[own] = palette[token] as string;
     return `light-dark(${pair[0]}, ${pair[1]})`;
   };
   for (const name of Object.keys(SYSTEM_COLORS)) table.set(name, pairOf(name));

@@ -27,6 +27,7 @@ import {
   render2x,
   renderScrolled,
   renderWithBytes,
+  scriptedPage,
   snapshot,
   bytesApart,
   treeOf,
@@ -1680,12 +1681,15 @@ metric(
 );
 
 metric(
-  'a box in a vertical writing mode that no frame holds is laid out as though the document had no frame',
+  "a vertical subgrid's text is laid out the same whether or not a frame is elsewhere on the page",
   async () => {
-    // A subgrid makes no frame, its tracks being its grid's, so its text
-    // is level whatever else is on the page. With a frame elsewhere it was
-    // made a line at a time and set upright for a paint that only a frame's
-    // root does (a flex container was the case, before it made a frame)
+    // A subgrid makes no frame of its own, its tracks being its grid's, and
+    // its text is an item in its writing mode, orthogonal to the axes the
+    // subgrid is laid out in, with a frame (CSS Grid 2, 9; CSS Writing
+    // Modes 4, 7.3; WPT's subgrid/orthogonal-writing-mode-001): its lines
+    // run down the page. A frame elsewhere on the page changes none of it.
+    // Before the text had a frame, one elsewhere had it made a line at a
+    // time and set upright for a paint that only a frame's root does
     const sheet =
       // a vertical paragraph's margins are on its left and right, so
       // neither has any, and the two are as tall as each other
@@ -1701,28 +1705,13 @@ metric(
       );
       const el = view(node);
       await act();
-      const box = boxOf(el, 'g') as unknown as {
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-        children: {
-          lines: {
-            y: number;
-            texts: { drawY: number; layout: never }[];
-          }[];
-        }[];
-      };
-      const block = box.children[0];
-      assert.ok(block.lines.length > 1, 'the text wraps');
-      for (const line of block.lines) {
-        for (const text of line.texts) {
-          assert.ok(
-            uprightCells(text.layout) === null,
-            'set upright, for a paint no frame does',
-          );
+      const box = boxOf(el, 'g');
+      const item = (
+        box as unknown as {
+          children: { width: number; height: number }[];
         }
-      }
+      ).children[0];
+      assert.ok(item.height > item.width, 'its lines run down the page');
       const data = await pixelsIn(result.ctx, {
         x: Math.round(box.x),
         y: Math.round(box.y),
@@ -1732,7 +1721,7 @@ metric(
       let ink = 0;
       for (let i = 0; i < data.length; i += 4) if (data[i] < 128) ink += 1;
       assert.ok(ink > 0, 'the text is drawn');
-      return { ink, at: block.lines.map((l) => l.texts.map((t) => t.drawY)) };
+      return { ink, size: [item.width, item.height] };
     };
     assert.deepStrictEqual(
       await laid('<p class="r">x</p>'),
@@ -2709,6 +2698,56 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
   );
 });
 
+test('an orthogonal flex item stretched down a row wraps again at a shorter height a change gives it', async () => {
+  // CSS Writing Modes 4, 7.3: its width is what its lines come to at the
+  // inline size its height gives it, so it moves with that height, and the
+  // flex box around it with it (WPT's
+  // css-flexbox/dynamic-orthogonal-flex-item)
+  const { node } = await render(
+    '<style>body{margin:0}span{display:inline-block;inline-size:100px;block-size:50px}</style>' +
+      '<div id="t" style="width:100px;height:200px;line-height:0">' +
+      '<div id="f" style="display:inline-flex;height:100%"><div id="v" style="writing-mode:vertical-rl">' +
+      '<span></span><span></span></div></div></div>',
+  );
+  const el = view(node);
+  await act();
+  const width = (id: string) =>
+    el.elementRect(findById(el.document, id)!)!.width;
+  assert.deepStrictEqual([width('f'), width('v')], [50, 50]);
+  const t = findById(el.document, 't')!;
+  const was = t.attribs.style;
+  t.attribs.style = 'width:100px;height:100px;line-height:0';
+  el.touchDocument([
+    { type: 'attributes', target: t, attributeName: 'style', oldValue: was },
+  ]);
+  await act();
+  await act();
+  assert.deepStrictEqual([width('f'), width('v')], [100, 100]);
+});
+
+test("a vertical column's lines wrap at its greatest width, its block size, as a horizontal one's wrap at its greatest height", async () => {
+  // CSS Flexbox 1, 9.3: lines break at the main size, or at the greatest
+  // one where it is indefinite (WPT's flexbox-flex-wrap-flexing-003)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;flex-wrap:wrap;' +
+      'max-width:100px;height:100px"><div id="a" style="height:50px;width:50px;flex-grow:1"></div>' +
+      '<div id="b" style="height:50px;width:100px"></div></div>',
+  );
+  const el = view(node);
+  const r = (id: string) => {
+    const x = el.elementRect(findById(el.document, id)!)!;
+    return [x.x, x.y, x.width, x.height];
+  };
+  assert.deepStrictEqual(
+    [r('a'), r('b')],
+    [
+      [0, 0, 100, 50],
+      [0, 50, 100, 50],
+    ],
+  );
+});
+
 test('a vertical-lr fieldset places its legend in its block-start border, and a flex box lines its first line up past it', async () => {
   // HTML 15.3.13: the legend is in the border at the block start, the left
   // in vertical-lr, where the frame's foot is once put back across
@@ -3037,3 +3076,46 @@ metric(
     assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );
+
+test("a blockquote's text is the colour of what holds it", async () => {
+  // the palette's rule beside it, and no colour of the sheet's (WPT's
+  // CSS2 c71-fwd-parsing-002)
+  const { node } = await render(
+    '<div style="color:rgb(0, 128, 0)"><blockquote id="q">a</blockquote></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(computed(el, 'q').color, 'rgb(0, 128, 0)');
+});
+
+test("a modal dialog in a vertical root element's frame keeps the page's axes, centred in the viewport at the size its style gives", async () => {
+  // a box in the top layer is laid out against the viewport and drawn in
+  // the page's axes (WPT's dialog centering): its style was turned into
+  // the frame's, a 20 by 10 dialog came out 10 by 20, and in vertical-rl
+  // it was mirrored about the frame
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const p = await scriptedPage(
+      `<style>html{writing-mode:${mode}}dialog{border:none;padding:0;max-width:initial;max-height:initial;width:20px;height:10px}</style>` +
+        '<div><dialog>X</dialog></div><script>' +
+        'const d = document.querySelector("dialog"); d.showModal();' +
+        'requestAnimationFrame(() => { const r = d.getBoundingClientRect();' +
+        '  console.log("R " + [r.left - (innerWidth - 20) / 2, r.width, r.height].join(" ")); });' +
+        '</script>',
+    );
+    assert.strictEqual(await p.until('R'), '0 20 10', mode);
+  }
+});
+
+test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
+  // its content down the page is what its frame holds along its lines
+  // (WPT's fieldset min-inline-size): a vertical box `height: 0` came out
+  // 0 tall whatever its `min-height` said
+  const p = await scriptedPage(
+    '<style>fieldset,.d{width:0;height:0;writing-mode:vertical-lr;margin:0;padding:0;border:0}' +
+      '.d{min-inline-size:min-content}.in{width:100px;height:100px}</style>' +
+      '<fieldset id="f"><div class="in"></div></fieldset>' +
+      '<div class="d" id="d"><div class="in"></div></div>' +
+      '<script>const h = (id) => getComputedStyle(document.getElementById(id)).height;' +
+      'console.log("R " + h("f") + " " + h("d"));</script>',
+  );
+  assert.strictEqual(await p.until('R'), '100px 100px');
+});

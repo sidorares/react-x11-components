@@ -1015,6 +1015,31 @@ test('setProperty takes its priority in any case and refuses any other, and read
   ]);
 });
 
+test('setProperty puts a property after the declarations of its logical group of the other mapping logic, and leaves it where it is among its own', async () => {
+  // CSSOM 6.7.2, "set a CSS declaration"; WPT's cssom/cssstyledeclaration-setter-logical
+  const out = await inPage(
+    '<div id="t" style="padding-top: 1px; margin-left: 2px; padding-block-start: 3px; color: red"></div>',
+    `var s = document.getElementById('t').style, r = [];
+     s.setProperty('margin-left', '4px'); r.push(Array.from(s).join());
+     s.setProperty('padding-top', '5px'); r.push(Array.from(s).join());
+     s.setProperty('padding-block-start', '6px'); r.push(Array.from(s).join());
+     // a shorthand's longhands with one of the other logic between them
+     // stay apart, or setting one as it was would undo its move
+     var u = document.createElement('div').style;
+     u.cssText = 'padding: 1px 2px 3px 4px; padding-inline-start: 5px';
+     u.setProperty('padding-top', '1px');
+     r.push(Array.from(u).join(), u.getPropertyValue('padding'));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'padding-top,margin-left,padding-block-start,color',
+    'margin-left,padding-block-start,color,padding-top',
+    'margin-left,color,padding-top,padding-block-start',
+    'padding-right,padding-bottom,padding-left,padding-inline-start,padding-top',
+    '1px 2px 3px 4px',
+  ]);
+});
+
 test("getComputedStyle reads a pseudo-element's name with its escapes", async () => {
   const out = await inPage(
     '<style>#t::before, #t::after { content: ""; display: block; width: 50px }</style><div id="t"></div>',
