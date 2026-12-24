@@ -136,6 +136,7 @@ export function interpolateField(
     // the offset properties a passive record keeps, an entry at a time
     // (`passive-mix.ts`)
     case 'passive':
+    case 'passiveInherited':
       return mixPassive(
         a as Record<string, string> | undefined,
         b as Record<string, string> | undefined,
@@ -928,6 +929,8 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'rotate',
   'scale',
   'passive',
+  // `hyphenate-limit-chars: 5` is `5 auto` once it runs
+  'passiveInherited',
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
@@ -1874,6 +1877,7 @@ export function addField(
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
     case 'passive':
+    case 'passiveInherited':
       return prop
         ? addPassive(
             under as Record<string, string>,

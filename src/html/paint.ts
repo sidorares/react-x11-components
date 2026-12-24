@@ -8468,16 +8468,20 @@ function paintBackgroundOf(
   // starts there and has its own border, for its edges alone
   const legend = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   if (legend && legend.legend.parent === box && !style.borderShape) {
-    const { y, height, borderTop } = box;
-    box.y = y + legend.shift;
+    const { y, height, borderTop, borderBottom } = box;
+    // where the legend is at the frame's bottom (`LegendPlace.flipped`),
+    // the box ends short of it there
+    if (!legend.flipped) box.y = y + legend.shift;
     box.height = height - legend.shift;
-    box.borderTop = legend.border;
+    if (legend.flipped) box.borderBottom = legend.border;
+    else box.borderTop = legend.border;
     try {
       paintEdges(ctx, box, options, legend.legend);
     } finally {
       box.y = y;
       box.height = height;
       box.borderTop = borderTop;
+      box.borderBottom = borderBottom;
     }
   } else if (style.borderShape && !box.bordersCollapsed) {
     paintShapedBorder(ctx, box, options);
@@ -23871,14 +23875,18 @@ function castShadows(
     const s = cast.shadows[i];
     ctx.save!();
     if (stretch && ctx.beginPath && ctx.rect && ctx.clip) {
-      // the stretch, as far as its shadow falls
+      // where the stretch's shadow falls, and no more: the stretch moved by
+      // the offset, and its blur. Taken with the stretch itself, the next
+      // stretch's clip took in the shadow the last glyph before it casts
+      // across it, drawn in the next stretch's colour (WPT's
+      // decorations-multiple-zorder)
       const reach = shadowReach(s.blur);
       ctx.beginPath();
       ctx.rect(
-        stretch.x + Math.min(0, s.x) - reach,
-        stretch.y + Math.min(0, s.y) - reach,
-        stretch.width + Math.abs(s.x) + 2 * reach,
-        stretch.height + Math.abs(s.y) + 2 * reach,
+        stretch.x + s.x - reach,
+        stretch.y + s.y - reach,
+        stretch.width + 2 * reach,
+        stretch.height + 2 * reach,
       );
       ctx.clip();
     }
