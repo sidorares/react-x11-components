@@ -792,3 +792,23 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test('a number typed with a trailing dot is the number, and one that is none leaves a required field missing as well as bad', async () => {
+  // WPT's number-constraint-validation: `1.` reads `1`, where it read
+  // nothing and was bad input; and `1.e` in a required field is bad input
+  // and a value missing, where it was only the first
+  const p = await page(
+    '<input id="n" type="number"><input id="r" type="number" required><script>' +
+      'const n = document.getElementById("n"), r = document.getElementById("r");' +
+      'n.oninput = () => console.log("n " + n.value + "|" + n.validity.badInput);' +
+      'r.oninput = () => console.log("r " + r.validity.badInput + "|" + r.validity.valueMissing);' +
+      'n.focus();</script>',
+  );
+  await p.key(0x31);
+  await p.key(0x2e);
+  assert.equal(p.log.at(-1), 'n 1|false');
+  p.log.length = 0;
+  await p.key(0xff09); // Tab to the required one
+  for (const sym of [0x31, 0x2e, 0x65]) await p.key(sym);
+  assert.equal(p.log.at(-1), 'r true|true');
+});
