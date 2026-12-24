@@ -603,6 +603,7 @@ export function installDom(
     'lastModified',
     'byId',
     'byTag',
+    'xmlDocument',
     'byTagNS',
     'byClass',
     'lookupNamespace',
@@ -12181,7 +12182,10 @@ export function installDom(
     }
     getElementsByTagName(tag: Any): Any {
       const name = str(tag);
-      return liveCollection(() => wrapAll(call('byTag', this._id, name)));
+      // whether the name is matched without case is the document's as the
+      // list is made, adopted elsewhere or not (DOM 4.2.6.2)
+      const xml = call('xmlDocument', this._id) ? '1' : '0';
+      return liveCollection(() => wrapAll(call('byTag', this._id, name, xml)));
     }
     getElementsByClassName(names: Any): Any {
       const classes = str(names);
@@ -12833,6 +12837,56 @@ export function installDom(
    *  white space, NUL, `/`, `=` or `>` in it. */
   const validAttributeName = (n: string): boolean =>
     n.length > 0 && !/[\t\n\f\r \u0000/=>]/.test(n);
+  /** A valid element local name (DOM 4.9): one that starts with an ASCII
+   *  letter and has no ASCII white space, NUL, `/` or `>` in it, or one
+   *  that starts with `:`, `_` or past ASCII and has nothing in it but
+   *  those, ASCII letters and digits, `-` and `.`. ASCII white space is
+   *  five characters, and JavaScript's `\s` many more. */
+  const validElementName = (n: string): boolean =>
+    /^[A-Za-z][^\t\n\f\r \u0000/>]*$/.test(n) ||
+    /^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(n);
+  /** A valid namespace prefix (DOM 4.9). */
+  const validPrefix = (n: string): boolean =>
+    n.length > 0 && !/[\t\n\f\r \u0000/>]/.test(n);
+  /** DOM's "validate and extract" (4.9) of a namespace and a qualified
+   *  name, for an element or an attribute: the namespace, the prefix and
+   *  the local name, or a DOMException. */
+  /** Elements `createElement` made in an XML document with a colon in
+   *  their name, which is their local name, with no prefix (DOM 4.5). */
+  const UNPREFIXED = new WeakSet<object>();
+  const validateAndExtract = (
+    namespace: Any,
+    qualified: string,
+    context: 'element' | 'attribute',
+  ): { ns: string | null; prefix: string | null; local: string } => {
+    const ns =
+      namespace === null || namespace === undefined || namespace === ''
+        ? null
+        : str(namespace);
+    const colon = qualified.indexOf(':');
+    const prefix = colon < 0 ? null : qualified.slice(0, colon);
+    const local = colon < 0 ? qualified : qualified.slice(colon + 1);
+    if (
+      (prefix !== null && !validPrefix(prefix)) ||
+      !(context === 'element' ? validElementName : validAttributeName)(local)
+    ) {
+      throw new DOMException(
+        `The qualified name provided ('${qualified}') contains the invalid name-start character.`,
+        'InvalidCharacterError',
+      );
+    }
+    if (
+      (prefix !== null && ns === null) ||
+      (prefix === 'xml' && ns !== XML_NS) ||
+      (qualified === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS_NS)
+    ) {
+      throw new DOMException(
+        `The namespace and the qualified name ('${qualified}') do not go together.`,
+        'NamespaceError',
+      );
+    }
+    return { ns, prefix, local };
+  };
   /** XML 1.0's `Name` production (2.3): a `NameStartChar`, then
    *  `NameChar`s, which a processing instruction's target is held to (DOM
    *  4.5, `createProcessingInstruction()`). */
@@ -13762,8 +13816,10 @@ export function installDom(
     /** Its qualified name, upper-cased where it is HTML's in an HTML
      *  document (DOM 4.9). */
     get tagName(): string {
-      if (this._ns === undefined) return this._name.toUpperCase();
-      return this._ns === HTML_NS && !this.ownerDocument?._type
+      // upper case for an HTML element in an HTML document, whichever made
+      // it: one adopted into an XML document is as it is written (DOM 4.9)
+      return (this._ns === undefined || this._ns === HTML_NS) &&
+        !this.ownerDocument?._type
         ? this._name.toUpperCase()
         : this._name;
     }
@@ -13771,14 +13827,17 @@ export function installDom(
       return this.tagName;
     }
     get localName(): string {
-      if (this._ns === undefined) return this._name;
+      if (this._ns === undefined || UNPREFIXED.has(this)) return this._name;
       return this._name.slice(this._name.indexOf(':') + 1);
     }
     get namespaceURI(): string | null {
       return this._ns === undefined ? HTML_NS : this._ns;
     }
     get prefix(): string | null {
-      const colon = this._ns === undefined ? -1 : this._name.indexOf(':');
+      const colon =
+        this._ns === undefined || UNPREFIXED.has(this)
+          ? -1
+          : this._name.indexOf(':');
       return colon < 0 ? null : this._name.slice(0, colon);
     }
     // `REFLECTED`'s
@@ -14008,6 +14067,7 @@ export function installDom(
     }
     setAttributeNS(ns: Any, name: Any, value: Any): void {
       const qualified = str(name);
+      validateAndExtract(ns, qualified, 'attribute');
       const colon = qualified.indexOf(':');
       // an existing attribute of the name, whatever its prefix, is the one
       // set; a name without a namespace has no use for one
@@ -20218,6 +20278,10 @@ export function installDom(
     'OfflineAudioContext',
     // what it parses is at its own document's URL (DOM Parsing 2.1)
     'DOMParser',
+    // the URL it is made with, or redirects to, is parsed against its own
+    // document's base (Fetch 6.4, 6.5)
+    'Request',
+    'Response',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20239,7 +20303,13 @@ export function installDom(
     'AudioContext',
     'OfflineAudioContext',
     'DOMParser',
+    'Request',
+    'Response',
   ];
+  /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
+   *  URL, which a frame window's own runs with its document as the current
+   *  settings object's. */
+  const BASED_STATICS: Record<string, string[]> = { Response: ['redirect'] };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -20262,6 +20332,26 @@ export function installDom(
     Object.defineProperty(OfWindow, 'name', { value: name });
     Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
     Object.setPrototypeOf(OfWindow, Ctor);
+    for (const key of BASED_STATICS[name] ?? []) {
+      const of = Ctor[key];
+      const own = {
+        [key](this: Any, ...args: Any[]): Any {
+          const was = constructingIn;
+          constructingIn = docOf();
+          try {
+            return Reflect.apply(of, this === OfWindow ? Ctor : this, args);
+          } finally {
+            constructingIn = was;
+          }
+        },
+      }[key];
+      markNative(own);
+      Object.defineProperty(OfWindow, key, {
+        value: own,
+        writable: true,
+        configurable: true,
+      });
+    }
     OfWindow.prototype = Object.create(Ctor.prototype, {
       constructor: { value: OfWindow, writable: true, configurable: true },
     });
@@ -35860,14 +35950,7 @@ export function installDom(
       // an XML document keeps the name's case, and makes it in no
       // namespace but XHTML's (DOM 4.5, `createElement`)
       const name = this._type ? str(tag) : str(tag).toLowerCase();
-      // a valid element local name (DOM 4.9): one that starts with a
-      // letter and has no white space, NUL, `/` or `>` in it, or one that
-      // starts with `:`, `_` or past ASCII and has nothing in it but
-      // those, letters, digits, `-` and `.` — `_` is one
-      if (
-        !/^[A-Za-z][^\s\0/>]*$/.test(name) &&
-        !/^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(name)
-      ) {
+      if (!validElementName(name)) {
         throw new DOMException(
           `The tag name provided ('${name}') is not a valid name.`,
           'InvalidCharacterError',
@@ -35893,6 +35976,8 @@ export function installDom(
         if (made) return made;
       }
       const el = wrap(Number(call('create', 'element', name, this._id, ns)));
+      // its name is its local name, a colon in it or not (DOM 4.5)
+      if (ns && name.includes(':')) UNPREFIXED.add(el);
       pinRegistry(el, registry);
       // an element of no definition yet keeps its `is` value (DOM 4.9), which
       // a later definition upgrades it by and its markup writes
@@ -35902,34 +35987,12 @@ export function installDom(
     /** An element in a namespace, its name a qualified one (DOM 4.5,
      *  "validate and extract"). */
     createElementNS(namespace: Any, qualifiedName: Any, options?: Any): Any {
-      const ns =
-        namespace === null || namespace === undefined || namespace === ''
-          ? null
-          : str(namespace);
       const qualified = str(qualifiedName);
-      const colon = qualified.indexOf(':');
-      const prefix = colon < 0 ? null : qualified.slice(0, colon);
-      const local = colon < 0 ? qualified : qualified.slice(colon + 1);
-      if (
-        (prefix !== null && !/^[^\s\0/>]+$/.test(prefix)) ||
-        (!/^[A-Za-z][^\s\0/>]*$/.test(local) &&
-          !/^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(local))
-      ) {
-        throw new DOMException(
-          `The qualified name provided ('${qualified}') contains the invalid name-start character.`,
-          'InvalidCharacterError',
-        );
-      }
-      if (
-        (prefix !== null && ns === null) ||
-        (prefix === 'xml' && ns !== XML_NS) ||
-        (qualified === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS_NS)
-      ) {
-        throw new DOMException(
-          `The namespace and the qualified name ('${qualified}') do not go together.`,
-          'NamespaceError',
-        );
-      }
+      const { ns, prefix, local } = validateAndExtract(
+        namespace,
+        qualified,
+        'element',
+      );
       const own = documentRegistryOf(this);
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
@@ -35959,8 +36022,9 @@ export function installDom(
       return wrap(Number(call('create', 'text', str(data), this._id)));
     }
     createAttribute(name: Any): Any {
-      const n = str(name).toLowerCase();
-      if (!/^[^\s\0/=>"']+$/.test(n)) {
+      // in ASCII lower case in an HTML document alone (DOM 4.5)
+      const n = this._type ? str(name) : str(name).toLowerCase();
+      if (!validAttributeName(n)) {
         throw new DOMException(
           `The localName provided ('${n}') contains an invalid character.`,
           'InvalidCharacterError',
@@ -35974,14 +36038,9 @@ export function installDom(
     // Types sink is told apart by
     createAttributeNS(ns: Any, name: Any): Any {
       const n = str(name);
-      if (!/^[^\s\0/=>"']+$/.test(n)) {
-        throw new DOMException(
-          `The qualified name provided ('${n}') contains an invalid character.`,
-          'InvalidCharacterError',
-        );
-      }
+      const extracted = validateAndExtract(ns, n, 'attribute');
       const attr = new Attr(n, null);
-      attr._ns = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      attr._ns = extracted.ns;
       attr._doc = this;
       return attr;
     }
@@ -43350,7 +43409,11 @@ export function installDom(
       });
     }
     static redirect(url: Any, status: Any = 302): Any {
-      const to = new URL(str(url), location.href).href;
+      // parsed against the current settings object's API base URL: a frame
+      // window's own `Response`'s is that window's document
+      // (`windowConstructor`)
+      const to = new URL(str(url), str((constructingIn ?? document).baseURI))
+        .href;
       const code = Number(status);
       if (![301, 302, 303, 307, 308].includes(code)) {
         throw new RangeError(
@@ -44030,10 +44093,12 @@ export function installDom(
       // the API base URL: a worker's, or the document's, which an initial
       // `about:blank` has of whoever made it (HTML 4.2.3, "fallback base
       // URL"), as the host resolves a window's URLs (`windowBase`)
+      // a frame window's own `Request` resolves against that window's
+      // document, the current settings object's (`windowConstructor`)
       let base = workerLocation
         ? str(workerLocation.href)
-        : str(document.baseURI);
-      if (!workerLocation && /^about:/i.test(base)) {
+        : str((constructingIn ?? document).baseURI);
+      if (!workerLocation && !constructingIn && /^about:/i.test(base)) {
         base = str(call('windowBase'));
       }
       // every member of the dictionary is read once, as Web IDL converts
