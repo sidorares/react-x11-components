@@ -404,6 +404,34 @@ metric(
   },
 );
 
+test('what overflows a box past the last column the flow came to goes on at the top of the columns after it', async () => {
+  // WPT's css-break/flexbox/multi-line-row-flex-fragmentation-093: the
+  // flow's columns stop where its content does, and an item's overflow
+  // runs on in the columns after, as a browser makes columns for it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;width:100px;height:100px;gap:0;column-fill:auto">' +
+      '<div style="display:flex;flex-wrap:wrap">' +
+      '<div style="width:25px"></div>' +
+      '<div style="width:25px;height:50px"><div id="p" style="height:210px"></div></div>' +
+      '<div style="width:25px;height:100px"></div>' +
+      '<div style="width:25px;height:50px"></div>' +
+      '</div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'p') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [25, 0, 100],
+      [75, 0, 100],
+      [125, 0, 10],
+    ],
+  );
+});
+
 metric('a box that cannot break goes to the next column whole', async () => {
   // a paragraph that says `break-inside: avoid`, and a box that clips
   for (const whole of [
@@ -1385,6 +1413,31 @@ test('a block with a height of its own that spanners break takes in each row onl
   );
 });
 
+test('a bordered block with a height of its own that a spanner breaks keeps its bottom border in its last row', async () => {
+  // WPT's css-multicol/multicol-span-all-children-height-006: the 250px
+  // block's top border is in its first row and its bottom border in its
+  // last, which takes the 50px its first row left and the 20px border.
+  // The top border counted as height taken left the last row 50px, with
+  // no border
+  const { node } = await render(
+    '<style>body{margin:0}.b{width:100px;height:200px}</style>' +
+      '<div style="column-count:2;width:400px">' +
+      '<div id="c" style="height:250px;border:20px solid purple">' +
+      '<div class="b"></div><div style="column-span:all;height:50px"></div>' +
+      '<div class="b"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'c') as never)?.map((p) => [p.y, p.height]),
+    [
+      [0, 110],
+      [0, 110],
+      [160, 70],
+    ],
+  );
+});
+
 test('a row of columns after a spanner in a multicol container in the columns around it is cut where those columns end', async () => {
   // WPT's css-multicol/spanner-fragmentation-005 and multicol-nested-017:
   // after a spanner 60px tall, 120px in two inner columns has 40px left of
@@ -2123,6 +2176,32 @@ test("a flex container's items break however tall its height holds it, and what 
     [0, 20, 50, 80],
     [50, 0, 50, 100],
   ]);
+});
+
+test('what a box of no height holds past its bottom takes no part in where the columns break', async () => {
+  // WPT's css-break/parallel-flow-trailing-margin-001: a box of
+  // `max-height: 0` holding a leaf 150px tall that cannot break and an
+  // empty flow root with a bottom margin. That is overflow, a parallel
+  // flow: the block after it starts at the first column's top and fills
+  // both columns, where the leaf's foot started the second for it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;gap:0;width:100px;column-fill:auto;height:100px">' +
+      '<div style="max-height:0"><div style="height:150px;contain:size"></div>' +
+      '<div style="display:flow-root;margin-bottom:80px"></div></div>' +
+      '<div id="g" style="height:200px"></div></div>',
+  );
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(view(node), 'g') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 0, 100],
+      [50, 0, 100],
+    ],
+  );
 });
 
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
