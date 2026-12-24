@@ -5301,7 +5301,7 @@ function scrollerUntil(
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
-    box.kind === 'block' &&
+    (box.kind === 'block' || box.kind === 'flex') &&
     // laid out horizontally: in the page's writing mode, or in a vertical
     // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
     // fieldset's block start and its bottom a `vertical-lr` one's
@@ -5454,6 +5454,8 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    // a flex or grid fieldset's legend, above the items the rest make
+    if (legend) placeLegend(box, legend, ctx, contentWidth);
     if (heldByItsContent(box)) {
       layoutFlexHeld(box, ctx, contentWidth);
       return;

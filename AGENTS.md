@@ -2998,6 +2998,12 @@ keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
 
+**A flex or grid fieldset places its rendered legend as a block one does**
+(`legendToPlace`, `placeLegend`), and its items are what else it holds:
+`layoutFlex` and `layoutGrid` leave the legend out (`legendPlacedIn`).
+**Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
+the legend is laid out twice, in the border and among them.
+
 **A fieldset is laid out as a block container whatever `display` it is
 given, and reads back the one it was given** (`settleFieldset`,
 `displayAsWritten`): the used value is the block container's and the
