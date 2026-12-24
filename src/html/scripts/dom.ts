@@ -20587,6 +20587,10 @@ export function installDom(
     'cookieStore',
   ]);
   let realmGetters: [string, () => Any][] = [];
+  /** A frame's window's `screen` (`frameScreenOf`), set where the page's
+   *  `Screen` is made. */
+  let frameScreenOf = (_win: Any): Any => null;
+  const frameScreens = new WeakMap<object, Any>();
   /** The page's navigator's own members, as they were before any page code
    *  ran, which each frame's navigator has too. Taken with `realmGlobals`. */
   let navigatorOwn: PropertyDescriptorMap = {};
@@ -21654,6 +21658,14 @@ export function installDom(
       writable: true,
       configurable: true,
       enumerable: false,
+    });
+    // and its own `screen`, the page's screen while it has a browsing
+    // context and of no size once its frame is gone (CSSOM View 4.3; WPT's
+    // css/cssom-view/screen-detached-frame): it had none
+    Object.defineProperty(win, 'screen', {
+      get: () => frameScreenOf(win),
+      configurable: true,
+      enumerable: true,
     });
     // a window's own close watchers (HTML 6.10.3), on its document's stack
     Object.defineProperty(win, 'CloseWatcher', {
@@ -41922,7 +41934,7 @@ export function installDom(
    * `resize` at a window whose viewport is another size than these steps
    * last saw, and at its `visualViewport`; the document's `scroll` the pane
    * owes; and a `change` at each media query list a listener hears whose
-   * answer moved, oldest first. What they are measured from is the host's,
+   * answer moved, the one made first first. What they are measured from is the host's,
    * read once a frame (`rendering`). Answers the viewports, for the
    * frame's animation frame callbacks.
    */
@@ -41979,6 +41991,7 @@ export function installDom(
 
   /** Made by `matchMedia` and by nothing else. */
   let makingList = false;
+  let listsMade = 0;
   /**
    * A media query list (CSSOM View 4.2): its query, answered as `matches`
    * is read, in the viewport of the document whose window made it, and a
@@ -41991,6 +42004,10 @@ export function installDom(
     /** What it answered as its listeners last heard, or as the first was
      *  added. */
     _matched = false;
+    /** When it was made, of every list: its viewport keeps those a
+     *  listener hears in this order, which their changes are fired in
+     *  (HTML 8.1.7.3, "evaluate media queries and report changes"). */
+    _made = ++listsMade;
     constructor() {
       super();
       if (!makingList) throw new TypeError('Illegal constructor');
@@ -42035,7 +42052,9 @@ export function installDom(
       }
       if (at >= 0) return;
       this._matched = this.matches;
-      v.lists.push(this);
+      let i = v.lists.length;
+      while (i > 0 && v.lists[i - 1]._made > this._made) i -= 1;
+      v.lists.splice(i, 0, this);
       watchViewport(v);
     }
   }
@@ -69816,6 +69835,29 @@ export function installDom(
     },
   };
   getter('screen', () => screenObject);
+  /** A frame's window's `Screen`, made the first time its `screen` is read:
+   *  the page's sizes while the window has a browsing context, and 0 once
+   *  its frame is gone (CSSOM View 4.3), its depths 24 whatever. */
+  frameScreenOf = (win: Any): Any => {
+    let made = frameScreens.get(win);
+    if (made) return made;
+    made = Object.create(Object.getPrototypeOf(screenObject));
+    for (const key of Object.keys(screenObject)) {
+      const own = Object.getOwnPropertyDescriptor(screenObject, key)!;
+      if (!own.get || key === 'orientation') {
+        Object.defineProperty(made, key, own);
+        continue;
+      }
+      const read = own.get;
+      Object.defineProperty(made, key, {
+        get: () => (win.closed ? 0 : read.call(screenObject)),
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    frameScreens.set(win, made);
+    return made;
+  };
   // HTML 16.3, obsolete: an `External` whose two operations do nothing
   const external = {
     AddSearchProvider(): void {},

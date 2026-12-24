@@ -363,6 +363,21 @@ test('a } at the top of a sheet that closes no block is the next rule’s prelud
   assert.deepEqual(out, [0, 'a,c', '@media,c', 2, 'SyntaxError']);
 });
 
+test('the preferred style sheet set is the first titled sheet added, whatever its place in the tree', async () => {
+  // CSSOM 6.1; WPT's cssom/preferred-stylesheet-reversed-order
+  const out = await inPage(
+    '<p id="t">x</p>',
+    `function sheet(text, title) {
+       var s = document.createElement('style');
+       s.title = title; s.textContent = text; return s;
+     }
+     document.head.insertBefore(sheet('#t { color: rgb(0, 128, 0) }', 'first'), document.head.firstChild);
+     document.head.insertBefore(sheet('#t { color: rgb(255, 0, 0) }', 'second'), document.head.firstChild);
+     return getComputedStyle(document.getElementById('t')).color;`,
+  );
+  assert.equal(out, 'rgb(0, 128, 0)');
+});
+
 test('a sheet the document adopts styles it in the task that adopted it', async () => {
   const out = await inPage(
     '<span id="g">x</span>',
@@ -1311,6 +1326,27 @@ test('all in a declaration block sets every property it covers, and reads as its
     ['', '', 'rtl'],
     ['initial', 'initial', 'direction: rtl; all: initial;'],
     ['', 'red', 'initial'],
+  ]);
+});
+
+test('insertRule refuses a selector whose namespace prefix the sheet does not declare', async () => {
+  // CSS Namespaces 3, 5: such a rule is invalid, and a sheet's parse drops
+  // it (WPT's css/cssom/at-namespace); `*|`, `|`, `|=` and a declared
+  // prefix stand
+  const out = await inPage(
+    '<style id="a">@namespace svg url(http://www.w3.org/2000/svg); div {}</style>',
+    `var a = document.getElementById('a').sheet;
+     function name(text) { try { a.insertRule(text, a.cssRules.length); return 'ok'; } catch (e) { return e.name; } }
+     return ['myhtml|div {}', '[x|a] {}', 'svg|rect {}', '*|div {}', '|div {}', '[a|=b] {}', '[title="a|b"] {}'].map(name);`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'SyntaxError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
   ]);
 });
 

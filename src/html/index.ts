@@ -2501,6 +2501,8 @@ export function makeHtmlHandle(
     focusOwed: () => nodeRef.current?.interactive?.focusOwed() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
+    forgetFocus: (element: Element) =>
+      nodeRef.current?.interactive?.forgetFocus(element),
     get activeElement() {
       return nodeRef.current?.interactive?.activeElement() ?? null;
     },
@@ -2734,6 +2736,14 @@ function documentInteraction(
       const now = live.current;
       const el = now?.forms.owed();
       if (el) void (now!.forms.focusControl(el) || now!.stops.focus(el));
+    },
+    forgetFocus: (el) => {
+      const now = live.current;
+      now?.forms.forget(el);
+      // and core's, where a widget or a stop of it still has it: its blur
+      // finds nothing holding the element, and tells nothing
+      const node = focusedNode(view.current);
+      if (node && owner(node) === el) node.blur();
     },
     blur: () => {
       const now = live.current;
