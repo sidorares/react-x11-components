@@ -734,6 +734,10 @@ export function installDom(
     'rangeSurround',
     'setAttr',
     'delAttr',
+    // an attribute `EXTRA_ATTRIBUTES` holds, which a custom element hears
+    // of as of any (`_customExtra`)
+    'extraSet',
+    'extraDelete',
     'setStyle',
     'setHtml',
     'adjacent',
@@ -62861,7 +62865,7 @@ export function installDom(
     }
   };
   const noteReactions = (log: Any[][]): void => {
-    for (const [kind, id, a, b, c] of log) {
+    for (const [kind, id, a, b, c, d] of log) {
       if (kind === 's') {
         associateConnected(id, wrap(a));
         continue;
@@ -62886,7 +62890,8 @@ export function installDom(
         } else if (kind === 'a') {
           enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
         } else if (kind === 't') {
-          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
+          // the namespace of one `EXTRA_ATTRIBUTES` holds (`_customExtra`)
+          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, d ?? null]);
         }
       } else if (
         (kind === 'c' || kind === 'u') &&
