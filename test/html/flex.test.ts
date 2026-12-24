@@ -440,6 +440,45 @@ metric(
   },
 );
 
+test("justify-content's left and right are the page's along a vertical column, and the line's along a vertical row", async () => {
+  // CSS Box Alignment 3, 6.1: a column in a vertical writing mode runs
+  // across the page, right to left in vertical-rl and left to right in
+  // vertical-lr, and a row there along the line, whose left is its top
+  // (WPT's justify-content-sideways-001, flexbox-justify-content-wmvert-002)
+  const place = async (css: string) => {
+    const { node } = await render(
+      '<style>body{margin:0} .f{display:flex;width:100px;height:100px}' +
+        '.f>div{width:20px;height:20px}</style>' +
+        `<div class="f" style="${css}"><div id="i"></div></div>`,
+    );
+    const el = view(node);
+    const r = el.elementRect(findById(el.document, 'i')!)!;
+    cleanup();
+    return [r.x, r.y];
+  };
+  for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr']) {
+    // across a column its lines start at the top, and at the bottom in
+    // sideways-lr, whose lines run upwards
+    const y = mode === 'sideways-lr' ? 80 : 0;
+    const column = `writing-mode:${mode};flex-direction:column`;
+    assert.deepStrictEqual(
+      await place(`${column};justify-content:left`),
+      [0, y],
+      mode,
+    );
+    assert.deepStrictEqual(
+      await place(`${column};justify-content:right`),
+      [80, y],
+      mode,
+    );
+  }
+
+  assert.deepStrictEqual(
+    await place('writing-mode:vertical-rl;justify-content:right'),
+    [80, 80],
+  );
+});
+
 metric(
   'a replaced flex item is the size the flex layout makes it',
   async () => {

@@ -5962,8 +5962,9 @@ const WRAP: Record<string, number> = {
 /**
  * A `justify-content` as the main axis takes it (CSS Box Alignment 3,
  * 6.1): `start` and `end` are the writing mode's, the main axis's own ends
- * turned round in a reversed direction; `left` and `right` are the page's
- * along a row, and `start` along a column, which has neither.
+ * turned round in a reversed direction; `left` and `right` are the line's
+ * along a row, the page's along a column in a vertical writing mode, and
+ * `start` along a horizontal column, which has neither.
  */
 function mainJustify(style: ComputedStyle): string {
   const justify = style.justifyContent;
@@ -5980,8 +5981,21 @@ function mainJustify(style: ComputedStyle): string {
   let start: boolean;
   if (justify === 'start') start = true;
   else if (justify === 'end') start = false;
-  else if (!row) start = true;
-  else start = (justify === 'left') === (style.direction !== 'rtl');
+  else {
+    // along a row they are line-left and line-right, in any writing mode;
+    // along a column the page's own, which are along the block axis in a
+    // vertical writing mode, right to left in vertical-rl and left to right
+    // in vertical-lr, and along neither in a horizontal one (WPT's
+    // flexbox-justify-content-wmvert-002 and -003)
+    if (row) start = (justify === 'left') === (style.direction !== 'rtl');
+    else if (style.writingMode === 'horizontal-tb') start = true;
+    else {
+      const leftToRight =
+        style.writingMode === 'vertical-lr' ||
+        style.writingMode === 'sideways-lr';
+      start = (justify === 'left') === leftToRight;
+    }
+  }
   return start !== reverse ? 'flex-start' : 'flex-end';
 }
 
