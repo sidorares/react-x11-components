@@ -19566,11 +19566,7 @@ export function installDom(
         return;
       }
       if (!popoverValid(el, false, raise, doc)) return;
-      // only an auto or a hint popover gives the focus back as it hides
-      // (HTML 6.12.4, "show popover", shouldRestoreFocus): a manual one
-      // leaves it where it is
-      const restore =
-        (original === 'auto' || original === 'hint') && topPopover() === null;
+      const restore = topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
       // is hidden

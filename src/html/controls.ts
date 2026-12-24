@@ -23,7 +23,6 @@
 import type { Element } from 'domhandler';
 
 import { attr, blockedByModal, tagOf } from './dom.js';
-import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
   inputType,
@@ -1402,72 +1401,6 @@ export function textAreaContent(
   const held = textAreaLines(el, style, fonts, look, scale, partOf, at);
   const inner = held.wraps ? Math.min(held.inner, held.room) : held.inner;
   return { width: inner + held.frame, height: held.height };
-}
-
-/**
- * Where a press at a point would put a text area's caret, as an offset in
- * UTF-16 units into what it holds: its lines laid out as its widget sets
- * them, wrapped at `at`, its content width, and spaced by its line. `x` and
- * `y` are device pixels from its content box's corner. A page's script asks
- * this of a text area it has just put in, before any widget is mounted over
- * it to answer (`caretPositionFromPoint`, WPT's
- * shadow-dom/Document-caretPositionFromPoint). Null where there are no fonts
- * to lay it out with.
- */
-export function textAreaIndexAt(
-  el: Element,
-  style: ComputedStyle,
-  fonts: FontsLike | null,
-  look: ControlChrome,
-  x: number,
-  y: number,
-  at: number,
-): number | null {
-  if (!fonts) return null;
-  const em = style.fontSize;
-  const styled = styledField('textarea', style);
-  const padding = Math.round(em * 0.5);
-  const chrome = look.controlPadY * 2 + look.controlBorder * 2;
-  // the palette's widget sets its text inside its padding and its frame,
-  // which a text area the page styled draws itself
-  const insetX = styled ? 0 : padding + chrome / 2;
-  const insetY = styled ? 0 : chrome / 2;
-  const line = styled ? fieldLine(style, fonts) : Math.round(em * 1.35);
-  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
-  const room = wraps ? Math.max(0, at - insetX * 2) : Infinity;
-  const held = controlValue(el, typedText);
-  const value = typeof held === 'string' ? held : '';
-  const run = runOf(style);
-  let row = Math.max(0, Math.floor((y - insetY) / Math.max(line, 1)));
-  let base = 0;
-  for (const text of value.split('\n')) {
-    if (!text) {
-      if (row === 0) return base;
-      row--;
-      base += 1;
-      continue;
-    }
-    let layout;
-    try {
-      layout = fonts.layout(
-        [{ text, ...run }],
-        run,
-        room === Infinity ? {} : { maxWidth: room, overflowWrap: 'break-word' },
-      );
-    } catch {
-      return null;
-    }
-    const lines = layout.lines;
-    if (row < lines.length) {
-      const hit = lines[row];
-      const point = layout.indexAt(x - insetX, hit.y + hit.height / 2);
-      const offsets = codeUnitOffsets(text);
-      return base + offsets[Math.max(0, Math.min(point, offsets.length - 1))];
-    }
-    row -= Math.max(1, lines.length);
-    base += text.length + 1;
-  }
-  return value.length;
 }
 
 /**

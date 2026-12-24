@@ -10087,18 +10087,6 @@ export class DomHost {
       },
     ],
     [
-      // the realm's microtasks run now, from inside an op of a host's entry
-      // whose page code has returned: `__drain` called from inside an op is
-      // run as a script, and every script run in the context ends in a
-      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
-      // falls between two dispatches of one host task (`takeCapture`)
-      'microtaskCheckpoint',
-      function (op, a, b, c, d) {
-        this.entries?.call('__drain', []);
-        return null;
-      },
-    ],
-    [
       // an element's attributes in DOM order, where it has any `attribs`
       // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
       'attrEntries',
