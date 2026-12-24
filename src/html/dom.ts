@@ -25,6 +25,7 @@
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
 import { Parser } from 'htmlparser2';
+import { followScriptData } from './script-data.js';
 import {
   DomHandler,
   Document as DomDocument,
@@ -63,6 +64,86 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
  *  otherwise, as a browser shows it: `head, meta { display: block }` makes
  *  a `<meta>`'s `::before` a line of the page. */
 export const NON_RENDERED = new Set(['template']);
+
+/**
+ * The size of the bitmap a placeholder canvas shows, on the element: a
+ * `<canvas>` that handed its control to an `OffscreenCanvas` is the size of
+ * that canvas's bitmap, whatever its `width` and `height` attributes come
+ * to (HTML 4.12.5, "placeholder canvas element"), which the host sets as
+ * the control is handed over and as each frame of a new size comes. A
+ * registered symbol, as the realm's host and the box builder are of two
+ * copies of this module in a process that runs a page's scripts.
+ */
+export const PLACEHOLDER_SIZE = Symbol.for(
+  '@react-x11/components/html placeholder size',
+);
+
+/** What `PLACEHOLDER_SIZE` holds of a canvas, or null for no placeholder. */
+export function placeholderSize(
+  el: Element,
+): { width: number; height: number } | null {
+  return (
+    (el as { [PLACEHOLDER_SIZE]?: { width: number; height: number } })[
+      PLACEHOLDER_SIZE
+    ] ?? null
+  );
+}
+
+/** A WebVTT Node Object of a cue's text, as the realm hands it over: a
+ *  text's `t`, or an object's name `n` (`c`, `i`, `b`, `u`, `ruby`, `rt`,
+ *  `v`, `lang`), classes `c`, annotation `a` and children `k`. */
+export interface CueNode {
+  /** Which side of the clock its timestamp is: 1 the past, 2 the future. */
+  p?: 1 | 2;
+  t?: string;
+  n?: string;
+  c?: string[];
+  a?: string;
+  k?: CueNode[];
+}
+
+/** A cue a media element shows, with the settings WebVTT 7.2 lays it out
+ *  by; `line` and `position` null for `auto`, and `autoLine` the line an
+ *  `auto` line is (its track's place among the showing ones, negated). */
+export interface ShownCue {
+  /** The cue's own number, which it keeps while it is shown. */
+  id: number;
+  /** Its identifier, where it has one, which `::cue(#id)` matches. */
+  ident?: string;
+  /** The CSS of its track's STYLE blocks, which style its cues alone. */
+  styles?: string[];
+  /** The region it is shown in, by a number its region's cues share, with
+   *  its width, its lines and its anchors, percentages (WebVTT 7.2). */
+  region?: {
+    key: number;
+    width: number;
+    lines: number;
+    rx: number;
+    ry: number;
+    vx: number;
+    vy: number;
+  };
+  nodes: CueNode[];
+  vertical: '' | 'rl' | 'lr';
+  snap: boolean;
+  line: number | null;
+  lineAlign: 'start' | 'center' | 'end';
+  position: number | null;
+  positionAlign: 'line-left' | 'center' | 'line-right' | 'auto';
+  size: number;
+  align: 'start' | 'center' | 'end' | 'left' | 'right';
+  autoLine: number;
+}
+
+/** The cues a media element shows, on the element, which the realm's host
+ *  sets as they change and the box builder reads (WebVTT 7.1). A
+ *  registered symbol, for the reason `PLACEHOLDER_SIZE` gives. */
+export const MEDIA_CUES = Symbol.for('@react-x11/components/html media cues');
+
+/** What `MEDIA_CUES` holds of a media element: none, mostly. */
+export function mediaCues(el: Element): readonly ShownCue[] | null {
+  return (el as { [MEDIA_CUES]?: ShownCue[] })[MEDIA_CUES] ?? null;
+}
 
 /** The same, where the host runs the document's scripts: a `<noscript>`'s
  *  content is then no part of what is rendered either (HTML 4.12.2), so
@@ -224,12 +305,6 @@ const UNENDED_SCRIPTS = new WeakSet<Element>();
 /** Whether the parser left a script with no end tag (`UNENDED_SCRIPTS`). */
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
-}
-/** A script `createContextualFragment` parsed, which is started by none of
- *  that (DOM's Range, "unmark all scripts in fragment as already
- *  started"). */
-export function forgetUnended(el: Element): void {
-  UNENDED_SCRIPTS.delete(el);
 }
 
 /** Whether a classic script's `for` and `event` say it is for something
@@ -811,6 +886,17 @@ export function imageUrlOf(el: Element): string | undefined {
   }
   const src = attr(el, 'src');
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
+}
+
+/** What an SVG `<feImage>` fetches as it is put in, as Chrome asks for it
+ *  whether or not anything it filters is drawn (Filter Effects 1, 15.10):
+ *  its `href`, or `xlink:href` where it has none, undefined where it names
+ *  nothing or an element of its own document. */
+export function feImageUrlOf(el: Element): string | undefined {
+  if (!inDrawing(el) && el.namespace !== SVG_NS) return undefined;
+  if (el.name.toLowerCase() !== 'feimage') return undefined;
+  const href = svgImageHref(el);
+  return href === undefined || href.trim().startsWith('#') ? undefined : href;
 }
 
 /** Whether an element is SVG's `<image>`, which fetches what its `href`
@@ -1693,6 +1779,12 @@ export function implicitAnchorOf(el: Element): Element | null {
  *  nothing changed. */
 export function setFullscreen(el: Element, on: boolean): boolean {
   const was = IN_TOP_LAYER.get(el);
+  // one fullscreen already goes to the top of the top layer again, as
+  // "fullscreen an element" takes it out and adds it (Fullscreen 2)
+  if (on && was?.kind === 'fullscreen') {
+    leaveTopLayer(el);
+    return enterTopLayer(el, 'fullscreen');
+  }
   if (on) return !was && enterTopLayer(el, 'fullscreen');
   return was?.kind === 'fullscreen' && leaveTopLayer(el);
 }
@@ -2005,13 +2097,15 @@ export function blockedByModal(el: Element): boolean {
   return true;
 }
 
-/** The modal dialog that blocks the document a node is in (HTML 6.3): the
- *  last modal one in its top layer, a popover in it blocking nothing. Null
- *  where none does. */
+/** What blocks the document a node is in (HTML 6.3): the last modal dialog
+ *  or fullscreen element in its top layer, a popover in it blocking
+ *  nothing — what is outside a fullscreen element is inert, as Blink and
+ *  Gecko have it (WPT's inert-with-fullscreen-element). Null where none
+ *  does. */
 export function modalBlockerOf(node: AnyNode): Element | null {
   const layer = topLayerOf(node);
   for (let i = layer.length - 1; i >= 0; i -= 1) {
-    if (isModal(layer[i])) return layer[i];
+    if (isModal(layer[i]) || isFullscreen(layer[i])) return layer[i];
   }
   return null;
 }
@@ -2217,6 +2311,9 @@ export interface DocumentFacts {
    *  a `<picture>` around them — which are asked for once the viewport
    *  they are chosen for is known (`srcset.ts`), and not with `resources`. */
   pictures: Element[];
+  /** The `<style>`s whose text the document's policies refused, with that
+   *  text: no sheet, and each hears `error` (`HtmlViewNode._tellSheets`). */
+  refusedSheets: { element: Element; text: string }[];
   /** `<title>`, when the document had one. */
   title: string | null;
   /** The first `<base>` with an `href`, as written: the document's base URL
@@ -3110,6 +3207,7 @@ export class HtmlSource {
       scripts: was.scripts.slice(),
       resources: was.resources.slice(),
       pictures: was.pictures.slice(),
+      refusedSheets: was.refusedSheets.slice(),
       drawings: was.drawings.slice(),
       scanned: this.revision,
     };
@@ -3344,7 +3442,7 @@ function scanElements(
         const text = rawTextOf(el);
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
-        }
+        } else facts.refusedSheets.push({ element: el, text });
       }
     } else if (tag === 'link' && !isForeign(el)) {
       const rel = (attr(el, 'rel') ?? '').toLowerCase();
@@ -3378,9 +3476,17 @@ function scanElements(
       (tag === 'input' &&
         (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
     ) {
-      if (imageUrlOf(el) && (!isForeign(el) || isSvgImage(el))) {
+      if (
+        (imageUrlOf(el) ||
+          // an `<img src="">` names a source that is none, which the
+          // element is told of as an `error` (`_sweep`)
+          (tag === 'img' && attr(el, 'src') === '')) &&
+        (!isForeign(el) || isSvgImage(el))
+      ) {
         facts.resources.push(el);
       }
+    } else if (tag === 'feimage' && feImageUrlOf(el)) {
+      facts.resources.push(el);
     } else if (tag === 'svg') {
       if (!inDrawing(el)) facts.drawings.push(el);
     } else if (shadow) {
@@ -3545,6 +3651,7 @@ function freshFacts(): ScannedFacts {
     scripts: [],
     resources: [],
     pictures: [],
+    refusedSheets: [],
     title: null,
     base: null,
     drawings: [],
@@ -3753,7 +3860,17 @@ class Handler extends TreeHandler {
     if (this.marksSheets && name === 'script') {
       PARSER_SCRIPTS.set(opened, this.root);
     }
-    if (MARKED.has(name)) {
+    if (
+      (name === 'mglyph' || name === 'malignmark') &&
+      opened.parent &&
+      isElement(opened.parent) &&
+      MATHML_POINTS.has(opened.parent.name.toLowerCase()) &&
+      namespaceIn(opened.parent.parent) === MATHML_NS
+    ) {
+      // a MathML text integration point takes these two as MathML's (HTML
+      // 13.2.6, the tree construction dispatcher), which no walk up says
+      opened.namespace = MATHML_NS;
+    } else if (MARKED.has(name)) {
       const namespace = namespaceIn(opened.parent);
       if (
         namespace !== undefined &&
@@ -4054,6 +4171,45 @@ class Handler extends TreeHandler {
 export const XML_DOCUMENTS = new WeakMap<Document, string>();
 
 /** Whether any has been made in this process, which most never see. */
+/** A document made to show what is no markup — an image, a media file —
+ *  by the type it was served as (HTML 7.5.5, 7.5.6, "read-media"), which
+ *  `document.contentType` reads. */
+export const MEDIA_DOCUMENTS = new WeakMap<Document, string>();
+
+/** The types a document shows an image or a media file for, rather than its
+ *  bytes as text: an image that is no XML, and audio and video. */
+export function showsMedia(type: string): boolean {
+  const t = type.split(';')[0].trim().toLowerCase();
+  return (
+    (t.startsWith('image/') && !isXmlType(t)) ||
+    /^(?:audio|video)\/./.test(t) ||
+    t === 'application/ogg'
+  );
+}
+
+/**
+ * The markup of a document that shows an image or a media file (HTML 7.5.5
+ * and 7.5.6): one `<img>` in the body for an image, and one `<video>` that
+ * plays a media file, as Chromium's are.
+ */
+export function mediaDocumentHtml(url: string, type: string): string {
+  const attr = (v: string): string =>
+    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const t = type.split(';')[0].trim().toLowerCase();
+  if (t.startsWith('image/')) {
+    return `<!doctype html><html><head></head><body><img src="${attr(url)}"></body></html>`;
+  }
+  return (
+    '<!doctype html><html><head><meta name="viewport" ' +
+    'content="width=device-width"></head>' +
+    '<body style="margin: 0px; background: black;">' +
+    '<video controls autoplay name="media" style="position: absolute; ' +
+    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
+    `<source src="${attr(url)}" type="${attr(t)}">` +
+    '</video></body></html>'
+  );
+}
+
 let xmlDocumentsMade = false;
 export function anyXmlDocuments(): boolean {
   return xmlDocumentsMade;
@@ -5245,6 +5401,7 @@ class DocumentParser extends Parser {
       sectionStart: number;
       handleTrailingMarkupDeclaration(endIndex: number): boolean;
     };
+    followScriptData(tokenizer);
     const trailing = tokenizer.handleTrailingMarkupDeclaration;
     tokenizer.handleTrailingMarkupDeclaration = (endIndex: number) => {
       const self = this as unknown as ParserInternals;
@@ -7704,13 +7861,18 @@ export function createText(data: string): Text {
  *  shadowrootmode>` left a template: `attachShadow` makes a shadow root.
  *  Not streaming: a fragment is small by definition, and an app calling
  *  this already has the whole string. `context` is the element it is read
- *  as the content of, which says what it is in a drawing. */
+ *  as the content of, which says what it is in a drawing, and `scripting`
+ *  whether the document it is read for runs scripts. */
 export function parseFragment(
   html: string,
   declarative = false,
   context: Element | null = null,
+  scripting = false,
 ): ChildNode[] {
   const { parser, handler } = createParser(declarative);
+  // where the context's document runs scripts, a `<noscript>` holds its
+  // content as text (HTML 13.4, the fragment parser's scripting flag)
+  if (scripting) parser.setScripting(true);
   if (context) {
     // hung off it while it is read, for `namespaceIn` to go on up
     handler.root.parent = context;

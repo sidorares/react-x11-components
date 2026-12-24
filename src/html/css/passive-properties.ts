@@ -11,8 +11,8 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
-import { readString, scrollMarkerGroup } from './grammars.js';
-import { parseMathNumberWith } from './calc.js';
+import { GRAMMARS, readString, scrollMarkerGroup } from './grammars.js';
+import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
@@ -367,11 +367,20 @@ const lengthOf = (
  *  more, or a `calc()` of a number, rounded as an integer is. */
 const limitCount = (word: string): string | null => {
   if (word === 'auto') return word;
-  const calc = /^calc\(\s*([+]?(?:\d+(?:\.\d+)?|\.\d+))\s*\)$/.exec(word);
-  if (calc) return String(Math.max(1, Math.round(Number(calc[1]))));
+  const calc = calcInteger(word);
+  if (calc !== null) return String(Math.max(1, calc));
   return /^\+?\d+$/.test(word) && Number(word) >= 1
     ? String(Number(word))
     : null;
+};
+
+/** The <integer> a math function comes to, rounded half up (CSS Values 4,
+ *  10.9; WPT's calc-rounds-to-integer), `calc(1e1)` among them; null for
+ *  what is no math function or no number. */
+const calcInteger = (word: string): number | null => {
+  if (!MATH_FUNCTION.test(word)) return null;
+  const n = parseMathNumberWith(word, () => null);
+  return n === null || !Number.isFinite(n) ? null : Math.floor(n + 0.5);
 };
 
 /** A math function that may stand for a number (CSS Values 4, 10). */
@@ -521,6 +530,99 @@ const inherited = (initial: string, take: Take): PassiveProperty => ({
   take,
 });
 
+/** `dynamic-range-limit`'s keywords, in the order a computed mix names
+ *  them (CSS Color HDR 1, 5.1). */
+const RANGE_LIMITS = ['standard', 'constrained', 'no-limit'] as const;
+
+/**
+ * `dynamic-range-limit` (CSS Color HDR 1, 5.1): a keyword, or
+ * `dynamic-range-limit-mix()` of two or more limits — a keyword or another
+ * mix — each with a percentage from 0% to 100%, a math function of one
+ * among them, and not all of them 0%. Kept as written, its keywords in
+ * lower case; null where it is none. `weigh` reads a percentage, which
+ * `take` has no element's units for and asks only to be one.
+ */
+function rangeLimit(
+  value: string,
+  weigh: (w: string) => number | null,
+): { text: string; weights: number[] } | null {
+  const v = value.trim();
+  const word = RANGE_LIMITS.indexOf(v.toLowerCase() as never);
+  if (word >= 0) {
+    const weights = [0, 0, 0];
+    weights[word] = 1;
+    return { text: RANGE_LIMITS[word], weights };
+  }
+  const m = /^dynamic-range-limit-mix\(([\s\S]*)\)$/i.exec(v);
+  if (!m) return null;
+  // its arguments, at the commas outside any function
+  const args: string[] = [];
+  let depth = 0;
+  let arg = '';
+  for (const c of m[1]) {
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    if (c === ',' && depth === 0) {
+      args.push(arg);
+      arg = '';
+    } else arg += c;
+  }
+  args.push(arg);
+  if (args.length < 2) return null;
+  const texts: string[] = [];
+  const sum = [0, 0, 0];
+  let total = 0;
+  for (const a of args) {
+    const parts = topLevel(a);
+    if (parts.length !== 2) return null;
+    const limit = rangeLimit(parts[0], weigh);
+    const p = weigh(parts[1]);
+    if (!limit || p === null || !(p >= 0 && p <= 100)) return null;
+    texts.push(
+      `${limit.text} ${/\(/.test(parts[1]) ? parts[1] : parts[1].toLowerCase()}`,
+    );
+    for (let i = 0; i < 3; i += 1) sum[i] += limit.weights[i] * p;
+    total += p;
+  }
+  if (!(total > 0)) return null;
+  return {
+    text: `dynamic-range-limit-mix(${texts.join(', ')})`,
+    weights: sum.map((w) => w / total),
+  };
+}
+
+/** A percentage of a mix: a percentage token, or a math function of one,
+ *  in percent; null where it is neither. */
+function rangeWeight(w: string, lengths?: (t: string) => number | null) {
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(w)) {
+    return Number(w.slice(0, -1));
+  }
+  if (!/^[a-z-]+\(/i.test(w) || !w.includes('%')) return null;
+  const f = parseMathFactor(w, lengths);
+  return f === null ? null : f * 100;
+}
+
+/** What a `dynamic-range-limit` computes to: its weights, each keyword's
+ *  share of the whole, a keyword alone where it has all of it, and a mix of
+ *  those with any share in the order `RANGE_LIMITS` has them. */
+function rangeLimitComputed(taken: string, ctx: UnitContext): string {
+  const read = rangeLimit(taken, (w) =>
+    rangeWeight(w, (token) => {
+      const len = parseLength(token, ctx);
+      return typeof len === 'number' ? len / ctx.scale : null;
+    }),
+  );
+  if (!read) return taken;
+  const kept = RANGE_LIMITS.map((name, i) => ({
+    name,
+    share: Math.round(read.weights[i] * 1e6) / 1e4,
+  })).filter((k) => k.share > 0);
+  if (kept.length === 1) return kept[0].name;
+  return `dynamic-range-limit-mix(${kept
+    .map((k) => `${k.name} ${num(k.share)}%`)
+    .join(', ')})`;
+}
+
 /** Each passive property by name. */
 export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
   Object.create(null),
@@ -528,6 +630,15 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'accent-color': inherited('auto', (v) =>
       /^auto$/i.test(v.trim()) ? 'auto' : colorOf(v),
     ),
+    // how a CSS animation's frames composite onto what is under them, where
+    // a frame says nothing of its own (CSS Animations 2, 4): read by the
+    // cascade as it samples them (`Cascade` hands `timeline.sample` it)
+    'animation-composition': own('replace', (v) => {
+      const items = v.split(',').map((x) => x.trim().toLowerCase());
+      return items.every((x) => /^(?:replace|add|accumulate)$/.test(x))
+        ? items.join(', ')
+        : null;
+    }),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))
@@ -625,6 +736,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // is the image as its file stores it, with no EXIF turn (CSS Images
     // 3, 5.3)
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
+    // nothing lays a letter out by it yet, and a page reads it as it computes
+    // (CSS Inline 3, 7.2; WPT's various-values-important)
+    'initial-letter': own(
+      'normal',
+      (v) => GRAMMARS['initial-letter'](v.trim()) ?? null,
+    ),
     // read where MathML lays a formula out (`layout/math.ts`): `compact`
     // sets fractions and limits tighter and keeps a large operator its own
     // size, and `math-shift: compact` raises a superscript less (MathML
@@ -654,6 +771,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       ),
       computed: (v: string, ctx: UnitContext) =>
         v === 'normal' || v === 'auto' ? v : positionComputed(v, ctx),
+    },
+    // how bright what is drawn may be past SDR white (CSS Color HDR 1, 5.1),
+    // which nothing here draws past
+    'dynamic-range-limit': {
+      ...inherited(
+        'no-limit',
+        // its lengths are the element's, so any will do to say a math
+        // function is a percentage
+        (v) => rangeLimit(v, (w) => rangeWeight(w, () => 16))?.text ?? null,
+      ),
+      computed: rangeLimitComputed,
     },
     'offset-rotate': {
       ...own('auto', (v) => {
@@ -813,6 +941,8 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'hyphenate-limit-lines': inherited('no-limit', (v) => {
       const w = v.trim().toLowerCase();
       if (w === 'no-limit') return w;
+      const calc = calcInteger(w);
+      if (calc !== null) return String(Math.max(0, calc));
       return /^\+?\d+$/.test(w) ? String(Number(w)) : null;
     }),
     // CSS Text 4, 8.2: how CJK punctuation's half of blank is trimmed,

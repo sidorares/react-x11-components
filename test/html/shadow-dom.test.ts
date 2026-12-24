@@ -514,6 +514,22 @@ test("::slotted() styles what is assigned to a slot, under the page's rules", as
   );
 });
 
+test('an HTML slot alone makes no box, and no ::slotted() matches a slot assigned to a slot', async () => {
+  // HTML 15.3.1 and CSS Scoping 1, 3.2.2 (WPT's slot-non-html-display-value
+  // and slotted-slot): an SVG `<slot>` was `display: contents`, and a slot
+  // flattened into another took that one's `::slotted()` rules
+  const { node } = await render(
+    '<div style="color: #00ff00"><template shadowrootmode="open">' +
+      '<div><template shadowrootmode="open"><style>::slotted(#s) { color: #ff0000 }</style>' +
+      '<slot></slot></template><slot id="s"></slot></div></template></div>' +
+      '<svg><slot id="svg-slot"/></svg>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(deepById(el.document, id)!)!;
+  assert.strictEqual(style('s').color, 'rgb(0, 255, 0)');
+  assert.notStrictEqual(style('svg-slot').display, 'contents');
+});
+
 test("::part() reaches a shadow tree's parts from outside, over the tree's own rules", async () => {
   const { node } = await render(
     '<style>' +
@@ -539,6 +555,67 @@ test("::part() reaches a shadow tree's parts from outside, over the tree's own r
   assert.notStrictEqual(styleOf(el, 'inner').color, '#00ff00');
   // and one not exported is not
   assert.notStrictEqual(styleOf(el, 'hidden').color, '#ff0000');
+});
+
+test("::part() reaches a part's ::first-line, ::first-letter, ::selection and ::placeholder, over the tree's own rules", async () => {
+  // CSS Shadow Parts 1, 4.2: the pseudo-elements of a part a rule outside
+  // its tree names are styled by it, which no index holds
+  const { node } = await render(
+    '<style>' +
+      'x-host::part(line)::first-line { color: #00ff00 }' +
+      'x-host::part(letter)::first-letter { color: #00ff00 }' +
+      'x-host::part(sel)::selection { color: #00ff00 }' +
+      'x-host::part(hint)::placeholder { color: #00ff00 }' +
+      '</style>' +
+      '<x-host><template shadowrootmode="open"><style>' +
+      '#line::first-line, #letter::first-letter, #sel::selection,' +
+      ' #hint::placeholder { color: #ff0000 }' +
+      '</style><div id="line" part="line">a<br>b</div>' +
+      '<div id="letter" part="letter">c</div>' +
+      '<div id="sel" part="sel">d</div>' +
+      '<input id="hint" part="hint" placeholder="e">' +
+      '</template></x-host>',
+  );
+  const el = view(node);
+  for (const [id, pseudo] of [
+    ['line', 'first-line'],
+    ['letter', 'first-letter'],
+    ['sel', 'selection'],
+    ['hint', 'placeholder'],
+  ]) {
+    const style = el.computedStyle(deepById(el.document, id)!, pseudo);
+    assert.strictEqual(style?.color, 'rgb(0, 255, 0)', `::${pseudo}`);
+  }
+});
+
+test("::part() reaches a part's ::target-text, ::spelling-error and ::highlight()", async () => {
+  // CSS Shadow Parts 1, 4.2 (WPT's pseudo-elements-after-part): a highlight
+  // was filed by its name for the document, whose index matches no
+  // `::part()`, and only `::selection` was looked for at a tree's edge
+  const { node } = await render(
+    '<style>' +
+      'x-host::part(t)::target-text { background-color: #00ff00 }' +
+      'x-host::part(s)::spelling-error { background-color: #00ff00 }' +
+      'x-host::part(h)::highlight(mine) { background-color: #00ff00 }' +
+      '</style>' +
+      '<x-host><template shadowrootmode="open">' +
+      '<div id="t" part="t">a</div><div id="s" part="s">b</div>' +
+      '<div id="h" part="h">c</div>' +
+      '</template></x-host>',
+  );
+  const el = view(node);
+  for (const [id, pseudo] of [
+    ['t', 'target-text'],
+    ['s', 'spelling-error'],
+    ['h', 'highlight(mine)'],
+  ]) {
+    const style = el.computedStyle(deepById(el.document, id)!, pseudo);
+    assert.strictEqual(
+      style?.['background-color'],
+      'rgb(0, 255, 0)',
+      `::${pseudo}`,
+    );
+  }
 });
 
 test("a scoped ::part() rule's :scope is its scope's root, as an implicit @scope's in a host's children has it", async () => {

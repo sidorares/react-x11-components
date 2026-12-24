@@ -174,8 +174,18 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     }
   }
 
-  const created: string[] = [];
-  let defaultPolicy: Any = null;
+  /** What each factory has made: a window has a factory of its own, whose
+   *  policies and default policy are its own (Trusted Types, 3.4, the
+   *  `TrustedTypePolicyFactory` of each global), with the types shared. */
+  const STATE = new WeakMap<
+    object,
+    { created: string[]; defaultPolicy: Any }
+  >();
+  const stateOf = (factory: Any) => {
+    const state = STATE.get(factory);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
   const EMPTY_HTML = make('html', '', TrustedHTML);
   const EMPTY_SCRIPT = make('script', '', TrustedScript);
 
@@ -215,6 +225,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
   class TrustedTypePolicyFactory {
     constructor(token: Any = undefined) {
       if (token !== TOKEN) throw new TypeError('Illegal constructor');
+      STATE.set(this, { created: [], defaultPolicy: null });
     }
     createPolicy(policyName: Any, policyOptions: Any = undefined): Any {
       if (arguments.length === 0) {
@@ -223,6 +234,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
         );
       }
       const name = String(policyName);
+      const state = stateOf(this);
       // the options, a dictionary, read in its members' order, each a
       // callback or nothing
       const options =
@@ -247,20 +259,22 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       // the document's `trusted-types` directives, asked by the host
       // (Trusted Types, "Should Trusted Type policy creation be blocked by
       // Content Security Policy?")
-      if (deps.host('csp', 'tt', name, JSON.stringify(created)) !== true) {
+      if (
+        deps.host('csp', 'tt', name, JSON.stringify(state.created)) !== true
+      ) {
         throw new TypeError(
           `Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "${name}" disallowed.`,
         );
       }
-      if (name === 'default' && defaultPolicy) {
+      if (name === 'default' && state.defaultPolicy) {
         throw new TypeError(
           "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"default\" already exists.",
         );
       }
       const policy = new TrustedTypePolicy(TOKEN);
       POLICIES.set(policy, read);
-      created.push(name);
-      if (name === 'default') defaultPolicy = policy;
+      state.created.push(name);
+      if (name === 'default') state.defaultPolicy = policy;
       return policy;
     }
     isHTML(value: Any): boolean {
@@ -325,7 +339,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       return null;
     }
     get defaultPolicy(): Any {
-      return defaultPolicy;
+      return stateOf(this).defaultPolicy;
     }
   }
 
@@ -381,7 +395,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     if (held && held.kind === kind) return held.data;
     const text = String(value);
     if (!required && !known) return text;
-    const p = defaultPolicy ? POLICIES.get(defaultPolicy) : null;
+    const own = stateOf(factory).defaultPolicy;
+    const p = own ? POLICIES.get(own) : null;
     const fn = p?.[member];
     if (fn) {
       const answer = fn.call(undefined, text, type, sink);
@@ -408,7 +423,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
   const javascriptUrl = (url: string): string | null => {
     if (!required) return url;
     const source = url.replace(/^javascript:/i, '');
-    const p = defaultPolicy ? POLICIES.get(defaultPolicy) : null;
+    const own = stateOf(factory).defaultPolicy;
+    const p = own ? POLICIES.get(own) : null;
     const fn = p?.createScript;
     if (fn) {
       let answer: Any = null;
@@ -439,9 +455,12 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     attributeNs: string | null,
     iface: string,
   ): [string, string] | null => {
-    const type = attributeType(local, namespace, lower(attribute), attributeNs);
+    // the local name as it is kept, compared as written (Trusted Types,
+    // "get Trusted Type data for attribute"): `setAttribute` lowercased an
+    // HTML element's already, and `setAttributeNS` writes it as it is
+    const type = attributeType(local, namespace, attribute, attributeNs);
     if (!type) return null;
-    const name = lower(attribute);
+    const name = attribute;
     return [
       type,
       type === 'TrustedScript' && name.startsWith('on')
@@ -452,6 +471,9 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
 
   const factory = new TrustedTypePolicyFactory(TOKEN);
   return {
+    /** A factory of another window's, a frame's in this realm, sharing
+     *  the types and keeping its own policies. */
+    newFactory: (): Any => new TrustedTypePolicyFactory(TOKEN),
     comply,
     javascriptUrl,
     sinkOfAttribute,

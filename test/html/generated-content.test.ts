@@ -353,6 +353,28 @@ metric('a pseudo-element set list-item has a marker', async () => {
   assert.ok(drawnText(el).includes('\u2022 y'), 'an inside one, in its text');
 });
 
+metric("an outside marker takes its item's emphasis marks", async () => {
+  // it is no part of a line, so the marks a line's text takes were not
+  // drawn over it (WPT's css-pseudo/marker-content-024); an inside one is
+  // in the line, and takes them there
+  const { node } = await render(
+    '<style>li{text-emphasis-style:circle}::marker{content:"XY"}' +
+      '#b{list-style-position:inside}</style>' +
+      '<ol><li id="a">a</li><li id="b">b</li></ol>',
+  );
+  const el = view(node);
+  type Marked = LaidBox & { marker: { marks?: unknown[] | null } | null };
+  assert.strictEqual(
+    (boxOf(el, 'a') as Marked).marker?.marks?.length,
+    2,
+    'a mark over each of its letters',
+  );
+  assert.ok(
+    !(boxOf(el, 'b') as Marked).marker?.marks?.length,
+    'none of its own inside',
+  );
+});
+
 test('a list counts with the list-item counter, down where it is reversed', async () => {
   // `<ol reversed>` counts its items down to 1, and to an item's `value`
   // before it: its counter is `reversed(list-item)`, which starts at as
@@ -665,6 +687,24 @@ test('::first-letter takes the letter and the punctuation around it', async () =
   }
 });
 
+test('a floated ::first-letter is no part of the line, so a space after it in a text of its own goes', async () => {
+  // WPT's css-pseudo/first-letter-and-whitespace: Chrome draws "AA"
+  const page = (text: string) =>
+    '<style>p::first-letter{float:left}</style><p>' + text + '</p>';
+  assert.strictEqual(
+    await documentText(page(' <!---->A<!----> <!---->A')),
+    'AA',
+  );
+  assert.strictEqual(await documentText(page('A B')), 'AB');
+  // one that is in the line keeps it
+  assert.strictEqual(
+    await documentText(
+      '<style>p::first-letter{color:green}</style><p> <!---->A<!----> <!---->A</p>',
+    ),
+    'A A',
+  );
+});
+
 test("::first-letter takes Dutch's ij as one letter, by the language the text is in", async () => {
   // CSS Pseudo 4, 2.4 (WPT's first-letter-digraph): `ij` and `IJ`, and not
   // `Ij`, in Dutch by any region, whoever's `lang` it is; in any other
@@ -947,6 +987,36 @@ metric(
   },
 );
 
+test("an outside marker's tabs are spaces to the next stop of its tab-size", async () => {
+  // A marker's white space is `pre`, and no engine draws a tab, so its tabs
+  // were set as missing glyphs (css-pseudo/marker-tab-size)
+  const { node } = await render(
+    '<style>li{font:20px monospace;list-style-type:"X\\9p"}' +
+      '#small::marker{tab-size:1}</style>' +
+      '<ol><li id="wide">a</li><li id="small">b</li></ol>',
+  );
+  const el = view(node);
+  type Marked = {
+    marker: {
+      layout: {
+        width: number;
+        lines: { runs: { span: { text: string } }[] }[];
+      };
+    } | null;
+  };
+  const marker = (id: string) =>
+    (boxOf(el, id) as unknown as Marked).marker!.layout;
+  for (const id of ['wide', 'small']) {
+    const texts = marker(id).lines[0].runs.map((r) => r.span.text);
+    assert.ok(!texts.some((t) => t.includes('\t')), `${id}: no tab drawn`);
+  }
+  // `X`, then to the eighth space, then `p`; and to the second
+  assert.ok(
+    marker('wide').width > marker('small').width + 4 * 10,
+    `${marker('wide').width} against ${marker('small').width}`,
+  );
+});
+
 test('a gradient list-style-image is the marker, a square an image of no size of its own is given, and computes as background-image writes one', async () => {
   // CSS Lists 3, 3.1 (WPT's list-style-image-gradients and
   // list-style-image-computed)
@@ -1031,6 +1101,26 @@ metric(
     }
     assert.ok(x('c') > 80 && x('c') < 96, `an image: ${x('c')}`);
     assert.ok(Math.abs(x('e') - (x('f') - 96)) < 0.5, `rtl: ${x('e')}`);
+  },
+);
+
+metric(
+  'an item with no line of its own holding a float sets its outside marker off its own edge, not past the float',
+  async () => {
+    // Chrome sets such a marker before what the item holds is laid out, so
+    // its own floats do not move it (WPT's display-flow-root-list-item-001)
+    const { node } = await render(
+      '<style>body{margin:0}.f{float:left;width:20px;height:40px}</style>' +
+        '<ul style="margin:0;padding:0 0 0 100px">' +
+        '<li id="a" style="display:flow-root list-item"><div class="f"></div></li>' +
+        '<li id="b"></li></ul>',
+      400,
+    );
+    const el = view(node);
+    type Marked = LaidBox & { marker: { x: number } | null };
+    const x = (id: string) => (boxOf(el, id) as Marked).marker!.x;
+    assert.ok(x('a') < 100, `${x('a')}`);
+    assert.ok(Math.abs(x('a') - x('b')) < 0.5, `${x('a')} ${x('b')}`);
   },
 );
 
@@ -1220,6 +1310,39 @@ test("a marker is written in its ::marker's text-transform, outside its item or 
   }
 });
 
+test("an outside marker is set in its item's weight and slant, and stands on a line where its item holds only an empty inline box", async () => {
+  // A marker inherits its item's text style. Its face took its weight and
+  // slant only from a ::marker rule of its own, so a bold item's number
+  // was set regular (css-pseudo/marker-inherit-values). And an item that
+  // holds only an empty <span> has one line, a phantom one of no height,
+  // where a browser makes the marker a line as it does for an empty item:
+  // the marker stood on a baseline at the item's top
+  // (css-pseudo/marker-font-properties)
+  const { node } = await render(
+    '<style>ol{line-height:30px;font-size:24px}' +
+      'li{list-style-type:lower-alpha}</style>' +
+      '<ol><li id="bold" style="font-weight:700;font-style:italic">x</li>' +
+      '<li id="empty"></li><li id="span"><span></span></li></ol>',
+  );
+  const el = view(node);
+  type Marked = {
+    height: number;
+    marker: {
+      layout: { lines: { runs: { span: Record<string, unknown> }[] }[] };
+    } | null;
+  };
+  const item = (id: string) => boxOf(el, id) as unknown as Marked;
+  const span = item('bold').marker!.layout.lines[0].runs[0].span;
+  assert.strictEqual(span.weight, 700);
+  assert.strictEqual(span.style, 'italic');
+  assert.ok(item('empty').height > 0, 'an empty item is a line tall');
+  assert.strictEqual(
+    item('span').height,
+    item('empty').height,
+    'and so is one holding an empty span',
+  );
+});
+
 test("a marker's digits are as wide as one another, unless a ::marker rule says how they are set", async () => {
   // CSS Lists 3, 3.1.1: the user agent's sheet gives a `::marker`
   // `font-variant-numeric: tabular-nums`, so the numbers down a list end in
@@ -1294,6 +1417,20 @@ metric(
     );
   },
 );
+
+test("the first line's strut is its ::first-line's font and line height, not the block's", async () => {
+  // The line's root inline box takes the ::first-line style, as Chrome
+  // sets it. The strut was the larger of the two, so a first line set
+  // smaller kept the block's height (css-pseudo/first-line-line-height-002)
+  const { node } = await render(
+    '<style>#d{font:24px/2em monospace;width:200px}' +
+      '#d::first-line{font-size:16px;line-height:1em}</style>' +
+      '<div id="d">first line<br>second line</div>',
+  );
+  const lines = linesOf(view(node), 'd');
+  assert.strictEqual(lines[0].height, 16, 'the first line');
+  assert.strictEqual(lines[1].height, 48, "the block's after it");
+});
 
 metric(
   '::first-line paints its background image and gradient, not only its colour',
@@ -1540,7 +1677,7 @@ test("generated content's image-set() is the option the scale chooses, as large 
     // no option this decodes: an image that draws nothing and takes no
     // room, and the declaration stands, as in Chrome, Firefox and WebKit
     "#c::before{content:'xxxx'}" +
-    `#c::before{content:image-set('a.jxl' type('image/jxl'))}` +
+    `#c::before{content:image-set('a.jp2' type('image/jp2'))}` +
     '</style><span id="a"></span><span id="b"></span><span id="c"></span>';
   const images = { 'small.png': SMALL, 'large.png': LARGE };
   // what each ::before holds: an image's size, or text
@@ -3182,3 +3319,20 @@ test('content takes an alternative text after a slash, which draws nothing and r
     page.result.unmount();
   },
 );
+
+test('a light-dark() branch of none is an image of transparency where an image goes, and draws no marker', async () => {
+  // CSS Color 5, 6.1 (WPT's css-color/light-dark-image-none)
+  const { node } = await render(
+    '<ul><li id="a" style="list-style-image:light-dark(none, none)">x</li>' +
+      '<li id="b" style="list-style-image:none">x</li></ul>',
+  );
+  const el = view(node);
+  const image = (id: string) =>
+    (
+      boxOf(el, id) as unknown as {
+        style: { listStyleImage: { text?: string } | null };
+      }
+    ).style.listStyleImage;
+  assert.strictEqual(image('a')?.text, 'image(transparent)');
+  assert.strictEqual(image('b'), null);
+});

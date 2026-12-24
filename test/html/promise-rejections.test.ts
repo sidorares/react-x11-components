@@ -124,3 +124,44 @@ test('a rejection the page handled while it heard of another of its batch is nev
   }
   assert.deepEqual(logs, ['told 0']);
 });
+
+test("a rejection of a frame's realm that is gone is no one's, and ends nothing", async () => {
+  // WPT's service-workers/partitioned*: a frame's async `unload` listener
+  // rejected as the frame was taken out, and with its engine disposed the
+  // rejection fell to the host's listeners as the host's own, and with none
+  // to Node's default, which ended the process
+  const logs: string[] = [];
+  const heard: unknown[] = [];
+  const onRejection = (reason: unknown): void => void heard.push(reason);
+  process.on('unhandledRejection', onRejection);
+  try {
+    await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><body><iframe id="f" srcdoc="' +
+          "<script>addEventListener('unload', async function () { await null; throw new Error('gone'); });</script>" +
+          '"></iframe><script>' +
+          'document.getElementById("f").onload = function () {' +
+          '  document.getElementById("f").remove();' +
+          '  setTimeout(function () { setTimeout(function () { console.log("still here"); }, 50); }, 0);' +
+          '};' +
+          '</script>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        scripts: {
+          log: (level: string, text: string) =>
+            void (level === 'log' && logs.push(text)),
+        },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (!logs.length && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.deepEqual(logs, ['still here']);
+    assert.deepEqual(heard, [], 'the host heard nothing of it');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});

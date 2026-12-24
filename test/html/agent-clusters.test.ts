@@ -199,7 +199,7 @@ test('a subdomain that asks for its origin is a cluster of its own: a module is 
   assert.equal(await s.until('sent'), 'messageerror');
 });
 
-test('a module crosses to a realm of its own origin as a module of that realm, and to none of another origin it is not compiled from', async () => {
+test('a module crosses to a realm of its own origin as a module of that realm, the constructor’s as much as a compiled one', async () => {
   const s = await page(
     `<script>
       (async () => {
@@ -214,7 +214,8 @@ test('a module crosses to a realm of its own origin as a module of that realm, a
     {},
   );
   assert.equal(await s.until('copy'), 'true true');
-  assert.equal(await s.until('constructed'), 'DataCloneError');
+  // the constructor keeps what it was made of, as compile does
+  assert.equal(await s.until('constructed'), 'cloned');
 });
 
 /** A page that logs whether it and its frame have the `SharedArrayBuffer`
@@ -258,7 +259,7 @@ test('a top-level document with COOP and COEP keeps the constructor for its grou
   assert.equal(await s.until('frame'), 'function true false');
 });
 
-test("a module the constructor made, whose bytes nothing kept, still posts: another cluster's frame hears a messageerror, and the sender throws nothing", async () => {
+test("a module the constructor made posts: another cluster's frame hears a messageerror, and the sender throws nothing", async () => {
   const s = await page(
     `<iframe src="${SUB}"></iframe><script>
       const f = document.querySelector('iframe');

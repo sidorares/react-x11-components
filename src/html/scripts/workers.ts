@@ -123,6 +123,7 @@ export interface PageWorkersSeams {
   log(level: string, text: string): void;
   userAgent: string;
   language: string;
+  globalPrivacyControl?: boolean;
   /** A worker asked for a connection its frozen document cannot hold
    *  (`freeze`): the document goes, as one the cache drops. */
   letGo(): void;
@@ -164,6 +165,7 @@ export interface WorkerThreadData {
   init: WorkerInit;
   userAgent: string;
   language: string;
+  globalPrivacyControl?: boolean;
   /** The port `importScripts` asks on, and the word it waits on. */
   sync: MessagePort;
   flag: SharedArrayBuffer;
@@ -504,7 +506,12 @@ function limitsKey(): string {
 }
 
 /** Start the spare, where there is none. */
+/** How many worker threads are loading their modules: the spare waits for
+ *  none to be (`threadFor`). */
+let threadsLoading = 0;
+
 function primeSpare(): void {
+  if (threadsLoading > 0) return;
   if (spareThread || !sparesOn) return;
   const { port1, port2 } = new MessageChannel();
   const source = threadSource();
@@ -612,18 +619,27 @@ function threadFor(
       up: false,
     };
   }
-  // the next spare is started once this worker's thread is up, never beside
-  // it: two threads loading their modules at once on a runner of two cores
-  // took a worker's first message past the five seconds a test gives it
-  // (canvas-text's and cross-origin-reads' workers, after #3522)
+  // the next spare is started once no worker's thread is loading, never
+  // beside one: threads loading their modules at once on a runner of two
+  // cores took a worker's first message past the five seconds a test gives
+  // it (canvas-text's and cross-origin-reads' workers, after #3522; the
+  // latter starts three workers in one task, so waiting for the first alone
+  // was not enough)
   if (got.up) primeSpare();
   else {
-    let primed = false;
+    threadsLoading += 1;
+    let done = false;
+    const settle = (): void => {
+      if (done) return;
+      done = true;
+      threadsLoading -= 1;
+      if (threadsLoading === 0) primeSpare();
+    };
     got.thread.on('message', (m: never) => {
-      if (primed || (m as FromWorker).kind !== 'up') return;
-      primed = true;
-      primeSpare();
+      if ((m as FromWorker).kind === 'up') settle();
     });
+    got.thread.on('error', settle);
+    got.thread.on('exit', settle);
   }
   armSpareTimer();
   return got;
@@ -726,7 +742,7 @@ export class PageWorkers implements PageWorkersLike {
       init.shared && init.origin !== 'null'
         ? this._seams.sharedWorkers?.()
         : undefined;
-    const key = `${init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const key = `${init.storage ?? init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
     const found = index?.get(key);
     if (found && found.owner._running.has(found.id)) {
       const id = ++this._seq;
@@ -760,6 +776,7 @@ export class PageWorkers implements PageWorkersLike {
       init,
       userAgent: this._seams.userAgent,
       language: this._seams.language,
+      globalPrivacyControl: this._seams.globalPrivacyControl === true,
       sync: port2,
       flag,
       frozen: this._frozen,

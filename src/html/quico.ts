@@ -335,6 +335,12 @@ function quicoSession(
         protocols: request.protocols,
         congestionControl: request.congestionControl,
         requireUnreliable: request.requireUnreliable,
+        // the streams the page anticipates the server opening, which quico
+        // lets it open from the start (its transport parameters)
+        anticipatedConcurrentIncomingUnidirectionalStreams:
+          request.anticipatedConcurrentIncomingUnidirectionalStreams,
+        anticipatedConcurrentIncomingBidirectionalStreams:
+          request.anticipatedConcurrentIncomingBidirectionalStreams,
         ...(hashes.length
           ? {
               serverCertificateHashes: hashes.map((h) => ({

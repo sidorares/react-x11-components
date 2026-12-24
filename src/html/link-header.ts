@@ -103,6 +103,11 @@ export function parseLinks(field: string): HeaderLink[] {
   return links;
 }
 
+/** The stand-in `<link>`s that stand for an Early Hints response's preloads
+ *  (HTML 7.4.6, "process early hint headers"), which a resource timing entry
+ *  names `initiatorType: "early-hints"`. */
+export const EARLY_HINT_LINKS = new WeakSet<object>();
+
 /** What a `<link>` an HTML `Link` header stands for may say, by parameter:
  *  the attributes "process link headers" reads (HTML 4.6.4). */
 export const LINK_HEADER_ATTRIBUTES = [

@@ -123,6 +123,7 @@ import {
   mediaMatches,
   namespaceAt,
   parseMediaQuery,
+  parseStylesheet,
   readIdent,
   specificityOf,
   startsIdent,
@@ -201,6 +202,8 @@ import {
   applyDeclaration,
   fontQuery,
   blockify,
+  inlinify,
+  inlinifiesChildren,
   holdsItems,
   settleAlign,
   settleButton,
@@ -267,6 +270,7 @@ import {
   CustomProps,
   countTree,
   customProperties,
+  type CustomReverts,
   hasIdentFunction,
   hasInherit,
   hasRandomItem,
@@ -297,6 +301,22 @@ import type {
   ShapeStyle,
   ShapeStyles,
 } from './shapes.js';
+
+/** The properties that pick a face, whose font-relative lengths are the
+ *  parent's (`ctxFont`). */
+const FONT_PARENT_UNITS = new Set([
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'font-width',
+  'font-size-adjust',
+  'font-feature-settings',
+  'font-variation-settings',
+  // and what names a palette or an alternate, as an `ident()` in it reads
+  // its lengths (WPT's using-font-relative-units-in-font-properties)
+  'font-palette',
+  'font-variant-alternates',
+]);
 
 /** Where a declaration came from. Higher wins before specificity is asked. */
 const enum Origin {
@@ -1182,6 +1202,10 @@ type PseudoElement =
   | 'slider-track'
   | 'file-selector-button'
   | 'backdrop'
+  | 'cue'
+  // a cue's WebVTT Node Objects, `::cue(selector)`, filed under the
+  // selector in its parentheses, which a node is matched against
+  | 'cue-node'
   | 'scroll-marker'
   | 'scroll-marker-group'
   | ScrollButton
@@ -1209,6 +1233,13 @@ interface KeptPart {
   style: ComputedStyle;
 }
 
+/** What a highlight rule at a shadow tree's edge is filed as among its
+ *  tree's lists, by the highlight's name (`highlightKey`): no pseudo-element
+ *  of `PseudoElement`'s has a space or a colon in it, so no two meet. */
+function highlightTarget(name: string): PseudoTarget {
+  return `highlight:${name}` as PseudoTarget;
+}
+
 /** A selector's trailing `::before`, `::after`, `::first-letter`,
  *  `::first-line`, `::marker`, `::selection`, `::placeholder`,
  *  `::backdrop`, `::file-selector-button`, `::target-text` or a
@@ -1220,7 +1251,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|cue|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1399,6 +1430,15 @@ const HIGHLIGHT_FIELD_LIST: readonly HighlightField[] = [
  * comes to is the computed style's to say (highlight-styling-004), and so
  * is a system colour (`Mark`, `MarkText`).
  */
+/** What of a `::selection` paints a selected SVG text's glyphs
+ *  (`svgSelectionPaint`). */
+const SVG_SELECTION_PROPS = new Set([
+  'fill',
+  'stroke',
+  'stroke-width',
+  'color',
+]);
+
 function highlightSets(candidates: readonly Candidate[]): {
   color: boolean;
   background: boolean;
@@ -1658,6 +1698,45 @@ const DECORATION_PROPS = new Set([
  * matches `p`; `p ::before` and `p > ::before` have nothing left of their
  * last compound and match any child, `p *` and `p > *`.
  */
+/** The properties `::cue` and `::cue()` take (WebVTT 8.2.1), each a name
+ *  or the start of a shorthand's longhands' names; every other declaration
+ *  of their rules is passed over. */
+const CUE_PROPERTIES =
+  /^(?:color|opacity|visibility|text-shadow|line-height|white-space|text-combine-upright|ruby-position|text-decoration|background|outline|font)(?:-|$)|^--/;
+
+/** The element a track's STYLE blocks match `::cue`'s originating element
+ *  against: no name, namespace, attribute or parent (`_embeddedInto`). */
+const EMBEDDED_ORIGIN = (() => {
+  const el = new DomElement('', {});
+  el.namespace = '';
+  return el;
+})();
+
+const CUE_ONLY = new WeakMap<Declaration[], Declaration[]>();
+const CUE_NODE_ONLY = new WeakMap<Declaration[], Declaration[]>();
+/** A candidate of a cue's rule with only what a cue takes of it; of a
+ *  `::cue(selector)` rule (`node`), not its `opacity`, which no engine
+ *  gives an object (WPT's not_allowed_properties). */
+function cueOnly(c: Candidate, node = false): Candidate {
+  const cache = node ? CUE_NODE_ONLY : CUE_ONLY;
+  let kept = cache.get(c.declarations);
+  if (!kept) {
+    kept = c.declarations.filter(
+      (d) =>
+        CUE_PROPERTIES.test(d.prop) && !(node && d.prop.startsWith('opacity')),
+    );
+    cache.set(c.declarations, kept);
+  }
+  if (kept.length === c.declarations.length) return c;
+  // `only` names a declaration by its place, which the filter moved; one
+  // it dropped leaves the candidate nothing
+  if (c.only < 0) return { ...c, declarations: kept };
+  const only = kept.indexOf(c.declarations[c.only]);
+  return only < 0
+    ? { ...c, declarations: [], only: -1 }
+    : { ...c, declarations: kept, only };
+}
+
 function splitPseudoElement(rule: StyleRule): {
   which: PseudoElement | 'highlight' | 'scroll-button';
   rule: StyleRule;
@@ -1667,6 +1746,18 @@ function splitPseudoElement(rule: StyleRule): {
   /** And the states after it, `enabled` or `disabled`, each. */
   states?: readonly string[];
 } | null {
+  // `::cue(selector)` (WebVTT 8.2.1): its argument is what a cue's node
+  // objects are matched against, whatever element it is of
+  const cue = /::cue\(\s*([^]*?)\s*\)$/i.exec(rule.selector);
+  if (cue && cue[1]) {
+    // `:past` and `:future` (WebVTT 8.2.2) are which side of the clock an
+    // object's timestamp is, which the builder writes on its stand-in as
+    // an attribute no cue's text can set (`cueNodes`)
+    const selector = cue[1]
+      .replace(/:past(?![\w-])/gi, '[-rx-past]')
+      .replace(/:future(?![\w-])/gi, '[-rx-future]');
+    return { which: 'cue-node', rule: { ...rule, selector } };
+  }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
   const head = rule.selector.slice(0, m.index);
@@ -5744,6 +5835,8 @@ export class Cascade {
     'slider-track': new RuleIndex(true),
     'file-selector-button': new RuleIndex(true),
     backdrop: new RuleIndex(true),
+    cue: new RuleIndex(true),
+    'cue-node': new RuleIndex(true),
     'scroll-marker': new RuleIndex(true),
     'scroll-marker-group': new RuleIndex(true),
     'scroll-button-block-start': new RuleIndex(true),
@@ -5802,6 +5895,18 @@ export class Cascade {
    *  with no inline drawing never files them. */
   private _geometryIndex: RuleIndex | null = null;
   private _geometryHover = false;
+  /** The rules that set a custom property, which a drawing's element that
+   *  reads one is asked (`_ruleCustoms`), filed the first time one is. */
+  private _customQueue: [
+    StyleRule,
+    ReturnType<typeof rightmostKey>,
+    number,
+    ((host: Element) => boolean) | null,
+  ][] = [];
+  private _customIndex: RuleIndex | null = null;
+  /** Whether a rule that gives a drawing's elements something reads a
+   *  custom property. */
+  private _shapesReadVars = false;
   private _shapeNeeds: ShapeNeeds | null = null;
   private _adapter!: CssSelectAdapter;
   /** The rules of the indexes by id, for `matchedRules`, made once asked. */
@@ -6326,6 +6431,9 @@ export class Cascade {
   /** The constructor's `quirks`. */
   readonly quirks: boolean;
   private _mapFamilies: ((list: string) => string) | undefined;
+  /** `_mapFamilies` for a drawing's rules, which notes what it maps as
+   *  wanted. */
+  private _shapeFamilies: ((list: string) => string) | undefined;
   /** Whether any declaration has a length in `lh` or `rlh`: only then is
    *  the line height settled ahead of the declarations that read it. */
   /** The element whose style is being computed (`_cascadeStyle`). */
@@ -6426,6 +6534,10 @@ export class Cascade {
    *  `<picture>` chose where that has either (`ImageSources`), and the
    *  `<img>` where none says otherwise. */
   dimensionSource: ((img: Element) => Element) | null = null;
+  /** What a presentational hint's URL resolves to, against the document's
+   *  base and in its encoding (HTML 2.4.2, "encoding-parse a URL"): a
+   *  `background` attribute's. The node sets it; null leaves it as written. */
+  hintUrl: ((url: string) => string) | null = null;
   /** Whether a `content-visibility: auto` element is not relevant to the
    *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
    *  style is its own alone (`_running`). */
@@ -6514,6 +6626,16 @@ export class Cascade {
     this._families = families;
     this._mapFamilies = families
       ? (list: string) => families.map(list)
+      : undefined;
+    // a drawing's text holds no computed style, so what its rules name is
+    // wanted as it is mapped, or a face only a drawing sets text in is
+    // never asked for
+    this._shapeFamilies = families
+      ? (list: string) => {
+          const mapped = families.map(list);
+          families.want?.(mapped);
+          return mapped;
+        }
       : undefined;
     this.look = look;
     this._documentElement = documentElement;
@@ -6825,6 +6947,9 @@ export class Cascade {
     this._geometryQueue = before._geometryQueue;
     this._geometryIndex = before._geometryIndex;
     this._geometryHover = before._geometryHover;
+    this._customQueue = before._customQueue;
+    this._customIndex = before._customIndex;
+    this._shapesReadVars = before._shapesReadVars;
     this._filed = before._filed;
     this._restated = before._restated;
     this._mediaOutsideRules = before._mediaOutsideRules;
@@ -7013,12 +7138,17 @@ export class Cascade {
           declaresShape(rule.declarations)
         ) {
           this._shapes.add(rule, key, scope);
+          if (readsVars(rule.declarations)) this._shapesReadVars = true;
         } else if (
           rule.order >= 0 &&
           (key.kind !== 'tag' || GEOMETRY_TAGS.has(key.name)) &&
           declaresGeometry(rule.declarations)
         ) {
           this._queueGeometry(rule, key, scope, null);
+          if (readsVars(rule.declarations)) this._shapesReadVars = true;
+        }
+        if (rule.order >= 0 && declaresCustom(rule.declarations)) {
+          this._queueCustom(rule, key, scope, null);
         }
       }
       if (noted) continue;
@@ -7849,6 +7979,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (hints.length) {
       // above the user agent's rules, as the cascade has them
@@ -8678,13 +8809,23 @@ export class Cascade {
    */
   private _addScoped(rule: StyleRule, rules: TreeRules): boolean | 'also' {
     const pseudo = splitPseudoElement(rule);
-    // a custom highlight's is the document's, by its name, wherever it is,
-    // and a scroll button's is filed by its directions, as the document's
-    if (pseudo?.which === 'highlight' || pseudo?.which === 'scroll-button') {
+    // a highlight's is the document's, by its name, wherever it is — but
+    // a part's or a slotted element's, which no index matches, is filed
+    // with them by its name (`highlightTarget`) — and a scroll button's is
+    // filed by its directions, as the document's
+    if (
+      pseudo?.which === 'scroll-button' ||
+      (pseudo?.which === 'highlight' &&
+        readPart(pseudo.rule.selector) === undefined &&
+        readSlotted(pseudo.rule.selector) === undefined)
+    ) {
       return false;
     }
     if (pseudo) this._restated.push(pseudo.rule, rule);
-    const which: PseudoTarget = pseudo?.which ?? '';
+    const which: PseudoTarget =
+      pseudo?.which === 'highlight'
+        ? highlightTarget(pseudo.name!)
+        : (pseudo?.which ?? '');
     const subject = pseudo?.rule ?? rule;
     const selector = subject.selector;
     const shadow = rules !== this._document;
@@ -8767,11 +8908,16 @@ export class Cascade {
         declaresShape(subject.declarations)
       ) {
         this._shapes.add(derived, key, rules.id, test);
+        if (readsVars(subject.declarations)) this._shapesReadVars = true;
       } else if (
         (key.kind !== 'tag' || GEOMETRY_TAGS.has(key.name)) &&
         declaresGeometry(subject.declarations)
       ) {
         this._queueGeometry(derived, key, rules.id, test);
+        if (readsVars(subject.declarations)) this._shapesReadVars = true;
+      }
+      if (declaresCustom(subject.declarations)) {
+        this._queueCustom(derived, key, rules.id, test);
       }
     }
     // what its host is asked can test the state too, `:host(:hover) .x`
@@ -9015,7 +9161,14 @@ export class Cascade {
         pushRule(out, r.rule, Origin.Author, inner.depth, shadow, proximity);
       }
     }
-    for (let slot = assignedSlot(el); slot; slot = assignedSlot(slot)) {
+    // a slot assigned to a slot is flattened through, and no `::slotted()`
+    // matches it, only what it holds (CSS Scoping 1, 3.2.2)
+    const isSlot = tagOf(el) === 'slot' && !isForeign(el);
+    for (
+      let slot = isSlot ? null : assignedSlot(el);
+      slot;
+      slot = assignedSlot(slot)
+    ) {
       const where = this._treeInfo(slot);
       for (const r of where.rules.slotted) {
         if (
@@ -9200,7 +9353,13 @@ export class Cascade {
    *  come to for `el`: a container's, in what a query of it compares
    *  (`_ask`), as much as the element being styled's. */
   private _countedAt(el: Element | null, value: string): string {
-    const siblings = el ? elementParent(el)?.children : undefined;
+    // a shadow root's children are siblings of one another as an
+    // element's are (WPT's calc-sibling-function-in-shadow-dom)
+    const siblings = !el
+      ? undefined
+      : el.parent instanceof ShadowRoot
+        ? el.parent.children
+        : elementParent(el)?.children;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
     let count = 0;
@@ -9419,6 +9578,13 @@ export class Cascade {
       size,
       (name) => style.custom?.get(name),
       (text) => {
+        // a `var()` in a length it compares with is the container's too
+        // (WPT's var-evaluation, w3c/csswg-drafts#8088)
+        if (hasVar(text)) {
+          const out = substitute(text, style.custom ?? this._registeredBase);
+          if (out === null) return null;
+          text = out;
+        }
         // a query's relative lengths are the container's (3.2), and its
         // lengths at the container's zoom, since its size is: a query is
         // in the container's CSS pixels (CSS Viewport 1, 5)
@@ -9538,7 +9704,14 @@ export class Cascade {
     if (!stylesOf) return null;
     for (let at = self ? el : flatParentOf(el); at; at = flatParentOf(at)) {
       const style = stylesOf(at);
-      if (!style) continue;
+      if (!style) {
+        // an element of a drawing has no style of its own here, and one
+        // that declares itself a size container is the container a size
+        // query finds, which takes no size containment and never matches
+        // (WPT's never-match-container)
+        if (query.axes && this._drawingContainer(at, query)) return null;
+        continue;
+      }
       if (
         query.name !== null &&
         !` ${style.containerName} `.includes(` ${query.name} `)
@@ -9558,6 +9731,28 @@ export class Cascade {
       return [at, style];
     }
     return null;
+  }
+
+  /** Whether an element with no style, an SVG one in a drawing, declares
+   *  itself a container a size query would find: its last `container-type`
+   *  or `container` declaration a size one, and its name the query's. */
+  private _drawingContainer(el: Element, query: ContainerQuery): boolean {
+    if (namespaceOf(el) !== SVG_NS) return false;
+    let type = 'normal';
+    let names = '';
+    for (const d of this.declarationsOf(el).normal) {
+      const prop = d.prop.toLowerCase();
+      const v = d.value.trim().toLowerCase();
+      if (prop === 'container-type') type = v;
+      else if (prop === 'container-name') names = v;
+      else if (prop === 'container') {
+        const [n, t] = v.split('/');
+        names = n.trim();
+        type = t?.trim() ?? 'normal';
+      }
+    }
+    if (type !== 'size' && type !== 'inline-size') return false;
+    return query.name === null || ` ${names} `.includes(` ${query.name} `);
   }
 
   /** Whether any rule styles a `::scroll-button()`, whose state the
@@ -9760,6 +9955,9 @@ export class Cascade {
     const own = new Map<string, string>();
     // what a transition run from an attr()-tainted value set (`tainted`)
     let tainted: Set<string> | null = null;
+    // what a `revert-layer` and a `revert-rule` a fallback comes to roll
+    // back to, by property (`customProperties`' `reverts`)
+    let reverts: Map<string, CustomReverts> | null = null;
     if (resets) {
       for (const [name, initial] of resets) own.set(name, initial ?? 'initial');
     }
@@ -9779,6 +9977,19 @@ export class Cascade {
           own.set(d.prop, d.value);
           if (d.tainted) (tainted ??= new Set()).add(d.prop);
           else tainted?.delete(d.prop);
+          // a `var()` whose fallback may come to a `revert-layer` or a
+          // `revert-rule` rolls back as one written there does, which only
+          // its substitution can tell (WPT's revert-layer-in-fallback)
+          if (REVERT_IN_FALLBACK.test(d.value) && d.value.includes('var(')) {
+            before ??= customBefore(candidates, c, resets);
+            (reverts ??= new Map()).set(d.prop, {
+              layer:
+                customUnder(d.prop, candidates, c) ??
+                resets?.get(d.prop) ??
+                undefined,
+              rule: before.get(d.prop),
+            });
+          } else reverts?.delete(d.prop);
           continue;
         }
         // what the layers under this one say, and nothing where they say
@@ -9802,6 +10013,8 @@ export class Cascade {
       withAttributes,
       this._registered,
       tainted,
+      null,
+      reverts,
     );
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
@@ -9986,6 +10199,14 @@ export class Cascade {
       fallbackFamily: () => this.initial.fontFamily,
       families: families ? (list) => families.map(list) : this._mapFamilies,
     });
+    // a canvas with no style to go by takes `math` as `medium`, as every
+    // engine does, where the context's 10px is only what its relative units
+    // are of (WPT's canvas.2d.disconnected-font-size-math)
+    if (!parent && style.fontSizeMath) {
+      style.fontSize =
+        keywordFontSize('medium', above.fontSize, this.initial.fontSize) ??
+        style.fontSize;
+    }
     style.lineHeight = 'normal';
     style.lineHeightIsLength = false;
     return style;
@@ -10891,6 +11112,203 @@ export class Cascade {
     return style;
   }
 
+  /**
+   * The style of a media element's `::cue` (WebVTT 8.2.1): what the rules
+   * for it make of the cue's text, inheriting from the element, which the
+   * builder gives the root of each cue it shows (`_cues` in boxes.ts). Its
+   * `vw` and `vh` are the video's (WebVTT 7.4), so the default `5vh` is a
+   * twentieth of the video's height, and not of the window's: `video` is
+   * its size in device pixels, which the viewport stands at while it is
+   * computed.
+   */
+  cueStyleFor(
+    el: Element,
+    elementStyle: ComputedStyle,
+    video: { width: number; height: number },
+    /** The cue's root as `::cue(selector)` matches it: `*`, `:root`, and
+     *  `#id` of the cue's identifier (WebVTT 8.2.1). */
+    root: Element | null = null,
+    /** The CSS of its track's STYLE blocks. */
+    styles: readonly string[] = [],
+  ): ComputedStyle {
+    const width = this._viewportWidth;
+    const height = this._viewportHeight;
+    this._viewportWidth = video.width;
+    this._viewportHeight = video.height;
+    try {
+      return this._cueStyle(el, elementStyle, root, styles);
+    } finally {
+      this._viewportWidth = width;
+      this._viewportHeight = height;
+    }
+  }
+
+  private _cueStyle(
+    el: Element,
+    elementStyle: ComputedStyle,
+    root: Element | null,
+    styles: readonly string[],
+  ): ComputedStyle {
+    const index = this._pseudo.cue;
+    const candidates: Candidate[] = [];
+    if (index.size > 0 && index.reaches(el)) {
+      this._matchInto(index, el, candidates);
+    }
+    const nodes = this._pseudo['cue-node'];
+    if (root && nodes.size > 0) {
+      const ofRoot: Candidate[] = [];
+      this._matchInto(nodes, root, ofRoot);
+      for (const c of ofRoot) candidates.push(cueOnly(c, true));
+    }
+    if (this._scoped && this._scopedPseudos.has('cue')) {
+      this._scopedInto(el, 'cue', candidates);
+    }
+    if (styles.length) this._embeddedInto(styles, root, true, candidates);
+    candidates.sort(byCascade);
+    return this._computeStyle(
+      el,
+      elementStyle,
+      false,
+      candidates.map((c) => cueOnly(c)),
+      false,
+      null,
+    );
+  }
+
+  /**
+   * The style of one of a cue's WebVTT Node Objects (WebVTT 8.2.1): what
+   * the `::cue(selector)` rules whose selector matches `node` make of it,
+   * inheriting from `parent`. `node` stands for the object — its name
+   * (`c`, `i`, `b`, `u`, `v`, `lang`, `ruby`, `rt`), its classes, a voice's
+   * `voice` and a language's `lang` — in a tree of its own, and `el` is the
+   * video it is shown over. Its `vw` and `vh` are the video's.
+   */
+  cueNodeStyleFor(
+    el: Element,
+    node: Element,
+    parent: ComputedStyle,
+    video: { width: number; height: number },
+    styles: readonly string[] = [],
+  ): ComputedStyle {
+    const width = this._viewportWidth;
+    const height = this._viewportHeight;
+    this._viewportWidth = video.width;
+    this._viewportHeight = video.height;
+    try {
+      const index = this._pseudo['cue-node'];
+      const candidates: Candidate[] = [];
+      if (index.size > 0) this._matchInto(index, node, candidates);
+      if (styles.length) this._embeddedInto(styles, node, false, candidates);
+      candidates.sort(byCascade);
+      return this._computeStyle(
+        el,
+        parent,
+        false,
+        candidates.map((c) => cueOnly(c, true)),
+        false,
+        null,
+      );
+    } finally {
+      this._viewportWidth = width;
+      this._viewportHeight = height;
+    }
+  }
+
+  /**
+   * The rules of a track's STYLE blocks a cue's root (`root`, where the
+   * rule may have no argument) or one of its objects takes, as candidates
+   * past the page's at their level, normal or `!important` (WPT's
+   * embedded_style_cascade_priority and its layer twin). The compound
+   * before `::cue` is matched against an element with no name, namespace,
+   * attribute or parent, which the cue's pseudo-elements stand on: so
+   * `:not(video)::cue` and `*|*::cue(b)` match, and `video::cue` or
+   * `* ::cue(i)` do not (WebVTT 6.1's "hypothetical document").
+   */
+  private _embeddedInto(
+    styles: readonly string[],
+    stand: Element | null,
+    root: boolean,
+    out: Candidate[],
+  ): void {
+    const width = this.viewportWidth / this.scale;
+    const height = this.viewportHeight / this.scale;
+    for (const text of styles) {
+      for (const rule of this._embeddedRules(text)) {
+        const cue = /^([^]*?)::cue(?:\(\s*([^]*?)\s*\))?$/i.exec(
+          rule.selector.replace(/^\s+|\s+$/g, ''),
+        );
+        if (!cue) continue;
+        const [, origin, arg] = cue;
+        if (arg === undefined ? !root : !stand) continue;
+        if (
+          !mediaMatches(
+            rule.media,
+            width,
+            this.preferredScheme,
+            height,
+            this.scale,
+            this.reducedMotion,
+            this.scripting,
+            this.screen,
+            this.display,
+          )
+        ) {
+          continue;
+        }
+        // white space before `::cue` is a descendant combinator: `* ::cue`
+        // is the pseudo-element of an element inside another
+        const of = /\s$/.test(origin) && origin.trim() ? `${origin}*` : origin;
+        if (of.trim() && !this._embeddedMatch(of, EMBEDDED_ORIGIN)) continue;
+        if (arg !== undefined && !this._embeddedMatch(arg, stand!)) continue;
+        const at = out.length;
+        pushRule(out, rule, Origin.Author);
+        for (let i = at; i < out.length; i += 1) {
+          const c = cueOnly(out[i], arg !== undefined);
+          // the far end of its level: an outer context's normal
+          // declarations win, and an inner one's `!important` ones
+          out[i] = {
+            ...c,
+            context: c.origin === Origin.AuthorImportant ? 1 : -1,
+          };
+        }
+      }
+    }
+  }
+
+  private readonly _embeddedSheets = new Map<string, StyleRule[]>();
+  private readonly _embeddedMatchers = new Map<
+    string,
+    ((el: Element) => boolean) | null
+  >();
+
+  private _embeddedRules(text: string): StyleRule[] {
+    let rules = this._embeddedSheets.get(text);
+    if (!rules) {
+      // a URL in one is a `data:` URL, or nothing: no STYLE block fetches
+      // (WebVTT 6.1, and WPT's embedded_style_urls), so a declaration
+      // naming another is dropped as one that does not parse
+      rules = parseStylesheet(text).rules.map((rule) => {
+        const kept = rule.declarations.filter(
+          (d) => !/url\(\s*(?!['"]?\s*data:)/i.test(d.value),
+        );
+        return kept.length === rule.declarations.length
+          ? rule
+          : { ...rule, declarations: kept };
+      });
+      this._embeddedSheets.set(text, rules);
+    }
+    return rules;
+  }
+
+  private _embeddedMatch(selector: string, el: Element): boolean {
+    let match = this._embeddedMatchers.get(selector);
+    if (match === undefined) {
+      match = this._compile(selector);
+      this._embeddedMatchers.set(selector, match);
+    }
+    return !!match && match(el);
+  }
+
   backdropStyleFor(el: Element, elementStyle: ComputedStyle): ComputedStyle {
     const index = this._pseudo.backdrop;
     const candidates: Candidate[] = [];
@@ -10928,11 +11346,8 @@ export class Cascade {
    * a `::before` — which the builder has not reached yet.
    */
   firstLetterRules(el: Element): FirstLetterRules | null {
-    const index = this._pseudo['first-letter'];
-    if (!index.size || !index.reaches(el)) return null;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.length) return null;
+    const candidates = this._pseudoCandidates(el, 'first-letter');
+    if (!candidates?.length) return null;
     candidates.sort(byCascade);
     return { el, candidates };
   }
@@ -10940,13 +11355,39 @@ export class Cascade {
   /** Whether any rule styles a `::first-line`: a document with none asks
    *  nothing more of its blocks. */
   get hasFirstLine(): boolean {
-    return this._pseudo['first-line'].size > 0;
+    return (
+      this._pseudo['first-line'].size > 0 ||
+      (this._scoped && this._scopedPseudos.has('first-line'))
+    );
+  }
+
+  /**
+   * The rules that reach an element's `::first-line`, `::first-letter` or
+   * `::selection`: the indexed ones, and those at a shadow tree's edges,
+   * a `::part()`'s or a `::slotted()`'s, which no index holds (CSS Shadow
+   * Parts 1, 4.2). Null where neither could reach it.
+   */
+  private _pseudoCandidates(
+    el: Element,
+    which: 'first-line' | 'first-letter' | 'selection',
+  ): Candidate[] | null {
+    const index = this._pseudo[which];
+    const indexed = index.size > 0 && index.reaches(el);
+    const edges = this._scoped && this._scopedPseudos.has(which);
+    if (!indexed && !edges) return null;
+    const candidates: Candidate[] = [];
+    if (indexed) this._matchInto(index, el, candidates);
+    if (edges) this._scopedInto(el, which, candidates);
+    return candidates;
   }
 
   /** Whether any rule styles a `::first-letter`, which a block's letter is
    *  looked for through its first blocks for (`buildSubtrees`). */
   get hasFirstLetter(): boolean {
-    return this._pseudo['first-letter'].size > 0;
+    return (
+      this._pseudo['first-letter'].size > 0 ||
+      (this._scoped && this._scopedPseudos.has('first-letter'))
+    );
   }
 
   /**
@@ -11006,7 +11447,10 @@ export class Cascade {
   /** Whether any rule styles a `::selection`: a document with none draws
    *  a selection in the palette's colour, and asks nothing. */
   get hasSelection(): boolean {
-    return this._pseudo.selection.size > 0;
+    return (
+      this._pseudo.selection.size > 0 ||
+      (this._scoped && this._scopedPseudos.has('selection'))
+    );
   }
 
   /**
@@ -11028,10 +11472,8 @@ export class Cascade {
     style: ComputedStyle,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
-    const index = this._pseudo.selection;
-    if (!index.size || !index.reaches(el)) return parent;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
+    const candidates = this._pseudoCandidates(el, 'selection');
+    if (!candidates?.length) return parent;
     candidates.sort(byCascade);
     const { color, background, decorated } = highlightSets(candidates);
     if (!color && !background && !decorated) return parent;
@@ -11056,6 +11498,41 @@ export class Cascade {
       ),
       decoration,
     };
+  }
+
+  /**
+   * What a `::selection` gives an SVG text content element's glyphs: its
+   * `fill`, `stroke` and `stroke-width`, and its `color` as the fill where
+   * it sets none, as Chrome paints selected SVG text (WPT's css-pseudo/
+   * svg-text-selection-002, -fill-only and textpath-selection-011). Each
+   * from the nearest element up the chain whose rules set it, as a
+   * highlight inherits (CSS Pseudo 4, 3.5). Null where none is set.
+   */
+  svgSelectionPaint(el: Element): Record<string, string> | null {
+    const index = this._pseudo.selection;
+    if (!index.size) return null;
+    const out: Record<string, string> = {};
+    for (let at: Element | null = el; at;) {
+      if (index.reaches(at)) {
+        const candidates: Candidate[] = [];
+        this._matchInto(index, at, candidates);
+        candidates.sort(byCascade);
+        const own: Record<string, string> = {};
+        for (const c of candidates) {
+          for (const d of c.declarations) {
+            if (SVG_SELECTION_PROPS.has(d.prop)) own[d.prop] = d.value;
+          }
+        }
+        for (const [prop, value] of Object.entries(own)) {
+          if (!(prop in out)) out[prop] = value;
+        }
+      }
+      const up: AnyNode | null = at.parent;
+      at = up && 'attribs' in up ? (up as Element) : null;
+    }
+    if (!out.fill && out.color) out.fill = out.color;
+    delete out.color;
+    return Object.keys(out).length ? out : null;
   }
 
   /** Whether any rule styles a custom highlight or `::target-text`
@@ -11132,6 +11609,15 @@ export class Cascade {
     if (index?.size && index.reaches(el)) {
       this._matchInto(index, el, out);
       reached = true;
+    }
+    // a `::part()`'s or a `::slotted()`'s highlight, at a shadow tree's
+    // edges, which no index holds (CSS Shadow 1, 4.2.1: WPT's
+    // pseudo-elements-after-part)
+    const edge = key === SELECTION ? 'selection' : highlightTarget(key);
+    if (this._scoped && this._scopedPseudos.has(edge)) {
+      const before = out.length;
+      this._scopedInto(el, edge, out);
+      if (out.length > before) reached = true;
     }
     // a custom highlight's, which `::highlight(*)` names: none of the
     // user agent's, whose names start with a space
@@ -11352,11 +11838,8 @@ export class Cascade {
    * when no rule reaches it (CSS 2.1 5.12.1).
    */
   firstLineStyle(el: Element, style: ComputedStyle): ComputedStyle | null {
-    const index = this._pseudo['first-line'];
-    if (!index.size || !index.reaches(el)) return null;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.length) return null;
+    const candidates = this._pseudoCandidates(el, 'first-line');
+    if (!candidates?.length) return null;
     candidates.sort(byCascade);
     const line = this._computeStyle(el, style, false, candidates);
     // an inline box, whatever the rules say of its `display`, its `float`
@@ -11411,6 +11894,10 @@ export class Cascade {
     style: ComputedStyle,
     unit: string,
     rootStyle: ComputedStyle | null = null,
+    /** Whose length it is, which its container units are of: the content
+     *  box of the nearest size container above it (CSS Conditional 5,
+     *  3.1), where with none they were the viewport's. */
+    el: Element | null = null,
   ): number | null {
     const zoom = style.effectiveZoom;
     const root = rootStyle ?? this._root ?? this.initial;
@@ -11433,6 +11920,14 @@ export class Cascade {
       rcap: () => this._capOf(root) * rootZoom,
       rch: () => this._chIn(root, root) * rootZoom,
       ric: () => this._icIn(root, root) * rootZoom,
+      ...(el && {
+        // a script's measure, which notes no read of a container's
+        cq: (axis: 'inline' | 'block') => {
+          const query = axis === 'inline' ? CQ_INLINE : CQ_BLOCK;
+          const found = this._containerFor(query, el, false, true);
+          return this._unitBasis(query, found ? this._sizeOf(found[0]) : null);
+        },
+      }),
     };
     const len = parseLength(`1${unit}`, ctx);
     this._faceRead = read;
@@ -11830,6 +12325,7 @@ export class Cascade {
         style.animationTimeline,
         style.animationRangeStart,
         style.animationRangeEnd,
+        compositionsOf(style),
       );
       animated = fieldsAnimatedBy(samples, style);
       if (samples) {
@@ -12121,7 +12617,9 @@ export class Cascade {
       if (mode === 'replace' || own === null || underValue === null) {
         return own;
       }
-      return addRegistered(syntax, underValue, own);
+      // a value that cannot be added onto what is under it replaces it, as
+      // a frame of another type does (CSS Properties and Values 1, 5.1)
+      return addRegistered(syntax, underValue, own) ?? own;
     };
     const a = end(span.from);
     const b = end(span.to);
@@ -12131,7 +12629,7 @@ export class Cascade {
     if (value !== null && times > 0 && lastFrame) {
       const last = styleAt(lastFrame).custom?.read(prop);
       for (let i = 0; i < times && value !== null && last; i += 1) {
-        value = addRegistered(syntax, value, last, true);
+        value = addRegistered(syntax, value, last, true) ?? value;
       }
     }
     return value;
@@ -12689,6 +13187,18 @@ export class Cascade {
     // `font-size` is its size (CSS Values 4, 6.1.1): read as the element's,
     // `line-height: 2lh` doubled itself in each pass that set it
     const ctxLine: UnitContext = { ...ctx, lh: ctxParent.lh };
+    // and a font-relative length in what picks the face, a weight, a slant,
+    // a width, an adjustment or a feature's value, is the parent's, or its
+    // face would be measured in itself (CSS Properties and Values 1, 6.1,
+    // w3c/csswg-drafts#8169)
+    const ctxFont: UnitContext = {
+      ...ctx,
+      em: ctxParent.em,
+      ex: ctxParent.ex,
+      cap: ctxParent.cap,
+      ch: ctxParent.ch,
+      ic: ctxParent.ic,
+    };
     // the line height, which an `lh` in any other declaration reads, ahead
     // of them — a `font` sets one too — and read as it is then, for the
     // same reason as the face: set again with the rest, in its place among
@@ -12743,7 +13253,11 @@ export class Cascade {
           style,
           parentStyle,
           d,
-          d.prop === 'line-height' ? ctxLine : ctx,
+          d.prop === 'line-height'
+            ? ctxLine
+            : FONT_PARENT_UNITS.has(d.prop)
+              ? ctxFont
+              : ctx,
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
@@ -12859,6 +13373,8 @@ export class Cascade {
       style.float = 'none';
     }
     blockify(style, inFlexContainer || (own && root));
+    // and what a ruby holds is inlinified (CSS Ruby 1, 2.1)
+    if (!root && inlinifiesChildren(parentStyle)) inlinify(style);
     // no box of its own, so what it holds is the items of the box around it
     // (`holdsItems`), but in a `-webkit-box`, which blockifies nothing in a
     // browser and is a flex box here alone
@@ -13479,6 +13995,69 @@ export class Cascade {
     this._geometryIndex?.add(rule, key, scope, host);
   }
 
+  /** A rule that sets a custom property, filed now where the index is
+   *  made and kept for it where it is not (`_customRules`). */
+  private _queueCustom(
+    rule: StyleRule,
+    key: ReturnType<typeof rightmostKey>,
+    scope: number,
+    host: ((host: Element) => boolean) | null,
+  ): void {
+    this._customQueue.push([rule, key, scope, host]);
+    this._customIndex?.add(rule, key, scope, host);
+  }
+
+  /** The rules that set a custom property, filed (`_customQueue`). */
+  private get _customRules(): RuleIndex {
+    let index = this._customIndex;
+    if (!index) {
+      index = this._customIndex = this._newIndex();
+      for (const [rule, key, scope, host] of this._customQueue) {
+        index.add(rule, key, scope, host);
+      }
+    }
+    return index;
+  }
+
+  /**
+   * The custom properties a drawing's element sets, by its rules and then
+   * its `style`, in cascade order, or null for none: what a `var()` in it,
+   * and in what it holds, is substituted against, as an HTML element's
+   * custom properties are its rules' (`ownCustoms` is its `style`'s). A
+   * rule that sets one on a shape, `rect { --length: 100px }`, was read by
+   * no element of the drawing, and its `width="var(--length)"` was none.
+   */
+  private _ruleCustoms(
+    el: Element,
+    inCopy: boolean,
+  ): Map<string, string> | null {
+    const candidates: Candidate[] = [];
+    this._matchInto(
+      this._customRules,
+      el,
+      candidates,
+      undefined,
+      undefined,
+      inCopy,
+    );
+    const inline = ownCustoms(el);
+    if (!candidates.length) return inline;
+    candidates.sort(byCascade);
+    let out: Map<string, string> | null = null;
+    let important: Map<string, string> | null = null;
+    for (const c of candidates) {
+      for (const d of pick(c)) {
+        if (!d.custom) continue;
+        if (d.important) (important ??= new Map()).set(d.prop, d.value);
+        else (out ??= new Map()).set(d.prop, d.value);
+      }
+    }
+    if (inline) for (const [k, v] of inline) (out ??= new Map()).set(k, v);
+    if (important)
+      for (const [k, v] of important) (out ??= new Map()).set(k, v);
+    return out;
+  }
+
   /** The rules of geometry alone, filed (`_geometryQueue`). */
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
@@ -13561,6 +14140,12 @@ export class Cascade {
     const geometry = this._geometryQueue.length ? this._geometry : null;
     const vars = !index.size && !geometry ? drawingVars(root, byId) : true;
     if (!vars) return null;
+    // and the custom properties a rule sets on an element in it, where the
+    // drawing reads one (`_ruleCustoms`): a page that sets them on `*`
+    // asks them of no drawing that reads none
+    const ruleCustoms =
+      this._customQueue.length > 0 &&
+      (this._shapesReadVars || drawingVars(root, byId));
     // The rules kept by a class or an id are asked of the elements with
     // that name. The rest — `.dark .logo path`, `.menu [aria-hidden]` — are
     // asked of every `<path>`, or of every element, and nearly all of them
@@ -13734,7 +14319,7 @@ export class Cascade {
           zoom,
           initial: this.initial,
           systemColors: this._systemColors,
-          families: this._mapFamilies,
+          families: this._shapeFamilies,
         },
       };
       let own: Record<string, string> | null = null;
@@ -13796,6 +14381,17 @@ export class Cascade {
               (raw === null ? null : shapeFont(raw, ctx)) ??
               (d.vars ? shapeFont('unset', ctx) : null);
             if (set) Object.assign((own ??= {}), set);
+            continue;
+          }
+          if (d.prop === 'marker') {
+            // a shorthand for the three markers, each set to its value
+            const one =
+              (raw === null ? null : shapeValue('marker-start', raw, ctx)) ??
+              (d.vars ? shapeValue('marker-start', 'unset', ctx) : null);
+            if (one !== null) {
+              own ??= {};
+              own['marker-start'] = own['marker-mid'] = own['marker-end'] = one;
+            }
             continue;
           }
           let value: string | null;
@@ -13903,7 +14499,11 @@ export class Cascade {
       if (el !== root) {
         const id = el.attribs.id;
         if (id && !ids?.has(id)) (ids ??= new Map()).set(id, el);
-        const set = vars ? ownCustoms(el) : null;
+        const set = !vars
+          ? null
+          : ruleCustoms
+            ? this._ruleCustoms(el, false)
+            : ownCustoms(el);
         if (set) {
           const parent = el.parent && isTag(el.parent) ? el.parent : root;
           (customs ??= new Map()).set(
@@ -14150,8 +14750,14 @@ export class Cascade {
       return true;
     };
     // the user agent's rules are for what it knows: in an XML document a
-    // `<div>` in no namespace is an inline box like any name nobody knows
-    const unknown = this.xml && tagOf(el) === '';
+    // `<div>` in no namespace is an inline box like any name nobody knows,
+    // and so, in any document, is a `<button>` a script made in a namespace
+    // none of its languages is (WPT's css-ui/appearance-auto-non-html-
+    // namespace-001), which the HTML sheet's rules framed as a button. Not
+    // one in no namespace, a WebVTT cue's objects among them, which the
+    // user agent's `::cue` rules style (WebVTT 8.2.1)
+    const unknown =
+      (this.xml || !!(el as Element).namespace) && tagOf(el) === '';
     const consider = (bucket: IndexedRule[] | undefined): void => {
       if (!bucket) return;
       for (const indexed of bucket) {
@@ -14379,6 +14985,7 @@ export class Cascade {
       el,
       this.dimensionSource,
       this.frameElement,
+      this.hintUrl,
     );
     if (
       !this.directionHinted &&
@@ -15166,6 +15773,8 @@ const PSEUDOS = {
   // a media element muted, by its attribute or a page's script (`isMuted`)
   muted: (el: Element) => isMuted(el),
   'volume-locked': (_el: Element) => false,
+  // a WebXR DOM overlay's root: no session here shows one
+  'xr-overlay': (_el: Element) => false,
   // the document's fullscreen element (`isFullscreen`, Fullscreen 2, 4)
   fullscreen: (el: Element) => isFullscreen(el),
   // the document's Picture-in-Picture element (Picture-in-Picture, 4.4)
@@ -15465,6 +16074,9 @@ function usesVars(declarations: readonly Declaration[]): boolean {
 const ATTR_IN = /(?:^|[^\w-])attr\(/i;
 const REVERT = /^\s*revert\s*$/i;
 const REVERT_LAYER = /^\s*revert-layer\s*$/i;
+
+/** A `revert-layer` or a `revert-rule` anywhere in a value. */
+const REVERT_IN_FALLBACK = /(?<![\w-])revert-(?:layer|rule)(?![\w-])/i;
 const REVERT_RULE = /^\s*revert-rule\s*$/i;
 
 /**
@@ -15745,7 +16357,17 @@ function shapeClipAttribute(el: Element): string | undefined {
 }
 
 const INLINE_MOTION =
-  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?)\s*:/i;
+  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?|offset-(?:path|distance|rotate|anchor|position))\s*:/i;
+
+/** A style's `animation-composition` as a list, from its passive record,
+ *  empty where it is all `replace`. */
+function compositionsOf(
+  style: ComputedStyle,
+): readonly ('replace' | 'add' | 'accumulate')[] {
+  const written = style.passive['animation-composition'];
+  if (!written || written === 'replace') return [];
+  return written.split(', ') as ('replace' | 'add' | 'accumulate')[];
+}
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One
@@ -15797,6 +16419,18 @@ function declaresShape(declarations: readonly Declaration[]): boolean {
       return true;
     }
   }
+  return false;
+}
+
+/** Whether declarations set a custom property. */
+function declaresCustom(declarations: readonly Declaration[]): boolean {
+  for (const d of declarations) if (d.custom) return true;
+  return false;
+}
+
+/** Whether a declaration reads a custom property. */
+function readsVars(declarations: readonly Declaration[]): boolean {
+  for (const d of declarations) if (d.vars) return true;
   return false;
 }
 
@@ -16381,6 +17015,7 @@ function presentationHints(
   el: Element,
   dimensionSource: ((img: Element) => Element) | null = null,
   frameElement: Element | null = null,
+  hintUrl: ((url: string) => string) | null = null,
 ): Declaration[] {
   const out: Declaration[] = [];
   const tag = tagOf(el);
@@ -16475,7 +17110,8 @@ function presentationHints(
   if (BACKGROUNDS.has(tag)) {
     const background = attr(el, 'background')?.trim();
     if (background) {
-      push('background-image', `url("${background.replace(/["\\\n]/g, '')}")`);
+      const url = hintUrl ? hintUrl(background) : background;
+      push('background-image', `url("${url.replace(/["\\\n]/g, '')}")`);
     }
   }
   if (tag === 'body') {

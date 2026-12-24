@@ -42,6 +42,7 @@ import { firstAlignedBaselineIn } from './inline.js';
 import type { FontsLike } from './inline.js';
 import { tableGrid } from './grid.js';
 import { FRAMES, frameTurn, framed, reflects, turnsUp } from './writing.js';
+import { MATH_ROLES, mathml } from './math-boxes.js';
 import type { Cell, TableGrid } from './grid.js';
 
 /**
@@ -542,7 +543,14 @@ function cellsAgain(
 ): ((i: number, height: number, natural: number) => number | null) | null {
   const specified =
     table.style.height !== AUTO || table.style.heightKeyword !== null;
-  if (!specified && !grid.cells.some((cell) => ownHeight(cell.box))) {
+  // an orthogonal cell's lines run down its row, so a row that made it
+  // taller gave its lines more room, which its `text-align` shares out
+  // (CSS Writing Modes 4, 7.3; WPT's table-cell-align-006)
+  const orthogonal = (box: Box): boolean => framed.any && FRAMES.has(box);
+  if (
+    !specified &&
+    !grid.cells.some((cell) => ownHeight(cell.box) || orthogonal(cell.box))
+  ) {
     return null;
   }
   const { widths, spacing } = columns;
@@ -553,14 +561,19 @@ function cellsAgain(
     const box = cell.box;
     const grown = height > natural + 0.01;
     const own = ownHeight(box);
-    if (!(own || (specified && grown))) return null;
-    if (!percentHeightsIn(box)) return null;
-    // a replaced box takes its percentages of a height the cell sets in
-    // both layouts, as Blink has it (`CalculateReplacedChildPercentageSize`),
-    // and laid out again here, a canvas `height: 200%` in a cell 50px tall
-    // its row made 100 was 200 tall (WPT's
-    // percent-height-replaced-in-percent-cell-003)
-    if (own && percentReplacedIn(box)) return null;
+    const turned = orthogonal(box);
+    if (turned) {
+      if (!grown) return null;
+    } else {
+      if (!(own || (specified && grown))) return null;
+      if (!percentHeightsIn(box)) return null;
+      // a replaced box takes its percentages of a height the cell sets in
+      // both layouts, as Blink has it
+      // (`CalculateReplacedChildPercentageSize`), and laid out again here, a
+      // canvas `height: 200%` in a cell 50px tall its row made 100 was 200
+      // tall (WPT's percent-height-replaced-in-percent-cell-003)
+      if (own && percentReplacedIn(box)) return null;
+    }
     const inner = Math.max(0, height - box.verticalExtra);
     // what it holds took its percentages of this height already
     if (Math.abs(percentBaseInside(box) - inner) < 0.01) return null;
@@ -1235,6 +1248,13 @@ function fixedColumns(
 function measureCell(box: Box, ctx: LayoutContext): void {
   if (box.intrinsicMaxContent >= 0) return;
   box.intrinsicMaxContent = measureIntrinsicWidth(box, ctx, Infinity);
+  // a MathML table's cell lays its children out in a row, which wraps
+  // nowhere: it is as narrow as it is wide (MathML Core, 3.5.3), where its
+  // words would say each child's width
+  if (mathml.any && MATH_ROLES.get(box) === 'cell') {
+    box.intrinsicMinContent = box.intrinsicMaxContent;
+    return;
+  }
   // where its words say it exactly, read from the layout just made
   box.intrinsicMinContent =
     (ctx.fonts && exactMinContent(box, ctx.fonts, ctx.stopping)) ??

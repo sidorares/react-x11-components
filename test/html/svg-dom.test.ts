@@ -87,6 +87,22 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
+  // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
+  // container-units-svglength)
+  const logs = await page(
+    '<!DOCTYPE html><html><body><div id="c" style="container-type: size; width: 200px; height: 150px">' +
+      '<svg><rect id="r" width="10cqw" height="10cqh"/></svg></div><script>' +
+      'setTimeout(() => { const r = document.getElementById("r");' +
+      ' const out = [r.width.baseVal.value, r.height.baseVal.value];' +
+      ' r.width.baseVal.value = 80; out.push(r.getAttribute("width"));' +
+      ' console.log(JSON.stringify(out)); console.log("done"); }, 30);' +
+      '</script></body></html>',
+  );
+  assert.ok(logs.includes('done'), logs.join('\n'));
+  assert.deepEqual(JSON.parse(logs[0]), [20, 15, '80']);
+});
+
 test('an SVG <a> reflects relList and referrerPolicy as an HTML <a> does', async () => {
   // SVG 2, 16.3.1: SVGAElement has an HTML <a>'s `relList` and
   // `referrerPolicy`, which it did not have (WPT's

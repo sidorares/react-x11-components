@@ -90,6 +90,22 @@ metric(
 );
 
 metric(
+  'unicode-bidi: plaintext takes no neutral of an Arabic block for a strong letter',
+  async () => {
+    // UAX #9 P2 goes by bidi class: U+06E9, ARABIC PLACE OF SAJDAH, is ON,
+    // so a paragraph of it and a parenthesis has no strong letter and reads
+    // left to right, and starts at the left (WPT's webvtt
+    // u06E9_no_strong_dir, a cue's paragraph)
+    const { node } = await render(
+      '<style>body{margin:0} div{width:300px;unicode-bidi:plaintext}</style>' +
+        '<div id="a">\u06e9)</div>',
+    );
+    const [a] = linesOf(view(node), 'a');
+    assert.ok(extentOf(a.texts[0])[0] < 1, 'from the left');
+  },
+);
+
+metric(
   "a block's unicode-bidi reaches the text beside a block in it",
   async () => {
     // CSS Writing Modes 3, 2.4.2: an override or `plaintext` on a block
@@ -144,6 +160,27 @@ metric(
     assert.ok(extentOf(b[0].texts[0])[1] > 299, 'Hebrew from the right');
     assert.ok(extentOf(b[1].texts[0])[0] < 1, 'Latin from the left');
     assert.ok(extentOf(b[2].texts[0])[0] < 1, 'and after a <br>');
+  },
+);
+
+metric(
+  'unicode-bidi: plaintext gives a paragraph with no strong letter left to right, whatever the paragraphs around it are',
+  async () => {
+    // UAX #9 P3, which the block's direction does not change (WPT's
+    // dir_auto-pre-N-between-Rs)
+    const { node } = await render(
+      '<style>body{margin:0} div{width:300px;unicode-bidi:plaintext;' +
+        'white-space:pre-line}</style>' +
+        '<div id="a">\u05d0\n...!\n\u05d0</div>',
+    );
+    const lines = linesOf(view(node), 'a');
+    assert.strictEqual(lines.length, 3, 'three lines');
+    assert.ok(extentOf(lines[0].texts[0])[1] > 299, 'Hebrew from the right');
+    assert.ok(
+      extentOf(lines[1].texts[0])[0] < 1,
+      'the neutral one from the left',
+    );
+    assert.ok(extentOf(lines[2].texts[0])[1] > 299, 'Hebrew again');
   },
 );
 
@@ -509,4 +546,43 @@ test('a character of the supplementary planes has the level its bidi class gives
   const plain = 'abc א';
   assert.strictEqual(bidiText(plain), plain);
   assert.strictEqual(bidiText(`x${cypriot}`).length, 5);
+});
+
+metric('text-overflow cuts a line that turns where it is drawn', async () => {
+  // CSS Overflow 3, 5.1: the ellipsis hides what is at the line's end as
+  // it is drawn, so the letters an override reverses lose their first,
+  // which is drawn last (WPT's text-overflow-027 and -029). Cut where it
+  // is in the text, "Test passedfailed" kept "Test ailed".
+  const box = 'font:20px monospace;white-space:nowrap;overflow:hidden';
+  const { node } = await render(
+    `<style>body{margin:0} div{${box};text-overflow:ellipsis}</style>` +
+      '<div id="d" style="width:12.3ch">Test ‮deliafdessap‬</div>' +
+      '<div id="r" dir="rtl" style="width:10.3ch">‮FEDCBA‬ 123456</div>',
+  );
+  const el = view(node);
+  const ch = el.textRangeRects(0, 1)[0].width;
+  const [line] = linesOf(el, 'd');
+  const cut = line.texts.find((t) => t.shown);
+  assert.ok(cut, 'the reversed text is drawn clipped');
+  const [left, right] = cut.shown!;
+  // "passed" kept, at the line's visual start of that text
+  assert.ok(
+    Math.abs(right - left - 6 * ch) < 1,
+    `six letters: ${right - left}`,
+  );
+  const mark = line.texts[line.texts.length - 1];
+  const markLeft = mark.drawX + mark.layout.lines[0].x;
+  assert.ok(
+    Math.abs(markLeft - 11 * ch) < 1,
+    `the ellipsis after them: ${markLeft / ch}ch`,
+  );
+  // and in a right-to-left line, at its left: "…56 FEDCBA"
+  const [rtl] = linesOf(el, 'r');
+  const kept = rtl.texts.find((t) => t.shown);
+  assert.ok(kept, 'the turned text in a right-to-left line too');
+  const shown = kept.shown!;
+  assert.ok(
+    Math.abs(shown[1] - shown[0] - 2 * ch) < 1,
+    `two digits: ${(shown[1] - shown[0]) / ch}ch`,
+  );
 });

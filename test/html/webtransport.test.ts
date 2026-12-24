@@ -336,8 +336,11 @@ test('close() sends its code and a reason cut to 1024 bytes, and `closed` has th
 
 test('a session the server closes resolves `closed` with its code, one it loses rejects it, and draining is told', async () => {
   const transport = new FakeTransport((server) => {
-    server.accept();
     const path = new URL(server.request.url).pathname;
+    // a drain told before the session is established, as a server's drain
+    // in the flight of its response reaches the page, is kept for it
+    if (path === '/early') server.drain();
+    server.accept();
     setTimeout(() => {
       if (path === '/close') server.close(32, 'abc');
       else if (path === '/drain') server.drain();
@@ -352,7 +355,12 @@ test('a session the server closes resolves `closed` with its code, one it loses 
       'b.ready.then(function () { return b.closed; }).catch(function (e) { log("lost", e.name, e.source, e.message); });' +
       'b.incomingBidirectionalStreams.getReader().closed.catch(function (e) { log("incoming", e.name); });' +
       'var c = new WebTransport("https://wt.test/drain");' +
-      'c.draining.then(function () { log("draining"); });',
+      'c.draining.then(function () { log("draining"); });' +
+      'var d = new WebTransport("https://wt.test/early");' +
+      'd.draining.then(function () { log("early drain"); });' +
+      // closed without a drain, `draining` stays pending
+      'var drained = "pending"; a.draining.then(function () { drained = "settled"; });' +
+      'a.closed.then(function () { setTimeout(function () { log("a draining", drained); }, 50); });',
     transport,
   );
   assert.equal(await p.until('closed|'), '32|abc');
@@ -362,6 +370,8 @@ test('a session the server closes resolves `closed` with its code, one it loses 
   );
   assert.equal(await p.until('incoming|'), 'WebTransportError');
   await p.until('draining');
+  await p.until('early drain');
+  assert.equal(await p.until('a draining|'), 'pending');
 });
 
 test('stats come from the connection, with the datagrams’ own beside them, and a send group reaches the seam as a number', async () => {

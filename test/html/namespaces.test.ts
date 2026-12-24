@@ -491,6 +491,23 @@ test('what a page’s createElement puts in a drawing is HTML’s, as what it ma
   assert.deepEqual(JSON.parse(await p.until('orders')), ['1', '2', '3']);
 });
 
+test('an element a page makes in a namespace none of its languages is takes none of the user agent’s rules for its name', async () => {
+  // WPT's css-ui/appearance-auto-non-html-namespace-001: a `<button>` in
+  // another namespace is no button, and took the HTML sheet's border, which
+  // only an XML document's unknown elements were kept from
+  const p = await scriptedPage(
+    `<div id="d"></div><script>
+     const made = document.createElementNS('not-html', 'button');
+     const html = document.createElement('button');
+     document.getElementById('d').append(made, html);
+     console.log('widths ' + JSON.stringify([made, html].map((e) => getComputedStyle(e).borderTopStyle)));
+     </script>`,
+  );
+  const [made, html] = JSON.parse(await p.until('widths'));
+  assert.equal(made, 'none');
+  assert.notEqual(html, 'none');
+});
+
 metric(
   'a shape takes what a namespaced rule gives it, in a drawing and in what a <use> copies',
   async () => {

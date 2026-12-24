@@ -99,6 +99,7 @@ import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
   DICTIONARY_LETTERS,
+  quotedEastAsian,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -378,8 +379,20 @@ export const EMPHASIS_MARKS = new WeakMap<LineText, PlacedMark[]>();
  * normal height, against the edge of the text's face.
  */
 function placeMarks(fonts: FontsLike, text: LineText): void {
-  const layout = text.layout;
-  const line = layout.lines[text.layoutLine];
+  const marks = marksOf(fonts, text.layout, text.layoutLine);
+  if (marks) EMPHASIS_MARKS.set(text, marks);
+}
+
+/** The emphasis marks of a line of a layout, from its draw origin
+ *  (`placeMarks`), or null for none: a line's text's, and an outside
+ *  marker's (`layoutMarker`). */
+export function marksOf(
+  fonts: FontsLike,
+  layout: TextLayoutLike,
+  index: number,
+): PlacedMark[] | null {
+  const line = layout.lines[index];
+  if (!line) return null;
   let marks: PlacedMark[] | null = null;
   for (const run of line.runs) {
     const span = run.span as DocumentRun | undefined;
@@ -419,7 +432,7 @@ function placeMarks(fonts: FontsLike, text: LineText): void {
       });
     }
   }
-  if (marks) EMPHASIS_MARKS.set(text, marks);
+  return marks;
 }
 
 /** Where a span's text starts in a layout's, which is where the first of
@@ -1129,10 +1142,8 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
     const box = stack.pop()!;
     if (box.outOfFlow || box.isFloat) continue;
     if (box.kind === 'text') {
-      for (const char of box.text) {
-        if (STRONG_RTL.test(char)) return 'rtl';
-        if (STRONG_LTR.test(char)) return 'ltr';
-      }
+      const found = strongDirection(box.text);
+      if (found) return found;
       continue;
     }
     if (box.kind !== 'inline') continue;
@@ -1146,7 +1157,7 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
 /**
  * The paragraphs of a block of `unicode-bidi: plaintext`, split after each
  * forced break, each with the direction its first strong letter gives it,
- * or the block's where it has none (UAX #9, P1 to P3; CSS Writing Modes 3,
+ * or left to right where it has none (UAX #9, P1 to P3; CSS Writing Modes 3,
  * 2.4.2) — or null where they all read in the block's direction, which
  * `layoutInline` set from the first, or where something besides text is on
  * the lines, which is laid out as one paragraph as before.
@@ -1197,18 +1208,15 @@ function plaintextParagraphs(
   const own = block.style.direction;
   let differs = false;
   const out = groups.map((group) => {
-    let direction: 'ltr' | 'rtl' = own;
-    find: for (const item of group) {
+    // one with none is left to right (UAX #9 P3), whatever the block's
+    // direction, which its first paragraph may have given it
+    let direction: 'ltr' | 'rtl' = 'ltr';
+    for (const item of group) {
       if (item.kind !== 'text' || item.control) continue;
-      for (const char of item.run.text) {
-        if (STRONG_RTL.test(char)) {
-          direction = 'rtl';
-          break find;
-        }
-        if (STRONG_LTR.test(char)) {
-          direction = 'ltr';
-          break find;
-        }
+      const found = strongDirection(item.run.text);
+      if (found) {
+        direction = found;
+        break;
       }
     }
     if (direction !== own) differs = true;
@@ -1295,14 +1303,19 @@ function layoutParagraphs(
   return cut ? { lines, height: y, width, cut } : { lines, height: y, width };
 }
 
-/** A letter of a right-to-left script: Hebrew, Arabic and their kin (UAX
- *  #9's R and AL), and a letter of any other script, which reads left to
- *  right (L) — and the marks that are strong and no letter, RIGHT-TO-LEFT
- *  MARK and LEFT-TO-RIGHT MARK, which a `dir=auto` paragraph starts with to
- *  say its direction (WPT's text-align-start-009). */
-const STRONG_RTL =
-  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-const STRONG_LTR = /[\p{L}\u200e]/u;
+/** The direction a text's first strong letter gives, by its bidi class
+ *  (UAX #9 P2): L, or R or AL, and null where it has none. A neutral of
+ *  an Arabic or a Hebrew block, U+06E9's place of sajdah among them, is no
+ *  strong letter, where a range of the blocks took it for one. */
+function strongDirection(text: string): 'ltr' | 'rtl' | null {
+  const { getBidiCharTypeName } = bidiJs();
+  for (const letter of text) {
+    const type = getBidiCharTypeName(letter);
+    if (type === 'L') return 'ltr';
+    if (type === 'R' || type === 'AL') return 'rtl';
+  }
+  return null;
+}
 
 function layoutInlineIn(block: Box, options: InlineOptions): InlineResult {
   const result = layoutLines(block, options);
@@ -1446,8 +1459,24 @@ function cutApart(
     linesCut(over, width) &&
     (wraps(style) ||
       over.textOverflowMark !== '\u2026' ||
-      markLooksApart(style, items))
+      markLooksApart(style, items) ||
+      mayTurn(style, items))
   );
+}
+
+/**
+ * Whether text on a block's lines may be drawn in another order than it is
+ * in: `text-overflow` cuts a line where it is drawn (CSS Overflow 3, 5.1),
+ * and the engine's own ellipsis cuts it where it is in the text, which in
+ * a line that turns hides the wrong letters (WPT's `text-overflow-027`).
+ * A right-to-left block's left-to-right letters turn too.
+ */
+function mayTurn(style: ComputedStyle, items: readonly Item[]): boolean {
+  if (style.direction === 'rtl') return true;
+  for (const item of items) {
+    if (item.kind === 'text' && TURNS_RTL.test(item.run.text)) return true;
+  }
+  return false;
 }
 
 /** What of a run the engine's own ellipsis is drawn in. */
@@ -2355,6 +2384,7 @@ function linesOf(
     if (
       style.textWrapStyle === 'balance' &&
       layoutOptions.maxWidth !== undefined &&
+      !keepsSpacesWithin(block) &&
       (!cut || (clamped && wraps(style))) &&
       style.textAlign !== 'justify' &&
       // as many lines as the clamp shows, a line the ellipsis displaced
@@ -4033,7 +4063,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
-      DICTIONARY_LETTERS.test(item.run.text)
+      DICTIONARY_LETTERS.test(item.run.text) ||
+      quotedEastAsian(item.run.text)
     ) {
       return true;
     }
@@ -4186,6 +4217,7 @@ function layoutOwnBreaks(
     ) &&
     // a dictionary's words, which the engine finds none of
     !DICTIONARY_LETTERS.test(text) &&
+    !quotedEastAsian(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -6740,10 +6772,13 @@ function alignmentLast(box: Box): number | null {
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
  * line of a cell in the row, or where no cell in it has a line, one
- * synthesized from the row's lowest cell: the bottom of its padding box,
+ * synthesized from the row's first cell: the bottom of its padding box,
  * its padding below an empty cell's content taken in, as Chromium and
  * Gecko have it (WPT's synthesized-baseline-table-cell-001), where CSS 2.1
- * named the bottom of its content edge. Not the table's bottom: a table of
+ * named the bottom of its content edge. The first and not the lowest, as
+ * Chromium takes it: a row of empty cells of other borders, stretched to
+ * the row, stood on the cell with the thinnest (WPT's
+ * flex-align-baseline-table-001). Not the table's bottom: a table of
  * empty rows stands on its first one, and the rest hang below the line.
  */
 function tableBaseline(table: Box, last = false): number | null {
@@ -6751,16 +6786,16 @@ function tableBaseline(table: Box, last = false): number | null {
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
-  let lowest = -Infinity;
+  let first: number | null = null;
   for (const cell of cells) {
     if (cell.row < row) continue;
     if (cell.row > row) break;
     const found = firstBaselineIn(cell.box);
     if (found !== null) return found;
     const b = cell.box;
-    lowest = Math.max(lowest, b.y + b.height - b.borderBottom);
+    first ??= b.y + b.height - b.borderBottom;
   }
-  return lowest === -Infinity ? null : lowest;
+  return first;
 }
 
 /**
@@ -6886,6 +6921,11 @@ function childBaseline(
   // that clipped, an empty inline-block's baseline drifted at every layout
   // after its first, and stood it where the last one left that rectangle.
   if (child.kind === 'inline' || child.kind === 'text') return null;
+  // the root of a flow in another writing mode gives none along the line,
+  // clipped or not: the legacy rule for a block that clips is for one in
+  // the box's own writing mode (CSS Writing Modes 4, 4.3.2; WPT's
+  // baseline-with-orthogonal-flow-001)
+  if (framed.any && FRAMES.has(child)) return null;
   // a table is passed over for a block's last baseline (`lastBaselineIn`)
   if (inside === lastBaselineIn && child.kind === 'table') return null;
   // the legacy rule is a block container's last baseline alone (CSS Box
@@ -7228,6 +7268,15 @@ function collect(
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
+          if (
+            (run.underline || run.overline) &&
+            fonts &&
+            (child.style.writingMode === 'vertical-rl' ||
+              child.style.writingMode === 'vertical-lr') &&
+            child.style.textOrientation !== 'sideways'
+          ) {
+            sideRules(run, child, fonts);
+          }
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -8335,7 +8384,9 @@ export function inlineDecoration(
     // a clip-path is measured in its first fragment (`inlineClipPath`), and
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||
-    masked(s);
+    masked(s) ||
+    // and a backdrop is drawn under its fragments (`paintBackdrop`)
+    (s.backdropFilter?.length ?? 0) > 0;
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
   const face = faceExtent(fonts, s);
@@ -8557,10 +8608,11 @@ function firstLineSetting(
     items: restyled,
     base,
     lineHeight,
-    strut: strut && {
-      ascent: Math.max(strut.ascent, own.ascent),
-      descent: Math.max(strut.descent, own.descent),
-    },
+    // the line's root inline box in the `::first-line`'s font and line
+    // height, as Chrome sets it, and not the larger of that and the
+    // block's: a first line set smaller kept the block's height (WPT's
+    // css-pseudo/first-line-line-height-002)
+    strut: strut && own,
     lifts: new Lifts(fonts, style, of),
     boxed: { fonts, styleOf: of },
     justify: justify && {
@@ -8992,7 +9044,7 @@ function slantField(style: ComputedStyle): Pick<DocumentRun, 'slant'> {
 const NO_SLANT: Pick<DocumentRun, 'slant'> = Object.freeze({});
 
 /** One character's advance in a font, kept per font manager. */
-function advanceOf(fonts: FontsLike, font: Face, char: string): number {
+export function advanceOf(fonts: FontsLike, font: Face, char: string): number {
   let kept = ADVANCES.get(fonts);
   if (!kept) ADVANCES.set(fonts, (kept = new Map()));
   const key = `${font.family}|${font.size}|${font.weight}|${font.style}|${font.stretch}|${char}`;
@@ -9630,7 +9682,11 @@ function combinedItem(
   fonts: FontsLike,
   face: Face,
 ): Extract<Item, { kind: 'text' }> {
-  const text = item.run.text;
+  // a composition is one cell, which no line ends in or breaks inside, so
+  // a space in it neither hangs nor is a place to break: held as a no-break
+  // space, an em along the line as the rest is (CSS Writing Modes 4, 9.1.1;
+  // WPT's tcy-white-space-processing-003)
+  const text = item.run.text.replace(/ /g, '\u00a0');
   const em = item.run.size ?? 16;
   let units = 0;
   for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
@@ -10220,6 +10276,65 @@ export function runFor(
   // colours of the elements that set them (`decorate`)
   ruleRun(run, style);
   return run;
+}
+
+/**
+ * A vertical run's underline and overline on the sides of the line
+ * `text-underline-position` puts them (CSS Text Decoration 3, 2.4): an
+ * underline goes on the line's right where it says `right`, or says neither
+ * side in Japanese, Korean or Mongolian, whose underline is set on the
+ * right, and an overline then goes on the side it leaves. Only where the
+ * line's typography is vertical: set sideways, its underline is under it.
+ * The right is a vertical line's over side, so the underline is drawn where
+ * an overline is and the overline where an underline is: the frame draws
+ * both from the line's under and over sides (WPT's
+ * text-underline-position-vertical, -vertical-ja and -auto-001). Read from
+ * the element that set each, as `decorate` takes them.
+ */
+function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
+  const setter = (line: string): Box | null => {
+    let at: Box | null = text.parent;
+    while (at && !at.style.textDecorationLine.split(' ').includes(line)) {
+      at = at.parent;
+    }
+    return at;
+  };
+  const decorating = setter(run.underline ? 'underline' : 'overline');
+  if (!decorating) return;
+  const said = passiveValue(
+    decorating.style.passiveInherited,
+    'text-underline-position',
+  );
+  let right = said.includes('right');
+  if (!right && !said.includes('left')) {
+    let el: Box | null = decorating;
+    while (el && !el.el) el = el.parent;
+    right = !!el?.el && /^(?:ja|ko|mn)(?:-|$)/i.test(languageOf(el.el));
+  }
+  if (!right) return;
+  const { underline, underlineStyle, underlineThickness, overline } = run;
+  const { overlineStyle, overlineThickness } = run;
+  delete run.underline;
+  delete run.underlineStyle;
+  delete run.underlineThickness;
+  delete run.underlineOffset;
+  delete run.overline;
+  delete run.overlineStyle;
+  delete run.overlineThickness;
+  delete run.overlineAscent;
+  if (underline) {
+    run.overline = underline;
+    run.overlineStyle = underlineStyle;
+    run.overlineThickness = underlineThickness;
+    const at = setter('underline');
+    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+  }
+  if (overline) {
+    run.underline = overline;
+    run.underlineStyle = overlineStyle;
+    const band = overlineThickness ?? 1;
+    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+  }
 }
 
 /**
@@ -11242,14 +11357,24 @@ function clipText(
   const natural = text.layout.lines[text.layoutLine];
   const runs = LAYOUT_RUNS.get(text.layout);
   if (!natural || !runs?.length || typeof runs[0] !== 'object') return null;
+  if (turns(natural, rtl)) {
+    return visualCut(text, room, runs as TextRun[], fonts, base, least, rtl);
+  }
   // the line alone, out of a layout that may hold more, to the last
   // character that fits: no engine cuts a line it does not wrap but for
   // an ellipsis of its own, which would be in the last run's style
   const from = natural.start;
   // with the spaces it ends in, which stay before the ellipsis
   const fits =
-    fitted(fonts, runs as TextRun[], from, natural.end, room, base, true) ||
-    (least ? firstCharacter(runs as TextRun[], from, natural.end) : 0);
+    fitted(
+      fonts,
+      runs as TextRun[],
+      from,
+      natural.end,
+      room + CUT_SLACK,
+      base,
+      true,
+    ) || (least ? firstCharacter(runs as TextRun[], from, natural.end) : 0);
   if (!fits) return null;
   return relaidText(
     text,
@@ -11262,6 +11387,105 @@ function clipText(
     lineHeight,
     rtl,
   );
+}
+
+/** Whether a run of a laid-out line is right to left. */
+function runTurnsRtl(run: TextLayoutLike['lines'][number]['runs'][number]) {
+  const shaped = run.run as { level?: number; direction?: string } | undefined;
+  if (typeof shaped?.level === 'number') return (shaped.level & 1) === 1;
+  return shaped?.direction === 'rtl';
+}
+
+/** Whether a laid-out line holds runs of the other direction than its
+ *  own: drawn in another order than its text is in. */
+function turns(line: TextLayoutLike['lines'][number], rtl: boolean): boolean {
+  return line.runs.some((run) => runTurnsRtl(run) !== rtl);
+}
+
+/**
+ * A line's text cut where it is drawn (CSS Overflow 3, 5.1): `text-overflow`
+ * hides the grapheme clusters at the line's end edge as the line is drawn,
+ * whatever their order in the text, so a line that turns keeps letters from
+ * the middle of its text and loses ones from its end. What it keeps is not
+ * one piece of the text, so the layout stays whole and is drawn clipped to
+ * what is kept (`LineText.shown`). Where what is kept ends on the line, at
+ * its left where `rtl`, or null where nothing of it is.
+ */
+function visualCut(
+  text: LineText,
+  room: number,
+  runs: TextRun[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  least: boolean,
+  rtl: boolean,
+): number | null {
+  const natural = text.layout.lines[text.layoutLine];
+  const left = text.drawX + natural.x;
+  const width = natural.width;
+  // the room from the line's left, where a right-to-left line keeps what
+  // is right of `limit`
+  const limit = rtl ? width - room : room;
+  const all = runs.map((run) => run.text).join('');
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  // the places across the line where a grapheme cluster starts or ends:
+  // each run's edges, and in the run the limit falls in, the two of its
+  // clusters' either side of the limit (a prefix of its text is at its
+  // left, or at its right where it runs right to left), found by halving
+  const edges = [0, width];
+  for (const run of natural.runs) {
+    edges.push(run.x, run.x + run.width);
+    if (run.x >= limit || run.x + run.width <= limit) continue;
+    const back = runTurnsRtl(run);
+    const ends: number[] = [];
+    let at = run.start;
+    for (const { segment } of graphemes.segment(
+      all.slice(run.start, run.end),
+    )) {
+      at += segment.length;
+      if (at < run.end) ends.push(at);
+    }
+    const across = (end: number): number => {
+      // with the white space it ends in, which an engine leaves out of a
+      // line's width
+      const laid = fonts.layout(sliceRuns(runs, run.start, end), base, {});
+      const w = laid.lines[0]?.advance ?? laid.width;
+      return back ? run.x + run.width - w : run.x + w;
+    };
+    // the first prefix whose edge is past the limit, going the run's way
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const x = across(ends[mid]);
+      if (back ? x < limit : x > limit) hi = mid;
+      else lo = mid + 1;
+    }
+    if (lo > 0) edges.push(across(ends[lo - 1]));
+    if (lo < ends.length) edges.push(across(ends[lo]));
+  }
+  edges.sort((a, b) => a - b);
+  let cut: number | undefined;
+  if (rtl) {
+    cut = edges.find((x) => x >= limit - CUT_SLACK);
+    if ((cut === undefined || cut >= width) && least) {
+      cut = edges.filter((x) => x < width).pop();
+    }
+    if (cut === undefined || cut >= width) return null;
+  } else {
+    cut = edges.filter((x) => x <= limit + CUT_SLACK).pop();
+    if ((cut === undefined || cut <= 0) && least) {
+      cut = edges.find((x) => x > 0);
+    }
+    if (cut === undefined || cut <= 0) return null;
+  }
+  // from the line's own left, which moves with it, and which a layout of
+  // the line on its own keeps (`detachUncut`)
+  text.shown = rtl ? [cut, width] : [0, cut];
+  delete text.hung;
+  delete text.trail;
+  delete text.trailRun;
+  return left + cut;
 }
 
 /**
@@ -11427,6 +11651,29 @@ function inkBeyond(runs: TextRun[], offset: number): boolean {
 }
 
 // --- style questions --------------------------------------------------------
+
+/**
+ * Whether a block's spaces are kept (`pre`, `pre-wrap`, `break-spaces`),
+ * its own or an inline box's on its lines, which balancing leaves alone, as
+ * Chromium's does (`is_bisect_line_break_disabled_`): kept spaces hang or
+ * not by where a line ends, so a narrower room is no measure of the lines.
+ */
+function keepsSpacesWithin(block: Box): boolean {
+  const keeps = (box: Box): boolean => {
+    const ws = box.style.whiteSpace;
+    return ws === 'pre' || ws === 'pre-wrap' || box.style.breakSpaces;
+  };
+  const kept = (box: Box): boolean => {
+    for (const child of box.children) {
+      if (child.kind !== 'inline' && child.kind !== 'text') continue;
+      if (keeps(child) || (child.kind === 'inline' && kept(child))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return keeps(block) || kept(block);
+}
 
 function wraps(style: ComputedStyle): boolean {
   return style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
@@ -11598,6 +11845,7 @@ function balancedLines(
   if (
     style.textWrapStyle !== 'balance' ||
     !wraps(style) ||
+    keepsSpacesWithin(block) ||
     style.textAlign === 'justify' ||
     !(options.width > 0) ||
     !Number.isFinite(options.width)

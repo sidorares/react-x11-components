@@ -289,6 +289,55 @@ test('SameSite: held back from another site, as each enforcement says', () => {
   );
 });
 
+test("another site's cookies blocked by a rule come back with storage access", () => {
+  const j = jar();
+  j.store('https://example.com/', ['u=1; SameSite=None; Secure'], HTTP);
+  const top = 'https://other.test/page';
+  const framed: CookieContext = { http: true, sameSite: false, top };
+  assert.equal(j.header('https://example.com/', framed), 'u=1', 'allowed');
+  // WebDriver's set storage access, for every origin under every embedder
+  j.setThirdParty(false);
+  assert.equal(j.header('https://example.com/', framed), '');
+  assert.equal(
+    j.documentCookie('https://example.com/', top),
+    '',
+    "the frame's document.cookie",
+  );
+  // a document with storage access reads and writes them again
+  assert.equal(
+    j.header('https://example.com/', { ...framed, storageAccess: true }),
+    'u=1',
+  );
+  assert.equal(j.documentCookie('https://example.com/', top, true), 'u=1');
+  j.setDocumentCookie(
+    'https://example.com/',
+    'w=2; SameSite=None; Secure',
+    top,
+  );
+  assert.ok(!j.all().some((c) => c.name === 'w'), 'not set without access');
+  j.setDocumentCookie(
+    'https://example.com/',
+    'w=2; SameSite=None; Secure',
+    top,
+    true,
+  );
+  assert.ok(j.all().some((c) => c.name === 'w'));
+  // a rule for one pair goes before the default
+  j.setThirdParty(true, 'https://example.com', 'https://other.test');
+  assert.equal(j.header('https://example.com/', framed), 'u=1; w=2');
+  assert.equal(
+    j.header('https://example.com/', { ...framed, top: 'https://third.test/' }),
+    '',
+    'under another embedder',
+  );
+  // and a rule for every pair puts the default back
+  j.setThirdParty(true);
+  assert.equal(
+    j.header('https://example.com/', { ...framed, top: 'https://third.test/' }),
+    'u=1; w=2',
+  );
+});
+
 test('a cookie replaced keeps when it was made; an expired one is a deletion', () => {
   const j = jar();
   j.store('https://example.com/', ['a=1', 'b=1'], HTTP);

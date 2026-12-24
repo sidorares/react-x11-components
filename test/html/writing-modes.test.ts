@@ -929,6 +929,29 @@ metric(
 );
 
 metric(
+  'an inline-block whose last child is a vertical flow takes its baseline from its line, clipped or not',
+  async () => {
+    // the legacy rule that stands a block that clips on its bottom margin
+    // edge is for a block in its parent's writing mode: a flow in another
+    // has no baseline along the line (CSS Writing Modes 4, 4.3.2; WPT's
+    // css-writing-modes/baseline-with-orthogonal-flow-001)
+    const { node } = await render(
+      PAGE +
+        '<style>.ib{display:inline-block}' +
+        '.v{writing-mode:vertical-rl;height:60px}</style>' +
+        '<span id="a">aaa</span> ' +
+        '<div class="ib"><span id="b">bbb</span><div class="v">vvv</div></div> ' +
+        '<div class="ib"><span id="c">ccc</span>' +
+        '<div class="v" style="overflow:hidden">ooo</div></div>',
+    );
+    const el = view(node);
+    const a = rectOf(el, 'a').y;
+    assert.ok(Math.abs(rectOf(el, 'b').y - a) < 0.5, 'bbb on the line');
+    assert.ok(Math.abs(rectOf(el, 'c').y - a) < 0.5, 'ccc on the line');
+  },
+);
+
+metric(
   'a table header cell set vertically is a line wide and as tall as its text, and turned half round reads up the page',
   async () => {
     const { node } = await render(
@@ -958,6 +981,29 @@ metric(
     const n2 = rectOf(el, 'n2');
     assert.ok(n1.y > n2.y, `${n1.y} below ${n2.y}`);
     assert.strictEqual(hitAtMiddleOf(el, 'n1'), 'n1');
+  },
+);
+
+metric(
+  'a vertical table cell its row made taller sets its lines in all of that height',
+  async () => {
+    // its lines run down the row, so the row's height is its inline size,
+    // which its text-align shares out (CSS Writing Modes 4, 7.3; WPT's
+    // css-writing-modes/table-cell-align-006)
+    const { node } = await render(
+      PAGE +
+        '<table style="border-spacing:0;font:20px/1 sans-serif"><tr>' +
+        '<td style="height:100px;padding:0"></td>' +
+        '<td style="writing-mode:vertical-rl;text-align:end;padding:0">' +
+        '<span id="end">ab</span></td>' +
+        '<td style="writing-mode:vertical-rl;text-align:center;padding:0">' +
+        '<span id="middle">ab</span></td></tr></table>',
+    );
+    const el = view(node);
+    const end = rectOf(el, 'end');
+    assert.ok(Math.abs(end.y + end.height - 100) < 1, `${end.y}`);
+    const middle = rectOf(el, 'middle');
+    assert.ok(Math.abs(middle.y + middle.height / 2 - 50) < 1, `${middle.y}`);
   },
 );
 
@@ -1188,6 +1234,26 @@ metric(
     walk((el as unknown as { _tree: { root: never } })._tree.root);
     const wide = cells.find((c) => c.glyph.width > c.glyph.height);
     assert.ok(wide, 'a composition wider than it is tall');
+  },
+);
+
+metric(
+  'a space combined upright is a cell of an em, mid-line and at its end alike',
+  async () => {
+    // a composition is one cell, which no line breaks inside or ends in, so
+    // its space neither hangs nor is taken off (CSS Writing Modes 4, 9.1.1;
+    // WPT's css-writing-modes/tcy-white-space-processing-003)
+    const { node } = await render(
+      PAGE +
+        '<style>span{display:inline-block;writing-mode:vertical-rl;' +
+        'font:20px/1 sans-serif}b{text-combine-upright:all;' +
+        'font-weight:normal}</style>' +
+        '<span id="v">あ<b> </b>あ<b> </b></span>' +
+        '<span id="pre" style="white-space:pre">あ<b> </b>あ<b> </b></span>',
+    );
+    const el = view(node);
+    assert.ok(Math.abs(rectOf(el, 'v').height - 80) < 0.5, 'four ems');
+    assert.ok(Math.abs(rectOf(el, 'pre').height - 80) < 0.5, 'and as pre');
   },
 );
 
@@ -2021,6 +2087,39 @@ metric(
   },
 );
 
+metric(
+  'a character a vertical line sets upright is under a box positioned over it',
+  async () => {
+    // the upright cells are drawn level with the page after their frame,
+    // and drawn over a positioned box the frame paints after their line
+    // they showed through it (WPT's css-values/ch-unit-002, ic-unit-002)
+    const { result, node } = await render(
+      '<style>body{margin:0;font:20px monospace}' +
+        '#v{writing-mode:vertical-rl;text-orientation:upright;' +
+        'position:relative;width:10ch;color:#ff0000;background:#ff0000}' +
+        'span{position:absolute;left:0;right:0;height:5ch;' +
+        'background:#00ff00}</style>' +
+        '<div id="v"><span></span>00000</div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const r = rectOf(el, 'v');
+    let red = 0;
+    for (let y = 1; y < r.height - 1; y += 2) {
+      for (let x = 1; x < r.width - 1; x += 2) {
+        const [cr, cg] = await pixelAt(
+          result.ctx,
+          abs.x + r.x + x,
+          abs.y + r.y + y,
+        );
+        if (cr > 128 && cg < 128) red += 1;
+      }
+    }
+    assert.strictEqual(red, 0, 'no red pixel of the zeros shows');
+  },
+);
+
 test('a frame draws its edges the same whether or not it holds text', async () => {
   // X RENDER samples a pixel 17 across and 15 down: a frame that holds a
   // word is drawn on a surface in its own axes and turned, and one of paths
@@ -2219,6 +2318,32 @@ test('a vertical-rl block in a vertical-lr flow keeps its own lines right to lef
     `its first line, ${at('a')}, right of ${at('b')}`,
   );
   assert.ok(at('m') < at('n'), 'and the flow still runs left to right');
+});
+
+test('a vertical-lr block in a vertical-rl flow sets its lines and blocks left to right', async () => {
+  // the mirror of the test before: a vertical-rl frame is not put back,
+  // and a block in it that runs left to right was laid out as the frame
+  // reads, its first line and first block at its right. Each is put back
+  // across the block's own content box (WPT's
+  // css-writing-modes/abs-pos-border-offset-003)
+  const { node } = await render(
+    '<div style="writing-mode:vertical-rl;font:15px/1 sans-serif">' +
+      '<article id="m"><aside style="writing-mode:vertical-lr;width:4em;' +
+      'height:60px"><span id="a">aaaa</span> <span id="b">bbbb</span>' +
+      '<div id="c">c</div><div id="d">d</div></aside></article>' +
+      '<article id="n">x</article></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.ok(
+    at('a') < at('b'),
+    `its first line, ${at('a')}, left of ${at('b')}`,
+  );
+  assert.ok(
+    at('c') < at('d'),
+    `its first block, ${at('c')}, left of ${at('d')}`,
+  );
+  assert.ok(at('m') > at('n'), 'and the flow still runs right to left');
 });
 
 test('a flex box in a vertical writing mode lays its row out down the page', async () => {
@@ -2834,5 +2959,29 @@ metric(
         id,
       );
     }
+  },
+);
+
+metric(
+  'a vertical flow is painted in its root’s flow, under a positioned box before it, and the box takes the pointer',
+  async () => {
+    // a writing mode makes no layer (CSS Writing Modes 4): the frame the
+    // flow is turned in is painted where a block of the flow is, and a
+    // positioned box earlier in the document is over it (WPT's
+    // css-writing-modes/border-spacing-vlr-003)
+    const { result, node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div id="over" style="position:absolute;left:0;top:0;width:50px;' +
+        'height:50px;background:#00ff00"></div>' +
+        '<div style="writing-mode:vertical-lr">' +
+        '<div id="under" style="width:50px;height:50px;background:#ff0000">' +
+        '</div></div>',
+    );
+    await act();
+    const el = view(node);
+    const { abs } = el as unknown as DrawnNode;
+    const [r, g] = await pixelAt(result.ctx, abs.x + 25, abs.y + 25);
+    assert.deepStrictEqual([r, g], [0, 255], 'the positioned box is over');
+    assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );

@@ -51,3 +51,28 @@ test('a document framed where its frame-ancestors refuses it reports through its
     ],
   ]);
 });
+
+test("a frame's redirect that a policy refuses reports the origin of the hop it refused", () => {
+  // WPT's frame-src-redirect: the target of a redirect is what a refused
+  // hop names, where every hop was reported as the URL first asked for
+  const sent: string[] = [];
+  const csp = new PageCsp({
+    url: () => 'https://page.test/doc.html',
+    origin: () => 'https://page.test',
+    referrer: () => '',
+    status: () => 200,
+    tell: () => {},
+    send: (_url, body) =>
+      void sent.push(JSON.parse(body)['csp-report']['blocked-uri']),
+  });
+  csp.addHeaders([
+    ['content-security-policy', "frame-src 'self'; report-uri /r"],
+  ]);
+  const frame = {
+    url: 'https://page.test/redirect?to=x',
+    destination: 'iframe',
+  } as const;
+  assert.equal(csp.request(frame), true);
+  assert.equal(csp.request(frame, null, ['https://other.test/x.html']), false);
+  assert.deepEqual(sent, ['https://other.test']);
+});

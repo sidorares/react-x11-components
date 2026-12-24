@@ -580,6 +580,25 @@ test("the page's end lists the rest and ends the playlist", async () => {
   assert.ok(Math.abs(total - (GOP * FRAME) / 15360) < 0.001, `${total}`);
 });
 
+test('a last frame that says it lasts no time ends the playlist a frame on, where it was listed again for good', async () => {
+  // WPT's mp4/test-boxes-video.mp4 ends so, and the page's end listed a
+  // segment of that frame alone, which took the session nowhere, until the
+  // process ran out of heap
+  const f = feedFor();
+  const v = f.open();
+  const samples = videoSamples(0, GOP, FRAME, GOP);
+  samples[samples.length - 1] = { ...samples[samples.length - 1], duration: 0 };
+  f.feeds.append(v, fmp4Init(VIDEO), PARAMS);
+  f.feeds.append(v, fmp4Segment(1, 0, samples), PARAMS);
+  f.feeds.end(v);
+  await tick();
+  await f.get('1/v.m3u8');
+  const all = listed(f.text(await f.get('1/v.m3u8')));
+  assert.equal(all.ended, true);
+  const total = all.segments.reduce((n, [d]) => n + d, 0);
+  assert.ok(Math.abs(total - (GOP * FRAME) / 15360) < 0.001, `${total}`);
+});
+
 test("a seek inside what the player has is the player's; one past it is a session of its own, which starts where the page went", async () => {
   const f = feedFor();
   const v = f.open();

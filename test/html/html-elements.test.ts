@@ -105,6 +105,39 @@ test('a fieldset is a block container, whatever display it is given', async () =
   assert.strictEqual(displayOf('flex'), 'flex');
 });
 
+test('a fieldset reads back the display it was given, laid out as a block container', async () => {
+  // HTML's rendering section: the used value is a block container's, and
+  // the computed value is what was written, which getComputedStyle reads.
+  // It read the used value, `block` for a table's part or a list item and
+  // `inline-block` for `inline` (fieldset-display.html)
+  const shown = [
+    'table',
+    'table-cell',
+    'list-item',
+    'inline',
+    'inline-table',
+    'ruby',
+    'ruby-text',
+    'block ruby',
+  ];
+  const { node } = await render(
+    shown
+      .map((d) => `<fieldset id="${d}" style="display:${d}">x</fieldset>`)
+      .join('') + '<fieldset id="flow" style="display:flow-root">x</fieldset>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  for (const d of shown) assert.strictEqual(style(d).display, d, d);
+  assert.strictEqual(style('flow').display, 'flow-root');
+  // and the box is still laid out as one
+  const box = (id: string) =>
+    (boxOf(el, id) as unknown as { style: { display: string } }).style.display;
+  assert.strictEqual(box('table'), 'block');
+  assert.strictEqual(box('inline'), 'inline-block');
+  assert.strictEqual(box('ruby'), 'inline-block');
+  assert.strictEqual(box('block ruby'), 'block');
+});
+
 test("a button told to be a table's part is an atomic inline, in no table and no row", async () => {
   // CSS Display 3, 2.4: a layout-internal `display` on a replaced element
   // is handled as `inline`, and a button's box is a widget's, as Blink and
@@ -1003,6 +1036,29 @@ test("a modal dialog's ::backdrop is the page's to style, and inherits from its 
   assert.deepStrictEqual([edge.x, edge.y, edge.w], [0, 0, 400]);
 });
 
+test("a select's ::picker(select) reads its own computed style, not the select's", async () => {
+  // CSS UI 4, customizable select: the picker's `appearance` is its own,
+  // `none` until a rule says otherwise, whatever the select's is
+  const { node } = await render(
+    '<style>#a::picker(select){background-color:rgb(255,0,0)}' +
+      '#b,#b::picker(select){appearance:base-select}</style>' +
+      '<select id="a" style="appearance:base-select;color:rgb(1,2,3)">' +
+      '<option>x</option></select><select id="b"><option>y</option></select>',
+  );
+  const el = view(node);
+  const a = findById(el.document, 'a')!;
+  const picker = el.computedStyle(a, 'picker(select)')!;
+  assert.strictEqual(el.computedStyle(a)!.appearance, 'base-select');
+  assert.strictEqual(picker.appearance, 'none', 'its own appearance');
+  assert.strictEqual(picker['background-color'], 'rgb(255, 0, 0)');
+  assert.strictEqual(picker.color, 'rgb(1, 2, 3)', 'inherited from the select');
+  const b = findById(el.document, 'b')!;
+  assert.strictEqual(
+    el.computedStyle(b, 'picker(select)')!.appearance,
+    'base-select',
+  );
+});
+
 test("an element in no top layer still reads a ::backdrop's computed style, inheriting what an attr() sets on it", async () => {
   const { node } = await render(
     '<style>#d::backdrop{background-color:rgb(1,2,3)}</style>' +
@@ -1130,6 +1186,22 @@ test("a body's text and link colours, and a background attribute", async () => {
   assert.strictEqual(style('p').color, '#123456');
   assert.strictEqual(style('a').color, '#00ff00');
   assert.strictEqual(style('t').backgroundImage, 'bg.png');
+});
+
+test("a background attribute's URL is the document's, resolved against its base and its query in its encoding", async () => {
+  // HTML 15.3.10 and 2.4.2, "encoding-parse a URL" (WPT's query-encoding
+  // attributes `getComputedStyle <body background>`)
+  const { node } = await render(
+    '<body id="b" background="?\u00ff"><table id="t" background="t.png">' +
+      '<tr><td>x</td></tr></table></body>',
+    400,
+    { baseUrl: 'https://a.test/dir/page.html' },
+  );
+  const el = view(node);
+  const image = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['background-image'];
+  assert.strictEqual(image('b'), 'url("https://a.test/dir/page.html?%C3%BF")');
+  assert.strictEqual(image('t'), 'url("https://a.test/dir/t.png")');
 });
 
 test("nowrap, a clearing br, an image aligned in its line, and a rule's own attributes", async () => {

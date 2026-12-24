@@ -19,6 +19,7 @@ import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
+import { isJxl, jxlToPng } from '../../src/html/jxl.js';
 import {
   drawsForeignObjects,
   forgetDrawings,
@@ -494,6 +495,43 @@ metric(
 );
 
 metric(
+  "a paint server's transform is its CSS transform, an empty one is its template's, and one undone by none paints the fallback",
+  async () => {
+    // WPT's svg/pservers: `SvgView` read the attribute alone, took an empty
+    // one for the server's own transform, and drew through a matrix of no
+    // inverse, where SVG 2, 14.2 disables the server and paints the fallback
+    const { result } = await renderWithBytes(
+      '<!doctype html><body style="margin:0;background:#fff">' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="z" gradientTransform="scale(0)">' +
+        '<stop offset="0" stop-color="#ffff00"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><rect width="20" height="20" fill="url(#z) #008000"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<linearGradient id="base" gradientTransform="translate(1,0)">' +
+        '<stop offset="0" stop-color="#008000"/><stop offset="1" stop-color="#ff0000"/>' +
+        '</linearGradient><linearGradient id="e" href="#base" gradientTransform=""/>' +
+        '<rect width="20" height="20" fill="url(#e)"/></svg>' +
+        '<svg width="20" height="20" style="display:block">' +
+        '<pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" style="transform:scale(2)">' +
+        '<rect width="10" height="10" fill="#008000"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ff0000"/>' +
+        '</pattern><rect width="20" height="20" fill="url(#p)"/></svg>',
+      {},
+      100,
+    );
+    await act();
+    const at = async (x: number, y: number): Promise<number[]> =>
+      [...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))].slice(
+        0,
+        3,
+      );
+    assert.deepEqual(await at(10, 10), [0, 128, 0], 'the fallback');
+    assert.deepEqual(await at(10, 30), [0, 128, 0], "the template's transform");
+    assert.deepEqual(await at(15, 55), [0, 128, 0], 'the CSS transform');
+  },
+);
+
+metric(
   'a colour only the cascade reads paints a drawing, as an attribute, in a style and in an image',
   async () => {
     // Figma writes the sRGB colour and then the P3 one, and `SvgView` hands a
@@ -573,6 +611,24 @@ test('an SVG image is sized by what its document says, and a PNG still decodes',
   assert.deepStrictEqual(size('r'), [400, 200]);
   assert.deepStrictEqual(size('w'), [50, 100]);
   assert.deepStrictEqual(size('p'), [10, 10]);
+});
+
+test('a JPEG XL is decoded by its optional decoder, and sized by what it holds', async () => {
+  // WPT's green-32x32.jxl, a bare codestream of 28 bytes
+  const jxl = new Uint8Array(
+    Buffer.from('/wpHQCQIBAEARABLGIsVgF38/wDOVacAgCSqPw==', 'base64'),
+  );
+  assert.ok(isJxl(jxl));
+  const png = await jxlToPng(jxl);
+  assert.deepStrictEqual([...png.slice(1, 4)], [0x50, 0x4e, 0x47], 'a PNG');
+  const { el } = await renderWithBytes(
+    '<style>body{margin:0}img{display:block}</style><img id="g" src="g.jxl">',
+    { 'g.jxl': jxl },
+  );
+  await waitFor(() => {
+    const box = boxOf(el, 'g');
+    assert.deepStrictEqual([box.width, box.height], [32, 32]);
+  });
 });
 
 test('an object is its image once its data is one, and its content until then', async () => {
@@ -1401,9 +1457,11 @@ test("a source's type is one the decoders here read, parameters and case aside",
     else delete g.Bun;
   });
   delete g.Bun;
-  for (const type of ['image/avif', 'image/jxl', 'webp']) {
+  for (const type of ['image/avif', 'webp']) {
     assert.ok(!decodesImageType(type), `${type} does not, under Node`);
   }
+  // JPEG XL, wherever its optional decoder is installed, as it is here
+  assert.ok(decodesImageType('image/jxl'), 'a JPEG XL, by jxl-oxide');
   // `Bun.Image`, found as core's ladder finds it: BMP everywhere, and AVIF
   // where macOS's ImageIO decodes it — never JPEG XL, which Bun sniffs for
   // itself and turns down
@@ -1413,7 +1471,7 @@ test("a source's type is one the decoders here read, parameters and case aside",
     'darwin';
   assert.ok(decodesImageType('image/bmp'), 'a BMP under Bun');
   assert.strictEqual(decodesImageType('image/avif'), darwin);
-  assert.ok(!decodesImageType('image/jxl'));
+  assert.ok(decodesImageType('image/jxl'), 'a JPEG XL is decoded here first');
 });
 
 /** A document whose images are answered from `images` — at once, or, with
@@ -1523,12 +1581,12 @@ test("a <picture>'s first source that decodes here is its image's, and the <img>
   );
   const { asked, size } = await choosing(
     '<picture><source type="image/avif" srcset="a.avif">' +
-      '<source type="image/jxl" srcset="a.jxl">' +
+      '<source type="image/jp2" srcset="a.jp2">' +
       '<source type=" IMAGE/WEBP ; codecs=x" srcset="a.webp">' +
       '<img id="a" src="a.png"></picture>',
     { 'a.webp': webp, 'a.png': SMALL },
   );
-  // AVIF is past what Node decodes, and JPEG XL past what anything here
+  // AVIF is past what Node decodes, and JPEG 2000 past what anything here
   // does: a browser without either goes on the same way
   assert.deepStrictEqual(asked, ['a.webp']);
   await waitFor(() => assert.deepStrictEqual(size('a'), [10, 10]));
@@ -1993,6 +2051,37 @@ metric(
     await expectPixel(ctx, 25, 60 + 5, '#ff00ff', { message: 'two numbers' });
     await expectPixel(ctx, 20, 80 + 13, '#00ffff', { message: 'the style' });
     await expectPixel(ctx, 12, 80 + 5, '#ffffff', { message: 'turned' });
+  },
+);
+
+metric(
+  'a shape on a motion path is placed by its anchor on the path in its user space, and turned the way the path goes',
+  async () => {
+    // CSS Motion Path 1, 4: a drawing's element read no offset-path, and
+    // stayed where it was drawn (WPT's offset-anchor-transform-box-fill-box)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        // its origin, a quarter of its box, the anchor; the path runs down,
+        // so it turns a quarter about the anchor, which lands at (15, 5)
+        '#a{transform-box:fill-box;transform-origin:25% 25%;' +
+        'offset-path:path("M15,-5v20");offset-distance:50%}' +
+        // an anchor of its own, and no turn
+        '#b{transform-box:fill-box;offset-anchor:0 0;' +
+        'offset-path:path("M5,5h10");offset-rotate:0deg}</style>' +
+        '<svg width="40" height="40">' +
+        '<rect id="a" x="30" y="20" width="20" height="20" fill="#00ff00"/></svg>' +
+        '<svg width="40" height="40">' +
+        '<rect id="b" x="30" y="20" width="10" height="10" fill="#0000ff"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    // turned about (15, 5): x from 0 to 20, y from 0 to 20
+    await expectPixel(ctx, 2, 2, '#00ff00', { message: 'at the path' });
+    await expectPixel(ctx, 18, 18, '#00ff00', { message: 'all of it' });
+    await expectPixel(ctx, 35, 25, '#ffffff', { message: 'not where it was' });
+    // its corner on the path's start: x from 5 to 15, y from 5 to 15
+    await expectPixel(ctx, 7, 40 + 7, '#0000ff', { message: 'its corner' });
+    await expectPixel(ctx, 3, 40 + 3, '#ffffff', { message: 'not before it' });
   },
 );
 
@@ -3569,6 +3658,27 @@ metric(
 );
 
 metric(
+  "a custom property a rule sets on a drawing's element is what a var() in its attributes and its children's reads",
+  async () => {
+    // WPT's svg/styling/css-var-on-length-attributes: `rect { --length:
+    // 100px }` set a custom property no element of the drawing read, since
+    // the drawing's cascade asked only the rules of its shapes' properties,
+    // so `width="var(--length)"` was no length and nothing was drawn
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block} rect{--w:20px} g.k{--c:#00aa00}</style>' +
+        '<svg width="40" height="10"><rect width="var(--w)" height="10" fill="#00aa00"/></svg>' +
+        '<svg width="40" height="10"><g class="k"><rect width="40" height="10" fill="var(--c)"/></g></svg>',
+      {},
+    );
+    await expectPixel(result.ctx, 10, 5, '#00aa00', { message: 'its width' });
+    await expectPixel(result.ctx, 30, 5, '#ffffff', { message: 'no wider' });
+    await expectPixel(result.ctx, 30, 15, '#00aa00', {
+      message: "its group's colour",
+    });
+  },
+);
+
+metric(
   "a shape in an inline SVG is painted as the document's rules say",
   async () => {
     // A rule's subject may be an element inside a drawing: `fill`, `stroke`
@@ -4131,6 +4241,23 @@ metric(
     }
   },
 );
+
+test('a marker a rule gives a shape is drawn', async () => {
+  // SVG 2, 11.6.2: `marker-start`, `marker-mid` and `marker-end` are
+  // properties. The drawing's own cascade read none of them, so a rule's
+  // marker was neither drawn nor asked for where it was in another document
+  const { result } = await render(
+    '<style>body{margin:0} svg{display:block}' +
+      '.m path { marker-end: url(#k) }</style>' +
+      '<svg class="m" width="40" height="10"><defs>' +
+      '<marker id="k" viewBox="0 0 10 10" refY="5" markerWidth="10" ' +
+      'markerHeight="10" markerUnits="userSpaceOnUse">' +
+      '<path d="M0,0H10V10H0Z" fill="#0000ff"/></marker></defs>' +
+      '<path d="M0,5 L10,5" stroke="#000000" stroke-width="2"/></svg>',
+  );
+  await expectPixel(result.ctx, 5, 5, '#000000', { message: 'the line' });
+  await expectPixel(result.ctx, 15, 5, '#0000ff', { message: 'its marker' });
+});
 
 test('an attr() in a rule for a drawing’s shape reads that shape’s attribute', async () => {
   // CSS Values 5, 7.7. A drawing's shapes are styled by a cascade of their
@@ -5097,6 +5224,51 @@ metric(
 );
 
 metric(
+  'a hidden foreignObject draws what in it is visible, and nothing that inherits it hidden',
+  async (t) => {
+    withForeignObjects(t);
+    // WPT's foreign-object-visibility-hidden-visible-content: `SvgView`
+    // draws nothing hidden and handed no hidden object over, so a
+    // `visibility: visible` inside it was not drawn
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="40">' +
+        '<foreignObject width="40" height="40" visibility="hidden">' +
+        '<div style="width:20px;height:20px;background:#ff0000"></div>' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject>' +
+        '<g visibility="hidden"><foreignObject x="80" width="40" height="40">' +
+        '<div style="visibility:visible;width:20px;height:20px;background:#00aa00"></div>' +
+        '</foreignObject></g></svg>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#ffffff', { message: 'what is hidden' });
+    await expectPixel(ctx, 10, 30, '#00aa00', { message: 'what is visible' });
+    await expectPixel(ctx, 90, 10, '#00aa00', {
+      message: 'in an object in a hidden group',
+    });
+  },
+);
+
+test("a percentage height in a foreignObject is of the object's height", async (t) => {
+  withForeignObjects(t);
+  // what an object holds is laid out in its rectangle, as Chromium has it
+  // (WPT's mask-image-svg-foreignobject-zoomed): it came to nothing
+  const { result } = await render(
+    ALONE +
+      '<svg width="100" height="100">' +
+      '<foreignObject x="10" y="10" width="60" height="60">' +
+      '<div style="width:100%;height:100%;background:#0000ff"></div>' +
+      '</foreignObject></svg>',
+    200,
+  );
+  await expectPixel(result.ctx, 40, 60, '#0000ff', {
+    message: 'the object filled',
+  });
+});
+
+metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",
   async (t) => {
     withForeignObjects(t);
@@ -5221,6 +5393,36 @@ metric(
     );
     await expectPixel(result.ctx, 80, 20, '#00ff00', {
       message: 'the object, and not the fallback after it',
+    });
+  },
+);
+
+metric(
+  'a switch draws a foreignObject whose requiredExtensions names the namespaces the document draws there, and passes over one naming another',
+  async (t) => {
+    withForeignObjects(t);
+    // SVG 1.1, 5.8.4: HTML and MathML are drawn in an object, so naming
+    // their namespaces holds, as WPT's mathml required-extensions-2 asks
+    const { result } = await render(
+      ALONE +
+        '<svg width="160" height="80"><switch>' +
+        '<foreignObject width="160" height="40" ' +
+        'requiredExtensions="http://www.w3.org/1998/Math/MathML">' +
+        '<div style="background:#00ff00;height:40px"></div></foreignObject>' +
+        '<rect width="160" height="40" fill="#ff0000"/>' +
+        '</switch><switch>' +
+        '<foreignObject y="40" width="160" height="40" ' +
+        'requiredExtensions="http://example.com/unknown">' +
+        '<div style="background:#ff0000;height:40px"></div></foreignObject>' +
+        '<rect y="40" width="160" height="40" fill="#0000ff"/>' +
+        '</switch></svg>',
+      200,
+    );
+    await expectPixel(result.ctx, 80, 20, '#00ff00', {
+      message: 'the object a known extension asks for',
+    });
+    await expectPixel(result.ctx, 80, 60, '#0000ff', {
+      message: 'the fallback after one an unknown extension asks for',
     });
   },
 );

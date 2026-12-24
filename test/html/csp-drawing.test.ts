@@ -53,3 +53,78 @@ test('a paint server in another document is asked for where img-src allows it, a
     asked.join(' '),
   );
 });
+
+test('a list image on what is no list item is asked for as the style is computed', async () => {
+  // a browser fetches what a style names whether it is used or not (WPT's
+  // fetch/metadata css-images): it was not asked for at all
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="list-style-image: url(/l.png)"></div>' +
+      '</body></html>',
+    'https://example.test/l.png',
+  );
+  assert.ok(asked.includes('https://example.test/l.png'), asked.join(' '));
+});
+
+test("a filter naming another document's <filter> asks for that document, and one in this document nothing", async () => {
+  // a browser fetches it as an image, which img-src holds it to (WPT's
+  // content-security-policy img-src/css-filter-blocked)
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="filter: url(filter.svg#bar)">a</div>' +
+      '<div style="filter: url(#here)">b</div>' +
+      '</body></html>',
+    'https://example.test/filter.svg',
+  );
+  assert.ok(asked.includes('https://example.test/filter.svg'), asked.join(' '));
+  assert.ok(!asked.some((u) => u.includes('#')), asked.join(' '));
+});
+
+/** The URLs a document asks its host for, as it renders. */
+async function askedBy(source: string, want: string): Promise<string[]> {
+  const asked: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: (request: ResourceRequest) => {
+        asked.push(request.url);
+        return null;
+      },
+    }),
+    { width: 200, height: 100, fonts: FONTS! },
+  );
+  const end = Date.now() + 3000;
+  while (!asked.includes(want) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return asked;
+}
+
+test('a drawing below the fold asks for what its elements name in another document, as it is first seen', async () => {
+  // asked for only by the paint, a drawing nothing had painted asked for
+  // nothing (WPT's referrer-policy/css-integration/svg)
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<div style="height:2000px"></div>' +
+      '<svg width="20" height="20"><path d="M0 0H20V20z" style="filter:url(/f.svg#f)" mask="url(/m.svg#m)"/></svg>' +
+      '</body></html>',
+    'https://example.test/m.svg',
+  );
+  assert.ok(asked.includes('https://example.test/f.svg'), asked.join(' '));
+  assert.ok(asked.includes('https://example.test/m.svg'), asked.join(' '));
+});
+
+test("a rule's marker of another document is asked for", async () => {
+  // the shape cascade read no `marker-*`: a rule's marker was neither drawn
+  // nor asked for
+  const asked = await askedBy(
+    '<!doctype html><html><body style="margin:0">' +
+      '<style>path { marker-start: url(/k.svg#k) }</style>' +
+      '<svg width="20" height="20"><path d="M0 0H20V20z"/></svg>' +
+      '</body></html>',
+    'https://example.test/k.svg',
+  );
+  assert.ok(asked.includes('https://example.test/k.svg'), asked.join(' '));
+});

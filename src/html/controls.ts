@@ -45,8 +45,8 @@ import type {
   FieldLayout,
   SegmentValues,
 } from './date-fields.js';
-import { fadeColor, rgbaOf } from './css/color.js';
-import { cursorKeyword, inkColor, resolve } from './css/values.js';
+import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
+import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
 import { CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
@@ -155,6 +155,13 @@ export interface ControlRect {
    */
   colorScheme?: 'light' | 'dark';
   /**
+   * The element's `accent-color`, as a colour a palette takes, where it is
+   * not `auto` (CSS UI 4, 6.1): what a checkbox, a radio button, a range and
+   * a progress bar draw their checked or filled part in. Missing is the
+   * palette's accent.
+   */
+  accent?: string;
+  /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
    * own, and the deepest node's is what core shows, so a widget has to be
@@ -190,6 +197,11 @@ export interface ControlRect {
   noScrollbar?: true;
   /** A file input's: its `::file-selector-button`'s, over the button. */
   buttonCursor?: string;
+  /** A file input's: what its `::file-selector-button` gives its button
+   *  where the page styled it, a background or a border, which the button
+   *  is drawn with in place of the palette's (CSS Pseudo 4, 5.3). Lengths
+   *  in logical pixels. */
+  buttonLook?: ButtonLook;
   /** A range's: what its widget is handed (`rangeLook`). */
   range?: RangeLook;
   /** A `<meter>`'s or a `<progress>`'s: how full it is (`gaugeOf`). */
@@ -415,6 +427,7 @@ export function controlRectsOf(
       fontFamily: box.style.fontFamily,
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
+      ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
         fieldAlign(box.style.textAlign) && {
@@ -446,13 +459,12 @@ export function controlRectsOf(
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
           box.style.scrollbarWidth === 'none') && { noScrollbar: true }),
-      ...(box.replaced === 'file' && {
-        buttonCursor: shownCursor(
-          (partOf?.(box.el, box.style, 'file-selector-button') ?? box.style)
-            .cursor,
-          box.replaced,
-        ),
-      }),
+      ...(box.replaced === 'file' &&
+        fileButton(
+          partOf?.(box.el, box.style, 'file-selector-button') ?? null,
+          box.style,
+          scale,
+        )),
       ...(drawnAtViewport(box) && { atViewport: true as const }),
     };
     // one in a vertical flow is mounted where the flow's turn draws its box,
@@ -615,6 +627,39 @@ function shownCursor(cursor: string | null, kind: ReplacedKind): string {
 }
 
 /** What a range's widget is told of it. */
+/** What a file input's button takes from its `::file-selector-button`. */
+export interface ButtonLook {
+  backgroundColor?: string;
+  color?: string;
+  borderColor?: string;
+  borderWidth?: number;
+}
+
+/** A file input's button's cursor and, where the page styled its
+ *  `::file-selector-button` with a background or a border, its look. */
+function fileButton(
+  part: ComputedStyle | null,
+  style: ComputedStyle,
+  scale: number,
+): Pick<ControlRect, 'buttonCursor' | 'buttonLook'> {
+  const own = part ?? style;
+  const out: Pick<ControlRect, 'buttonCursor' | 'buttonLook'> = {
+    buttonCursor: shownCursor(own.cursor, 'file'),
+  };
+  if (!part) return out;
+  const look: ButtonLook = {};
+  if (part.backgroundColor) {
+    look.backgroundColor = part.backgroundColor;
+    look.color = part.color;
+  }
+  if (part.borderTopStyle !== 'none' && part.borderTopWidth > 0) {
+    look.borderColor = part.borderTopColor;
+    look.borderWidth = part.borderTopWidth / (scale || 1);
+  }
+  if (look.backgroundColor || look.borderColor) out.buttonLook = look;
+  return out;
+}
+
 function rangeLook(box: Box, scale: number, partOf?: PartStyles): RangeLook {
   const el = box.el!;
   const { style } = box;
@@ -1725,4 +1770,26 @@ function gradientInk(style: ComputedStyle): string | null {
     return `rgba(${to(r)}, ${to(g)}, ${to(b)}, ${(a / n).toFixed(3)})`;
   }
   return null;
+}
+
+/** An element's `accent-color` as an opaque `rgb()`, a colour core's
+ *  palette reads, or undefined for `auto` and for what reads as none. */
+export function accentOf(style: ComputedStyle): string | undefined {
+  const written = style.passiveInherited['accent-color'];
+  if (!written || written === 'auto') return undefined;
+  const parsed = parseColor(written);
+  if (!parsed) return undefined;
+  const rgba = rgbaOf(inkColor(parsed, style.color));
+  if (!rgba) return undefined;
+  // a translucent one over the `Canvas` colour of the element's scheme, as
+  // Chrome draws it whatever is behind the control (WPT's css-ui/
+  // transparent-accent-color-001)
+  const a = rgba[3];
+  const ground = rgbaOf(browserSystemColor('canvas', style.colorScheme)) ?? [
+    1, 1, 1, 1,
+  ];
+  const [r, g, b] = [0, 1, 2].map((i) =>
+    Math.round((ground[i] * (1 - a) + rgba[i] * a) * 255),
+  );
+  return `rgb(${r}, ${g}, ${b})`;
 }

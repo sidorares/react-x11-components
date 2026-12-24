@@ -148,6 +148,14 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
   clientId?: string;
   /** Whether a reload made it. */
   reload?: boolean;
+  /** It is a navigation's prefetch (Speculation Rules), whose resulting
+   *  client is not made yet: its `fetch` event's `resultingClientId` is ''
+   *  (WICG/nav-speculation#346). */
+  prefetch?: boolean;
+  /** The storage key of the document a navigation makes, where that is a
+   *  third party's (`DomHost.storageKey`): only that key's registrations
+   *  answer it. Absent, its URL's origin. */
+  storageKey?: string;
 }
 
 /** What the network a registry stands on gives a worker: its own requests
@@ -159,6 +167,9 @@ export interface HtmlServiceWorkerNetwork {
     signal: AbortSignalLike,
   ): Promise<FetchResponse>;
   readonly userAgent: string;
+  /** Whether the network sends `Sec-GPC`, which a service worker's
+   *  `navigator.globalPrivacyControl` says where its page's does not. */
+  readonly globalPrivacyControl?: boolean;
   /** What a service worker's `cookieStore` reads and writes: the jar the
    *  network sends with, or none. */
   readonly cookies?: HtmlDocumentCookies | null;
@@ -214,9 +225,16 @@ export class HtmlServiceWorkers {
 
   /** Whether a registration's scope holds a URL: what a navigation asks
    *  first, and all it costs a site with no worker. */
-  controls(url: string): boolean {
+  controls(url: string, key?: string): boolean {
     const origin = originOf(url);
     if (!origin) return false;
+    // a third party's registrations are the registry's alone, which only
+    // a process that has made one has
+    if (key !== undefined && key !== origin) {
+      const registry = registryKept(this) as
+        { controlsKeyed(url: string, key: string): boolean } | undefined;
+      return registry?.controlsKeyed(url, key) ?? false;
+    }
     for (const { scope } of this.store.scopes(origin)) {
       if (inScope(url, scope)) return true;
     }

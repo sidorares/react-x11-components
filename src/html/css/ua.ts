@@ -152,7 +152,7 @@ rt {
 
 /* a slot is where what is assigned to it is drawn, and makes no box of its
    own (HTML 15.3.1) */
-slot { display: contents; }
+html|slot { display: contents; }
 
 /* HTML's bidi rules for the two elements that are about it: a <bdi> is
    isolated, its direction its first strong letter's (a hint,
@@ -664,6 +664,14 @@ iframe:fullscreen { border: none !important; padding: 0 !important; }
 /* what is under an element in the top layer, the whole viewport (CSS
    Position 4, 3.2), and a dialog's dimmed */
 ::backdrop { display: block; position: fixed; inset: 0; }
+/* a cue's text, WebVTT 7.4's: white on a dark ground, its line breaks
+   kept (\`cueStyleFor\`), and 5vmin, where WebVTT says 5vh: a twentieth of
+   the video's shorter side, as Firefox and Safari have it and
+   w3c/webvtt#529 asks, which a portrait video's text fits */
+::cue { color: white; background: rgba(0, 0, 0, 0.8); font: 5vmin sans-serif; white-space: pre-line; }
+::cue(i) { font-style: italic; }
+::cue(b) { font-weight: bold; }
+::cue(u) { text-decoration: underline; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.1); }
 
 /* a view transition's tree (CSS View Transitions 1, 3.4 and 7.8): the

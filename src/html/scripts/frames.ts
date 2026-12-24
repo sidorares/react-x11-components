@@ -255,10 +255,20 @@ function FrameDocument({
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
     // never the page's (`headers` is the response the page came in)
-    headers: host.responseHeadersOf(document),
-    // nor the page's fetch, nor its prefetch, which its navigation entry
-    // would tell of as the frame's
-    navigationTiming: undefined,
+    // a frame of a page that is no secure context is none either, and its
+    // response's `Cross-Origin-Embedder-Policy` says nothing (HTML 7.1.4,
+    // "obtain an embedder policy"; WPT's no-secure-context-https-iframe)
+    headers: host.secure
+      ? host.responseHeadersOf(document)
+      : host
+          .responseHeadersOf(document)
+          .filter(
+            ([name]) =>
+              !/^cross-origin-embedder-policy(-report-only)?$/i.test(name),
+          ),
+    // its own fetch, and never the page's, nor the page's prefetch, which
+    // its navigation entry would tell of as the frame's
+    navigationTiming: host.frameClockOf(document),
     prefetched: false,
     // the frame's own pane: its size and its scroll, in the page's zoom —
     // its offsets device pixels, `dpr` of them a CSS pixel, as the page's
@@ -335,7 +345,12 @@ function FrameDocument({
   // nothing calls `arriveAt` for it: the frame's session takes it as the
   // host puts it in, and else here, once a document (`showBare`)
   useEffect(() => {
-    if (realm) return;
+    // nor one that has come to have a realm since this view was rendered,
+    // a document a script wrote a script into (`DomHost._writtenRealm`): its
+    // realm arrived in the frame's session as it was made, and taken for a
+    // bare document it was swapped out of that session, its parse still
+    // waiting for a script, and nothing it wrote ever ran
+    if (realm || host.documentHasRealm(document)) return;
     // its policy is the page realm's to read, which loaded it
     showBare(frame, document, url, () =>
       host.referrerPolicyOfDocument(document),

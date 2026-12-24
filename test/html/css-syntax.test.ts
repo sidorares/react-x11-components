@@ -363,6 +363,9 @@ test('a functional colour is read as CSS Color 4 reads it, and handed on as ntk 
     ['oklch(90% 0.3 100)', '#ffdf00'],
     ['lab(50% 120 -80)', '#e200e9'],
     ['color(rec2020 0 0 1)', '#005193'],
+    // Display P3's green written in rec2020, whose transfer is a power of
+    // 2.4 (CSS Color 4, 10.7): the same colour, drawn the same
+    ['color(rec2020 0.5099046 0.9753154 0.1857724)', '#00fb29'],
     ['oklch(40% 0.35 30)', '#920000'],
     ['color(srgb 1.2 0.5 -0.1)', '#ff9f6b'],
     ['lch(30% 140 300)', '#004fc3'],
@@ -688,6 +691,52 @@ test('a pseudo-element ends its selector: a group with one inside is dropped', a
   ]);
   // the user action pseudo-classes may follow one (Selectors 4)
   assert.deepStrictEqual(selectorList('a::before:hover'), ['a::before:hover']);
+});
+
+test('a :host() takes one compound, and what follows a ::part() or a ::slotted() is what may', async () => {
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  // one compound, and only one (CSS Scoping 1, 3.2)
+  for (const s of [':host()', ':host(.a, .b)', ':host(.a + .b)']) {
+    assert.ok(!valid(s), s);
+  }
+  assert.ok(!valid(':host-context(.a, .b)'));
+  assert.ok(valid(':host(div.a)'));
+  // a part takes a state and a :not() of one, and no place among siblings
+  // and no host
+  for (const s of ['::part(a):hover', '::part(a):not(:hover)']) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of [
+    '::part(a):host',
+    '::part(a):scope',
+    '::part(a):left',
+    '::part(a):not(:first-child)',
+  ]) {
+    assert.ok(!valid(s), s);
+  }
+  for (const s of ['::part(a)::cue', '::part(a)::search-text']) {
+    assert.ok(valid(s), s);
+  }
+  // a slotted element takes an :is() and a :where(), which forgive, and the
+  // pseudo-elements of its box and not of its text
+  for (const s of [
+    '::slotted(*):is(:hover)',
+    '::slotted(*):where(#id)',
+    '::slotted(*)::details-content',
+    '::slotted(select)::picker(select)',
+    '::slotted(*)::scroll-button(up)',
+  ]) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of [
+    '::slotted(*):hover',
+    '::slotted(*)::first-line',
+    '::slotted(*)::selection',
+    '::slotted(select)::picker',
+  ]) {
+    assert.ok(!valid(s), s);
+  }
 });
 
 test('a comment ends the token before it in a declaration, and not in a selector', () => {

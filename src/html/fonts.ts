@@ -126,6 +126,9 @@ export interface FontFamilies {
   map(list: string): string;
   /** A style was computed: its family, weight and slant are wanted. */
   note(style: ComputedStyle): void;
+  /** A list `map` came to is wanted upright at the regular weight: what a
+   *  drawing's rule names for its text, which no computed style holds. */
+  want?(mapped: string): void;
 }
 
 /** A `@font-face` rule, and the element whose sheet declared it — the one a
@@ -285,6 +288,9 @@ function letters(n: number): string {
   } while (n > 0);
   return out;
 }
+
+/** What a drawing's text is wanted at (`want`). */
+const REGULAR = '400|normal|100|';
 
 export class WebFonts implements FontFamilies {
   private _app: object | null;
@@ -625,6 +631,31 @@ export class WebFonts implements FontFamilies {
     }
     return false;
   }
+
+  want(mapped: string): void {
+    const families = this._sources.get(mapped);
+    if (!families) return;
+    let more = false;
+    for (const family of families) {
+      if (family.wants.has(REGULAR)) continue;
+      family.wants.add(REGULAR);
+      more = true;
+    }
+    // asked for from a paint, where the text was asked for already: asked
+    // again once it is over, and a face answered at once is news as one
+    // that comes later is
+    if (more && !this._wantAsked) {
+      this._wantAsked = true;
+      void Promise.resolve().then(() => {
+        this._wantAsked = false;
+        if (this._destroyed) return;
+        if (this.request(this._text ?? '')) this._changed();
+      });
+    }
+  }
+
+  /** Whether a request for what drawings want is on its way (`want`). */
+  private _wantAsked = false;
 
   note(style: ComputedStyle): void {
     const families = this._sources.get(style.fontFamily);

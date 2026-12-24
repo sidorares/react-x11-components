@@ -272,6 +272,32 @@ export class Ranges {
     }
   }
 
+  /** A text `current` merged into `node` by `normalize`, `length` code
+   *  units of `node`'s data before it (DOM 4.4, `normalize()`, steps
+   *  6.4.1 to 6.4.4): what was in it, or just before it, is in `node`. */
+  merged(node: AnyNode, current: AnyNode, length: number): void {
+    const parent = current.parent;
+    const index = parent ? indexOf(current) : -1;
+    for (const r of this._live.values()) {
+      if (r.sc === current) {
+        r.sc = node;
+        r.so += length;
+      }
+      if (r.ec === current) {
+        r.ec = node;
+        r.eo += length;
+      }
+      if (parent && r.sc === parent && r.so === index) {
+        r.sc = node;
+        r.so = length;
+      }
+      if (parent && r.ec === parent && r.eo === index) {
+        r.ec = node;
+        r.eo = length;
+      }
+    }
+  }
+
   /** A text split at `offset`, its rest in `added` after it (DOM 4.11,
    *  "split a Text node", step 7). */
   split(node: AnyNode, offset: number, added: AnyNode): void {

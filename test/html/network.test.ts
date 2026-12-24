@@ -169,6 +169,32 @@ test("a data: URL is read as Fetch's data: URL processor reads it", () => {
   assert.equal(readDataUrl('https://example.com/,x'), null);
 });
 
+test('a window sent to a blob: URL is answered by what the document that sent it handed over, and by nothing else', async () => {
+  const network = new HtmlNetwork({
+    fetch: () => Promise.reject(new Error('asked the network')),
+  });
+  const url = 'blob:https://app.test/0b1c2d3e';
+  const page = await network.html(url, {
+    source: {
+      origin: 'https://app.test',
+      user: false,
+      blob: {
+        type: 'text/html;charset=utf-8',
+        bytes: new TextEncoder().encode('<p>h\u00ef</p>'),
+      },
+    },
+  });
+  assert.equal(page.url, url);
+  assert.equal(page.status, 200);
+  assert.equal(page.type, 'text/html');
+  assert.equal(page.source, '<p>h\u00ef</p>');
+  // with nothing handed over, a blob: URL is none a network can open
+  await assert.rejects(
+    network.html(url, { source: { origin: 'https://app.test', user: false } }),
+    /blob: scheme/,
+  );
+});
+
 test('the network reads a data: URL itself, for a resource and a page', async () => {
   const network = new HtmlNetwork();
   const real = globalThis.fetch;
@@ -604,6 +630,43 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
   assert.equal(network.cookies, jar);
 });
 
+test("a credentialless document's no-cors request of another origin carries no cookies, and one of its own does", async (t) => {
+  // HTML 7.1.4, Fetch's "Cross-Origin-Embedder-Policy allows credentials":
+  // the page is another port of the cookies' host, so another origin of
+  // the same site, which would carry them (WPT's credentialless/image)
+  const { origin, seen } = await cookieSite(t);
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const signal = new AbortController().signal;
+  await readText(
+    (
+      await network.document(`${origin}/login`, signal, {
+        body: 'user=alice',
+        contentType: 'application/x-www-form-urlencoded',
+        from: `${origin}/form`,
+      })
+    ).body,
+  );
+  const page = 'http://127.0.0.1:1/page';
+  const resources = network.resources(page);
+  seen.length = 0;
+  for (const [name, credentialless] of [
+    ['plain', false],
+    ['credentialless', true],
+  ] as const) {
+    await resources({
+      url: `${origin}/${name}.png`,
+      kind: 'image',
+      element: new Element('img', {}),
+      ...(credentialless && { credentialless: true }),
+    });
+  }
+  assert.deepEqual(seen, [
+    'GET /plain.png session=alice; theme=dark',
+    'GET /credentialless.png -',
+  ]);
+});
+
 test('a page’s fetch carries cookies as its credentials mode says, and a redirect’s Set-Cookie is kept', async (t) => {
   const { origin, seen } = await cookieSite(t);
   const jar = new CookieJar();
@@ -940,6 +1003,67 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
   ]);
 });
 
+test("another site's frame with storage access sends its cookies to its own origin, and to nowhere else, where the jar blocks another site's", async () => {
+  const seen: string[] = [];
+  const jar = new CookieJar({ thirdParty: false });
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      const at = new URL(url);
+      seen.push(`${at.host}${at.pathname} ${init.headers.cookie ?? '-'}`);
+      const to = at.searchParams.get('to');
+      return {
+        url,
+        status: to ? 302 : 200,
+        statusText: to ? 'Found' : 'OK',
+        redirected: false,
+        headers: new Headers(to ? [['location', to]] : []),
+        body: null,
+      };
+    },
+  });
+  jar.store('https://frames.example/', ['u=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  jar.store('https://www.frames.example/', ['w=1; SameSite=None; Secure'], {
+    http: true,
+    sameSite: true,
+    topLevel: true,
+  });
+  const signal = new AbortController().signal;
+  const ask = (url: string, storageAccess: boolean, mode?: 'navigate') =>
+    network.fetcher('https://page.example/inbox')(
+      {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://frames.example/frame',
+        ...(mode ? { mode, destination: 'iframe' } : {}),
+        ...(storageAccess ? { storageAccess } : {}),
+      },
+      signal,
+    );
+  await ask('https://frames.example/a', false);
+  await ask('https://frames.example/b', true);
+  // another origin of its site, and its own origin by way of another
+  await ask('https://www.frames.example/c', true);
+  await ask('https://frames.example/d?to=https://www.frames.example/e', true);
+  // a navigation that keeps a document's storage access goes where it does
+  await ask('https://www.frames.example/f', true, 'navigate');
+  assert.deepEqual(seen, [
+    'frames.example/a -',
+    'frames.example/b u=1',
+    'www.frames.example/c -',
+    'frames.example/d u=1',
+    'www.frames.example/e -',
+    'www.frames.example/f w=1',
+  ]);
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
@@ -977,6 +1101,50 @@ test("a page's request is answered from a response kept for another query where 
   assert.equal(await get('a=9&b=2'), 'body 1');
   assert.equal(await get('a=1&b=3'), 'body 2');
   assert.deepEqual(seen, ['/r?a=1&b=2', '/r?a=1&b=3']);
+});
+
+test('a response\'s Clear-Site-Data "cache" has what its origin kept before it asked for again, and what another origin kept stays', async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.headers.host?.split(':')[0]}${req.url}`);
+    res.writeHead(200, {
+      'cache-control': 'max-age=3600',
+      ...(req.url === '/clear' ? { 'clear-site-data': '"cache"' } : {}),
+    });
+    res.end(`body ${seen.length}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const here = `http://127.0.0.1:${port}`;
+  const there = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  const fetch = network.fetcher(`${here}/page`);
+  const get = async (url: string) =>
+    (
+      await fetch(
+        { url, method: 'GET', headers: [], body: null, mode: 'cors' },
+        signal,
+      )
+    ).body;
+  assert.equal(await get(`${here}/r`), 'body 1');
+  assert.equal(await get(`${there}/r`), 'body 2');
+  assert.equal(await get(`${here}/r`), 'body 1', 'kept');
+  await get(`${here}/clear`);
+  assert.equal(await get(`${here}/r`), 'body 4', 'asked for again');
+  assert.equal(await get(`${there}/r`), 'body 2', "another origin's stays");
+  assert.equal(await get(`${here}/clear`), 'body 5', 'nor is it kept');
+  assert.deepEqual(seen, [
+    '127.0.0.1/r',
+    'localhost/r',
+    '127.0.0.1/clear',
+    '127.0.0.1/r',
+    '127.0.0.1/clear',
+  ]);
 });
 
 test('a header value is read with no space or tab after it, as HTTP parses a field, which the runtime keeps', async (t) => {
@@ -1417,6 +1585,38 @@ test('a secure page’s image redirected to an insecure URL is asked for securel
   assert.deepEqual(asked, [`${site}/hop1`, `${site}/landed1`, `${site}/hop2`]);
 });
 
+test('an image a server answers with an error status is its body where that is a picture, and nothing where it is not', async (t) => {
+  const site = 'https://site.example';
+  const png = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0,
+  ]);
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) =>
+    String(input).includes('/picture')
+      ? new Response(png, {
+          status: 404,
+          headers: { 'content-type': 'image/png' },
+        })
+      : new Response('<p>not found</p>', {
+          status: 404,
+          headers: { 'content-type': 'text/html' },
+        }),
+  );
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const resources = network.resources(`${site}/page`);
+  const picture = await resources({
+    url: `${site}/picture`,
+    kind: 'image',
+    element: new Element('img', {}),
+  });
+  assert.equal(picture?.kind, 'image');
+  const page = await resources({
+    url: `${site}/page404`,
+    kind: 'image',
+    element: new Element('img', {}),
+  });
+  assert.equal(page, null);
+});
+
 test('an image redirected lands at the fragment it carried, or at the one its Location names', async (t) => {
   // Fetch 4.4, "HTTP-redirect fetch", step 13: a `Location` with no
   // fragment takes the request's, and an SVG image's `:target` is where it
@@ -1731,6 +1931,35 @@ test('the User-Agent can be set, and the next request carries the new one', asyn
     ['default', 'chrome', 'default'],
     'each request carried the agent set at the time',
   );
+});
+
+test('Global Privacy Control is Sec-GPC on every request, from the next one on', async (t) => {
+  // GPC 3: what the user asks of every site goes with every request, a
+  // document's and a resource's alike; none goes where it is off
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    seen.push(`${req.url} ${req.headers['sec-gpc'] ?? '-'}`);
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<p>ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const signal = new AbortController().signal;
+  assert.equal(network.globalPrivacyControl, false, 'off to begin');
+  await network.document(`${origin}/a`, signal);
+  network.globalPrivacyControl = true;
+  await network.document(`${origin}/b`, signal);
+  await network.resources(`${origin}/b`)({
+    kind: 'image',
+    url: `${origin}/c`,
+    element: new Element('img', {}),
+  });
+  assert.deepEqual(seen, ['/a -', '/b 1', '/c 1']);
 });
 
 test('an observer is told of each request as it goes: a resource, the same from memory, a document and a page fetch', async () => {
@@ -2307,6 +2536,44 @@ test("a document's no-cors load of another origin's resource is refused where it
   assert.equal(await got(`${mine}/c?p=cross-origin`), true, 'cross-origin');
   assert.equal(await got(`${mine}/d`), true, 'none said');
   assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
+});
+
+test("under a require-corp embedder policy a document's no-cors load of another origin's resource that names no Cross-Origin-Resource-Policy is refused", async (t) => {
+  // Fetch 3.7, step 4: the document's embedder policy stands in for the
+  // response's own (WPT's require-corp-cached-images)
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, requireCorp: boolean) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      undefined,
+      undefined,
+      requireCorp ? { requireCorp: true } : {},
+    ));
+  assert.equal(await got(`${mine}/a`, false), true, 'none said, no policy');
+  assert.equal(await got(`${mine}/b`, true), false, 'none said, require-corp');
+  assert.equal(
+    await got(`${mine}/c?p=cross-origin`, true),
+    true,
+    'cross-origin said',
+  );
+  assert.equal(await got(`${other}/d`, true), true, 'its own');
 });
 
 test("a subresource's URL credentials go as Basic where a 401 asks for them, and what got past it is sent for that directory from then on", async (t) => {

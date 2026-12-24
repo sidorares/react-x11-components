@@ -513,3 +513,81 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'require-trusted-types-for: an attribute is a sink by its namespace and its local name as written, and an attribute node is held before it is taken, on the element it is on after the default policy',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<iframe id="f"></iframe><div id="d"></div><script nonce="n">
+      var out = [], f = document.getElementById('f'), d = document.getElementById('d');
+      var t = function (fn) { try { fn(); return 'ok'; } catch (e) { return e.name; } };
+      // no sink: another namespace's, and one written in capitals
+      out.push(t(function () { f.setAttributeNS('urn:x', 'srcdoc', 'a'); }),
+        t(function () { f.setAttributeNS(null, 'SRCDOC', 'a'); }),
+        t(function () { var a = document.createAttributeNS('urn:x', 'srcdoc'); a.value = 'a';
+          f.setAttributeNode(a); }),
+        t(function () { f.setAttribute('srcdoc', 'a'); }));
+      // the check before the in-use check, and before the early return
+      var a = document.createAttribute('onclick'); a.value = 'x()';
+      var other = document.createElement('div');
+      out.push(t(function () { other.setAttributeNode(a); }));
+      trustedTypes.createPolicy('default', { createScript: function (s) {
+        if (moving) { moving = false; d.removeAttributeNode(held); other.setAttributeNode(held); }
+        return s + '!'; } });
+      var moving = false;
+      d.setAttribute('onclick', 'one()');
+      var held = d.getAttributeNode('onclick');
+      moving = true;
+      held.value = 'two()';
+      out.push(d.hasAttribute('onclick'), other.getAttribute('onclick'),
+        trustedTypes.getAttributeType('div', 'onbegin'));
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'ok',
+        'ok',
+        'ok',
+        'TypeError',
+        'TypeError',
+        'false',
+        'two()!',
+        'TrustedScript',
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "Trusted Types: a frame's window has a factory of its own, whose default policy is its own and whose types are the page's",
+  async () => {
+    // WPT's navigate-to-javascript-url-009 makes a default policy in the
+    // page and in a frame's initial about:blank
+    const page = await policed(
+      '',
+      `<script>
+      var out = [];
+      var f = document.createElement('iframe');
+      document.body.appendChild(f);
+      var w = f.contentWindow;
+      out.push(typeof w.trustedTypes, w.trustedTypes === trustedTypes, w.trustedTypes === w.trustedTypes);
+      var mine = trustedTypes.createPolicy('default', {});
+      var theirs = w.trustedTypes.createPolicy('default', { createHTML: function (s) { return s + '!'; } });
+      out.push(trustedTypes.defaultPolicy === mine, w.trustedTypes.defaultPolicy === theirs);
+      var html = theirs.createHTML('a');
+      out.push(String(html), trustedTypes.isHTML(html), html instanceof TrustedHTML);
+      try { w.trustedTypes.createPolicy('default', {}); } catch (e) { out.push(e.name); }
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'object|false|true|true|true|a!|true|true|TypeError',
+    );
+    page.unmount();
+  },
+);

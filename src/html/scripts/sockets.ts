@@ -147,6 +147,9 @@ export interface SocketSeams {
    *  telling a violation where not (`connect-src`), as a fetch's is.
    *  Absent, `policies` is asked, and nothing is told. */
   connects?(url: string): boolean;
+  /** Whether the document has storage access, which its handshakes say
+   *  (`WebSocketConnectRequest.storageAccess`). Absent, it has none. */
+  storageAccess?(): boolean;
   /** The page's console, which a failed socket is told on. */
   log?(level: string, text: string): void;
   /** An entry of the page's, with its input. */
@@ -376,6 +379,7 @@ export class PageSockets {
           url,
           origin,
           protocols: [...protocols],
+          ...(this._seams.storageAccess?.() ? { storageAccess: true } : {}),
           ...(space === 'local' || space === 'loopback' || space === 'public'
             ? { targetAddressSpace: space }
             : {}),

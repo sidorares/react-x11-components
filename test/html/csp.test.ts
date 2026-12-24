@@ -238,6 +238,17 @@ test('a script is let through by its nonce, its integrity, or under strict-dynam
   );
 });
 
+test("a nonce is the attribute's less the ASCII white space around it, and not less any inside it", () => {
+  // WPT's script-src/scriptnonce-basic-blocked
+  const run = (nonce: string) =>
+    inlineMatches(["'nonce-abc'"], 'script', 'alert(1)', nonce, digest);
+  assert.equal(run('abc'), true);
+  assert.equal(run('   abc \t\n'), true);
+  assert.equal(run('abc abc'), false);
+  assert.equal(run('   '), false);
+  assert.equal(run('\u00a0abc'), false, 'a no-break space is no white space');
+});
+
 test('inline content is let through by unsafe-inline only where nothing names a nonce or a hash', () => {
   const run = (
     list: string[],
@@ -932,6 +943,34 @@ scripted(
 );
 
 scripted(
+  'a violation caused by code a page evaluated says the file its sourceURL names, and else where it was evaluated from',
+  async () => {
+    // WPT's securitypolicyviolation/source-file: an evaluated frame has no
+    // file of its own, so it was passed over for the document's script
+    const head = `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+<script>
+  window.seen = [];
+  document.addEventListener('securitypolicyviolation', function (e) {
+    seen.push(e.sourceFile);
+  });
+  window.policy = trustedTypes.createPolicy('p', { createScript: function (x) { return x; } });
+</script>`;
+    const body = `
+<script>
+  try { eval(policy.createScript("eval('');\\n//# sourceURL=https://user@other.test/lib.js#frag")); } catch (e) {}
+  try { eval(policy.createScript("eval('');")); } catch (e) {}
+  setTimeout(function () { console.log('seen ' + JSON.stringify(seen)); }, 100);
+</script>`;
+    const page = await policed(head, body);
+    assert.deepEqual(JSON.parse(await page.until('seen')), [
+      'https://other.test/lib.js',
+      PAGE_URL,
+    ]);
+    page.unmount();
+  },
+);
+
+scripted(
   'a violation event’s attributes are read off the event alone, and it says what it is',
   async () => {
     const page = await policed(
@@ -1056,5 +1095,61 @@ scripted(
       );
       page.unmount();
     }
+  },
+);
+
+scripted(
+  'a report-only policy is asked about a request before upgrade-insecure-requests makes it secure',
+  async () => {
+    // Fetch 4.1, main fetch: violations are reported (step 4) before the
+    // request is upgraded (step 5), so `img-src https:` reports an image
+    // that the enforced policy then upgrades (WPT's upgrade-insecure-
+    // requests-reporting)
+    const page = await policed(
+      LISTEN,
+      `<img src="http://example.test/a.png">
+       <script nonce="n">setTimeout(function () {
+         console.log('done ' + JSON.stringify(seen.map(function (v) { return [v[1], v[3]]; })));
+       }, 300);</script>`,
+      [
+        ['Content-Security-Policy', 'upgrade-insecure-requests'],
+        ['Content-Security-Policy-Report-Only', 'img-src https:'],
+      ],
+    );
+    assert.deepEqual(JSON.parse(await page.until('done')), [
+      ['img-src', 'report'],
+    ]);
+    assert.ok(
+      page.asked.includes('https://example.test/a.png'),
+      page.asked.join(' '),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a script a blob URL names is held to the document's policies, where a blob URL matches no 'self' and no *",
+  async () => {
+    // read from the realm that made it, the blob went past them (CSP 3,
+    // 6.7.2.5 and 6.7.2.7; WPT's blob-urls-do-not-match-self and
+    // script-src-wildcards-disallowed)
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="script-src 'self' * 'nonce-n'">${LISTEN}`,
+      `<script nonce="n">
+     window.ran = false;
+     var s = document.createElement('script');
+     s.src = URL.createObjectURL(new Blob(['window.ran = true'], { type: 'text/javascript' }));
+     s.onerror = function () { setTimeout(function () {
+       console.log('done ' + JSON.stringify([window.ran, seen.map(function (v) { return v[1]; })]));
+     }, 50); };
+     s.onload = function () { console.log('done ' + JSON.stringify([window.ran, []])); };
+     document.body.appendChild(s);
+     </script>`,
+    );
+    assert.deepEqual(JSON.parse(await page.until('done')), [
+      false,
+      ['script-src-elem'],
+    ]);
+    page.unmount();
   },
 );

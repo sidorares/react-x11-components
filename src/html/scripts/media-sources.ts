@@ -407,6 +407,11 @@ export class PageSources {
       ring: Float32Array;
       at: number;
       filled: number;
+      /** How many samples it has taken in all, which a reader's cursor
+       *  counts in (`_since`). */
+      total: number;
+      /** The rate of the last chunk it took. */
+      rate: number;
       asked: number;
       off(): void;
     }
@@ -419,15 +424,57 @@ export class PageSources {
    * no page has asked for three seconds; '' until any has come.
    */
   private _samples(id: number, count: number): string {
-    const held = this._held.get(id);
-    if (!held || held.source.kind !== 'audio') return '';
+    const tap = this._tap(id);
+    if (!tap) return '';
     const n = Math.max(0, Math.min(32768, Math.floor(count) || 0));
+    if (!tap.filled || !n) return '';
+    const out = new Float32Array(n);
+    const have = Math.min(n, tap.filled);
+    const { ring } = tap;
+    for (let i = 0; i < have; i++) {
+      out[n - have + i] = ring[(tap.at - have + i + ring.length) % ring.length];
+    }
+    return Buffer.from(out.buffer, 0, out.byteLength).toString('base64');
+  }
+
+  /**
+   * What an audio source gave since a reader's cursor, mono, oldest first:
+   * `rate,total,` and base64 of the float32s, `total` being the cursor to
+   * read from next. What a page's stream source renders a quantum at a time
+   * (`webaudio.ts`), as much of it as the ring still holds.
+   */
+  private _since(id: number, since: number): string {
+    const tap = this._tap(id);
+    if (!tap) return '';
+    const from = Math.max(since, tap.total - tap.filled);
+    const have = Math.max(0, Math.min(tap.total - from, tap.ring.length));
+    const out = new Float32Array(have);
+    const { ring } = tap;
+    for (let i = 0; i < have; i++) {
+      out[i] = ring[(tap.at - have + i + ring.length) % ring.length];
+    }
+    return (
+      tap.rate +
+      ',' +
+      tap.total +
+      ',' +
+      Buffer.from(out.buffer, 0, out.byteLength).toString('base64')
+    );
+  }
+
+  /** An audio source's chunks, kept from the first ask and let go once no
+   *  page has asked for three seconds. */
+  private _tap(id: number) {
+    const held = this._held.get(id);
+    if (!held || held.source.kind !== 'audio') return null;
     let tap = this._taps.get(id);
     if (!tap) {
       const made = {
         ring: new Float32Array(32768),
         at: 0,
         filled: 0,
+        total: 0,
+        rate: 48000,
         asked: Date.now(),
         off: () => {},
       };
@@ -449,17 +496,12 @@ export class PageSources {
           made.at = (made.at + 1) % ring.length;
         }
         made.filled = Math.min(ring.length, made.filled + chunk.frames);
+        made.total += chunk.frames;
+        made.rate = chunk.sampleRate || made.rate;
       });
     }
     tap.asked = Date.now();
-    if (!tap.filled || !n) return '';
-    const out = new Float32Array(n);
-    const have = Math.min(n, tap.filled);
-    const { ring } = tap;
-    for (let i = 0; i < have; i++) {
-      out[n - have + i] = ring[(tap.at - have + i + ring.length) % ring.length];
-    }
-    return Buffer.from(out.buffer, 0, out.byteLength).toString('base64');
+    return tap;
   }
 
   /** What the source is listened to with: its frames handed to every
@@ -666,6 +708,8 @@ export class PageSources {
         return this._pixels(Number(a), text(b));
       case 'mdSamples':
         return this._samples(Number(a), Number(b));
+      case 'mdSince':
+        return this._since(Number(a), Number(b));
       case 'mdFrames': {
         // the frames a video source has handed out; one that shows itself
         // is not read, and has had its rate's worth since it began
@@ -682,6 +726,17 @@ export class PageSources {
         if (!feed) return null;
         const rate = typeof b === 'string' && b !== '' ? Number(b) : null;
         return this.register(canvasSource(feed, rate));
+      }
+      case 'mdElement': {
+        // its kind, and its size as `width x height`
+        const [width, height] = text(b).split('x').map(Number);
+        return this.register(
+          elementSource(
+            a === 'audio' ? 'audio' : 'video',
+            width || 0,
+            height || 0,
+          ),
+        );
       }
       case 'mdSynth':
         return this.register(synthSource(Number(a) || 48000));
@@ -1419,6 +1474,31 @@ export function canvasSource(
       if (waiting !== null) clearTimeout(waiting);
       waiting = null;
     },
+  };
+}
+
+/**
+ * What a media element's `captureStream()` captures of it (Media Capture
+ * from DOM Elements, 2): a track of each kind its source holds. What the
+ * element plays is the platform's player's, which hands the page no frames
+ * and no samples, so the source makes none: it is live, of the size the
+ * element's metadata said, and the page's realm ends it with the playback.
+ */
+export function elementSource(
+  kind: 'audio' | 'video',
+  width: number,
+  height: number,
+): MediaSourceLike {
+  return {
+    kind,
+    label: '',
+    listen(next) {
+      next.muted(false);
+    },
+    settings: () => (kind === 'video' && width ? { width, height } : {}),
+    capabilities: () => ({}),
+    reconfigure: () => Promise.resolve(false),
+    stop() {},
   };
 }
 

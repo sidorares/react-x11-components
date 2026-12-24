@@ -50,7 +50,12 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
+import {
+  isInputButton,
+  isMathMLElement,
+  modalBlockerOf,
+  topLayerOf,
+} from './dom.js';
 import type { Videos } from './videos.js';
 import {
   displayKey,
@@ -83,7 +88,7 @@ import type {
 } from 'react-x11/node';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
-import { Element } from 'domhandler';
+import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
@@ -97,13 +102,14 @@ import type {
 } from './scripts/scripted.js';
 import {
   findTextDirective,
+  foldQuery,
   parseTextDirectives,
   searchTextOf,
   splitFragment,
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { compareDocumentPosition, findOne } from 'domutils';
+import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
 import type { InvalidateReason } from '../internal/invalidate.js';
@@ -115,6 +121,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  feImageUrlOf,
   isSvgImage,
   indicatedElement,
   isElement,
@@ -139,6 +146,10 @@ import {
   isRootElement,
   isXmlDocument,
   isXmlType,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
+  showsMedia,
+  setQuirksDocument,
   namespaceOf,
   SVG_NS,
   scriptTypeOf,
@@ -194,6 +205,7 @@ import {
   cursorKeyword,
   inkColor,
   isTransparent,
+  splitCommas,
 } from './css/values.js';
 import type { Len } from './css/values.js';
 import {
@@ -259,6 +271,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  parseUrl,
   rankLayer,
   readIdent,
 } from './css/parse.js';
@@ -273,6 +286,7 @@ import type {
   Stylesheet,
 } from './css/parse.js';
 import type { ShapeStyles } from './css/shapes.js';
+import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
@@ -355,6 +369,7 @@ import {
   COLUMN_ROWS,
   BROKEN_BY,
   CUT_BLOCKS,
+  CUT_PIECES,
   FIRST_LINE,
   GENERATED_FROM,
   SCROLL_BUTTON_OF,
@@ -380,6 +395,7 @@ import {
   fittedFace,
   intrinsicsOf,
   textFade,
+  CUE_VIDEOS,
 } from './layout/boxes.js';
 import type {
   Box,
@@ -439,8 +455,13 @@ import {
   forgetSizesIn,
   isInlineLevel,
   anchorsFoundIn,
+  threeDParent,
+  threeDRoot,
+  threeDRootOf,
+  accumulated4,
+  backHidden,
 } from './layout/block.js';
-import { containingParent } from './layout/multicol.js';
+import { containingParent, stripSize } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -454,6 +475,7 @@ import type { PaintTimingState } from './paint-timing.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
+  framed,
   frameTurn,
   FRAMES,
   frameModeOf,
@@ -717,7 +739,7 @@ import type {
   FieldHighlightLook,
 } from './controls.js';
 import { decodesImageType } from './image-types.js';
-import { ResourceStore } from './resources.js';
+import { ResourceStore, wideOf } from './resources.js';
 import { answeredBytes, sriMatches } from './sri.js';
 import { AnimatedImage } from './animated.js';
 import type {
@@ -791,7 +813,11 @@ import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
-import { LINK_HEADER_ATTRIBUTES, linksOf } from './link-header.js';
+import {
+  EARLY_HINT_LINKS,
+  LINK_HEADER_ATTRIBUTES,
+  linksOf,
+} from './link-header.js';
 import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
@@ -847,6 +873,9 @@ export interface HtmlViewProps {
   /** The headers of the response the document came in (`HtmlProps`): its
    *  `Content-Language` is its language where it says none itself. */
   headers?: [string, string][];
+  /** The headers of the 103 response its navigation kept (`HtmlProps`):
+   *  its `Link`'s preloads are fetched as Early Hints. */
+  earlyHints?: [string, string][];
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -1129,6 +1158,8 @@ export interface DocumentInteraction {
   ): FieldRangeRects | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
+  /** Shut whatever control's picker is down (`Forms.hidePickers`). */
+  hidePickers?(): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;
@@ -1767,6 +1798,9 @@ export class HtmlViewNode extends Node {
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
   private _urls = new UrlResolver();
+  /** A presentational hint's URL, resolved as the document's markup is
+   *  (`Cascade.hintUrl`), one function for the document's life. */
+  private _hintUrl = (url: string): string => this._urls.resolve(url);
   private _resources: ResourceStore;
   /** The sources the `<img srcset>`s and `<picture>`s have chosen, and what
    *  each shows while its choice is on its way (`srcset.ts`). */
@@ -2228,6 +2262,9 @@ export class HtmlViewNode extends Node {
   /** The element the fragment of the document's URL names, `:target`
    *  (`_updateBase`). */
   private _target: Element | null = null;
+  /** What the first text directive's match indicates, where the fragment
+   *  names no element (`_targetFromText`). */
+  private _textTarget: Element | null = null;
   /** The document and fragment `_target` was last found for, which a
    *  change that cannot move it keeps (`targetMayMove`). */
   private _sought: { document: Document; fragment: string } | null = null;
@@ -2375,6 +2412,14 @@ export class HtmlViewNode extends Node {
   /** The same of what a host mounts over the embedded elements. */
   private _embeddedLaid: EmbeddedRect[] = [];
   private _embedded: EmbeddedRect[] = [];
+  /** The frames under a filter whose documents this one draws in their
+   *  boxes, their mounts veiled (`embeddedRectsOf`'s `filtered`). */
+  private _picturedFrames = new Set<Element>();
+  /** The document whose picture of this one's is drawn in a frame's box
+   *  under a filter, told when this one changes (`_framePictureChanged`). */
+  private _picturedBy: HtmlViewNode | null = null;
+  private _picturedOwed = false;
+  private _linkArmed = false;
   private _embeddedCovers = new Map<Element, Cover[]>();
   private _mounted: ReadonlySet<Element> = new Set();
   /** Each video's size once its player knows it, in CSS pixels: its
@@ -3442,11 +3487,27 @@ export class HtmlViewNode extends Node {
     const released = this._source.setYields(!!props.onParserBlocked);
     this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
+    // an image or a media file served at the top is a document that shows
+    // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
+    const media =
+      !props.document && !!props.contentType && showsMedia(props.contentType);
     const changed = props.document
       ? this._source.adopt(props.document)
-      : props.contentType && isXmlType(props.contentType)
-        ? this._source.setXml(props.source ?? '', props.contentType, complete)
-        : this._source.setSource(props.source ?? '', complete);
+      : media
+        ? this._source.setSource(
+            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+            true,
+          )
+        : props.contentType && isXmlType(props.contentType)
+          ? this._source.setXml(props.source ?? '', props.contentType, complete)
+          : this._source.setSource(props.source ?? '', complete);
+    if (media && changed) {
+      MEDIA_DOCUMENTS.set(
+        this._source.document,
+        props.contentType!.split(';')[0].trim().toLowerCase(),
+      );
+      setQuirksDocument(this._source.document, false);
+    }
     if (changed) setResponseLanguage(this._source.document, props.headers);
     if (changed) {
       // A stream's chunk restyles and builds what it reaches, as a change
@@ -3742,9 +3803,16 @@ export class HtmlViewNode extends Node {
         !this.destroyed
       ) {
         this._props().onParserBlocked?.(held);
+        this._blockedSent = held;
+        // what images came to before it is told after it, which the host
+        // holds behind the script (`useParsedOnceLaidOut`)
+        if (this._imageTells.size) this._sendImageTells(doc);
       }
     });
   }
+
+  /** The script `onParserBlocked` was last called with. */
+  private _blockedSent: Element | null = null;
 
   /**
    * `document.write` from the script the parse waits at (`HtmlSource.write`):
@@ -3776,10 +3844,33 @@ export class HtmlViewNode extends Node {
 
   /** The script the parse waits at has run: the parse goes on to the next
    *  script it waits at, or to its end (`HtmlSource.resume`). */
+  /**
+   * Whether the `load` `onLoaded` told of is held again: by what the page's
+   * scripts asked for since, its `DOMContentLoaded` handlers among them,
+   * which run after `onLoaded` was told and before the host tells `load`
+   * (HTML 13.2.7, "the end", delays the load event by what is on its way
+   * as it comes to it). An image a handler put in is owed to the next
+   * update, or to the end of its task, and in nothing pending yet. Where it
+   * holds, `onLoaded` is told again once what holds it is in.
+   */
+  loadHeldAgain(): boolean {
+    const held =
+      this._imagesOwed.size > 0 ||
+      this._imagesDue.size > 0 ||
+      this._resources.pending > 0 ||
+      this._stale !== Stale.Nothing;
+    if (held) this._loadedOf = null;
+    return held;
+  }
+
   parserResume(script: Element): void {
     if (this.destroyed || this._source.held !== script) return;
     if (this._source.resume(script)) this._parsedOnTo();
     this._parsedOn();
+    // any image told while the script waited unheard goes now
+    if (this._imageTells.size && this._source.held !== this._blockedSent) {
+      this._sendImageTells(this._source.document);
+    }
   }
 
   /** What the parse read on to past a script, or what a script wrote,
@@ -3868,7 +3959,8 @@ export class HtmlViewNode extends Node {
       sought.fragment === fragment &&
       !targetMayMove(changes, fragment, this._target)
         ? this._target
-        : indicatedElement(this._source.document, fragment);
+        : (indicatedElement(this._source.document, fragment) ??
+          (fragment ? null : this._textTarget));
     this._sought = { document: this._source.document, fragment };
     if (target !== this._target) {
       this._target = target;
@@ -3909,6 +4001,7 @@ export class HtmlViewNode extends Node {
     const doc = this._source.document;
     const had = this._targetText;
     if (had && had.directive === directive && had.document === doc) return;
+    this._textTarget = null;
     const directives = directive ? parseTextDirectives(directive) : [];
     this._targetText = directives.length
       ? {
@@ -3942,11 +4035,23 @@ export class HtmlViewNode extends Node {
    * 3.5.1): what a navigation to the fragment scrolls into view, centred.
    * Sought first, laid out; null where none matched.
    */
+  /** What `:target` is from the first text directive's match, where the
+   *  fragment names no element (`_targetFromText`). */
+  textTarget(): Element | null {
+    return this._textTarget;
+  }
+
   textFragmentElement(): Element | null {
     // nothing to lay out for where the URL has no text directive
     if (!this._targetText?.directives.length) return null;
     this._prepare(this.abs.width || 1);
     this._seekTargetText();
+    // and again where that revealed what a `content-visibility: auto`
+    // element skipped (`_revealForDirectives`), which a layout builds
+    if (this._targetText && !this._targetText.sought) {
+      this._prepare(this.abs.width || 1);
+      this._seekTargetText();
+    }
     const range = this._targetText?.ranges.find(Boolean);
     if (!range) return null;
     let at: AnyNode | null = range.sc;
@@ -3982,7 +4087,63 @@ export class HtmlViewNode extends Node {
       found = true;
     }
     if (t.ranges.every(Boolean)) t.done = true;
-    if (found) this.invalidate();
+    else this._revealForDirectives(t);
+    if (found) {
+      this._targetFromText(t.ranges.find(Boolean)!);
+      this.invalidate();
+    }
+  }
+
+  /** Where the URL's fragment names no element, the first text directive's
+   *  match is what it indicates, and `:target` is the nearest element
+   *  around both of its ends, as Blink and WebKit have it (WPT's
+   *  content-visibility-048 reads it). */
+  private _targetFromText(range: { sc: AnyNode; ec: AnyNode }): void {
+    if (this._target && this._target !== this._textTarget) return;
+    const around = (node: AnyNode | null): Element[] => {
+      const out: Element[] = [];
+      for (let at = node; at; at = at.parent as AnyNode | null) {
+        if (isElement(at)) out.push(at);
+      }
+      return out;
+    };
+    const ends = new Set(around(range.ec));
+    const target = around(range.sc).find((el) => ends.has(el)) ?? null;
+    this._textTarget = target;
+    if (!target || target === this._target) return;
+    this._target = target;
+    const cascade = this._cascade;
+    cascade?.setTarget(target);
+    if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
+  }
+
+  /** What a `content-visibility: auto` element skips is searched too (CSS
+   *  Containment 2, 4.1, which has it "searchable" by find-in-page and text
+   *  fragments): one whose text holds where a directive not found yet
+   *  starts is made relevant to the user, which builds what it holds, and
+   *  the tree after is searched again. */
+  private _revealForDirectives(t: {
+    directives: TextDirective[];
+    ranges: unknown[];
+    sought: BoxTree | null;
+  }): void {
+    if (![...this._autoStates.values()].some(Boolean)) return;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .flatMap((d) => [d.start, d.end ?? ''])
+      .map((part) => foldQuery(part).trim())
+      .filter(Boolean);
+    if (!wanted.length) return;
+    let revealed = false;
+    for (const [el, skipped] of this._autoStates) {
+      if (!skipped) continue;
+      const held = foldQuery(textContent(el));
+      if (!wanted.some((w) => held.includes(w))) continue;
+      // from what it holds, since what is revealed is around that
+      const first = el.children[0] as Element | undefined;
+      if (first && this.revealSkipped(first)) revealed = true;
+    }
+    if (revealed) t.sought = null;
   }
 
   /**
@@ -3995,6 +4156,9 @@ export class HtmlViewNode extends Node {
    * surprise it. There is no configuration in between, because a renderer
    * that half-runs a script is a renderer nobody can reason about.
    */
+  /** The drawings whose `url()` documents `_sweep` asked for. */
+  private _drawingsAsked = new WeakSet<Element>();
+
   private _sweep(): void {
     const props = this._props();
     const facts = this._source.facts();
@@ -4014,6 +4178,28 @@ export class HtmlViewNode extends Node {
         });
       }
     }
+    // what a drawing's elements name in another document by a `url()`, as
+    // an attribute or in their `style`, is asked for as the drawing is first
+    // seen, as a browser fetches it at style time: asked for only by the
+    // paint, a drawing below the fold asked for nothing (WPT's
+    // referrer-policy/css-integration/svg)
+    for (const drawing of facts.drawings) {
+      if (this._drawingsAsked.has(drawing)) continue;
+      this._drawingsAsked.add(drawing);
+      const stack: Element[] = [drawing];
+      for (let el = stack.pop(); el; el = stack.pop()) {
+        urlDocuments(el.attribs, (url) => {
+          if (this._resources.state(url)) return;
+          this._resources.request(
+            { url, kind: 'image', element: drawing },
+            true,
+          );
+        });
+        for (const child of el.children) {
+          if (child.type === 'tag') stack.push(child as Element);
+        }
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -4024,8 +4210,16 @@ export class HtmlViewNode extends Node {
           ? this._preloadImageUrl(el)
           : tag === 'link'
             ? preloadSheetUrl(el)
-            : imageUrlOf(el);
-      if (!url) continue;
+            : tag === 'feimage'
+              ? feImageUrlOf(el)
+              : imageUrlOf(el);
+      if (!url) {
+        // an `<img src="">` is told its `error` all the same (HTML 4.8.4.3.4)
+        if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+          this._watchImage(el);
+        }
+        continue;
+      }
       if (preload === 'script' || preload === 'font') {
         this._askPreload(el, url, preload);
         continue;
@@ -4060,6 +4254,7 @@ export class HtmlViewNode extends Node {
   private _headerLinksOf: {
     document: Document;
     headers: unknown;
+    earlyHints: unknown;
     links: Element[];
   } | null = null;
 
@@ -4071,55 +4266,86 @@ export class HtmlViewNode extends Node {
    * be (`_sweep`), so what the markup names takes it as it takes a
    * `<link>`'s, and told nothing, as no element waits on one. Read once a
    * document.
+   *
+   * The Early Hints its navigation kept come first (`earlyHints`, HTML
+   * 7.4.6), held to the 103's own policies and marked (`EARLY_HINT_LINKS`),
+   * so their entries say `initiatorType: "early-hints"`; a link of the final
+   * response the same as one of them is that preload, and is no second one.
    */
   private _headerLinks(): Element[] {
     const props = this._props();
     const document = this._source.document;
     const kept = this._headerLinksOf;
-    if (kept?.document === document && kept.headers === props.headers) {
+    if (
+      kept?.document === document &&
+      kept.headers === props.headers &&
+      kept.earlyHints === props.earlyHints
+    ) {
       return kept.links;
     }
     const links: Element[] = [];
     const base = props.baseUrl;
-    // held to the policies the same response brings (HTML 4.6.4, the
-    // response's policy container): a `<meta>` is not read yet
-    const policies = policiesOfHeaders(props.headers ?? []).filter(
-      (p) => p.disposition === 'enforce',
-    );
     const self = base ? originOf(base) : '';
-    for (const { href, params } of linksOf(props.headers ?? [])) {
-      if (
-        !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
-      ) {
-        continue;
+    const hinted = new Set<string>();
+    const sameAs = (link: Element) =>
+      [
+        link.attribs.href,
+        link.attribs.as ?? '',
+        link.attribs.crossorigin ?? '\0',
+      ].join('\n');
+    const read = (headers: [string, string][], early: boolean): void => {
+      // held to the policies the same response brings (HTML 4.6.4, the
+      // response's policy container): a `<meta>` is not read yet
+      const policies = policiesOfHeaders(headers).filter(
+        (p) => p.disposition === 'enforce',
+      );
+      for (const { href, params } of linksOf(headers)) {
+        if (
+          !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
+        ) {
+          continue;
+        }
+        const attribs: Record<string, string> = {};
+        for (const name of LINK_HEADER_ATTRIBUTES) {
+          if (Object.hasOwn(params, name)) attribs[name] = params[name];
+        }
+        attribs.href = base ? resolveUrl(href, base) : href;
+        const link = new Element('link', attribs);
+        const kind = preloadKind(link);
+        if (
+          kind &&
+          policies.length &&
+          !speculationAllowed(
+            policies,
+            {
+              url: attribs.href,
+              destination: kind === 'stylesheet' ? 'style' : kind,
+              nonce: attribs.nonce ?? '',
+              integrity: attribs.integrity ?? '',
+              parserInserted: false,
+            },
+            self,
+          )
+        ) {
+          continue;
+        }
+        if (early) {
+          EARLY_HINT_LINKS.add(link);
+          hinted.add(sameAs(link));
+        } else if (hinted.has(sameAs(link))) {
+          continue;
+        }
+        links.push(link);
       }
-      const attribs: Record<string, string> = {};
-      for (const name of LINK_HEADER_ATTRIBUTES) {
-        if (Object.hasOwn(params, name)) attribs[name] = params[name];
-      }
-      attribs.href = base ? resolveUrl(href, base) : href;
-      const link = new Element('link', attribs);
-      const kind = preloadKind(link);
-      if (
-        kind &&
-        policies.length &&
-        !speculationAllowed(
-          policies,
-          {
-            url: attribs.href,
-            destination: kind === 'stylesheet' ? 'style' : kind,
-            nonce: attribs.nonce ?? '',
-            integrity: attribs.integrity ?? '',
-            parserInserted: false,
-          },
-          self,
-        )
-      ) {
-        continue;
-      }
-      links.push(link);
-    }
-    this._headerLinksOf = { document, headers: props.headers, links };
+    };
+    if (props.earlyHints) read(props.earlyHints, true);
+    read(props.headers ?? [], false);
+    this._headerLinksOf = {
+      document,
+      headers: props.headers,
+      earlyHints: props.earlyHints,
+      links,
+    };
     return links;
   }
 
@@ -4486,11 +4712,14 @@ export class HtmlViewNode extends Node {
     const loaded = this._loadedOf === this._source.document;
     const near = loaded ? LAZY_NEAR_PX : LAZY_LOADING_PX;
     if (across > near || down > near) return null;
+    // what the element's own clip path cuts is no part of it being near,
+    // as Chromium has it: an image with no size yet has one of no area
     const clips = intersectionClips(
       box,
       null,
       this._scale,
       loaded ? LAZY_MARGINS : LAZY_LOADING_MARGINS,
+      false,
     );
     return clips && this._cutBy(rect, clips, shift)
       ? Math.max(across, down)
@@ -4552,18 +4781,26 @@ export class HtmlViewNode extends Node {
       const waiting = this._imagesWaiting.get(was);
       if (waiting?.delete(el) && !waiting.size) {
         this._imagesWaiting.delete(was);
+        // what it went on from holds the document's `load` no more
+        if (was !== key) {
+          this._resources.abandon(was);
+          void Promise.resolve().then(() => {
+            if (!this.destroyed) this._lifecycle();
+          });
+        }
       }
     }
     this._imageTells.delete(el);
     this._imageKeys.set(el, key);
     this._imageShown.delete(el);
     if (!url) {
-      // nothing to show is news only where something was named
+      // nothing to show is news only where a source was named, as in every
+      // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
+      // is told nothing, which HTML's "uses srcset or picture" would tell
       if (
-        chooses ||
-        (isSvgImage(el)
+        isSvgImage(el)
           ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-          : attr(el, 'src') !== undefined)
+          : attr(el, 'src') !== undefined
       ) {
         this._tellImage(el, 'error');
       }
@@ -4625,13 +4862,24 @@ export class HtmlViewNode extends Node {
     if (owed) return;
     const doc = this._source.document;
     void Promise.resolve().then(() => {
-      const tells = [...this._imageTells];
-      this._imageTells.clear();
-      if (this._source.document !== doc || this.destroyed) return;
-      for (const [element, told] of tells) {
-        this._props().onImage?.(element, told);
+      // a script the parse waits at is told first, whose handlers hear
+      // what the images above it came to
+      const held = this._source.held;
+      if (held && held !== this._blockedSent && this._props().onParserBlocked) {
+        return;
       }
+      this._sendImageTells(doc);
     });
+  }
+
+  /** What images came to, told to the host. */
+  private _sendImageTells(doc: Document): void {
+    const tells = [...this._imageTells];
+    this._imageTells.clear();
+    if (this._source.document !== doc || this.destroyed) return;
+    for (const [element, told] of tells) {
+      this._props().onImage?.(element, told);
+    }
   }
 
   /** Where a `<link>`'s stylesheet came from, once it has come
@@ -4669,13 +4917,17 @@ export class HtmlViewNode extends Node {
     const chosen = chooses ? this._images.chosen(el) : null;
     const url = chooses ? chosen?.url : imageUrlOf(el);
     const state = url ? this._resources.state(url) : null;
-    const size = this._imageSize(el);
+    const available =
+      !!url && state === 'ready' && !!this._resources.image(url);
+    const size = available
+      ? defaultSized(this._imageSize(el))
+      : this._imageSize(el);
     return {
       complete:
         !this._imagesOwed.has(el) &&
         chosen !== undefined &&
         (!url || state === 'ready' || state === 'failed'),
-      available: !!url && state === 'ready' && !!this._resources.image(url),
+      available,
       width: Math.floor(size?.width ?? 0),
       height: Math.floor(size?.height ?? 0),
       // where it is kept, less the CORS mode it was asked in (`corsKeyed`)
@@ -4718,7 +4970,13 @@ export class HtmlViewNode extends Node {
    */
   imagePixels(
     el: Element,
-  ): { width: number; height: number; data: Uint8Array } | null {
+    wide = false,
+  ): {
+    width: number;
+    height: number;
+    data: Uint8Array | Uint8ClampedArray;
+    space?: 'display-p3';
+  } | null {
     const url = choosesSource(el)
       ? this._images.chosen(el)?.url
       : imageUrlOf(el);
@@ -4738,6 +4996,11 @@ export class HtmlViewNode extends Node {
     const height = image?.height ?? 0;
     if (!data || !width || !height || data.length !== width * height * 4) {
       return null;
+    }
+    // its colours in Display P3, where they went past sRGB (`wideOf`)
+    const p3 = wide ? wideOf(image) : null;
+    if (p3 && p3.length === data.length) {
+      return { width, height, data: p3, space: 'display-p3' };
     }
     return { width, height, data };
   }
@@ -4979,7 +5242,7 @@ export class HtmlViewNode extends Node {
   private _requestBackgrounds(tree: BoxTree): void {
     for (const box of tree.backgrounds) {
       // a pseudo-element's are its element's
-      const element = box.el ?? GENERATED_FROM.get(box);
+      const element = box.el ?? GENERATED_FROM.get(box) ?? CUE_VIDEOS.get(box);
       if (!element) continue;
       // each layer's, where there is more than one
       // only painted, each of them: no box's size waits on one
@@ -5002,6 +5265,16 @@ export class HtmlViewNode extends Node {
           this._resources.request({ url, kind: 'image', element }, true);
         }
       }
+      // what a style names that a browser asks for as it is computed: a
+      // list image on what is no list item (WPT's fetch/metadata
+      // css-images); a cursor's are `_cursorsAsked`'s
+      const list =
+        box.style.display === 'list-item'
+          ? null
+          : urlOf(box.style.listStyleImage);
+      if (list !== null) {
+        this._resources.request({ url: list, kind: 'image', element }, true);
+      }
       const border = urlOf(box.style.borderImage.source);
       if (border !== null) {
         this._resources.request(
@@ -5019,6 +5292,15 @@ export class HtmlViewNode extends Node {
       if (shape !== null) {
         this._resources.request({ url: shape, kind: 'image', element });
       }
+      // and a document a `filter` names another's `<filter>` in, which a
+      // browser fetches as an image (WPT's content-security-policy
+      // img-src/css-filter-blocked)
+      for (const f of box.style.filter ?? []) {
+        if (f.fn !== 'url' || f.url[0] === '#') continue;
+        const hash = f.url.indexOf('#');
+        const url = hash < 0 ? f.url : f.url.slice(0, hash);
+        this._resources.request({ url, kind: 'image', element }, true);
+      }
       // and each mask layer's, which is an image as a background's is
       for (const image of box.style.mask.images) {
         const url = urlOf(image);
@@ -5033,7 +5315,28 @@ export class HtmlViewNode extends Node {
     for (const { url, element } of tree.contentImages) {
       this._resources.request({ url, kind: 'image', element });
     }
+    // and the images a `cursor` names, as a browser fetches them as the
+    // style is applied: `cursor` inherits, so its value is the same object
+    // down a subtree, and each value is read once (`_cursorsAsked`)
+    for (const [element, { style }] of tree.styles) {
+      const cursor = style.cursor;
+      if (!cursor || this._cursorsAsked.has(cursor)) continue;
+      this._cursorsAsked.add(cursor);
+      if (!/url\(/i.test(cursor)) continue;
+      for (const item of splitCommas(cursor).slice(0, -1)) {
+        const at = /^\s*(url\(.*\))/is.exec(item);
+        const url = at
+          ? parseUrl(at[1].replace(/\)\s+[-+\d.\s]+$/, ')'))
+          : null;
+        if (url && url[0] !== '#') {
+          this._resources.request({ url, kind: 'image', element }, true);
+        }
+      }
+    }
   }
+
+  /** The `cursor` values whose images were asked for (`_requestBackgrounds`). */
+  private _cursorsAsked = new Set<string>();
 
   /**
    * An image arrived that only paints — a background, a border image, a
@@ -6837,6 +7140,14 @@ export class HtmlViewNode extends Node {
     };
     ask(facts.sheets);
     for (const { sheets } of facts.shadows) ask(sheets);
+    // a `<style>` the document's policies refused is no sheet, and hears
+    // `error`, once a text, as a sheet's `load` is told (WPT's
+    // style-src-error-event-fires)
+    for (const { element, text } of facts.refusedSheets) {
+      if (this._styleTold.get(element) === text) continue;
+      this._styleTold.set(element, text);
+      (told ??= []).push([element, 'error']);
+    }
     const links = new Set<Element>();
     const noteLinks = (refs: readonly SheetRef[]) => {
       for (const ref of refs) {
@@ -6945,6 +7256,12 @@ export class HtmlViewNode extends Node {
     return new Promise((resolve) =>
       this._scriptWaits.push({ script, doc, resolve }),
     );
+  }
+
+  /** Whether a sheet holds a script at the end of what is parsed back now,
+   *  which autofocus waits on (HTML 6.6.5). */
+  scriptsBlocked(): boolean {
+    return !this.destroyed && this._blocksScripts(null);
   }
 
   /** Whether a sheet holds a script back, as `scriptsUnblocked` says. */
@@ -7226,6 +7543,7 @@ export class HtmlViewNode extends Node {
     cascade.dimensionSource = this._dimensionSource;
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
+    cascade.hintUrl = this._hintUrl;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
     // box takes the size in place and the document is laid out again
@@ -8930,14 +9248,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /**
+   * Whether the first rendering waits for a sheet: one the head links to,
+   * or one it imports, that is on its way, and that is render-blocking —
+   * the parser made it, which makes a stylesheet implicitly so, or its
+   * `blocking` names `render` (HTML 3.1.6, 4.2.4.3, 4.2.6). One a script
+   * put in with no `blocking`, or whose `blocking` it took away, holds no
+   * frame (WPT's render-blocking/remove-attr-unblocks-rendering).
+   */
   private _renderBlocked(): boolean {
+    const blocks = (el: Element): boolean =>
+      this._parserMade(el) ||
+      /(?:^|\s)render(?:\s|$)/i.test(el.attribs.blocking ?? '');
     for (const ref of this._source.facts().sheets) {
-      if (ref.kind !== 'link' || ref.media !== null) continue;
-      if (inBody(ref.element)) continue;
-      if (this._resources.state(ref.href) === 'pending') return true;
-    }
-    for (const imports of this._sheetsRead?.imports ?? []) {
-      for (const read of imports) {
+      if (ref.constructed || !blocks(ref.element)) continue;
+      if (ref.kind === 'link' && ref.media === null && !inBody(ref.element)) {
+        if (this._resources.state(ref.href) === 'pending') return true;
+      }
+      for (const read of this._sheetsInForce.get(ref.element)?.imports ?? []) {
         if (read.text !== null) continue;
         if (this._resources.state(read.url) === 'pending') return true;
       }
@@ -9625,12 +9953,165 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._props().onEmbedded) return;
     this._embeddedCovers = new Map();
+    const pictured = new Set<Element>();
     this._embeddedLaid = tree.embedded.length
-      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers, (style) =>
-          this._frameScheme(style),
+      ? embeddedRectsOf(
+          tree,
+          this._scale,
+          this._embeddedCovers,
+          (style) => this._frameScheme(style),
+          this._props().embeddedView
+            ? (box) =>
+                box.el && this._frameForeign(box.el) ? 'mount' : 'picture'
+            : undefined,
+          pictured,
         )
       : [];
+    let unpictured = false;
+    for (const el of this._picturedFrames) {
+      if (pictured.has(el)) continue;
+      const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+      if (view && view._picturedBy === this) view._picturedBy = null;
+      // what a filter read of its picture is given up, which drawn while a
+      // new read was on its way left the picture round its mount
+      for (let at = this._boxOf(tree, el); at; at = at.parent) {
+        this._sprites?.drop(at);
+        this._filtered?.forget(at.el ?? at, at.pseudo ?? '');
+      }
+      unpictured = true;
+    }
+
+    this._picturedFrames = pictured;
     this._publishEmbedded();
+    if (unpictured) this.invalidate(false, this);
+    if (pictured.size) this._linkPictured();
+  }
+
+  /**
+   * Whether a frame's document is of another origin than this one's, or
+   * holds a frame that is, or is sandboxed into an origin of its own: what
+   * browsers leave a filter naming an SVG `<filter>` off, since the frame's
+   * pixels would be read through it.
+   */
+  private _frameForeign(el: Element, depth = 0): boolean {
+    const sandbox = el.attribs?.sandbox;
+    if (
+      sandbox !== undefined &&
+      !sandbox
+        .toLowerCase()
+        .split(/[ \t\n\f\r]+/)
+        .includes('allow-same-origin')
+    ) {
+      return true;
+    }
+    const own = originOfUrl(this._props().baseUrl ?? null);
+    const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+    let url: string | null = null;
+    if (view && (view as unknown) !== this && !view.destroyed) {
+      url = view._props().baseUrl ?? null;
+    } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
+      url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
+    }
+    if (url !== null && !/^about:/i.test(url) && originOfUrl(url) !== own) {
+      return true;
+    }
+    if (!view || depth > 8) return false;
+    // a frame of another origin anywhere in it
+    for (const inner of view._embedded) {
+      if (view._frameForeign(inner.element, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Tells each frame drawn as a picture which document draws it, which is
+   * then drawn again. A frame's view is the host's, mounted after this one
+   * reports the frame, and made again for each document the frame shows,
+   * which tells nothing to the document around it: so while a frame is
+   * drawn as a picture its view is looked for again a frame later.
+   */
+  private _linkPictured(): void {
+    if (this._linkArmed) return;
+    let changed = false;
+    for (const el of this._picturedFrames) {
+      const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
+      if (!view || view.destroyed || (view as unknown) === this) continue;
+      if (view._picturedBy !== this) {
+        view._picturedBy = this;
+        changed = true;
+      }
+      // or one that has come to hold a frame of another origin
+      else if (this._frameForeign(el)) changed = true;
+      // and the frames in it, which its picture draws, tell it in turn
+      if (view._linkInner()) changed = true;
+    }
+    if (changed) {
+      // a view of another document, which may be of another origin: the
+      // frame is asked about again (`_frameForeign`), which looks again
+      this._picturesStale();
+      this._reportEmbedded();
+      return;
+    }
+    if (this.destroyed || !this._picturedFrames.size) return;
+    this._linkArmed = true;
+    const timer = timers.setTimeout?.(() => {
+      this._linkArmed = false;
+      if (!this.destroyed && this._picturedFrames.size) this._linkPictured();
+    }, PICTURE_LOOK_MS) as { unref?(): void } | undefined;
+    timer?.unref?.();
+  }
+
+  /** Tells the views of this document's frames that it draws them in its
+   *  picture (`paintPicture`), as far down as they go: whether any was told
+   *  anew. */
+  private _linkInner(depth = 0): boolean {
+    let changed = false;
+    if (depth > 8) return false;
+    for (const inner of this._embedded) {
+      const view = this._props().embeddedView?.(inner.element) as
+        HtmlViewNode | undefined;
+      if (!view || view.destroyed || (view as unknown) === this) continue;
+      if (view._picturedBy !== this) {
+        view._picturedBy = this;
+        changed = true;
+      }
+      if (view._linkInner(depth + 1)) changed = true;
+    }
+    return changed;
+  }
+
+  /** A frame this one draws the picture of changed: what is drawn of it
+   *  is drawn again, once for what changed in a turn. */
+  private _framePictureChanged(): void {
+    if (this._picturedOwed || this.destroyed) return;
+    this._picturedOwed = true;
+    const later = (fn: () => void) =>
+      timers.queueMicrotask
+        ? timers.queueMicrotask(fn)
+        : void Promise.resolve().then(fn);
+    later(() => {
+      this._picturedOwed = false;
+      if (this.destroyed) return;
+      // a frame in one this one's picture draws: this one draws again,
+      // which tells the document drawing it
+      if (!this._picturedFrames.size) {
+        if (this._picturedBy) this._picturedBy._framePictureChanged();
+        return;
+      }
+      this._reportEmbedded();
+      this._picturesStale();
+    });
+  }
+
+  /** The frames drawn as pictures are drawn again: what is kept of the
+   *  boxes around them, a filter's read among it, goes first. */
+  private _picturesStale(): void {
+    const tree = this._tree;
+    for (const el of this._picturedFrames) {
+      const box = tree ? this._boxOf(tree, el) : null;
+      if (box) this._dropSprites(box, true);
+    }
+    this.invalidate(false, this);
   }
 
   /** The embedded elements' rects as they are now, cut by the boxes fixed
@@ -9669,10 +10150,18 @@ export class HtmlViewNode extends Node {
     box: Box,
   ): ((ctx: PaintContext, x: number, y: number) => void) | null => {
     const el = box.el;
-    const view = el ? this._props().embeddedView?.(el) : null;
+    if (!el) return null;
+    const view = this._props().embeddedView?.(el);
     if (!view || (view as unknown) === this || view.destroyed) return null;
     return (ctx, x, y) => view.paintPicture(ctx, x, y);
   };
+
+  /** What a paint draws of the frames under a filter (`_picturedFrames`):
+   *  their documents, where the rest are their mounts. */
+  private readonly _filteredFramePicture = (
+    box: Box,
+  ): ((ctx: PaintContext, x: number, y: number) => void) | null =>
+    box.el && this._picturedFrames.has(box.el) ? this._framePicture(box) : null;
 
   /**
    * The document as it is drawn, with its viewport's corner at (`x`, `y`)
@@ -9694,7 +10183,22 @@ export class HtmlViewNode extends Node {
     // window's paint keeps of a box, are no part of a picture
     const vt = this._vt?.phase === 'live' ? this._vt : null;
     const live = this._anyLive();
-    const base = this._paintOptions(null, null);
+    // and what its own frames show, each drawn as a picture in it
+    this._paintPictureNow(ctx, x, y, vt, live);
+  }
+
+  private _paintPictureNow(
+    ctx: PaintContext,
+    x: number,
+    y: number,
+    vt: ViewTransitionRun | null,
+    live: boolean,
+  ): void {
+    const tree = this._tree!;
+    const base = {
+      ...this._paintOptions(null, null),
+      ...(this._props().embeddedView && { framePicture: this._framePicture }),
+    };
     const viewport = this._viewport() ?? this.abs;
     const dx = x - viewport.x;
     const dy = y - viewport.y;
@@ -11189,8 +11693,10 @@ export class HtmlViewNode extends Node {
     // its ends make what they are in relevant to the user, skipped or not
     // (`_relevantToUser`)
     this._pageSelection = points && { sc: points.sc, ec: points.ec };
+    this._pageRange = points;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
+      this._pageRangeKey = '';
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -11200,7 +11706,71 @@ export class HtmlViewNode extends Node {
       { node: self, index: index(points.sc, points.so) },
       { node: self, index: index(points.ec, points.eo) },
     );
+    const range = this.selectionRange;
+    this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
   }
+
+  /** The page's selection as the DOM points it set (`selectPoints`), and
+   *  core's range then, which says whether the reader has selected since:
+   *  what the page selected of a drawing's text, which is no part of the
+   *  document's text, is drawn from these (`_svgSelected`). */
+  private _pageRange: {
+    sc: AnyNode;
+    so: number;
+    ec: AnyNode;
+    eo: number;
+  } | null = null;
+  private _pageRangeKey = '';
+
+  /**
+   * The SVG text content elements of a drawing all of whose text the page's
+   * selection holds, each with what its `::selection` paints its glyphs
+   * with (`svgSelectionPaint`), or null for none: a drawing's text is in no
+   * line of the document's, so the selection's places in the text say
+   * nothing of it, and only what the page selected by its nodes is drawn.
+   */
+  private readonly _svgSelected = (
+    svg: Element,
+  ): Map<Element, Record<string, string>> | null => {
+    const range = this._pageRange;
+    const cascade = this._cascade;
+    if (!range || !cascade) return null;
+    const now = this.selectionRange;
+    if ((now ? `${now.start}:${now.end}` : '') !== this._pageRangeKey) {
+      return null;
+    }
+    let out: Map<Element, Record<string, string>> | null = null;
+    // whether an element has text, and all of its text is selected
+    const walk = (el: Element): { some: boolean; all: boolean } => {
+      let some = false;
+      let all = true;
+      for (const child of el.children) {
+        if (child instanceof Text) {
+          if (!child.data) continue;
+          some = true;
+          if (
+            pointOrder(range.sc, range.so, child, 0) > 0 ||
+            pointOrder(child, child.data.length, range.ec, range.eo) > 0
+          ) {
+            all = false;
+          }
+        } else if (isElement(child)) {
+          const inner = walk(child);
+          if (inner.some) {
+            some = true;
+            if (!inner.all) all = false;
+          }
+        }
+      }
+      if (some && all && SVG_TEXT_CONTENT.has(tagOf(el))) {
+        const paint = cascade.svgSelectionPaint(el);
+        if (paint) (out ??= new Map()).set(el, paint);
+      }
+      return { some, all };
+    };
+    walk(svg);
+    return out;
+  };
 
   /**
    * Where a DOM boundary point is moved by a character or a word through
@@ -11466,8 +12036,17 @@ export class HtmlViewNode extends Node {
               ((align === 'start' || align === 'justify') && rtl)
             ? right
             : left;
+      // at the right edge, inside it, as Blink keeps an empty block's
+      // caret within its content box (WPT's
+      // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
+      const inside = x === right ? Math.max(left, right - CARET_WIDTH * s) : x;
       const at = throughTransforms(
-        { x, y: block.y + block.borderTop + block.padTop, width: 0, height },
+        {
+          x: inside,
+          y: block.y + block.borderTop + block.padTop,
+          width: 0,
+          height,
+        },
         block,
       );
       const by = drawnAtViewport(block) ? shift : null;
@@ -12294,6 +12873,129 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** `window.find()`'s search (HTML's legacy `find`, as Blink and Gecko
+   *  run it): the next place after `from` — before it, going back — where
+   *  the document's drawn text holds `query`, as DOM points, passing over
+   *  what is inert (HTML 6.3: as though absent for find-in-page); null for
+   *  none. */
+  findText(
+    query: string,
+    from: { node: AnyNode; offset: number } | null,
+    options: {
+      caseSensitive: boolean;
+      backwards: boolean;
+      wrap: boolean;
+      wholeWord: boolean;
+    },
+  ): [AnyNode, number, AnyNode, number] | null {
+    this._settle();
+    const tree = this._tree;
+    if (!tree || !query) return null;
+    const fold = (t: string) => (options.caseSensitive ? t : t.toLowerCase());
+    const text = fold(tree.text);
+    const needle = fold(query);
+    const inert = inertTest();
+    const at = from ? unitOfPoint(tree, from.node, from.offset) : null;
+    const word = /[\p{L}\p{N}_]/u;
+    const fits = (i: number): boolean => {
+      if (
+        options.wholeWord &&
+        (word.test(text[i - 1] ?? '') ||
+          word.test(text[i + needle.length] ?? ''))
+      ) {
+        return false;
+      }
+      const start = pointOfUnit(tree, i);
+      const end = pointOfUnit(tree, i + needle.length, true);
+      if (!start || !end) return false;
+      for (const p of [start.node.parent, end.node.parent]) {
+        if (p && isElement(p) && inert(p)) return false;
+      }
+      return true;
+    };
+    const search = (lo: number, hi: number): number => {
+      if (options.backwards) {
+        for (let i = text.lastIndexOf(needle, hi - needle.length); i >= lo;) {
+          if (fits(i)) return i;
+          i = i > 0 ? text.lastIndexOf(needle, i - 1) : -1;
+        }
+      } else {
+        for (let i = text.indexOf(needle, lo); i >= 0;) {
+          if (i + needle.length > hi) break;
+          if (fits(i)) return i;
+          i = text.indexOf(needle, i + 1);
+        }
+      }
+      return -1;
+    };
+    let found = options.backwards
+      ? search(0, at ?? text.length)
+      : search(at ?? 0, text.length);
+    if (found < 0 && options.wrap && at !== null) {
+      found = options.backwards
+        ? search(at, text.length)
+        : search(0, at + needle.length - 1);
+    }
+    if (found < 0) return null;
+    const start = pointOfUnit(tree, found)!;
+    const end = pointOfUnit(tree, found + needle.length, true)!;
+    return [start.node, start.offset, end.node, end.offset];
+  }
+
+  /** The text a range of the document holds as a selection serializes it
+   *  (`Selection.toString()`): `innerText`'s steps over what the range
+   *  holds, white space as drawn, and nothing inert or that `user-select:
+   *  none` keeps out, as all three engines read it. Null where the
+   *  document has no tree. */
+  selectionText(
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+  ): string | null {
+    this._settle();
+    const tree = this._tree;
+    const root = this._source.document;
+    const top = root.children.find(isElement) as Element | undefined;
+    if (!tree || !top) return null;
+    const inert = inertTest();
+    const styleOf = (el: Element) => tree.styles.get(el)?.style ?? null;
+    return renderedText(top, {
+      tree,
+      styleOf,
+      part: (node) => {
+        const len = node.data.length;
+        // ends before the node starts, or starts after it ends
+        if (comparePoints(ec, eo, node, 0) <= 0) return null;
+        if (comparePoints(sc, so, node, len) >= 0) return null;
+        const start = sc === node ? so : 0;
+        const end = ec === node ? eo : len;
+        return start === 0 && end === len ? true : [start, end];
+      },
+      // a `<br>` before the range or after it is no line feed of it
+      holds: (node) =>
+        comparePoints(sc, so, node, 0) <= 0 &&
+        comparePoints(ec, eo, node, 0) > 0,
+      skip: (node) => {
+        const parent = node.parent;
+        if (!parent || !isElement(parent)) return false;
+        if (inert(parent)) return true;
+        // `user-select: none` keeps out what is in it, up to an element
+        // that says otherwise (CSS UI 4, 6.1: `auto` is its parent's)
+        for (
+          let at: AnyNode | null = parent;
+          at && isElement(at);
+          at = at.parent
+        ) {
+          const select = styleOf(at)?.userSelect;
+          if (select === 'none') return true;
+          if (select && select !== 'auto') return false;
+        }
+        return false;
+      },
+    });
+  }
+
   /** What an assistive technology is told of an element — its computed
    *  role and its accessible name (`accessibility.ts`) — of the document
    *  as it is now, laid out first; null with no document. */
@@ -12403,7 +13105,8 @@ export class HtmlViewNode extends Node {
         let root: AnyNode | null = el;
         while (root?.parent && isElement(root.parent)) root = root.parent;
         const rootStyle = root && isElement(root) ? this._styleOf(root) : null;
-        const px = style && this._cascade?.unitLength(style, unit, rootStyle);
+        const px =
+          style && this._cascade?.unitLength(style, unit, rootStyle, el);
         return typeof px === 'number' && style
           ? px / (this._scale * style.effectiveZoom)
           : null;
@@ -12630,6 +13333,19 @@ export class HtmlViewNode extends Node {
       return own ? cssomStyle(own, this._scale, null) : null;
     }
     if (pseudo === 'marker') return this._markerComputed(tree, element, style);
+    // a text field's hint, what its rules make of it, a `::part()`'s among
+    // them, inheriting from the field (CSS Pseudo 4, 4.1)
+    if (
+      pseudo === 'placeholder' &&
+      (tagOf(element) === 'input' || tagOf(element) === 'textarea')
+    ) {
+      const own = cascade.placeholderStyle(element, style);
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
+    }
     // a file input's button, which the widget is handed, and of anything
     // else with none the element's own, as before
     const button =
@@ -12639,6 +13355,18 @@ export class HtmlViewNode extends Node {
     if (button) {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
+    }
+    // a customizable select's picker (CSS UI 4), of any select, as Chrome
+    // answers it: what its rules make of it, inheriting from the select,
+    // and never the select's own style, whose `appearance` is not its
+    if (pseudo === 'picker(select)') {
+      if (tagOf(element) !== 'select') return null;
+      const own = cascade.selectPartStyleFor(element, 'picker', style);
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
     }
     if (pseudo === 'backdrop') {
       // an element's in the top layer, before its box: placed by a position
@@ -12944,7 +13672,11 @@ export class HtmlViewNode extends Node {
     for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
       const tag = tagOf(at);
       if (tag === 'video' || tag === 'audio') return false;
-      if (tag === 'object' && this._boxOf(tree, at)?.replaced) return false;
+      // an `<object>` drawn as what it names, and not its fallback: a box
+      // that is replaced by nothing is `'none'`
+      const replaced =
+        tag === 'object' ? this._boxOf(tree, at)?.replaced : null;
+      if (replaced && replaced !== 'none') return false;
     }
     return true;
   }
@@ -12999,9 +13731,12 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a box the columns cut is its size in the strip, not the union of its
+    // pieces across them (WPT's column-spanner-in-container)
+    const strip = columned.any ? stripSize(box) : undefined;
     const used: UsedBox = {
-      width: box.width,
-      height: box.height,
+      width: strip?.width ?? box.width,
+      height: strip?.height ?? box.height,
       margin: usedMargins(box),
       border: [
         box.borderTop,
@@ -13040,6 +13775,26 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // a border is its style's width wherever its layout took it as that:
+    // the style read may be another than the box was laid out in, one an
+    // animation brought to now (`_styledNow`; WPT's border-width-
+    // interpolation), where a collapsed table's border is its own
+    const laid: [number, number, number, number] = [
+      box.style.borderTopWidth,
+      box.style.borderRightWidth,
+      box.style.borderBottomWidth,
+      box.style.borderLeftWidth,
+    ];
+    const asLaid = mode ? pageSides(laid, mode) : laid;
+    const reading = [
+      style.borderTopWidth,
+      style.borderRightWidth,
+      style.borderBottomWidth,
+      style.borderLeftWidth,
+    ];
+    used.border = used.border.map((width, i) =>
+      width === asLaid[i] ? reading[i] : width,
+    ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
     // over-constrained line made of it
     const written = [
@@ -13894,6 +14649,19 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y);
     const hit = selectionHit(local);
     deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    // nor on a button, which Blink starts no selection from either: a
+    // press on one leaves the page's selection where it was, and
+    // `window.find()` goes on from there (WPT's inert-with-fullscreen-element,
+    // whose testdriver blesses a press on a button it puts at the end)
+    for (
+      let at: AnyNode | null = this._drawnAt(x, y, this._scrolledOrigin());
+      at;
+      at = at.parent
+    ) {
+      if (isElement(at) && (tagOf(at) === 'button' || isInputButton(at))) {
+        return false;
+      }
+    }
     if (hit.text) return !withinRuns(tree.unselectable, hit.run);
     return hit.box?.style.userSelect !== 'none';
   }
@@ -14415,6 +15183,22 @@ export class HtmlViewNode extends Node {
     cascade.setPointer(this._pointerState());
     this._restyleHover(was, chain, before);
     return true;
+  }
+
+  /**
+   * Whether `content-visibility` skips the subtree an element is in, its
+   * own content or a box around it (CSS Containment 2, 4.1), as the boxes
+   * stand once brought up to date: what animates there is not updated, so
+   * a CSS animation's events wait and its `finished` holds
+   * (`skippedContent` in the realm's frame).
+   */
+  skippedContent(element: Element): boolean {
+    if (!this._unaffectedByOwed(element)) {
+      this._prepareBoxes(this.abs.width || 1);
+    }
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !!this._skipperOf(tree, element);
   }
 
   /** Whether `:active` matches an element (`setActive`). */
@@ -16403,11 +17187,26 @@ export class HtmlViewNode extends Node {
         );
       }
     }
+    // and the axes it is the snap target of its scroll container on (CSS
+    // Conditional 5, 3.2.6's `snapped`), as the last snap chose them
+    let snapped = 0;
+    for (const keys of this._snapped.values()) {
+      for (const k of keys.xs ?? (keys.x ? [keys.x] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= LEFT_EDGE | RIGHT_EDGE;
+      }
+      for (const k of keys.ys ?? (keys.y ? [keys.y] : [])) {
+        if (k.el === el && !k.pseudo) snapped |= TOP_EDGE | BOTTOM_EDGE;
+      }
+    }
     return {
       stuck,
       scrollable,
       scrolled: this._scrolledLast.get(el) ?? 0,
+      snapped,
       rtl: style.direction === 'rtl',
+      // which a logical edge is read in: the element's own, since a box in
+      // a vertical flow's frame has a turned style
+      writingMode: this._styleOf(el)?.writingMode ?? style.writingMode,
       // and the position option an anchored container was placed by
       fallback: style.anchoredContainer
         ? (ANCHOR_FALLBACK.get(box) ?? null)
@@ -16633,7 +17432,10 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(root, scrolledTowards(dx, dy));
+    this._scrolledLast.set(
+      root,
+      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+    );
     return true;
   }
 
@@ -17268,12 +18070,28 @@ export class HtmlViewNode extends Node {
    */
   takeCssEvents(): CssEventInfo[] {
     this._cssEventsOwed = false;
-    const events = [
+    const taken = [
+      ...this._cssEventsHeld.splice(0),
       ...this._timeline.takeCssEvents(),
       ...this._anchoredTimeline.takeCssEvents(),
       ...this._runs().flatMap((run) => run.timeline.takeCssEvents()),
       ...this._cssEventsLeft.splice(0),
     ];
+    // what is owed of an element in a subtree \`content-visibility\` skips
+    // waits until it is shown again: its animations are not updated (CSS
+    // Containment 2, 4.1, as Chromium has it), and it is asked again at
+    // each frame till then
+    const events =
+      taken.length && this._tree
+        ? taken.filter((e) => {
+            const held = this.skippedContent(e.el as Element);
+            if (held) this._cssEventsHeld.push(e);
+            return !held;
+          })
+        : taken;
+    if (this._cssEventsHeld.length) {
+      animationClock.arm(() => this._oweCssEvents(), 16);
+    }
     if (this._timeline.releaseEnds()) this._scheduleFrame();
     const out: CssEventInfo[] = this._cssEventOrder(events).map((e) => ({
       element: e.el as Element,
@@ -17301,6 +18119,9 @@ export class HtmlViewNode extends Node {
   /** What a view transition's timeline still owed as the transition
    *  ended (`transitionEnd`). */
   private _cssEventsLeft: CssEventRecord[] = [];
+  /** The CSS events owed for elements \`content-visibility\` skips, which
+   *  wait until they are shown again (\`takeCssEvents\`). */
+  private _cssEventsHeld: CssEventRecord[] = [];
 
   /**
    * A frame's CSS events in the order a page hears them (Web Animations
@@ -19805,6 +20626,8 @@ export class HtmlViewNode extends Node {
     reason?: InvalidateReason,
   ): void {
     this._claims += 1;
+    // a document drawn in a frame's box under a filter is drawn again there
+    if (this._picturedBy) this._picturedBy._framePictureChanged();
     // a change anywhere under a view transition's tree may be drawn in any
     // image of it, wherever its group puts it
     if (damage && damage !== this && this._anyLive()) damage = this;
@@ -20537,9 +21360,17 @@ export class HtmlViewNode extends Node {
     // restyled and built the whole document: MDN's and GitHub's each spent
     // more than a second of a load on it. A tree that adopted other sheets
     // reaches what one put on the host does.
-    if (change.type === 'shadowRoot') {
+    // and a slot's name, or a host's child's `slot`, which changes what is
+    // assigned where (WPT's shadow-reassign-dynamic-003): a slot drawn as
+    // its fallback, or an element moved to another slot, inherits from
+    // what it is in now
+    const slotting =
+      change.type === 'attributes' && isElement(change.target)
+        ? slottingHost(change.target, change.attributeName)
+        : null;
+    if (change.type === 'shadowRoot' || slotting) {
       if (drawing) return false;
-      const host = change.target;
+      const host = slotting ?? (change.target as Element);
       scope.boxes = true;
       scope.sheets = true;
       scope.targets.add(host);
@@ -22543,6 +23374,9 @@ export class HtmlViewNode extends Node {
      *  `scroll-snap-align` says where it is one of its areas, and a
      *  container that does not snap too (`lineUp`). */
     target: Element | null = null,
+    /** Whether the page named the alignment the target comes in with,
+     *  which a container that does not snap keeps (`SnapScroll.named`). */
+    named = false,
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
@@ -22564,7 +23398,7 @@ export class HtmlViewNode extends Node {
       box,
       to.x === undefined ? state.x : to.x * s + state.originX,
       to.y === undefined ? state.y : to.y * s + state.originY,
-      relative ? { from: { x: state.x, y: state.y } } : {},
+      relative ? { from: { x: state.x, y: state.y }, named } : { named },
       target,
     );
     // a scroll into view of what the container shows as it is moves
@@ -22601,7 +23435,7 @@ export class HtmlViewNode extends Node {
       this._snapped.set(box.el, snapKeysOf(at, this._focus.element ?? null));
       return at;
     }
-    const lone = aim && this._snapContainerOf(box, aim);
+    const lone = aim && !scroll.named && this._snapContainerOf(box, aim);
     return lone ? lineUp(lone, aim, x, y) : { x, y };
   }
 
@@ -23463,6 +24297,8 @@ export class HtmlViewNode extends Node {
     y: number,
     target: Element | null = null,
     relative = false,
+    /** Whether the page named the alignment `target` comes in with. */
+    named = false,
   ): void {
     const pane = this._pane();
     if (!pane) return;
@@ -23471,6 +24307,8 @@ export class HtmlViewNode extends Node {
       Math.max(0, y),
       target,
       relative,
+      undefined,
+      named,
     );
     const zoom = this._scale / (pane.scale || 1);
     pane.scrollTo({ x: to.x * zoom, y: to.y * zoom });
@@ -23501,6 +24339,8 @@ export class HtmlViewNode extends Node {
      *  where it says nothing, which a scroll the same task made earlier
      *  may not have moved yet. */
     from?: { x: number; y: number },
+    /** Whether the page named the alignment `target` comes in with. */
+    named = false,
   ): { x: number; y: number } {
     this._prepare(this.abs.width || 1);
     this._scrolledBy.add(this._source.document);
@@ -23514,7 +24354,7 @@ export class HtmlViewNode extends Node {
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      relative && began ? { from: began } : {},
+      relative && began ? { from: began, named } : { named },
       target,
     );
     return { x: at.x / s, y: at.y / s };
@@ -23534,7 +24374,7 @@ export class HtmlViewNode extends Node {
       this._noteViewportSnap(at);
       return at;
     }
-    const lone = aim && this._viewportSnap(aim);
+    const lone = aim && !scroll.named && this._viewportSnap(aim);
     return lone ? lineUp(lone, aim, x, y) : this._inViewportReach(x, y);
   }
 
@@ -24756,7 +25596,10 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(el, scrolledTowards(to.x - was.x, to.y - was.y));
+    this._scrolledLast.set(
+      el,
+      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+    );
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -26014,7 +26857,14 @@ export class HtmlViewNode extends Node {
       if (run.phase !== 'live') continue;
       for (const entry of run.entries.values()) {
         const box = entry.el && captureBox(boxes, entry.el, entry.pseudo);
-        if (box) out.add(box);
+        if (!box) continue;
+        out.add(box);
+        // an inline box broken around blocks is in its image whole: its
+        // later pieces and the blocks that broke it are holes too
+        if (box.kind === 'inline' && box.cut) {
+          for (const part of CUT_BLOCKS.get(box) ?? []) out.add(part);
+          for (const part of CUT_PIECES.get(box) ?? []) out.add(part);
+        }
       }
     }
     return out;
@@ -26143,7 +26993,31 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const all =
       box.kind === 'inline' && tree ? this._fragmentsOf(tree, box)?.all : null;
-    return all ?? { x: box.x, y: box.y, width: box.width, height: box.height };
+    const rect = all ?? {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+    };
+    if (!(box.kind === 'inline' && box.cut && tree)) return rect;
+    // an inline box broken around blocks is all its pieces and the blocks
+    // that broke it, which stand beside its first piece (`breakAround`)
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.width;
+    let y1 = rect.y + rect.height;
+    const take = (r: Rect | null | undefined): void => {
+      if (!r || !(r.width > 0 || r.height > 0)) return;
+      x0 = Math.min(x0, r.x);
+      y0 = Math.min(y0, r.y);
+      x1 = Math.max(x1, r.x + r.width);
+      y1 = Math.max(y1, r.y + r.height);
+    };
+    for (const block of CUT_BLOCKS.get(box) ?? []) take(block);
+    for (const piece of CUT_PIECES.get(box) ?? []) {
+      take(this._fragmentsOf(tree, piece)?.all);
+    }
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
 
   /**
@@ -26848,13 +27722,19 @@ export class HtmlViewNode extends Node {
           }
         : null,
       selectionColor: this.selectionColor,
+      svgSelection: this._pageRange ? this._svgSelected : null,
       recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       reframe: AnimatedImage.reframe,
-      framePicture:
-        this._vt && this._props().embeddedView ? this._framePicture : undefined,
+      framePicture: !this._props().embeddedView
+        ? undefined
+        : this._vt
+          ? this._framePicture
+          : this._picturedFrames.size
+            ? this._filteredFramePicture
+            : undefined,
       imageFor: (box) => {
         if (box.replaced === 'frame') {
           if (box.el && tagOf(box.el) === 'canvas') setNativeApp(this.app);
@@ -28108,14 +28988,15 @@ function focusCandidates(
 }
 
 /** The edges a scroll by `dx` and `dy` went towards: a scroll down is
- *  towards the bottom (`scrolled: bottom`). */
-function scrolledTowards(dx: number, dy: number): number {
-  return (
-    (dy < 0 ? TOP_EDGE : 0) |
-    (dy > 0 ? BOTTOM_EDGE : 0) |
-    (dx < 0 ? LEFT_EDGE : 0) |
-    (dx > 0 ? RIGHT_EDGE : 0)
-  );
+ *  towards the bottom (`scrolled: bottom`). An axis it did not move on
+ *  keeps the way it went last, `was`'s (CSS Conditional 5, 3.2.6: the
+ *  state is per axis; WPT's scroll-state-scrolled-hv). */
+function scrolledTowards(dx: number, dy: number, was = 0): number {
+  const y =
+    dy < 0 ? TOP_EDGE : dy > 0 ? BOTTOM_EDGE : was & (TOP_EDGE | BOTTOM_EDGE);
+  const x =
+    dx < 0 ? LEFT_EDGE : dx > 0 ? RIGHT_EDGE : was & (LEFT_EDGE | RIGHT_EDGE);
+  return x | y;
 }
 
 /** An element that defines timeline triggers: its first box, and each
@@ -28809,6 +29690,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.fontFamily !== q.fontFamily ||
       p.fontSize !== q.fontSize ||
       p.colorScheme !== q.colorScheme ||
+      p.accent !== q.accent ||
       p.cursor !== q.cursor ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
@@ -28816,6 +29698,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
+      JSON.stringify(p.buttonLook) !== JSON.stringify(q.buttonLook) ||
       p.opacity !== q.opacity ||
       p.placeholderColor !== q.placeholderColor ||
       p.ink !== q.ink ||
@@ -29889,6 +30772,46 @@ const HIT_POSITIONED = 3;
 /** And the top layer's boxes over all of those, in its order. */
 const HIT_TOP_LAYER = 4;
 
+/** How much nearer one plane of a 3D rendering context has to be than
+ *  another at a point to be over it, whatever their layers (`depthAt`). */
+const DEPTH_TIE = 1e-6;
+
+/** `depthAt`'s answer for a plane that shows the back it hides. */
+const HIDDEN_BACK = { root: null as unknown as Box, z: NaN };
+
+/**
+ * How near the viewer the plane a box is drawn in is at a point in the
+ * coordinates it was laid out in, through its 3D rendering context's
+ * accumulated transform (`accumulated4`), with the context's root: the
+ * plane is the box's own where the context sorts it, or the nearest box
+ * around it the context sorts. Null for a box in no 3D rendering context,
+ * or one drawn through a transform of its own that the context does not
+ * sort, inside the plane, whose point is in other coordinates; and
+ * `HIDDEN_BACK` for a box the context sorts that shows the back it hides.
+ */
+function depthAt(
+  box: Box,
+  x: number,
+  y: number,
+): { root: Box; z: number } | null {
+  let plane: Box | null = null;
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (threeDParent(at) || threeDRoot(at)) {
+      plane = at;
+      break;
+    }
+    if (placedMatrix(at)) return null;
+  }
+  if (!plane) return null;
+  // only the box's own: what it holds is drawn, as Chrome has it (WPT's
+  // css-transforms preserve3d-backface-hit-test-2)
+  if (plane === box && backHidden(plane)) return HIDDEN_BACK;
+  const m = accumulated4(plane);
+  const z = m[2] * x + m[6] * y + m[14];
+  const w = m[3] * x + m[7] * y + m[15];
+  return { root: threeDRootOf(plane), z: w ? z / w : z };
+}
+
 /** The table parts a point is never on (`deepestAt`). */
 const TABLE_PARTS_UNHIT = new Set([
   'table-row',
@@ -29929,6 +30852,7 @@ function deepestAt(
   const box = tree.root;
   let found: Element | null = box.el;
   let foundKey: readonly number[] = [];
+  let foundDepth: { root: Box; z: number } | null = null;
   let viaText = false;
   // What is under a point is what was painted there last (CSS 2.1 Appendix
   // E): within a context, an in-flow block's own box, then a float over it,
@@ -29964,6 +30888,8 @@ function deepestAt(
     line: LineText | null,
     hitBox: Box | null,
     run = -1,
+    /** The box whose plane the point is on, where it is no `hitBox`. */
+    on: Box | null = hitBox,
   ) => {
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
@@ -29979,9 +30905,22 @@ function deepestAt(
       key,
       pseudo: !!hitBox && !hitBox.el && GENERATED_FROM.has(hitBox),
     });
-    if (compareKeys(key, foundKey) < 0) return;
+    // in a 3D rendering context what is nearer the viewer at the point is
+    // over what is further, whatever its layer (CSS Transforms 2, 5): a
+    // child pushed back behind its preserve-3d parent's plane is under the
+    // parent's own box there (WPT's css-transforms hittest-preserve-3d)
+    const deep = on ? depthAt(on, x, y) : null;
+    // and what shows a back it hides is not there at all
+    if (deep === HIDDEN_BACK) return;
+    const nearer =
+      deep && foundDepth && deep.root === foundDepth.root
+        ? deep.z - foundDepth.z
+        : 0;
+    if (nearer < -DEPTH_TIE) return;
+    if (nearer <= DEPTH_TIE && compareKeys(key, foundKey) < 0) return;
     found = el;
     foundKey = key;
+    foundDepth = deep;
     viaText = text;
     if (select) {
       select.text = line;
@@ -30170,7 +31109,10 @@ function deepestAt(
         z,
         (order += 1),
       ];
-    } else if (child.parent?.kind === 'flex') {
+    } else if (
+      child.parent?.kind === 'flex' ||
+      (framed.any && FRAME_ROOTS.has(child))
+    ) {
       // A flex item is painted whole among the lines, in its turn (CSS
       // Flexbox 5.4), as an inline-block is. Keyed with the blocks, it was
       // under the background of a block after it that a negative margin
@@ -30396,7 +31338,7 @@ function deepestAt(
         const owner = box?.el;
         if (owner && tree.styles.has(owner)) {
           const key = [...context, HIT_INLINE, at];
-          take(owner, box.style, key, true, text, null, offset);
+          take(owner, box.style, key, true, text, null, offset, box);
         }
       }
     }
@@ -31590,6 +32532,10 @@ const PAINT_LATE_MS = 32;
 /** How long a frame of the animations waits for an owed paint before it is
  *  made anyway (`_frame`). */
 const PAINT_WAIT_MS = 250;
+
+/** How often a document that draws a frame as a picture looks for the
+ *  frame's view (`_linkPictured`). */
+const PICTURE_LOOK_MS = 16;
 
 const timers = globalThis as {
   setTimeout?(fn: () => void, ms: number): unknown;
@@ -34227,4 +35173,105 @@ function preloadSheetUrl(el: Element): string | null {
   return preloadKind(el) === 'stylesheet'
     ? corsKeyed(href, preloadCors(el))
     : href;
+}
+
+/**
+ * An image's natural size as a page reads it (HTML 4.8.4.3.15,
+ * `naturalWidth`): what it has, and what it lacks of it from CSS's default
+ * sizing algorithm against a default object size of 300 by 150 — through
+ * its ratio where it has one — as an SVG image with no width or height of
+ * its own has, in every engine.
+ */
+function defaultSized(
+  size: { width: number | null; height: number | null; ratio: number } | null,
+): { width: number; height: number } | null {
+  if (!size) return null;
+  let { width, height } = size;
+  const ratio = size.ratio || 0;
+  if (width === null && height === null) {
+    if (!ratio) return { width: 300, height: 150 };
+    return ratio > 2
+      ? { width: 300, height: 300 / ratio }
+      : { width: 150 * ratio, height: 150 };
+  }
+  if (width === null) width = ratio ? height! * ratio : 300;
+  if (height === null) height = ratio ? width / ratio : 150;
+  return { width, height };
+}
+
+/** The origin of a URL as it is serialized, `'null'` for none or an
+ *  opaque one (`HtmlViewNode._frameForeign`). Through `globalThis`, since
+ *  `src/` compiles with `types: []`. */
+function originOfUrl(url: string | null): string {
+  const URLClass = (
+    globalThis as { URL?: new (url: string) => { origin: string } }
+  ).URL;
+  if (!url || !URLClass) return 'null';
+  try {
+    return new URLClass(url).origin;
+  } catch {
+    return 'null';
+  }
+}
+
+/** DOM 5.2's position of one boundary point relative to another: -1
+ *  before, 0 equal, 1 after. domutils' bits say where the first node is
+ *  relative to the second: following it, or holding it. */
+function comparePoints(a: AnyNode, ao: number, b: AnyNode, bo: number): number {
+  if (a === b) return Math.sign(ao - bo);
+  const pos = compareDocumentPosition(a, b);
+  // a after b in tree order, inside it among them: the other way round
+  if (pos & 4) return -comparePoints(b, bo, a, ao);
+  // a holds b: where b's ancestor that is a's child stands
+  if (pos & 8) {
+    let child: AnyNode = b;
+    while (child.parent && child.parent !== a) child = child.parent;
+    const index = (a as Element).children.indexOf(child as never);
+    return index < ao ? 1 : -1;
+  }
+  return -1;
+}
+
+/** The SVG elements whose text a selection paints (`_svgSelected`). */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
+
+/** Where one DOM boundary point is from another in tree order: -1 before,
+ *  0 at, 1 after (DOM 5.2, "position"). */
+function pointOrder(an: AnyNode, ao: number, bn: AnyNode, bo: number): number {
+  if (an === bn) return ao === bo ? 0 : ao < bo ? -1 : 1;
+  const path = (n: AnyNode): AnyNode[] => {
+    const out: AnyNode[] = [];
+    for (let at: AnyNode | null = n; at; at = at.parent) out.unshift(at);
+    return out;
+  };
+  const pa = path(an);
+  const pb = path(bn);
+  let i = 0;
+  while (i < pa.length && i < pb.length && pa[i] === pb[i]) i += 1;
+  const index = (n: AnyNode): number =>
+    n.parent ? (n.parent as ParentNode).children.indexOf(n as ChildNode) : 0;
+  // one holds the other: the point in the holder is before the held one
+  // where its offset is at most the index of the child on the way down
+  if (i === pa.length) return ao <= index(pb[i]) ? -1 : 1;
+  if (i === pb.length) return bo <= index(pa[i]) ? 1 : -1;
+  return index(pa[i]) < index(pb[i]) ? -1 : 1;
+}
+
+/**
+ * The shadow host an attribute change reassigns slots in: a `<slot>`'s
+ * `name`, which takes other elements, or a host's child's `slot`, which
+ * goes to another slot. Null for any other change.
+ */
+function slottingHost(
+  el: Element,
+  name: string | null | undefined,
+): Element | null {
+  if (name === 'name' && tagOf(el) === 'slot') {
+    return shadowRootAround(el)?.host ?? null;
+  }
+  if (name === 'slot') {
+    const parent = el.parent;
+    if (parent && isElement(parent) && shadowRootOf(parent)) return parent;
+  }
+  return null;
 }

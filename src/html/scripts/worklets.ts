@@ -95,6 +95,7 @@ export function installWorklets(deps: WorkletDeps) {
             url,
             credentials,
             sampleRate: scope.sampleRate,
+            quantum: scope.quantum,
           }),
         );
       });
@@ -137,6 +138,7 @@ export function installWorklets(deps: WorkletDeps) {
       JSON.stringify({
         scope: scope.id,
         sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
         port,
         text,
       }),
@@ -150,13 +152,18 @@ export function installWorklets(deps: WorkletDeps) {
   };
 
   /** A worklet of a kind, with a scope of its own. */
-  const make = (kind: 'audio' | 'paint', sampleRate = 0): Any => {
+  const make = (
+    kind: 'audio' | 'paint',
+    sampleRate = 0,
+    quantum = 128,
+  ): Any => {
     const worklet =
       kind === 'audio' ? new AudioWorklet(TOKEN) : new Worklet(TOKEN);
     const scope: Any = {
       id: (scopes += 1),
       kind,
       sampleRate,
+      quantum,
       /** Each name its scope has registered, and a processor's
        *  parameter descriptors. */
       names: new Map<string, Any[]>(),
@@ -212,13 +219,41 @@ export function installWorklets(deps: WorkletDeps) {
       JSON.stringify({
         scope: scope.id,
         sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
         port: id,
         name,
         options: text,
         frame,
       }),
     );
+    PORT_IDS.set(port, id);
     return port;
+  };
+  /** Each processor's port's number, by the page's end of its port. */
+  const PORT_IDS = new WeakMap<object, number>();
+  /** A quantum of the processor behind a node's port, as `__process`
+   *  answers it, or null. */
+  const process = (
+    worklet: Any,
+    port: Any,
+    frame: number,
+    given: string,
+  ): string | null => {
+    const scope = SCOPES.get(worklet);
+    const id = port ? PORT_IDS.get(port) : undefined;
+    if (!scope || id === undefined) return null;
+    const said = host(
+      'workletProcess',
+      JSON.stringify({
+        scope: scope.id,
+        sampleRate: scope.sampleRate,
+        quantum: scope.quantum,
+        port: id,
+        frame,
+        given,
+      }),
+    );
+    return typeof said === 'string' ? said : null;
   };
 
   /** What the host says a scope posted, and has registered, and a
@@ -287,6 +322,7 @@ export function installWorklets(deps: WorkletDeps) {
     registered,
     params,
     processor,
+    process,
     messages,
   };
 }

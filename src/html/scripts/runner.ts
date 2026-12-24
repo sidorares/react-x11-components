@@ -41,6 +41,7 @@ import type {
   HtmlHandle,
   ScriptRequest,
 } from '../index.js';
+import { parseIntegrityPolicy } from './integrity-policy.js';
 import { makeHtmlHandle } from '../index.js';
 import {
   blocksParser,
@@ -243,6 +244,9 @@ interface Queued {
    *  import map's or a speculation rule set's, which run nothing, or an
    *  inline module's, whose graph is fetched. */
   prepare?: () => void;
+  /** An inline script whose policies are asked as its turn comes, the
+   *  scripts before it having run (`_preparesLater`). */
+  checkInline?: boolean;
 }
 
 /** A module's fetch options as this runner hands them to the engine, which
@@ -546,6 +550,13 @@ export class ScriptRunner {
       arrival.referrerPolicy = () => this.host.documentReferrerPolicy();
     }
     this.host.onScrollsTold = this._scrollsTold;
+    // once the document has loaded: before then the pane's own move tells
+    // it, as it did, and a scroll there and back as the parse runs is told
+    // a frame after the page's first rendering updates, inside what the
+    // page does next (WPT's scrollend-event-fired-for-scrollIntoView)
+    this.host.onViewportScrolled = () => {
+      if (this._loaded) this.scrolled();
+    };
     // a planned navigation holds `load` as a script on its way does
     // a classic script of a frame's document a script opened, asked for as
     // this document's (`DomHost._frameFetch`)
@@ -663,6 +674,20 @@ export class ScriptRunner {
       this.host.csp.upgradeInherited = true;
     }
     this.host.reportEndpoints = reportEndpointsOf(headers);
+    // and what it holds to integrity metadata (SRI 2, "Integrity Policy"):
+    // a header given more than once is one list of its members
+    const joined = (name: string): string | null => {
+      const values = headers
+        .filter(([k]) => k.toLowerCase() === name)
+        .map(([, v]) => v);
+      return values.length ? values.join(', ') : null;
+    };
+    this.host.integrityPolicy = parseIntegrityPolicy(
+      joined('integrity-policy'),
+    );
+    this.host.integrityPolicyReportOnly = parseIntegrityPolicy(
+      joined('integrity-policy-report-only'),
+    );
     // and what its coming reported of a group switch (`WindowSlot.arrives`)
     for (const report of coopReports) {
       this.host.sendReport(
@@ -822,6 +847,9 @@ export class ScriptRunner {
             log: (level, text) => this._options.log(level, text),
             get userAgent() {
               return _options.userAgent;
+            },
+            get globalPrivacyControl() {
+              return _options.globalPrivacyControl;
             },
             get language() {
               return _options.language;
@@ -1034,6 +1062,7 @@ export class ScriptRunner {
       {
         url: () => created,
         origin: () => this.host.origin,
+        storageKey: () => this.host.storageKey(),
         type: 'window',
         frameType: () =>
           this._link
@@ -1065,10 +1094,15 @@ export class ScriptRunner {
           log: (level, text) => options.log(level, text),
           userAgent: options.userAgent,
           language: options.language,
+          globalPrivacyControl: options.globalPrivacyControl,
           keySecrets: this.host.keySecretsOf(),
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
         blob: (url) => this._blobOf(url),
+        workerAllowed: (url) => {
+          this.host.cspScan();
+          return this.host.csp.request({ url, destination: 'serviceworker' });
+        },
       },
       parent,
     );
@@ -1293,7 +1327,7 @@ export class ScriptRunner {
       ),
       handle: idle,
       headers: this.host.responseHeadersOf(document),
-      navigationTiming: undefined,
+      navigationTiming: this.host.frameClockOf(document),
       prefetched: false,
       viewport: () => {
         const { zoom, dpr } = page.viewport();
@@ -1375,6 +1409,9 @@ export class ScriptRunner {
           seedSession(session, given.entries, given.replace);
         }
       }
+      // where a `location.replace()` sent the frame here, this document
+      // takes the place of its last entry (`takeFrameReplace`)
+      if (session && this.host.takeFrameReplace(frame)) session.replace();
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
       seat = Object.assign(made, {
         runner: new ScriptRunner(
@@ -1604,21 +1641,14 @@ export class ScriptRunner {
       return;
     }
     // inline, it runs only where the document's policies let it (step 19:
-    // "Should element's inline behavior be blocked?")
-    if (request.src === null && scriptUrlOf(request.element) === null) {
-      this.host.cspScan(request.element);
-      if (
-        !this.host.csp.inline(
-          'script',
-          request.text,
-          this.host.nonceOf(request.element),
-          request.element,
-          { sourceFile: this.host.url },
-        )
-      ) {
-        return;
-      }
-    }
+    // "Should element's inline behavior be blocked?"): asked as it is
+    // prepared, which in a document parsed whole before its scripts run — a
+    // frame's — is once the scripts before it have run (`_preparedLater`),
+    // or a violation it causes is told before a script before it listens
+    const inline =
+      request.src === null && scriptUrlOf(request.element) === null;
+    const checkLater = inline && !module && this._preparesLater(request);
+    if (inline && !checkLater && !this._inlineAllowed(request)) return;
     const queued: Queued = {
       request,
       source: Promise.resolve(request.text),
@@ -1631,6 +1661,7 @@ export class ScriptRunner {
         (module ||
           (request.src !== null &&
             request.element.attribs.defer !== undefined)),
+      ...(checkLater && { checkInline: true }),
     };
     // an inline module's graph is fetched as it is prepared (HTML 4.12.1.1,
     // step 33.2), so what it imports is resolved before an import map that
@@ -1651,7 +1682,11 @@ export class ScriptRunner {
     if (request.src) {
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
-        ? Promise.resolve(this._blobSource(request.src))
+        ? Promise.resolve(
+            this._blobScriptAllowed(request.src, request.element)
+              ? this._blobSource(request.src)
+              : null,
+          )
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
@@ -1689,6 +1724,26 @@ export class ScriptRunner {
     }
   }
 
+  /** Whether the scripts before it that block the parser are still to run
+   *  as a script is prepared (`_preparedLater`). */
+  private _preparesLater(request: ScriptRequest): boolean {
+    if (this._parsed || !parserDocumentOf(request.element)) return false;
+    return this._queue.some((q) => !q.deferred);
+  }
+
+  /** Whether the document's policies let an inline script run (HTML
+   *  4.12.1.1, step 19), its violation told where they do not. */
+  private _inlineAllowed(request: ScriptRequest): boolean {
+    this.host.cspScan(request.element);
+    return this.host.csp.inline(
+      'script',
+      request.text,
+      this.host.nonceOf(request.element),
+      request.element,
+      { sourceFile: this.host.url },
+    );
+  }
+
   /**
    * Whether a script's preparation waits for the scripts before it that
    * block the parser (HTML 13.2.6.4.8): in a document parsed whole before
@@ -1698,8 +1753,7 @@ export class ScriptRunner {
    * and one a page's script put in waits for none of them.
    */
   private _preparedLater(request: ScriptRequest, prepare: () => void): boolean {
-    if (this._parsed || !parserDocumentOf(request.element)) return false;
-    if (!this._queue.some((q) => !q.deferred)) return false;
+    if (!this._preparesLater(request)) return false;
     this._queue.push({
       request,
       source: Promise.resolve(null),
@@ -1882,6 +1936,11 @@ export class ScriptRunner {
     // listeners hear at the next rendering update after its scripts ran
     this.host.cssHeld = false;
     if (this.host.cssOwing) this._wakeCss();
+    // what its `DOMContentLoaded` asked for holds the `load` the document
+    // was told of before it, until `<Html>` tells it again
+    if (this._loaded && this._options.handle.loadHeldAgain?.()) {
+      this._loaded = false;
+    }
     if (this._loaded) this._complete();
   }
 
@@ -1922,6 +1981,10 @@ export class ScriptRunner {
    *  parse met have all run. */
   loaded(): void {
     if (this.host.writingOwn) return;
+    // what the scripts asked for since `<Html>` found nothing on its way,
+    // a microtask before this, holds it until `<Html>` tells it again
+    if (this._ready === 'interactive' && this._options.handle.loadHeldAgain?.())
+      return;
     this._loaded = true;
     if (this._ready === 'interactive') this._complete();
   }
@@ -2386,6 +2449,26 @@ export class ScriptRunner {
     );
   }
 
+  /** Whether the document's policies let a script element run the script a
+   *  blob URL names, as one with any other URL is asked (CSP 3, 4.1.2):
+   *  read from the realm, it went past them, and a blob URL matches no
+   *  `'self'` and no `*` (WPT's blob-urls-do-not-match-self and
+   *  script-src-wildcards-disallowed). */
+  private _blobScriptAllowed(url: string, element: Element): boolean {
+    this.host.cspScan(element);
+    if (!this.host.csp.policies.length) return true;
+    return this.host.csp.request(
+      {
+        url,
+        destination: 'script',
+        nonce: this.host.nonceOf(element),
+        integrity: element.attribs.integrity ?? '',
+        parserInserted: !!parserDocumentOf(element),
+      },
+      element,
+    );
+  }
+
   /** The script a blob URL names, read from the realm that made it
    *  (`__blobText`) as the element is connected, since no network has the
    *  URL and a page may revoke it as soon as it has set it: ZoomInfo's tag
@@ -2415,6 +2498,8 @@ export class ScriptRunner {
     // moved to another document since it was prepared, it runs nowhere and
     // says nothing (HTML's "execute the script element", step 2)
     if (this.host.nodeDocument(request.element) !== queued.prepared) return;
+    // prepared once the scripts before it ran (`checkInline`)
+    if (queued.checkInline && !this._inlineAllowed(request)) return;
     const element = this.host.idOf(request.element);
     // where what it writes goes: after it, as the parser would have read it
     // there, for a script the parser met and that is not `async` or `defer`
@@ -2587,6 +2672,20 @@ export class ScriptRunner {
       parserInserted: !!element && !!parserDocumentOf(element),
     };
     if (!this.host.csp.request(csp, element)) return null;
+    // and to its integrity policies, which a script with no metadata to
+    // check, or that cannot be checked, violates (SRI 2)
+    if (
+      csp.destination === 'script' &&
+      (this.host.integrityPolicy || this.host.integrityPolicyReportOnly) &&
+      this.host.integrityBlocked(
+        sent,
+        'script',
+        cors ? 'cors' : 'no-cors',
+        csp.integrity ?? '',
+      )
+    ) {
+      return null;
+    }
     // and at each hop a redirect makes, before it is asked for
     const nextHop = this.host.csp.policies.length
       ? (to: string) => {

@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { useForms } from './widgets.js';
+import { madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -136,6 +136,8 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { fontAllowed } from './scripts/script-origin.js';
+import { embedderPolicyOf } from './scripts/coop.js';
+import { trustworthy } from './fetch-metadata.js';
 import type {
   ConsoleProperty,
   ConsoleResult,
@@ -273,6 +275,14 @@ export type {
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
 } from './devices.js';
+// a software authenticator a host attaches through `devices.authenticators`
+export { VirtualAuthenticator } from './webauthn.js';
+export type {
+  AuthenticatorProtocol,
+  AuthenticatorTransport,
+  VirtualAuthenticatorOptions,
+  VirtualCredential,
+} from './webauthn.js';
 import type {
   HtmlDisplay,
   HtmlDisplayFeature,
@@ -734,6 +744,15 @@ export interface HtmlProps {
    */
   headers?: [string, string][];
   /**
+   * The headers of the Early Hints response (a 103, RFC 8297) the
+   * document's navigation kept (`HtmlNetwork`'s `document` answers them as
+   * `earlyHints`): each `rel=preload` of its `Link` is asked for as the
+   * response's own `Link` preloads are, held to the 103's own policies, and
+   * timed as `initiatorType: "early-hints"`. Where scripts run,
+   * `scripts.earlyHints` says the same, and is read first. Default: none.
+   */
+  earlyHints?: [string, string][];
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1040,6 +1059,10 @@ export interface HtmlHandle {
      *  a fragment's — lined up as its `scroll-snap-align` says where it
      *  is one of the container's snap areas. */
     target?: Element | null,
+    /** Whether the page named the alignment `target` comes in with, which
+     *  a container that does not snap keeps, its `scroll-snap-align`
+     *  aside. */
+    named?: boolean,
   ): { x: number; y: number } | null;
   /** The document's `<title>`, if it had one. */
   readonly title: string | null;
@@ -1058,7 +1081,9 @@ export interface HtmlHandle {
    * that highlight were the one active (CSS Pseudo 4, 7.3); or, for the
    * root element, for one of a view transition's pseudo-elements, written
    * without its colons — `view-transition-group(name)`. A file input's
-   * `file-selector-button` is its button's, and any other element's its own.
+   * `file-selector-button` is its button's, a text field's `placeholder` its
+   * hint's, a select's `picker(select)` its picker's, and any other
+   * element's its own.
    */
   computedStyle(
     element: Element,
@@ -1070,6 +1095,8 @@ export interface HtmlHandle {
       | 'first-line'
       | 'first-letter'
       | 'file-selector-button'
+      | 'placeholder'
+      | 'picker(select)'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
@@ -1256,6 +1283,9 @@ export interface HtmlHandle {
    * select.
    */
   showPicker(element: Element): boolean;
+  /** Shut whatever control's picker is down: an auto popover or a dialog a
+   *  page shows hides it. */
+  hidePickers?(): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -1380,6 +1410,7 @@ const REFERRING = new Set(['img', 'script', 'link']);
  * </box>
  * ```
  */
+
 export function Html(props: HtmlProps): ReactElement {
   if (props.scripts) return h(ScriptedHtml, props);
   // what a document's own policy takes from it, whether or not anything runs
@@ -1450,6 +1481,13 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     if (!given) return given;
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
+    // what its response's `Cross-Origin-Embedder-Policy` says of its
+    // subresources' cookies (HTML 7.1.4), in a secure context alone
+    const embedder =
+      headers && baseUrl
+        ? embedderPolicyOf(headers, trustworthy(baseUrl))
+        : 'unsafe-none';
+    const credentialless = embedder === 'credentialless';
     return (resource: ResourceRequest) => {
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
@@ -1468,7 +1506,18 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       const request = policy
         ? { ...resource, referrerPolicy: policy }
         : resource;
-      const asked = opaque ? { ...request, opaqueOrigin: true } : request;
+      const marked = opaque ? { ...request, opaqueOrigin: true } : request;
+      // a `no-cors` request alone: a CORS one, a sheet's or a script's
+      // whose element says how (`crossorigin`), goes by its own mode
+      const noCors =
+        !request.cors && attr(request.element, 'crossorigin') === undefined;
+      const asked = !noCors
+        ? marked
+        : credentialless
+          ? { ...marked, credentialless: true }
+          : embedder === 'require-corp'
+            ? { ...marked, requireCorp: true }
+            : marked;
       if (
         request.kind !== 'font' ||
         origin === null ||
@@ -1638,6 +1687,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onDomEvent,
     sandbox,
     topLayer,
+    // owed until its stop is mounted, which an option of a picker just
+    // opened has none of yet
+    focus: (el) => {
+      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
       else setDomRevision((n) => n + 1);
@@ -1744,6 +1798,19 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [onDomEvent],
   );
 
+  // what an image came to, held behind a script the parse waits at
+  // (`useParsedOnceLaidOut`)
+  const imageTold = props._onImage ?? (onDomEvent ? handleSheet : undefined);
+  const imageToldRef = React.useRef(imageTold);
+  imageToldRef.current = imageTold;
+  const handleImage = React.useCallback(
+    (element: Element, outcome: 'load' | 'error') => {
+      const told = imageToldRef.current;
+      if (told) lifecycle.imageHeld(told, element, outcome);
+    },
+    [lifecycle.imageHeld],
+  );
+
   const selectionColor =
     props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
 
@@ -1758,6 +1825,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     stylesheet,
     charset,
     headers: props.headers,
+    earlyHints: props.earlyHints,
     baseUrl,
     look,
     selectionColor,
@@ -1783,7 +1851,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onCssEventsOwed: props._onCssEventsOwed,
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
-    onImage: props._onImage ?? (onDomEvent ? handleSheet : undefined),
+    onImage: imageTold ? handleImage : undefined,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
@@ -1895,12 +1963,21 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // what the page hears first, before anything in the document — a
       // widget included — does what it does (`useDocumentEvents`)
       onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // core's press for Space or Enter on a widget, which it makes a
+        // mouse's: a keyboard's click tells a page of no pointer (UI Events,
+        // WPT's keyboard-click-event), and dismisses no popover
+        if (madeUpByCore(ev)) return;
         events.onMouseDownCapture(ev);
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        if (madeUpByCore(ev)) return;
+        // what the release lands on is taken before the page hears of it,
+        // as a browser hit-tests a release before it dispatches anything:
+        // a click listener that makes the label inert still has the label
+        // check its radio (WPT's inert-form-control)
+        forms.noteRelease(ev);
         events.onMouseUpCapture(ev);
-        if (topLayer) forms.noteRelease(ev);
         lightDismiss('up', ev);
       },
       onContextMenuCapture: events.onContextMenuCapture,
@@ -2051,7 +2128,8 @@ export function makeHtmlHandle(
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element) => nodeRef.current?.imagePixels(element) ?? null,
+    imagePixels: (element, wide) =>
+      nodeRef.current?.imagePixels(element, wide) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
@@ -2072,6 +2150,8 @@ export function makeHtmlHandle(
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
+    skippedContent: (element: Element) =>
+      nodeRef.current?.skippedContent(element) ?? false,
     isHovered: (element: Element) =>
       nodeRef.current?.isHovered(element) ?? false,
     drawnAtViewport: (element: Element) =>
@@ -2089,6 +2169,7 @@ export function makeHtmlHandle(
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
+    textTarget: () => nodeRef.current?.textTarget() ?? null,
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
     takeCssEvents: () => nodeRef.current?.takeCssEvents() ?? [],
@@ -2175,9 +2256,13 @@ export function makeHtmlHandle(
       y: number,
       target: Element | null,
       relative: boolean,
-    ) => nodeRef.current?.scrollViewport(x, y, target, relative),
-    snapViewport: (x, y, target, relative, from) =>
-      nodeRef.current?.snapViewport(x, y, target, relative, from) ?? { x, y },
+      named?: boolean,
+    ) => nodeRef.current?.scrollViewport(x, y, target, relative, named),
+    snapViewport: (x, y, target, relative, from, named) =>
+      nodeRef.current?.snapViewport(x, y, target, relative, from, named) ?? {
+        x,
+        y,
+      },
     layoutNow: () => nodeRef.current?.layoutNow(),
     elementsAt: (x: number, y: number) =>
       (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
@@ -2226,6 +2311,10 @@ export function makeHtmlHandle(
     importedCss: (href) => nodeRef.current?.importedCss(href) ?? null,
     selectionPoints: () => nodeRef.current?.selectionPoints() ?? null,
     selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? '',
+    findText: (query, from, options) =>
+      nodeRef.current?.findText(query, from, options) ?? null,
+    selectionText: (sc, so, ec, eo) =>
+      nodeRef.current?.selectionText(sc, so, ec, eo) ?? null,
     selectPoints: (points) => nodeRef.current?.selectPoints(points),
     setCaret: (point) => nodeRef.current?.setCaret(point),
     movedPoint: (node, offset, granularity, back, within) =>
@@ -2259,8 +2348,10 @@ export function makeHtmlHandle(
       to: { x?: number; y?: number },
       relative?: boolean,
       target?: Element | null,
+      named?: boolean,
     ) =>
-      nodeRef.current?.scrollElementTo(element, to, relative, target) ?? null,
+      nodeRef.current?.scrollElementTo(element, to, relative, target, named) ??
+      null,
     styleWhileOwed: (element, pseudo) =>
       nodeRef.current?.computedStyle(element, pseudo, true) ?? null,
     layoutOwed: () => nodeRef.current?.layoutOwed() ?? false,
@@ -2323,6 +2414,7 @@ export function makeHtmlHandle(
       run?: (inline: Element) => void,
     ) => nodeRef.current?.parserWrite(script, markup, run) ?? false,
     parserResume: (script: Element) => nodeRef.current?.parserResume(script),
+    loadHeldAgain: () => nodeRef.current?.loadHeldAgain() ?? false,
     parserMade: () => nodeRef.current?.parserMade() ?? [],
     parserReplaced: () => nodeRef.current?.parserReplaced() ?? [],
     controlValue: (element: Element) =>
@@ -2349,6 +2441,7 @@ export function makeHtmlHandle(
       }) ?? false,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
+    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2365,6 +2458,7 @@ export function makeHtmlHandle(
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
+    scriptsBlocked: () => nodeRef.current?.scriptsBlocked() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
@@ -2538,6 +2632,7 @@ function documentInteraction(
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
+    hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);
@@ -2783,7 +2878,7 @@ function useDocumentEvents(
     return at && at.element === target ? at.which : undefined;
   };
   const mouse = (ev: X11MouseEvent<DrawnNode>): DomEventInit => ({
-    ...(isTouch(ev) && { pointerType: 'touch' as const }),
+    ...(isTouch(ev) && { pointerType: 'touch' as const, ...contactOf(ev) }),
     ...documentPoint(ev, view.current?.getClientRects()[0]),
     screenX: ev.screenX,
     screenY: ev.screenY,
@@ -3323,6 +3418,23 @@ function isTouch(ev: { nativeEvent?: unknown }): boolean {
     (ev.nativeEvent as { pointerType?: string } | undefined)?.pointerType ===
     'touch'
   );
+}
+
+/** What the backend says of a finger's contact (core's `nativeEvent`): its
+ *  size, device pixels as the event's other measures are, made the
+ *  logical ones a page reads, and its pressure, where it says them. */
+function contactOf(ev: {
+  nativeEvent?: unknown;
+  target?: unknown;
+}): Pick<DomEventInit, 'width' | 'height' | 'pressure'> {
+  const native = ev.nativeEvent as
+    { width?: number; height?: number; pressure?: number } | undefined;
+  const scale = (ev.target as DrawnNode | null)?.scale ?? 1;
+  const out: Pick<DomEventInit, 'width' | 'height' | 'pressure'> = {};
+  if (Number(native?.width) > 0) out.width = Number(native!.width) / scale;
+  if (Number(native?.height) > 0) out.height = Number(native!.height) / scale;
+  if (Number(native?.pressure) > 0) out.pressure = Number(native!.pressure);
+  return out;
 }
 
 /** What a finger's speed as it lets go is read across. */

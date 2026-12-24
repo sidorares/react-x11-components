@@ -226,8 +226,35 @@ export async function throughWorker(
     };
     // what a request is refused is told at the document, which the
     // violation is of, and not at the element that asked (CSP 3, 4.1.2,
-    // "create a violation object for request": it has no element)
-    if (!doc.csp.request(csp, null)) return null;
+    // "create a violation object for request": it has no element). A
+    // report-only policy is asked of the URL before the upgrade, which
+    // reports its violations first (Fetch 4.1, main fetch, step 4; WPT's
+    // upgrade-insecure-requests-reporting)
+    const upgrading = sent !== request.url;
+    if (upgrading)
+      doc.csp.request({ ...csp, url: request.url }, null, [], {}, 'report');
+    if (!doc.csp.request(csp, null, [], {}, upgrading ? 'enforce' : null)) {
+      return null;
+    }
+    // and a sheet to its integrity policies, which one with no metadata to
+    // check, or that cannot be checked, violates (SRI 2)
+    if (
+      destination === 'style' &&
+      request.kind === 'stylesheet' &&
+      (doc.integrityPolicy || doc.integrityPolicyReportOnly) &&
+      doc.integrityBlocked(
+        sent,
+        'style',
+        // a sheet's request says nothing of CORS: its link's `crossorigin`
+        // is its mode (HTML 4.6.7.4)
+        request.cors || request.element?.attribs.crossorigin !== undefined
+          ? 'cors'
+          : 'no-cors',
+        request.element?.attribs.integrity ?? '',
+      )
+    ) {
+      return null;
+    }
     // and at each hop a redirect makes, before it is asked for: under a
     // policy, or the insecure requests policy a frame or a worker inherited
     const asked =
@@ -237,7 +264,15 @@ export async function throughWorker(
             url: sent,
             nextHop: (to: string) => {
               const upgraded = doc.csp.upgrade(to);
-              return doc.csp.request(csp, null, [upgraded]) ? upgraded : null;
+              if (upgraded === to) {
+                return doc.csp.request(csp, null, [to]) ? to : null;
+              }
+              // the hop as it was given to report-only policies, as the
+              // first request is (WPT's img-src-redirect-upgrade-reporting)
+              doc.csp.request(csp, null, [to], {}, 'report');
+              return doc.csp.request(csp, null, [upgraded], {}, 'enforce')
+                ? upgraded
+                : null;
             },
           }
         : request;
@@ -379,6 +414,9 @@ export function useScripts(
     adopt: (sheets) => setAdopted(sheets.length ? sheets : NO_SHEETS),
     get userAgent() {
       return latest.current.userAgent;
+    },
+    get globalPrivacyControl() {
+      return latest.current.globalPrivacyControl;
     },
     get language() {
       return latest.current.language;
@@ -847,10 +885,18 @@ export function useScripts(
         start(loaded, kept.document);
         for (const request of kept.scripts) runner.current?.add(request);
         if (kept.css) runner.current?.cssEventsOwed(null);
-        for (const [element, outcome] of kept.images) {
-          imageSettled(element, outcome);
-        }
-        if (kept.blocked) void runner.current?.blocked(kept.blocked);
+        const tellImages = (): void => {
+          for (const [element, outcome] of kept.images) {
+            imageSettled(element, outcome);
+          }
+        };
+        // a parse waiting at a script runs it first: what its images came
+        // to is a task after it, which a handler the script sets hears
+        if (kept.blocked) {
+          void Promise.resolve(runner.current?.blocked(kept.blocked)).then(
+            tellImages,
+          );
+        } else tellImages();
         if (kept.parsed) void runner.current?.parsed();
         if (kept.loaded) runner.current?.loaded();
       },

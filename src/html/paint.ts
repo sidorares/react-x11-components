@@ -154,6 +154,8 @@ import {
   viewBoxOf,
   isInlineLevel,
   relativeOffset,
+  translationOf,
+  ownBackShown,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -198,6 +200,8 @@ import {
   columned,
   DRAWING_SCALE,
   BROKEN_BY,
+  CUT_BLOCKS,
+  CUT_PIECES,
   FADED_BLOCKS,
   GENERATED_FROM,
   PAINT_ORDER,
@@ -230,7 +234,7 @@ import type {
   MaskTyper,
 } from './layout/boxes.js';
 import type { SelectionStyle } from './css/cascade.js';
-import type { DrawingUnits } from './css/shapes.js';
+import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import type { Element } from './dom.js';
 import {
   imageUrlOf,
@@ -266,6 +270,7 @@ import {
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
+  blendsUnder,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -440,6 +445,9 @@ export interface PaintContext extends FillContext {
 export interface Offscreen {
   getContext(kind: '2d'): unknown;
   destroy?(): void;
+  /** Its size, where the surface says it (ntk's do). */
+  readonly width?: number;
+  readonly height?: number;
 }
 
 /**
@@ -545,6 +553,10 @@ export interface PaintOptions {
     contentArea?: boolean;
   } | null;
   selectionColor: string | null;
+  /** What the page's selection gives the SVG text elements of a drawing it
+   *  holds all the text of, by element (`svgSelectionPaint`): laid over the
+   *  drawing's shape styles (`paintSvg`). Absent or null for none. */
+  svgSelection?: ((svg: Element) => Map<Element, ShapeStyle> | null) | null;
   /** The custom highlights over the document's text (CSS Highlight API
    *  1), the lowest priority first: each a document range in code units
    *  and its name's `::highlight()` styler. Painted as a selection is,
@@ -700,6 +712,10 @@ export interface PaintOptions {
   /** @internal What a box with a `backdrop-filter` paints what is behind
    *  it from (`paintBackdrop`). */
   backdrop?: BackdropPaint;
+  /** Set where a filter's group is painted to be read (`filteredFor`): a
+   *  backdrop in it whose own read is still on its way says so, and the
+   *  group takes no read without it (`backdropPending`). */
+  groupRead?: { pending: boolean };
   /** A box whose picture changes at every frame and the state that keeps
    *  what is painted over it from one paint to the next
    *  (`RetainedForeground`): once a paint has found that nothing but the
@@ -972,6 +988,13 @@ function boundsOf(
   let y1 = own ? box.y : Infinity;
   let x2 = own ? box.x + box.width : -Infinity;
   let y2 = own ? box.y + box.height : -Infinity;
+  // the border box and the bounds of what it holds, which a `<filter>`'s
+  // region is a fraction of (`FILTER_REFERENCE`)
+  const referenced = own && filterNamesGraph(box);
+  let rx1 = x1;
+  let ry1 = y1;
+  let rx2 = x2;
+  let ry2 = y2;
   // How far down the content reaches, for the document's height: the
   // border box, and every box and line under it, but not past a box that
   // clips what it holds — where the scrollable overflow ends. Out-of-flow
@@ -1170,7 +1193,21 @@ function boundsOf(
     y1 = Math.min(y1, child.boundsY);
     x2 = Math.max(x2, child.boundsX + child.boundsWidth);
     y2 = Math.max(y2, child.boundsY + child.boundsHeight);
+    if (referenced) {
+      rx1 = Math.min(rx1, child.boundsX);
+      ry1 = Math.min(ry1, child.boundsY);
+      rx2 = Math.max(rx2, child.boundsX + child.boundsWidth);
+      ry2 = Math.max(ry2, child.boundsY + child.boundsHeight);
+    }
   }
+  if (referenced) {
+    FILTER_REFERENCE.set(box, {
+      x: rx1 - box.x,
+      y: ry1 - box.y,
+      width: rx2 - rx1,
+      height: ry2 - ry1,
+    });
+  } else FILTER_REFERENCE.delete(box);
   // An atomic on a line is the box's, or an inline box's in it, so the walk
   // above has its bounds already: walked from its line as well, an
   // inline-block in an inline-block was walked twice a level, and twenty of
@@ -1955,6 +1992,24 @@ export function paintCapture(
   bars = null;
   try {
     paintBox(ctx, box, painted);
+    // an inline box broken around blocks is all its pieces and the blocks
+    // that broke it, which stand beside its first piece in the tree
+    // (`breakAround`): a capture of it is of all of them, in the order
+    // they are in the flow
+    if (box.kind === 'inline' && box.cut) {
+      const parts = [
+        ...(CUT_BLOCKS.get(box) ?? []),
+        ...(CUT_PIECES.get(box) ?? []),
+      ];
+      const captured = painted.captured;
+      const own: PaintOptions = captured?.size
+        ? {
+            ...painted,
+            captured: new Set([...captured].filter((b) => !parts.includes(b))),
+          }
+        : painted;
+      for (const part of parts) paintBox(ctx, part, own);
+    }
     // the bars of the scroll containers in it, over it, as the document's
     // are over the document
     paintScrollBars(ctx, tree, painted, box);
@@ -1986,6 +2041,16 @@ function capturedAround(box: Box, options: PaintOptions): boolean {
   if (!captured?.size) return false;
   const top = options.captureTop;
   if (box === top) return false;
+  // a later piece of an inline box broken around blocks, and a block that
+  // broke it, are of the box it captures, beside it in the tree
+  if (top?.cut) {
+    if (
+      CUT_BLOCKS.get(top)?.includes(box) ||
+      CUT_PIECES.get(top)?.includes(box)
+    ) {
+      return false;
+    }
+  }
   for (let at = box.parent; at && at !== top; at = at.parent) {
     if (captured.has(at)) return true;
   }
@@ -2035,12 +2100,41 @@ function canvasBackground(tree: BoxTree): CanvasBackground | null {
       : null;
   }
   const top = topBox(root);
-  if (has(top.style)) return { style: top.style, source: top, anchor: top };
+  const anchor = untranslated(top);
+  if (has(top.style)) return { style: top.style, source: top, anchor };
   const body = childNamed(top, 'body');
   if (!body || top.style.contain || body.style.contain) return null;
-  return has(body.style)
-    ? { style: body.style, source: body, anchor: top }
-    : null;
+  return has(body.style) ? { style: body.style, source: body, anchor } : null;
+}
+
+/**
+ * The root element's box where it stands with no transform, which the
+ * canvas's background is positioned against: the canvas is no part of the
+ * root's box, so the root's transform moves none of it, and layout has
+ * moved the box by its transform's translation (`translationOf`). Chrome
+ * and Firefox keep a root's gradient where it was under
+ * `translate(0, -250vh)`.
+ */
+function untranslated(box: Box): Frame {
+  const [dx, dy] = translationOf(box);
+  if (!dx && !dy) return box;
+  return {
+    x: box.x - dx,
+    y: box.y - dy,
+    width: box.width,
+    height: box.height,
+    captionTop: box.captionTop,
+    captionBottom: box.captionBottom,
+    borderTop: box.borderTop,
+    borderRight: box.borderRight,
+    borderBottom: box.borderBottom,
+    borderLeft: box.borderLeft,
+    padTop: box.padTop,
+    padRight: box.padRight,
+    padBottom: box.padBottom,
+    padLeft: box.padLeft,
+    style: box.style,
+  };
 }
 
 /** The opacity of the root element, whose group the canvas is in. */
@@ -3097,7 +3191,23 @@ function compositeOp(ctx: PaintContext, mode: string): string | null {
  */
 function isolatesBlending(ctx: PaintContext, box: Box): boolean {
   if (!box.parent) return false;
-  return blendsIn(ctx, STACKED.get(box)) || blendsIn(ctx, NEGATIVE.get(box));
+  return (
+    blendsIn(ctx, STACKED.get(box)) ||
+    blendsIn(ctx, NEGATIVE.get(box)) ||
+    drawingBlends(box)
+  );
+}
+
+/**
+ * Whether an inline drawing that is a stacking context has something in it
+ * that blends: its root is then an isolated group, and what blends in it
+ * meets the drawing and not the page behind it (CSS Compositing 1, 3.2).
+ * One that is no stacking context isolates nothing of its own, and what
+ * blends in it meets the page (`DrawingFilter`'s `blend`).
+ */
+function drawingBlends(box: Box): boolean {
+  if (box.replaced !== 'svg' || !box.el || !stacksLayers(box)) return false;
+  return blendsUnder(box.el, SHAPE_STYLES.get(box)?.of ?? null);
 }
 
 /** Whether a stacking context's list holds a box that blends. */
@@ -3254,7 +3364,21 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // Fragmentation 3, 4.1): turned about the rectangle around its pieces, a
   // box scaled from its bottom drew its second column's content over its
   // first (WPT's css-break/transform-019)
-  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  // one columns did not break is a piece of its own, which what it holds
+  // may still overflow into the columns after
+  const broken = columned.any
+    ? (COLUMN_PIECES.get(box) ?? [
+        {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          wholeY: box.y,
+          wholeHeight: box.height,
+        },
+      ])
+    : undefined;
+  const pieces = broken && overflowPieces(box, broken);
   if (
     pieces &&
     pieces.length > 1 &&
@@ -3280,6 +3404,64 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     }
   }
   paintThrough(ctx, box, options, matrix, null);
+}
+
+/**
+ * A broken box's pieces, and a piece of no height at the top of each column
+ * after its last that what it holds overflows into: a fragment of the box
+ * there, as CSS Fragmentation 3, 4.1 has a transform take its origin from,
+ * where the box has no block size left (WPT's css-break/transform-006 and
+ * -013). What the box holds is found in its column by its own pieces, by
+ * how far across its first piece stands from the box's.
+ */
+function overflowPieces(
+  box: Box,
+  pieces: readonly ColumnPiece[],
+): readonly ColumnPiece[] {
+  const last = pieces[pieces.length - 1];
+  const extra: ColumnPiece[] = [];
+  const seen = (x: number): boolean =>
+    pieces.some((p) => Math.abs(p.x - x) < 0.5) ||
+    extra.some((p) => Math.abs(p.x - x) < 0.5);
+  const walk = (at: Box, depth: number): void => {
+    if (depth > 8) return;
+    for (const child of at.children) {
+      const own = COLUMN_PIECES.get(child);
+      if (own) {
+        // where the child stands across from the box, in a column both are in
+        const both = own.find((o) =>
+          pieces.some((p) => o.x >= p.x - 0.5 && o.x < p.x + p.width - 0.5),
+        );
+        const holder =
+          both &&
+          pieces.find(
+            (p) => both.x >= p.x - 0.5 && both.x < p.x + p.width - 0.5,
+          );
+        // and where they share none, the child stands where the box does
+        // across, as a positioned one with no inset across does
+        if (own.length > 1) {
+          const across = both && holder ? both.x - holder.x : 0;
+          for (const o of own) {
+            const x = o.x - across;
+            // a column after the box's last
+            if (x <= last.x + 0.5 || seen(x)) continue;
+            extra.push({
+              x,
+              y: o.y,
+              width: last.width,
+              height: 0,
+              wholeY: o.y,
+              wholeHeight: 0,
+            });
+          }
+        }
+      }
+      walk(child, depth + 1);
+    }
+  };
+  walk(box, 0);
+  if (!extra.length) return pieces;
+  return [...pieces, ...extra.sort((a, b) => a.x - b.x)];
 }
 
 /**
@@ -3540,6 +3722,8 @@ function paintUpright(
   const f = matrix[5] + oy - (b * ox + d * oy);
   const damage = options.damage;
   const stack: Box[] = [frame];
+  const layers = STACKED.get(frame) ?? [];
+  let over: Rect[] = [];
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
@@ -3556,11 +3740,39 @@ function paintUpright(
       ) {
         continue;
       }
-      glyph.draw(ctx, Math.round(px), Math.round(py));
+      // a cell a layer painted after its line covers is under that layer:
+      // drawn after the frame, it would be over it, so what covers it is
+      // cut out of where it is drawn
+      const gx = Math.round(px);
+      const gy = Math.round(py);
+      const hit = over.filter(
+        (r) =>
+          r.x < gx + glyph.width &&
+          r.y < gy + glyph.height &&
+          r.x + r.width > gx &&
+          r.y + r.height > gy,
+      );
+      if (hit.some((r) => contains(r, gx, gy, glyph.width, glyph.height))) {
+        continue;
+      }
+      if (hit.length && ctx.clip && ctx.rect && ctx.beginPath) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(gx - 1, gy - 1, glyph.width + 2, glyph.height + 2);
+        for (const r of hit) ctx.rect(r.x, r.y, r.width, r.height);
+        ctx.clip('evenodd');
+        glyph.draw(ctx, gx, gy);
+        ctx.restore();
+        continue;
+      }
+      glyph.draw(ctx, gx, gy);
     }
   };
   while (stack.length) {
     const box = stack.pop()!;
+    over = layers.length
+      ? coveringIn(opaqueAfter(frame, layers, box), a, b, c, d, e, f, options)
+      : [];
     for (const child of box.children) stack.push(child);
     // and a list item's marker combined upright (`layoutMarker`)
     const marker = box.marker?.layout && !box.marker.image ? box.marker : null;
@@ -3579,6 +3791,76 @@ function paintUpright(
       }
     }
   }
+}
+
+/** `rects`, as laid out in the frame, where the frame's matrix draws them
+ *  in the window. */
+function coveringIn(
+  rects: readonly Rect[],
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  e: number,
+  f: number,
+  options: PaintOptions,
+): Rect[] {
+  return rects.map((r) => {
+    const x0 = r.x + options.originX;
+    const y0 = r.y + options.originY;
+    const xs = [x0, x0 + r.width];
+    const ys = [y0, y0 + r.height];
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const x of xs) {
+      for (const y of ys) {
+        const px = a * x + c * y + e;
+        const py = b * x + d * y + f;
+        left = Math.min(left, px);
+        top = Math.min(top, py);
+        right = Math.max(right, px);
+        bottom = Math.max(bottom, py);
+      }
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  });
+}
+
+/** Whether `r` holds the whole of a box at `x`, `y` of that size. */
+function contains(
+  r: Rect,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  return (
+    r.x <= x && r.y <= y && r.x + r.width >= x + w && r.y + r.height >= y + h
+  );
+}
+
+/** What the layers of `frame` painted after the flow, or the layer, that
+ *  holds `box` fill with an opaque background, as laid out
+ *  (`opaqueWithin`): what covers an upright cell `paintUpright` draws. */
+function opaqueAfter(frame: Box, layers: readonly Box[], box: Box): Rect[] {
+  let from = 0;
+  for (let at: Box | null = box; at && at !== frame; at = at.parent) {
+    const i = layers.indexOf(at);
+    if (i >= 0) {
+      from = i + 1;
+      break;
+    }
+  }
+  const out: Rect[] = [];
+  for (let i = from; i < layers.length; i += 1) {
+    const layer = layers[i];
+    const z = layer.style.zIndex;
+    if (typeof z === 'number' && z < 0) continue;
+    out.push(...opaqueWithin(layer, inkOf(layer)));
+  }
+  return out;
 }
 
 /**
@@ -4489,6 +4771,7 @@ function paintFiltered(
 ): boolean {
   const colour = colourOf(box.style.filter!);
   if (!runsOverPixels(colour)) return false;
+  if (passesThrough(box)) return false;
   const kept = filteredFor(
     ctx,
     box,
@@ -4505,6 +4788,46 @@ function paintFiltered(
     drawFiltered(ctx, box, options, through, kept, opacity, blend);
   }
   return true;
+}
+
+/**
+ * Whether a box's `filter`, one `url()`, gives back what it is handed: every
+ * primitive of its `<filter>` a Gaussian blur of no deviation, which is its
+ * input (Filter Effects 1, 15.17), of the source, with a region and
+ * subregions that hold all the box draws. Such a box is drawn as though
+ * unfiltered: filtered, it was drawn from a surface of its own size, which a
+ * transform around it scaled up soft (WPT's filter-effects/filter-scale-001).
+ */
+function passesThrough(box: Box): boolean {
+  const list = box.style.filter!;
+  if (list.length !== 1 || list[0].fn !== 'url') return false;
+  const made = compileFor(box, list[0].url, list[0].scale, 0, 0);
+  if (made === null || made === 'none' || !made.primitives.length) {
+    return false;
+  }
+  const ink = {
+    x: box.boundsX - box.x,
+    y: box.boundsY - box.y,
+    width: box.boundsWidth,
+    height: box.boundsHeight,
+  };
+  const holds = (r: { x: number; y: number; width: number; height: number }) =>
+    r.x <= ink.x + 0.5 &&
+    r.y <= ink.y + 0.5 &&
+    r.x + r.width >= ink.x + ink.width - 0.5 &&
+    r.y + r.height >= ink.y + ink.height - 0.5;
+  if (!holds(made.region)) return false;
+  return made.primitives.every(
+    (p) =>
+      p.kind === 'fegaussianblur' &&
+      p.params.sdx === 0 &&
+      p.params.sdy === 0 &&
+      // of the source, or of what an earlier one, as unchanging, made
+      (p.inputs[0] === 'SourceGraphic' ||
+        p.inputs[0] == null ||
+        typeof p.inputs[0] === 'number') &&
+      holds(p.sub),
+  );
 }
 
 /** What a filter runs over: the box and what it holds, with its own
@@ -4724,14 +5047,17 @@ function filteredFor(
     const surface = options.surface(w, h);
     if (!surface) return null;
     const on = surface.getContext('2d') as PaintContext;
-    paintGroupOf(
-      on,
-      box,
-      through
+    const groupRead = { pending: false };
+    paintGroupOf(on, box, {
+      ...(through
         ? onSurface(options, x0, y0, w, h)
-        : inGroup(options, x0, y0, w, h),
-    );
-    if (!store.read(kept, surface, on, fx, fy)) return null;
+        : inGroup(options, x0, y0, w, h)),
+      groupRead,
+    });
+    // a backdrop in it is still on its way: read once it has come, at the
+    // paint its arrival asks for, and draw what was read before till then
+    if (groupRead.pending) surface.destroy?.();
+    else if (!store.read(kept, surface, on, fx, fy)) return null;
   }
   // the newest pixels read for it, through the filter it has now: a read
   // under way lags what is drawn, and never the filter. One read with the
@@ -4787,6 +5113,24 @@ function filterElementOf(box: Box, url: string): Element | null {
 }
 
 /**
+ * A box's reference box for a `<filter>` its `filter` names, from its own
+ * corner: its border box and the bounds of all it holds, as Blink takes the
+ * bounding box with the stacking children (`FilterReferenceBox`). A region
+ * and an `objectBoundingBox` length are fractions of it; of the border box
+ * alone, a filter on a box around a scaled child cut the child to half of
+ * where it is drawn (WPT's filter-effects/filter-region-transformed-child-001).
+ */
+const FILTER_REFERENCE = new WeakMap<
+  Box,
+  { x: number; y: number; width: number; height: number }
+>();
+
+/** Whether a box's `filter` names a `<filter>` by a `url()`. */
+function filterNamesGraph(box: Box): boolean {
+  return !!box.style.filter?.some((f) => f.fn === 'url');
+}
+
+/**
  * The `<filter>` a `url()` step names compiled for `box`, whose border box
  * is drawn with its corner at (`ex`, `ey`): its user space is the border
  * box's, from that corner, in CSS pixels, and its bounding box the border
@@ -4803,11 +5147,22 @@ function compileFor(
   if (!el) return null;
   const ids = documentIds(box);
   const s = scale > 0 ? scale : 1;
+  const ref = FILTER_REFERENCE.get(box) ?? {
+    x: 0,
+    y: 0,
+    width: box.width,
+    height: box.height,
+  };
   return compileFilter(
     el,
     {
       matrix: [s, 0, 0, s, ex, ey],
-      bbox: { x: 0, y: 0, width: box.width / s, height: box.height / s },
+      bbox: {
+        x: ref.x / s,
+        y: ref.y / s,
+        width: ref.width / s,
+        height: ref.height / s,
+      },
       viewport: [box.width / s, box.height / s],
       color: box.style.color,
       em: box.style.fontSize / s,
@@ -5279,6 +5634,10 @@ interface BackdropPaint {
   tree: BoxTree;
   root: PaintOptions;
   made: Map<Box, Backdrop | null>;
+  /** Where backdrops earlier in the paint are still being read back, in
+   *  the window's pixels: one after them that they meet waits, rather than
+   *  read what is behind it without them. */
+  waiting?: Rect[];
   until: { box: Box; reached: boolean } | null;
   matrix: Matrix | undefined;
   /** The canvas the paint drew small (`smoothCanvas`), which what is
@@ -5302,6 +5661,39 @@ interface Backdrop {
   height: number;
 }
 
+/** What a box's backdrop is filtered by: `backdropFilter`'s, or a list of
+ *  one `url()`, its `<filter>` compiled for the box's border box
+ *  (`backdropUrl`). */
+interface BackdropFilter {
+  colours: string;
+  blur: number;
+  url?: { step: FilterStep; key: string };
+}
+
+/**
+ * A `backdrop-filter` of one `url()` naming a `<filter>` in the document,
+ * compiled for the box's border box as a box's own `filter` is
+ * (`compileFor`), its corner at the read's: run over what is behind the
+ * box where that is read back (Filter Effects 2, 3; WPT's filter-effects/
+ * backdrop-filter-svg and backdrop-filter-reference-filter-mutated). Null
+ * for any other list, and for a url that names no `<filter>`, which has
+ * the list ignored (Filter Effects 1, 4).
+ */
+function backdropUrl(box: Box): BackdropFilter | null {
+  const list = box.style.backdropFilter;
+  if (list?.length !== 1 || list[0].fn !== 'url') return null;
+  const { url, scale } = list[0];
+  const made = compileFor(box, url, scale, 0, 0);
+  if (!made || made === 'none') return null;
+  const version = filterVersion(box, filterElementOf(box, url)!);
+  const key = `${url} ${made.key} ${version} ${box.style.color}`;
+  return {
+    colours: '',
+    blur: 0,
+    url: { step: { kind: 'graph', filter: made, key }, key },
+  };
+}
+
 /** How many pixels across a blur's standard deviation is when what it
  *  blurs is painted for it (`makeBackdrop`): a Gaussian leaves nothing
  *  finer, so painting it finer is work the blur throws away. */
@@ -5320,6 +5712,9 @@ function paintBackdrop(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** Where it is drawn: the box, or a fragment of an inline box on a line
+   *  (`paintInlineFragment`). */
+  frame: Frame = box,
 ): void {
   const bp = options.backdrop;
   if (
@@ -5327,7 +5722,7 @@ function paintBackdrop(
     !options.surface ||
     !ctx.drawImage ||
     !canClip(ctx) ||
-    box.kind === 'inline' ||
+    (box.kind === 'inline' && frame === box) ||
     hidesBackdrop(box.style)
   ) {
     return;
@@ -5336,17 +5731,17 @@ function paintBackdrop(
   // coordinates to the window's (`turnOf`)
   const turn = options.matrix === bp.matrix ? null : turnOf(options, bp.matrix);
   if (turn === undefined) return;
-  const own = backdropFilter(box.style.backdropFilter!);
+  const own = backdropFilter(box.style.backdropFilter!) ?? backdropUrl(box);
   if (!own) return;
   // the border box with each edge on the pixel it falls nearest, as its
   // background's is (`clipArea`), or a box half a pixel down drew half a
   // row of its backdrop over what is above it
-  const left = box.x + options.originX;
-  const top = box.y + options.originY;
+  const left = frame.x + options.originX;
+  const top = frame.y + options.originY;
   const x = Math.round(left);
   const y = Math.round(top);
-  const w = Math.round(left + box.width) - x;
-  const h = Math.round(top + box.height) - y;
+  const w = Math.round(left + frame.width) - x;
+  const h = Math.round(top + frame.height) - y;
   if (!(w > 0 && h > 0)) return;
   // where the box is in the window, which the document is painted in
   const sx = options.surfaceX ?? 0;
@@ -5368,7 +5763,7 @@ function paintBackdrop(
         wy,
         Math.ceil(r.x + r.width) - wx,
         Math.ceil(r.y + r.height) - wy,
-        { colours: own.colours, blur: own.blur * scale },
+        { ...own, blur: own.blur * scale },
         options,
       );
     } else made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options);
@@ -5609,7 +6004,7 @@ function makeBackdrop(
   y: number,
   w: number,
   h: number,
-  filter: { colours: string; blur: number },
+  filter: BackdropFilter,
   at: PaintOptions,
 ): Backdrop | null {
   const root = bp.root;
@@ -5649,30 +6044,58 @@ function makeBackdrop(
   if ('filter' in to) to.filter = css;
   const store = root.filters;
   // where none runs it, what is behind is read back and filtered here
-  const reading = to.filter !== css && !!store && !!on.transform;
+  // a `url()` is its `<filter>` run over the pixels read back, which no
+  // context's `filter` runs
+  const reading =
+    (filter.url ? true : to.filter !== css) && !!store && !!on.transform;
+  if (filter.url && !reading) {
+    for (const s of surfaces) s.destroy?.();
+    return null;
+  }
   if (!on.transform || !to.drawImage || (to.filter !== css && !reading)) {
     for (const s of surfaces) s.destroy?.();
     return null;
   }
   let kept: Filtered | null = null;
   if (reading) {
+    // and how many backdrops before it in the paint have landed, which it
+    // is read over: one read while an earlier box's was on its way kept
+    // the page without that backdrop for good (WPT's filter-effects/
+    // backdrop-filter-over-earlier-backdrop-filter)
+    const here: Rect = { x, y, width: w, height: h };
+    if (bp.waiting?.some((r) => meets(r, here))) {
+      for (const s of surfaces) s.destroy?.();
+      bp.waiting.push(here);
+      if (at.groupRead) at.groupRead.pending = true;
+      return null;
+    }
+    let ready = 0;
+    for (const made of bp.made.values()) {
+      if (made && meets(made, here)) ready += 1;
+    }
     const key =
       `backdrop ${x},${y},${w},${h} ${k} ${treeGeneration()} ` +
-      `${filter.colours} ${filter.blur}`;
+      `${filter.colours} ${filter.blur} ${ready} ${filter.url?.key ?? ''}`;
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
-      return readBackdrop(
-        store!,
+      if (!kept.raw) (bp.waiting ??= []).push({ x, y, width: w, height: h });
+      return backdropPending(
+        readBackdrop(
+          store!,
+          kept,
+          box,
+          x,
+          y,
+          k,
+          pad,
+          outW,
+          outH,
+          filter.blur,
+          filter.url,
+        ),
         kept,
-        box,
-        x,
-        y,
-        k,
-        pad,
-        outW,
-        outH,
-        filter.blur,
+        at,
       );
     }
   }
@@ -5736,7 +6159,7 @@ function makeBackdrop(
     // the store destroys what it reads
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
-    return readBackdrop(
+    const read = readBackdrop(
       store!,
       kept,
       box,
@@ -5747,7 +6170,12 @@ function makeBackdrop(
       outW,
       outH,
       filter.blur,
+      filter.url,
     );
+    if (!read && !kept.raw) {
+      (bp.waiting ??= []).push({ x, y, width: w, height: h });
+    }
+    return backdropPending(read, kept, at);
   }
   to.drawImage(padded, -pad, -pad);
   for (const s of surfaces) if (s !== out) s.destroy?.();
@@ -5770,6 +6198,19 @@ function makeBackdrop(
  * `blurPixels`). Null until a read has arrived, whose arrival paints the
  * box again.
  */
+/** A backdrop read back, or none yet: where its pixels are still on their
+ *  way inside a filter's group painted to be read, the group is told, so
+ *  that it reads nothing without it (`groupRead`), as a browser's group
+ *  holds the backdrop it filters. */
+function backdropPending(
+  made: Backdrop | null,
+  kept: Filtered,
+  at: PaintOptions,
+): Backdrop | null {
+  if (!made && !kept.raw && at.groupRead) at.groupRead.pending = true;
+  return made;
+}
+
 function readBackdrop(
   store: FilterStore,
   kept: Filtered,
@@ -5782,8 +6223,25 @@ function readBackdrop(
   outH: number,
   /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
   deviation: number,
+  /** The `<filter>` a list of one `url()` is, compiled for the box
+   *  (`backdropUrl`). */
+  url?: BackdropFilter['url'],
 ): Backdrop | null {
   if (!kept.raw) return null;
+  if (url) {
+    const surface = store.filtered(kept, [], `graph ${url.key}`, 0, [url.step]);
+    if (!surface) return null;
+    return {
+      surface,
+      kept: true,
+      across: outW,
+      down: outH,
+      x: x - pad * k,
+      y: y - pad * k,
+      width: outW * k,
+      height: outH * k,
+    };
+  }
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
@@ -6613,6 +7071,32 @@ function drawThrough(
 ): void {
   ctx.save();
   if (blend !== null) ctx.globalCompositeOperation = blend;
+  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
+    ctx.globalAlpha *= opacity;
+  }
+  // A scale and a move are drawn as the surface at its scaled size, which a
+  // context samples clamped to the surface's edge, as a browser samples a
+  // layer it scales: drawn through the matrix, the surface's outer pixels
+  // were blended with the nothing past it, and an image under
+  // `scale3d(2, 2, 2)` came out with a pale rim (WPT's css-transforms
+  // transform3d-image-scale-001)
+  const w = surface.width;
+  const h = surface.height;
+  if (
+    through &&
+    through[1] === 0 &&
+    through[2] === 0 &&
+    through[0] > 0 &&
+    through[3] > 0 &&
+    (through[0] !== 1 || through[3] !== 1) &&
+    w &&
+    h
+  ) {
+    const [a, , , d, e, f] = through;
+    ctx.drawImage!(surface, 0, 0, w, h, a * x0 + e, d * y0 + f, a * w, d * h);
+    ctx.restore();
+    return;
+  }
   if (through) {
     ctx.transform!(
       through[0],
@@ -6622,9 +7106,6 @@ function drawThrough(
       through[4],
       through[5],
     );
-  }
-  if (opacity < 1 && typeof ctx.globalAlpha === 'number') {
-    ctx.globalAlpha *= opacity;
   }
   ctx.drawImage!(surface, x0, y0);
   ctx.restore();
@@ -6871,8 +7352,13 @@ function maskElementImage(
   ids: ReadonlyMap<string, Element>,
 ): { image: unknown; width: number; height: number; ratio: number } | null {
   const unit = (options.scale ?? 1) * box.style.effectiveZoom;
-  const width = box.width / unit;
-  const height = frameHeight(box) / unit;
+  // over the box's ink where it is the document's, in which its layer is
+  // placed (`ELEMENT_MASK_LAYERS`), its user space from the border box
+  const inked = ELEMENT_MASK_LAYERS.has(layer);
+  const width = (inked ? box.boundsWidth : box.width) / unit;
+  const height = (inked ? box.boundsHeight : frameHeight(box)) / unit;
+  const ox = inked ? (box.boundsX - box.x) / unit : 0;
+  const oy = inked ? (box.boundsY - frameY(box)) / unit : 0;
   if (!(width > 0 && height > 0)) return null;
   const mode = LAYER_MODES.get(layer);
   // a layer's `mask-mode` of its own, else the mask's `mask-type`, which
@@ -6885,7 +7371,7 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${type}`;
+  const key = `${width} ${height} ${ox} ${oy} ${type}`;
   let image = kept.drawings.get(key);
   if (!image) {
     image = maskDrawing(
@@ -6895,6 +7381,8 @@ function maskElementImage(
       height,
       type,
       typer?.shapes?.(mask) ?? null,
+      ox,
+      oy,
     );
     kept.drawings.set(key, image);
   }
@@ -6929,10 +7417,14 @@ function union(a: Rect, b: Rect): Rect {
   };
 }
 
+/** The mask layers that name a `<mask>` the document has: painted over
+ *  the box's ink, in which they are placed (`maskElementImage`). */
+const ELEMENT_MASK_LAYERS = new WeakSet<ComputedStyle>();
+
 /** What a `no-clip` mask layer is painted in: the box's ink, borderless,
  *  with the box itself as the strip its tiles are placed in, so a layer
  *  is placed in its origin box and painted as far as the box draws. */
-function unclippedFrame(box: Box): Frame {
+function unclippedFrame(box: Box, own = false): Frame {
   return {
     x: box.boundsX,
     y: box.boundsY,
@@ -6945,7 +7437,8 @@ function unclippedFrame(box: Box): Frame {
     borderBottom: 0,
     borderLeft: 0,
     style: box.style,
-    strip: box,
+    // a `<mask>`'s layer is placed in the ink it is drawn over
+    ...(own ? {} : { strip: box }),
   };
 }
 
@@ -6994,6 +7487,18 @@ function maskLayersOf(style: ComputedStyle): ComputedStyle[] {
     const clip = nth(mask.clips, i);
     layer.backgroundClip = htmlMaskBox(clip);
     if (clip === 'no-clip') UNCLIPPED_LAYERS.add(layer);
+    // a `<mask>` the document has is drawn in the box's user space, which
+    // its border box's corner is the origin of, and over all the box draws:
+    // no `mask-clip` or `mask-origin` applies to it (CSS Masking 1, 7.1),
+    // so one past the border box masks the box's shadow (WPT's
+    // css-masking/mask-image-3f and -3g)
+    const url = urlOf(layer.backgroundImage);
+    if (url !== null && url[0] === '#') {
+      UNCLIPPED_LAYERS.add(layer);
+      ELEMENT_MASK_LAYERS.add(layer);
+      layer.backgroundOrigin = 'border-box';
+      layer.backgroundClip = 'border-box';
+    }
     layer.backgroundClipText = false;
     layer.borderRadius = SQUARE_RADII;
     layer.borderRadiusY = null;
@@ -7294,7 +7799,7 @@ function paintMaskedAs(
           to.clip?.();
         }
         const frame = UNCLIPPED_LAYERS.has(layer)
-          ? unclippedFrame(area.box)
+          ? unclippedFrame(area.box, ELEMENT_MASK_LAYERS.has(layer))
           : area.box;
         paintLayer(to, frame, lon, layer, frameImages(to, frame, lon));
         if (cut) to.restore();
@@ -7374,7 +7879,9 @@ function paintContent(
     if (stacked) for (const child of stacked) paintStacked(ctx, child, options);
     return;
   }
-  const visible = box.style.visibility === 'visible';
+  // a box that shows the back it hides draws what it holds and nothing of
+  // its own (`ownBackShown`)
+  const visible = box.style.visibility === 'visible' && !ownBackShown(box);
   if (visible && box.style.backdropFilter) {
     paintBackdrop(ctx, box, options);
   }
@@ -7416,7 +7923,7 @@ function paintContent(
   const clips = clipsOverflow(box);
   // a table's captions are outside the table box that clips, and painted
   // before it does
-  const table = clips && box.kind === 'table';
+  const table = clips && captionsOutside(box);
   // a stacking context's descendants with a negative `z-index`, over its
   // background and under everything else in it (CSS 2.1 Appendix E), and
   // under its clip: but a table's, which may be in a caption
@@ -7875,7 +8382,16 @@ function paintEdges(
     const bare = box === options.canvasSource || themed;
     paintShadows(ctx, box, options, false, bare);
   }
-  if (box !== options.canvasSource && !themed) {
+  // a field the page left its look is the palette's widget, which draws
+  // its own frame and fill over the box: a background only an animation or
+  // a transition gives it is drawn by nobody, as Blink's theme draws a
+  // field in its place (WPT's appearance-animation-002)
+  const widget =
+    (box.replaced === 'input' ||
+      box.replaced === 'textarea' ||
+      box.replaced === 'select') &&
+    !style.styledControl;
+  if (box !== options.canvasSource && !themed && !widget) {
     paintLayers(ctx, box, options, frameImages(ctx, box, options));
   }
   if (style.boxShadow) paintShadows(ctx, box, options, true);
@@ -8892,6 +9408,35 @@ function clipToRows(
   return true;
 }
 
+/** A text a `text-overflow` cut where it is drawn (`LineText.shown`),
+ *  clipped across to what it keeps. */
+function clipToShown(
+  ctx: PaintContext,
+  text: LineText,
+  dx: number,
+  top: number,
+): boolean {
+  if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
+    return false;
+  const from = text.drawX + (text.layout.lines[text.layoutLine]?.x ?? 0);
+  const left = from + text.shown![0];
+  const right = from + text.shown![1];
+  const height = text.layout.height;
+  ctx.save();
+  ctx.beginPath();
+  // to the nearest pixel either side: a cluster's edge a hair off one
+  // takes no column more or less
+  const x1 = Math.round(left + dx);
+  ctx.rect(
+    x1,
+    Math.floor(top) - height,
+    Math.round(right + dx) - x1,
+    3 * Math.ceil(height),
+  );
+  ctx.clip();
+  return true;
+}
+
 /** How far to either side of its layout a column's text may draw. */
 const ROW_REACH = 2048;
 
@@ -9748,6 +10293,14 @@ function flowFlex(parent: Box, child: Box, options: PaintOptions): boolean {
   return !(options.negative && NEGATIVE.has(child));
 }
 
+/** Whether a table's captions are outside what it clips: `overflow` clips
+ *  the table box (the CSS 2.1 errata, 11.1.1), and paint containment the
+ *  table wrapper box, its principal box, captions and all (CSS Containment
+ *  2, 3.4). */
+function captionsOutside(box: Box): boolean {
+  return box.kind === 'table' && !contained(box, CONTAIN_PAINT);
+}
+
 /** Which of a box's children a pass over its flow takes: all of them, or,
  *  of a table that clips, either its captions alone, which are outside the
  *  table box and its clip (the CSS 2.1 errata, 11.1.1), or all but them. */
@@ -9885,6 +10438,8 @@ function paintFlowBackgrounds(
     if (!takes(part, child)) continue;
     if (layered(box, child) || onLine(box, child)) continue;
     if (CLAMPED.has(child)) continue;
+    // a frame is painted whole in the last pass (`layered`)
+    if (framed.any && FRAME_ROOTS.has(child)) continue;
     if (child.isFloat) {
       pass.floats.boxes.push(child);
       // a line-clamp container cuts its floats at its content box's foot
@@ -9947,7 +10502,7 @@ function paintClippedBackgrounds(
   clips: readonly Box[],
   pass: BackgroundPass,
 ): void {
-  const table = box.kind === 'table';
+  const table = captionsOutside(box);
   if (table) paintFlowBackgrounds(ctx, box, options, clips, CAPTIONS, pass);
   const clip = flowClip(box, options);
   if (!clip) return;
@@ -10023,6 +10578,12 @@ function paintFlowLines(
     if (!takes(part, child)) continue;
     if (layered(box, child) || onLine(box, child) || child.isFloat) continue;
     if (CLAMPED.has(child)) continue;
+    if (framed.any && FRAME_ROOTS.has(child)) {
+      // through its turn, as a layer is painted (`paintPositioned`)
+      if (turns(child)) paintTransformed(ctx, child, options);
+      else paintBox(ctx, child, options);
+      continue;
+    }
     if (flowFlex(box, child, options)) {
       if (!intersects(child, options)) continue;
       paintFlexItems(ctx, child, options);
@@ -10078,7 +10639,7 @@ function paintFlowLines(
         child,
         options,
         inner,
-        inner !== clips && child.kind === 'table' ? GRID : ALL_PARTS,
+        inner !== clips && captionsOutside(child) ? GRID : ALL_PARTS,
         outlines,
       );
       if (inner !== clips) popFlowClip(ctx, options, true);
@@ -10154,7 +10715,7 @@ function enterFlowClip(
   clips: readonly Box[],
   outlines: Later,
 ): readonly Box[] | null {
-  if (box.kind === 'table') {
+  if (captionsOutside(box)) {
     paintFlowLines(ctx, box, options, clips, CAPTIONS, outlines);
   }
   const clip = flowClip(box, options);
@@ -10479,24 +11040,31 @@ function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
   // margin is from and then by the margin, its rounded corners moving out
   // with it as a spread moves them
   const margin = style.overflowClipMargin * (options.scale ?? 1);
-  const bt = box.borderTop;
-  const br = box.borderRight;
-  const bb = box.borderBottom;
-  const bl = box.borderLeft;
-  const [it, ir, ib, il] = edgeInsets(box, style.overflowClipBox);
+  // a paint-contained table clips at its wrapper box, its captions in it,
+  // which has no border or padding of its own (CSS Containment 2, 3.4)
+  const wrapper = painted && box.kind === 'table';
+  const bt = wrapper ? 0 : box.borderTop;
+  const br = wrapper ? 0 : box.borderRight;
+  const bb = wrapper ? 0 : box.borderBottom;
+  const bl = wrapper ? 0 : box.borderLeft;
+  const [it, ir, ib, il] = wrapper
+    ? [0, 0, 0, 0]
+    : edgeInsets(box, style.overflowClipBox);
   const t = bt - it + margin;
   const r = br - ir + margin;
   const b = bb - ib + margin;
   const l = bl - il + margin;
   const left = box.x + options.originX + bl;
-  const top = frameY(box) + options.originY + bt;
+  const top = (wrapper ? box.y : frameY(box)) + options.originY + bt;
   const width = box.width - bl - br;
-  const height = frameHeight(box) - bt - bb;
+  const height = (wrapper ? box.height : frameHeight(box)) - bt - bb;
   let x = Math.round(left - l);
   let y = Math.round(top - t);
   let w = Math.round(left + width + r) - x;
   let h = Math.round(top + height + b) - y;
-  const corners = cornersOf(style, box.width, frameHeight(box));
+  const corners = wrapper
+    ? null
+    : cornersOf(style, box.width, frameHeight(box));
   let radii = corners
     ? spreadCorners(
         insetCorners(corners, bt, br, bb, bl),
@@ -11433,7 +12001,7 @@ export function clipFor(
   let below = box;
   for (let at = box.parent; at?.parent; below = at, at = at.parent) {
     const applies =
-      !(at.kind === 'table' && below.kind === 'table-caption') &&
+      !(captionsOutside(at) && below.kind === 'table-caption') &&
       escaping.every((o) => holds(at, containingBlockOf(o)));
     if (applies) {
       if (clipsOverflow(at)) {
@@ -12417,6 +12985,9 @@ export function intersectionClips(
   root: Box | null,
   scale: number,
   margin: readonly MarginLength[] | null,
+  /** Whether the box's own clip path counts: not for a lazy image, which
+   *  has no size, and so a clip path of no area, until it has loaded */
+  own = true,
 ): { rect: Rect; at: Box }[] | null {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
   const clips: { rect: Rect; at: Box }[] = [];
@@ -12456,7 +13027,7 @@ export function intersectionClips(
   if (!reached) return null;
   // up to a box in the top layer, which nothing around it cuts
   for (let at: Box | null = box; at && at !== root;) {
-    if (pathClips(at)) {
+    if (pathClips(at) && (own || at !== box)) {
       // a clip path that encloses no area shows nothing, though an edge
       // that only meets the root would count (WPT's clip-path: an inset
       // of 1000px is a box's centre)
@@ -13508,6 +14079,13 @@ function pushClip(
  */
 export function layered(parent: Box, child: Box): boolean {
   if (child.outOfFlow) return true;
+  // A frame is drawn through its turn, which makes it a stacking context of
+  // what it holds, but a writing mode makes no layer of its context's: the
+  // frame is painted whole in its root's flow, among the lines, as an
+  // inline-block is (`paintFlowLines`). As a layer it went over a positioned
+  // box before its root, which Chrome, Firefox and Safari draw over it
+  // (WPT's border-spacing-vlr-003).
+  if (framed.any && FRAME_ROOTS.has(child)) return false;
   const style = child.style;
   // a flex item with a `z-index` is a stacking context, positioned or not
   // (CSS Flexbox 5.4), and a grid's
@@ -14786,7 +15364,12 @@ function flexItem(box: Box): boolean {
 export function clipsFor(box: Box, context: Box): Box[] {
   let from: Box | null = box.parent;
   // a caption is outside the table box that clips (`paintContent`)
-  if (box.kind === 'table-caption' && from && from !== context) {
+  if (
+    box.kind === 'table-caption' &&
+    from &&
+    from !== context &&
+    captionsOutside(from)
+  ) {
     from = from.parent;
   }
   if (box.outOfFlow) {
@@ -19612,8 +20195,12 @@ function paintMarker(
     return;
   }
   // a combined one is drawn upright after the frame (`paintUpright`)
-  if (marker.layout && !allUpright(marker.layout))
+  if (marker.layout && !allUpright(marker.layout)) {
     marker.layout.draw(ctx, x, y);
+    for (const mark of marker.marks ?? []) {
+      mark.layout.draw(ctx, x + mark.x, y + mark.y);
+    }
+  }
 }
 
 /** The custom highlights over a replaced element (CSS Pseudo 4, 3.4,
@@ -20119,6 +20706,27 @@ export function svgDraws(box: Box, options: PaintOptions): boolean {
   );
 }
 
+/** A drawing's shape styles with what the page's selection gives the text
+ *  elements it holds all of laid over them (`svgSelection`), and in the key
+ *  a raster of the drawing is kept by. */
+function withSelected(
+  shapes: ShapeStyles | null,
+  picked: Map<Element, ShapeStyle> | null,
+): ShapeStyles | null {
+  if (!picked?.size) return shapes;
+  const of = new Map(shapes?.of ?? []);
+  const said: string[] = [];
+  for (const [el, style] of picked) {
+    of.set(el, { ...of.get(el), ...style });
+    said.push(JSON.stringify(style));
+  }
+  return {
+    of,
+    used: shapes?.used ?? null,
+    key: `${shapes?.key ?? ''}|selected:${picked.size}:${said.join()}`,
+  };
+}
+
 function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   if (!box.el) return;
   const x = Math.round(box.contentX + options.originX);
@@ -20133,7 +20741,10 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
   let drawing = inlineDrawing(box.el);
-  const shapes = options.shapeStyler?.(box) ?? null;
+  const shapes = withSelected(
+    options.shapeStyler?.(box) ?? null,
+    box.el ? (options.svgSelection?.(box.el) ?? null) : null,
+  );
   // the documents its `<use>`s, and its elements' `url()`s, its rules' among
   // them, name an element of, an icon sprite's, asked for where they are
   // not in, whose arrival paints the box again; one that is in for the
@@ -21320,6 +21931,47 @@ function drawSvg(
       return;
     }
   }
+  // what blends in it meets the image alone, which is drawn as one group
+  // and then over what is under it (WPT's css/compositing/svg/
+  // mix-blend-mode-in-svg-image, a difference over the page)
+  if (
+    filtered &&
+    options.surface &&
+    ctx.drawImage &&
+    !options.matrix &&
+    svg.blendsAsImage(w, h, scale, scheme)
+  ) {
+    const left = Math.floor(x);
+    const top = Math.floor(y);
+    const sw = Math.ceil(x + w) - left;
+    const sh = Math.ceil(y + h) - top;
+    const group = sw > 0 && sh > 0 ? options.surface(sw, sh) : null;
+    if (group) {
+      try {
+        const gctx = group.getContext('2d') as PaintContext;
+        svg.drawImage(
+          gctx,
+          x - left,
+          y - top,
+          w,
+          h,
+          scale,
+          scheme,
+          surfaceMaker(options),
+          null,
+          drawingFilterPainter(
+            painting!,
+            onSurface(options, left, top, sw, sh),
+            true,
+          ),
+        );
+        drawImageAt(ctx, group, left, top);
+      } finally {
+        group.destroy?.();
+      }
+      return;
+    }
+  }
   svg.drawImage(
     ctx,
     x,
@@ -21950,7 +22602,35 @@ function placedAt(at: number[], x: number, y: number): boolean {
   return false;
 }
 
+/**
+ * The outlines of the inline boxes on lines being painted, kept to be drawn
+ * over the lines' text, as browsers draw an outline over its box's content
+ * (CSS UI 4, 5.1; WPT's css-ui/outline-016, whose outlines, brought inside
+ * their fragments by a negative offset, went under the text they covered).
+ * A fragment's outline once, however often a bleed paints it again.
+ */
+let OUTLINES_LATER: Map<string, () => void> | null = null;
+
 function paintLinePart(
+  ctx: PaintContext,
+  box: Box,
+  lines: LineBox[],
+  visible: LineBox[],
+  options: PaintOptions,
+  part: LinePart | null,
+): void {
+  const outer = OUTLINES_LATER;
+  const later = new Map<string, () => void>();
+  OUTLINES_LATER = later;
+  try {
+    paintLinePartUnder(ctx, box, lines, visible, options, part);
+  } finally {
+    OUTLINES_LATER = outer;
+  }
+  for (const draw of later.values()) draw();
+}
+
+function paintLinePartUnder(
   ctx: PaintContext,
   box: Box,
   lines: LineBox[],
@@ -22062,7 +22742,7 @@ function paintLinePart(
       if (skip?.has(text)) continue;
       // once for each column its lines are in, where they are in several
       const rows = columned.any ? COLUMN_ROWS.get(text) : undefined;
-      const key = rows ?? text.layout;
+      const key = rows ?? (text.shown ? text : text.layout);
       const at = drawn.get(key);
       if (
         at &&
@@ -22102,9 +22782,11 @@ function paintLinePart(
       const bands = recolored?.get(text.layout);
       const clipped =
         rows !== undefined && clipToRows(ctx, text, rows, text.drawX + dx, top);
+      const shown = !!text.shown && clipToShown(ctx, text, dx, top);
       if (bands) {
         drawRecolored(ctx, options, text.layout, text.drawX + dx, top, bands);
       } else text.layout.draw(ctx, text.drawX + dx, top);
+      if (shown) ctx.restore();
       if (clipped) ctx.restore();
     }
   }
@@ -24618,6 +25300,16 @@ function paintInlineFragment(
   fade: number,
   interleave: Interleave | null = null,
 ): void {
+  // a paint of what is behind an inline box with a backdrop filter ends at
+  // it, as one of a box's ends at the box (`paintBox`)
+  const until = options.backdrop?.until;
+  if (until) {
+    if (until.reached) return;
+    if (box === until.box) {
+      until.reached = true;
+      return;
+    }
+  }
   const shifted = SHIFTED_LINES.has(line);
   {
     const face = box.decoration!;
@@ -24671,6 +25363,9 @@ function paintInlineFragment(
       if (strip && shadows) caster = strip;
     }
     const draw = (): void => {
+      // what is behind it filtered, under all it draws (Filter Effects 2,
+      // 3; WPT's filter-effects/backdrop-filter-inline-positioning)
+      if (style.backdropFilter) paintBackdrop(ctx, box, options, fragment);
       const faded = fade < 1 && typeof ctx.globalAlpha === 'number';
       if (faded) {
         ctx.save();
@@ -24682,10 +25377,25 @@ function paintInlineFragment(
       paintLayers(ctx, fragment, options, frameImages(ctx, fragment, options));
       if (shadows) paintFragmentShadows(ctx, fragment, caster, options, true);
       paintBorders(ctx, fragment, options);
-      if (box.style.outlineStyle !== 'none') {
-        paintOutline(ctx, fragment, options);
-      }
       if (faded) ctx.restore();
+      if (box.style.outlineStyle !== 'none') {
+        const outline = (): void => {
+          const fades = fade < 1 && typeof ctx.globalAlpha === 'number';
+          if (fades) {
+            ctx.save();
+            ctx.globalAlpha = ctx.globalAlpha! * fade;
+          }
+          paintOutline(ctx, fragment, options);
+          if (fades) ctx.restore();
+        };
+        const later = OUTLINES_LATER;
+        if (later) {
+          later.set(
+            `${fragment.x},${fragment.y},${fragment.width},${fragment.height},${depthOf(box)}`,
+            outline,
+          );
+        } else outline();
+      }
     };
     // over text before it in the lines' order, which is painted first
     if (interleave) {

@@ -868,6 +868,29 @@ test("a gradient's colours mix in the space it names, or oklab for a colour no l
   );
 });
 
+test("a gradient stop's channel may be a calculation of the element's lengths, and is legacy still", async () => {
+  // CSS Values 4, 10.13: `sign(1em)` is resolved with the style, and an
+  // `rgb()` or an `hsl()` of it is a legacy colour mixed in sRGB
+  const { node } = await render(
+    '<style>body{margin:0}div{width:100px;height:10px}</style>' +
+      '<div style="background-image:linear-gradient(to right,rgb(calc(255 * sign(1em)),0,0),rgb(0,255,0))"></div>' +
+      '<div style="background-image:linear-gradient(to right,#ff0000,hsl(calc(120 * sign(1em)) 100% 50%))"></div>',
+  );
+  const fills = await fillsOf(view(node));
+  const gradients = fills
+    .map((f) => f.style as { line?: number[]; stops?: [number, string][] })
+    .filter((g) => g && g.line);
+  assert.strictEqual(gradients.length, 2);
+  for (const g of gradients) {
+    // sRGB and no hint: drawn as the two stops written
+    assert.strictEqual(g.stops!.length, 2);
+    assert.deepStrictEqual(
+      g.stops!.map(([, c]) => parseColor(c)),
+      [parseColor('#ff0000'), parseColor('#00ff00')],
+    );
+  }
+});
+
 test('a gradient mixes in a predefined space whose name has a digit in it', async () => {
   // `in display-p3`, `in rec2020`, `in xyz-d50`: the method was cut from
   // the first argument at its first digit, and what was left of it was no
@@ -1230,6 +1253,26 @@ test('a gradient on the root repeats down a canvas taller than the page', async 
       [200, 50, 200, 300],
     ],
   );
+});
+
+test("a root's transform moves the box its canvas's gradient is placed by none", async () => {
+  // the canvas is no part of the root's box: Chrome and Firefox keep the
+  // gradient where it was under translate(0, -250px), where it went up with
+  // the translation layout gives the box
+  const { node } = await render(
+    '<html><head><style>html{background:linear-gradient(#00ff00 50%, ' +
+      '#ff0000 50%);transform:translate(0,-250px);overflow:hidden}' +
+      'body{margin:0}</style></head><body><div style="height:400px"></div>' +
+      '</body></html>',
+  );
+  const tiles = gradientFills(
+    await fillsOf(view(node), undefined, {
+      canvas: { x: 0, y: 0, width: 400, height: 300 },
+    }),
+  );
+  assert.ok(tiles.length > 0, 'a gradient was painted');
+  assert.strictEqual(tiles[0].line[1], 0, 'from the top of the canvas');
+  assert.strictEqual(tiles[0].line[3], 400, 'down the root box');
 });
 
 /** The radial gradients a paint filled with: the circles each was made
@@ -2172,7 +2215,7 @@ test('an image-set() takes the least dense option at or above the scale, else th
     set('b', `image-set('b.png' 2dppx, 'r.png' 96dpi)`) +
     set('c', `image-set('r.png' 1x, 'b.png' 75.6dpcm)`) +
     // a type this cannot decode is passed over, whatever its density
-    set('d', `image-set('g.jxl' type('image/jxl') 2x, 'r.png' 1x)`) +
+    set('d', `image-set('g.jp2' type('image/jp2') 2x, 'r.png' 1x)`) +
     set(
       'e',
       `image-set('b.png' type('IMAGE/PNG') 2x, 'r.png' type('image/png'))`,
@@ -4102,4 +4145,50 @@ test('two background position lists run repeated to the length both divide, at t
     interpolateField('backgroundSizes', ['cover'], [[1, 1]], 0.5),
     undefined,
   );
+});
+
+test("a gradient computes with a conic's angle in degrees, a currentcolor its border image's colour, and shape-outside's image as background-image's", async () => {
+  // CSS Values 4, 7.1 and CSS Images 4, 3 (WPT's border-image-source-
+  // computed, shape-outside-gradient-computed, content-computed)
+  const { shapeOutsideText } = await import('../../src/html/computed.js');
+  assert.equal(
+    backgroundImageText('conic-gradient(from 2rad at 50% 50%, red, blue)'),
+    'conic-gradient(from 114.592deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText('conic-gradient(from 0.5turn, red, blue)'),
+    'conic-gradient(from 180deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText(
+      'linear-gradient(-45deg, red, currentcolor)',
+      'rgb(0, 0, 255)',
+    ),
+    'linear-gradient(-45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+  assert.equal(
+    backgroundImageText('linear-gradient(-45deg, red, currentcolor)'),
+    'linear-gradient(-45deg, rgb(255, 0, 0), currentcolor)',
+  );
+  assert.equal(
+    shapeOutsideText('linear-gradient(45deg, red, blue)', 1),
+    'linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
+  );
+});
+
+test('a mask on an inline box masks a block that breaks it', async () => {
+  // a mask applies to all an element draws (CSS Masking 1, 7), and the
+  // block is drawn by its own box (WPT's mask-image-ib-split)
+  const { node } = await render(
+    '<x style="mask-image:linear-gradient(black, transparent)">' +
+      '<span>a</span><div id="d">b</div></x>',
+    200,
+  );
+  const style = (
+    boxOf(view(node), 'd') as unknown as {
+      style: { mask: { images: readonly unknown[] } };
+    }
+  ).style;
+  // no mask is one layer of no image
+  assert.ok(style.mask.images[0], 'the block has the mask');
 });

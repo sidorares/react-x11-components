@@ -380,6 +380,18 @@ async function hosted(
         asked.push(request);
         // an image and a sheet as they are, which the store keeps
         if (request.kind === 'image') return { kind: 'image', bytes: RED_PNG };
+        // a sheet named `gone` as a 404, stamped as `HtmlNetwork` stamps it
+        if (request.kind === 'stylesheet' && request.url.endsWith('gone.css')) {
+          const now = performance.now();
+          request.timing?.hops.push({
+            url: request.url,
+            sent: now,
+            answered: now,
+            status: 404,
+            headers: [],
+          });
+          return null;
+        }
         if (request.kind === 'stylesheet') {
           return { kind: 'stylesheet', text: '' };
         }
@@ -561,6 +573,31 @@ test('a preload read ahead is the element’s preload, which asks again only whe
     .filter((r) => !r.speculative && r.kind === 'font')
     .map((r) => r.url.split('/').pop());
   assert.deepEqual(own, ['b.woff2']);
+});
+
+test('a sheet read ahead that came to nothing is asked for again by its element, and only that fetch is an entry', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=stylesheet href=gone.css><link rel=stylesheet href=s.css>' +
+      `<script>${NOTE}` +
+      "setTimeout(function () { note(performance.getEntriesByType('resource').filter(function (e) { return /css$/.test(e.name) }).map(function (e) { return e.name.split('/').pop() }).sort().join(',')) }, 50)" +
+      '</script>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'stylesheet gone.css',
+    'stylesheet s.css',
+  ]);
+  await held.release(SLOW);
+  await settle(200);
+  const asked = doc.asked
+    .filter((r) => r.kind === 'stylesheet' && !r.speculative)
+    .map((r) => r.url.split('/').pop());
+  // the one that failed is forgotten, and its element asks for it itself
+  assert.deepEqual(asked, ['gone.css']);
+  // one entry each (WPT's resource-timing-failed-fetch)
+  assert.equal(doc.log(), 'gone.css,s.css');
 });
 
 test('what the parse itself makes asks for what a preload preloads', async () => {

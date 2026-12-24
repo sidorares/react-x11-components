@@ -23,6 +23,7 @@
 // Light on purpose: `<Html>` imports it whether or not a document turns
 // scripts on, and the engine is loaded only once one does (`./hook.ts`).
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
+import { EARLY_HINT_LINKS } from '../link-header.js';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { HtmlPrefetchRequest, HtmlSyncNetwork } from '../network.js';
 import type { ReactNode } from 'react';
@@ -102,6 +103,10 @@ declare const performance: { now(): number };
  *  that names it, or `css` where a style does. */
 function initiatorOf(request: ResourceRequest): string {
   const tag = request.element ? tagOf(request.element) : '';
+  // an Early Hints response's preload (HTML 7.4.6)
+  if (request.element && EARLY_HINT_LINKS.has(request.element)) {
+    return 'early-hints';
+  }
   if (tag === 'link') {
     // what a `<link>` names itself, and not what the sheet it names
     // imports or draws with, an `@import`, a font, an image
@@ -235,13 +240,19 @@ async function timedResource<T>(
   } catch (error) {
     clock.end ??= performance.now();
     clock.failed = true;
-    report(clock, context);
+    if (!request.speculative) report(clock, context);
     throw error;
   }
   clock.end ??= performance.now();
   if (result === null || result === undefined) {
-    // declined, or a host that says nothing of how it went
-    if (clock.hops.length || clock.cache) report(clock, context);
+    // declined, or a host that says nothing of how it went. A speculative
+    // fetch that came to nothing is forgotten, and the element it stood in
+    // for asks again (`ResourceStore._fail`): that fetch is the one the
+    // page is told of, or a failed sheet the scan read ahead to is two
+    // entries (WPT's resource-timing-failed-fetch)
+    if ((clock.hops.length || clock.cache) && !request.speculative) {
+      report(clock, context);
+    }
     return result;
   }
   if (!clock.hops.length && !clock.cache) {
@@ -337,6 +348,12 @@ export interface HtmlScripts {
    * and `html` answer them.
    */
   redirects?: DocumentHop[];
+  /**
+   * The headers of the Early Hints response its navigation kept
+   * (`HtmlProps.earlyHints`). Default: none. `HtmlNetwork`'s `document` and
+   * `html` answer them.
+   */
+  earlyHints?: [string, string][];
   /**
    * Whether the document came from a prefetch its referrer's speculation
    * rules made (`HtmlDocument.prefetched`), which its navigation entry says
@@ -483,6 +500,12 @@ export interface HtmlScripts {
    *  browser's two agree: `MacIntel` for a Mac's, `Win32` for Windows',
    *  and `Linux x86_64` where it names neither. */
   userAgent?: string;
+  /** `navigator.globalPrivacyControl` (Global Privacy Control): whether
+   *  the user asks sites not to sell or share what they learn of them.
+   *  Default false. A network that sends the page's requests says so with
+   *  `Sec-GPC` where it is told the same (`HtmlNetwork`'s
+   *  `globalPrivacyControl`). */
+  globalPrivacyControl?: boolean;
   /** `navigator.language`. Default the runtime's locale. */
   language?: string;
   /** What a media element's `canPlayType` answers for a MIME type: whether
@@ -632,8 +655,9 @@ export interface HtmlScripts {
    * navigations of its scope as well as what its pages ask for, or `true` for
    * one of this `<Html>`'s own, which goes with it. A worker runs in a thread
    * of its own, answers `fetch` events, reaches its clients and keeps what it
-   * caches in `caches` (`HtmlStorage.caches`). Push, Background Sync and
-   * Periodic Sync are not here, and a page that looks for `PushManager` or
+   * caches in `caches` (`HtmlStorage.caches`). Push is there with no push
+   * service behind it, so a subscription is refused; Background Sync and
+   * Periodic Sync are not here, and a page that looks for
    * `registration.sync` finds nothing. Default false: a page has no
    * `navigator.serviceWorker`, which is what a site checks for.
    */
@@ -1054,6 +1078,7 @@ export function useScriptedHtml(
   const options: ScriptsOptions = {
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
+    globalPrivacyControl: config.globalPrivacyControl === true,
     get charset() {
       return latest.current.props.charset;
     },
@@ -1497,6 +1522,7 @@ export function useScriptedHtml(
     // the response the document came in, as the engine has it: what its
     // referrer policy, its language and its speculation are read from too
     headers: config.headers ?? props.headers,
+    earlyHints: config.earlyHints ?? props.earlyHints,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
     scripting: scripts.scripting,

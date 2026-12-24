@@ -18,7 +18,7 @@
 // such frame and applies them above the author's own, as the animation
 // origin is (CSS Cascade 5, 6.1).
 
-import { parseMath } from './calc.js';
+import { TIME_LARGEST, parseMath } from './calc.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
 import { parseNumber, splitCommas, splitValue } from './values.js';
 import { parseAnimationTrigger } from './triggers.js';
@@ -503,10 +503,16 @@ export function parseTime(value: string): number | null {
   const m = TIME.exec(v);
   if (m) return Number(m[1]) * (m[2] === 's' ? 1000 : 1);
   if (!v.includes('(')) return null;
-  const sum = parseMath(v, (token) => {
-    const unit = TIME.exec(token);
-    return unit ? Number(unit[1]) * (unit[2] === 's' ? 1000 : 1) : null;
-  });
+  const sum = parseMath(
+    v,
+    (token) => {
+      const unit = TIME.exec(token);
+      return unit ? Number(unit[1]) * (unit[2] === 's' ? 1000 : 1) : null;
+    },
+    null,
+    undefined,
+    TIME_LARGEST,
+  );
   return typeof sum === 'number' ? sum : null;
 }
 
@@ -552,8 +558,17 @@ export function parseEasing(value: string): Easing | null {
   }
   if (m[1] === 'steps') {
     if (args.length < 1 || args.length > 2) return null;
-    const count = parseNumber(args[0]);
-    if (count === null || !Number.isInteger(count)) return null;
+    // an <integer>: a number token written as one, not `1e1`, or a
+    // calculation, rounded half up (CSS Values 4, 10.9; WPT's
+    // calc-rounds-to-integer)
+    const written = args[0].trim();
+    const read = /^[+-]?\d+$/.test(written)
+      ? Number(written)
+      : /^[a-z-]+\(/i.test(written)
+        ? parseNumber(written)
+        : null;
+    if (read === null || !Number.isFinite(read)) return null;
+    const count = Math.floor(read + 0.5);
     const position = stepPosition(args[1]);
     if (!position) return null;
     if (count < (position === 'jump-none' ? 2 : 1)) return null;

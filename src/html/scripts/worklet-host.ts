@@ -28,7 +28,22 @@
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
 import { nodeModule } from './platform.js';
+import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
+
+/** What locks a scope's stacks (`lockStacks`), run in it as the engine runs
+ *  it in a page's realm, with the one name a transpiler may call that it does
+ *  not define (tsx keeps a function's name with a `__name` helper). The
+ *  scope's own code, compiled at no file, is `evalmachine.<anonymous>`,
+ *  whose frames it leaves out as the facade's. */
+const STACKS = `(function () {
+  'use strict';
+  const __name = (target, value) => {
+    try { Object.defineProperty(target, 'name', { value, configurable: true }); } catch {}
+    return target;
+  };
+  (${lockStacks.toString()})(${JSON.stringify(FACADE)});
+})()`;
 
 declare const URL: new (url: string, base?: string) => { href: string };
 
@@ -62,7 +77,11 @@ export type WorkletKind = 'audio' | 'paint';
 
 /** What a worklet's global scope is given, as source text run in it
  *  (`worklet-scope.ts`). */
-function scopeSource(kind: WorkletKind, sampleRate: number): string {
+function scopeSource(
+  kind: WorkletKind,
+  sampleRate: number,
+  quantum = 128,
+): string {
   // with the one name a transpiler may call that the scope does not define,
   // as the facade's source has it (`engine.ts`'s `INSTALL`)
   return `(() => {
@@ -72,7 +91,7 @@ function scopeSource(kind: WorkletKind, sampleRate: number): string {
     };
     (${workletScope.toString()})(${JSON.stringify(kind)}, ${
       Number(sampleRate) || 0
-    });
+    }, ${Number(quantum) || 128});
   })()`;
 }
 
@@ -156,6 +175,10 @@ interface Scope {
   refuse(): Promise<never>;
   /** Each module by its URL, which a second `addModule` of it finds. */
   modules: Map<string, Promise<WorkletModule>>;
+  /** Each hook's call compiled once (`_hook`): a script compiled with an
+   *  \`importModuleDynamically\` keeps no code cache, and an audio
+   *  worklet's processor is called a quantum at a time. */
+  calls: Map<string, VmScript>;
 }
 
 /** A document's worklets, by the number its page gave each. */
@@ -165,6 +188,16 @@ export class PageWorklets {
   constructor(private readonly _seams: WorkletSeams) {}
 
   /** A worklet's scope, made the first time it is asked for. */
+  /** Each scope's render quantum size, as its context's says it
+   *  (`quantum`), which its global's `renderQuantumSize` is. */
+  private readonly _quanta = new Map<number, number>();
+
+  /** The render quantum size of the context a scope is of, told before
+   *  anything is asked of the scope. */
+  quantum(id: number, size: number): void {
+    this._quanta.set(id, size);
+  }
+
   private _scope(id: number, kind: WorkletKind, sampleRate: number): Scope {
     let scope = this._scopes.get(id);
     if (!scope) {
@@ -185,12 +218,23 @@ export class PageWorklets {
         codeGeneration: { strings, wasm },
         importModuleDynamically: refuse as never,
       });
+      // its stacks locked to the module's own frames before anything runs,
+      // as a page's are: a processor read the host's frames and the
+      // install's absolute paths off any error it made, and posted them
       (
-        new vm.Script(scopeSource(kind, sampleRate), {
+        new vm.Script(STACKS, {
           importModuleDynamically: refuse as never,
         }) as VmScript
       ).runInContext(context);
-      scope = { context, modules: new Map(), refuse };
+      (
+        new vm.Script(
+          scopeSource(kind, sampleRate, this._quanta.get(id) ?? 128),
+          {
+            importModuleDynamically: refuse as never,
+          },
+        ) as VmScript
+      ).runInContext(context);
+      scope = { context, modules: new Map(), refuse, calls: new Map() };
       this._scopes.set(id, scope);
     }
     return scope;
@@ -290,18 +334,24 @@ export class PageWorklets {
     name: string,
     args: (string | number)[],
   ): string | number | null {
+    const compiled = (code: string): VmScript => {
+      let script = scope.calls.get(code);
+      if (!script) {
+        script = new vm.Script(code, {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript;
+        scope.calls.set(code, script);
+      }
+      return script;
+    };
     try {
-      const give = (
-        new vm.Script('__args', {
-          importModuleDynamically: scope.refuse as never,
-        }) as VmScript
-      ).runInContext(scope.context) as (...a: (string | number)[]) => void;
+      const give = compiled('__args').runInContext(scope.context) as (
+        ...a: (string | number)[]
+      ) => void;
       give(...args);
-      const said = (
-        new vm.Script(`${name}()`, {
-          importModuleDynamically: scope.refuse as never,
-        }) as VmScript
-      ).runInContext(scope.context, { timeout: 2000 });
+      const said = compiled(`${name}()`).runInContext(scope.context, {
+        timeout: 2000,
+      });
       // a string or a number, and nothing else: the callers `String()` what
       // they are handed, which on an object of the scope's would run its
       // `toString` in the host's call, so a hook that ever came to answer
@@ -347,6 +397,20 @@ export class PageWorklets {
         colno: Number(error.colno) || 0,
       }),
     };
+  }
+
+  /** A quantum of a processor's (`worklet-scope.ts`'s `__process`): what
+   *  it answers, as JSON, or null where its scope is gone or ran out. */
+  process(
+    id: number,
+    sampleRate: number,
+    port: number,
+    frame: number,
+    given: string,
+  ): string | null {
+    const scope = this._scope(id, 'audio', sampleRate);
+    const said = this._hook(scope, '__process', [port, frame, given]);
+    return typeof said === 'string' ? said : null;
   }
 
   /** A message to a port of an audio worklet's scope: 0 its own, the rest

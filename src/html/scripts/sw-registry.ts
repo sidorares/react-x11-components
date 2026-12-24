@@ -16,7 +16,7 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
-import { referrerPolicyOfHeaders } from '../referrer.js';
+import { determineReferrer, referrerPolicyOfHeaders } from '../referrer.js';
 import type {
   AbortSignalLike,
   AbortControllerClass,
@@ -116,6 +116,8 @@ export interface ServiceClientSeams {
   /** Its origin, where its address does not say: the `about:blank` a window
    *  opened with is of what opened it. */
   origin?(): string;
+  /** Its storage key (`DomHost.storageKey`). Absent, its origin. */
+  storageKey?(): string;
   focused(): boolean;
   visibility(): string;
   /** Whether it is in the back-forward cache: no client a worker can reach. */
@@ -132,6 +134,11 @@ export interface ServiceClientSeams {
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
+  /** Whether its policies let a module service worker it registers import
+   *  `url`, telling the violation where they do not: the graph is fetched
+   *  under the job's client (Service Workers 1, "Update", its fetch of a
+   *  module worker script graph), each request a `serviceworker`'s. */
+  workerAllowed?(url: string): boolean;
 }
 
 interface Version {
@@ -168,12 +175,20 @@ interface Version {
   skipped: (() => void)[];
   /** The rules it added as it installed (`addRoutes`), in their order. */
   routes: RouterRule[];
+  /** While the job that made it runs, what its client's policies say of a
+   *  module it imports (`ServiceClientSeams.workerAllowed`). */
+  allows?: (url: string) => boolean;
 }
 
 interface Registration {
   id: string;
   scope: string;
   origin: string;
+  /** The storage key of the clients that registered it (`DomHost.storageKey`):
+   *  its origin for a first party's, which the store keeps, and the origin
+   *  and the top-level site for a third party's, which this process keeps
+   *  alone and no client of another key finds. */
+  key: string;
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
   preload: { enabled: boolean; header: string };
   /** Its cookie change subscription list (Cookie Store API): the changes
@@ -196,6 +211,17 @@ interface Job {
   script: string;
   type: 'classic' | 'module';
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
+  /** The storage key of the registration it is for: its scope's origin
+   *  where it says none. */
+  key?: string;
+  /** The address of the client that asked for it, which its script's
+   *  `Referer` is made from (Service Workers 1, "Register" and `update()`:
+   *  the job's referrer). Absent for a soft update, which no client asked
+   *  for. */
+  referrer?: string;
+  /** What the client that asked for it lets a module worker import, for
+   *  the graph its update fetches (`ServiceClientSeams.workerAllowed`). */
+  allows?: (url: string) => boolean;
   /** Those waiting on it: an equivalent job joins the one queued. */
   answers: {
     resolve(registration: Registration | boolean): void;
@@ -277,6 +303,15 @@ const originOf = (url: string): string => {
 
 const uuid = (): string => crypto.randomUUID();
 
+/** What a registration is found by: its scope, and its storage key too where
+ *  that is a third party's, so a first party's and a third party's of one
+ *  scope are two. */
+function slot(key: string, scope: string): string {
+  return key === originOf(scope) ? scope : `${key}\u0001${scope}`;
+}
+const slotOf = (registration: Registration): string =>
+  slot(registration.key, registration.scope);
+
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
@@ -316,6 +351,11 @@ export class ServiceClient {
   }
   get origin(): string {
     return this.seams.origin?.() ?? originOf(this.seams.url());
+  }
+  /** Its storage key: the registrations it finds and the worker that may
+   *  control it are of this key alone. */
+  get key(): string {
+    return this.seams.storageKey?.() ?? this.origin;
   }
   /** Whether a worker answers what this asks for. */
   get controlled(): boolean {
@@ -455,7 +495,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     this._latest = client;
     if (!/^https?:/i.test(url)) client.controller = parent?.controller ?? null;
     else if (!this._keeper.bypassing.delete(key)) {
-      client.controller = this._match(url)?.active ?? null;
+      client.controller = this._match(url, client.key)?.active ?? null;
     }
     for (const [address, told] of this._navigating) {
       if (address === key) {
@@ -523,6 +563,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       id: uuid(),
       scope: record.scope,
       origin: record.origin,
+      key: record.origin,
       updateViaCache: record.updateViaCache,
       preload: record.preload,
       cookies: record.cookies ?? [],
@@ -606,7 +647,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
    *  finished installing. */
   private _persist(registration: Registration): void {
     const { scope, origin, active, waiting } = registration;
-    if (registration.uninstalling) return;
+    // a third party's is this process's alone: the store keeps a scope once
+    if (registration.uninstalling || registration.key !== origin) return;
     if (!active && !waiting) {
       this._keeper.store.delete(scope);
       registration.stored = false;
@@ -638,12 +680,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
 
   /** Service Workers 1, "Match Service Worker Registration": the longest
    *  scope that holds the URL. */
-  private _match(url: string): Registration | null {
+  private _match(url: string, key = originOf(url)): Registration | null {
     this._sync(originOf(url));
     let best: Registration | null = null;
     for (const registration of this._registrations.values()) {
       if (
         !registration.uninstalling &&
+        registration.key === key &&
         inScope(url, registration.scope) &&
         (!best || registration.scope.length > best.scope.length)
       ) {
@@ -674,10 +717,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   private _tellOrigin(origin: string, message: unknown): void {
     const text = JSON.stringify(message);
     for (const client of this._clients.values()) {
-      if (client.origin === origin) client.seams.tell(text);
+      if (client.key === origin) client.seams.tell(text);
     }
     for (const version of this._byThread.values()) {
-      if (version.registration.origin === origin) this._post(version, text);
+      if (version.registration.key === origin) this._post(version, text);
     }
   }
 
@@ -687,14 +730,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version: Version | null,
   ): void {
     registration[which] = version;
-    this._tellOrigin(registration.origin, {
+    this._tellOrigin(registration.key, {
       reg: this._view(registration),
     });
   }
 
   private _setState(version: Version, state: Version['state']): void {
     version.state = state;
-    this._tellOrigin(version.registration.origin, {
+    this._tellOrigin(version.registration.key, {
       worker: version.id,
       state,
     });
@@ -740,6 +783,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       get language() {
         return latest().language ?? 'en-US';
       },
+      get globalPrivacyControl() {
+        return (
+          latest().globalPrivacyControl ??
+          registry._keeper.network?.globalPrivacyControl ??
+          false
+        );
+      },
       letGo() {},
       message() {},
       error: (id, message, filename, line, column) => {
@@ -774,10 +824,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       // a blob URL one of its origin's clients made: the store is the
       // agent's, and a worker has no page of its own to ask (File API 8.3)
       blob: (thread, url) => {
-        const origin = this._byThread.get(thread)?.registration.origin;
-        if (!origin) return null;
+        const key = this._byThread.get(thread)?.registration.key;
+        if (!key) return null;
         for (const client of this._clients.values()) {
-          if (client.origin !== origin || client.seams.frozen()) continue;
+          if (client.key !== key || client.seams.frozen()) continue;
           const blob = client.seams.blob?.(url);
           if (blob) return blob;
         }
@@ -858,7 +908,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   ): void {
     if (
       registration.uninstalling ||
-      this._registrations.get(registration.scope) !== registration
+      this._registrations.get(slotOf(registration)) !== registration
     ) {
       this._cookieWatches.get(registration)?.();
       this._cookieWatches.delete(registration);
@@ -939,6 +989,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         name: '',
         source: textOf(main.body),
         origin: registration.origin,
+        storage: registration.key,
         secure: true,
         keySecrets: this._latest?.seams.workerSeams().keySecrets ?? [],
         referrerPolicy: version.referrerPolicy,
@@ -1091,6 +1142,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     if (version.state !== 'parsed' && version.state !== 'installing') {
       return null;
     }
+    // a module's import is its graph's, fetched under the job's client
+    if (version.type === 'module' && version.allows && !version.allows(url)) {
+      return null;
+    }
     try {
       const script = await this._fetchScript(
         url,
@@ -1118,6 +1173,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       last &&
       queue.length > 1 &&
       last.kind === job.kind &&
+      last.key === job.key &&
       last.script === job.script &&
       last.type === job.type &&
       last.updateViaCache === job.updateViaCache
@@ -1141,7 +1197,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     try {
       if (job.kind === 'unregister') this._unregister(job);
       else if (job.kind === 'register') await this._register(job);
-      else await this._update(job, this._registrations.get(scope) ?? null);
+      else {
+        await this._update(
+          job,
+          this._registrations.get(slot(job.key ?? originOf(scope), scope)) ??
+            null,
+        );
+      }
     } catch (error) {
       for (const answer of job.answers.splice(0)) {
         answer.reject(
@@ -1163,7 +1225,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   /** Service Workers 1, "Register". */
   private async _register(job: Job): Promise<void> {
     this._sync(originOf(job.scope));
-    let registration = this._registrations.get(job.scope);
+    const key = job.key ?? originOf(job.scope);
+    let registration = this._registrations.get(slot(key, job.scope));
     if (registration) {
       const newest =
         registration.installing ?? registration.waiting ?? registration.active;
@@ -1182,6 +1245,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         id: uuid(),
         scope: job.scope,
         origin: originOf(job.scope),
+        key,
         updateViaCache: job.updateViaCache,
         preload: { enabled: false, header: 'true' },
         cookies: [],
@@ -1193,7 +1257,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         softUpdate: null,
         stored: false,
       };
-      this._registrations.set(job.scope, registration);
+      this._registrations.set(slot(key, job.scope), registration);
     }
     await this._update(job, registration);
   }
@@ -1208,10 +1272,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     ) {
       return;
     }
-    if (this._registrations.get(registration.scope) === registration) {
-      this._registrations.delete(registration.scope);
+    if (this._registrations.get(slotOf(registration)) === registration) {
+      this._registrations.delete(slotOf(registration));
     }
-    this._keeper.store.delete(registration.scope);
+    if (registration.key === registration.origin) {
+      this._keeper.store.delete(registration.scope);
+    }
   }
 
   /** Service Workers 1, "Update": its script asked for, compared with what
@@ -1240,7 +1306,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       csp?: [string, string][];
     };
     try {
-      main = await this._fetchScript(job.script, registration, true);
+      main = await this._fetchScript(
+        job.script,
+        registration,
+        true,
+        undefined,
+        job.referrer,
+      );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
       throw error;
@@ -1263,7 +1335,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.referrerPolicy = referrerPolicy ?? '';
     version.csp = csp ?? [];
     version.scripts.set(job.script, script);
+    version.allows = job.allows;
     const ran = await this._start(version);
+    // the graph is fetched by the time it has run once: its imports past
+    // that are no job's, and the client is not held
+    version.allows = undefined;
     if (!ran) {
       this._forget(version);
       this._dropEmpty(registration);
@@ -1306,6 +1382,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     registration: Registration,
     main: boolean,
     module?: ValueModule,
+    /** The job's referrer, for its main script. */
+    referrer?: string,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1331,6 +1409,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           // a worker's script, and what it imports a script's
           mode: main ? 'same-origin' : 'no-cors',
           destination: main ? 'serviceworker' : (module ?? 'script'),
+          ...(referrer !== undefined && {
+            referrer: determineReferrer(
+              referrer,
+              url,
+              'strict-origin-when-cross-origin',
+            ),
+          }),
         },
         new AbortController().signal,
       );
@@ -1406,7 +1491,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     this._setRegistration(registration, 'installing', version);
     this._setState(version, 'installing');
     this._resolve(job, registration);
-    this._tellOrigin(registration.origin, { found: registration.id });
+    this._tellOrigin(registration.key, { found: registration.id });
     const installed = await this._extendable(version, 'install');
     if (!installed || registration.installing !== version) {
       if (registration.installing === version) {
@@ -1463,7 +1548,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     registration.waiting = null;
     if (was) this._redundant(was);
     registration.active = next;
-    this._tellOrigin(registration.origin, {
+    this._tellOrigin(registration.key, {
       reg: this._view(registration),
     });
     this._setState(next, 'activating');
@@ -1492,7 +1577,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
    *  has an active worker. */
   private _ready(client: ServiceClient): void {
     if (client.readyAsked === null) return;
-    const registration = this._match(client.url);
+    const registration = this._match(client.url, client.key);
     if (!registration?.active) return;
     const n = client.readyAsked;
     client.readyAsked = null;
@@ -1503,14 +1588,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
 
   /** Service Workers 1, "Unregister". */
   private _unregister(job: Job): void {
-    const registration = this._registrations.get(job.scope);
+    const at = slot(job.key ?? originOf(job.scope), job.scope);
+    const registration = this._registrations.get(at);
     if (!registration) {
       this._resolve(job, false);
       return;
     }
-    this._registrations.delete(job.scope);
+    this._registrations.delete(at);
     registration.uninstalling = true;
-    this._keeper.store.delete(job.scope);
+    if (registration.key === registration.origin) {
+      this._keeper.store.delete(job.scope);
+    }
     this._resolve(job, true);
     this._tryClear(registration);
   }
@@ -1544,6 +1632,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         script: newest.url,
         type: newest.type,
         updateViaCache: registration.updateViaCache,
+        key: registration.key,
         answers: [{ resolve() {}, reject() {} }],
       });
     }, SOFT_UPDATE_MS);
@@ -1553,16 +1642,23 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
 
   // --- fetch -----------------------------------------------------------------
 
+  /** Whether a third party's registration of `key` holds `url`
+   *  (`HtmlServiceWorkers.controls`). */
+  controlsKeyed(url: string, key: string): boolean {
+    return this._match(url, key) !== null;
+  }
+
   /** A navigation (`HtmlServiceWorkers.navigation`). */
   async navigation(
     request: HtmlServiceWorkerRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null> {
-    const registration = this._match(request.url);
+    const registration = this._match(request.url, request.storageKey);
     const version = registration?.active;
     if (!registration || !version) return null;
-    const resulting = uuid();
-    this._reserved.set(request.url.split('#')[0], resulting);
+    // a prefetch makes no client, and says none (WICG/nav-speculation#346)
+    const resulting = request.prefetch ? '' : uuid();
+    if (resulting) this._reserved.set(request.url.split('#')[0], resulting);
     const answered = await this._dispatch(
       version,
       // a navigation follows its redirects itself, so its request's mode is
@@ -1694,7 +1790,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     request: HtmlServiceWorkerRequest,
     name: string | null,
   ): FetchResponse | null {
-    const answer = this.caches(version.registration.origin, {
+    const answer = this.caches(version.registration.key, {
       op: 'match',
       name,
       request: {
@@ -1909,6 +2005,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script: m.script,
           type: m.type === 'module' ? 'module' : 'classic',
           updateViaCache: m.updateViaCache ?? 'imports',
+          key: client.key,
+          referrer: client.url,
+          allows: client.seams.workerAllowed?.bind(client.seams),
           answers: [this._answers(answer)],
         });
         return null;
@@ -1917,7 +2016,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._ready(client);
         return null;
       case 'getRegistration': {
-        const registration = this._match(m.url);
+        const registration = this._match(m.url, client.key);
         answer({
           registration: registration ? this._view(registration) : null,
         });
@@ -1927,7 +2026,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._sync(client.origin);
         const all: unknown[] = [];
         for (const registration of this._registrations.values()) {
-          if (registration.origin === client.origin) {
+          if (registration.key === client.key) {
             all.push(this._view(registration));
           }
         }
@@ -1935,10 +2034,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         return null;
       }
       case 'post':
-        this._postTo(m.to, m.text, this._clientView(client), client.origin);
+        this._postTo(m.to, m.text, this._clientView(client), client.key);
         return null;
       default:
-        return this._common(m, answer, client.origin);
+        return this._common(m, answer, client.key, client.url);
     }
   }
 
@@ -1992,7 +2091,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         return;
       case 'postClient': {
         const client = this._clients.get(m.client);
-        if (client?.origin !== version.registration.origin) return;
+        if (client?.key !== version.registration.key) return;
         if (this._evicted(client)) return;
         client.seams.tell(
           JSON.stringify({
@@ -2008,7 +2107,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           m.to,
           m.text,
           this._workerView(version),
-          version.registration.origin,
+          version.registration.key,
         );
         return;
       case 'respond':
@@ -2019,7 +2118,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         this._fetchSaid(version, m, bytes);
         return;
       default:
-        void this._common(m, answer, version.registration.origin);
+        void this._common(m, answer, version.registration.key, version.url);
     }
   }
 
@@ -2028,6 +2127,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     m: CommonAsk,
     answer: (fields: Record<string, unknown>) => void,
     origin: string,
+    /** The address of what asked, which an `update()`'s script is referred
+     *  by: a client's, or a worker's script's. */
+    referrer: string,
   ): null {
     switch (m.op) {
       case 'update': {
@@ -2053,6 +2155,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script: newest.url,
           type: newest.type,
           updateViaCache: registration.updateViaCache,
+          key: registration.key,
+          referrer,
           answers: [this._answers(answer)],
         });
         return null;
@@ -2069,6 +2173,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           script: '',
           type: 'classic',
           updateViaCache: 'imports',
+          key: registration.key,
           answers: [this._answers(answer)],
         });
         return null;
@@ -2145,7 +2250,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
 
   private _byId(id: string, origin: string): Registration | null {
     for (const registration of this._registrations.values()) {
-      if (registration.id === id && registration.origin === origin) {
+      if (registration.id === id && registration.key === origin) {
         return registration;
       }
     }
@@ -2200,7 +2305,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     origin: string,
   ): void {
     const version = this._versions.get(to);
-    if (version?.registration.origin !== origin) return;
+    if (version?.registration.key !== origin) return;
     void this._extendable(version, 'message', { text, from });
   }
 
@@ -2213,8 +2318,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const { registration } = version;
     const reachable = (): ServiceClient[] =>
       [...this._clients.values()].filter(
-        (client) =>
-          client.origin === registration.origin && !client.seams.frozen(),
+        (client) => client.key === registration.key && !client.seams.frozen(),
       );
     switch (m.what) {
       case 'get': {
@@ -2247,9 +2351,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         // shown, by a worker it never heard of: it is let go of instead
         for (const client of this._clients.values()) {
           if (
-            client.origin === registration.origin &&
+            client.key === registration.key &&
             client.controller !== version &&
-            this._match(client.url) === registration
+            this._match(client.url, client.key) === registration
           ) {
             this._evicted(client);
           }
@@ -2257,7 +2361,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         for (const client of reachable()) {
           if (
             client.controller !== version &&
-            this._match(client.url) === registration
+            this._match(client.url, client.key) === registration
           ) {
             const was = client.controller?.registration;
             this._control(client, version);

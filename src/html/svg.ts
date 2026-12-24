@@ -14,7 +14,12 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
-import { ANIMATED, pathLines, totalLength } from './scripts/svg-geometry.js';
+import {
+  ANIMATED,
+  animatedGeneration,
+  pathLines,
+  totalLength,
+} from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
@@ -56,6 +61,7 @@ import {
 } from './css/values.js';
 import type { UnitContext } from './css/values.js';
 import { mapRect, multiply } from './css/transform.js';
+import { svgTransformMatrix } from './css/shape-animations.js';
 import { drawImageSized } from './draw-image.js';
 import { pathDataPrefix } from './path-data.js';
 import type { Matrix } from './css/transform.js';
@@ -1037,9 +1043,190 @@ function blendDeclared(attribs: Record<string, string>): string | null {
   return mode && mode !== 'normal' ? mode : null;
 }
 
+/** What `will-change` makes a group of a drawing's element, as though the
+ *  property had a value other than its initial one (CSS Will Change 1, 3). */
+const GROUPING = new Set([
+  'opacity',
+  'filter',
+  'mask',
+  'mix-blend-mode',
+  'isolation',
+]);
+
+/** Whether a drawing's element keeps what blends in it to itself: by
+ *  `isolation: isolate`, or a `will-change` that names a property that
+ *  would make it a group (CSS Compositing 1, 3.2). */
+function isolates(attribs: Record<string, string>): boolean {
+  if (declared(attribs, 'isolation') === 'isolate') return true;
+  const will = declared(attribs, 'will-change');
+  if (!will) return false;
+  return will
+    .toLowerCase()
+    .split(',')
+    .some((name) => GROUPING.has(name.trim()));
+}
+
+/** The attribute each paint server's transform is written in. */
+const SERVER_TRANSFORM: Record<string, string> = {
+  lineargradient: 'gradientTransform',
+  radialgradient: 'gradientTransform',
+  pattern: 'patternTransform',
+};
+
+/**
+ * A paint server's transform as `SvgView` is to read it (SVG 2, 14.2,
+ * 14.3): its `transform` property, which a `style` sets over the
+ * attribute, written as the attribute; and the attribute taken away where
+ * it is empty or no transform list, which leaves the property at `none`
+ * and unspecified, so the template its `href` names gives it. `SvgView`
+ * reads the attribute alone, and takes any value of it, an empty one
+ * among them, for the server's own.
+ */
+function serverTransform(el: Element, attribs: Record<string, string>): void {
+  const name = SERVER_TRANSFORM[localName(el.name)];
+  const css = declared(attribs, 'transform');
+  const fromCss = css === undefined ? null : cssToSvgTransform(css);
+  if (fromCss !== null) {
+    attribs[name] = fromCss;
+    return;
+  }
+  const own = attribs[name] ?? attribs[name.toLowerCase()];
+  if (own !== undefined && svgTransformMatrix(own) === null) {
+    delete attribs[name];
+    delete attribs[name.toLowerCase()];
+  }
+}
+
+/**
+ * A CSS `transform` of the functions SVG's attribute has, in the
+ * attribute's syntax: its pixels and degrees as plain numbers. Null for
+ * `none`, and for what holds anything else, which is left to the attribute.
+ */
+function cssToSvgTransform(value: string): string | null {
+  const text = value.trim();
+  if (!text || text.toLowerCase() === 'none') return null;
+  const out: string[] = [];
+  const FN = /([a-zA-Z]+)\(([^)]*)\)\s*/y;
+  FN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while (FN.lastIndex < text.length && (m = FN.exec(text))) {
+    const name = m[1].toLowerCase();
+    const args = m[2].split(/\s*,\s*|\s+/).filter(Boolean);
+    const nums: number[] = [];
+    for (const a of args) {
+      const n = /^([-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?)(px|deg)?$/i.exec(a);
+      if (!n) return null;
+      nums.push(+n[1]);
+    }
+    switch (name) {
+      case 'matrix':
+        if (nums.length !== 6) return null;
+        out.push(`matrix(${nums.join(' ')})`);
+        break;
+      case 'translate':
+        if (nums.length < 1 || nums.length > 2) return null;
+        out.push(`translate(${nums[0]} ${nums[1] ?? 0})`);
+        break;
+      case 'translatex':
+        out.push(`translate(${nums[0]} 0)`);
+        break;
+      case 'translatey':
+        out.push(`translate(0 ${nums[0]})`);
+        break;
+      case 'scale':
+        if (nums.length < 1 || nums.length > 2) return null;
+        out.push(`scale(${nums[0]} ${nums[1] ?? nums[0]})`);
+        break;
+      case 'scalex':
+        out.push(`scale(${nums[0]} 1)`);
+        break;
+      case 'scaley':
+        out.push(`scale(1 ${nums[0]})`);
+        break;
+      case 'rotate':
+        if (nums.length !== 1) return null;
+        out.push(`rotate(${nums[0]})`);
+        break;
+      case 'skewx':
+        out.push(`skewX(${nums[0]})`);
+        break;
+      case 'skewy':
+        out.push(`skewY(${nums[0]})`);
+        break;
+      default:
+        return null;
+    }
+  }
+  return FN.lastIndex === text.length && out.length ? out.join(' ') : null;
+}
+
+/**
+ * A `fill` or a `stroke` through a paint server whose transform can be
+ * undone by none (SVG 2, 14.2: a non-invertible `gradientTransform`
+ * disables it), as its fallback, or `none` where it has none. The server's
+ * transform is its own where it has one, and its templates' where not.
+ */
+function throughSingular(
+  attribs: Record<string, string>,
+  find: (id: string) => Element | null | undefined,
+): void {
+  const swap = (value: string): string | null => {
+    const m = /^\s*url\(\s*['"]?#([^'")\s]+)['"]?\s*\)\s*(.*)$/i.exec(value);
+    if (!m) return null;
+    const server = find(m[1]);
+    if (!server || !singularServer(server, find)) return null;
+    return m[2].trim() || 'none';
+  };
+  for (const name of ['fill', 'stroke']) {
+    const v = attribs[name];
+    if (v === undefined) continue;
+    const out = swap(v);
+    if (out !== null) attribs[name] = out;
+  }
+  const style = attribs.style;
+  if (style && /url\(/i.test(style)) {
+    attribs.style = style
+      .split(';')
+      .map((d) => {
+        const colon = d.indexOf(':');
+        if (colon < 0) return d;
+        const prop = d.slice(0, colon).trim().toLowerCase();
+        if (prop !== 'fill' && prop !== 'stroke') return d;
+        const out = swap(d.slice(colon + 1));
+        return out === null ? d : `${d.slice(0, colon)}:${out}`;
+      })
+      .join(';');
+  }
+}
+
+/** Whether a paint server's transform, its own or its templates', can be
+ *  undone by no transform. */
+function singularServer(
+  server: Element,
+  find: (id: string) => Element | null | undefined,
+): boolean {
+  const seen = new Set<Element>();
+  for (let at: Element | null | undefined = server; at && !seen.has(at);) {
+    seen.add(at);
+    const local = localName(at.name);
+    const name = SERVER_TRANSFORM[local];
+    if (!name) return false;
+    const css = declared(at.attribs, 'transform');
+    const text =
+      (css !== undefined ? cssToSvgTransform(css) : null) ??
+      at.attribs[name] ??
+      at.attribs[name.toLowerCase()];
+    const m = text === undefined ? null : svgTransformMatrix(text);
+    if (m) return !(Math.abs(m[0] * m[3] - m[1] * m[2]) > 0);
+    const href = (at.attribs.href ?? at.attribs['xlink:href'] ?? '').trim();
+    at = href.startsWith('#') ? find(href.slice(1)) : null;
+  }
+  return false;
+}
+
 /** Whether something under an element blends, by its `style` or by what
  *  the rules give it. */
-function blendsUnder(
+export function blendsUnder(
   el: Element,
   styles: ReadonlyMap<Element, ShapeStyle> | null,
 ): boolean {
@@ -1390,8 +1577,19 @@ export class SvgDrawing {
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
   private _colours = false;
+  /** Whether a `<foreignObject>` in it is hidden (`hiddenObjects`). */
+  private _hiddenObjects = false;
+  /** Whether it is the document's and holds an animation of a page's
+   *  SMIL, whose values it is drawn with (`ANIMATED`). */
+  private _pageSmil = false;
+  /** Whether a paint server in it has a transform `SvgView` would read
+   *  otherwise than the copy says (`serversToRead`). */
+  private _servers = false;
   /** Whether a path in it has an error in its data (`pathsToCut`). */
   private _badPaths = false;
+  /** Whether an element in it names the extensions the document draws in a
+   *  `<foreignObject>` (`extensionsHeld`), which the copy says hold. */
+  private _extensions = false;
   /** Whether it names a `<filter>` for one of its elements (`holdsFilters`),
    *  which the copy draws through the document (`DrawingFilter`). Null until
    *  asked: a paint asks before the first draw works it out, and a drawing
@@ -2000,6 +2198,8 @@ export class SvgDrawing {
     const from = this._from;
     // a rule may name what is outside the drawing, which no key here holds
     if (!from.source || shapes?.key.includes('url(')) return null;
+    // and what the page's SMIL set is in none of what it says
+    if (this._pageSmil) return null;
     let key =
       `inline|${from.source}|${w}x${h}|${scale}|${color}|${fill}|${stroke}` +
       `|${em}|${inherited}|${scheme}|${shapes?.key ?? ''}`;
@@ -2091,6 +2291,19 @@ export class SvgDrawing {
    *  an element a `filter` reaches, its attributes' or its own sheets'.
    *  Such an image is drawn through a `FilterPainter`, which lands what it
    *  filters a paint later, so no raster of it can be kept. */
+  /** Whether what it draws as an image blends inside it: an image is
+   *  composited as one isolated group (CSS Compositing 1, 3.2), so what
+   *  blends in it meets the image and not the page behind it. */
+  blendsAsImage(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+  ): boolean {
+    const own = this._ownPaint(w, h, scale, scheme);
+    return blendsUnder(this._root, this.given?.of ?? own?.shapes?.of ?? null);
+  }
+
   filteredAsImage(
     w: number,
     h: number,
@@ -2311,6 +2524,12 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._extensions = extensionsHeld(root) && drawsForeignObjects();
+      this._hiddenObjects = hiddenObjects(root);
+      this._pageSmil =
+        !this._standalone &&
+        (holdsAnimations(root) || (this._uses && usesAnimated(root)));
+      this._servers = serversToRead(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
     }
@@ -2329,7 +2548,9 @@ export class SvgDrawing {
     const scheme = this._colours ? this._scheme : null;
     // what its animations set now, where an image's run (`SmilImage`)
     const smil = this._smil ?? null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}`;
+    // or, in the document, what the page's SMIL set (`ANIMATED`)
+    const pageSmil = this._pageSmil ? animatedGeneration : null;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}`;
     if (
       this._view &&
       !grown &&
@@ -2352,9 +2573,13 @@ export class SvgDrawing {
         this._outside ||
         this._colours ||
         this._badPaths ||
+        this._extensions ||
+        this._hiddenObjects ||
+        this._servers ||
         this._images ||
         this.filteredWith(shapes) ||
         smil ||
+        pageSmil !== null ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -2364,7 +2589,7 @@ export class SvgDrawing {
               lengths,
               scheme,
               failed.length ? new Set(failed) : null,
-              !!smil,
+              !!smil || pageSmil !== null,
             )
           : root;
       noteNamed(root, named);
@@ -3476,6 +3701,112 @@ const WORKED_COLOUR =
  * later one, unread, painted nothing: tldraw's logo is a mask of such a
  * drawing, and draw.io's grid a `light-dark()`.
  */
+/** Whether a `<foreignObject>` in the drawing is hidden by a `visibility`
+ *  its own or an element's around it says, which the copy hands over all
+ *  the same (`copyTree`): what is in it may be `visible`. */
+function hiddenObjects(root: Element): boolean {
+  const walk = (el: Element, hidden: boolean): boolean => {
+    const v = (declared(el.attribs, 'visibility') ?? el.attribs.visibility)
+      ?.trim()
+      .toLowerCase();
+    if (v === 'hidden' || v === 'collapse') hidden = true;
+    else if (v === 'visible') hidden = false;
+    if (localName(el.name) === 'foreignobject') return hidden;
+    for (const child of el.children) {
+      if (child.type === 'tag' && walk(child as Element, hidden)) return true;
+    }
+    return false;
+  };
+  return walk(root, false);
+}
+
+/** Whether a `<use>` in a drawing names an element of the document that
+ *  holds an animation of a page's SMIL: a sprite's symbol in an `<svg>`
+ *  of its own, which the copy draws with what it sets (`_pageSmil`). */
+function usesAnimated(root: Element): boolean {
+  const doc = documentOf(root);
+  const stack: Element[] = [root];
+  for (let el = stack.pop(); el; el = stack.pop()) {
+    if (isUse(el)) {
+      const id = useHref(el);
+      const target = id === null ? null : elementById(doc, id);
+      if (target && !holds(root, target) && holdsAnimations(target))
+        return true;
+    }
+    for (const child of el.children) {
+      if (child.type === 'tag') stack.push(child as Element);
+    }
+  }
+  return false;
+}
+
+/** Whether `outer` is `el` or holds it. */
+function holds(outer: Element, el: Element): boolean {
+  for (let at: Element | null = el; at; at = at.parent as Element | null) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** Whether a paint server in the drawing has a transform that the copy
+ *  writes otherwise (`serverTransform`, `throughSingular`): a CSS
+ *  `transform`, an attribute that is empty or no transform list, or one
+ *  that can be undone by none. */
+function serversToRead(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    const name = SERVER_TRANSFORM[localName(el.name)];
+    if (name) {
+      if (declared(el.attribs, 'transform') !== undefined) return true;
+      const own = el.attribs[name] ?? el.attribs[name.toLowerCase()];
+      if (own !== undefined) {
+        const m = svgTransformMatrix(own);
+        if (!m || !(Math.abs(m[0] * m[3] - m[1] * m[2]) > 0)) return true;
+      }
+    }
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const local = localName((child as Element).name);
+      if (local !== 'foreignobject' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
+/** The namespaces whose content the document draws in a `<foreignObject>`,
+ *  which as a `requiredExtensions` say the extension holds. */
+const DRAWN_EXTENSIONS = new Set([
+  'http://www.w3.org/1999/xhtml',
+  'http://www.w3.org/1998/Math/MathML',
+]);
+/** The name `requiredExtensions` is kept under, by the XML parser and by
+ *  HTML's, which lower-cases it. */
+const EXTENSIONS_NAMES = ['requiredExtensions', 'requiredextensions'];
+/** Whether a `requiredExtensions` names only what the document draws: an
+ *  empty one names nothing, and holds no more than one naming another. */
+function extensionsDrawn(value: string): boolean {
+  const named = value.split(/[\t\n\f\r ]+/).filter(Boolean);
+  return named.length > 0 && named.every((x) => DRAWN_EXTENSIONS.has(x));
+}
+/** Whether an element of the drawing has a `requiredExtensions` that names
+ *  only what the document draws (`extensionsDrawn`). */
+function extensionsHeld(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    for (const name of EXTENSIONS_NAMES) {
+      const value = el.attribs[name];
+      if (value !== undefined && extensionsDrawn(value)) return true;
+    }
+    // a `<foreignObject>`'s own attributes are the drawing's, and what it
+    // holds is not
+    if (localName(el.name) === 'foreignobject') return false;
+    for (const child of el.children) {
+      if (child.type === 'tag' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
 /** Whether a path in the drawing has an error in its data, which the copy
  *  cuts it at (`pathDataPrefix`): ntk's parser never sees what is past it. */
 function pathsToCut(root: Element): boolean {
@@ -4005,7 +4336,8 @@ function copyTree(
    *  (`MaskImagePainter.failed`), which `maskCopied` leaves out. */
   failedImages: ReadonlySet<string> | null = null,
   /** Whether what SMIL sets on its elements is drawn (`ANIMATED`): an SVG
-   *  image's, whose animations its own clock runs (`SmilImage`). */
+   *  image's, whose animations its own clock runs (`SmilImage`), or an
+   *  inline drawing's, whose the page's scripts run. */
   animated = false,
 ): Element {
   const colon = root.name.indexOf(':');
@@ -4156,7 +4488,18 @@ function copyTree(
     // one of the root's own that `SvgView` draws as it is: with no
     // viewport to make, no paint of a symbol's own, no rule's styles and no
     // percentage to work out where it is used
-    if (inside && !viewported && !resized && !kept && !shapes && !placesHere) {
+    // and nothing in it that blends, which `SvgView` draws as `normal`
+    // where it draws the `<use>` itself (`DrawingFilter`'s `blend`)
+    if (
+      inside &&
+      !viewported &&
+      !resized &&
+      !kept &&
+      !shapes &&
+      !placesHere &&
+      !blendDeclared(target.attribs) &&
+      !blendsUnder(target, null)
+    ) {
       return null;
     }
     // what the rules give the copy, element by element
@@ -4625,6 +4968,19 @@ function copyTree(
     }
     // its own font size, which an `em` in its lengths is of, written out
     // where `SvgView` would read it otherwise
+    // a paint server's transform as `SvgView` is to read it, and a paint
+    // through one that is none as its fallback (`serverTransform`)
+    if (SERVER_TRANSFORM[localName(el.name)]) serverTransform(el, attribs);
+    if (
+      attribs.fill !== undefined ||
+      attribs.stroke !== undefined ||
+      attribs.style
+    ) {
+      throughSingular(attribs, (id) => {
+        ids ??= idsUnder(root);
+        return ids.get(id) ?? elementById(documentOf(root), id);
+      });
+    }
     const size = fontSizeOf(attribs, inherited, lengths, (px) => {
       attribs.style = `${attribs.style ? `${attribs.style};` : ''}font-size:${px}`;
     });
@@ -4695,11 +5051,37 @@ function copyTree(
     if (local === 'path' && attribs.d !== undefined) {
       attribs.d = pathDataPrefix(attribs.d);
     }
+    // an extension a `<foreignObject>` is drawn in is one that holds
+    // (SVG 1.1, 5.8.4): the document draws HTML and MathML there, which
+    // ntk's SvgView, supporting no extension, takes for none
+    // (HTML's parser keeps the name in lower case, as ntk reads it)
+    for (const name of EXTENSIONS_NAMES) {
+      if (
+        attribs[name] !== undefined &&
+        drawsForeignObjects() &&
+        extensionsDrawn(attribs[name])
+      ) {
+        delete attribs[name];
+      }
+    }
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
     // into it (`ForeignPainter`) from the element: the copy holds none of
     // it, and is mapped to the element
     const object = localName(el.name) === 'foreignobject';
+    // and it is handed over however hidden it is: it draws nothing of its
+    // own, and what in it the document draws takes its `visibility` from
+    // it, where `visible` in it overrides it (SVG 2, 13.5.2), but
+    // `SvgView` draws nothing hidden and hands no hidden object over
+    if (object) {
+      attribs.visibility = 'visible';
+      if (attribs.style && /visibility/i.test(attribs.style)) {
+        attribs.style = attribs.style
+          .split(';')
+          .filter((d) => !/^\s*visibility\s*:/i.test(d))
+          .join(';');
+      }
+    }
     // a `<filter>` the element names: it is drawn as an object in a group
     // that does what comes after the filter (`DrawingFilter`)
     let list = el !== root ? filterListOf(attribs, size, viewport) : null;
@@ -4712,10 +5094,7 @@ function copyTree(
     // 3.3): `SvgView` composites each thing as it draws it, over everything
     let blend = el !== root ? blendDeclared(attribs) : null;
     let isolate =
-      el !== root &&
-      !blend &&
-      declared(attribs, 'isolation') === 'isolate' &&
-      blendsUnder(el, styles);
+      el !== root && !blend && isolates(attribs) && blendsUnder(el, styles);
     if ((blend || isolate) && !(filtering ??= drawsForeignObjects())) {
       blend = null;
       isolate = false;
@@ -4978,8 +5357,24 @@ export function maskDrawing(
    *  they give anything: its drawing is drawn with it, by each copy, as the
    *  drawing the mask stands in would be (`SvgDrawing.given`). */
   shapes: ShapeStyles | null = null,
+  /** Where the drawing's corner is in the mask's user space: up and left
+   *  of the border box where it is drawn over a box's ink. */
+  x = 0,
+  y = 0,
 ): SvgDrawing {
   const attribs: Record<string, string> = { ...mask.attribs, id: MASK_COPY };
+  // its region in the box's bounding box, where `maskUnits` says so, which
+  // it does by default: a percentage there is the fraction it stands for,
+  // which `SvgView` reads as a number of the box (WPT's css-masking/
+  // mask-image-3d, `x="10%"` beside `width="0.8"`, drew nothing)
+  if ((attribs.maskUnits ?? attribs.maskunits) !== 'userSpaceOnUse') {
+    for (const name of ['x', 'y', 'width', 'height']) {
+      const v = attribs[name]?.trim();
+      if (v && /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?%$/i.test(v)) {
+        attribs[name] = String(parseFloat(v) / 100);
+      }
+    }
+  }
   if (type) {
     attribs['mask-type'] = type;
     if (attribs.style) attribs.style += `;mask-type:${type}`;
@@ -5014,6 +5409,7 @@ export function maskDrawing(
     brought.map((el) => cloneNode(el, true)),
   );
   const ground = new Element('rect', {
+    ...(x || y ? { x: String(x), y: String(y) } : {}),
     width: String(width),
     height: String(height),
     fill: 'white',
@@ -5023,6 +5419,7 @@ export function maskDrawing(
     xmlns: 'http://www.w3.org/2000/svg',
     width: String(width),
     height: String(height),
+    ...(x || y ? { viewBox: `${x} ${y} ${width} ${height}` } : {}),
   });
   adopt(root, [defs, copy, ground]);
   const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);

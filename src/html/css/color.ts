@@ -96,12 +96,17 @@ export function blend(a: string, b: string, t: number): string | null {
   const x = readRgba(a);
   const y = readRgba(b);
   if (!x || !y) return null;
-  const alpha = x.a + (y.a - x.a) * t;
+  // past either end, as an easing that overshoots takes it, the alpha is
+  // clamped before the premultiplied channels are divided by it, and the
+  // channels clipped and not gamut mapped (CSS Color 4, 12.3): from
+  // `transparent` to `green` at 1.5 is rgb(0, 192, 0), and from `white` to
+  // `orange` rgb(255, 120, 0) (WPT's background-color-interpolation)
+  const alpha = Math.min(1, x.a + (y.a - x.a) * t);
   if (!(alpha > 0)) return 'transparent';
   const rgb = [0, 1, 2].map(
     (i) => (x.rgb[i] * x.a + (y.rgb[i] * y.a - x.rgb[i] * x.a) * t) / alpha,
   ) as Triple;
-  return serialize(rgb, alpha);
+  return serialize(rgb, alpha, false);
 }
 
 /**
@@ -1628,22 +1633,16 @@ function prophotoEncode(x: number): number {
   return abs < 1 / 512 ? x * 16 : Math.sign(x) * abs ** (1 / 1.8);
 }
 
+/** `rec2020`'s transfer, a power of 2.4, as BT.1886 has a display draw
+ *  BT.2020 and CSS Color 4 has it (10.7), where BT.2020's own camera curve,
+ *  of a linear toe and a power of 0.45, was the space's before: WPT's
+ *  rec2020 tests are written in this one. */
 function rec2020Encode(x: number): number {
-  const alpha = 1.09929682680944;
-  const beta = 0.018053968510807;
-  const abs = Math.abs(x);
-  return abs < beta
-    ? x * 4.5
-    : Math.sign(x) * (alpha * abs ** 0.45 - (alpha - 1));
+  return Math.sign(x) * Math.abs(x) ** (1 / 2.4);
 }
 
 function rec2020Linear(x: number): number {
-  const alpha = 1.09929682680944;
-  const beta = 0.018053968510807;
-  const abs = Math.abs(x);
-  return abs < beta * 4.5
-    ? x / 4.5
-    : Math.sign(x) * ((abs + alpha - 1) / alpha) ** (1 / 0.45);
+  return Math.sign(x) * Math.abs(x) ** 2.4;
 }
 
 function multiply(m: readonly Triple[], v: Triple): Triple {

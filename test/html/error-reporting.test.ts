@@ -165,3 +165,52 @@ test("what a frame's window made reports what it throws as a callback in that wi
     'frame1',
   ]);
 });
+
+test("an EventListener object a frame's window made, or a proxy, reports what its handleEvent throws in that window", async () => {
+  // WPT's EventListener-handleEvent-cross-realm: the frame's own `Object`
+  // and `Proxy` note what they make as the window's, as its `Function` does
+  const logs = await errors(
+    '<iframe></iframe><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[0].onerror = function (m, f, l, c, e) { console.log("frame0", e.constructor === TypeError); return true; };' +
+      'var t = new EventTarget();' +
+      't.addEventListener("a", new frames[0].Object());' +
+      'var r = frames[0].Proxy.revocable({}, {}); r.revoke();' +
+      't.addEventListener("a", r.proxy);' +
+      't.dispatchEvent(new Event("a"));' +
+      'console.log(Object.keys(new frames[0].Object({ x: 1 })).join(), frames[0].Object.keys({ y: 1 }).join(), {} instanceof frames[0].Object);' +
+      '</script>',
+    3,
+  );
+  assert.deepEqual(logs, ['frame0 true', 'frame0 true', 'x y true']);
+});
+
+test("what a canvas's toBlob callback throws is reported at the callback's window", async () => {
+  const logs = await errors(
+    '<canvas></canvas><iframe></iframe><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[0].onerror = function () { console.log("frame0"); return true; };' +
+      'document.querySelector("canvas").toBlob(new frames[0].Function("throw new Error(\'blob\')"));' +
+      '</script>',
+    1,
+  );
+  assert.deepEqual(logs, ['frame0']);
+});
+
+test("an observer's callback a frame's window made reports what it throws in that window", async () => {
+  // Web IDL 3.11, "invoke a callback function": a `MutationObserver`'s and
+  // a `ResizeObserver`'s callback, made by a frame's own `Function`, throws
+  // into that frame's `onerror` and not the page's (WPT's
+  // resize-observer/callback-cross-realm-report-exception)
+  const logs = await errors(
+    '<iframe></iframe><iframe></iframe><div id="d" style="height: 10px"></div><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[1].onerror = function () { console.log("frame1"); return true; };' +
+      'new MutationObserver(new frames[1].Function("throw 1")).observe(document.body, { childList: true });' +
+      'document.body.append(document.createElement("i"));' +
+      'new ResizeObserver(new frames[1].Function("throw 2")).observe(document.getElementById("d"));' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, ['frame1', 'frame1']);
+});

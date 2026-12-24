@@ -78,6 +78,11 @@ export interface MediaStreamsInternals {
   addTrack(stream: unknown, track: unknown): void;
   /** Removes it and fires `removetrack`. */
   removeTrack(stream: unknown, track: unknown): void;
+  /** Changes a stream's tracks at once — those taken out, then those put
+   *  in — and only then fires a `removetrack` for each it lost and an
+   *  `addtrack` for each it gained, so a listener finds all of the change:
+   *  what a media element's capture does as its source changes. */
+  changeTracks(stream: unknown, out: unknown[], into: unknown[]): void;
   /** Ends a track: with `ended` where `told`, as a stopped transceiver's
    *  receiver's is, and with none where its connection closed. */
   end(track: unknown, told: boolean): void;
@@ -1337,6 +1342,22 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         s.tracks.splice(at, 1);
         streamChanged(s);
         fire(stream, new MediaStreamTrackEvent('removetrack', { track }));
+      },
+      changeTracks: (stream: Any, out: Any[], into: Any[]) => {
+        const s: StreamSlot = apply(wmGet, slots, [stream]);
+        if (!s) return;
+        const lost = out.filter((t) => s.tracks.includes(t));
+        const gained = into.filter((t) => !s.tracks.includes(t));
+        if (!lost.length && !gained.length) return;
+        for (const track of lost) s.tracks.splice(s.tracks.indexOf(track), 1);
+        s.tracks.push(...gained);
+        streamChanged(s);
+        for (const track of lost) {
+          fire(stream, new MediaStreamTrackEvent('removetrack', { track }));
+        }
+        for (const track of gained) {
+          fire(stream, new MediaStreamTrackEvent('addtrack', { track }));
+        }
       },
       end: (track: Any, told: boolean) => {
         const s: TrackSlot = apply(wmGet, slots, [track]);

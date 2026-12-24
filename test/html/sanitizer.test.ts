@@ -215,3 +215,33 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'a fragment parsed for a document whose scripts run holds a <noscript> as text, and one a page made has no scripts to run',
+  async () => {
+    const page = await policed(
+      '',
+      `<div id="d"></div><script>
+      var out = [], d = document.getElementById('d');
+      var shape = function (el) {
+        return el.childNodes.length + ' ' + JSON.stringify(el.firstChild.textContent);
+      };
+      d.setHTMLUnsafe('<noscript><p>x</noscript>y');
+      out.push(shape(d));
+      d.innerHTML = '<noscript><p>x</noscript>y';
+      out.push(shape(d));
+      d.setHTML('<noscript><p>x</noscript>y');
+      out.push(d.innerHTML);
+      var made = document.implementation.createHTMLDocument('');
+      made.body.innerHTML = '<noscript><p>x</noscript>y';
+      out.push(made.body.firstChild.firstChild.nodeName);
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      ['2 "<p>x"', '2 "<p>x"', 'y', 'P'].join('|'),
+    );
+    page.unmount();
+  },
+);

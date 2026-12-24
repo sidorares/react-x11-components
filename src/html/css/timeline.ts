@@ -80,6 +80,18 @@ function transitKey(run: Transit): number {
 }
 let runKeys = 0;
 
+/** A CSS animation's `animation-composition`, the list's `i`th as the
+ *  other animation lists are read, where it is not `replace`. */
+function compositeAt(
+  compositions: readonly ('replace' | 'add' | 'accumulate')[],
+  i: number,
+): Pick<Sample, 'composite'> {
+  const mode = compositions.length
+    ? compositions[i % compositions.length]
+    : 'replace';
+  return mode === 'replace' ? {} : { composite: mode };
+}
+
 /** How long a frame is: what an animation under way waits for its next. */
 export const FRAME_MS = 16;
 
@@ -268,6 +280,18 @@ interface Target {
  */
 const STALE_AT = '\u0000';
 
+/** The `calc-size()` fields of the sizes a keyword runs in under
+ *  `interpolate-size: allow-keywords`, the limits' among them
+ *  (`keywordSizes`). */
+const KEYWORD_SIZES = [
+  'widthSize',
+  'heightSize',
+  'minWidthSize',
+  'minHeightSize',
+  'maxWidthSize',
+  'maxHeightSize',
+];
+
 /** No element is in a skipped subtree (`endPass`). */
 const NONE_SKIPPED = (): boolean => false;
 
@@ -450,6 +474,8 @@ export class AnimationTimeline {
     /** `animation-range-start` and `-end`, by the same index. */
     rangeStarts: readonly RangeEdge[] = [],
     rangeEnds: readonly RangeEdge[] = [],
+    /** `animation-composition`, by the same index. */
+    compositions: readonly ('replace' | 'add' | 'accumulate')[] = [],
   ): Sample[] | null {
     let targets = this._targets.get(el);
     const was = targets?.get(pseudo)?.running ?? [];
@@ -599,6 +625,7 @@ export class AnimationTimeline {
           rule,
           progress: at.progress,
           easing: easings[i % easings.length],
+          ...compositeAt(compositions, i),
           duration: timing.duration,
           forwards: s.rate < 0 ? !at.forwards : at.forwards,
           // it moves as the scroll does, which asks for its frames
@@ -739,6 +766,7 @@ export class AnimationTimeline {
         rule,
         progress,
         easing: easings[i % easings.length],
+        ...compositeAt(compositions, i),
         duration: timing.duration,
         forwards,
         // a paused one, or one before or after its active phase, holds
@@ -1353,7 +1381,7 @@ export class AnimationTimeline {
     let sized = after;
     if (
       after.interpolateSize === 'allow-keywords' &&
-      (fields.has('heightSize') || fields.has('widthSize'))
+      KEYWORD_SIZES.some((field) => fields.has(field))
     ) {
       wasStyle = before();
       was = wasStyle as unknown as Record<string, unknown> | null;
@@ -1551,8 +1579,7 @@ export class AnimationTimeline {
       // a size running as a `calc-size()` is drawn as one, its keyword and
       // all, which `sized` has
       out ??= copyStyle(
-        sized !== after &&
-          (running.has('heightSize') || running.has('widthSize'))
+        sized !== after && KEYWORD_SIZES.some((size) => running.has(size))
           ? sized
           : after,
       );
@@ -1869,7 +1896,10 @@ export class AnimationTimeline {
       if (from < 1) owe('animationstart', begin, origin + beforeActive);
       if (to === 2) {
         owe('animationend', finish, origin + activeAfter);
-        if (this.holdsEnds && !scrolled)
+        // only a run drawn in its active phase is held at its end: one
+        // that comes to be past it without having been, as one made with
+        // a delay as negative as its length is, was never drawn filled
+        if (this.holdsEnds && !scrolled && from === 1)
           this._endsHeld.set(run, { el, pseudo });
       }
     } else if (to < from) {
