@@ -11359,6 +11359,7 @@ export function installDom(
       for (const key of REFLECT.ownKeys(node)) {
         REFLECT.defineProperty(node, key, HIDDEN);
       }
+      REFLECT.defineProperty(node, 'location', DOC_LOCATION);
       node = new Proxy(node, DOC_PROXY);
       new NodeSlot(node, slot);
     } else if (
@@ -17668,6 +17669,17 @@ export function installDom(
    *  then the top-level document's autofocus is done with, so that an
    *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
+    // an inert dialog takes no focus (step 1), and where it is modal, what
+    // has the focus is blocked by it now, so the focus fixup takes the
+    // focus from it, at once, as Chromium has it (WPT's
+    // dialog-focusing-steps-inert)
+    if (el.closest('[inert]')) {
+      if (isModalDialog(el)) {
+        const active = focusedIn(document);
+        if (active && !el.contains(active)) active.blur();
+      }
+      return;
+    }
     const control = el.hasAttribute('autofocus')
       ? el
       : (focusDelegate(el) ?? el);
@@ -37010,6 +37022,15 @@ export function installDom(
       }
     }
   }
+  /** A document's `location` is `[LegacyUnforgeable]` (HTML 3.1.1): an
+   *  accessor of each document's own, one getter and one setter for all of
+   *  them, which `wrapAs` defines, and none on the prototype. */
+  const DOC_LOCATION: PropertyDescriptor = Object.assign(
+    Object.create(null),
+    Object.getOwnPropertyDescriptor(Document.prototype, 'location'),
+    { enumerable: true, configurable: false },
+  );
+  delete (Document.prototype as Any).location;
   /**
    * `open`'s "erase all event listeners and handlers" (HTML 8.4.2): of the
    * document, everything in it, its shadow trees with it, and its window's
@@ -43582,6 +43603,33 @@ export function installDom(
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null ? 'Object' : tag;
   };
+  /** An error's own `stack`, where it is a string: a data property, or the
+   *  accessor V8 gives an error (HTML 2.7.3, StructuredSerialize, which
+   *  keeps it as an implementation-defined property). */
+  const errorStackOf = (value: Any): string | undefined => {
+    const d = Object.getOwnPropertyDescriptor(value, 'stack');
+    if (!d) return undefined;
+    let stack: unknown;
+    if ('value' in d) stack = d.value;
+    else if (d.get) {
+      try {
+        stack = Reflect.apply(d.get, value, []);
+      } catch {
+        return undefined;
+      }
+    }
+    return typeof stack === 'string' ? stack : undefined;
+  };
+  /** `stack` on what a clone made, as an error's own is. */
+  const setStack = (out: Any, stack: string | undefined): void => {
+    if (stack === undefined) return;
+    Object.defineProperty(out, 'stack', {
+      value: stack,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  };
   const sharedBody = (init: Any): boolean =>
     typeof init === 'object' &&
     init !== null &&
@@ -47908,9 +47956,12 @@ export function installDom(
       seen.set(value, out);
       return out;
     }
-    // and a `DOMException`, by its name and message (WebIDL 3.14.1)
-    if (value instanceof DOMException) {
-      out = new DOMException(value.message, value.name);
+    // and a `DOMException`, by its name and message (WebIDL 3.14.1), and
+    // its stack; another realm's of the page's, a same-origin frame's, by
+    // its tag
+    if (value instanceof DOMException || tag === 'DOMException') {
+      out = new DOMException(str(value.message), str(value.name));
+      setStack(out, errorStackOf(value));
       seen.set(value, out);
       return out;
     }
@@ -48093,9 +48144,7 @@ export function installDom(
           enumerable: false,
         });
       }
-      const stack = Object.prototype.hasOwnProperty.call(value, 'stack')
-        ? value.stack
-        : undefined;
+      const stack = errorStackOf(value);
       if (typeof stack === 'string') {
         Object.defineProperty(out, 'stack', {
           value: stack,
@@ -48983,12 +49032,13 @@ export function installDom(
           e: [...Set.prototype.values.call(v)].map((x) => walk(x)),
         };
       }
-      if (v instanceof DOMException) {
+      if (v instanceof DOMException || tag === 'DOMException') {
         return {
           i: index,
           t: 'DE',
           en: str(v.name),
           m: str(v.message),
+          k: errorStackOf(v),
           qq: v instanceof QuotaExceededError ? v.quota : null,
           qr: v instanceof QuotaExceededError ? v.requested : null,
         };
@@ -49003,14 +49053,14 @@ export function installDom(
         };
         const name = v.name;
         const message = own('message');
-        const stack = own('stack');
+        const stack = errorStackOf(v);
         const cause = own('cause');
         return {
           i: index,
           t: 'E',
           en: NATIVE_ERRORS.has(name) ? name : 'Error',
           m: message ? str(message.value) : undefined,
-          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          k: stack,
           c: cause ? walk(cause.value) : undefined,
           hc: !!cause,
         };
@@ -49403,6 +49453,7 @@ export function installDom(
                   ...(v.qr !== null && { requested: v.qr }),
                 })
               : new DOMException(str(v.m), str(v.en));
+          if (typeof v.k === 'string') setStack(out, v.k);
           break;
         case 'P':
           out = Object(make(v.v));
@@ -60088,7 +60139,11 @@ export function installDom(
     let decoded = raw;
     try {
       decoded = decodeURIComponent(raw);
-    } catch {}
+    } catch {
+      // bytes that are no UTF-8 come to U+FFFD, a BOM kept (step 2), which
+      // the host decodes: `#%C2` named nothing
+      decoded = String(call('decodeFragment', raw));
+    }
     const find = (name: string): Any =>
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`)) ||
@@ -75318,9 +75373,64 @@ export function installDom(
         preventExtensions: () => false,
       },
     );
-    proxiedFrames.set(made, null);
-    siblings.set(id, made);
-    return made;
+    // of this realm's origin-domain, its window itself, handed by the host
+    // at each reach (`siblingGlobal`), as `document.domain` can part the two
+    // or join them at any time (HTML 7.2.3.1): two frames of one origin
+    // behind a parent of another's reach each other (WPT's
+    // document_domain_access_details)
+    const stub = made;
+    // what crosses origins of it as own properties, which the proxy reads
+    // (`windowProxy`'s `across`), as `crossOriginWindow`'s are
+    const crossing: Any = Object.create(null);
+    const value = (v: Any) => ({
+      value: v,
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperties(crossing, {
+      location: {
+        get: () => place,
+        set: (v: Any) => go(v),
+        enumerable: true,
+        configurable: true,
+      },
+      window: { get: () => proxy, enumerable: true, configurable: true },
+      self: { get: () => proxy, enumerable: true, configurable: true },
+      frames: { get: () => proxy, enumerable: true, configurable: true },
+      parent: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      top: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      postMessage: value(allowed.postMessage),
+      closed: value(false),
+      length: value(0),
+      opener: value(null),
+      close: value(allowed.close),
+      focus: value(allowed.focus),
+      blur: value(allowed.blur),
+    });
+    const proxy: Any = windowProxy({
+      current: () => (call('siblingGlobal', id) === true ? handed() : null),
+      across: () => crossing,
+      post: () => postAcross(SIBLING + id),
+      closed: () => false,
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value,
+      quiet: () => false,
+    });
+    proxiedFrames.set(stub, null);
+    proxiedFrames.set(proxy, null);
+    siblings.set(id, proxy);
+    return proxy;
   };
   /**
    * A window of another origin's that this realm reaches by a name the host
@@ -75336,6 +75446,10 @@ export function installDom(
     go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
+    /** A frame of its document's by its name, which a window of another
+     *  origin answers too (HTML 7.2.3.3, its child navigables' target
+     *  names); undefined for none. */
+    named?: (name: string) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
@@ -75398,6 +75512,10 @@ export function installDom(
             key === Symbol.isConcatSpreadable
           ) {
             return undefined;
+          }
+          if (opts.named && typeof key === 'string') {
+            const found = opts.named(key);
+            if (found !== undefined) return found;
           }
           throw blocked();
         },
@@ -75463,6 +75581,10 @@ export function installDom(
         // its frames, this one's among them (`parentFrames`)
         length: () => Number(call('parentFrames')),
         at: siblingAt,
+        named: (name) => {
+          const index = Number(call('parentFrameNamed', name));
+          return index >= 0 ? siblingAt(index) : undefined;
+        },
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),

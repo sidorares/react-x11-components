@@ -14982,6 +14982,16 @@ export function settleFieldset(style: ComputedStyle): void {
     style.display = block ? 'block' : 'inline-block';
     return;
   }
+  // the legacy flexible box is no flex box to a fieldset: only `flex` and
+  // `grid` reach its anonymous content box, and a `-webkit-box` is laid
+  // out as a block, as Blink lays it out (WPT's compat/webkit-box-fieldset)
+  if (style.webkitBox) {
+    style.displayAsWritten =
+      style.webkitBox === 'inline' ? '-webkit-inline-box' : '-webkit-box';
+    style.display = style.webkitBox === 'inline' ? 'inline-block' : 'block';
+    style.webkitBox = null;
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':

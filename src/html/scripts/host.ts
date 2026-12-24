@@ -121,6 +121,7 @@ import {
   PLACEHOLDER_SIZE,
   MEDIA_CUES,
   attachShadow,
+  decodeFragment,
   placeholderSize,
   parseFragment,
   applyPatchesIn,
@@ -4200,6 +4201,14 @@ export function registerEntries(
   incumbentEntries = incumbent;
 }
 
+/** An `<iframe>`'s `referrerpolicy` as `location.ancestorOrigins` reads it
+ *  (`DomShared.framePolicies`): any other frame has none. */
+function iframePolicyOf(frame: Element): string {
+  return frame.name === 'iframe'
+    ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+    : '';
+}
+
 /** What a frame's `about:blank` takes of the document that navigated it
  *  there (`DomShared.blankInitiators`): that document's origin and base URL
  *  as they were, and the document its origin is had from (`_originRoot`),
@@ -4410,6 +4419,13 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
+   *  as the document it brought has it (HTML 7.4.2.2, "beginning
+   *  navigation", step 16), which its `location.ancestorOrigins` reads
+   *  (`ancestorOriginsOf`): a page that changes the attribute after
+   *  changes nothing of it. */
+  readonly startedFramePolicies = new WeakMap<Element, string>();
+  readonly framePolicies = new WeakMap<Document, string>();
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -5668,6 +5684,10 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
+  /** Hands this realm the global of a frame beside its own, by its id in the
+   *  parent's document, where the two are of one origin-domain
+   *  (`ScriptRunner`, the `siblingGlobal` op). */
+  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -9285,6 +9305,14 @@ export class DomHost {
       function () {
         this._s.screenReaders.add(this);
         return (this._screenSeen = this._screenOrientation());
+      },
+    ],
+    // a fragment percent-decoded as a URL's indicated part is matched
+    // (`decodeFragment`), where `decodeURIComponent` throws
+    [
+      'decodeFragment',
+      function (op, a) {
+        return decodeFragment(text(a));
       },
     ],
     // --- the tree
@@ -16294,6 +16322,29 @@ export class DomHost {
           : -1;
       },
     ],
+    // a frame beside this document's, by its id in the parent's document,
+    // whose realm is of this one's origin-domain: its global handed to this
+    // realm (`handSibling`), and false where it is none
+    [
+      'siblingGlobal',
+      function (op, a) {
+        return this.handSibling?.(Number(a)) ?? false;
+      },
+    ],
+    // the first frame of the parent's document its navigable's name says,
+    // by its index among them, else -1 (`named` of a parent of another
+    // origin's)
+    [
+      'parentFrameNamed',
+      function (op, a) {
+        const name = text(a);
+        const parent = this.frameParent;
+        if (!name || !parent) return -1;
+        return this._parentFrames().findIndex(
+          (frame) => parent.frameName(frame) === name,
+        );
+      },
+    ],
     [
       'parentFrame',
       function (op, a, b, c, d) {
@@ -20323,10 +20374,7 @@ export class DomHost {
     // what it holds, wherever else that origin is in the list: `no-referrer`
     // always, `same-origin` from another origin, as WPT's
     // `location-ancestor-origins` tests have it
-    const policy =
-      frame.name === 'iframe'
-        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
-        : '';
+    const policy = this._s.framePolicies.get(doc) ?? iframePolicyOf(frame);
     const masked =
       policy === 'no-referrer' ||
       (policy === 'same-origin' &&
@@ -20584,6 +20632,7 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
     // straight after the frame went in changes nothing of (WPT's
@@ -26005,6 +26054,9 @@ export class DomHost {
     const started = this._s.startedContainers.get(frame);
     this._s.startedContainers.delete(frame);
     this._s.containers.set(doc, started ?? this._containerAttributes(frame));
+    const policy = this._s.startedFramePolicies.get(frame);
+    this._s.startedFramePolicies.delete(frame);
+    this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
   }
 
   /** What a frame's container policy is read from (Permissions Policy

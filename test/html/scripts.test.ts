@@ -8734,6 +8734,25 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test('a cloned error and DOMException keep their stack, whatever kind of property it is', async () => {
+  // HTML 2.7.3 (WPT's structured-cloning-error-stack-optional)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var dom = new DOMException("m", "InvalidStateError");' +
+      'var err = new Error("e");' +
+      'var a = structuredClone(dom), b = structuredClone(err);' +
+      'var c = new MessageChannel(); c.port2.onmessage = function (e) {' +
+      ' document.getElementById("out").textContent = [a.stack === dom.stack, b.stack === err.stack, e.data.stack === dom.stack, typeof dom.stack].join(","); };' +
+      'c.port1.postMessage(dom);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,true,true,string',
+    doc.logs.join('\n'),
+  );
+});
+
 test("innerHTML in an XML document takes the default namespace in scope, an ancestor's where the context element has a prefix", async () => {
   const doc = await hosted(
     `<p id=out></p>
@@ -15212,6 +15231,23 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('an inert dialog takes no focus as it shows, and a modal one takes it from what it blocks', async () => {
+  // HTML 4.11.4.2, the dialog focusing steps (WPT's
+  // dialog-focusing-steps-inert): the focus stayed on the input a modal
+  // dialog had made inert
+  const doc = await hosted(
+    `<input id="o"><dialog id="d" inert><input autofocus></dialog><p id="out"></p>
+     <script>
+       const o = document.getElementById('o'), d = document.getElementById('d'), r = [];
+       o.focus(); d.show(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       o.focus(); d.showModal(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -16849,6 +16885,26 @@ test('a fragment scrolls to the element whose id is the fragment as written befo
       '</script>',
   );
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'a%20b|c d');
+});
+
+test('a fragment of bytes that are no UTF-8 decodes to U+FFFD, a BOM kept, and scrolls to that id', async () => {
+  // HTML 7.4.6.3, step 2: "UTF-8 decode without BOM" of the percent-decoded
+  // fragment (WPT's fragment-and-encoding-2)
+  const doc = await hosted(
+    '<p id="out"></p><div id="\ufffd"></div><div id="\ufeff\ufffd"></div>' +
+      '<script>' +
+      'var r = [];' +
+      'Element.prototype.scrollIntoView = function () { r.push(escape(this.id)); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "%C2"; location.hash = "%EF%BB%BF%C2";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '%uFFFD|%uFEFF%uFFFD',
+  );
 });
 
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {

@@ -8229,6 +8229,9 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+  Of this realm's origin-domain the window is the frame's own global,
+  handed at each reach (`siblingGlobal`, the runner's `handSibling`), so
+  `document.domain` parts the two and joins them as it moves.
 - **And its top is the host's to say** (`ScriptRunner.linkTop`,
   `__linkTop`): a window of another origin says nothing of what is above it,
   so behind a parent of another origin that is not the top, the parent's
