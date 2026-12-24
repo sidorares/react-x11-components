@@ -595,9 +595,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
       (name === 'svg' || name === 'math' ? rootNamespace(at, name) : undefined);
     if (namespace === SVG_NS) return svgPoint ? undefined : namespace;
     if (namespace === MATHML_NS) return mathPoint ? undefined : namespace;
-    if (namespace !== undefined) {
-      return namespace === HTML_NAMESPACE ? undefined : namespace;
-    }
+    // an element of any other namespace, or of none, holds what HTML's
+    // parser makes as HTML's: only an element the XML parser made, which
+    // says its namespace itself, is in its parent's (WPT's
+    // setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`)
+    if (namespace !== undefined) return undefined;
     // what broke out of a fragment's context still stands in it
     if (BREAKS_OUT.has(name)) return undefined;
   }
