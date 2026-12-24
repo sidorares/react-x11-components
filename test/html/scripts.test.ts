@@ -8668,6 +8668,22 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test('a table a written script puts straight in the document fosters no text and no second element there', async () => {
+  const doc = await hosted(
+    `<p id=out></p><iframe id=f></iframe>
+     <script>
+       const d = document.getElementById('f').contentDocument;
+       d.open();
+       d.write("<table><tr><script>var t=document.querySelector('table');document.documentElement.remove();document.appendChild(t)<\\/script><b>x</b>TEXT");
+       d.close();
+       document.getElementById('out').textContent =
+         [...d.childNodes].map((n) => n.nodeName).join(',') + '|' + d.documentElement.textContent.includes('TEXT');
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(doc.text('out'), 'TABLE|false', doc.logs.join('\n'));
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
