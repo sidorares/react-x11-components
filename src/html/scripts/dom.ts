@@ -18821,7 +18821,9 @@ export function installDom(
       marked[marked.length - 1] ??
       (none || Number(select.getAttribute('size')) > 1
         ? null
-        : options.find((o) => !o.disabled));
+        : // an option's disabled state, an optgroup's around it through
+          // what wraps it as much as its own attribute
+          options.find((o) => !o.matches(':disabled')));
     return chosen ? [chosen] : [];
   };
 
