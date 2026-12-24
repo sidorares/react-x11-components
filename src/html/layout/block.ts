@@ -7954,7 +7954,15 @@ function handsHeightOn(box: Box): boolean {
     // the inline size its height gives it, which a shorter one wraps into
     // more lines across: its width turns on its height (CSS Writing Modes
     // 4, 7.3; WPT's css-flexbox/dynamic-orthogonal-flex-item)
-    found = framed.any && FRAMES.has(box);
+    // Only along a flex box's row: a grid sizes such an item's tracks its
+    // own way, and taken as a height's at each level, a dozen grids around
+    // one laid it out three times as often
+    found =
+      framed.any &&
+      FRAMES.has(box) &&
+      !!box.parent &&
+      flexItems(box.parent) &&
+      !box.parent.style.grid;
     if (!found && box.kind !== 'replaced') {
       const handsOn =
         box.style.grid || (flexItems(box) && oneLineRow(box.style));
