@@ -2620,7 +2620,12 @@ an option's `selected`, a reset, and what resets selectedness (`size`,
 `multiple`, `disabled`); a tree change updates them only where it brought a
 selectedcontent or moved which option is selected (`selectionMoved`), and a
 removal waits for the page's next op (`_selectedPending`), which stands in
-for HTML's microtask. **Anything new that changes which option is selected
+for HTML's microtask. An insert's update is at the post-connection steps of
+what brought it, the selectedcontent or else the option (`_selectedAtSteps`,
+run in `_connected`'s loop), so a script put in before it reads the copy as
+it was: **an insert path that calls `_childList` sets `_selectedAtSteps`
+before it and calls `_connected` after**, or the copy is made before any
+script in it runs. **Anything new that changes which option is selected
 updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
 of a customizable select shows the option before. None of it runs before a
 `<selectedcontent>` is made in the process (`anySelectedContent`).

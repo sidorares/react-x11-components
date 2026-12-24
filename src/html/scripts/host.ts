@@ -17634,10 +17634,20 @@ export class DomHost {
     for (const select of selects) {
       if (!this._inDocument(select)) continue;
       if (contents.has(select) || selectionMoved(select)) {
-        this._selectedUpdate(select);
+        // in an insert, at the post-connection steps of what brought it —
+        // the selectedcontent put in, else the option — which run in tree
+        // order with a script's (HTML 4.10.17 and 4.10.10, whatwg/html#12096)
+        const trigger = this._selectedAtSteps
+          ? stepOfSelect(added, select, contents.has(select))
+          : null;
+        if (trigger) this._selectedAtSteps!.set(trigger, select);
+        else this._selectedUpdate(select);
       }
     }
   }
+  /** In an insert, the selects to update and the element at whose
+   *  post-connection steps each is (`_connected`), null outside one. */
+  private _selectedAtSteps: Map<Element, Element> | null = null;
 
   /**
    * An option put into a select's list of options with its selectedness
@@ -17711,6 +17721,7 @@ export class DomHost {
       else DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, index, nodes.length);
+    this._selectedAtSteps = new Map();
     this._childList(parent, nodes, [], previous, before);
     this._connected(nodes, parent);
   }
@@ -17820,6 +17831,7 @@ export class DomHost {
       DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, 0, nodes.length);
+    this._selectedAtSteps = new Map();
     if (removed.length || nodes.length) {
       this._childList(parent, nodes, removed, null, null);
     }
@@ -21685,9 +21697,16 @@ export class DomHost {
     this._noteAutofocus(nodes, true);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
-    if (this._moving) return;
+    const atSteps = this._selectedAtSteps;
+    this._selectedAtSteps = null;
+    if (this._moving) {
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
+      return;
+    }
     const found = DomUtils.findAll(
       (el) =>
+        !!atSteps?.has(el) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
@@ -21698,7 +21717,11 @@ export class DomHost {
     );
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
-    if (found.length) this._renderBlocking.connected(found);
+    if (found.length) {
+      this._renderBlocking.connected(
+        atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
+      );
+    }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
     // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;
@@ -21731,6 +21754,12 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
+        const select = atSteps?.get(el);
+        if (select) {
+          atSteps!.delete(el);
+          this._selectedUpdate(select);
+          if (el.name !== 'script' && el.name !== 'style') continue;
+        }
         if (el.name === 'style') {
           this._contextlessStyle(el);
           continue;
@@ -21781,6 +21810,9 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      // what no step reached, a select in a shadow tree among it
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
     }
   }
 
@@ -27875,4 +27907,24 @@ function inUsedFallback(el: Element): boolean {
     if (root && root.assignedTo(at).length) return true;
   }
   return false;
+}
+
+/** The element of what an insert put in at whose post-connection steps a
+ *  select's selectedcontent elements are updated: the first selectedcontent
+ *  put in, where one was, else the first option. */
+function stepOfSelect(
+  added: readonly AnyNode[],
+  select: Element,
+  content: boolean,
+): Element | null {
+  const name = content ? 'selectedcontent' : 'option';
+  return (
+    DomUtils.findOne(
+      (el) => el.name === name && el !== select,
+      added.filter((n): n is Element => n instanceof Element),
+      true,
+    ) ??
+    added.find((n): n is Element => n instanceof Element && n.name === name) ??
+    null
+  );
 }

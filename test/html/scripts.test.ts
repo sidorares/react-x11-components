@@ -14802,6 +14802,37 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("a select's selectedcontent is updated at the post-connection steps of what an insert brought, in tree order with a script's", async () => {
+  // HTML 4.10.17 and 4.10.10, whatwg/html#12096 (WPT's
+  // selectedcontent-insertion-removal): a script put in before the
+  // selectedcontent, or the option, reads it as it was, and one after reads
+  // it updated. Both read it updated
+  const doc = await hosted(
+    `<select id="s1"><option>one</option><option>two</option></select>
+     <select id="s2"><button><selectedcontent></selectedcontent></button><option>one</option></select>
+     <p id="out"></p>
+     <script>
+       const r = [];
+       const read = (id) => 'r.push(document.getElementById("' + id + '").querySelector("selectedcontent").innerHTML || "-")';
+       const script = (code) => { const el = document.createElement('script'); el.textContent = code; return el; };
+       const s1 = document.getElementById('s1');
+       const button = document.createElement('button');
+       button.append(script(read('s1')), document.createElement('selectedcontent'), script(read('s1')));
+       s1.insertBefore(button, s1.querySelector('option'));
+       const s2 = document.getElementById('s2');
+       const div = document.createElement('div');
+       const option = document.createElement('option');
+       option.selected = true;
+       option.textContent = 'two';
+       div.append(script(read('s2')), option, script(read('s2')));
+       s2.appendChild(div);
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
