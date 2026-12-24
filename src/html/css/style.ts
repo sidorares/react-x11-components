@@ -21,7 +21,7 @@ import {
   interestDelayLonghands,
   offsetLonghands,
 } from './passive-properties.js';
-import { MIXED_PASSIVE } from './passive-mix.js';
+import { MIXED_PASSIVE, MIXED_PASSIVE_INHERITED } from './passive-mix.js';
 import {
   AUTO,
   alphaOf,
@@ -12805,6 +12805,7 @@ export function animatedFields(
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -12882,8 +12883,10 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   ]) {
     for (const field of animatedFields(name) ?? []) fields.add(field);
   }
-  // and the passive record, whose offset properties run (`passive-mix.ts`)
+  // and the passive records, whose offset properties and counts of
+  // `hyphenate-limit-chars` run (`passive-mix.ts`)
   fields.add('passive');
+  fields.add('passiveInherited');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
   for (const field of [...SPACING_PARTS, ...POSITION_MIRRORS]) {
     fields.delete(field as keyof ComputedStyle);
