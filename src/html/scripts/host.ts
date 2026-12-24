@@ -20980,9 +20980,14 @@ export class DomHost {
           scripts = xml.wellFormed;
         } else {
           doc = this._documentOf(
-            type.startsWith('image/')
-              ? `<img src="${escapeAttribute(response.url || src)}">`
-              : `<pre>${escapeText(text)}</pre>`,
+            !type.startsWith('image/')
+              ? `<pre>${escapeText(text)}</pre>`
+              : // markup is no image by a raster's signature, and served as
+                // any image type but a drawing's, which is in no image
+                // document's `<img>`, a frame shows nothing of it
+                /^\uFEFF?\s*</.test(text)
+                ? ''
+                : `<img src="${escapeAttribute(response.url || src)}">`,
             true,
           );
           shownAs = type;

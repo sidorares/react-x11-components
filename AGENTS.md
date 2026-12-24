@@ -8477,7 +8477,12 @@ closes a way out a DOM binding opens by accident:
   Both come out null, a load that failed, never `{ kind: 'document' }`,
   which an `<img>` takes for no failure and keeps no broken image's room
   for. **Anything new that answers an image request from `HtmlNetwork`
-  passes through both**, or a page sees what CORB keeps from it.
+  passes through both**, or a page sees what CORB keeps from it. The
+  document a `<use>` names an element of is no image, and is read whatever
+  type its markup is served as (`ResourceRequest.markup`, which
+  `externalSprites` asks with): a sprite in an HTML page draws. A frame
+  sent to markup under an image type but a drawing's shows nothing, since
+  an image document's `<img>` would be a broken image.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
