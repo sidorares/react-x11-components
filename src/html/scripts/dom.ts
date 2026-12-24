@@ -47358,14 +47358,19 @@ export function installDom(
 
   /** The window's interface. The global is no instance of it — a page's
    *  context has a global of its own — so `instanceof` asks for that
-   *  global, and a frame's window. */
+   *  global, and a frame's window, and as anything else it is
+   *  `OrdinaryHasInstance` (Web IDL 3.7.1): another realm's proxy over this
+   *  window, a popup's opener's, has this realm's `Window.prototype` on its
+   *  chain and is none of the two. */
+  const windowProtoOf = Object.prototype.isPrototypeOf;
   class Window extends EventTarget {
     static override [Symbol.hasInstance](value: Any): boolean {
       return (
         value === G ||
         (value !== null &&
           typeof value === 'object' &&
-          proxiedFrames.has(value))
+          (proxiedFrames.has(value) ||
+            reflectApply(windowProtoOf, Window.prototype, [value])))
       );
     }
   }

@@ -4321,3 +4321,18 @@ test("a location.replace() of a frame of another origin, by the page or by a fra
   assert.equal(await s.until('heard2'), 'c replace 1');
   assert.equal(await s.until('heard3'), 'd replace 1');
 });
+
+test("a window is an instance of its own realm's Window, through its opener's proxy", async () => {
+  // WPT's document.open-02: Window's own hasInstance took only its realm's
+  // global and frames, so the opener's proxy over the popup was no Window
+  // of the popup's though its chain reached Window.prototype
+  const s = await scene(
+    pressed(`
+      const w = window.open('about:blank');
+      console.log('window', w instanceof w.Window, w instanceof Window, window instanceof Window);
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('window'), 'true false true');
+});
