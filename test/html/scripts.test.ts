@@ -8767,30 +8767,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
-test("a 2d context's members and the event handler accessors check what they are called on, as Web IDL's do", async () => {
-  // Web IDL 3.7.6 (WPT's html/dom/idlharness)
-  const doc = await hosted(
-    '<p id=out></p><canvas id=c></canvas><script>' +
-      'var out = [], C = CanvasRenderingContext2D, ctx = document.getElementById("c").getContext("2d");' +
-      'try { new C(); } catch (e) { out.push(e.name); }' +
-      'try { C.prototype.fillStyle; } catch (e) { out.push(e.name); }' +
-      'var fill = Object.getOwnPropertyDescriptor(C.prototype, "fillStyle");' +
-      'out.push(C.length, fill.get.name, Object.getOwnPropertyDescriptor(C.prototype, "save").enumerable);' +
-      'ctx.fillStyle = "#ff0000"; out.push(ctx.fillStyle);' +
-      'var set = Object.getOwnPropertyDescriptor(MathMLElement.prototype, "onclick").set;' +
-      'try { set.call({}, null); } catch (e) { out.push(e.name); }' +
-      'out.push(set === Object.getOwnPropertyDescriptor(HTMLElement.prototype, "onclick").set);' +
-      'var p = document.getElementById("out"); p.onclick = function () {}; out.push(typeof p.onclick);' +
-      'p.textContent = out.join();' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'TypeError,TypeError,0,get fillStyle,true,#ff0000,TypeError,false,function',
-    doc.logs.join('\n'),
-  );
-});
-
 test("a child of a template's content takes markup beside it, in the template's context", async () => {
   // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
   const doc = await hosted(
@@ -10423,6 +10399,30 @@ test('a canvas takes a new size, and its frame is read only as it is painted, no
   assert.equal(pixels?.data[0], 200);
   doc.runner()?.host.canvas(doc.byId('far'));
   assert.equal(gl.presented.length, 1, 'and read once, whoever asks again');
+});
+
+test("a 2d context's members and the event handler accessors check what they are called on, as Web IDL's do", async () => {
+  // Web IDL 3.7.6 (WPT's html/dom/idlharness)
+  const doc = await hosted(
+    '<p id=out></p><canvas id=c></canvas><script>' +
+      'var out = [], C = CanvasRenderingContext2D, ctx = document.getElementById("c").getContext("2d");' +
+      'try { new C(); } catch (e) { out.push(e.name); }' +
+      'try { C.prototype.fillStyle; } catch (e) { out.push(e.name); }' +
+      'var fill = Object.getOwnPropertyDescriptor(C.prototype, "fillStyle");' +
+      'out.push(C.length, fill.get.name, Object.getOwnPropertyDescriptor(C.prototype, "save").enumerable);' +
+      'ctx.fillStyle = "#ff0000"; out.push(ctx.fillStyle);' +
+      'var set = Object.getOwnPropertyDescriptor(MathMLElement.prototype, "onclick").set;' +
+      'try { set.call({}, null); } catch (e) { out.push(e.name); }' +
+      'out.push(set === Object.getOwnPropertyDescriptor(HTMLElement.prototype, "onclick").set);' +
+      'var p = document.getElementById("out"); p.onclick = function () {}; out.push(typeof p.onclick);' +
+      'p.textContent = out.join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TypeError,TypeError,0,get fillStyle,true,#ff0000,TypeError,false,function',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a context with no alpha says its canvas lets nothing through', async () => {
