@@ -7013,3 +7013,22 @@ test("a word no calculation reads makes a property's math function no value of i
     null,
   );
 });
+
+test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {
+  // a browser lights a selection in `Highlight`, and a page that paints its
+  // own in it matches (WPT's system-color-hightlights-vs-getSelection)
+  const at = async (props: Record<string, unknown>) => {
+    const { node } = await render(
+      '<div id="h" style="background-color: Highlight">x</div>',
+      400,
+      props,
+    );
+    const el = view(node);
+    return el.computedStyle(findById(el.document, 'h')!)?.['background-color'];
+  };
+  assert.strictEqual(
+    await at({ selectionColor: '#ff8800' }),
+    'rgb(255, 136, 0)',
+  );
+  assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
+});
