@@ -3094,12 +3094,27 @@ export class HtmlSource {
   }
 
   takeMade(): readonly ChildNode[] {
+    // what grew that no one asked for before this goes, or it is kept for
+    // the parse's life (`takeGrown` is asked first where it is told)
+    if (this._handler.grew.length) this._handler.grew = [];
     const made = this._made;
     if (!made?.length) return NO_NODES;
     this._made = [];
     this._handler.inserted = this._made;
     this._handler.replaced = this._replaced = [];
     return made;
+  }
+
+  /** The texts the parser flushed runs of characters into since `takeMade`
+   *  was last asked, a run a record, with what each held before and its
+   *  place among what `takeMade` hands over: ask it before `takeMade`. */
+  takeGrown(): readonly { text: Text; old: string; at: number }[] {
+    const grew = this._handler.grew;
+    // and the run being read ends with what reads it
+    this._handler.textRun = null;
+    if (!grew.length) return grew;
+    this._handler.grew = [];
+    return grew;
   }
 
   /** Note what the parser puts in the tree from here on, for `takeMade`,
@@ -3824,6 +3839,14 @@ class TreeHandler extends DomHandler {
    *  put there: what a step of a parse that waits for scripts made,
    *  which the page's mutation observers and custom elements hear of. */
   inserted: ChildNode[] | null = null;
+  /** The texts written on to while `inserted` is set, a run of characters
+   *  at a time, with their data before and how many nodes `inserted` held
+   *  then: HTML's "insert a character" flushes a run into a text that is
+   *  there by "replace data", which its observers hear (`takeGrown`). */
+  grew: { text: Text; old: string; at: number }[] = [];
+  /** The text the run of characters being read goes into, which any other
+   *  token ends (HTML 13.2.6.1, "flush pending text"): null between runs. */
+  textRun: Text | null = null;
   /** What the parser replaced a selectedcontent's children with, and where
    *  in `inserted` it did, for the page's observers (`takeReplaced`). */
   replaced: ParsedReplace[] | null = null;
@@ -3924,7 +3947,14 @@ class TreeHandler extends DomHandler {
       record.grown.push(last);
       record.grownSet.add(last);
     }
+    // and a run flushed into a text already there, for the page's observers
+    if (this.inserted && last instanceof Text && this.textRun !== last) {
+      this.grew.push({ text: last, old: last.data, at: this.inserted.length });
+    }
     super.ontext(data);
+    if (this.inserted) {
+      this.textRun = this.lastNode instanceof Text ? this.lastNode : null;
+    }
   }
 }
 
@@ -5923,6 +5953,7 @@ class DocumentParser extends Parser {
 
   override onopentagend(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(false);
     self.startIndex = endIndex + 1;
@@ -5930,6 +5961,7 @@ class DocumentParser extends Parser {
 
   override onselfclosingtag(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(true);
     self.startIndex = endIndex + 1;
@@ -5985,6 +6017,7 @@ class DocumentParser extends Parser {
   override onclosetag(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
     const name = self.readTagName(start, endIndex);
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // the script this pops first, if any, is the one it ends
@@ -6143,6 +6176,7 @@ class DocumentParser extends Parser {
 
   override ondeclaration(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // a fragment with nothing in it yet is a document from its doctype on
     if (this._fragment && this._mode === IN_BODY && this._atStart()) {

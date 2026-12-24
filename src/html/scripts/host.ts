@@ -22034,6 +22034,16 @@ export class DomHost {
    *  document: what it made at the top moved in, and every node told as a
    *  node put in is (`_put`'s records), but for what is in one told. */
   private _frameParsed(doc: Document, parser: FrameParser): void {
+    // a run of characters flushed into a text already there by "replace
+    // data" (HTML 13.2.6.1, "insert a character"), which the page's
+    // observers hear among the nodes put in, in the order it came
+    const grown = parser.source.takeGrown().slice();
+    const tellGrown = (upTo: number): void => {
+      while (grown.length && grown[0].at <= upTo) {
+        const { text, old } = grown.shift()!;
+        if (text.parent) this._changed(text, 'characterData', null, old);
+      }
+    };
     const made = parser.source.takeMade();
     const root = parser.source.document;
     // its mode is its parser's, once a doctype or the lack of one said it
@@ -22042,7 +22052,10 @@ export class DomHost {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
     }
-    if (!made.length) return;
+    if (!made.length) {
+      tellGrown(Infinity);
+      return;
+    }
     // a script a page's script puts in the realm's own document is the
     // realm's to prepare, as any is (`_prepareScript`)
     if (doc !== this.document) this._scriptOpened.add(doc);
@@ -22052,12 +22065,15 @@ export class DomHost {
       }
     }
     const told = new Set<AnyNode>(made);
-    for (const node of made) {
+    for (let i = 0; i < made.length; i += 1) {
+      tellGrown(i);
+      const node = made[i];
       const parent = node.parent;
       if (!parent || (parent !== doc && told.has(parent))) continue;
       this._childList(parent, [node], [], node.prev, node.next);
       this._connected([node], parent);
     }
+    tellGrown(Infinity);
   }
 
   /** The parse of a frame's document goes on through each script it waits
