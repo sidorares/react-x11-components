@@ -53,6 +53,7 @@ import {
   GRID_TRACKS,
   inOrder,
   isBlank,
+  ROWS_UP,
 } from './boxes.js';
 import {
   FLEXED_HEIGHT,
@@ -78,7 +79,9 @@ import {
   measureIntrinsicWidth,
   moveTo,
   ownLeastWidth,
+  noteReadsContainingWidth,
   percentBaseInside,
+  relativeWidthBase,
   takesPercentHeights,
   percentInset,
   percentOwn,
@@ -93,6 +96,7 @@ import {
   wholeAgain,
   widthThroughRatio,
   handedQuirk,
+  translate,
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
@@ -122,6 +126,7 @@ import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
 import { sizeTracks } from './tracks.js';
 import type { SizingTrack, TrackItem, TrackMax, TrackMin } from './tracks.js';
+import { legendPlacedIn } from './fieldset.js';
 
 export interface Item {
   box: Box;
@@ -587,8 +592,28 @@ export function alignColumnBaselines(
 
 /**
  * Lay out a grid container's children. Returns the content height.
+ *
+ * A subgrid whose rows run up its grid's (`ROWS_UP`, an orthogonal one in
+ * a writing mode whose lines run up) is laid out top down, as any grid is,
+ * and what it holds put back across its content box after: its tracks were
+ * handed to it from its own start (`placedFor`), which is its bottom.
  */
 export function layoutGrid(
+  box: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): number {
+  const height = layoutGridDown(box, ctx, contentWidth);
+  if (ROWS_UP.has(box)) {
+    const top = box.contentY;
+    for (const child of box.children) {
+      translate(child, 0, 2 * top + height - 2 * child.y - child.height);
+    }
+  }
+  return height;
+}
+
+function layoutGridDown(
   box: Box,
   ctx: LayoutContext,
   contentWidth: number,
@@ -596,6 +621,7 @@ export function layoutGrid(
   const style = box.style;
   const boxes: Box[] = [];
   // what this pass set aside of it, laid out again from the whole list
+  const legend = legendPlacedIn(box);
   for (const child of wholeAgain(box, ctx)) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
     if (child.outOfFlow) {
@@ -604,6 +630,8 @@ export function layoutGrid(
       positionOutOfFlow(child, box, ctx, false);
       continue;
     }
+    // a fieldset's legend, which its layout placed above the grid
+    if (child === legend) continue;
     boxes.push(child);
   }
   // the axes it takes from the grid it is an item of, where it is a
@@ -1163,7 +1191,10 @@ export function layoutGrid(
       // A subgrid is its area's height whatever its own height and
       // alignment say (CSS Grid 2, 9), and laid out again in it, its rows
       // now the rows it spans here
-      subgrid.rows.placed = spanOf(heights, tops, item.row, item.rows);
+      subgrid.rows.placed = placedFor(
+        subgrid.rows,
+        spanOf(heights, tops, item.row, item.rows),
+      );
       subgrid.rows.gap = rowGap;
       const height = Math.max(
         child.verticalExtra,
@@ -1789,7 +1820,7 @@ export function laneSubgrid(
     return false;
   }
   const which = axis === 'cols' ? 'columns' : 'rows';
-  const flipped = axis === 'cols' && runsAgainst(child);
+  const flipped = axis === 'cols' ? runsAgainst(child) : ROWS_UP.has(child);
   const sub: SubgridAxis = {
     lines: subgridLines(
       lines,
@@ -1941,9 +1972,12 @@ export function laneSubgridPlaced(
 
 /** A grid's children that are its items: what is in its flow. */
 function inFlow(box: Box): Box[] {
+  const legend = legendPlacedIn(box);
   return box.children.filter(
     (child) =>
-      !child.outOfFlow && !(child.kind === 'text' && isBlank(child.text)),
+      !child.outOfFlow &&
+      child !== legend &&
+      !(child.kind === 'text' && isBlank(child.text)),
   );
 }
 
@@ -2005,7 +2039,8 @@ function subgridOf(
     gap: number,
     which: 'columns' | 'rows',
   ): SubgridAxis => {
-    const flipped = which === 'columns' && runsAgainst(child);
+    const flipped =
+      which === 'columns' ? runsAgainst(child) : ROWS_UP.has(child);
     return {
       lines: subgridLines(
         lines,
@@ -2074,12 +2109,7 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   const n = across ? item.cols : item.rows;
   const at = across ? item.col : item.row;
   // across, its start is its right in a grid that runs right to left
-  const [edgeBefore, edgeAfter] = across
-    ? inlineEdges(box)
-    : [
-        box.marginTop + box.borderTop + box.padTop,
-        box.marginBottom + box.borderBottom + box.padBottom,
-      ];
+  const [edgeBefore, edgeAfter] = across ? inlineEdges(box) : blockEdges(box);
   const style = box.style;
   const gap = across
     ? style.columnGapNormal
@@ -2111,7 +2141,10 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
       moved.cols = span;
       moved.row = -1;
     } else {
-      moved.row = at + start;
+      moved.row = at + (sub.flipped ? n - end : start);
+      if (sub.flipped && it.edge && it.edge !== 'both') {
+        moved.edge = it.edge === 'start' ? 'end' : 'start';
+      }
       moved.rows = span;
       moved.col = -1;
     }
@@ -2138,11 +2171,16 @@ function subgridRowEdges(
 ): [before: number, after: number, half: number] {
   const style = box.style;
   const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
-  return [
-    box.marginTop + box.borderTop + box.padTop,
-    box.marginBottom + box.borderBottom + box.padBottom,
-    (gap - sub.gap) / 2,
-  ];
+  return [...blockEdges(box), (gap - sub.gap) / 2];
+}
+
+/** A subgrid's margin, border and padding at the start and at the end of
+ *  its own rows: its top and its bottom, or its bottom and its top where
+ *  its rows run up (`ROWS_UP`). */
+function blockEdges(box: Box): [number, number] {
+  const top = box.marginTop + box.borderTop + box.padTop;
+  const bottom = box.marginBottom + box.borderBottom + box.padBottom;
+  return ROWS_UP.has(box) ? [bottom, top] : [top, bottom];
 }
 
 /**
@@ -2265,13 +2303,7 @@ export function fromParent(
   if (!placed?.sizes.length) return null;
   const { sizes, at } = placed;
   const n = sizes.length;
-  const [before, after] =
-    dir === 'x'
-      ? inlineEdges(box)
-      : [
-          box.marginTop + box.borderTop + box.padTop,
-          box.marginBottom + box.borderBottom + box.padBottom,
-        ];
+  const [before, after] = dir === 'x' ? inlineEdges(box) : blockEdges(box);
   const size = Math.max(0, at[n - 1] + sizes[n - 1] - before - after);
   const half = (gap - axis.gap) / 2;
   const out = { sizes: [] as number[], at: [] as number[], size };
@@ -3368,9 +3400,17 @@ export function orthogonalRange(box: Box): {
  *  where they are as narrow as they come. */
 export function leastWidthInside(box: Box): number {
   const { minWidth, boxSizing } = box.style;
-  if (typeof minWidth !== 'number') return 0;
+  // a percentage is of its containing block's width, a grid area's where
+  // it is a grid item (WPT's grid-auto-repeat-dynamic-001)
+  let base = 0;
+  if (minWidth !== AUTO && isPct(minWidth)) {
+    base = relativeWidthBase(box);
+    noteReadsContainingWidth(box);
+  }
+  const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
+  if (least === null || !Number.isFinite(least)) return 0;
   const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
-  return Math.max(0, minWidth - edges);
+  return Math.max(0, least - edges);
 }
 
 /**
