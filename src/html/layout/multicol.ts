@@ -54,6 +54,7 @@ import { rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_BOXES,
   GRID_TRACKS,
   COLUMN_LINES,
@@ -733,6 +734,19 @@ function gather(
       under = Math.max(under, child.y + child.height);
     }
     if (child.isFloat && !child.outOfFlow) {
+      // the room a float pushed to the next column left above it, which
+      // the box it is in starts with, and not with the float
+      const pushedFrom = PUSHED_FROM.get(child);
+      if (pushedFrom !== undefined) {
+        const top = child.y - Math.max(0, child.marginTop);
+        if (top - pushedFrom > EPS) {
+          const room = space(pushedFrom, top, null, into);
+          if (!parallel) {
+            first ??= room;
+            last ??= room;
+          }
+        }
+      }
       if (!floatBreaks(box, child)) {
         floatUnit(child, box, into);
         continue;

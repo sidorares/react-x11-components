@@ -4128,3 +4128,32 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test("a float that cannot break and does not fit what is left of its column goes to the next column's top", async () => {
+  // CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/tall-float-
+  // pushed-to-next-fragmentainer-003: the block it is in is cut where the
+  // column ends, and starts in the first
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="height:50px"></div>' +
+      '<div id="b" style="height:100px">' +
+      '<div id="f" style="float:left;break-inside:avoid;width:100%;height:100px"></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const f = boxOf(el, 'f');
+  assert.deepStrictEqual([f.x, f.y, f.height], [50, 0, 100], 'the float');
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'b') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 50, 50],
+      [50, 0, 50],
+    ],
+    'its block in both columns',
+  );
+});
