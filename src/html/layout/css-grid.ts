@@ -78,7 +78,9 @@ import {
   measureIntrinsicWidth,
   moveTo,
   ownLeastWidth,
+  noteReadsContainingWidth,
   percentBaseInside,
+  relativeWidthBase,
   takesPercentHeights,
   percentInset,
   percentOwn,
@@ -93,8 +95,6 @@ import {
   wholeAgain,
   widthThroughRatio,
   handedQuirk,
-  relativeWidthBase,
-  noteReadsContainingWidth,
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
