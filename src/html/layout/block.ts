@@ -5496,8 +5496,10 @@ function layoutBoxAt(
   }
   // a column wide while its content is laid out, for what reads the box
   // it is in rather than the width it is handed
-  // and about a box that spans them, in rows of columns (`layoutRows`)
-  const spanned = columns && columns.count > 1 ? spannedRows(box) : null;
+  // and about a box that spans them, in rows of columns (`layoutRows`):
+  // one column as much as more, a spanner the end of a set of columns that
+  // holds the floats before it (WPT's css-multicol/multicol-span-float-002)
+  const spanned = columns ? spannedRows(box) : null;
   const rows =
     columns && spanned
       ? layoutRows(box, ctx, columns, contentWidth, borderBoxWidth, spanned)

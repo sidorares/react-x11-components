@@ -4128,3 +4128,21 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test('a spanner in a container of one column comes under the floats before it', async () => {
+  // CSS Multi-column 1, 6.1; WPT's css-multicol/multicol-span-float-002:
+  // one column is a multicol container all the same, its spanner the end
+  // of a set of columns, which holds the floats in it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article style="column-count:1;width:300px">' +
+      '<div id="a" style="float:left;width:60px;height:20px">a</div>' +
+      '<div id="s" style="column-span:all;height:20px"></div>' +
+      '<div id="c" style="float:left;width:60px;height:20px">c</div>' +
+      '</article>',
+  );
+  const el = view(node);
+  const s = boxOf(el, 's');
+  assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
+  assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
+});
