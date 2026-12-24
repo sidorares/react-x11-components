@@ -16185,6 +16185,16 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // nor an item with none whose `::marker` rule may make one now: its
+        // `content` reads a custom property the restyle moved, say (WPT's
+        // css-pseudo/marker-computed-size), which only the builder sets
+        if (
+          style.display === 'list-item' &&
+          el &&
+          cascade.markerStyle(el, style)
+        ) {
+          return false;
+        }
         // a border of a table whose borders collapse is the grid's, chosen
         // once for the table from all that meets there (`collapseTable`):
         // another colour or style is another choice, which a build makes

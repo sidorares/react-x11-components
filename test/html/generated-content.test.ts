@@ -3148,6 +3148,29 @@ test('content takes an alternative text after a slash, which draws nothing and r
 });
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
+  "a list item with no marker makes one where a custom property its ::marker's content reads comes to say something",
+  async () => {
+    // the restyle in place took the item, which has no marker to set
+    // again, and the marker its rule now makes was never built (WPT's
+    // css-pseudo/marker-computed-size)
+    const page = await scriptedPage(
+      `<style>#t { --content: normal } #t::marker { content: var(--content) }</style>
+       <ul><li id="t" style="list-style-type: none"></li></ul>
+       <script>
+       var t = document.getElementById('t');
+       var before = getComputedStyle(t, '::marker').width;
+       t.style.setProperty('--content', "'foo' 'bar'");
+       var after = getComputedStyle(t, '::marker').width;
+       console.log('out ' + JSON.stringify([before, after]));</script>`,
+    );
+    const [before, after] = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    assert.equal(before, 'auto');
+    assert.notEqual(after, 'auto');
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
   'element.pseudo() hands a page one CSSPseudoElement a pseudo-element, whether or not it is generated, and its getBoxQuads() is the box it names',
   async () => {
     // CSS Pseudo-Elements 4, 4, and WPT's CSSPseudoElement-identity,
