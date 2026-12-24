@@ -5957,7 +5957,7 @@ function backdropRootOf(box: Box): Box | null {
     }
     if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
       for (const name of style.willChangeNames.split(',')) {
-        if (BACKDROP_ROOT_NAMES.has(name.trim())) return at;
+        if (BACKDROP_ROOT_NAMES.has(name.trim().toLowerCase())) return at;
       }
     }
   }
