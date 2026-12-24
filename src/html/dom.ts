@@ -3691,6 +3691,10 @@ class TreeHandler extends DomHandler {
    *  the `<html>` or the document, for a comment after the body (HTML
    *  13.2.6.1, "the appropriate place for inserting a node"). */
   place: { parent: ParentNode; before: ChildNode | null } | null = null;
+  /** Whether the parse is a document's (`DocumentParser` says so), where
+   *  foster parenting puts nothing in the document a document cannot
+   *  hold, and not a fragment's, whose root holds anything. */
+  inDocument: () => boolean = () => false;
 
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
@@ -3718,7 +3722,7 @@ class TreeHandler extends DomHandler {
       // that a document cannot hold: no text, and no second element (HTML
       // 13.2.6.1, "insert an element at the adjusted insertion location":
       // only where it is possible)
-      if (!fitsIn(place.parent, node)) {
+      if (this.inDocument() && !fitsIn(place.parent, node)) {
         this.lastNode = null;
         return;
       }
@@ -4161,7 +4165,7 @@ class Handler extends TreeHandler {
   ): void {
     const { parent, before } = place;
     // nothing is put in a document as text (13.2.6.1, "insert a character")
-    if (parent instanceof DomDocument) return;
+    if (parent instanceof DomDocument && this.inDocument()) return;
     const prev = before
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
@@ -5403,6 +5407,10 @@ export const BREAKS_OUT = new Set([
 class DocumentParser extends Parser {
   constructor(...args: ConstructorParameters<typeof Parser>) {
     super(...args);
+    // whether what it reads is a document's, whose root takes no text and
+    // one element, or a fragment's, whose root takes anything (`fitsIn`)
+    const cbs = (this as unknown as ParserInternals).cbs as unknown;
+    if (cbs instanceof TreeHandler) cbs.inDocument = () => !this._fragment;
     // a doctype the input ends in is emitted, in quirks mode (HTML
     // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
     // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none
