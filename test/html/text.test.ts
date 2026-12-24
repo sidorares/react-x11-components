@@ -13,6 +13,7 @@ import type {
 } from '../../src/html/layout/pretty.js';
 import type { TextRun } from '../../src/richtext/index.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { metricDeltaOf } from '../../src/html/font-tables.js';
 import { textOverflowMarkOf } from '../../src/html/css/style.js';
 import {
   boxOf,
@@ -670,6 +671,73 @@ metric(
   },
 );
 
+test("a variable face's underline offset and size move with its axes as its MVAR table says", () => {
+  // OpenType's MVAR: `undo` and `unds` are moved by an item variation store
+  // at the text's axis values, which fontkit applies to no `post` table
+  // (WPT's css-text-decor/text-decoration-thickness-from-font-variable)
+  const bytes = (n: number, write: (v: DataView) => void): Uint8Array => {
+    const b = new Uint8Array(n);
+    write(new DataView(b.buffer));
+    return b;
+  };
+  const tag = (v: DataView, at: number, t: string): void => {
+    for (let i = 0; i < 4; i++) v.setUint8(at + i, t.charCodeAt(i));
+  };
+  // one axis, UNDS, from 1 to 1000, at 1 by default
+  const fvar = bytes(16 + 20, (v) => {
+    v.setUint16(4, 16);
+    v.setUint16(8, 1);
+    v.setUint16(10, 20);
+    tag(v, 16, 'UNDS');
+    v.setInt32(20, 1 * 65536);
+    v.setInt32(24, 1 * 65536);
+    v.setInt32(28, 1000 * 65536);
+  });
+  // `unds` moved by 200 at the axis's top, in one region peaking there
+  const store = 20;
+  const mvar = bytes(store + 32, (v) => {
+    v.setUint16(6, 8);
+    v.setUint16(8, 1);
+    v.setUint16(10, store);
+    tag(v, 12, 'unds');
+    v.setUint16(store, 1);
+    v.setUint32(store + 2, 12);
+    v.setUint16(store + 6, 1);
+    v.setUint32(store + 8, 22);
+    // region list: one axis, one region from 0 through 1
+    v.setUint16(store + 12, 1);
+    v.setUint16(store + 14, 1);
+    v.setInt16(store + 16, 0);
+    v.setInt16(store + 18, 16384);
+    v.setInt16(store + 20, 16384);
+    // item data: one item, one word delta, region 0, delta 200
+    v.setUint16(store + 22, 1);
+    v.setUint16(store + 24, 1);
+    v.setUint16(store + 26, 1);
+    v.setUint16(store + 28, 0);
+    v.setInt16(store + 30, 200);
+  });
+  const tables: Record<string, Uint8Array> = { fvar, MVAR: mvar };
+  const face = {
+    fk: {
+      unitsPerEm: 1000,
+      directory: {
+        tables: Object.fromEntries(
+          Object.entries(tables).map(([k, t]) => [k, { length: t.length }]),
+        ),
+      },
+      _getTableStream: (t: string) =>
+        tables[t] ? { buffer: tables[t], pos: 0 } : null,
+    },
+  };
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1000 }), 200);
+  assert.ok(
+    Math.abs(metricDeltaOf(face, 'unds', { UNDS: 500.5 }) - 100) < 0.01,
+  );
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1 }), 0);
+  assert.strictEqual(metricDeltaOf(face, 'undo', { UNDS: 1000 }), 0);
+});
+
 test('text-decoration with a word it does not know is ignored, and draws every line it names', async () => {
   // CSS 2.1 4.2: the whole declaration goes, not the words after it
   const { node } = await render(
@@ -775,7 +843,12 @@ metric(
         '<p id="a"><u>sixteen</u></p>' +
         '<p id="b" style="font-size:40px"><u>forty ' +
         '<small style="font-size:10px">ten</small></u></p>' +
-        '<p id="c" style="font-size:9px"><u>nine</u></p>',
+        '<p id="c" style="font-size:9px"><u>nine</u></p>' +
+        // a block's line is drawn on the anonymous inline box around each
+        // block's own text, of that block's font, a span in it among it
+        // (WPT's text-decoration-subelements-004)
+        '<div style="font-size:40px;text-decoration:underline #ff0000">' +
+        '<p id="d" style="font-size:20px"><span>twenty</span> twenty</p></div>',
       600,
     );
     const el = view(node);
@@ -793,6 +866,15 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+    const twenty = rules('d');
+    assert.ok(twenty.length >= 1, 'the block underline is drawn');
+    for (const rule of twenty) {
+      assert.deepStrictEqual(
+        rule,
+        [1, 2],
+        'the paragraph’s, not the 40px box’s',
+      );
+    }
   },
 );
 
@@ -1611,6 +1693,42 @@ metric('text casts its shadows under it, the last first', async () => {
     `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
   );
 });
+
+metric(
+  "each stretch of a text's runs casts its shadow where it falls alone",
+  async () => {
+    // a shadow in each run's colour is cast a stretch at a time, clipped
+    // to where that stretch's shadow falls: the stretch moved by the
+    // offset. Clipped to the stretch and its shadow together, the second
+    // run's clip took in the shadow the first run's last glyph casts
+    // across it, drawn red (WPT's decorations-multiple-zorder)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
+        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
+        '<span style="color:red">red</span></p>',
+    );
+    const el = view(node);
+    const ops: PaintOp[] = [];
+    await fillsOf(el, ops);
+    const clips = ops.filter(
+      (op, i) =>
+        op.op === 'clip' &&
+        ops[i + 1]?.op === 'text' &&
+        (ops[i + 1] as { shadow?: unknown }).shadow,
+    ) as Extract<PaintOp, { op: 'clip' }>[];
+    const text = el.textContent();
+    const from = el.textCaretRect(text.indexOf('red'))!.x;
+    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
+    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
+    assert.ok(
+      red,
+      `the red stretch clipped from its shadow on: ${JSON.stringify(
+        clips.map((c) => [c.x, c.w]),
+      )}, ${from}..${to}`,
+    );
+    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+  },
+);
 
 metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',

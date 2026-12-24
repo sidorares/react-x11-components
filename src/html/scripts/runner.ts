@@ -69,7 +69,11 @@ import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import type { PageCsp } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
-import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
@@ -98,6 +102,7 @@ import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
 import {
   embedderPolicyOf,
+  embedderReportingOf,
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
@@ -527,6 +532,18 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
+    // a document in a window of no opener is referred by what sent the
+    // window here, under that document's policy (HTML 7.4.2.2; Referrer
+    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
+    // A popup's is its opener's (`WindowSlot`), and a frame's its own
+    if (!popup && !_link && _options.sentBy?.referrer) {
+      this.host.referrer =
+        determineReferrer(
+          _options.sentBy.referrer,
+          url,
+          _options.sentBy.referrerPolicy ?? '',
+        ) ?? '';
+    }
     const sent =
       arrival?.textDirective ??
       (sentBy ? { user: sentBy.user, initiator: sentBy.origin } : null);
@@ -542,6 +559,8 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.documentHeaders = headers;
+    // the compression dictionaries its response names (HTML 4.6.4)
+    this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
     this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
@@ -667,6 +686,10 @@ export class ScriptRunner {
       this.host.embedderPolicy = popup.creatorEmbedder;
     } else {
       this.host.embedderPolicy = embedderPolicyOf(headers, trustworthy(url));
+      this.host.embedderReporting = embedderReportingOf(
+        headers,
+        trustworthy(url),
+      );
     }
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
@@ -913,6 +936,17 @@ export class ScriptRunner {
         this.nestedFrame,
       );
       this.linkTop();
+      // a frame beside its own, of its origin-domain, behind a parent of
+      // another origin's: its global (`siblingOf`)
+      this.host.handSibling = (id) => {
+        const sibling = _link.parent.frameRealm(id);
+        return (
+          !!sibling &&
+          sibling !== this &&
+          this.host.sameOriginDomainWith(sibling.host) &&
+          this.engine.handOver(sibling.engine)
+        );
+      };
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
@@ -1625,8 +1659,13 @@ export class ScriptRunner {
     if (!module && request.element.attribs.nomodule !== undefined) return;
     if (!module && scriptForOther(request.element)) return;
     // a `src` that names nothing is the element's `error`, a task later
-    // (step 31.2)
-    if (scriptUrlOf(request.element) !== null && !request.src) {
+    // (step 31.2), and so is one that is no URL, which the host hands on
+    // as written where it does not parse: no fetch fails for it, and what
+    // its `error` handler writes has no insertion point
+    if (
+      scriptUrlOf(request.element) !== null &&
+      (!request.src || unparseable(request.src))
+    ) {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
@@ -2496,9 +2535,31 @@ export class ScriptRunner {
     // prepared once the scripts before it ran (`checkInline`)
     if (queued.checkInline && !this._inlineAllowed(request)) return;
     const element = this.host.idOf(request.element);
+    // where what it writes goes: after it, as the parser would have read it
+    // there, for a script the parser met and that is not `async` or `defer`
+    const { attribs } = request.element;
+    const writes =
+      parser &&
+      !(
+        request.src &&
+        (attribs.async !== undefined || attribs.defer !== undefined)
+      );
+    // its `load`, and the `error` of a fetch that failed, are fired as it
+    // is executed, while the parser's insertion point is where the script
+    // is (HTML's "execute the script element"): what a handler writes goes
+    // there
+    const fire = (type: 'load' | 'error'): void => {
+      const was = this.host.writing;
+      if (writes) this.host.writing = request.element;
+      try {
+        this.engine.call('__fire', [element, type]);
+      } finally {
+        this.host.writing = was;
+      }
+    };
     if (code === null) {
       this._options.log('error', `Failed to load the script ${request.src}.`);
-      this.engine.call('__fire', [element, 'error']);
+      fire('error');
       return;
     }
     if (queued.module) {
@@ -2536,15 +2597,6 @@ export class ScriptRunner {
     // an inline script's file is its document, as a browser names it in a
     // stack and an error event's `filename`
     const url = request.src ?? this.host.url;
-    // where what it writes goes: after it, as the parser would have read it
-    // there, for a script the parser met and that is not `async` or `defer`
-    const { attribs } = request.element;
-    const writes =
-      parser &&
-      !(
-        request.src &&
-        (attribs.async !== undefined || attribs.defer !== undefined)
-      );
     // a script whose errors are the page's to read no more than the script
     // is may not run where a name it looks up is the page's to read either
     if (queued.muted && this.engine.namesWatched()) {
@@ -2582,7 +2634,7 @@ export class ScriptRunner {
       this._executing = outer;
     }
     // a loader waits for a script it put in on its `load`
-    if (request.src) this.engine.call('__fire', [element, 'load']);
+    if (request.src) fire('load');
   }
 
   /** A script's source from the host, and what this document may have of
@@ -2792,4 +2844,16 @@ function laterHops(asked: string, loaded: LoadedScript | null): string[] {
   const final = loaded.url ?? asked;
   if (loaded.redirects?.length) return [...loaded.redirects.slice(1), final];
   return final === asked ? [] : [final];
+}
+
+/** Whether a script's `src`, as the host resolved it, is no URL at all: an
+ *  absolute URL is what the host hands on where it parses. */
+function unparseable(src: string): boolean {
+  try {
+    new URL(src);
+    return false;
+  } catch {
+    // relative where the document had no base to resolve it against
+    return /^[a-z][a-z0-9+.-]*:/i.test(src);
+  }
 }

@@ -362,6 +362,51 @@ test("an Early Hints response's preload is the entry of what the document asks f
   assert.deepEqual(asked, ['hinted.js']);
 });
 
+test('an Early Hints preload with no `as`, or one no destination is, preloads nothing, where it was asked for as a sheet', async () => {
+  const asked: string[] = [];
+  const doc = await hosted(
+    "<script>window.onload = function () { setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').length) }, 50) };</script>",
+    (url) => ok(url),
+    (request) => {
+      asked.push(`${request.kind}:${request.url.split('/').pop()}`);
+      return null;
+    },
+    {
+      earlyHints: [
+        ['link', '<bare.js>; rel=preload'],
+        ['link', '<odd.js>; rel=preload; as=invalid'],
+      ],
+    },
+  );
+  assert.equal(await doc.until((l) => l.includes('entries')), 'entries:0');
+  assert.deepEqual(asked, []);
+});
+
+test("a 103's preloads under another embedder policy than the final response's are let go, and a script the page asks for itself is held to the document's policy", async () => {
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "window.onload = function () { var s = document.createElement('script'); s.src = 'https://other.test/x.js'; s.onload = function () { setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.initiatorType }).join(',')) }, 20) }; document.body.appendChild(s) };" +
+      '</script>',
+    (url) => ok(url),
+    (request) => {
+      if (request.kind !== 'script') return null;
+      asked.push(`${request.url.split('/').pop()}:${!!request.requireCorp}`);
+      return { kind: 'script', text: '', url: request.url };
+    },
+    {
+      earlyHints: [
+        ['cross-origin-embedder-policy', 'unsafe-none'],
+        ['link', '<https://other.test/x.js>; rel=preload; as=script'],
+      ],
+      headers: [['cross-origin-embedder-policy', 'require-corp']],
+    },
+  );
+  assert.equal(await doc.until((l) => l.includes('entries')), 'entries:script');
+  // asked for once, by the element, under the final response's policy
+  assert.deepEqual(asked, ['x.js:true']);
+});
+
 test("a page's fetch and XMLHttpRequest are entries a PerformanceObserver hears", async () => {
   const doc = await hosted(
     '<script>' +

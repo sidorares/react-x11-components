@@ -222,6 +222,26 @@ test("Tab reaches a showing popover's contents straight after what showed it, an
   }
 });
 
+test('Tab reaches a popover straight after its invoker, before what the invoker holds', () => {
+  // whatwg/html#12871 (WPT's popover-focus-invoker-with-children): the
+  // popover's contents come after the invoker itself, and its children
+  // after them. They came after the invoker's children
+  const { byId, stops, id } = stopsIn(
+    '<div id="src" tabindex="0">src <span id="child" tabindex="0">c</span></div>' +
+      '<button id="after">after</button>' +
+      '<div id="pop" popover><button id="in">in</button></div>',
+  );
+  setPopoverOpen(byId.get('pop')!, true, byId.get('src')!);
+  const order: (string | null)[] = [];
+  let at: string | null = null;
+  for (let n = 0; n < 10; n += 1) {
+    at = id(stepFrom(stops, at === null ? null : byId.get(at)!, false));
+    if (at === null) break;
+    order.push(at);
+  }
+  assert.deepStrictEqual(order, ['src', 'in', 'child', 'after']);
+});
+
 test(':focus matches the hosts of the shadow trees that hold the focused element, and no host a slotted element is in', () => {
   const [root] = parseFragment(
     '<div><div id="outer"><span id="slotted">s</span>' +
@@ -333,6 +353,45 @@ test('Tab passes over a host that delegates its focus, and over all a host with 
   assert.deepStrictEqual(tour(true), ['after', 'inner', 'before']);
   // from inside a passed scope, on to what follows it
   assert.strictEqual(id(stepFrom(stops, byId.get('hidden')!, false)), 'after');
+});
+
+test('Tab from inside a host with a negative tabindex goes through what it holds, then to what follows it in tree order, a positive tabindex or not', () => {
+  // Chromium: what is out of the order goes on by tree order to the next
+  // that is in it, so a host of -1 among positive tabindexes is left for
+  // what comes after it and not for its scope's end (WPT's
+  // shadow-dom/focus-navigation/focus-with-negative-index)
+  const { byId, stops, id } = flatStopsIn(
+    '<div id="outer"><template shadowrootmode="open">' +
+      '<div id="first" tabindex="2"></div>' +
+      '<div id="neg" tabindex="-1">' +
+      '<template shadowrootmode="open">' +
+      '<div id="hidden2" tabindex="2"></div>' +
+      '<div id="hidden" tabindex="1"></div></template></div>' +
+      '<div id="next" tabindex="2"></div>' +
+      '<div id="last" tabindex="1"></div>' +
+      '</template></div>' +
+      '<div id="after" tabindex="0"></div>',
+  );
+  // through what the host holds first, by its own order
+  assert.strictEqual(
+    id(stepFrom(stops, byId.get('hidden')!, false)),
+    'hidden2',
+  );
+  assert.strictEqual(id(stepFrom(stops, byId.get('hidden2')!, false)), 'next');
+});
+
+test('Tab from a plain control with a negative tabindex goes on from where it is among what is not positive', () => {
+  // only a scope's owner moves: a control of -1 a script focused stays
+  // among the stops of no positive tabindex, so Tab from it is the next of
+  // those, and not the positive one after it in tree order
+  const { byId, stops, id } = flatStopsIn(
+    '<div id="first" tabindex="0"></div>' +
+      '<div id="skipped" tabindex="-1"></div>' +
+      '<div id="late" tabindex="3"></div>' +
+      '<div id="last" tabindex="0"></div>' +
+      '<div id="h"><template shadowrootmode="open"><i tabindex="0"></i></template></div>',
+  );
+  assert.strictEqual(id(stepFrom(stops, byId.get('skipped')!, false)), 'last');
 });
 
 test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {
@@ -1431,6 +1490,39 @@ metric(
         )
       : '';
     assert.strictEqual(chosen, '[true,false]', 'Apple is chosen');
+  },
+);
+
+metric(
+  'the option a customizable drop-down’s picker focuses as it opens is ringed where the keyboard opened it and not where a script did',
+  async () => {
+    // WPT's select-appearance-fallback-*: a script's showPicker() after a
+    // press opens the picker with its selected option focused and no ring
+    // round it, as Chrome draws it; Enter on the select rings it
+    const { el, focused } = await renderBetween(
+      '<style>.b,.b::picker(select){appearance:base-select}</style>' +
+        '<select class="b" id="d"><option id="oa" selected>Apple</option>' +
+        '<option id="ob">Banana</option></select>',
+    );
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await act();
+    };
+    const select = [...elementsIn(el.document as unknown as DocElement)].find(
+      (e) => e.attribs.id === 'd',
+    )!;
+    await act(async () => {
+      assert.ok(el.interactive!.showPicker(select), 'a script opens it');
+    });
+    await settle();
+    assert.strictEqual(focused(), 'oa', 'the selected option has the focus');
+    assert.strictEqual(outlineOf(el, 'oa')[0], 'none', 'and no ring');
+    await userEvent.key(XK_ESCAPE);
+    await settle();
+    assert.strictEqual(focused(), 'd');
+    await userEvent.key(XK_RETURN);
+    await settle();
+    assert.strictEqual(focused(), 'oa', 'Enter opens it, the option focused');
+    assert.strictEqual(outlineOf(el, 'oa')[0], 'auto', 'and ringed');
   },
 );
 
