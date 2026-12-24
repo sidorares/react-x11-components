@@ -372,6 +372,21 @@ test("a frame's about:blank a script wrote a script into keeps the page's polici
   assert.equal(await until(s, 'frame eval'), 'EvalError');
 });
 
+test('a sandbox set as the frame goes in is none of the document its navigation brings', async () => {
+  // HTML 7.4.2.2, "navigate": the container's sandboxing flags as the
+  // navigation begins (WPT's sandbox-navigation-timing)
+  const s = await scene(
+    `${script(`
+      const f = document.createElement('iframe');
+      f.src = '${FRAME}';
+      document.body.append(f);
+      f.sandbox = 'allow-scripts';
+    `)}`,
+    { [FRAME]: script(`console.log('own origin', self.origin);`) },
+  );
+  assert.equal(await until(s, 'own origin'), new URL(FRAME).origin);
+});
+
 test('a sandbox with no allow-scripts runs nothing, and its noscript is what it shows', async () => {
   const s = await scene(
     `<iframe id=f sandbox="allow-same-origin" src="${FRAME}"></iframe>${script(`
