@@ -24,6 +24,12 @@ export interface LegendPlace {
   /** How far down from the fieldset's top its border and background are
    *  drawn: through the middle of a legend taller than the border. */
   shift: number;
+  /** Whether the room is in its frame's bottom border: a `vertical-lr`
+   *  fieldset, laid out as `vertical-rl` and put back across after, whose
+   *  block start is its frame's bottom then (`reflectFrame`). The legend is
+   *  laid out at the top and put back across the border box, and `shift`
+   *  is from the bottom. */
+  flipped: boolean;
 }
 
 /** Each fieldset's legend as its last layout placed it. */
@@ -32,6 +38,12 @@ export const LEGEND_PLACE = new WeakMap<Box, LegendPlace>();
 /** Whether any layout has placed a legend, which the hot paths ask before
  *  looking a box up. */
 export const legendsPlaced = { any: false };
+
+/** The legend a fieldset's layout placed apart from what it holds, which
+ *  a flex or grid fieldset's items leave out (`placeLegend`). */
+export function legendPlacedIn(box: Box): Box | undefined {
+  return legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+}
 
 /** The legends placed as a fieldset's rendered legend: each establishes a
  *  formatting context of its own. */
