@@ -6970,3 +6970,24 @@ test("a word no calculation reads makes a property's math function no value of i
     null,
   );
 });
+
+test('a missing component carries into another space as Chrome carries it, in a relative colour and a mix', () => {
+  // CSS Color 4, 12.2's analogous components, and the groups Chrome
+  // carries besides (WPT's color-computed-none)
+  const cases: [string, string][] = [
+    // red, green and blue from one RGB space to another
+    ['rgb(from rgb(none 50 100) r g b)', 'color(srgb none 0.196078 0.392157)'],
+    // a lightness into HSL's, and a hue a grey has none of
+    ['hsl(from lch(20 none 180) h s l)', 'hsl(none none 18.9376%)'],
+    // `a` and `b` both missing are a missing chroma
+    ['hsl(from lab(50 none none) h s l)', 'hsl(none none 46.6327%)'],
+    // HWB's whiteness and blackness are HSL's saturation and lightness
+    ['hsl(from hwb(180 none none) h s l)', 'hsl(180 none none)'],
+    // all missing is all missing
+    ['color-mix(in lab, hsl(none none none))', 'lab(none none none)'],
+    ['lab(from oklab(0.5 none 0.1) l a b)', 'lab(42.2213 none 47.3951)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.strictEqual(colorFormText(value), want, value);
+  }
+});
