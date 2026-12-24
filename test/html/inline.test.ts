@@ -2163,3 +2163,23 @@ test('text-fit scales each line’s text to fill it, by one factor or a line’s
     (await measure('', floated)).spans,
   );
 });
+
+metric(
+  'an inline box that closes right after a forced break ends on the line it ends',
+  async () => {
+    // its padding and border with its last content, as Blink and Gecko
+    // place a close tag after a <br> (WPT's CSS2 content-175)
+    const fill = async (inner: string) => {
+      const { node } = await render(
+        '<p style="margin:0"><span style="background:#0000ff;padding-right:16px">' +
+          inner +
+          '</span></p>',
+      );
+      return (await fillsOf(view(node))).filter((f) => f.style === '#0000ff');
+    };
+    const broken = await fill('abc<br>');
+    const whole = await fill('abc');
+    assert.strictEqual(broken.length, 1, 'one fragment');
+    assert.strictEqual(broken[0].w, whole[0].w, 'as wide as with no break');
+  },
+);

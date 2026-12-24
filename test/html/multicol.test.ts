@@ -84,6 +84,32 @@ const placed = (el: ReturnType<typeof view>, id: string, from: string) => {
   ]);
 };
 
+test("a break in a box's last child's bottom margin truncates it, and the box ends at the column's foot", async () => {
+  // CSS Fragmentation 3, 5.2; WPT's css-break/trailing-child-margin-000:
+  // nothing of the margin goes on into the next column, so a forced break
+  // at its top is none
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div id="a" style="display:flow-root">' +
+      '<div style="height:70px;margin-bottom:50px"></div></div>' +
+      '<div id="b" style="break-before:column;height:100px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'a') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [[0, 0, 100]],
+    'the box',
+  );
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 0], 'what follows it');
+});
+
 test('the blocks of a multicol container are set in its columns, as tall as balances them', async () => {
   // Five blocks of 20px, 10px of margin about each: 160px of content, its
   // first and last margins in it, over two columns is 80px a column. The
@@ -4129,28 +4155,102 @@ metric(
   },
 );
 
-test("a break in a box's last child's bottom margin truncates it, and the box ends at the column's foot", async () => {
-  // CSS Fragmentation 3, 5.2; WPT's css-break/trailing-child-margin-000:
-  // nothing of the margin goes on into the next column, so a forced break
-  // at its top is none
+test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
+  // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
+  // and multicol-table-cell-001: a cell is a block container, and its
+  // lines are set in its columns
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="c" style="display:table-cell;font:20px/1 monospace;' +
+      'column-count:3;column-gap:0;orphans:1;widows:1">P<br>A<br>S</div>',
+  );
+  const c = boxOf(view(node), 'c') as unknown as Box;
+  const lines = c.lines ?? [];
+  assert.deepStrictEqual(
+    lines.map((l) => l.y),
+    [0, 0, 0],
+    'side by side',
+  );
+  assert.ok(lines[0].x < lines[1].x && lines[1].x < lines[2].x, 'one a column');
+  assert.strictEqual(c.height, 20, 'one line tall');
+});
+
+test("a float that cannot break and does not fit what is left of its column goes to the next column's top", async () => {
+  // CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/tall-float-
+  // pushed-to-next-fragmentainer-003: the block it is in is cut where the
+  // column ends, and starts in the first
   const { node } = await render(
     '<style>body{margin:0}</style>' +
       '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
-      '<div id="a" style="display:flow-root">' +
-      '<div style="height:70px;margin-bottom:50px"></div></div>' +
-      '<div id="b" style="break-before:column;height:100px"></div>' +
-      '</div>',
+      '<div style="height:50px"></div>' +
+      '<div id="b" style="height:100px">' +
+      '<div id="f" style="float:left;break-inside:avoid;width:100%;height:100px"></div>' +
+      '</div></div>',
   );
   const el = view(node);
+  const f = boxOf(el, 'f');
+  assert.deepStrictEqual([f.x, f.y, f.height], [50, 0, 100], 'the float');
   assert.deepStrictEqual(
-    COLUMN_PIECES.get(boxOf(el, 'a') as never)?.map((p) => [
+    COLUMN_PIECES.get(boxOf(el, 'b') as never)?.map((p) => [
       p.x,
       p.y,
       p.height,
     ]),
-    [[0, 0, 100]],
-    'the box',
+    [
+      [0, 50, 50],
+      [50, 0, 50],
+    ],
+    'its block in both columns',
   );
-  const b = boxOf(el, 'b');
-  assert.deepStrictEqual([b.x, b.y], [50, 0], 'what follows it');
+});
+
+test('a float `break-inside: avoid` cannot keep whole, taller than a column, breaks where it stands', async () => {
+  // WPT's css-break/float-007: the float goes on from where the block
+  // before it ends, and what follows it from where it ends
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:4;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="height:70px"></div>' +
+      '<div id="f" style="float:left;break-inside:avoid;width:100%;height:150px"></div>' +
+      '<div id="r" style="display:flow-root;width:100%;height:180px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const pieces = (id: string) =>
+    COLUMN_PIECES.get(boxOf(el, id) as never)?.map((p) => [p.x, p.y, p.height]);
+  assert.deepStrictEqual(
+    pieces('f'),
+    [
+      [0, 70, 30],
+      [25, 0, 100],
+      [50, 0, 20],
+    ],
+    'the float',
+  );
+  assert.deepStrictEqual(
+    pieces('r'),
+    [
+      [50, 20, 80],
+      [75, 0, 100],
+    ],
+    'what follows it',
+  );
+});
+
+test('a spanner in a container of one column comes under the floats before it', async () => {
+  // CSS Multi-column 1, 6.1; WPT's css-multicol/multicol-span-float-002:
+  // one column is a multicol container all the same, its spanner the end
+  // of a set of columns, which holds the floats in it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article style="column-count:1;width:300px">' +
+      '<div id="a" style="float:left;width:60px;height:20px">a</div>' +
+      '<div id="s" style="column-span:all;height:20px"></div>' +
+      '<div id="c" style="float:left;width:60px;height:20px">c</div>' +
+      '</article>',
+  );
+  const el = view(node);
+  const s = boxOf(el, 's');
+  assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
+  assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });

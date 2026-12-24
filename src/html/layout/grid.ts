@@ -4,6 +4,7 @@
 // the grid — the two have to agree on where a cell is.
 import { AUTO, isPct } from '../css/values.js';
 import { MATH_ROLES } from './math-boxes.js';
+import { COLUMN_PIECES } from './boxes.js';
 import type { Box } from './boxes.js';
 
 export interface Cell {
@@ -186,6 +187,67 @@ export function columnPartArea(
   const layer = group ? grid.columnGroups : grid.columnBoxes;
   if (!layer.includes(box)) return null;
   return columnArea(box, layer, grid.rows, grid.cells);
+}
+
+/**
+ * The boxes a `<col>` or a `<colgroup>` measures as where columns cut its
+ * table, one a piece of the table (CSSOM View 6.1's fragments; WPT's
+ * css-multicol/getclientrects-005): across its columns as its cells are
+ * set in each piece, and down the rows in that piece. Null where the
+ * table's rows are in one piece, or for any other box.
+ */
+export function columnPartPieces(
+  box: Box,
+): { x: number; y: number; width: number; height: number }[] | null {
+  const display = box.style.display;
+  const group = display === 'table-column-group';
+  if (!group && display !== 'table-column') return null;
+  let table = box.parent;
+  if (table?.style.display === 'table-column-group') table = table.parent;
+  if (table?.kind !== 'table') return null;
+  const grid = tableGrid(table);
+  const layer = group ? grid.columnGroups : grid.columnBoxes;
+  const first = layer.indexOf(box);
+  const last = layer.lastIndexOf(box);
+  if (first < 0) return null;
+  const rectsOf = (b: Box) =>
+    COLUMN_PIECES.get(b) ?? [
+      { x: b.x, y: b.y, width: b.width, height: b.height },
+    ];
+  // where the column starts and ends across a row, from its cells' first
+  // pieces and their rows'
+  let left = NaN;
+  let right = NaN;
+  for (const cell of grid.cells) {
+    const row = grid.rows[cell.row];
+    if (!row) continue;
+    const at = rectsOf(cell.box)[0];
+    const from = rectsOf(row)[0];
+    if (cell.column === first && Number.isNaN(left)) left = at.x - from.x;
+    if (cell.column + cell.colSpan - 1 === last && Number.isNaN(right)) {
+      right = at.x + at.width - from.x;
+    }
+  }
+  if (!(right > left)) return null;
+  // the rows' pieces by the column of the multicol each is in
+  const pieces = new Map<number, { x: number; top: number; bottom: number }>();
+  for (const row of grid.rows) {
+    for (const r of rectsOf(row)) {
+      const key = Math.round(r.x);
+      const at = pieces.get(key);
+      if (at) {
+        at.top = Math.min(at.top, r.y);
+        at.bottom = Math.max(at.bottom, r.y + r.height);
+      } else pieces.set(key, { x: r.x, top: r.y, bottom: r.y + r.height });
+    }
+  }
+  if (pieces.size < 2) return null;
+  return [...pieces.values()].map((p) => ({
+    x: p.x + left,
+    y: p.top,
+    width: right - left,
+    height: p.bottom - p.top,
+  }));
 }
 
 /**
