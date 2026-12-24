@@ -16851,6 +16851,26 @@ test('a fragment scrolls to the element whose id is the fragment as written befo
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'a%20b|c d');
 });
 
+test('a fragment of bytes that are no UTF-8 decodes to U+FFFD, a BOM kept, and scrolls to that id', async () => {
+  // HTML 7.4.6.3, step 2: "UTF-8 decode without BOM" of the percent-decoded
+  // fragment (WPT's fragment-and-encoding-2)
+  const doc = await hosted(
+    '<p id="out"></p><div id="\ufffd"></div><div id="\ufeff\ufffd"></div>' +
+      '<script>' +
+      'var r = [];' +
+      'Element.prototype.scrollIntoView = function () { r.push(escape(this.id)); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "%C2"; location.hash = "%EF%BB%BF%C2";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '%uFFFD|%uFEFF%uFFFD',
+  );
+});
+
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
   // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
   // WPT's *_too_many_calls tests look for
