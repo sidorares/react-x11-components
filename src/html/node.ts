@@ -713,6 +713,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -11613,6 +11614,30 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y, origin);
     const at = tree && this._unitsAt(local.x, local.y, origin);
     return tree && at !== null ? pointOfUnit(tree, at) : null;
+  }
+
+  /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
   }
 
   /**

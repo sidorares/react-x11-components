@@ -1368,6 +1368,36 @@ metric(
 );
 
 metric(
+  'a caret from a point in a text area just put in is where its lines put it, before any widget answers',
+  async () => {
+    // a script that puts a text area in and asks in the same task finds it
+    // laid out and no widget over it, which answered offset 0 wherever the
+    // point was (WPT's shadow-dom/Document-caretPositionFromPoint, whose
+    // text area wraps "12345678" at four characters a line)
+    const page = await scriptedPage(
+      '<style>textarea{font:20px/1 monospace;border:none;padding:0}</style>' +
+        '<div id="c"></div><div style="height:300px"></div><script>' +
+        'const c = document.getElementById("c");' +
+        'const at = (p) => p && [p.offsetNode.nodeName, p.offset];' +
+        'onload = async () => { await new Promise((go) => setTimeout(go, 100));' +
+        '  c.innerHTML = "<textarea rows=3 cols=4>12345678\\n901234567890</textarea>";' +
+        '  const r = c.firstChild.getBoundingClientRect();' +
+        '  const line = r.height / 3, ch = line * 0.6;' +
+        '  console.log("caret " + JSON.stringify([' +
+        '    at(document.caretPositionFromPoint(r.left + 1, r.top + line * 1.5)),' +
+        '    at(document.caretPositionFromPoint(r.left + ch * 1.2, r.bottom - line / 2)),' +
+        '  ])); };' +
+        '</script>',
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('caret')), [
+      ['TEXTAREA', 4],
+      ['TEXTAREA', 10],
+    ]);
+    page.result.unmount();
+  },
+);
+
+metric(
   'a press on a button starts no selection, and one on text beside it does',
   async () => {
     // Blink starts none from a button, and leaves the selection where it was
