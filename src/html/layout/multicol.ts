@@ -949,9 +949,21 @@ function gather(
       child.style.boxDecorationBreak === 'clone' || sizedByItems(child)
         ? 0
         : Math.max(0, child.borderBottom + child.padBottom);
-    if (bottom - foot > span[1].bottom + EPS && !sizedByItems(child)) {
+    // and what of that is its last child's bottom margin is a margin a
+    // break truncates (CSS Fragmentation 3, 5.2), as one between two boxes
+    // is: no room a break carries on into the next column, so the box ends
+    // at the foot of the column the break is in (`MARGIN_TAILS`; WPT's
+    // css-break/trailing-child-margin-000)
+    const margin = marginTail(child, span[1].bottom);
+    if (margin > span[1].bottom + EPS) {
+      MARGIN_TAILS.set(child, { from: span[1].bottom, to: margin });
+    } else MARGIN_TAILS.delete(child);
+    if (
+      bottom - foot > Math.max(span[1].bottom, margin) + EPS &&
+      !sizedByItems(child)
+    ) {
       span[1] = clipped(
-        space(span[1].bottom, bottom - foot, null, into),
+        space(Math.max(span[1].bottom, margin), bottom - foot, null, into),
         itemClip,
         stay,
       );
@@ -1271,6 +1283,24 @@ function edgedSlices(
       : null;
   const last = foot > EPS ? unit(bottom - foot, bottom, false) : null;
   return [(first ?? middle ?? last)!, (last ?? middle ?? first)!];
+}
+
+/** The boxes the room under whose content starts with their last child's
+ *  bottom margin, by where that margin starts and ends down the strip: no break
+ *  carries that margin on into the next column (`gather`). */
+const MARGIN_TAILS = new WeakMap<Box, { from: number; to: number }>();
+
+/** Where the bottom margin of a box's last child in the flow ends down the
+ *  strip, where that child ends at `under`, what the box's content ends at
+ *  as gathered: `under` where there is none. */
+function marginTail(box: Box, under: number): number {
+  if (box.lines?.length) return under;
+  let last: Box | null = null;
+  for (const child of box.children) if (flows(child)) last = child;
+  if (!last || last.marginBottom <= EPS) return under;
+  const end = last.y + last.height;
+  if (Math.abs(end - under) > EPS) return under;
+  return Math.min(end + last.marginBottom, box.contentY + box.contentHeight);
 }
 
 /** How much taller a box's content box is than what it holds needs, its
@@ -4286,7 +4316,31 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // content runs on past its column (`cutRowsNested`)
       !(NESTED_ROWS.has(box) && flowReach(box) > to.room(first) + EPS)
     ) {
+      // one whose last child's bottom margin a break falls in is one piece,
+      // the rest of that margin truncated (`MARGIN_TAILS`)
+      const tail = MARGIN_TAILS.get(box);
+      const foot = to.room(first);
+      const end = box.y + box.height;
+      const top = box.y;
       shift(box, first, to);
+      if (
+        tail &&
+        tail.to >= end - EPS &&
+        tail.from <= foot + EPS &&
+        end > foot + EPS
+      ) {
+        COLUMN_PIECES.set(box, [
+          {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: foot - top,
+            wholeY: box.y,
+            wholeHeight: box.height,
+          },
+        ]);
+        columned.any = true;
+      }
       return;
     }
   }
@@ -4425,6 +4479,18 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
           ? hung
           : to.room(c);
       let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // a box whose last child's bottom margin a break falls in ends at the
+      // column's foot, the rest of the margin truncated (`MARGIN_TAILS`)
+      const tail = MARGIN_TAILS.get(box);
+      if (
+        c === last &&
+        tail &&
+        tail.to >= end - EPS &&
+        tail.from <= foot + EPS &&
+        end > foot + EPS
+      ) {
+        until = foot;
+      }
       // what overflows a box that ends it sooner for the breaks goes on at
       // the top of the next column with what is left of its height, as a
       // browser's fragment carries it on: the flow after the box may start
