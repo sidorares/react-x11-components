@@ -4789,6 +4789,8 @@ class Builder {
     }
     box.parent = null;
     fixUp(box, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     return this._subtree([box]);
   }
 
@@ -4883,6 +4885,8 @@ class Builder {
       into.children.unshift(held);
     }
     fixUp(into, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     if (into.children[0] !== before) return null;
     into.children.shift();
     const boxes = into.children;
@@ -4890,6 +4894,28 @@ class Builder {
     const built = this._subtree(boxes);
     built.ranFrom = ranFrom;
     return built;
+  }
+
+  /** Turn the subgrids orthogonal to their grids onto their grids' axes
+   *  (`transposeSubgrid`), once the fix-up has wrapped their text: what it
+   *  wrapped is an item in its subgrid's writing mode, orthogonal to the
+   *  axes it is laid out in, as its other items are, and has a frame. */
+  private _transposeAll(): void {
+    for (const box of this._transposed) {
+      transposeSubgrid(box);
+      for (const child of box.children) {
+        if (
+          !child.el &&
+          !child.pseudo &&
+          child.kind === 'block' &&
+          child.style.writingMode !== 'horizontal-tb' &&
+          !this._orthogonal.includes(child)
+        ) {
+          this._orthogonal.push(child);
+        }
+      }
+    }
+    this._transposed = [];
   }
 
   /** Whether what was just built can be built apart from what is around it
@@ -4900,7 +4926,6 @@ class Builder {
     return (
       !this._scopes.escapedRead &&
       !this._orthogonal.length &&
-      !this._transposed.length &&
       !this._foreign &&
       !this._firstLine
     );
@@ -4995,23 +5020,7 @@ class Builder {
     const cascade = this._options.cascade;
     const anonymous = anonymousStyles(cascade.initial);
     fixUp(rootBox, anonymous);
-    for (const box of this._transposed) {
-      transposeSubgrid(box);
-      // what the fix-up wrapped of its text is an item in its writing mode,
-      // which is orthogonal to the axes it is laid out in, as its own
-      // items are
-      for (const child of box.children) {
-        if (
-          !child.el &&
-          !child.pseudo &&
-          child.kind === 'block' &&
-          child.style.writingMode !== 'horizontal-tb' &&
-          !this._orthogonal.includes(child)
-        ) {
-          this._orthogonal.push(child);
-        }
-      }
-    }
+    this._transposeAll();
     const later = this._turnBack.size ? new Set(this._turnBack.keys()) : null;
     for (const box of this._orthogonal) {
       makeFrame(
