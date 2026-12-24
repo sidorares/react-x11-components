@@ -1438,6 +1438,11 @@ export class AnimationTimeline {
       if (animated?.has(field)) continue;
       if (!wasNow()) break;
       if (wasAnimated?.has(field)) continue;
+      // `currentColor` before and after is the same computed value, which
+      // starts none, however the colour it comes to moved (CSS Color 4,
+      // 4.5: a transition runs on computed values; WPT's
+      // currentcolor-animation-001)
+      if (keptCurrentColor(was, a, field)) continue;
       const from = fieldOf(was, field);
       const to = fieldOf(a, field);
       if (same(from, to)) continue;
@@ -2458,6 +2463,20 @@ function fieldOf(
   return isCustom(field)
     ? ((style.custom as CustomProps | null)?.get(field) ?? null)
     : colorEnd(style, field);
+}
+
+/** Whether a field is the keyword `currentColor` in both styles, which is
+ *  one computed value whatever the colour each comes to. */
+function keptCurrentColor(
+  was: Record<string, unknown> | null,
+  now: Record<string, unknown>,
+  field: string,
+): boolean {
+  return (
+    field !== 'color' &&
+    was?.[field] === 'currentColor' &&
+    now[field] === 'currentColor'
+  );
 }
 
 /** Whether a style's custom property `field` is attr()-tainted. */
