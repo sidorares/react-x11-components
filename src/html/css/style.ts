@@ -2313,6 +2313,11 @@ export interface RootLook {
   /** Which scheme the palette is — what `@media (prefers-color-scheme)`
    *  is answered from. */
   colorScheme: 'light' | 'dark';
+  /** What the selection is lit in where no `::selection` says otherwise
+   *  (`HtmlProps.selectionColor`), which is the palette's `Highlight`: a
+   *  browser lights a selection in `Highlight`, and a page that paints
+   *  its own in it matches (WPT's system-color-hightlights-vs-getSelection). */
+  selection?: string;
   /** The scheme `color-scheme: normal` is drawn in, the user agent's
    *  default (`HtmlProps.defaultColorScheme`): the palette's, where it is
    *  missing. */
