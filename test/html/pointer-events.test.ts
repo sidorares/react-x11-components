@@ -997,3 +997,22 @@ test("a disabled customizable drop-down's picker does not open on a press", asyn
   for (let i = 0; i < 20 && !p.log.length; i++) await p.step();
   assert.deepEqual(p.log, ['open false']);
 });
+
+test('a popover that is fullscreen cannot be shown as a popover', async () => {
+  // HTML 6.12, "check popover validity", its fullscreen flag (WPT's
+  // popover-top-layer-combinations): it showed, in the top layer twice
+  const p = await page(
+    '<style>body{margin:0}#b{width:100px;height:50px}</style>' +
+      '<button id="b">b</button><div id="p" popover>p</div><script>' +
+      'const pop = document.getElementById("p");' +
+      'document.getElementById("b").onclick = () => pop.requestFullscreen().then(() => {' +
+      '  try { pop.showPopover(); console.log("shown " + pop.matches(":popover-open")); }' +
+      '  catch (e) { console.log(e.name + " " + pop.matches(":popover-open")); }' +
+      '});</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  for (let i = 0; i < 20 && !p.log.length; i++) await p.step();
+  assert.deepEqual(p.log, ['InvalidStateError false']);
+});
