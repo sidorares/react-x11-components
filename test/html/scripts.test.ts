@@ -1586,6 +1586,36 @@ test("what a box decides in a written frame's document is read as the view that 
   );
 });
 
+test("a length the cascade resolves in a frame's document is read as an animation a page sought fills it, before the view lays it out again", async () => {
+  // the view's box is from its last layout, which a page's seek since has
+  // not been laid out into: a length the cascade worked out is read from
+  // it (WPT's css-animations/responsive/fill-forwards-viewport-units)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:200px;height:200px" srcdoc="' +
+      '<style>@keyframes g { from { width: 10vw } to { width: 50vw } }' +
+      ' #t { width: 0; height: 10px; animation: g 100s forwards linear }</style>' +
+      '<div id=t></div>"></iframe><script>' +
+      'document.getElementById("f").onload = async function () {' +
+      '  var w = this.contentWindow, t = this.contentDocument.getElementById("t");' +
+      '  var a = t.getAnimations()[0];' +
+      '  a.currentTime = 100000; await a.finished;' +
+      '  await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });' +
+      '  document.getElementById("out").textContent = w.getComputedStyle(t).width;' +
+      '};' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '100px',
+    logs.join('\n'),
+  );
+});
+
 test('an AudioContext in a frame its policy holds is interrupted while the frame is hidden, and runs as it shows', async () => {
   // WICG's iframe media pausing, Chrome's `interrupted` state: a frame whose
   // `allow` turns `media-playback-while-not-visible` off
