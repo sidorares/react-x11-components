@@ -1,5 +1,6 @@
 // The offset properties a passive record keeps (`passive-properties.ts`)
-// that an animation or a transition runs (CSS Motion Path 1, 3): each entry
+// that an animation or a transition runs (CSS Motion Path 1, 3), and
+// `baseline-shift`, a length-percentage as `offset-distance` is: each entry
 // of the record mixed and added by its own type, in the computed form the
 // record keeps it in, which is what a page reads back. The record is one
 // field of a style (`passive`), so what mixes is the record, an entry at a
@@ -14,6 +15,9 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   'offset-anchor',
   'offset-position',
   'offset-path',
+  // a length-percentage as `offset-distance` is, a keyword going over
+  // whole (CSS Inline 3, 4.4)
+  'baseline-shift',
 ]);
 
 /**
@@ -135,7 +139,8 @@ function mixEntry(
   switch (name) {
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
-    case 'offset-distance': {
+    case 'offset-distance':
+    case 'baseline-shift': {
       const x = lengthPct(a);
       const y = lengthPct(b);
       return x && y ? lengthPctText(mixLength(x, y, q)) : undefined;
@@ -167,7 +172,8 @@ function addEntry(
   value: string,
 ): string | undefined {
   switch (name) {
-    case 'offset-distance': {
+    case 'offset-distance':
+    case 'baseline-shift': {
       const x = lengthPct(under);
       const y = lengthPct(value);
       return x && y ? lengthPctText(addLength(x, y)) : undefined;
@@ -375,6 +381,7 @@ const INITIAL: Record_ = {
   'offset-anchor': 'auto',
   'offset-position': 'normal',
   'offset-path': 'none',
+  'baseline-shift': '0px',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is
