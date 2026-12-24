@@ -107,6 +107,31 @@ test('the blocks of a multicol container are set in its columns, as tall as bala
   assert.strictEqual(at(el, 'after', 'm')[1], 110, 'what follows it');
 });
 
+test('what is positioned in the columns is clipped in each by the box around it that clips, and the columns it fills are ruled', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-109: an `overflow-x: clip`
+  // box of no height in the first column, and a box positioned in it 300px
+  // tall cut into the three columns. The clip goes on in each column, as
+  // the box that clips does, and the columns it fills hold something, so
+  // the rules are drawn between them
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:3;width:100px;column-rule:20px solid #00ff00;' +
+      'gap:20px;column-fill:auto;height:100px"><div style="overflow-x:clip">' +
+      '<div style="position:relative"><div style="position:absolute;' +
+      'width:100%;height:300px;background:#00ff00"></div></div></div></div>',
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  for (const x of [10, 30, 50, 70, 90]) {
+    const [r, g, b] = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + 50,
+      width: 1,
+      height: 1,
+    });
+    assert.deepStrictEqual([r, g, b], [0, 255, 0], `green at ${x}`);
+  }
+});
+
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
   // two columns of 80px, 40px apart: the rule on the gap's middle, 300,
   // as tall as the columns
