@@ -3403,6 +3403,20 @@ test('a light-dark() branch of none is an image of transparency where an image g
   assert.strictEqual(image('b'), null);
 });
 
+test('a counter-reset in a slot reaches what follows the slot', async () => {
+  // a slot makes no box, and Blink's counters go by the boxes (WPT's
+  // css-lists/counter-slot-order-scoping)
+  const { node } = await render(
+    '<style>.c{counter-increment:n}.c::before{content:counter(n)}</style>' +
+      '<div><template shadowrootmode="open">' +
+      '<style>.c{counter-increment:n}.c::before{content:counter(n)}</style>' +
+      '<div class="c">a</div><slot name="r"></slot><div class="c">b</div>' +
+      '</template><div slot="r" style="counter-reset:n">r</div></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(text.includes('1b'), text);
+});
+
 test('a content with counter(c, none) in it is no value, and generates nothing', async () => {
   // `none` is no counter style's name (CSS Lists 3, 4.1), so the cascade
   // drops the declaration as el.style does (WPT's CSS2 content-counter-001)

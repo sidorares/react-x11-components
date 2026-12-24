@@ -2685,6 +2685,28 @@ test("a module's error is told before its element's load, one that did not parse
   );
 });
 
+test("a run of characters a frame's parser flushes into a text already there is told as replace data", async () => {
+  // HTML 13.2.6.1, "insert a character" (WPT's
+  // parser-text-node-coalescing-and-mutations)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument; d.open(); d.write("<!DOCTYPE html><div id=t>");' +
+      'var t = d.getElementById("t"), recs = [];' +
+      'var o = new MutationObserver(function (l) { recs.push.apply(recs, l); });' +
+      'o.observe(t, {childList: true, characterData: true, characterDataOldValue: true, subtree: true});' +
+      // an ignored end tag flushes the run before it, as a write's end does
+      'd.write("one"); d.write(" two</span> three"); d.write(" four</div>"); d.close();' +
+      'recs.push.apply(recs, o.takeRecords());' +
+      'document.getElementById("out").textContent = recs.map(function (r) { return r.type + ":" + r.oldValue; }).join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'childList:null|characterData:one|characterData:one two|characterData:one two three',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page sees what the parser puts in the document after its first script, as mutation records', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -12720,6 +12742,24 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'application/xhtml+xml|||true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a lone surrogate is no character of XML, and innerHTML in an XML document refuses it', async () => {
+  // XML 1.0, 2.2 (WPT's xml-innerHTML-unpaired-surrogate)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var x = new DOMParser().parseFromString("<html xmlns=\'http://www.w3.org/1999/xhtml\'></html>", "application/xhtml+xml");' +
+      'var out = [];' +
+      'try { x.documentElement.innerHTML = "\\uD800"; out.push("no"); } catch (e) { out.push(e.name); }' +
+      'x.documentElement.innerHTML = "\\uD83D\\uDD25"; out.push(x.documentElement.textContent === "\\uD83D\\uDD25");' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'SyntaxError|true',
     doc.logs.join('\n'),
   );
 });
