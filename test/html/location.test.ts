@@ -98,6 +98,20 @@ test('a location member called on anything else is a TypeError', async () => {
   ]);
 });
 
+test("a document's location is its own, one getter and setter for every document", async () => {
+  // HTML 3.1.1, `[LegacyUnforgeable]` (WPT's document_location)
+  const out = await inPage(
+    `var a = Object.getOwnPropertyDescriptor(new Document(), 'location');
+     var b = Object.getOwnPropertyDescriptor(document, 'location');
+     return [
+       a.get === b.get, a.set === b.set, b.enumerable, b.configurable,
+       'location' in Document.prototype, document.location === location,
+       document.implementation.createHTMLDocument('').location,
+     ];`,
+  );
+  assert.deepEqual(out, [true, true, true, false, false, true, null]);
+});
+
 test('a URL that does not parse is a SyntaxError from href, assign() and replace(), and the address stays', async () => {
   const out = await inPage(
     `${TRY}
