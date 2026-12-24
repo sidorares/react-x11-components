@@ -1200,8 +1200,9 @@ function Tab(props: {
       // there as its links do: a popup's form submitted in its `onload` went
       // nowhere (WPT's navigation-in-onload)
       onSubmit: (submission) => {
-        if (/^_blank$/i.test(submission.target)) props.open(submission.url);
-        else if (!main && /^(_self)?$/i.test(submission.target)) {
+        if (/^_blank$/i.test(submission.target)) {
+          props.open(submission.url, undefined, submission.source);
+        } else if (!main && /^(_self)?$/i.test(submission.target)) {
           load(
             submission.url,
             undefined,

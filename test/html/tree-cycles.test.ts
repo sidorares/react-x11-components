@@ -79,6 +79,32 @@ test('a template content refuses what holds its template, across boundaries', as
   ]);
 });
 
+test("a template's content is its document's inert template document's, and goes with the template to another's", async () => {
+  // WPT's template-content-hierarcy and node-document-changes: the content
+  // was the document's own, so it said `ownerDocument === document`, and a
+  // template adopted elsewhere left its content in the document
+  const logs = await logsOf(
+    '<template id="tmpl"><template id="inner"><i></i></template><b></b></template>' +
+      '<script>' +
+      'var t = tmpl, inert = t.content.ownerDocument, inner = t.content.firstChild;' +
+      "console.log('own', inert !== document, inert === t.content.firstChild.ownerDocument," +
+      " inert === inner.content.ownerDocument, inert === document.createElement('template').content.ownerDocument);" +
+      'var d1 = document.implementation.createHTMLDocument(), d2 = document.implementation.createHTMLDocument();' +
+      "var other = d2.createElement('template'); d2.body.appendChild(t);" +
+      "console.log('moved', t.content.ownerDocument === other.content.ownerDocument," +
+      ' t.content.ownerDocument !== d2, t.content.lastChild.ownerDocument === other.content.ownerDocument,' +
+      ' inner.content.ownerDocument === other.content.ownerDocument);' +
+      "var bare = d1.createElement('template'); console.log('blank', bare.content.ownerDocument !== d1);" +
+      "console.log('done')</script>",
+  );
+  assert.deepEqual(logs, [
+    'own true true true true',
+    'moved true true true true',
+    'blank true',
+    'done',
+  ]);
+});
+
 test('a frame moved into the document it shows does not take the page down', async () => {
   const logs = await logsOf(
     '<div id="d"><iframe id="i"></iframe><template id="t"> </template></div>' +

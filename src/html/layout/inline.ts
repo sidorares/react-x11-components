@@ -3245,8 +3245,28 @@ function linesOf(
     }
     const forced = breakBefore(segment.runs, first.end);
     if (forced && hung.total) holdHung();
-    close(forced);
     const advanced = advance(items, index, offset, first.end);
+    // the end of an inline box that closes right after a forced break is on
+    // the line the break ends, its padding and border with it, as Blink and
+    // Gecko place a close tag there (WPT's CSS2 content-175)
+    if (forced && advanced.offset === 0) {
+      while (advanced.index < items.length) {
+        const next = items[advanced.index];
+        if (next.kind !== 'edge' || next.side !== 'end') break;
+        placePending(band.left);
+        const placed: EdgePlacement = {
+          box: next.box,
+          side: 'end',
+          x: band.left + open.x,
+          width: next.width,
+        };
+        open.edges.push(placed);
+        open.order.push({ kind: 'edge', at: open.x, item: placed });
+        open.x += next.width;
+        advanced.index += 1;
+      }
+    }
+    close(forced);
     index = advanced.index;
     offset = advanced.offset;
   }
