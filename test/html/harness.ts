@@ -1579,7 +1579,9 @@ export function baselinesOf(el: HtmlViewNode, id: string) {
 
 /** The document text of each line a paragraph was laid out in. */
 export function lineTextsOf(el: HtmlViewNode, id: string): string[] {
-  const text = el.textContent();
+  // a line's places are in the drawn text, which holds what a selection
+  // does not take as well (`drawnText`)
+  const text = drawnText(el);
   return linesOf(el, id).map((line) =>
     line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
   );
