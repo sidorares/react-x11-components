@@ -15315,6 +15315,36 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   );
 });
 
+test('a selectedcontent in a select nested in another select is disabled, and neither select updates it', async () => {
+  // HTML 4.10.17: "recalculate a selectedcontent element's disabledness"
+  // makes one with two selects around it disabled, and "update a select's
+  // descendant selectedcontent elements" passes over a disabled one. The
+  // outer select's update put its option in the inner one's, and the inner
+  // one's insertion its own (WPT's selectedcontent-nested-select)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="outer"><button><selectedcontent id="oc"></selectedcontent></button>
+       <option>one</option><option id="two">two</option></select>
+     <script>
+       const outer = document.getElementById('outer');
+       const inner = document.createElement('select');
+       const button = document.createElement('button');
+       const ic = document.createElement('selectedcontent');
+       ic.textContent = 'untouched';
+       button.appendChild(ic);
+       inner.appendChild(button);
+       inner.appendChild(new Option('inner'));
+       outer.appendChild(inner);
+       const r = [ic.textContent];
+       document.getElementById('two').selected = true;
+       r.push(document.getElementById('oc').textContent, ic.textContent);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'untouched|two|untouched', doc.logs.join('\n'));
+});
+
 test("the language a content-language meta sets stays the document's once the meta is taken out, until another sets one", async () => {
   // HTML 4.2.5.3: the pragma-set default language is set as the `<meta>`
   // goes in, by the parser or a script, and nothing unsets it (WPT's
