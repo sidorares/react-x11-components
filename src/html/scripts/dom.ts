@@ -35002,10 +35002,15 @@ export function installDom(
           ['submit', 'image', 'reset'].includes(owner.type))
           ? owner.type
           : '';
-      if (role && !isDisabled(owner)) {
+      // and only a button that did one of those handles the click: one that
+      // did nothing, with no form or of type button, leaves it to the link
+      // around it, as every engine has it (whatwg/html#10032; WPT's
+      // controls-inside-link-activation.tentative), decided as the
+      // listeners have run
+      if (role && !isDisabled(owner) && owner.form && role !== 'button') {
         const form = owner.form;
-        if (form && role === 'reset') form._resetForm();
-        else if (form && role !== 'button') {
+        if (role === 'reset') form._resetForm();
+        else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
@@ -35030,9 +35035,15 @@ export function installDom(
       // the element whose activation it is: the target, or the nearest
       // element around it that has one
       for (const at of path) {
+        // a control that handled nothing is passed over (above), and so is
+        // a label with no control as the listeners leave it
+        if (at instanceof HTMLButtonElement || at instanceof HTMLInputElement) {
+          continue;
+        }
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
-          if (control && control !== target && !control.contains(target)) {
+          if (!control) continue;
+          if (control !== target && !control.contains(target)) {
             control.click();
             control.focus?.();
           }
@@ -35043,13 +35054,7 @@ export function installDom(
         if (isHyperlink(at) && at.isContentEditable) continue;
         if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
-        if (
-          isHyperlink(at) ||
-          at instanceof HTMLButtonElement ||
-          at instanceof HTMLInputElement
-        ) {
-          break;
-        }
+        if (isHyperlink(at)) break;
       }
       return true;
     } finally {
