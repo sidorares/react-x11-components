@@ -603,6 +603,7 @@ export function installDom(
     'lastModified',
     'byId',
     'byTag',
+    'xmlDocument',
     'byTagNS',
     'byClass',
     'lookupNamespace',
@@ -2859,6 +2860,9 @@ export function installDom(
   const runHandler = (target: Any, self: Any, event: Any): void => {
     const handler = handlerOf(target, event._type);
     if (typeof handler !== 'function') return;
+    // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
+    // the event handler processing algorithm, checks the callback's global)
+    if (!callbackRuns(handler)) return;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
@@ -2903,6 +2907,13 @@ export function installDom(
     }
   };
 
+  /** Whether a target's listeners may run: its relevant global is no
+   *  window whose document is not fully active (DOM 2.10, "inner invoke";
+   *  whatwg/dom#1084). Made further down, with the frames. */
+  let listenersRun = (_target: Any): boolean => true;
+  /** Whether a listener's callback may run: the same of the global of the
+   *  realm it is of, a frame's that was removed or navigated away from. */
+  let callbackRuns = (_fn: Any): boolean => true;
   const invoke = (
     step: PathStep,
     event: Any,
@@ -2937,7 +2948,7 @@ export function installDom(
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
-    if (!capture && !listeners.some((l) => l.handler)) {
+    if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
       runHandler(target, self, event);
       if (event._stopNow) {
         event._type = modern;
@@ -2948,7 +2959,11 @@ export function installDom(
     for (const l of listeners) {
       if (l.capture !== capture) continue;
       if (!list!.includes(l)) continue;
+      // asked at each listener, since one may remove the frame the target
+      // or the next callback is of
+      if (!listenersRun(target)) break;
       if (l.handler) runHandler(target, self, event);
+      else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
@@ -12167,7 +12182,10 @@ export function installDom(
     }
     getElementsByTagName(tag: Any): Any {
       const name = str(tag);
-      return liveCollection(() => wrapAll(call('byTag', this._id, name)));
+      // whether the name is matched without case is the document's as the
+      // list is made, adopted elsewhere or not (DOM 4.2.6.2)
+      const xml = call('xmlDocument', this._id) ? '1' : '0';
+      return liveCollection(() => wrapAll(call('byTag', this._id, name, xml)));
     }
     getElementsByClassName(names: Any): Any {
       const classes = str(names);
@@ -12819,6 +12837,68 @@ export function installDom(
    *  white space, NUL, `/`, `=` or `>` in it. */
   const validAttributeName = (n: string): boolean =>
     n.length > 0 && !/[\t\n\f\r \u0000/=>]/.test(n);
+  /** A valid element local name (DOM 4.9): one that starts with an ASCII
+   *  letter and has no ASCII white space, NUL, `/` or `>` in it, or one
+   *  that starts with `:`, `_` or past ASCII and has nothing in it but
+   *  those, ASCII letters and digits, `-` and `.`. ASCII white space is
+   *  five characters, and JavaScript's `\s` many more. */
+  const validElementName = (n: string): boolean =>
+    /^[A-Za-z][^\t\n\f\r \u0000/>]*$/.test(n) ||
+    /^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(n);
+  /** A valid namespace prefix (DOM 4.9). */
+  const validPrefix = (n: string): boolean =>
+    n.length > 0 && !/[\t\n\f\r \u0000/>]/.test(n);
+  /** DOM's "validate and extract" (4.9) of a namespace and a qualified
+   *  name, for an element or an attribute: the namespace, the prefix and
+   *  the local name, or a DOMException. */
+  /** Elements `createElement` made in an XML document with a colon in
+   *  their name, which is their local name, with no prefix (DOM 4.5). */
+  const UNPREFIXED = new WeakSet<object>();
+  const validateAndExtract = (
+    namespace: Any,
+    qualified: string,
+    context: 'element' | 'attribute',
+  ): { ns: string | null; prefix: string | null; local: string } => {
+    const ns =
+      namespace === null || namespace === undefined || namespace === ''
+        ? null
+        : str(namespace);
+    const colon = qualified.indexOf(':');
+    const prefix = colon < 0 ? null : qualified.slice(0, colon);
+    const local = colon < 0 ? qualified : qualified.slice(colon + 1);
+    if (
+      (prefix !== null && !validPrefix(prefix)) ||
+      !(context === 'element' ? validElementName : validAttributeName)(local)
+    ) {
+      throw new DOMException(
+        `The qualified name provided ('${qualified}') contains the invalid name-start character.`,
+        'InvalidCharacterError',
+      );
+    }
+    if (
+      (prefix !== null && ns === null) ||
+      (prefix === 'xml' && ns !== XML_NS) ||
+      (qualified === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS_NS)
+    ) {
+      throw new DOMException(
+        `The namespace and the qualified name ('${qualified}') do not go together.`,
+        'NamespaceError',
+      );
+    }
+    return { ns, prefix, local };
+  };
+  /** XML 1.0's `Name` production (2.3): a `NameStartChar`, then
+   *  `NameChar`s, which a processing instruction's target is held to (DOM
+   *  4.5, `createProcessingInstruction()`). */
+  const XML_NAME = new RegExp(
+    '^[:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D' +
+      '\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF' +
+      '\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}]' +
+      '[-.0-9\\u00B7\\u0300-\\u036F\\u203F\\u2040:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6' +
+      '\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F' +
+      '\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}]*$',
+    'u',
+  );
   class DOMTokenList {
     constructor() {
       throw new TypeError('Illegal constructor');
@@ -13736,8 +13816,10 @@ export function installDom(
     /** Its qualified name, upper-cased where it is HTML's in an HTML
      *  document (DOM 4.9). */
     get tagName(): string {
-      if (this._ns === undefined) return this._name.toUpperCase();
-      return this._ns === HTML_NS && !this.ownerDocument?._type
+      // upper case for an HTML element in an HTML document, whichever made
+      // it: one adopted into an XML document is as it is written (DOM 4.9)
+      return (this._ns === undefined || this._ns === HTML_NS) &&
+        !this.ownerDocument?._type
         ? this._name.toUpperCase()
         : this._name;
     }
@@ -13745,14 +13827,17 @@ export function installDom(
       return this.tagName;
     }
     get localName(): string {
-      if (this._ns === undefined) return this._name;
+      if (this._ns === undefined || UNPREFIXED.has(this)) return this._name;
       return this._name.slice(this._name.indexOf(':') + 1);
     }
     get namespaceURI(): string | null {
       return this._ns === undefined ? HTML_NS : this._ns;
     }
     get prefix(): string | null {
-      const colon = this._ns === undefined ? -1 : this._name.indexOf(':');
+      const colon =
+        this._ns === undefined || UNPREFIXED.has(this)
+          ? -1
+          : this._name.indexOf(':');
       return colon < 0 ? null : this._name.slice(0, colon);
     }
     // `REFLECTED`'s
@@ -13982,6 +14067,7 @@ export function installDom(
     }
     setAttributeNS(ns: Any, name: Any, value: Any): void {
       const qualified = str(name);
+      validateAndExtract(ns, qualified, 'attribute');
       const colon = qualified.indexOf(':');
       // an existing attribute of the name, whatever its prefix, is the one
       // set; a name without a namespace has no use for one
@@ -15093,6 +15179,7 @@ export function installDom(
         if (v === null || v === undefined) {
           ariaExplicit.get(this)?.delete(attr);
           this.removeAttribute(attr);
+          call('ariaElements', this._id, attr, null);
           return;
         }
         // a `sequence<Element>` (Web IDL 3.2.20): an iterable, each an element
@@ -15110,6 +15197,13 @@ export function installDom(
         let held = ariaExplicit.get(this);
         if (!held) ariaExplicit.set(this, (held = new Map()));
         held.set(attr, elements);
+        // and the host, whose name computation reads them
+        call(
+          'ariaElements',
+          this._id,
+          attr,
+          elements.map((el) => el._id).join(','),
+        );
       },
       enumerable: true,
       configurable: true,
@@ -20192,6 +20286,10 @@ export function installDom(
     'OfflineAudioContext',
     // what it parses is at its own document's URL (DOM Parsing 2.1)
     'DOMParser',
+    // the URL it is made with, or redirects to, is parsed against its own
+    // document's base (Fetch 6.4, 6.5)
+    'Request',
+    'Response',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20213,7 +20311,13 @@ export function installDom(
     'AudioContext',
     'OfflineAudioContext',
     'DOMParser',
+    'Request',
+    'Response',
   ];
+  /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
+   *  URL, which a frame window's own runs with its document as the current
+   *  settings object's. */
+  const BASED_STATICS: Record<string, string[]> = { Response: ['redirect'] };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -20236,6 +20340,26 @@ export function installDom(
     Object.defineProperty(OfWindow, 'name', { value: name });
     Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
     Object.setPrototypeOf(OfWindow, Ctor);
+    for (const key of BASED_STATICS[name] ?? []) {
+      const of = Ctor[key];
+      const own = {
+        [key](this: Any, ...args: Any[]): Any {
+          const was = constructingIn;
+          constructingIn = docOf();
+          try {
+            return Reflect.apply(of, this === OfWindow ? Ctor : this, args);
+          } finally {
+            constructingIn = was;
+          }
+        },
+      }[key];
+      markNative(own);
+      Object.defineProperty(OfWindow, key, {
+        value: own,
+        writable: true,
+        configurable: true,
+      });
+    }
     OfWindow.prototype = Object.create(Ctor.prototype, {
       constructor: { value: OfWindow, writable: true, configurable: true },
     });
@@ -20283,6 +20407,8 @@ export function installDom(
    *  `on…` handlers and listeners are kept on, which a navigation that
    *  leaves the document tells (`documentTree`). */
   const frameTargets = new WeakMap<object, Any>();
+  /** The document each frame window's target was last the window of. */
+  const TARGET_DOCUMENTS = new WeakMap<object, Any>();
   frameTargetOf = (doc) => frameTargets.get(doc) ?? null;
   const frameSessionOf = (frame: Any, doc: Any, target: Any): Any => {
     let made = frameSessions.get(doc);
@@ -20761,6 +20887,7 @@ export function installDom(
         target._listeners = Object.create(null);
       }
       frameTargets.set(doc, target);
+      TARGET_DOCUMENTS.set(target, doc);
       // shown once it is the frame's, which it is only once it is in
       if (!last.initial) doc._pageShowing = true;
       last.doc = doc;
@@ -21219,6 +21346,7 @@ export function installDom(
     });
     frameWindows.set(doc, win);
     frameTargets.set(doc, target);
+    TARGET_DOCUMENTS.set(target, doc);
     const initial = call('frameInitialBlank', frame._id) === true;
     // a frame's document is put in once it has loaded, and is shown from
     // then on (HTML 7.4.6.5): its initial `about:blank` is never
@@ -21298,6 +21426,9 @@ export function installDom(
    * scripts write to.
    */
   const linkedFrames = new Map<number, Any>();
+  /** The globals of the realms of this page's linked frames, by their
+   *  `Function` (`__linkFrame`). */
+  const FOREIGN_GLOBALS = new WeakMap<object, Any>();
   /** Where this realm is a frame's: the global of the realm it is in, which
    *  is null where that is another origin's, the window that stands for
    *  that here, and its frame's id there. */
@@ -23936,6 +24067,9 @@ export function installDom(
         data: state.data,
         how,
         filter,
+        // the user space its filter objects are in, as Chromium runs them:
+        // a shadow under a turn falls the way the drawing is turned
+        matrix: [...this._matrix],
         ctxFilter,
         em: this._state[FONT_SIZE],
         // a layer opened under a transform with no inverse draws nothing,
@@ -23980,7 +24114,14 @@ export function installDom(
       if (!(width > 0 && height > 0) || !layer.drawn) return;
       for (const text of [layer.filter, layer.ctxFilter]) {
         if (!text || text === 'none') continue;
-        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+        pixels =
+          this._runFilter(
+            state,
+            pixels,
+            text,
+            layer.em,
+            text === layer.filter ? layer.matrix : undefined,
+          ) ?? pixels;
       }
       const changed = RASTER.image(
         state,
@@ -24009,6 +24150,7 @@ export function installDom(
       pixels: Uint8ClampedArray,
       filter: string,
       em: number,
+      matrix?: readonly number[],
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
@@ -24041,7 +24183,9 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}`,
+        },${-pad},${-pad},${width},${height}${
+          matrix ? `,${matrix.join(',')}` : ''
+        }`,
         base64OfBytes(
           new Uint8Array(input.buffer, input.byteOffset, input.length),
         ),
@@ -35814,14 +35958,7 @@ export function installDom(
       // an XML document keeps the name's case, and makes it in no
       // namespace but XHTML's (DOM 4.5, `createElement`)
       const name = this._type ? str(tag) : str(tag).toLowerCase();
-      // a valid element local name (DOM 4.9): one that starts with a
-      // letter and has no white space, NUL, `/` or `>` in it, or one that
-      // starts with `:`, `_` or past ASCII and has nothing in it but
-      // those, letters, digits, `-` and `.` — `_` is one
-      if (
-        !/^[A-Za-z][^\s\0/>]*$/.test(name) &&
-        !/^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(name)
-      ) {
+      if (!validElementName(name)) {
         throw new DOMException(
           `The tag name provided ('${name}') is not a valid name.`,
           'InvalidCharacterError',
@@ -35847,6 +35984,8 @@ export function installDom(
         if (made) return made;
       }
       const el = wrap(Number(call('create', 'element', name, this._id, ns)));
+      // its name is its local name, a colon in it or not (DOM 4.5)
+      if (ns && name.includes(':')) UNPREFIXED.add(el);
       pinRegistry(el, registry);
       // an element of no definition yet keeps its `is` value (DOM 4.9), which
       // a later definition upgrades it by and its markup writes
@@ -35856,34 +35995,12 @@ export function installDom(
     /** An element in a namespace, its name a qualified one (DOM 4.5,
      *  "validate and extract"). */
     createElementNS(namespace: Any, qualifiedName: Any, options?: Any): Any {
-      const ns =
-        namespace === null || namespace === undefined || namespace === ''
-          ? null
-          : str(namespace);
       const qualified = str(qualifiedName);
-      const colon = qualified.indexOf(':');
-      const prefix = colon < 0 ? null : qualified.slice(0, colon);
-      const local = colon < 0 ? qualified : qualified.slice(colon + 1);
-      if (
-        (prefix !== null && !/^[^\s\0/>]+$/.test(prefix)) ||
-        (!/^[A-Za-z][^\s\0/>]*$/.test(local) &&
-          !/^[:_\u0080-\uffff][\w\-.:\u0080-\uffff]*$/.test(local))
-      ) {
-        throw new DOMException(
-          `The qualified name provided ('${qualified}') contains the invalid name-start character.`,
-          'InvalidCharacterError',
-        );
-      }
-      if (
-        (prefix !== null && ns === null) ||
-        (prefix === 'xml' && ns !== XML_NS) ||
-        (qualified === 'xmlns' || prefix === 'xmlns') !== (ns === XMLNS_NS)
-      ) {
-        throw new DOMException(
-          `The namespace and the qualified name ('${qualified}') do not go together.`,
-          'NamespaceError',
-        );
-      }
+      const { ns, prefix, local } = validateAndExtract(
+        namespace,
+        qualified,
+        'element',
+      );
       const own = documentRegistryOf(this);
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
@@ -35913,8 +36030,9 @@ export function installDom(
       return wrap(Number(call('create', 'text', str(data), this._id)));
     }
     createAttribute(name: Any): Any {
-      const n = str(name).toLowerCase();
-      if (!/^[^\s\0/=>"']+$/.test(n)) {
+      // in ASCII lower case in an HTML document alone (DOM 4.5)
+      const n = this._type ? str(name) : str(name).toLowerCase();
+      if (!validAttributeName(n)) {
         throw new DOMException(
           `The localName provided ('${n}') contains an invalid character.`,
           'InvalidCharacterError',
@@ -35928,14 +36046,9 @@ export function installDom(
     // Types sink is told apart by
     createAttributeNS(ns: Any, name: Any): Any {
       const n = str(name);
-      if (!/^[^\s\0/=>"']+$/.test(n)) {
-        throw new DOMException(
-          `The qualified name provided ('${n}') contains an invalid character.`,
-          'InvalidCharacterError',
-        );
-      }
+      const extracted = validateAndExtract(ns, n, 'attribute');
       const attr = new Attr(n, null);
-      attr._ns = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      attr._ns = extracted.ns;
       attr._doc = this;
       return attr;
     }
@@ -35960,7 +36073,7 @@ export function installDom(
     createProcessingInstruction(target: Any, data: Any): Any {
       const name = str(target);
       const text = str(data);
-      if (!/^[^\s\0/=>"']+$/.test(name) || text.includes('?>')) {
+      if (!XML_NAME.test(name) || text.includes('?>')) {
         throw new DOMException(
           `The target provided ('${name}') is not a valid name, or the data contains '?>'.`,
           'InvalidCharacterError',
@@ -39019,6 +39132,62 @@ export function installDom(
       at = wrap(Number(call('frameElement', at._id)))?.ownerDocument;
     }
     return false;
+  };
+  /** Whether this realm's own document is fully active: not left by a
+   *  navigation, and, where a frame shows it, in a frame still in its
+   *  document. A realm no frame shows asks the host nothing. */
+  let realmFramed: boolean | null = null;
+  const realmActive = (): boolean => {
+    // a document being unloaded hears its unload's events, a removed
+    // frame's `pagehide` and `visibilitychange` among them, as its last
+    if (document._unloadCounter > 0) return true;
+    if (document._unloaded) return false;
+    realmFramed ??= Number(call('frameElement', document._id)) > 0;
+    return !realmFramed || call('fullyActive') !== false;
+  };
+  /** A node's relevant global is its node document's (an adopted node goes
+   *  with its document): a frame's document's, of this realm's, is fully
+   *  active all the way up; any other is this realm's own, as a document
+   *  `createHTMLDocument` made is. */
+  const documentRuns = (doc: Any): boolean => {
+    if (!doc || doc === document) return realmActive();
+    if (doc._unloadCounter > 0) return true;
+    const frame = Number(call('frameElement', doc._id));
+    return frame > 0 ? activeToTheTop(doc) : realmActive();
+  };
+  listenersRun = (target: Any): boolean => {
+    if (target instanceof Node) {
+      return documentRuns(
+        target.nodeType === 9 ? target : target.ownerDocument,
+      );
+    }
+    const doc = targetWindows.has(target) && TARGET_DOCUMENTS.get(target);
+    return doc ? documentRuns(doc) : realmActive();
+  };
+  callbackRuns = (fn: Any): boolean => {
+    if (fn === null || (typeof fn !== 'object' && typeof fn !== 'function')) {
+      return true;
+    }
+    const made = FUNCTION_WINDOWS.get(fn);
+    if (made) return listenersRun(made);
+    let F: Any;
+    try {
+      const proto = Object.getPrototypeOf(fn);
+      F =
+        typeof fn === 'function'
+          ? proto?.constructor
+          : proto?.constructor?.constructor;
+    } catch {
+      return true;
+    }
+    if (typeof F !== 'function' || F === Function) return true;
+    const global = FOREIGN_GLOBALS.get(F);
+    if (!global) return true;
+    try {
+      return global.__fullyActiveHere() !== false;
+    } catch {
+      return false;
+    }
   };
   /** A document's child navigables' containers, in tree order, which its
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
@@ -43242,7 +43411,11 @@ export function installDom(
       });
     }
     static redirect(url: Any, status: Any = 302): Any {
-      const to = new URL(str(url), location.href).href;
+      // parsed against the current settings object's API base URL: a frame
+      // window's own `Response`'s is that window's document
+      // (`windowConstructor`)
+      const to = new URL(str(url), str((constructingIn ?? document).baseURI))
+        .href;
       const code = Number(status);
       if (![301, 302, 303, 307, 308].includes(code)) {
         throw new RangeError(
@@ -43922,10 +44095,12 @@ export function installDom(
       // the API base URL: a worker's, or the document's, which an initial
       // `about:blank` has of whoever made it (HTML 4.2.3, "fallback base
       // URL"), as the host resolves a window's URLs (`windowBase`)
+      // a frame window's own `Request` resolves against that window's
+      // document, the current settings object's (`windowConstructor`)
       let base = workerLocation
         ? str(workerLocation.href)
-        : str(document.baseURI);
-      if (!workerLocation && /^about:/i.test(base)) {
+        : str((constructingIn ?? document).baseURI);
+      if (!workerLocation && !constructingIn && /^about:/i.test(base)) {
         base = str(call('windowBase'));
       }
       // every member of the dictionary is read once, as Web IDL converts
@@ -73908,6 +74083,14 @@ export function installDom(
     enumerable: false,
     writable: false,
   });
+  // whether this realm's document is fully active, which another realm asks
+  // of a listener's callback of this one's (`callbackRuns`)
+  Object.defineProperty(G, '__fullyActiveHere', {
+    value: () => realmActive(),
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
   // a shadow root another realm of this group asks this one to attach with
   // one of its registries (`attachShadow`): its host handed across, and the
   // root, its elements and their upgrades this realm's
@@ -73978,7 +74161,14 @@ export function installDom(
         frameApart(frame, String(call('frameLocation', frame._id)), false);
         frameLocations.delete(frame);
       }
-      linkedFrames.set(Number(id), handed());
+      const global = handed();
+      linkedFrames.set(Number(id), global);
+      // its functions' realm, which a listener's callback is asked about
+      // (`callbackRuns`), known by its `Function` as it was handed over
+      try {
+        const F = global?.Function;
+        if (typeof F === 'function') FOREIGN_GLOBALS.set(F, global);
+      } catch {}
       crossLinked.delete(Number(id));
     }
     return true;

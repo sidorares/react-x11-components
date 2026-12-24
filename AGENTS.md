@@ -5343,6 +5343,14 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+**What a relative colour's origin and a mix read is the conversion's, not
+what is drawn** (`exactOf`, `Rgba.exact`): a Lab or Oklab lightness at an
+end of its range is white or black to draw, and its channels past sRGB's
+gamut to the colour made from it, as `hsl()` and `hwb()` keep theirs
+unclamped there. So **anything new that reads an `Rgba`'s channels for a
+computed value reads `exactOf`**, and a `none` a colour holds goes on into
+an analogous component of the space it is read in (`ANALOGOUS`), or a mix
+in `hwb` gives a missing hue a value.
 What `el.style` keeps of a relative colour is what was written, whichever
 function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
@@ -7831,7 +7839,11 @@ closes a way out a DOM binding opens by accident:
   filter objects come to `<filter>` markup the host runs
   (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
   what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas).
+  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  space, the transform there was as it opened (`layer.matrix`), and **a
+  filter primitive's offset goes through the whole matrix** (`offsetOf`),
+  never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
+  the left, as Chromium draws it and as a turned SVG element's does.
   **A `float16` canvas keeps what `putImageData` put past its gamut**
   (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
   floats beside it are what `getImageData` reads back there, unclamped and

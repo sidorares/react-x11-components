@@ -3,7 +3,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
+import { act, cleanup, fireEvent, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
 import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
@@ -1274,6 +1274,36 @@ metric(
   },
 );
 
+metric(
+  'a copy across a collapsed space after nowrap text takes the space alone',
+  async () => {
+    // the space of no advance a line breaks at, where the space after a
+    // `nowrap` element's own collapsed, is the engine's: what the document
+    // holds, and a copy of all of it, is the text as written, with no
+    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
+        '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
+        '<span style="white-space:nowrap">12345 </span> </span>67890</div>',
+    );
+    const el = view(node);
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      ['12345', '67890'],
+      'still a break',
+    );
+    assert.strictEqual(el.textContent(), '12345 67890');
+    await act(async () => {
+      fireEvent.mouseDown(node, {});
+      fireEvent.mouseUp(node, {});
+    });
+    await act(async () => {
+      fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+    });
+    assert.strictEqual(node.selectedText(), '12345 67890', 'a copy');
+  },
+);
+
 metric('a nowrap element does not break at its hyphens', async () => {
   // CSS Text 3, 5.1: no break inside an element that does not wrap, at a
   // space or anywhere else. Its spaces were held; a hyphen was still a
@@ -1395,6 +1425,23 @@ metric(
     );
   },
 );
+
+metric('tabs a pre-wrap line ends on hang past it', async () => {
+  // each kept tab is a space spaced out to its stop, in a run of its own,
+  // and the engine hung only the last run's white space: the first of two
+  // tabs took room, and `X<wbr>X` broke at the `<wbr>` though `XX` fits
+  // (WPT's pre-wrap-tab-005 and -006, over ntk 8.30.6)
+  const { node } = await render(
+    '<style>body{margin:0}div{margin:0;font:10px monospace;width:12.5px;' +
+      'white-space:pre-wrap}</style>' +
+      '<div id="a">X<wbr>X\t\tXX</div><div id="b">X<wbr>X\t  \t\t XX</div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const lines = lineTextsOf(el, id).map((line) => line.replace(/[\s​]/g, ''));
+    assert.deepStrictEqual(lines, ['XX', 'XX'], id);
+  }
+});
 
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:

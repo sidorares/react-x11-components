@@ -1051,6 +1051,35 @@ test("a frame window's DOMParser makes documents at its own document's URL", asy
   );
 });
 
+test("a frame window's Request and Response.redirect parse their URL against its own document's base", async () => {
+  // Fetch 6.4, 6.5: the current settings object's API base URL, which was
+  // the realm's document for a frame of the page's realm (WPT's fetch/api
+  // request and response multi-globals/url-parsing)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      '<iframe id="f" srcdoc="<base href=https://example.test/b/>"></iframe><script>' +
+      'addEventListener("load", function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  document.getElementById("out").textContent = [' +
+      '    new w.Request("x").url,' +
+      '    w.Response.redirect("y").headers.get("location"),' +
+      '    new Request("x").url === new URL("x", document.baseURI).href,' +
+      '    new w.Request("x") instanceof Request,' +
+      '  ].join("|");' +
+      '});' +
+      '</script>',
+    {},
+  );
+  assert.strictEqual(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'https://example.test/b/x|https://example.test/b/y|true|true',
+    logs.join('\n'),
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
@@ -14770,6 +14799,34 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     doc.text('out'),
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
+  );
+});
+
+test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
+  // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
+  // its policy, an origin alone across origins. A tab's document read none
+  // (WPT's form-submission-target/rel-*-target)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       window.open('${PAGE}?a', '_blank', 'noopener');
+       window.open('${PAGE}?b', '_blank', 'noopener,noreferrer');
+       document.getElementById('out').textContent = document.referrer;
+     </script>`,
+    {
+      sentBy: {
+        origin: 'https://other.test',
+        user: false,
+        referrer: 'https://other.test/from?q',
+        referrerPolicy: '',
+      },
+    },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'https://other.test/', doc.logs.join('\n'));
+  assert.deepEqual(
+    doc.tabs.map((t) => t?.referrer ?? null),
+    [PAGE, null],
   );
 });
 

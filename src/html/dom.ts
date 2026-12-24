@@ -613,6 +613,12 @@ export const MADE_AS_HTML = new WeakSet<Element>();
  *  `aria-label` — which an attribute of the element's own goes over. */
 export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
 
+/** The elements a page's script set as an element's ARIA references
+ *  (`ariaLabelledByElements` and its kin, HTML 2.6.1, "reflecting content
+ *  attributes in IDL attributes"), by the attribute each stands for, whose
+ *  own value is then `''` and names no id. */
+export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
@@ -5390,9 +5396,55 @@ export const BREAKS_OUT = new Set([
  * no `<html>`, no `<head>`, and a `<body>` written in it takes in what came
  * before it.
  */
+/** How far before a slice it reads `DocumentParser` keeps the input it was
+ *  handed: past the character before a comment, which is read again. */
+const SLICE_LOOKBACK = 64;
+
 class DocumentParser extends Parser {
   constructor(...args: ConstructorParameters<typeof Parser>) {
     super(...args);
+    // htmlparser2's `getSlice` lets go of every buffer before the one it
+    // reads from, so a range read again, or one starting a character before
+    // it — a doctype read for its quirks and then by the parser itself, `<?`
+    // and `<![CDATA[` looked for before a comment is read — comes back cut
+    // where the input came a character at a time (`html5lib_write_single`).
+    // Read here without moving on, and let go only of what ends well before
+    const reader = this as unknown as {
+      getSlice(start: number, end: number): string;
+      buffers: string[];
+      bufferOffset: number;
+      writeIndex: number;
+    };
+    reader.getSlice = (start: number, end: number): string => {
+      if (start === end) return '';
+      const buffers = reader.buffers;
+      while (
+        buffers.length > 1 &&
+        reader.bufferOffset + buffers[0].length <= start - SLICE_LOOKBACK
+      ) {
+        reader.bufferOffset += buffers[0].length;
+        reader.writeIndex -= 1;
+        buffers.shift();
+      }
+      let text = '';
+      let at = reader.bufferOffset;
+      for (const buffer of buffers) {
+        if (at >= end) break;
+        const from = Math.max(start - at, 0);
+        const to = Math.min(end - at, buffer.length);
+        if (to > from) text += buffer.slice(from, to);
+        at += buffer.length;
+      }
+      return text;
+    };
+    const slice = reader.getSlice;
+    let last: { start: number; end: number; text: string } | null = null;
+    reader.getSlice = (start: number, end: number): string => {
+      if (last && last.start === start && last.end === end) return last.text;
+      const text = slice.call(this, start, end);
+      last = { start, end, text };
+      return text;
+    };
     // a doctype the input ends in is emitted, in quirks mode (HTML
     // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
     // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none

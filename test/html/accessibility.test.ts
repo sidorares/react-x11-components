@@ -348,6 +348,41 @@ test('the stops and the widgets tell core’s accessibility tree what the handle
   },
 );
 
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "the elements a page's script sets as ariaLabelledByElements name the element, while they are in its tree",
+  async () => {
+    // HTML 2.6.1, reflected element references (WPT's
+    // html/dom/aria-element-reflection-labelledby): the attribute they
+    // leave is '', which named nothing
+    const page = await scriptedPage(
+      `<input id="field"><span id="label">From the label</span>
+       <input id="later">
+       <script>
+       document.getElementById('field').ariaLabelledByElements =
+         [document.getElementById('label')];
+       var loose = document.createElement('span');
+       loose.textContent = 'Not in the document';
+       document.getElementById('later').ariaLabelledByElements = [loose];
+       console.log('out ready');
+       </script>`,
+    );
+    await page.until('out');
+    let node: HtmlViewNode | null = null;
+    const find = (n: unknown): void => {
+      if (node) return;
+      if (n instanceof HtmlViewNode) node = n;
+      for (const c of (n as { children?: unknown[] }).children ?? []) find(c);
+    };
+    find((page.result as unknown as { windowNode: unknown }).windowNode);
+    const v = node as unknown as HtmlViewNode;
+    const name = (id: string) =>
+      v.accessibility(findById(v.document, id) as unknown as DocElement)?.name;
+    assert.strictEqual(name('field'), 'From the label');
+    assert.strictEqual(name('later'), '');
+    page.result.unmount();
+  },
+);
+
 test("an image map's area is rendered as its map is, and a link where it has an href", async () => {
   // the sheet's `area { display: none }` (HTML 15.3.1) is no hiding: an
   // area is drawn by the image its map serves (HTML-AAM, WPT's
