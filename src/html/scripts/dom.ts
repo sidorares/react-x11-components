@@ -34406,7 +34406,9 @@ export function installDom(
           input.checked = was;
           if (mixed) input.indeterminate = true;
           for (const r of radioWas) r.checked = true;
-        } else if (input.type === 'checkbox' || !was) {
+        } else if ((input.type === 'checkbox' || !was) && input.isConnected) {
+          // and only one in a document: a detached box's state changes and
+          // nothing is told of it (HTML 4.10.5.1.15–16, activation behavior)
           const ev = new InputEvent('input', { bubbles: true, composed: true });
           ev.isTrusted = true;
           dispatch(input, ev);

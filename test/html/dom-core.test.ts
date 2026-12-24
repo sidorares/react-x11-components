@@ -496,6 +496,32 @@ test('a copy of an input keeps the checkedness a script set on it, and that it i
   assert.deepEqual(out, [true, false, true]);
 });
 
+test('a detached checkbox or radio a click ticks tells no input and no change', async () => {
+  const out = await inPage(
+    `var told = [];
+     ['checkbox', 'radio'].forEach(function (type) {
+       var i = document.createElement('input');
+       i.type = type;
+       var n = 0;
+       i.oninput = function () { n++; };
+       i.onchange = function () { n++; };
+       i.click();
+       told.push(type + ' ' + n + ' ' + i.checked);
+       document.body.append(i);
+       i.checked = false;
+       i.click();
+       told.push(type + ' ' + n);
+     });
+     return told;`,
+  );
+  assert.deepEqual(out, [
+    'checkbox 0 true',
+    'checkbox 2',
+    'radio 0 true',
+    'radio 2',
+  ]);
+});
+
 test('an is value given before its definition is kept, written and upgraded by', async () => {
   const out = await inPage(
     `var made = document.createElement('p', { is: 'later-p' });
