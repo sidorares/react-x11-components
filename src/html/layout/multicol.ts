@@ -3772,6 +3772,18 @@ function holdColumns(container: Box, last: number): void {
   if (row.every.count < row.lefts.length) row.every.count = row.lefts.length;
 }
 
+/** Whether a box between a box and the multicol container it is cut into
+ *  the columns of clips its overflow down the strip, which cuts what the
+ *  box shows in columns past its own: those hold no columns
+ *  (`holdColumns`; WPT's css-break/overflow-clip-024). One that clips only
+ *  across lets it run on into them (out-of-flow-in-multicolumn-109). */
+function clippedWithin(box: Box, container: Box): boolean {
+  for (let at = box.parent; at && at !== container; at = at.parent) {
+    if (at.style.overflowY !== 'visible') return true;
+  }
+  return false;
+}
+
 /** Drops the pieces a box, and what it holds in its flow, were cut into. */
 function forgetPieces(box: Box): void {
   COLUMN_PIECES.delete(box);
@@ -3831,7 +3843,9 @@ export function cutIntoColumns(
     const dy = geometry.dy(c);
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
     if (dx || dy) move(box, dx, dy);
-    if (box.outOfFlow) holdColumns(geometry.container, c);
+    if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
+      holdColumns(geometry.container, c);
+    }
     return;
   }
   const pieces: ColumnPiece[] = [];
@@ -3872,7 +3886,9 @@ export function cutIntoColumns(
     }
   };
   cutAt(was.height);
-  if (box.outOfFlow) holdColumns(geometry.container, c + pieces.length - 1);
+  if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
+    holdColumns(geometry.container, c + pieces.length - 1);
+  }
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
   // out of the flow in it is laid out after it, and cut by itself)
