@@ -48,7 +48,11 @@ import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
-import { unitsPerEmOf, verticalAdvanceOf } from '../font-tables.js';
+import {
+  metricDeltaOf,
+  unitsPerEmOf,
+  verticalAdvanceOf,
+} from '../font-tables.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
 import type { SettledText } from './settled.js';
@@ -6197,9 +6201,17 @@ function atomicRaise(
       if (!vertical || !centralBaseline(parent)) return 0;
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
-      return ownBaseline(box) === null
-        ? centred(fonts, box, parent)
-        : centralLift(fonts, parent) - centralLift(fonts, box.style);
+      {
+        const own = ownBaseline(box);
+        if (own === null) return centred(fonts, box, parent);
+        // an inline flex box or grid whose baseline its item made up, by
+        // that item's middle (WPT's synthesize-vrl-baseline)
+        const middle = middleBaseline(box);
+        if (middle !== null && middle !== own) {
+          return centralLift(fonts, parent) - own + middle;
+        }
+        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+      }
     case 'top':
     case 'bottom':
       return 0;
@@ -6614,7 +6626,23 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + item.height;
+  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+}
+
+/** Whether an item with no baseline makes one up in its middle, as one in
+ *  a vertical line's central baseline does, while `middleBaseline` asks. */
+let madeUpMiddles = false;
+
+/** An atomic's baseline with what its items make up made up in their
+ *  middles: the central baseline a vertical line lines it up by, where
+ *  the baseline it has is an item's made up (CSS Box Alignment 3, 9.1). */
+function middleBaseline(box: Box): number | null {
+  madeUpMiddles = true;
+  try {
+    return ownBaseline(box);
+  } finally {
+    madeUpMiddles = false;
+  }
 }
 
 /** The text engine a line's baseline is read with as its dominant one,
@@ -10399,14 +10427,14 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
   if (!position && !thick) return;
   let file: { unitsPerEm?: number; post?: Record<string, unknown> } | undefined;
+  let face: unknown;
   try {
-    file = (
-      fonts.match(style.fontFamily, {
-        size: style.textSize,
-        weight: style.fontWeight,
-        style: style.fontStyle,
-      }) as { fk?: typeof file }
-    ).fk;
+    face = fonts.match(style.fontFamily, {
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+    });
+    file = (face as { fk?: typeof file }).fk;
   } catch {
     return;
   }
@@ -10414,8 +10442,15 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   const said = file?.post;
   if (!(typeof em === 'number' && em > 0) || !said) return;
   const scale = style.textSize / em;
-  const fromPosition = said.underlinePosition;
-  const fromThickness = said.underlineThickness;
+  // a variable face's at the axis values its text is set at, which MVAR
+  // moves its default instance's by (`metricDeltaOf`)
+  const axes = style.fontVariationSettings;
+  const moved = (value: unknown, tag: string): unknown =>
+    typeof value === 'number' && axes
+      ? value + metricDeltaOf(face, tag, axes)
+      : value;
+  const fromPosition = moved(said.underlinePosition, 'undo');
+  const fromThickness = moved(said.underlineThickness, 'unds');
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))

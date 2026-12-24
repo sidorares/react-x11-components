@@ -51,10 +51,12 @@ export interface HtmlSessionEntry {
   readonly document: number;
   /** The document that sent the window to the entry's document, as the
    *  host's `navigate` was handed it (`HtmlScripts.sentBy`), where one did:
-   *  a step back to the entry, or a reload of it, is asked for as from that
-   *  document again (Fetch Metadata's `Sec-Fetch-Site`, HTML 7.4.1.2's
-   *  initiator origin), with no user activation behind it. Absent where the
-   *  host itself sent the window there. */
+   *  a step back to the entry is asked for as from that document again
+   *  (Fetch Metadata's `Sec-Fetch-Site`, HTML 7.4.1.2's initiator origin),
+   *  with no user activation behind it. A reload is not: it is the
+   *  document's own, and asked for as from another site it carries none of
+   *  the document's strict cookies. Absent where the host itself sent the
+   *  window there. */
   readonly source?: HtmlNavigationSource;
 }
 
