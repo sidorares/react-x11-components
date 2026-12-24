@@ -603,6 +603,21 @@ export class WindowSlot {
         current = response;
       }
     }
+    // a top-level window with no opener and that opened none it is still
+    // the opener of, going from a document to one of another origin, comes
+    // to it with no name (HTML 7.4.2.3, the browsing context name cleared as
+    // a cross-origin navigation commits), but for one leaving its initial
+    // `about:blank`, whose name was given as it was opened
+    if (
+      !leaves &&
+      !this.initial &&
+      !this.opener &&
+      ![...this.group.slots].some((slot) => slot.opener === this) &&
+      !LOCAL.test(url) &&
+      last.origin !== active.origin
+    ) {
+      this.name = '';
+    }
     this.initial = false;
     this.initiator = null;
     const slot = leaves ? this._sever(key) : this;

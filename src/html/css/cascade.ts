@@ -93,6 +93,7 @@ import {
   XML_NS,
   attributeNamespaceOf,
   isQuirksDocument,
+  EXTRA_ATTRIBUTES,
 } from '../dom.js';
 import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
@@ -2922,6 +2923,14 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
       }
       if (namespace !== null && found.namespace !== namespace) continue;
       held = el.attribs[key];
+      if (test(el)) return true;
+    }
+    // and those `attribs` cannot hold, which only a selector in a namespace,
+    // or of any, can reach (`EXTRA_ATTRIBUTES`)
+    for (const x of EXTRA_ATTRIBUTES.get(el) ?? []) {
+      if (x.name.slice(x.name.indexOf(':') + 1) !== name) continue;
+      if (namespace !== null && x.ns !== namespace) continue;
+      held = x.value;
       if (test(el)) return true;
     }
     return false;
@@ -13122,6 +13131,10 @@ export class Cascade {
     // went, once its depth is known (MathML Core, 4.5)
     style.fontSizeMath = sizeIsMath;
     if (sizeIsMath && style.mathDepth !== parentStyle.mathDepth) {
+      // the parent's face's MATH table, which a web font that arrives later
+      // changes: noted, so the style is computed again then (`readsFace`;
+      // WPT's math-script-level-004)
+      this._faceRead = true;
       style.fontSize =
         parentStyle.fontSize *
         mathFontScale(
@@ -13493,7 +13506,7 @@ export class Cascade {
       });
       style.positionTryRules = rules;
     }
-    decorate(style);
+    decorate(style, parentStyle);
     return style;
   }
 
