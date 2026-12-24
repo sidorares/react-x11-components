@@ -852,6 +852,21 @@ test('a selector the cascade does not take makes no rule, and a ::-webkit- pseud
   ]);
 });
 
+test('a pseudo-element that is a function alone, written bare, makes no rule', async () => {
+  // `::part`, `::slotted` and `::highlight` take an argument (CSS Shadow
+  // Parts, CSS Scoping 1, CSS Highlight API 1): `::part {}` was a rule
+  // (WPT's css/cssom/invalid-pseudo-elements)
+  const out = await inPage(
+    '<style id="s">::part {} ::slotted {} ::highlight {} ::part(x) {} ::highlight(y) {}</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var r = Array.from(sheet.cssRules, function (rule) { return rule.selectorText; });
+     try { sheet.insertRule('::highlight {}', 0); r.push('in'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, ['::part(x)', '::highlight(y)', 'SyntaxError']);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands
@@ -923,6 +938,21 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
      return [at('a').order, at('a').flexGrow, at('b').order, at('c').order];`,
   );
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
+});
+
+test("a computed style's items are in lexicographical order, a vendor's after the standard ones", async () => {
+  // CSSOM 9; WPT's cssom/getComputedStyle-property-order
+  const out = await inPage(
+    '',
+    `var names = Array.from(getComputedStyle(document.documentElement));
+     var sorted = names.slice().sort(function (a, b) {
+       if ((a[0] === '-') !== (b[0] === '-')) return a[0] === '-' ? 1 : -1;
+       return a < b ? -1 : 1;
+     });
+     return [names.length > 100, names.join() === sorted.join(),
+       names.indexOf('display') > names.indexOf('color')];`,
+  );
+  assert.deepEqual(out, [true, true, true]);
 });
 
 test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {
