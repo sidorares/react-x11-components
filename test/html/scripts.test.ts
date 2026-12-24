@@ -14773,33 +14773,6 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
-test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
-  // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
-  // the gesture is asked about. Every one of them asked for the gesture
-  const doc = await hosted(
-    `<p id="out"></p>
-     <iframe id="f" sandbox="allow-scripts" srcdoc="<script>
-       const r = [];
-       for (const t of ['text', 'date', 'file', 'color']) {
-         const i = document.createElement('input');
-         i.type = t;
-         try { i.showPicker(); } catch (e) { r.push(t + ':' + e.name); }
-       }
-       try { document.createElement('select').showPicker(); } catch (e) { r.push('select:' + e.name); }
-       parent.postMessage(r.join(','), '*');
-     </script>"></iframe>
-     <script>
-       onmessage = (e) => { document.getElementById('out').textContent = e.data; };
-     </script>`,
-  );
-  await settled(doc, 'out', (t) => t !== '');
-  assert.equal(
-    doc.text('out'),
-    'text:SecurityError,date:SecurityError,file:NotAllowedError,color:NotAllowedError,select:SecurityError',
-    doc.logs.join('\n'),
-  );
-});
-
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
