@@ -97,3 +97,19 @@ test('removing the frame from a listener skips the rest of that target and the r
     'capture',
   );
 });
+
+test("a traversal's filter a removed frame's realm made is not called, and the step throws", async () => {
+  // Web IDL 3.11, "call a user object's operation": WPT's
+  // TreeWalker-acceptNode-filter-cross-realm-null-browsing-context
+  assert.equal(
+    await logged(
+      'var f = await addFrame("<script>parent.made = function () {' +
+        ' var it = parent.document.createNodeIterator(parent.document.body, 1,' +
+        ' function () { it.called = true; return 1; }); return it; };<\\/script>");' +
+        'var it = made(); f.remove(); var threw = false;' +
+        'try { it.nextNode(); } catch (e) { threw = e.name; }' +
+        'console.log(threw + " " + !!it.called);',
+    ),
+    'NotSupportedError false',
+  );
+});
