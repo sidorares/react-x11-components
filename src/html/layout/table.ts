@@ -36,6 +36,7 @@ import {
   setAsideOf,
   translate,
   wholeAgain,
+  ratioWidth,
 } from './block.js';
 import type { LayoutContext } from './block.js';
 import { firstAlignedBaselineIn } from './inline.js';
@@ -81,8 +82,13 @@ export function layoutTable(
   // `stretch` is a width it has, the room its margins leave, which a fixed
   // layout is fixed to as to a length (CSS Sizing 4, 6.1;
   // csswg-drafts#10937, WPT's stretch/fixed-table-1)
+  // — and one its ratio makes a width of its height for has that width,
+  // as a block has (CSS Sizing 4, 5.1; WPT's
+  // grid-item-aspect-ratio-justify-self-002)
   const own =
-    (table.style.width === AUTO && table.style.widthKeyword !== 'stretch') ||
+    (table.style.width === AUTO &&
+      table.style.widthKeyword !== 'stretch' &&
+      ratioWidth(table) === null) ||
     cyclicWidth(table.style, table.parent?.width ?? contentWidth);
   // — and one a grid stretches across its area is as wide as that, as a
   // table with a width of its own is (`STRETCHED_ACROSS`)
