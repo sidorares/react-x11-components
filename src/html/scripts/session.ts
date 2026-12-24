@@ -103,6 +103,11 @@ export interface SessionRecord {
   scroll: [number, number] | null;
   /** Its scroll restoration mode is `manual` (HTML 7.4.1). */
   manual?: boolean;
+  /** What its document's controls held that their markup did not as the
+   *  document left it, serialized (HTML 7.4.1, "persisted user state"): a
+   *  traversal back to the entry, which makes the document again, puts it
+   *  back. Absent where they held nothing of their own. */
+  form?: string;
   /** Whether the documents after its own read no URL of it (HTML 7.2.6.5,
    *  the `url` getter): its document's referrer policy was `no-referrer`
    *  or `origin` as the document was left (`leave`). */
@@ -872,6 +877,7 @@ export function writeSession(
       navState: typeof e.navState === 'string' ? e.navState : null,
       scroll,
       ...(e.manual === true ? { manual: true } : {}),
+      ...(typeof e.form === 'string' ? { form: e.form } : {}),
     });
   }
   if (!next.length) return;
