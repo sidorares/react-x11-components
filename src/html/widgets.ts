@@ -281,6 +281,10 @@ export interface Forms {
    *  one is mounted that takes it — as it does the next one mounted. False
    *  for what is no text field. */
   setSelection(el: Element, selection: FieldSelection): boolean;
+  /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
+   *  do, to `x` and `y` from its start, each left as it is where it is
+   *  undefined: false where no widget that scrolls is mounted for it. */
+  scrollField(el: Element, x?: number, y?: number): boolean;
   /** Drop a `<select>`'s menu as a script's `showPicker()` does, where its
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
@@ -1362,6 +1366,23 @@ export function useForms(options: FormsOptions): Forms {
       const field = selectingField(widgets.fieldOf(el));
       if (field) field.setSelectionRange(kept.start, kept.end, kept.direction);
       seen.current.set(el, field ? selectionOf(field) : kept);
+      return true;
+    },
+    scrollField: (el, x, y) => {
+      if (!isTextField(el)) return false;
+      // core's `<textarea>` scrolls by an amount and keeps where it is to
+      // itself, so a place is the start and then that far on
+      // (`scrollBy({ x, y })`, logical, `x` only where it does not wrap)
+      const field = widgets.fieldOf(el) as {
+        scrollBy?(by: { x?: number; y?: number }): void;
+      } | null;
+      if (typeof field?.scrollBy !== 'function') return false;
+      const far = 1e9;
+      field.scrollBy({
+        x: x === undefined ? 0 : -far,
+        y: y === undefined ? 0 : -far,
+      });
+      field.scrollBy({ x: x ?? 0, y: y ?? 0 });
       return true;
     },
     showPicker: (el) => {
