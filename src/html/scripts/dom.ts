@@ -37004,7 +37004,10 @@ export function installDom(
         erase(node);
       }
     }
-    const win = frameTargets.get(doc);
+    // the realm's own window too, whose `onload` heard the written
+    // document's load where the page set it for the one it replaced (WPT's
+    // reload_document_open_write)
+    const win = doc === document ? windowTarget : frameTargets.get(doc);
     if (win) erase(win);
   };
   /** What refuses `document.write` and its kin in an XML document, which
