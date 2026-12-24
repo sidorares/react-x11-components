@@ -22262,14 +22262,23 @@ export class DomHost {
   private _wroteFrame(doc: Document): void {
     const frame = this._frameOf.get(doc);
     if (!frame || this._frames.get(frame) !== doc) return;
-    const serial = (this._frameLoads.get(frame) ?? 0) + 1;
-    this._frameLoads.set(frame, serial);
+    // a count of its own, never the frame's loads': moved, it would take a
+    // navigation on its way to the frame for one that went on from it, and
+    // a page that sent its frame elsewhere from inside the writing (WPT's
+    // throw-on-dynamic-markup-insertion-counter-construct) had it dropped
+    const serial = (this._writtenLoads.get(frame) ?? 0) + 1;
+    this._writtenLoads.set(frame, serial);
+    const loads = this._frameLoads.get(frame);
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      if (this._frameLoads.get(frame) !== serial) return;
+      if (this._writtenLoads.get(frame) !== serial) return;
+      if (this._frames.get(frame) !== doc) return;
+      // and none where the frame was taken out since (`_discardNavigable`)
+      if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
       this.entries.call('__fire', [this.idOf(frame), 'load']);
     }, 0);
   }
+  private readonly _writtenLoads = new WeakMap<Element, number>();
 
   /** Markup read as a document is, by the parser `<Html>` reads one with,
    *  and made a document's tree; its scripts never run where it goes. */
