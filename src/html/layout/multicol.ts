@@ -2002,7 +2002,12 @@ function fill(
         // or, at the head of a column that can be no taller, breaks where
         // it must, with fewer
         missed(run[orphans - 1]);
-        if (a !== head) at = a;
+        // — but where a break is avoided before the block too, and nothing
+        // before it takes the break instead, `orphans` gives way rather
+        // than the avoid rule, as Blink weighs the two (WPT's css-break/
+        // grid/grid-item-fragmentation-035: a grid item of two lines after
+        // a row that `break-before: avoid` keeps it with)
+        if (a !== head && !(groups[a].avoid && shunned(a) === a)) at = a;
       } else if (k > 0 && count - k < widows) {
         // Too few would go: more go with them, as many as leave `orphans`
         // behind, which may be fewer than `widows` asks for. Of the lines
