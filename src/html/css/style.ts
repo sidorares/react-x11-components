@@ -12,15 +12,17 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import {
   NO_PASSIVE,
   OFFSET_LONGHANDS,
   PASSIVE,
+  interestDelayLonghands,
   offsetLonghands,
 } from './passive-properties.js';
-import { MIXED_PASSIVE } from './passive-mix.js';
+import { MIXED_PASSIVE, MIXED_PASSIVE_INHERITED } from './passive-mix.js';
 import {
   AUTO,
   alphaOf,
@@ -59,6 +61,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
   readFamilies,
@@ -73,6 +76,7 @@ import type { ImageSource } from '../srcset.js';
 import { closingParen, CustomProps } from './vars.js';
 import { validName } from './containers.js';
 import {
+  CONTENT_ALT,
   parseContent,
   parseCounterList,
   parseListStyleType,
@@ -2014,8 +2018,9 @@ export interface ComputedStyle {
   underline: string | null;
   underlineStyle: 'solid' | 'double' | 'dotted' | 'dashed' | 'wavy';
   /** And the underline's thickness and offset, the box's that set it: the
-   *  thickness the one used, which `auto` takes from that box's font size
-   *  (`usedThickness`), and the offset null where it is `auto`. */
+   *  thickness the one used (`usedThickness`), null where it is `auto`,
+   *  which each run takes from its own font size (`autoThickness`), and the
+   *  offset null where it is `auto`. */
   underlineThickness: number | null;
   underlineOffset: number | null;
   lineThrough: string | null;
@@ -2311,6 +2316,11 @@ export interface RootLook {
   /** Which scheme the palette is — what `@media (prefers-color-scheme)`
    *  is answered from. */
   colorScheme: 'light' | 'dark';
+  /** What the selection is lit in where no `::selection` says otherwise
+   *  (`HtmlProps.selectionColor`), which is the palette's `Highlight`: a
+   *  browser lights a selection in `Highlight`, and a page that paints
+   *  its own in it matches (WPT's system-color-hightlights-vs-getSelection). */
+  selection?: string;
   /** The scheme `color-scheme: normal` is drawn in, the user agent's
    *  default (`HtmlProps.defaultColorScheme`): the palette's, where it is
    *  missing. */
@@ -3511,6 +3521,10 @@ export function standardName(name: string): string {
 /** `-webkit-` names that are the multicol properties' own, the
  *  animation's and `user-select`'s. */
 const PREFIXED_ALIASES: Record<string, string> = {
+  // `color-adjust` is a legacy shorthand of `print-color-adjust` alone,
+  // which an alias says the same as
+  '-webkit-print-color-adjust': 'print-color-adjust',
+  'color-adjust': 'print-color-adjust',
   '-webkit-columns': 'columns',
   '-webkit-column-count': 'column-count',
   '-webkit-column-width': 'column-width',
@@ -3659,6 +3673,21 @@ export function applyDeclaration(
       parts[1] ?? parts[0],
       ctx,
     );
+    return;
+  }
+  // `interest-delay`: its two longhands, the end the start where it says one
+  if (name === 'interest-delay') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const longhands =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? (['interest-delay-start', 'interest-delay-end'] as const).map(
+            (part): [string, string] => [part, bare],
+          )
+        : interestDelayLonghands(bare);
+    if (!longhands) return;
+    for (const [part, v] of longhands) {
+      applyDeclaration(style, parent, part, v, ctx);
+    }
     return;
   }
   // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
@@ -4796,13 +4825,19 @@ export function applyDeclaration(
       const bits = parseWillChange(value);
       if (bits === null) return;
       style.willChange = bits;
-      const v = value.trim().toLowerCase();
+      // a keyword in lower case, and a property's name as it was written,
+      // which computes as specified (CSS Will Change 1, 2)
+      const v = value.trim();
       style.willChangeNames =
-        v === 'auto'
+        v.toLowerCase() === 'auto'
           ? 'auto'
           : v
               .split(',')
-              .map((name) => name.trim())
+              .map((name) => {
+                const n = name.trim();
+                const k = n.toLowerCase();
+                return k === 'scroll-position' || k === 'contents' ? k : n;
+              })
               .join(', ');
       return;
     }
@@ -5617,12 +5652,16 @@ export function applyDeclaration(
 
     // --- generated content --------------------------------------------------
     case 'content': {
-      const parsed = parseContent(value, (text) => {
-        const image = imageSetOf(text, ctx);
-        if (image === undefined) return undefined;
-        const url = urlOf(image);
-        return url === null ? null : { url, density: densityOf(image) };
-      });
+      const parsed = parseContent(
+        value,
+        (text) => {
+          const image = imageSetOf(text, ctx);
+          if (image === undefined) return undefined;
+          const url = urlOf(image);
+          return url === null ? null : { url, density: densityOf(image) };
+        },
+        (text) => listGradient(text, ctx),
+      );
       if (parsed !== null) style.content = parsed;
       return;
     }
@@ -5674,7 +5713,9 @@ export function applyDeclaration(
       const fallback = generic ? null : (ctx.fallbackFamily?.() ?? null);
       const full =
         fallback && list ? `${list}, ${fallback}` : list || fallback || '';
-      style.fontFamily = ctx.families ? ctx.families(full) : full;
+      style.fontFamily = ctx.families
+        ? ctx.families(full)
+        : withoutQuotedGenerics(full);
       style.familyWritten = full;
       // the generic `monospace` alone — a browser's IsMonospace, which a
       // quoted 'monospace' is not — or the host's code face where the UA
@@ -12789,6 +12830,7 @@ export function animatedFields(
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -12866,8 +12908,10 @@ export function transitionableFields(): ReadonlySet<keyof ComputedStyle> {
   ]) {
     for (const field of animatedFields(name) ?? []) fields.add(field);
   }
-  // and the passive record, whose offset properties run (`passive-mix.ts`)
+  // and the passive records, whose offset properties and counts of
+  // `hyphenate-limit-chars` run (`passive-mix.ts`)
   fields.add('passive');
+  fields.add('passiveInherited');
   for (const field of NOT_TRANSITIONABLE) fields.delete(field);
   for (const field of [...SPACING_PARTS, ...POSITION_MIRRORS]) {
     fields.delete(field as keyof ComputedStyle);
@@ -14550,9 +14594,26 @@ function decorationLength(
  * `display: contents` has no box to decorate, nor to stop what comes from
  * above: what it holds takes that as it comes, and none of its own.
  */
-export function decorate(style: ComputedStyle): void {
+export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
   const display = style.display;
   if (display === 'contents') return;
+  // An `auto` thickness taken from above is the decorating box's: an inline
+  // box that set it draws one line through all it holds, and one a block
+  // propagates is drawn on the anonymous inline box around the block's own
+  // text (CSS Text Decoration 4, 2.9), in each case of the font of the box
+  // an inline box is in, which is where it is resolved
+  if (display === 'inline' && parent) {
+    const auto = Math.max(1, parent.fontSize / 10);
+    if (style.underline && style.underlineThickness === null) {
+      style.underlineThickness = auto;
+    }
+    if (style.lineThrough && style.lineThroughThickness === null) {
+      style.lineThroughThickness = auto;
+    }
+    if (style.overline && style.overlineThickness === null) {
+      style.overlineThickness = auto;
+    }
+  }
   if (
     style.float !== 'none' ||
     style.position === 'absolute' ||
@@ -14568,13 +14629,24 @@ export function decorate(style: ComputedStyle): void {
   const own = style.textDecorationLine;
   if (own === 'none') return;
   const lines = own.split(' ');
+  // `auto` is left to the user agent (CSS Text Decoration 4, 2.4.1), which
+  // takes it from the font of the text it is drawn under, as Chromium,
+  // Firefox and WebKit do: null here, for each run's own font
+  // (`autoThickness`). A box of 80px that underlines a paragraph of 20px
+  // drew its 8px rule under every line (WPT's
+  // text-decoration-subelements-004)
+  const thickness =
+    style.textDecorationThickness === null &&
+    style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
+      ? null
+      : usedThickness(style);
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
       style.color,
     );
     style.underlineStyle = style.textDecorationStyle;
-    style.underlineThickness = usedThickness(style);
+    style.underlineThickness = thickness;
     style.underlineOffset =
       style.textUnderlineOffset === null
         ? null
@@ -14587,7 +14659,7 @@ export function decorate(style: ComputedStyle): void {
       style.color,
     );
     style.lineThroughStyle = style.textDecorationStyle;
-    style.lineThroughThickness = usedThickness(style);
+    style.lineThroughThickness = thickness;
   }
   if (lines.includes('overline')) {
     style.overline = inkColor(
@@ -14595,7 +14667,7 @@ export function decorate(style: ComputedStyle): void {
       style.color,
     );
     style.overlineStyle = style.textDecorationStyle;
-    style.overlineThickness = usedThickness(style);
+    style.overlineThickness = thickness;
   }
 }
 
@@ -14910,6 +14982,16 @@ export function settleFieldset(style: ComputedStyle): void {
     style.display = block ? 'block' : 'inline-block';
     return;
   }
+  // the legacy flexible box is no flex box to a fieldset: only `flex` and
+  // `grid` reach its anonymous content box, and a `-webkit-box` is laid
+  // out as a block, as Blink lays it out (WPT's compat/webkit-box-fieldset)
+  if (style.webkitBox) {
+    style.displayAsWritten =
+      style.webkitBox === 'inline' ? '-webkit-inline-box' : '-webkit-box';
+    style.display = style.webkitBox === 'inline' ? 'inline-block' : 'block';
+    style.webkitBox = null;
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':
@@ -14982,6 +15064,13 @@ export function sameValue(x: unknown, y: unknown): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const key of keys) if (!sameValue(a[key], b[key])) return false;
+  // what a `content` keeps beside its items, its alternative text, which
+  // `open-quote` and `open-quote / "x"` differ by alone (`CONTENT_ALT`)
+  if (Array.isArray(x)) {
+    const p = CONTENT_ALT.get(x as ContentItem[]);
+    const q = CONTENT_ALT.get(y as ContentItem[]);
+    if (p !== q && (!p || !q || !sameValue(p, q))) return false;
+  }
   return true;
 }
 
@@ -15036,7 +15125,17 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return sameComputedOverflow(a, b);
+  return sameComputedOverflow(a, b) && sameVisited(a, b);
+}
+
+/** Whether two styles are drawn alike under a visited link, which is in no
+ *  field: their visited styles, where either has one (`css/visited.ts`). */
+export function sameVisited(a: ComputedStyle, b: ComputedStyle): boolean {
+  if (!visitedSeen.any) return true;
+  const va = VISITED_STYLE.get(a);
+  const vb = VISITED_STYLE.get(b);
+  if (va === vb) return true;
+  return !!va && !!vb && sameStyle(va, vb);
 }
 
 /** `scroll-snap-type`: `none`, or an axis and maybe a strictness;
