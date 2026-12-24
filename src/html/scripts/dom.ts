@@ -20584,6 +20584,10 @@ export function installDom(
     'cookieStore',
   ]);
   let realmGetters: [string, () => Any][] = [];
+  /** A frame's window's `screen` (`frameScreenOf`), set where the page's
+   *  `Screen` is made. */
+  let frameScreenOf = (_win: Any): Any => null;
+  const frameScreens = new WeakMap<object, Any>();
   /** The page's navigator's own members, as they were before any page code
    *  ran, which each frame's navigator has too. Taken with `realmGlobals`. */
   let navigatorOwn: PropertyDescriptorMap = {};
@@ -21639,6 +21643,14 @@ export function installDom(
       writable: true,
       configurable: true,
       enumerable: false,
+    });
+    // and its own `screen`, the page's screen while it has a browsing
+    // context and of no size once its frame is gone (CSSOM View 4.3; WPT's
+    // css/cssom-view/screen-detached-frame): it had none
+    Object.defineProperty(win, 'screen', {
+      get: () => frameScreenOf(win),
+      configurable: true,
+      enumerable: true,
     });
     // a window's own close watchers (HTML 6.10.3), on its document's stack
     Object.defineProperty(win, 'CloseWatcher', {
@@ -69736,6 +69748,29 @@ export function installDom(
     },
   };
   getter('screen', () => screenObject);
+  /** A frame's window's `Screen`, made the first time its `screen` is read:
+   *  the page's sizes while the window has a browsing context, and 0 once
+   *  its frame is gone (CSSOM View 4.3), its depths 24 whatever. */
+  frameScreenOf = (win: Any): Any => {
+    let made = frameScreens.get(win);
+    if (made) return made;
+    made = Object.create(Object.getPrototypeOf(screenObject));
+    for (const key of Object.keys(screenObject)) {
+      const own = Object.getOwnPropertyDescriptor(screenObject, key)!;
+      if (!own.get || key === 'orientation') {
+        Object.defineProperty(made, key, own);
+        continue;
+      }
+      const read = own.get;
+      Object.defineProperty(made, key, {
+        get: () => (win.closed ? 0 : read.call(screenObject)),
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    frameScreens.set(win, made);
+    return made;
+  };
   // HTML 16.3, obsolete: an `External` whose two operations do nothing
   const external = {
     AddSearchProvider(): void {},
