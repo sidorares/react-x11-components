@@ -407,6 +407,7 @@ import type {
   AtomicPlacement,
   LineBox,
   LineText,
+  Marker,
   ReplacedKind,
   TextLayoutLike,
   TransitionTree,
@@ -29695,6 +29696,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
+      p.textTransform !== q.textTransform ||
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
@@ -30822,6 +30824,21 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** Whether a point is on an outside marker: its image, or its text's
+ *  layout, where it was set. */
+function onMarker(marker: Marker, x: number, y: number): boolean {
+  const width = marker.image?.width ?? marker.layout?.width ?? 0;
+  const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  return (
+    width > 0 &&
+    height > 0 &&
+    x >= marker.x &&
+    x < marker.x + width &&
+    y >= marker.y &&
+    y < marker.y + height
+  );
+}
+
 /** The deepest element box containing a document-space point. */
 function deepestAt(
   tree: BoxTree,
@@ -31211,6 +31228,17 @@ function deepestAt(
     // lost the hover in the frame it left the pointer and slid back.
     const named = child.el ?? GENERATED_FROM.get(child) ?? null;
     if (own && named && clipped.length === 0) {
+      const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
+      take(named, style, key, false, null, child);
+    } else if (
+      named &&
+      clipped.length === 0 &&
+      child.marker &&
+      onMarker(child.marker, x, y)
+    ) {
+      // an outside marker is drawn past its item's box, and is its item's
+      // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
+      // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
     }

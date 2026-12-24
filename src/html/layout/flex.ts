@@ -4752,6 +4752,20 @@ function alignedBaseline(
         : box.height
       : itemBaseline(box, fonts, central);
   }
+  // a box that runs left to right puts its items back across it after it
+  // aligns them, each whole (`reflectFrame`), and an item that runs left
+  // to right puts its own lines back across its content box: where the
+  // baseline ends up is where it was in the item, moved by how much more
+  // edge the item has on one side than the other, for an item that is put
+  // back, and from its other edge, for one that is not
+  if (fonts !== null && leftToRight(style)) {
+    if (leftToRight(box.style)) {
+      const near = box.contentY - box.y;
+      const far = box.height - near - box.contentHeight;
+      return found - box.y + far - near;
+    }
+    return box.height - (found - box.y);
+  }
   if (fonts !== null && stacksAgainst(style, box.style)) {
     return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
   }
@@ -4780,6 +4794,14 @@ function baselineGroup(
 
 /** Whether an item's lines stack the other way across a vertical flex box
  *  from the box's own: the one left to right, the other right to left. */
+/** Whether a vertical box runs left to right, and is put back across its
+ *  frame once laid out (`reflectFrame`). */
+function leftToRight(style: ComputedStyle): boolean {
+  return (
+    style.writingMode === 'vertical-lr' || style.writingMode === 'sideways-lr'
+  );
+}
+
 function stacksAgainst(container: ComputedStyle, item: ComputedStyle): boolean {
   const c = container.writingMode;
   const i = item.writingMode;
