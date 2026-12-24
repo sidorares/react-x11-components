@@ -8376,6 +8376,14 @@ closes a way out a DOM binding opens by accident:
   (`WorkerInit.embedder`); a dedicated worker whose owner is under a policy
   and whose response sets none fails to load (HTML 10.2.4, "check a global
   object's embedder policy"), where a shared one starts.
+  What either policy keeps, and what `-Report-Only` would keep, is a `coep`
+  report to the group its `report-to` names (`_coepReport`): of type `corp`
+  for a response CORP refuses, checked first, and `navigation` for a frame's
+  response that sets no policy. A document's own reporting is read with its
+  policy (`embedderReporting`, set in the runner), and a frame's document of
+  no realm of its own from its headers (`_embedderReportingOfDoc`), so
+  **anything new that refuses for an embedder policy reports through
+  `_coepReport`**.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
