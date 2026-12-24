@@ -3147,6 +3147,32 @@ test('a ::before that is a list item has a marker, which ::before::marker styles
   assert.ok(drawnText(el).includes('3. x'), drawnText(el));
 });
 
+test("a ::before's marker is set as its ::before::marker content, and none is no marker", async () => {
+  // as an element's ::marker is (WPT's css-lists/nested-marker-styling)
+  const { node } = await render(
+    '<style>' +
+      'div::before{content:"x";display:list-item;list-style-position:inside}' +
+      'div::after{content:"y";display:list-item}' +
+      '#a::before::marker{content:"m"}' +
+      '#a::after::marker{content:"n"}' +
+      '#b::before::marker{content:none}' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const text = drawnText(el);
+  assert.ok(text.includes('mx'), text);
+  type Laid = {
+    pseudo?: string;
+    marker: { text: string } | null;
+    children: Laid[];
+  };
+  const after = (boxOf(el, 'a') as unknown as Laid).children.find(
+    (c) => c.pseudo === 'after',
+  )!;
+  assert.strictEqual(after.marker?.text, 'n');
+  assert.ok(!/\d|\u2022/.test(text.replace(/[mnxy]/g, '')), text);
+});
+
 test('content takes an alternative text after a slash, which draws nothing and reads back after the content', async () => {
   // CSS Content 3, 2: `<content-list> / [ <string> | <counter> | attr() ]+`,
   // what the UA sheet gives a customizable select's `::checkmark`; read as

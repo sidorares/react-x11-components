@@ -3342,7 +3342,11 @@ function layoutChildren(
    *  its margins do not collapse through, whatever adjoins the content's
    *  top edge — the first child's margin, the margins collapsed up into
    *  it, and those of empty blocks before it — is none. */
-  const trim = marginTrimOf(box.style.passive);
+  // a frame lays out what its root holds, so its root's trim is the
+  // frame's (an orthogonal flow's root, `writing.ts`)
+  const trim = marginTrimOf(
+    ((framed.any && FRAME_ROOTS.get(box)) || box).style.passive,
+  );
   let trimStart = (trim & 1) !== 0;
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
@@ -5297,7 +5301,7 @@ function scrollerUntil(
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
-    box.kind === 'block' &&
+    (box.kind === 'block' || box.kind === 'flex') &&
     // laid out horizontally: in the page's writing mode, or in a vertical
     // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
     // fieldset's block start and its bottom a `vertical-lr` one's
@@ -5450,6 +5454,8 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    // a flex or grid fieldset's legend, above the items the rest make
+    if (legend) placeLegend(box, legend, ctx, contentWidth);
     if (heldByItsContent(box)) {
       layoutFlexHeld(box, ctx, contentWidth);
       return;

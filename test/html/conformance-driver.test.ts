@@ -65,6 +65,16 @@ const PAGES = {
   'target.html': `<!doctype html><script>
     new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
   </script>`,
+  'submits.html': `${LOAD}<script>
+    new BroadcastChannel('submitted').onmessage = function (e) { end(e.data); };
+    window.open('form.html');
+  </script>`,
+  'form.html': `<!doctype html><body onload="document.forms[0].submit()">
+    <form action="submitted.html"><input name="q" value="1"></form>`,
+  // the server finds a page by its path and query alike
+  'submitted.html?q=1': `<!doctype html><script>
+    new BroadcastChannel('submitted').postMessage('at ' + location.pathname + location.search);
+  </script>`,
   'fails.html': `${LOAD}<script>
     var w = window.open();
     w.location = 'about:srcdoc';
@@ -102,6 +112,11 @@ test('New Window answers a handle of its own each time, and Navigate To loads an
   assert.deepEqual(await named('windows.html'), [
     'string,true,loaded at /target.html',
   ]);
+});
+
+test('a form a window the test opened submits to itself goes there, as its links do', async () => {
+  // WPT's navigation-in-onload: only a form aimed at `_blank` went anywhere
+  assert.deepEqual(await named('submits.html'), ['at /submitted.html?q=1']);
 });
 
 test('a window a navigation fails in shows an error page, of an origin of its own', async () => {
