@@ -573,7 +573,10 @@ export function useForms(options: FormsOptions): Forms {
       }
       if (was !== el) {
         if (was) leave(was, el);
-        if (isTextField(el)) values.current.set(el, forms.value(el));
+        if (isTextField(el)) {
+          values.current.set(el, forms.value(el));
+          userEdited.current.delete(el);
+        }
         fire('focusin', el, { relatedTarget: was });
       }
       return;
@@ -652,11 +655,18 @@ export function useForms(options: FormsOptions): Forms {
   // `change`: a field that leaves the focus, or is submitted from, with
   // something else has a `change`.
   const values = React.useRef(new WeakMap<Element, string>());
+  /** The text fields whose last change was the user's, since they took
+   *  the focus: a change is told on a blur only where it was (Chromium's
+   *  `last_change_was_user_edit_`), and a value a script sets while the
+   *  field has the focus makes it no change the user made. */
+  const userEdited = React.useRef(new WeakSet<Element>());
   const commit = (el: Element) => {
     if (!isTextField(el)) return;
     const was = values.current.get(el);
     const now = forms.value(el);
-    if (was === undefined || was === now) return;
+    if (was === undefined || was === now || !userEdited.current.has(el)) {
+      return;
+    }
     values.current.set(el, now);
     fire('change', el);
   };
@@ -1116,7 +1126,11 @@ export function useForms(options: FormsOptions): Forms {
     press,
     click,
     focused,
-    input: (el) => fire('input', el),
+    input: (el) => {
+      fire('input', el);
+      // after its listeners, whose value sets are the page's
+      userEdited.current.add(el);
+    },
     watchSelection,
     selected: (el) => {
       showValidity(el);
@@ -1237,9 +1251,11 @@ export function useForms(options: FormsOptions): Forms {
         forms.keepSelection(el, { start: end, end, direction: 'none' });
         SELECTED_IN.add(el);
       }
-      // a value set is no change the user made: what the field held when
-      // it took the focus is this now, as a browser's is
-      if (values.current.has(el)) values.current.set(el, shown);
+      // a value set is no change the user made, and what the field held
+      // when it took the focus stays what a later edit of the user's is
+      // compared with (WPT's change-set-value): set back to it in an
+      // `input` listener and then to what was typed, it is still a change
+      userEdited.current.delete(el);
       const field = widgets.fieldOf(el);
       if (field) field.value = shown;
       if (moves) {

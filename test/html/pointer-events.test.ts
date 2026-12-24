@@ -792,3 +792,28 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test("a change is told on a blur after the user's edit, whatever a script set the value to in between", async () => {
+  // what the field held when it took the focus is what the edit is
+  // compared with, and a script's value is no edit (WPT's change-set-value):
+  // an input listener that set the value back and forth took the edit for
+  // the script's, and no change was told
+  const p = await page(
+    '<input id="i" value=""><script>' +
+      'const i = document.getElementById("i"); let old = "", keys = 0;' +
+      'i.addEventListener("input", () => { const now = i.value; i.value = old; i.value = now; old = now; });' +
+      'i.addEventListener("change", () => console.log("change " + i.value));' +
+      'i.addEventListener("keyup", () => {' +
+      '  keys += 1;' +
+      '  if (keys === 2) { i.blur(); console.log("blurred"); i.focus(); }' +
+      '  if (keys === 3) { i.blur(); console.log("blurred"); }' +
+      '});' +
+      'i.focus(); i.value = "x"; i.blur(); i.value = ""; i.focus();' +
+      '</script>',
+  );
+  await p.key(0x62); // b
+  await p.key(0xff08); // BackSpace: back to what it held
+  await p.key(0x62); // b
+  // told as the second blur commits it, before the line after the blur
+  assert.deepEqual(p.log, ['blurred', 'change b', 'blurred']);
+});
