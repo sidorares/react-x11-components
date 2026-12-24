@@ -39,6 +39,12 @@ export const LEGEND_PLACE = new WeakMap<Box, LegendPlace>();
  *  looking a box up. */
 export const legendsPlaced = { any: false };
 
+/** The legend a fieldset's layout placed apart from what it holds, which
+ *  a flex or grid fieldset's items leave out (`placeLegend`). */
+export function legendPlacedIn(box: Box): Box | undefined {
+  return legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+}
+
 /** The legends placed as a fieldset's rendered legend: each establishes a
  *  formatting context of its own. */
 export const RENDERED_LEGENDS = new WeakSet<Box>();

@@ -459,7 +459,10 @@ test('touch-action: none keeps a finger’s press a press, which the page goes o
   ]);
 });
 
-test('each snap container’s wheel rests and snaps on its own: a wheel on another leaves the first to snap', async () => {
+test('each snap container’s wheel rests and snaps on its own: a wheel on another leaves the first to snap', async (t) => {
+  // the wheel's rest held, as the fling's is: on the wall clock a slow
+  // runner could take the 150ms waited before either rest came due
+  const clock = holdClock(t, snapClock);
   const p = await page(
     '<style>body{margin:0;display:flex}.s{width:150px;height:200px;' +
       'overflow-y:auto;scroll-snap-type:y mandatory}.r{height:100px;' +
@@ -481,7 +484,7 @@ test('each snap container’s wheel rests and snaps on its own: a wheel on anoth
     p.view.scrollBy({ y: 70 });
   });
   assert.ok(p.view.scrollGestureOwed(a) && p.view.scrollGestureOwed(b));
-  await p.step(150);
+  await clock.finish();
   assert.equal(p.view.scrollStateOf(a)?.y, 100, 'the first snapped ahead');
   assert.equal(p.view.scrollStateOf(b)?.y, 100, 'and the second');
   assert.equal(p.view.scrollGestureOwed(a), false);
