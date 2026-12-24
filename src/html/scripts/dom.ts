@@ -55830,9 +55830,13 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
-      return;
-    }
+    // a record the host queued for an observer queues the microtask itself,
+    // as it queues it (`__moQueued`), and not before: a promise a page
+    // queued after a change no observer sees comes first (DOM 4.3)
+    if (slotsHeard || slotsTracked) notifyObservers();
+  };
+  const notifyObservers = (): void => {
+    if (notifying) return;
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -71145,12 +71149,18 @@ export function installDom(
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
-      mutated();
+      notifyObservers();
     }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
   entry('__task', () => true);
+  // the host queued a record for an observer of this realm's, or observes
+  // a removed node for one: the mutation observer microtask, queued now
+  entry('__moQueued', () => {
+    if (observing.size) notifyObservers();
+    return true;
+  });
   // the parser put nodes in the document since a script ran — the host
   // has noted them for the page's observers (`parserInserted`), and the
   // entry has run what its custom elements owe. A `<body>` among them set
