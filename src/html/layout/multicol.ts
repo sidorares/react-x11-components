@@ -4951,7 +4951,20 @@ function growsInColumns(box: Box): boolean {
  *  it down by as much and growing its flex box with them. */
 function growToContent(box: Box): void {
   const parent = box.parent!;
-  const by = flowReach(box) - (box.y + box.height);
+  // to its children's boxes in its flow, and not what they let overflow,
+  // which is no part of it (WPT's css-break/flexbox/single-line-column-
+  // flex-fragmentation-072)
+  let reach = box.y + box.height;
+  for (const child of box.children) {
+    if (!flows(child) || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    reach = Math.max(
+      reach,
+      child.y + child.height + Math.max(0, child.marginBottom),
+    );
+  }
+  const by = reach - (box.y + box.height);
   if (!(by > EPS)) return;
   box.height += by;
   let after = false;

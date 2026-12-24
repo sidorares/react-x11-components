@@ -2175,6 +2175,21 @@ test('an item of a column flex box of no height grows to hold what it holds wher
     ],
   );
   assert.deepStrictEqual([boxOf(el, 'b').x, boxOf(el, 'b').y], [50, 0]);
+  // and to its children's boxes, not what they let overflow: a box of no
+  // height in it around 100px adds nothing, so the item after it, 40px,
+  // starts where the second 60px child ends, at the second column's 60px
+  // (WPT's single-line-column-flex-fragmentation-072)
+  const { node: other } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-gap:0;' +
+      'column-fill:auto"><div style="display:flex;flex-direction:column">' +
+      '<div><div style="height:60px;break-inside:avoid"></div>' +
+      '<div style="height:60px;break-inside:avoid"></div>' +
+      '<div style="height:0"><div style="height:100px"></div></div></div>' +
+      '<div id="n" style="height:40px"></div></div></div>',
+  );
+  const next = boxOf(view(other), 'n');
+  assert.deepStrictEqual([next.x, next.y], [50, 60]);
 });
 
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
