@@ -40,17 +40,36 @@ export async function runTests(
   pages: Record<string, string | Uint8Array>,
   ms: number,
   env: Record<string, string> = {},
+  /** How long each page, by its path, is held back before it is answered:
+   *  a resource that lands after the script that wants it, as a server's
+   *  does. */
+  delays: Record<string, number> = {},
+  /** Where each request is written as it comes: its host, its path and its
+   *  `Cookie` header. */
+  seen?: { host: string; path: string; cookie: string }[],
 ): Promise<Outcome[]> {
   const server = createServer((request, response) => {
-    const body = pages[(request.url ?? '').slice(1)];
-    response.writeHead(body === undefined ? 404 : 200, {
-      'content-type': request.url?.endsWith('.js')
-        ? 'text/javascript'
-        : request.url?.endsWith('.ttf')
-          ? 'font/ttf'
-          : 'text/html',
+    const path = (request.url ?? '').slice(1);
+    seen?.push({
+      host: String(request.headers.host ?? ''),
+      path,
+      cookie: String(request.headers.cookie ?? ''),
     });
-    response.end(body ?? '');
+    const body = pages[path];
+    const answer = () => {
+      response.writeHead(body === undefined ? 404 : 200, {
+        'content-type': request.url?.endsWith('.js')
+          ? 'text/javascript'
+          : request.url?.endsWith('.ttf')
+            ? 'font/ttf'
+            : request.url?.endsWith('.css')
+              ? 'text/css'
+              : 'text/html',
+      });
+      response.end(body ?? '');
+    };
+    if (delays[path]) setTimeout(answer, delays[path]);
+    else answer();
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const dir = mkdtempSync(join(tmpdir(), 'wpt-runner-'));

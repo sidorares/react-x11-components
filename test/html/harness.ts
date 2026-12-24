@@ -64,6 +64,8 @@ export async function scriptedPage(
   doctype = '<!doctype html>',
   /** What its stylesheets answer with, by the URL it asks for. */
   sheets: Record<string, string> = {},
+  /** More of `<Html>`'s props. */
+  props: Record<string, unknown> = {},
 ): Promise<{
   logs: string[];
   until(prefix: string): Promise<string>;
@@ -85,6 +87,7 @@ export async function scriptedPage(
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),
       },
+      ...props,
     }),
     FONTS
       ? { width: 200, height: 120, fonts: FONTS, scale }
@@ -1579,7 +1582,9 @@ export function baselinesOf(el: HtmlViewNode, id: string) {
 
 /** The document text of each line a paragraph was laid out in. */
 export function lineTextsOf(el: HtmlViewNode, id: string): string[] {
-  const text = el.textContent();
+  // a line's places are in the drawn text, which holds what a selection
+  // does not take as well (`drawnText`)
+  const text = drawnText(el);
   return linesOf(el, id).map((line) =>
     line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
   );
