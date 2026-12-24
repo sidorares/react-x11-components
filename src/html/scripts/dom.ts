@@ -13453,11 +13453,15 @@ export function installDom(
     /** Its namespace, where it is an element's (DOM 4.9): what the tree
      *  keeps for its name, and null where none. */
     _namespace(): string | null {
+      if (this._extra !== undefined) return this._extra;
       if (!this._el) return this._ns ?? null;
       const ns = String(call('attrNamespace', this._el._id, this._name));
       return ns || null;
     }
     declare _ns: string | null | undefined;
+    /** The namespace of one `EXTRA_ATTRIBUTES` holds (`extraAttrOf`), which
+     *  is found by it and its local name rather than by its name. */
+    declare _extra: string | undefined;
     get localName(): string {
       const colon = this._name.indexOf(':');
       return colon >= 0 && this._namespace() !== null
@@ -13486,7 +13490,13 @@ export function installDom(
     }
     declare _doc: Any;
     get value(): string {
-      return this._el ? (this._el.getAttribute(this._name) ?? '') : this._value;
+      if (!this._el) return this._value;
+      if (this._extra !== undefined) {
+        return extraEntry(this._el, this._extra, this.localName)?.[2] ?? '';
+      }
+      // its own, which the first of its name may not be (DOM 4.9)
+      const v = call('attr', this._el._id, this._name);
+      return typeof v === 'string' ? v : '';
     }
     // DOM's "set an existing attribute value": held to Trusted Types by its
     // namespace and local name first, then changed on the element it is an
@@ -13495,6 +13505,11 @@ export function installDom(
     set value(v: Any) {
       if (!this._el) {
         this._value = str(v);
+        return;
+      }
+      if (this._extra !== undefined) {
+        this._value = str(v);
+        call('extraSet', this._el._id, this._extra, this._name, str(v));
         return;
       }
       const ns = this._namespace();
@@ -13607,12 +13622,52 @@ export function installDom(
   const detachAttr = (attr: Any): void => {
     const el = attr._el;
     if (!el) return;
-    attr._value = el.getAttribute(attr._name) ?? attr._value;
+    attr._value = attr.value;
     attr._ns = attr._namespace();
     attr._doc = el.ownerDocument;
     attr._el = null;
-    attrNodes.get(el)?.delete(attr._name);
+    attrNodes
+      .get(el)
+      ?.delete(
+        attr._extra !== undefined
+          ? extraKey(attr._extra, attr._name)
+          : attr._name,
+      );
+    attr._extra = undefined;
   };
+  /** Whether this realm has made an attribute `attribs` cannot hold
+   *  (`EXTRA_ATTRIBUTES`): until it has, nothing asks the host for them. */
+  let extrasSeen = false;
+  /** An element's attributes in DOM order, `[name, namespace, value,
+   *  extra]`, where it has any of those; null where it has none. */
+  const entriesOf = (el: Any): Any[] | null => {
+    if (!extrasSeen) return null;
+    const r = call('attrEntries', el._id);
+    return typeof r === 'string' && r ? JSON.parse(r) : null;
+  };
+  const localOf = (name: string): string => name.slice(name.indexOf(':') + 1);
+  /** The one of those of a namespace and a local name. */
+  const extraEntry = (el: Any, ns: string | null, local: string): Any =>
+    entriesOf(el)?.find(
+      (e: Any) => e[3] && e[1] === ns && localOf(e[0]) === local,
+    ) ?? null;
+  const extraKey = (ns: string, name: string): string =>
+    `\u0000${ns}\u0000${name}`;
+  /** One of those as an `Attr`, one object for as long as it is there. */
+  const extraAttrOf = (el: Any, ns: string, name: string): Any => {
+    const attrs = attrsOf(el);
+    const key = extraKey(ns, name);
+    let attr = attrs.get(key);
+    if (!attr) {
+      attr = new Attr(name, el);
+      attr._extra = ns;
+      attrs.set(key, attr);
+    }
+    return attr;
+  };
+  /** An entry's `Attr`. */
+  const entryAttr = (el: Any, e: Any): Any =>
+    e[3] ? extraAttrOf(el, e[1], e[0]) : attrOf(el, e[0]);
 
   class NamedNodeMap {
     _el: Any;
@@ -13623,14 +13678,19 @@ export function installDom(
       return this._el.getAttributeNames().length;
     }
     item(i: Any): Any {
+      const entries = entriesOf(this._el);
+      if (entries) {
+        const e = entries[Number(i)];
+        return e ? entryAttr(this._el, e) : null;
+      }
       const name = this._el.getAttributeNames()[Number(i)];
       return name === undefined ? null : attrOf(this._el, name);
     }
     getNamedItem(name: Any): Any {
       return this._el.getAttributeNode(name);
     }
-    getNamedItemNS(_ns: Any, name: Any): Any {
-      return this._el.getAttributeNode(name);
+    getNamedItemNS(ns: Any, name: Any): Any {
+      return this._el.getAttributeNodeNS(ns, name);
     }
     setNamedItem(attr: Any): Any {
       return this._el.setAttributeNode(attr);
@@ -13648,10 +13708,23 @@ export function installDom(
       }
       return this._el.removeAttributeNode(attr);
     }
-    removeNamedItemNS(_ns: Any, name: Any): Any {
-      return this.removeNamedItem(name);
+    removeNamedItemNS(ns: Any, name: Any): Any {
+      const attr = this._el.getAttributeNodeNS(ns, name);
+      if (!attr) {
+        throw new DOMException(
+          `No item with name '${str(name)}' was found.`,
+          'NotFoundError',
+        );
+      }
+      return this._el.removeAttributeNode(attr);
     }
     [Symbol.iterator](): Iterator<Any> {
+      const entries = entriesOf(this._el);
+      if (entries) {
+        return entries
+          .map((e: Any) => entryAttr(this._el, e))
+          [Symbol.iterator]();
+      }
       return this._el
         .getAttributeNames()
         .map((name: string) => attrOf(this._el, name))
@@ -13666,7 +13739,8 @@ export function installDom(
    *  with an upper-case letter on an HTML element in an HTML document. */
   const namedItems = (target: Any): string[] => {
     const el = target._el;
-    const names: string[] = el.getAttributeNames();
+    // each name once, however many attributes have it (DOM 4.9.1)
+    const names: string[] = [...new Set<string>(el.getAttributeNames())];
     return el.namespaceURI === HTML_NS && !el.ownerDocument?._type
       ? names.filter((name) => !/[A-Z]/.test(name))
       : names;
@@ -13687,7 +13761,7 @@ export function installDom(
           return target.item(Number(key)) ?? undefined;
         }
         // `attributes.onclick`, which jQuery 1.12 reads as it loads
-        if (namedItem(target, key)) return attrOf(target._el, key);
+        if (namedItem(target, key)) return target._el.getAttributeNode(key);
         return Reflect.get(target, key, target);
       },
       has(target: Any, key: Any): boolean {
@@ -13718,7 +13792,7 @@ export function installDom(
         // [LegacyUnenumerableNamedProperties]: a name is not enumerated
         if (namedItem(target, key)) {
           return {
-            value: attrOf(target._el, key),
+            value: target._el.getAttributeNode(key),
             enumerable: false,
             configurable: true,
             writable: false,
@@ -13791,11 +13865,19 @@ export function installDom(
     }
     getAttributeNode(name: Any): Any {
       const n = this._attrName(name);
+      const entries = entriesOf(this);
+      if (entries) {
+        const e = entries.find((x: Any) => x[0] === n);
+        return e ? entryAttr(this, e) : null;
+      }
       return this.hasAttribute(n) ? attrOf(this, n) : null;
     }
     getAttributeNodeNS(ns: Any, name: Any): Any {
+      const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      const extra = uri === null ? null : extraEntry(this, uri, str(name));
+      if (extra) return entryAttr(this, extra);
       const key = this._attrNS(ns, name);
-      return key === null ? null : this.getAttributeNode(key);
+      return key === null ? null : attrOf(this, key);
     }
     setAttributeNode(attr: Any): Any {
       if (!(attr instanceof Attr)) {
@@ -13828,7 +13910,11 @@ export function installDom(
       }
       attr._value = value;
       attr._el = this;
-      attrsOf(this).set(attr.name, attr);
+      // one `attribs` cannot hold is found by its namespace and its name
+      if (ns !== null && extraEntry(this, ns, attr.localName)) {
+        attr._extra = ns;
+        attrsOf(this).set(extraKey(ns, attr.name), attr);
+      } else attrsOf(this).set(attr.name, attr);
       return old;
     }
     /** An attribute's value as a Trusted Types sink takes it, where the
@@ -13859,10 +13945,19 @@ export function installDom(
           'NotFoundError',
         );
       }
-      this.removeAttribute(attr.name);
+      if (attr._extra !== undefined) {
+        this.removeAttributeNS(attr._extra, attr.localName);
+      } else {
+        const entries = entriesOf(this);
+        // its own, which the first of its name may not be
+        if (entries) this._removeAttr(attr.name);
+        else this.removeAttribute(attr.name);
+      }
       return attr;
     }
     getAttributeNames(): string[] {
+      const entries = entriesOf(this);
+      if (entries) return entries.map((e: Any) => e[0]);
       const names = call('attrs', this._id);
       return typeof names === 'string' && names ? names.split('\u0000') : [];
     }
@@ -13875,17 +13970,32 @@ export function installDom(
         : n;
     }
     getAttribute(name: Any): string | null {
-      const v = call('attr', this._id, this._attrName(name));
+      const n = this._attrName(name);
+      // the first of the name, which may be one `attribs` cannot hold
+      const first = entriesOf(this)?.find((e: Any) => e[0] === n);
+      if (first?.[3]) return first[2];
+      const v = call('attr', this._id, n);
       return typeof v === 'string' ? v : null;
     }
     /** The attribute a namespace and a local name say, by the name it is
      *  kept under: its prefix is whatever it was written with. */
     _attrNS(ns: Any, local: Any): string | null {
       const name = str(local);
-      const held = this.getAttributeNames().includes(name) ? name : null;
-      if (ns === null || ns === undefined || ns === '') return held;
+      const names: string[] =
+        extrasSeen && entriesOf(this)
+          ? entriesOf(this)!
+              .filter((e: Any) => !e[3])
+              .map((e: Any) => e[0])
+          : this.getAttributeNames();
+      const held = names.includes(name) ? name : null;
+      if (ns === null || ns === undefined || ns === '') {
+        // one of no namespace: not one `setAttributeNS` gave one
+        return held !== null && String(call('attrNamespace', this._id, held))
+          ? null
+          : held;
+      }
       const uri = str(ns);
-      for (const key of this.getAttributeNames()) {
+      for (const key of names) {
         const colon = key.indexOf(':');
         if (colon < 0 || key.slice(colon + 1) !== name) continue;
         if (
@@ -13901,7 +14011,11 @@ export function installDom(
       // prefix is not: its local name is after the colon, and `xml:lang`
       // asked for as a local name in the XML namespace is no attribute
       // (DOM 4.9, WPT's lang-pseudo-class-in-has-xhtml)
-      return held !== null && held.includes(':') ? null : held;
+      if (held === null || held.includes(':')) return null;
+      // one with no prefix is in the namespace the tree keeps for it
+      return String(call('attrNamespace', this._id, held)) === uri
+        ? held
+        : null;
     }
     /** The namespaces `setAttributeNS` gave what the tree keeps none for. */
     declare _attrSpaces: Map<string, string> | undefined;
@@ -13909,12 +14023,15 @@ export function installDom(
      *  host was told (`attrSpace`). */
     declare _unprefixedSpaces: Set<string> | undefined;
     getAttributeNS(ns: Any, name: Any): string | null {
+      const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      const extra = uri === null ? null : extraEntry(this, uri, str(name));
+      if (extra) return extra[2];
       const key = this._attrNS(ns, name);
       const v = key === null ? null : call('attr', this._id, key);
       return typeof v === 'string' ? v : null;
     }
     hasAttributeNS(ns: Any, name: Any): boolean {
-      return this._attrNS(ns, name) !== null;
+      return this.getAttributeNS(ns, name) !== null;
     }
     hasAttribute(name: Any): boolean {
       return this.getAttribute(name) !== null;
@@ -13923,7 +14040,25 @@ export function installDom(
       return this.getAttributeNames().length > 0;
     }
     setAttribute(name: Any, value: Any): void {
-      this._setAttr(this._attrName(name), value);
+      const n = this._attrName(name);
+      // the first of the name, which may be one `attribs` cannot hold
+      const first = entriesOf(this)?.find((e: Any) => e[0] === n);
+      if (first?.[3]) {
+        if (!validAttributeName(n)) {
+          throw new DOMException(
+            `'${n}' is not a valid attribute name.`,
+            'InvalidCharacterError',
+          );
+        }
+        // asked of Trusted Types as one of no namespace, as `setAttribute`
+        // asks whatever attribute it changes (DOM 4.9)
+        const checked = togglingAttribute
+          ? value
+          : this._trustedAttrValue(n, null, value);
+        call('extraSet', this._id, first[1], first[0], str(checked));
+        return;
+      }
+      this._setAttr(n, value);
     }
     /** An attribute set by the name it is kept under. */
     _setAttr(n: string, value: Any): void {
@@ -13997,8 +14132,23 @@ export function installDom(
       const colon = qualified.indexOf(':');
       // an existing attribute of the name, whatever its prefix, is the one
       // set; a name without a namespace has no use for one
-      const held = this._attrNS(ns, qualified.slice(colon + 1));
-      const key = held ?? (ns ? qualified : qualified.slice(colon + 1));
+      const local = qualified.slice(colon + 1);
+      const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      // one `attribs` cannot hold beside the others (`EXTRA_ATTRIBUTES`):
+      // one there already of the namespace and local name, or a new one of
+      // a namespace with no prefix, or of a name `attribs` has in another
+      if (
+        uri !== null &&
+        (extraEntry(this, uri, local) ||
+          (!this._attrNS(ns, local) &&
+            call('attrIsExtra', this._id, uri, qualified) === true))
+      ) {
+        extrasSeen = true;
+        call('extraSet', this._id, uri, qualified, str(value));
+        return;
+      }
+      const held = this._attrNS(ns, local);
+      const key = held ?? (ns ? qualified : local);
       if (ns && colon >= 0) (this._attrSpaces ??= new Map()).set(key, str(ns));
       if (ns) {
         call('attrSpace', this._id, key, str(ns));
@@ -14020,7 +14170,13 @@ export function installDom(
       }
     }
     removeAttribute(name: Any): void {
-      this._removeAttr(this._attrName(name));
+      const n = this._attrName(name);
+      const first = entriesOf(this)?.find((e: Any) => e[0] === n);
+      if (first?.[3]) {
+        this.removeAttributeNS(first[1], localOf(first[0]));
+        return;
+      }
+      this._removeAttr(n);
     }
     /** An attribute taken away by the name it is kept under. */
     _removeAttr(n: string): void {
@@ -14054,6 +14210,14 @@ export function installDom(
       }
     }
     removeAttributeNS(ns: Any, name: Any): void {
+      const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      const extra = uri === null ? null : extraEntry(this, uri, str(name));
+      if (extra) {
+        const attr = attrNodes.get(this)?.get(extraKey(uri!, extra[0]));
+        if (attr) detachAttr(attr);
+        call('extraDelete', this._id, uri, str(name));
+        return;
+      }
       const key = this._attrNS(ns, name);
       if (key !== null) this._removeAttr(key);
     }
