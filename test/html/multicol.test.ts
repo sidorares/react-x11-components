@@ -107,6 +107,25 @@ test('the blocks of a multicol container are set in its columns, as tall as bala
   assert.strictEqual(at(el, 'after', 'm')[1], 110, 'what follows it');
 });
 
+test('a row of columns the container has no height left for has columns a pixel tall', async () => {
+  // WPT's css-multicol/multicol-span-all-children-height-003: the first
+  // row and the spanner take all of the container's height, and what is
+  // after them is cut into columns of a pixel, as Blink makes them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article style="column-count:2;width:400px;height:200px">' +
+      '<div style="height:600px"></div>' +
+      '<div style="column-span:all;height:50px"></div>' +
+      '<div id="b" style="height:20px"></div></article>',
+  );
+  const pieces = COLUMN_PIECES.get(boxOf(view(node), 'b') as never) ?? [];
+  assert.strictEqual(pieces.length, 20, 'a column a pixel');
+  assert.ok(
+    pieces.every((p) => p.height === 1),
+    'each a pixel tall',
+  );
+});
+
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
   // two columns of 80px, 40px apart: the rule on the gap's middle, 300,
   // as tall as the columns

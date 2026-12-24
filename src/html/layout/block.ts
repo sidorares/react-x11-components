@@ -6385,7 +6385,10 @@ function layoutRows(
           box,
           columns,
           strip,
-          Math.max(0, limit - (y - top)),
+          // a row the container has no height left for has columns a pixel
+          // tall, as Blink makes them (CSS Fragmentation 3, 4.4; WPT's
+          // css-multicol/multicol-span-all-children-height-003)
+          Math.max(Number.isFinite(limit) ? 1 : 0, limit - (y - top)),
           y,
           r < spanners.length,
           { from, into: joined, grid },
