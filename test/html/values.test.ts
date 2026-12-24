@@ -7037,6 +7037,23 @@ test("a word no calculation reads makes a property's math function no value of i
   );
 });
 
+test("a system colour is read in the element's colour scheme, wherever its color-scheme stands in the cascade", async () => {
+  // the first pass settles the scheme, and the second applies none again:
+  // a `*` rule's `initial` before an id's `dark` held a `color: CanvasText`
+  // declared before the `dark` to the light scheme (WPT's color-scheme-
+  // table-border-currentcolor-responsive)
+  const { node } = await render(
+    '<style>*{color-scheme:initial} #t{color:CanvasText;color-scheme:dark}' +
+      '#u{color-scheme:dark;color:CanvasText}</style>' +
+      '<div id="t">x</div><div id="u">y</div>',
+    400,
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.color;
+  assert.strictEqual(color('t'), color('u'));
+});
+
 test("a b and a strong are bolder than what holds them, as HTML's sheet has them", async () => {
   // HTML 15.3.4: `font-weight: bolder`, so a `<b>` in thin text is normal
   // weight and one in a `<b>` heavier again (WPT's b-strong-styles). They
