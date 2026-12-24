@@ -59117,7 +59117,11 @@ export function installDom(
     let decoded = raw;
     try {
       decoded = decodeURIComponent(raw);
-    } catch {}
+    } catch {
+      // bytes that are no UTF-8 come to U+FFFD, a BOM kept (step 2), which
+      // the host decodes: `#%C2` named nothing
+      decoded = String(call('decodeFragment', raw));
+    }
     const find = (name: string): Any =>
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`)) ||

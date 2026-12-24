@@ -1131,13 +1131,41 @@ export function indicatedElement(
     index.ids.get(name) ?? index.names.get(name) ?? null;
   const found = find(fragment);
   if (found) return found;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(fragment);
-  } catch {
-    return null;
-  }
+  const decoded = decodeFragment(fragment);
   return decoded === fragment ? null : find(decoded);
+}
+
+declare const TextDecoder: new (
+  label?: string,
+  options?: { ignoreBOM?: boolean },
+) => { decode(bytes: Uint8Array): string };
+
+/**
+ * A fragment as an element's id is matched against (HTML 7.4.6.3, "find a
+ * potential indicated element", step 2): percent-decoded to bytes and those
+ * read as UTF-8 without a BOM taken off, a byte that is no UTF-8 coming to
+ * U+FFFD. `decodeURIComponent` throws there, and `#%C2` named nothing.
+ */
+export function decodeFragment(fragment: string): string {
+  if (!fragment.includes('%')) return fragment;
+  let ascii: string;
+  try {
+    // what is no ASCII stands as its UTF-8 bytes, as a URL keeps it
+    ascii = fragment.replace(/[^\x00-\x7f]+/g, encodeURIComponent);
+  } catch {
+    return fragment;
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i < ascii.length; i++) {
+    const hex = ascii.charCodeAt(i) === 0x25 ? ascii.slice(i + 1, i + 3) : '';
+    if (/^[0-9a-f]{2}$/i.test(hex)) {
+      bytes.push(parseInt(hex, 16));
+      i += 2;
+    } else bytes.push(ascii.charCodeAt(i));
+  }
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+    new Uint8Array(bytes),
+  );
 }
 
 /** A document's ids, and the names of its `<a>`s, as `indicatedElement`
