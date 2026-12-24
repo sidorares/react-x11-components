@@ -24389,8 +24389,15 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`, and its own encoding
-      const doc = node ? this._frameDocumentOf(node) : null;
+      // its own address, and its own `<base>`, and its own encoding; and
+      // one in no tree, against its node document where a frame shows that
+      // (HTML 2.4.2: "relative to the element's node document"), what a
+      // frame document's `createElement` made
+      let doc = node ? this._frameDocumentOf(node) : null;
+      if (node && !doc && !node.parent) {
+        const owner = this._ownerOf(node);
+        if (owner !== this.document && this._frameOf.has(owner)) doc = owner;
+      }
       const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base

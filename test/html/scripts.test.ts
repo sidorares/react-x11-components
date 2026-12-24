@@ -1030,6 +1030,25 @@ test("a page's scripts run in order once it is parsed, and what they change is d
   assert.ok(doc.view.textContent().includes('item 2'), 'drawn');
 });
 
+test("an element a frame's document made, in no tree yet, resolves its URLs against that document's base", async () => {
+  // HTML 2.4.2, relative to the element's node document (WPT's
+  // terminology-0/document-base-url)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument;' +
+      'var base = d.createElement("base"); base.href = "sub/"; d.body.appendChild(base);' +
+      'var img = d.createElement("img"); img.src = "foo";' +
+      'var mine = document.createElement("img"); mine.src = "foo";' +
+      'document.getElementById("out").textContent = img.src + "|" + mine.src;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'https://example.test/dir/sub/foo|https://example.test/dir/foo',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a frame window's DOMParser makes documents at its own document's URL", async () => {
   // DOM Parsing 2.1: the document of its global, which was the page's for
   // every frame of the page's realm (WPT's DOMParser-parseFromString-url-
