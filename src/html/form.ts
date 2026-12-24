@@ -114,6 +114,9 @@ export interface SubmittedEntry {
   name: string;
   value: string;
   file: boolean;
+  /** A file the page made, which no control chose: what goes in its part,
+   *  where no file a control chose has its name. */
+  made?: HtmlFile;
 }
 
 // --- which controls, in which form ---------------------------------------------
@@ -1073,8 +1076,11 @@ function madeByScript(
   own: readonly Entry[],
 ): Entry[] {
   const files = own.filter((e) => e.file && e.chosen);
-  return entries.map(({ name, value, file }) => {
+  return entries.map(({ name, value, file, made }) => {
     if (!file) return { name, value, file: false };
+    // a file the page made — a custom element's `setFormValue` — is its
+    // own, its type and its bytes
+    if (made) return { name, value, file: true, chosen: made };
     const at = files.findIndex((e) => e.value === value);
     const chosen = at < 0 ? undefined : files.splice(at, 1)[0].chosen;
     return { name, value, file: true, chosen };
