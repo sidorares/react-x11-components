@@ -8439,3 +8439,27 @@ test("an absolute box that was a block and is inline before it is made one is pl
   const drawn = await snapshot(result, el);
   assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
 });
+
+test('a clamped block shown again draws its ellipsis, which is set in its style', async () => {
+  // the ellipsis is no text of the document's, and a restyle in place
+  // that re-inks the block's text re-inks it from the block's style
+  // (WPT's compat/webkit-box-clamp-visibility-change)
+  const text = 'text text text text '.repeat(7);
+  const { node, result } = await render(
+    '<style>body{margin:0}</style><div style="width:200px"><div id="c" style="visibility:hidden">' +
+      `<p style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden">${text}</p></div></div>`,
+    400,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const tree = treeOf(el);
+  const c = findById(el.document, 'c')!;
+  const oldValue = c.attribs.style;
+  delete c.attribs.style;
+  el.touchDocument([
+    { type: 'attributes', target: c, attributeName: 'style', oldValue },
+  ]);
+  const drawn = await snapshot(result, el);
+  assert.ok(treeOf(el) === tree, 'the boxes were built again');
+  assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+});

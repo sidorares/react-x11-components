@@ -282,6 +282,76 @@ test('a page reaches the entries of the documents the tab showed before and afte
   assert.equal(doc.session.entries.length, 3);
 });
 
+test('a step back to a document made again puts back what its controls held as it was left, telling no input and no change', async () => {
+  // HTML 7.4.1, "persisted user state" (WPT's range-restore-oninput-
+  // onchange-event): the range and the text came back as their markup
+  // had them. A password, a field whose autocomplete is off and one never
+  // touched are not kept, and a radio's and a select's choice are
+  const form =
+    '<input id="r" type="range" min="0" max="10" value="5">' +
+    '<input id="t" value="initial"><input id="u" value="untouched">' +
+    '<input id="p" type="password" value="secret">' +
+    '<input id="o" autocomplete="off" value="off">' +
+    '<input id="c" type="checkbox"><input id="x" type="radio" name="g" checked>' +
+    '<input id="y" type="radio" name="g">' +
+    '<select id="s"><option>one</option><option>two</option></select>' +
+    '<textarea id="a">area</textarea>' +
+    '<script>var seen = [];' +
+    'document.querySelectorAll("input, select, textarea").forEach(function (el) {' +
+    '  el.oninput = function () { seen.push("input " + el.id); };' +
+    '  el.onchange = function () { seen.push("change " + el.id); };' +
+    '});' +
+    'var $ = function (id) { return document.getElementById(id); };' +
+    'addEventListener("load", function () { setTimeout(function () {' +
+    '  console.log("form " + [$("r").value, $("t").value, $("u").value,' +
+    '    $("p").value, $("o").value, $("c").checked, $("y").checked,' +
+    '    $("s").selectedIndex, $("a").value, seen.join("+")].join(" "));' +
+    '}, 0); });</script>';
+  const doc = await tab(
+    { 'a.html': form, 'b.html': '<p>b</p>' },
+    `${SITE}a.html`,
+  );
+  assert.deepEqual(await logged(doc, 'form ', 1), [
+    '5 initial untouched secret off false false 0 area ',
+  ]);
+  doc.run(
+    '$("r").value = "8"; $("t").value = "foo"; $("p").value = "typed";' +
+      '$("o").value = "kept?"; $("c").checked = true; $("y").checked = true;' +
+      '$("s").selectedIndex = 1; $("a").value = "typed area";' +
+      'location.href = "b.html";',
+  );
+  await settle();
+  assert.equal(doc.url(), `${SITE}b.html`);
+  doc.run('history.back()');
+  assert.equal(
+    (await logged(doc, 'form ', 2))[1],
+    '8 foo untouched secret off true true 1 typed area ',
+  );
+});
+
+test('a step the host takes by itself keeps what the controls of the document it leaves hold, for a step back to it', async () => {
+  // HTML 7.4.1, "persisted user state", by the host's Back and Forward
+  // (`HtmlSessionHistory.go`), which ask the page nothing: the session
+  // tells the document shown as it goes (`leaving`). The field came back
+  // empty
+  const page =
+    '<input id="t"><script>' +
+    'addEventListener("load", function () { setTimeout(function () {' +
+    '  console.log("field " + location.pathname + " " + document.getElementById("t").value);' +
+    '}, 0); });</script>';
+  const doc = await tab({ 'a.html': page, 'b.html': page }, `${SITE}a.html`);
+  await logged(doc, 'field ', 1);
+  doc.run('location.href = "b.html";');
+  await logged(doc, 'field ', 2);
+  doc.run('document.getElementById("t").value = "typed in b";');
+  const back = doc.session.go(-1)!;
+  await doc.show(back.url);
+  assert.equal((await logged(doc, 'field ', 3))[2], '/a.html ');
+  const forward = doc.session.go(1)!;
+  await doc.show(forward.url);
+  assert.equal((await logged(doc, 'field ', 4))[3], '/b.html typed in b');
+});
+
 test('the Navigation API shows the entries of its own origin, history.length all of them, and a step to another origin hears no navigate', async () => {
   const doc = await tab(
     {

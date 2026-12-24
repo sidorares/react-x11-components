@@ -277,6 +277,75 @@ test("css-text's properties compute as their grammars and their writing modes sa
   ]);
 });
 
+test('baseline-shift runs as a length, and adds onto the one under it', async () => {
+  // CSS Inline 3, 4.4, and WPT's baseline-shift-composition: an animation
+  // that adds sums its lengths with the element's own, and one that
+  // replaces runs from the sum to its own value
+  const page = await scriptedPage(
+    `<div id="a" style="baseline-shift: 50px"></div><script>
+    var a = document.getElementById('a');
+    var out = [];
+    [[{ baselineShift: '100px', composite: 'add' },
+      { baselineShift: '200px', composite: 'add' }],
+     [{ baselineShift: '100px', composite: 'add' },
+      { baselineShift: '200px', composite: 'replace' }],
+     [{ baselineShift: 'sub' }, { baselineShift: '10px' }]].forEach(
+      function (frames) {
+        var anim = a.animate(frames, { duration: 1000, fill: 'both' });
+        anim.pause();
+        [0, 0.5, 1].forEach(function (at) {
+          anim.currentTime = 1000 * at;
+          out.push(getComputedStyle(a).baselineShift);
+        });
+        anim.cancel();
+      });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ...['150px', '200px', '250px'],
+    ...['150px', '175px', '200px'],
+    // a keyword goes over half way
+    ...['sub', '10px', '10px'],
+  ]);
+});
+
+test("dynamic-range-limit runs as a mix of its two ends' shares of each keyword", async () => {
+  // CSS Color HDR 1, 5.1: each keyword's share runs, and what it comes to
+  // reads as a keyword with all of it or a mix of those with any (WPT's
+  // css-color-hdr/interpolation)
+  const page = await scriptedPage(
+    `<div id="a"></div><script>
+    var a = document.getElementById('a');
+    var out = [];
+    [['no-limit', 'standard'],
+     ['dynamic-range-limit-mix(constrained 90%, standard 10%)',
+      'dynamic-range-limit-mix(no-limit 10%, standard 90%)']].forEach(function (pair) {
+      var anim = a.animate({ dynamicRangeLimit: pair }, { duration: 1000, fill: 'both' });
+      anim.pause();
+      [0, 0.25, 0.5].forEach(function (at) {
+        anim.currentTime = 1000 * at;
+        out.push(getComputedStyle(a).dynamicRangeLimit);
+      });
+      anim.cancel();
+    });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'no-limit',
+    'dynamic-range-limit-mix(standard 25%, no-limit 75%)',
+    'dynamic-range-limit-mix(standard 50%, no-limit 50%)',
+    'dynamic-range-limit-mix(standard 10%, constrained 90%)',
+    'dynamic-range-limit-mix(standard 30%, constrained 67.5%, no-limit 2.5%)',
+    'dynamic-range-limit-mix(standard 50%, constrained 45%, no-limit 5%)',
+  ]);
+});
+
 test('hyphenate-limit-chars runs each count as an integer, auto kept', async () => {
   // CSS Text 4, 6.3, and WPT's hyphenate-limit-chars-interpolation: each
   // count rounded as integers run, past the ends unclamped; a second left
