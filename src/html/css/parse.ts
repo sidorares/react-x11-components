@@ -2242,7 +2242,11 @@ function isSelector(s: string, supports = false): boolean {
               // a `::marker` of a `::before` or an `::after`, which a rule
               // styles too (`splitPseudoElement`)
               ((supports || endedBy === 'before' || endedBy === 'after') &&
-                followsElement(endedBy, readIdent(s, i + 2).value)))
+                followsElement(endedBy, readIdent(s, i + 2).value)) ||
+              // what is in a customizable select's picker, and a picker's
+              // own (CSS Forms 1, the ::picker() pseudo-element)
+              (endedBy === 'picker' &&
+                AFTER_PICKER.test(readIdent(s, i + 2).value)))
         )
       ) {
         return false;
@@ -2296,7 +2300,7 @@ function isSelector(s: string, supports = false): boolean {
           return false;
         }
         if (element || LEGACY_PSEUDO_ELEMENTS.test(lower)) {
-          endedBy = ended ? endedBy : lower;
+          endedBy = ended && endedBy !== 'picker' ? endedBy : lower;
           // a pseudo-element of a part or a slotted element is the last
           shadowed =
             element && !ended && (lower === 'part' || lower === 'slotted')
@@ -2354,11 +2358,14 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // `::picker()` and `::scroll-button()` name what they are of
+          // `::picker()` and `::scroll-button()` name what they are of, and
+          // a picker is a select's alone (CSS Forms 1)
           if (
             element &&
             ELEMENT_ARGUMENT.has(lower) &&
-            !/\S/.test(s.slice(i + 1, end - 1))
+            (!/\S/.test(s.slice(i + 1, end - 1)) ||
+              (lower === 'picker' &&
+                asciiLower(s.slice(i + 1, end - 1).trim()) !== 'select'))
           ) {
             return false;
           }
@@ -2807,7 +2814,11 @@ const TREE_ABIDING =
 /** The pseudo-elements beside the tree-abiding ones and the highlights
  *  that may follow `::part()` (WPT's pseudo-elements-after-part). */
 const AFTER_PART =
-  /^(?:cue|details-content|search-text|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+  /^(?:cue|details-content|search-text|picker|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+
+/** The pseudo-elements that may follow `::picker(select)`: those of the
+ *  picker's own box, and another picker's (CSS Forms 1). */
+const AFTER_PICKER = /^(?:picker|before|after|marker|placeholder)$/i;
 
 /** The pseudo-elements that may follow `::slotted()`: those of an element's
  *  box, and its `::backdrop` in the top layer, and not the ones of its

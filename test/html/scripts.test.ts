@@ -1051,6 +1051,35 @@ test("a frame window's DOMParser makes documents at its own document's URL", asy
   );
 });
 
+test("a frame window's Request and Response.redirect parse their URL against its own document's base", async () => {
+  // Fetch 6.4, 6.5: the current settings object's API base URL, which was
+  // the realm's document for a frame of the page's realm (WPT's fetch/api
+  // request and response multi-globals/url-parsing)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      '<iframe id="f" srcdoc="<base href=https://example.test/b/>"></iframe><script>' +
+      'addEventListener("load", function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  document.getElementById("out").textContent = [' +
+      '    new w.Request("x").url,' +
+      '    w.Response.redirect("y").headers.get("location"),' +
+      '    new Request("x").url === new URL("x", document.baseURI).href,' +
+      '    new w.Request("x") instanceof Request,' +
+      '  ].join("|");' +
+      '});' +
+      '</script>',
+    {},
+  );
+  assert.strictEqual(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'https://example.test/b/x|https://example.test/b/y|true|true',
+    logs.join('\n'),
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
@@ -2153,6 +2182,29 @@ test('document.open does nothing while its document, or a document around a fram
   );
 });
 
+test('createContextualFragment in an XML document takes out an html, a head and a body for what they hold', async () => {
+  // the XML fragment parser keeps them, where the HTML one never returns
+  // them (WPT's createContextualFragment-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString(' +
+      '  \'<html xmlns="http://www.w3.org/1999/xhtml"><body></body></html>\', "application/xhtml+xml");' +
+      'var r = x.createRange(); r.setStart(x.documentElement, 0);' +
+      'var NS = "http://www.w3.org/1999/xhtml";' +
+      "var a = r.createContextualFragment('<html xmlns=\"' + NS + '\"><html><head><title>t</title></head><body><p>p</p></body></html></html>');" +
+      'var b = r.createContextualFragment(\'<html xmlns="urn:x"><head/></html>\');' +
+      'var thrown = ""; try { r.createContextualFragment(); } catch (e) { thrown = e.name; }' +
+      'document.getElementById("out").textContent = [' +
+      '  Array.from(a.childNodes).map(function (n) { return n.localName; }).join(","),' +
+      '  b.firstChild.localName, thrown].join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'title,p|html|TypeError',
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -2895,6 +2947,27 @@ test('a box a script reads before the page is rendered is placed afresh after: w
   const [before, after, top] = doc.text('out').split('|').map(Number);
   assert.ok(before > after, `the fallback first: ${doc.text('out')}`);
   assert.equal(after, top + 50, 'then the base style, under the anchor');
+});
+
+test("a @font-face rule's style is a CSSFontFaceDescriptors, whose descriptors are attributes by name and in camel case", async () => {
+  // CSS Fonts 5, 4.12 (WPT's css-fonts/idlharness): an interface of its
+  // own over CSSStyleDeclaration, which no page constructs
+  const doc = await hosted(
+    '<style>@font-face { font-family: Foo; src: local(Foo) }</style>' +
+      '<p id="out">-</p><script>' +
+      'var style = document.styleSheets[0].cssRules[0].style, r = [];' +
+      'r.push(typeof CSSFontFaceDescriptors, style instanceof CSSFontFaceDescriptors,' +
+      '  style instanceof CSSStyleDeclaration, style.fontFamily, style["font-family"],' +
+      '  "fontDisplay" in CSSFontFaceDescriptors.prototype);' +
+      'style.fontDisplay = "swap"; r.push(style.getPropertyValue("font-display"));' +
+      'try { new CSSFontFaceDescriptors(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '-'),
+    'function|true|true|Foo|Foo|true|swap|TypeError',
+  );
 });
 
 test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the properties it takes, which a page sets and the box is placed by', async () => {
@@ -12149,6 +12222,37 @@ test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML p
   );
 });
 
+test("a shadow root's innerHTML in an XML document is parsed in its host's namespaces", async () => {
+  // DOM's fragment parsing algorithm: a shadow root's context element is its
+  // host, so its default namespace and the prefixes in scope there are the
+  // fragment's (WPT's shadow-dom/innerHTML-setter.xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var root = d.getElementById("h").attachShadow({ mode: "open" });' +
+      '  root.innerHTML = "<span/><bar:i/>";' +
+      '  document.getElementById("out").textContent = [root.firstChild.namespaceURI, root.lastChild.namespaceURI].join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:bar="bar"><body><div id="h"/></body></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml|bar',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
@@ -14729,6 +14833,30 @@ test('an access key focuses its element as a key does, ringed, and clicks what h
   assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
 });
 
+test('an access key reaches a button in a shadow tree, closed or open', async () => {
+  // HTML 6.7.3: the document's elements are found in shadow-including tree
+  // order, as Chromium assigns them (WPT's shadow-dom/accesskey.tentative)
+  const doc = await hosted(
+    `<input id="c"><div id="h"></div>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('c').focus();
+       const root = document.getElementById('h').attachShadow({ mode: 'closed' });
+       root.innerHTML = '<button accesskey="g">b</button>';
+       root.firstChild.onclick = () => r.push('click');
+       window.show = () => {
+         document.getElementById('out').textContent = r.join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x67 /* g */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
@@ -14770,6 +14898,84 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     doc.text('out'),
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
+  );
+});
+
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
+});
+
+test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
+  // HTML's interest invokers (WPT's interestfor-css-shorthands.tentative):
+  // `normal` or a time, the end the start where it says one. It was a
+  // property of its own, and set none of them
+  const doc = await hosted(
+    `<p id="out"></p><div id="e"></div>
+     <script>
+       const s = document.getElementById('e').style;
+       const r = [];
+       for (const v of ['0.23s 450ms', '450ms', 'normal 0.23s', '0', '1s 2s 3s']) {
+         s.cssText = '';
+         s.setProperty('interest-delay', v);
+         r.push([s.getPropertyValue('interest-delay-start'),
+                 s.getPropertyValue('interest-delay-end'),
+                 s.getPropertyValue('interest-delay'), s.length].join(','));
+       }
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.23s,450ms,0.23s 450ms,2|450ms,450ms,450ms,2|normal,0.23s,normal 0.23s,2|,,,0|,,,0',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
+  // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
+  // its policy, an origin alone across origins. A tab's document read none
+  // (WPT's form-submission-target/rel-*-target)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       window.open('${PAGE}?a', '_blank', 'noopener');
+       window.open('${PAGE}?b', '_blank', 'noopener,noreferrer');
+       document.getElementById('out').textContent = document.referrer;
+     </script>`,
+    {
+      sentBy: {
+        origin: 'https://other.test',
+        user: false,
+        referrer: 'https://other.test/from?q',
+        referrerPolicy: '',
+      },
+    },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'https://other.test/', doc.logs.join('\n'));
+  assert.deepEqual(
+    doc.tabs.map((t) => t?.referrer ?? null),
+    [PAGE, null],
   );
 });
 
@@ -25446,6 +25652,12 @@ metric(
         'var sy = sbox.top + sbox.height / 2, sx = sbox.left + 3 * w;' +
         'r.push(CSS.highlights.highlightsFromPoint(sx, sy).length,' +
         ' CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length);' +
+        // and a range of the light tree that spans the host paints nothing
+        // of what the host's tree holds (WPT's
+        // shadow-dom/HighlightRegistry-highlightsFromPoint)
+        'var around = new Range(); around.setStart(t, 0); around.setEnd(document.getElementById("out"), 0);' +
+        'CSS.highlights.set("around", new Highlight(around));' +
+        'r.push(CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length, label(at(5)).split(",").length);' +
         'document.getElementById("out").textContent = r.join("|");' +
         '</script>',
     );
@@ -25464,6 +25676,8 @@ metric(
         '2',
         '0',
         '1',
+        '1',
+        '3',
       ].join('|'),
       doc.logs.join('\n'),
     );
@@ -27692,6 +27906,11 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
       'var root = host.attachShadow({ mode: "closed" }); root.innerHTML = "<u>c</u>";' +
       'var r = [div.getHTML(), div.getHTML({ serializableShadowRoots: true }),' +
       '  div.getHTML({ shadowRoots: [root] }), div.innerHTML];' +
+      // each of a root's flags in HTML 13.3's order, a manual slot
+      // assignment between serializable and clonable
+      'var all = document.createElement("div");' +
+      'all.attachShadow({ mode: "open", delegatesFocus: true, serializable: true, clonable: true, slotAssignment: "manual" });' +
+      'r.push(all.getHTML({ serializableShadowRoots: true }));' +
       "document.getElementById('out').textContent = JSON.stringify(r);</script>",
   );
   assert.deepEqual(JSON.parse(doc.text('out')), [
@@ -27699,6 +27918,7 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
     '<span><template shadowrootmode="open" shadowrootserializable=""><b>s</b></template></span><input disabled=""><section></section>',
     '<span></span><input disabled=""><section><template shadowrootmode="closed"><u>c</u></template></section>',
     '<span></span><input disabled=""><section></section>',
+    '<template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""></template>',
   ]);
 });
 
