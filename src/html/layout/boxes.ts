@@ -6948,7 +6948,11 @@ class Builder {
     // the element that resets it counts in it too, after the reset
     note(style);
     if (place) {
-      const siblings = this._scopes.reachesSiblings(name);
+      // an `<ol reversed>` starts from the items it owns (HTML 4.4.5, the
+      // ol's starting value), which are what it holds: a list item after it
+      // that its `list-item` reaches counts on it, and not into its start
+      const owned = name === 'list-item' && tagOf(place.node) === 'ol';
+      const siblings = !owned && this._scopes.reachesSiblings(name);
       inside(place.node, place.style, place.key);
       const parent = place.parent;
       const node = place.node as Element & { parent?: Element | null };
