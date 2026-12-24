@@ -522,6 +522,43 @@ export function selectOf(option: Element): Element | null {
   return optionPlace(option).select;
 }
 
+/** Which option a drop-down box shows where none is marked `selected`, by
+ *  its select: worked out once a tree, since `option:checked` in the UA
+ *  sheet is asked of every option, and asked of each it walked all of them. */
+const SHOWN_DEFAULTS = new WeakMap<
+  Element,
+  { generation: number; told: number; option: Element | null }
+>();
+
+/**
+ * Whether an option is selected, as `:checked` reads it (Selectors 4, 14.1;
+ * HTML 16.3): its `selected` attribute, which holds its selectedness, or
+ * else, in a drop-down box none of whose options is marked, its first
+ * enabled option, which is the one it shows (`selectedOptions`). css-select
+ * took the first option among a select's own children wherever it has no
+ * `multiple`: a list box, which selects none of its own, had its first row
+ * drawn selected, and an option a `<div>` wraps was never one.
+ */
+export function optionChecked(option: Element): boolean {
+  if (attr(option, 'selected') !== undefined) return true;
+  const select = selectOf(option);
+  if (!select || isMultiple(select) || !isDropDown(select)) return false;
+  if (noneSelected(select)) return false;
+  const generation = treeGeneration();
+  let kept = SHOWN_DEFAULTS.get(select);
+  if (kept?.generation !== generation || kept.told !== controlsTold) {
+    const options = optionElements(select);
+    const marked = options.some((o) => attr(o, 'selected') !== undefined);
+    kept = {
+      generation,
+      told: controlsTold,
+      option: marked ? null : (options.find((o) => !optionDisabled(o)) ?? null),
+    };
+    SHOWN_DEFAULTS.set(select, kept);
+  }
+  return kept.option === option;
+}
+
 /** Whether a `<select>` is a list box that takes many options. */
 export function isMultiple(select: Element): boolean {
   return attr(select, 'multiple') !== undefined;
