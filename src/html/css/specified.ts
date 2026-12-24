@@ -1857,6 +1857,18 @@ export function expandShorthand(
   }
   if (name === 'background') return backgroundLonghands(value);
   if (name === 'mask') return maskLonghands(value);
+  if (name === 'text-box') {
+    // its trim and its edge as each computes (CSS Inline 3, 5.3)
+    const v = value.trim();
+    const wide = v.toLowerCase();
+    const box = CSS_WIDE.test(wide)
+      ? { trim: wide, edge: wide }
+      : (parseTextBox(v) ?? { trim: value, edge: value });
+    return [
+      ['text-box-trim', box.trim],
+      ['text-box-edge', box.edge],
+    ];
+  }
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -2012,6 +2024,16 @@ export function composeShorthand(
   }
   if (name === 'background') return backgroundComposed(longhand);
   if (name === 'mask') return maskComposed(longhand);
+  if (name === 'text-box') {
+    const t = longhand('text-box-trim');
+    const e = longhand('text-box-edge');
+    if (t === null || e === null) return '';
+    if (/var\(/i.test(t) || /var\(/i.test(e)) return '';
+    if (CSS_WIDE.test(t) || CSS_WIDE.test(e)) return t === e ? t : '';
+    const trim = parseTextBoxTrim(t);
+    const edge = parseTextBoxEdge(e);
+    return trim && edge ? textBoxText(trim, edge) : '';
+  }
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
