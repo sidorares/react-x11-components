@@ -4798,8 +4798,8 @@ metric(
     );
     const ticks = (slider: DrawnNode) => {
       const box = slider.getClientRects()[0];
-      return slider.parent!.children
-        .filter((n) => n !== slider)
+      return slider
+        .parent!.children.filter((n) => n !== slider)
         .map((n) => (n as DrawnNode).getClientRects()[0])
         .map((r) => {
           assert.strictEqual(r.width, 1);
