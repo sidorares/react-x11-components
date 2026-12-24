@@ -4448,6 +4448,20 @@ export class DomShared {
  *  longer one after 1ms. */
 const LONGEST_WAIT = 2 ** 31 - 1;
 
+/** Whether a task goes ahead of the timers due: `true` of every one, as the
+ *  page's scheduler's urgent tasks do, `'page'` of the page's own timers
+ *  alone, as the rest of an animation frame does (`_runUrgent`). */
+type Urgency = boolean | 'page';
+interface DueTask {
+  at: number;
+  fire: () => void;
+  seq: number;
+  urgent: Urgency;
+  /** One of the page's `setTimeout`s and `setInterval`s, not a task the
+   *  user agent queued. */
+  page: boolean;
+}
+
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
 const URGENT_RUNS = 64;
@@ -4544,11 +4558,9 @@ export class DomHost {
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
    *  freeze takes off the clock (`pauseTimers`). An urgent one is a task of
-   *  the page's scheduler that goes ahead of a timer's (`_runDue`). */
-  private _due = new Map<
-    number,
-    { at: number; fire: () => void; seq: number; urgent: boolean }
-  >();
+   *  the page's scheduler that goes ahead of a timer's (`_runDue`), and one
+   *  urgent `'page'` goes ahead of the page's timers alone (`page`). */
+  private _due = new Map<number, DueTask>();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
@@ -7914,11 +7926,17 @@ export class DomHost {
     this._leaving = true;
   }
 
-  private _arm(id: number, fire: () => void, ms: number, urgent = false): void {
+  private _arm(
+    id: number,
+    fire: () => void,
+    ms: number,
+    urgent: Urgency = false,
+    page = false,
+  ): void {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent, page });
       return;
     }
     this._due.set(id, {
@@ -7926,6 +7944,7 @@ export class DomHost {
       fire,
       seq: ++this._dueSeq,
       urgent,
+      page,
     });
     this._armClock(id, ms);
   }
@@ -7985,7 +8004,7 @@ export class DomHost {
       };
       const urgent = { left: URGENT_RUNS };
       for (const [other, due] of ready) {
-        this._runUrgent(urgent, fire);
+        this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
         fire(other, due);
@@ -8012,21 +8031,36 @@ export class DomHost {
   private _runUrgent(
     urgent: { left: number },
     fire: (other: number, due: { fire: () => void }) => void,
+    beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
     while (!this._paused && urgent.left > 0) {
       const now = timerClock.now();
-      let next: [number, { at: number; fire: () => void; seq: number }] | null =
-        null;
+      let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
         const due = entry[1];
         if (!due.urgent || due.at > now) continue;
+        // one urgent ahead of the page's timers waits its turn behind a
+        // task the user agent queued before it, in this batch or not
+        // (`setTimer`): the finish events of the update it is the rest of
+        if (due.urgent === 'page' && (!beforePage || this._uaAhead(due)))
+          continue;
         if (!next || due.seq < next[1].seq) next = entry;
       }
       if (!next) return;
       urgent.left -= 1;
       fire(next[0], next[1]);
     }
+  }
+
+  /** Whether a task the user agent queued, armed before `task` and due no
+   *  later, is still to run: one urgent `'page'` waits for it. */
+  private _uaAhead(task: DueTask): boolean {
+    for (const due of this._due.values()) {
+      if (due.page || due.urgent) continue;
+      if (due.seq < task.seq && due.at <= task.at) return true;
+    }
+    return false;
   }
 
   /**
@@ -8055,7 +8089,7 @@ export class DomHost {
     this._paused = null;
     for (const [id, left] of paused) {
       const due = this._due.get(id);
-      if (due) this._arm(id, due.fire, left, due.urgent);
+      if (due) this._arm(id, due.fire, left, due.urgent, due.page);
     }
   }
 
@@ -16588,7 +16622,17 @@ export class DomHost {
       function (op, a, b, c, d) {
         const id = Number(a);
         const repeat = !!c;
-        const urgent = !!d && !repeat;
+        // the realm's bits (`setTimer`): 1 urgent, 4 urgent ahead of the
+        // page's timers alone, 2 a timer of the page's
+        const bits = Number(d) || 0;
+        const urgent: Urgency = repeat
+          ? false
+          : bits & 1
+            ? true
+            : bits & 4
+              ? 'page'
+              : false;
+        const page = !!(bits & 2);
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -16598,14 +16642,20 @@ export class DomHost {
           // callback runs, as Node arms one
           if (repeat) {
             repeats += 1;
-            this._arm(id, fire, repeats >= 5 ? Math.max(4, ms) : ms);
+            this._arm(
+              id,
+              fire,
+              repeats >= 5 ? Math.max(4, ms) : ms,
+              false,
+              page,
+            );
           } else {
             this._timers.delete(id);
             this._due.delete(id);
           }
           this.entries?.call('__timer', [id]);
         };
-        this._arm(id, fire, ms, urgent);
+        this._arm(id, fire, ms, urgent, page);
         return null;
       },
     ],

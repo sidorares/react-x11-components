@@ -8754,8 +8754,11 @@ export function installDom(
           // the rest of the update this one began, ahead of a timer that
           // came due meanwhile: a `setTimeout` a fullscreenchange listener
           // sets runs after the animation frame callback it asks for too
-          // (WPT's element-request-fullscreen-timing)
-          true,
+          // (WPT's element-request-fullscreen-timing), and never ahead of
+          // what the update queued before it: a finish event, a view
+          // transition's ready (WPT's update-and-send-events,
+          // pagereveal-microtask-sequence)
+          'page',
         );
       });
       return;
@@ -41617,7 +41620,10 @@ export function installDom(
    * queued from five timers deep waited 4ms and came after the next one, and
    * a shared worker's test results reached the page before the test had
    * started. An `urgent` one is the scheduler's, which the host runs ahead
-   * of the timers due (`queueScheduled`).
+   * of the timers due (`queueScheduled`); one urgent `'page'` goes ahead of
+   * the page's timers alone, and keeps its place among the tasks the user
+   * agent queued before it: the animation frame callbacks after the finish
+   * events and the promises of the update they are the rest of.
    */
   const setTimer = (
     fn: Any,
@@ -41626,7 +41632,7 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
-    urgent = false,
+    urgent: boolean | 'page' = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -41644,7 +41650,15 @@ export function installDom(
       ms: timeout,
       due: now() + timeout,
     });
-    call('timer', id, timeout, repeat, urgent);
+    // the host's bits: 1 urgent, 4 urgent only ahead of the page's
+    // timers, 2 one of the page's
+    call(
+      'timer',
+      id,
+      timeout,
+      repeat,
+      (urgent === true ? 1 : 0) | (urgent === 'page' ? 4 : 0) | (page ? 2 : 0),
+    );
     return id;
   };
   /** The window's timers, fetches and animation frame callbacks let go of

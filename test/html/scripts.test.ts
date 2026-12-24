@@ -18918,6 +18918,34 @@ test("an animation frame callback a frame's event asks for runs in that frame, b
   );
 });
 
+test('an animation frame callback runs after the finish events its rendering update queued, whatever timer came due meanwhile', async () => {
+  // the callbacks are the rest of the update and go ahead of the page's
+  // timers, never ahead of what the update queued before them: the frame
+  // callback that first sees the animation finished has heard its finish
+  // event (WPT's update-and-send-events)
+  const doc = await hosted(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), heard = false, n = 0;' +
+      'var busy = setInterval(function () { n++; }, 0);' +
+      'var done = function (t) { clearInterval(busy);' +
+      '  document.getElementById("out").textContent = t; };' +
+      'requestAnimationFrame(function () {' +
+      '  var a = d.animate({ opacity: [0, 1] }, 1), frames = 0;' +
+      '  a.onfinish = function () { heard = true; };' +
+      '  (function wait() { requestAnimationFrame(function () {' +
+      '    if (a.playState === "finished") done(heard ? "heard" : "not yet");' +
+      '    else if (++frames > 60) done("never finished");' +
+      '    else wait(); }); })();' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'heard',
+    doc.logs.join('\n'),
+  );
+});
+
 test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
   // a range round an element keeps its points as the element's text is
   // replaced, and the document draws a selection by places in its text:
