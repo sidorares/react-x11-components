@@ -21152,6 +21152,34 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `eval` of its own, as an indirect eval in a realm of the
+    // window's would be (ECMA-262, 19.2.1): its code reaches this window's
+    // names before the page's — `window`, `location`, `open` — as the
+    // window's handlers do, where the page's `eval` sent the page itself
+    // somewhere at a frame's `contentWindow.eval("location.replace(…)")`
+    Object.defineProperty(win, 'eval', {
+      value: {
+        eval(code: Any): Any {
+          if (typeof code !== 'string') return code;
+          // the window's own `eval` under `with` would be this one again:
+          // the realm's is bound inside it, which keeps the call direct
+          return new NativeFunction(
+            '\u0275eval',
+            '\u0275window',
+            `with (\u0275window) with ({ eval: \u0275eval }) return eval(arguments[2]);`,
+          )(NativeEval, proxy, code);
+        },
+      }.eval,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // and out of reach of a `with` over the window, as a handler's scope
+    // is: what compiles a handler there calls the realm's `eval` by name
+    Object.defineProperty(win, Symbol.unscopables, {
+      value: Object.assign(Object.create(null), { eval: true }),
+      configurable: true,
+    });
     // and an `Object` and a `Proxy` of their own the same way, whose
     // objects as a callback interface (an `EventListener`'s `handleEvent`)
     // are this window's (WPT's EventListener-handleEvent-cross-realm)
@@ -36821,18 +36849,12 @@ export function installDom(
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
-  /** An image button's width or height (HTML 4.10.5.1.20, as an `<img>`'s,
-   *  4.8.4.3.15): as it is drawn, where it is rendered; elsewhere its
-   *  attribute, read as a non-negative integer, else its image's own size,
-   *  0 where it has none. It was 0 wherever it was not drawn. */
-  const inputImageSize = (el: Any, side: 'width' | 'height'): number => {
-    if (el.type !== 'image') return 0;
-    if (el.isConnected && el.getClientRects().length > 0) {
-      return side === 'width' ? el.offsetWidth : el.offsetHeight;
-    }
-    const given = nonNegativeInteger(el.getAttribute(side));
-    return given ?? (Number(call('image', el._id, side)) || 0);
-  };
+  const inputImageSize = (el: Any, side: string): number =>
+    el.type === 'image' && el.isConnected
+      ? side === 'width'
+        ? el.offsetWidth
+        : el.offsetHeight
+      : 0;
   const DIR = keyword(['ltr', 'rtl', 'auto']);
   const ALIGNED = { align: TEXT };
   /** A table part's alignment, as HTML 16.3 keeps it. */
@@ -45864,15 +45886,6 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
-      // a callback whose realm's document is no longer fully active is not
-      // called, and the call throws (Web IDL 3.11, "call a user object's
-      // operation": its settings cannot run script)
-      if (!callbackRuns(filter)) {
-        throw new DOMException(
-          "The filter's document is not fully active.",
-          'NotSupportedError',
-        );
-      }
       this._active = true;
       try {
         const answer =

@@ -695,53 +695,6 @@ test('a script with a crossorigin attribute runs only by the leave of its origin
   assert.ok(!logs.join('\n').includes('closed_name'), logs.join('\n'));
 });
 
-test("another origin's script with no CORS that is HTML by its type and its start is blocked, and a polyglot or a mislabelled script runs", () => {
-  // ORB, as WPT's fetch/corb/script-html-* have it: an HTML page is a
-  // network error before anything parses it, so no syntax error is told
-  const own = 'https://app.test';
-  const judged = (
-    text: string,
-    type: string,
-    cors: 'anonymous' | null = null,
-  ) =>
-    judgeScript(
-      {
-        text,
-        url: `${OTHER}x`,
-        headers: [
-          ['content-type', type],
-          ['access-control-allow-origin', '*'],
-        ],
-      },
-      `${OTHER}x`,
-      own,
-      cors,
-      false,
-    );
-  const page = '<!DOCTYPE html>\n<html><body><p>a</p></body></html>';
-  assert.equal(judged(page, 'text/html'), null);
-  assert.equal(judged('\n  <html>\n<p>a', 'text/html; charset=utf-8'), null);
-  // a polyglot starts with what JavaScript reads as a comment
-  assert.ok(judged('<!--/*--><html><body><script><!--//*/\nx', 'text/html'));
-  assert.ok(
-    judged("<!-- comment --> <script type='text/javascript'>", 'text/html'),
-  );
-  assert.ok(judged('var x = 1;', 'text/html'));
-  // what starts as HTML under another type, or asked for with CORS, runs
-  assert.ok(judged(page, 'text/plain'));
-  assert.ok(judged(page, 'text/html', 'anonymous'));
-  // and a page's own HTML is its own
-  assert.ok(
-    judgeScript(
-      { text: page, url: `${own}/x`, headers: [['content-type', 'text/html']] },
-      `${own}/x`,
-      own,
-      null,
-      false,
-    ),
-  );
-});
-
 test('what says it is no script is none, and a module has to say it is one', () => {
   const own = 'https://app.test';
   const type = (t: string): [string, string][] => [['content-type', t]];

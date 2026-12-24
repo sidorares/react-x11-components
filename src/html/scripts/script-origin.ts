@@ -151,34 +151,6 @@ function blockedByType(
   return determineNosniff(headers);
 }
 
-/** The tags MIME Sniffing gives HTML (7.1, "the rules for identifying an
- *  unknown MIME type"), each followed by a space or `>`, but for `<!--`,
- *  which JavaScript reads as a comment too: a page served as HTML that is
- *  also a script starts with one (crbug.com/839425, WPT's
- *  html-js-polyglot). */
-const HTML_START =
-  /^(?:<!doctype html|<(?:html|head|script|iframe|h1|div|font|table|a|style|title|b|body|br|p)(?=[\s>]))/i;
-
-/** Whether another origin's script asked for with no CORS is HTML by its
- *  type and by its first bytes, which opaque response blocking turns into a
- *  network error before anything parses it (Fetch, ORB): a script's
- *  `error`, and no syntax error at the window (WPT's
- *  fetch/corb/script-html-correctly-labeled). One labelled HTML that does
- *  not start as HTML is run, as a polyglot or a mislabelled script is. */
-function orbBlocksHtml(
-  headers: [string, string][] | undefined,
-  text: string,
-): boolean {
-  if (!headers) return false;
-  const values = headers
-    .filter(([k]) => k.toLowerCase() === 'content-type')
-    .map(([, v]) => v);
-  if (!values.length) return false;
-  const essence = extractMimeType(values.join(', '))?.essence ?? '';
-  if (essence !== 'text/html') return false;
-  return HTML_START.test(text.replace(/^\uFEFF?[\t\n\f\r ]*/, ''));
-}
-
 /** Whether a blob a module is imported from is what it is imported as, by
  *  the blob's type, which a response for it says as its `Content-Type`
  *  (Fetch 4.2, "scheme fetch" of `blob:`): a script module's has to be
@@ -212,7 +184,7 @@ export function judgeScript(
   // another origin's address is no longer, wherever it landed
   const way = wayOf(asked, came);
   if (cameOwn(way, origin)) return { text, muted: false };
-  if (!cors) return orbBlocksHtml(headers, text) ? null : { text, muted: true };
+  if (!cors) return { text, muted: true };
   if (!headers) return module ? null : { text, muted: true };
   // asked for in nobody's name, where the way left the origin through
   // another (Fetch 3.1.5, "redirect-tainted origin")
