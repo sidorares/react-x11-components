@@ -5294,16 +5294,44 @@ function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
     box.kind === 'block' &&
-    style.writingMode === 'horizontal-tb' &&
+    // laid out horizontally: in the page's writing mode, or in a vertical
+    // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
+    // fieldset's block start and its bottom a `vertical-lr` one's
+    // (`legendFlipped`)
+    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box))) &&
     !style.columns
       ? renderedLegend(box)
       : null;
   // one whose legend a layout placed before, and none now: its border is
   // its own again, which `resolveEdges` gave the room
-  if (!legend && legendsPlaced.any && LEGEND_PLACE.delete(box)) {
-    box.borderTop = usedBorderTop(style);
+  if (!legend && legendsPlaced.any) {
+    const was = LEGEND_PLACE.get(box);
+    if (was && LEGEND_PLACE.delete(box)) {
+      if (was.flipped) box.borderBottom = usedBorderBottom(style);
+      else box.borderTop = usedBorderTop(style);
+    }
   }
   return legend;
+}
+
+/** Whether a fieldset's legend goes in its frame's bottom border: one that
+ *  runs left to right, whose frame is put back across after it is laid
+ *  out (`LegendPlace.flipped`). */
+function legendFlipped(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    framed.any &&
+    inFrame(box)
+  );
+}
+
+/** A box's block-end border as its style gives it, in its frame. */
+function usedBorderBottom(style: ComputedStyle): number {
+  return style.borderBottomStyle === 'none' ||
+    style.borderBottomStyle === 'hidden'
+    ? 0
+    : style.borderBottomWidth;
 }
 
 /** A box's block-start border as its style gives it. */
@@ -5333,7 +5361,10 @@ function placeLegend(
   ctx: LayoutContext,
   contentWidth: number,
 ): LegendPlace {
-  const border = usedBorderTop(box.style);
+  const flipped = legendFlipped(box);
+  const border = flipped
+    ? usedBorderBottom(box.style)
+    : usedBorderTop(box.style);
   legendsPlaced.any = true;
   RENDERED_LEGENDS.add(legend);
   resolveEdges(legend, contentWidth);
@@ -5362,8 +5393,9 @@ function placeLegend(
   const room = Math.max(border, offset + legend.height + legend.marginBottom);
   const shift =
     legend.height > border ? offset + (legend.height - border) / 2 : 0;
-  box.borderTop = room;
-  const place: LegendPlace = { legend, border, room, shift };
+  if (flipped) box.borderBottom = room;
+  else box.borderTop = room;
+  const place: LegendPlace = { legend, border, room, shift, flipped };
   LEGEND_PLACE.set(box, place);
   // what else it holds takes a percentage of what the legend leaves
   const spill = room - border;
@@ -5397,7 +5429,10 @@ function layoutBoxAt(
   // a fieldset's rendered legend, placed in the room its block-start
   // border takes (`placeLegend`): that border is its own width until then
   const legend = legendToPlace(box);
-  if (legend) box.borderTop = usedBorderTop(box.style);
+  if (legend) {
+    box.borderTop = usedBorderTop(box.style);
+    box.borderBottom = usedBorderBottom(box.style);
+  }
   givePercentBase(box, percentBaseInside(box));
 
   // a formula's root, or a MathML table's cell, laid out by MathML's
@@ -5560,9 +5595,15 @@ function layoutBoxAt(
     // such least: as Chromium lays one out (WPT's contain-size-fieldset-002
     // and -003), where since the legend went in the border (#2698) a
     // contained fieldset was as tall as its legend
-    box.borderTop = place.border;
-    finishHeight(box, withFloats + place.room - place.border);
-    box.borderTop = place.room;
+    if (place.flipped) {
+      box.borderBottom = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderBottom = place.room;
+    } else {
+      box.borderTop = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderTop = place.room;
+    }
     if (!contained(box, CONTAIN_SIZE)) {
       box.height = Math.max(box.height, box.verticalExtra);
     }
@@ -15583,7 +15624,11 @@ export function resolveEdges(box: Box, containingWidth: number): void {
   // layout made it (`placeLegend`), which a layout kept from that one keeps
   if (legendsPlaced.any) {
     const place = LEGEND_PLACE.get(box);
-    if (place && place.room > box.borderTop) box.borderTop = place.room;
+    if (place?.flipped) {
+      if (place.room > box.borderBottom) box.borderBottom = place.room;
+    } else if (place && place.room > box.borderTop) {
+      box.borderTop = place.room;
+    }
   }
   // a piece of a box a spanner breaks (`layoutRows`): its top edges in its
   // first row of columns and its bottom ones in its last (CSS
