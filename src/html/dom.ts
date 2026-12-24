@@ -7927,7 +7927,7 @@ export function parseFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
     );
   } else {
@@ -8122,7 +8122,7 @@ export function streamingFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
     );
   } else {
@@ -8154,6 +8154,19 @@ export function streamingFragment(
 
 /** The nearest `<form>` at or around an element, which `innerHTML` reads with
  *  the form pointer on (HTML 13.4). */
+/** Whether an element is in a namespace of its own, or none, and not
+ *  HTML's, SVG's or MathML's: as a fragment's context it is no element the
+ *  parser knows by its name, an `<html>` of another namespace among them. */
+function otherNamespace(el: Element): boolean {
+  const said = el.namespace;
+  return (
+    said !== undefined &&
+    said !== HTML_NAMESPACE &&
+    said !== SVG_NS &&
+    said !== MATHML_NS
+  );
+}
+
 function formAround(context: Element): Element | null {
   for (let at: ParentNode | null = context; at; at = at.parent) {
     if (at instanceof Element && at.name === 'form') return at;
