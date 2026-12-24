@@ -13427,6 +13427,20 @@ export class DomHost {
         return origin !== 'null' && origin === entry._origin();
       },
     ],
+    // the URL of the entry document of a `document.open()` of this realm's
+    // own document (HTML 8.4.2, step 12): the window around it while
+    // another realm's code reaches in, as `openAllowed` reads it, else ''
+    // where it is this realm's own, whose URL stays
+    [
+      'openEntryUrl',
+      function (op, a, b, c, d) {
+        const entry =
+          this.entries?.running === false && this.frameParent
+            ? this.frameParent
+            : this;
+        return entry === this ? '' : entry.url;
+      },
+    ],
     // what `document.domain` reads: the domain it was set to, else its
     // origin's host, and '' for an opaque origin (HTML 7.5.2)
     [
