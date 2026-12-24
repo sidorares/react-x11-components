@@ -5622,6 +5622,10 @@ export class DomHost {
    *  host and a port: what two documents of no address's origin compare. */
   get opaqueOrigin(): object | null {
     if (this._origin() !== 'null') return null;
+    // a sandbox that takes the origin away makes a new opaque origin,
+    // whatever made the document (HTML 7.3.1.2, "creating a new browsing
+    // context", step 4): a popup a sandboxed frame opened shared the frame's
+    if (this.sandbox & SB_ORIGIN) return this._opaqueOwn;
     return this.creatorOrigin ?? this._opaqueOwn;
   }
 
