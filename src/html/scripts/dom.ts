@@ -24498,7 +24498,8 @@ export function installDom(
     _nclip: number[] = [];
     /** What it was made with (`contextSettings`). */
     _settings: Any = DEFAULT_SETTINGS;
-    constructor(canvas: Any) {
+    constructor(canvas: Any, key?: Any) {
+      if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
       this._canvas = canvas;
     }
     get canvas(): Any {
@@ -27036,6 +27037,25 @@ export function installDom(
       Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, key)!,
     );
   }
+  // their members as Web IDL has them: an attribute an accessor of its own
+  // name that checks what it is called on, its own prototype among them,
+  // and every operation enumerable (Web IDL 3.7.6). The operations are left
+  // unwrapped: a page draws with them by the thousand a frame.
+  for (const Context of [
+    CanvasRenderingContext2D,
+    OffscreenCanvasRenderingContext2D,
+  ] as Any[]) {
+    idlAttributes(Context);
+    const proto = Context.prototype;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const d = Object.getOwnPropertyDescriptor(proto, key);
+      if (d && typeof d.value === 'function' && !d.enumerable) {
+        Object.defineProperty(proto, key, { ...d, enumerable: true });
+      }
+    }
+    Object.defineProperty(Context, 'length', { value: 0 });
+  }
 
   /** What a 2d context is made with where it is told nothing. */
   const DEFAULT_SETTINGS = Object.freeze({
@@ -27106,7 +27126,7 @@ export function installDom(
       kind === '2d'
         ? canvas instanceof OffscreenCanvas
           ? new OffscreenCanvasRenderingContext2D(canvas, CANVAS_KEY)
-          : new CanvasRenderingContext2D(canvas)
+          : new CanvasRenderingContext2D(canvas, CANVAS_KEY)
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : kind === 'webgpu'
@@ -40479,28 +40499,38 @@ export function installDom(
     'webkitAnimationStart',
     'webkitTransitionEnd',
   ]) {
-    const property = {
-      get(this: Any): Any {
-        return handlerOf(this, type) ?? null;
-      },
-      set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
-      },
-      configurable: true,
-      enumerable: true,
-    };
     // `onwebkitanimationend` runs for `webkitAnimationEnd` (HTML 8.1.8.2)
     const name = `on${type.toLowerCase()}`;
-    // named as WebIDL names an attribute's accessors
-    Object.defineProperty(property.get, 'name', { value: `get ${name}` });
-    Object.defineProperty(property.set, 'name', { value: `set ${name}` });
-    Object.defineProperty(HTMLElement.prototype, name, property);
-    Object.defineProperty(SVGElement.prototype, name, property);
-    Object.defineProperty(MathMLElement.prototype, name, property);
-    Object.defineProperty(Document.prototype, name, property);
+    // each interface's own accessors, as a mixin's members are (Web IDL
+    // 3.7.6), named as Web IDL names them and checking what they are called
+    // on, the interface's own prototype among them
     // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
-    if (type === 'slotchange') {
-      Object.defineProperty(ShadowRoot.prototype, name, property);
+    for (const Interface of [
+      HTMLElement,
+      SVGElement,
+      MathMLElement,
+      Document,
+      ...(type === 'slotchange' ? [ShadowRoot] : []),
+    ] as Any[]) {
+      const property = {
+        get(this: Any): Any {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return handlerOf(this, type) ?? null;
+        },
+        set(this: Any, fn: Any) {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          setHandler(this, type, typeof fn === 'function' ? fn : null);
+        },
+        configurable: true,
+        enumerable: true,
+      };
+      Object.defineProperty(property.get, 'name', { value: `get ${name}` });
+      Object.defineProperty(property.set, 'name', { value: `set ${name}` });
+      Object.defineProperty(Interface.prototype, name, property);
     }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
