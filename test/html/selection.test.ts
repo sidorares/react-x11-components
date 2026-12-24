@@ -1372,27 +1372,38 @@ metric(
   async () => {
     // a script that puts a text area in and asks in the same task finds it
     // laid out and no widget over it, which answered offset 0 wherever the
-    // point was (WPT's shadow-dom/Document-caretPositionFromPoint, whose
-    // text area wraps "12345678" at four characters a line)
+    // point was (WPT's shadow-dom/Document-caretPositionFromPoint). What it
+    // answers then is what the widget answers once it is mounted, at the
+    // same points, whichever fonts set the text: each point is inside a
+    // character, measured by a span in the text area's font
     const page = await scriptedPage(
-      '<style>textarea{font:20px/1 monospace;border:none;padding:0}</style>' +
+      '<style>textarea, #m { font: 20px/1 monospace; border: none; padding: 0 }</style>' +
+        '<span id="m">0000000000</span>' +
         '<div id="c"></div><div style="height:300px"></div><script>' +
         'const c = document.getElementById("c");' +
+        'const ch = document.getElementById("m").getBoundingClientRect().width / 10;' +
         'const at = (p) => p && [p.offsetNode.nodeName, p.offset];' +
         'onload = async () => { await new Promise((go) => setTimeout(go, 100));' +
         '  c.innerHTML = "<textarea rows=3 cols=4>12345678\\n901234567890</textarea>";' +
         '  const r = c.firstChild.getBoundingClientRect();' +
-        '  const line = r.height / 3, ch = line * 0.6;' +
-        '  console.log("caret " + JSON.stringify([' +
-        '    at(document.caretPositionFromPoint(r.left + 1, r.top + line * 1.5)),' +
+        '  const line = r.height / 3;' +
+        '  const ask = () => [' +
+        '    at(document.caretPositionFromPoint(r.left + ch * 0.2, r.top + line * 1.5)),' +
         '    at(document.caretPositionFromPoint(r.left + ch * 1.2, r.bottom - line / 2)),' +
-        '  ])); };' +
+        '  ];' +
+        '  const before = ask();' +
+        '  await new Promise((go) => setTimeout(go, 500));' +
+        '  console.log("caret " + JSON.stringify([before, ask()])); };' +
         '</script>',
     );
-    assert.deepStrictEqual(JSON.parse(await page.until('caret')), [
-      ['TEXTAREA', 4],
-      ['TEXTAREA', 10],
-    ]);
+    const [before, after] = JSON.parse(await page.until('caret'));
+    // the widget's own answers are past the first row, and the second past
+    // the first
+    assert.ok(
+      after[0][1] > 0 && after[1][1] > after[0][1],
+      JSON.stringify(after),
+    );
+    assert.deepStrictEqual(before, after);
     page.result.unmount();
   },
 );
