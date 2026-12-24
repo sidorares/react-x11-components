@@ -606,6 +606,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  strutOf,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
@@ -17616,7 +17617,16 @@ export class HtmlViewNode extends Node {
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
-    if (marker?.image) size = [marker.image.width, marker.image.height];
+    if (marker?.image) {
+      size = [marker.image.width, marker.image.height];
+      // an image that is its content stands on its line's baseline, and
+      // its box goes down to the line's strut below it, as Chrome's does
+      // (WPT's css-pseudo/marker-computed-size)
+      const fonts = this._fonts();
+      if (marker.image.gap === 0 && fonts) {
+        size[1] += strutOf(fonts, marker.style ?? style).descent;
+      }
+    }
     else if (marker?.layout && marker.text) {
       // its x is off the item's edge by the gap after it, which is its box's
       const box = this._boxOf(tree, element)!;
