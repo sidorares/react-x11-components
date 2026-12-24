@@ -146,12 +146,16 @@ const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
  *
  * And no more leniently than that, since what the runtime's parser refused
  * comes here: null, a network error, for a NUL anywhere (RFC 9110, 5.5), a
- * CR that ends no line (RFC 9112, 2.2), a CR anywhere in a head whose status
- * line ends in a bare LF, a status line with anything but one space either
+ * CR that ends no line in the status line or a field's name (RFC 9112,
+ * 2.2), a status line with anything but one space either
  * side of its code, white space before the first field, and a field line
  * with no colon or a name that is no token. Each was llhttp's network error
  * before this reader took over, and WPT's h1-parsing tests hold a browser to
- * it. A head whose status line ends in CRLF may end its other lines in LF:
+ * it. A CR that ends no line in a field's value is a space, as RFC 9110,
+ * 5.5 allows and Chrome and Firefox read it: WPT's trusted-types tests
+ * serve CSP headers with one, and h1-parsing's lone-cr gives up its cases
+ * of one in a value for it. A head whose status line ends in CRLF may end
+ * its other lines in LF:
  * every browser reads one so, and WPT's CORS tests serve one
  * (`cors-headers.asis`), where h1-parsing's tentative cases of an LF among
  * CRLFs are a network error in none of them.
@@ -160,10 +164,25 @@ export function parseResponseHead(text: string): LenientHead | null {
   if (text.includes('\0')) return null;
   const first = text.indexOf('\n');
   const crlf = first > 0 && text[first - 1] === '\r';
-  if (crlf ? /\r(?!\n)/.test(text) : text.includes('\r')) return null;
   const lines = text.split(crlf ? /\r?\n/ : '\n');
+  // a CR left in a line ends none: in the status line a network error, as
+  // in a field's name, and in a field's value a space (RFC 9110, 5.5, which
+  // lets a recipient replace it with SP, as Chrome and Firefox do)
+  if (lines[0]?.includes('\r')) return null;
   const status = /^HTTP\/\d(?:\.\d)? (\d{1,3})(?: (.*))?$/.exec(lines[0] ?? '');
   if (!status) return null;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes('\r')) continue;
+    const colon = line.indexOf(':');
+    const folded = line[0] === ' ' || line[0] === '\t';
+    if (!folded && (colon <= 0 || line.slice(0, colon).includes('\r'))) {
+      return null;
+    }
+    lines[i] = folded
+      ? line.replace(/\r/g, ' ')
+      : line.slice(0, colon + 1) + line.slice(colon + 1).replace(/\r/g, ' ');
+  }
   const fields: [string, string][] = [];
   for (const line of lines.slice(1)) {
     if (line === '') break;
@@ -223,6 +242,16 @@ export function parseFailed(error: unknown): boolean {
   const cause = (error as { cause?: { name?: string; code?: unknown } })?.cause;
   return (
     cause?.name === 'HTTPParserError' ||
+    // a 101 to a request that asked for no upgrade, which undici's client
+    // asserts it never meets (`assert(upgrade)`), and a browser reads.
+    // Node 24's assertion says only `false == true`, so its stack, which
+    // names the parser's `onUpgrade`, is read as well
+    (cause?.code === 'ERR_ASSERTION' &&
+      /\bupgrade\b|\bonUpgrade\b/i.test(
+        `${String((cause as { message?: unknown }).message)}\n${String(
+          (cause as { stack?: unknown }).stack,
+        )}`,
+      )) ||
     cause?.code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' ||
     (typeof cause?.code === 'string' && cause.code.startsWith('HPE_'))
   );
@@ -478,6 +507,10 @@ async function exchange(
       }
       const noBody =
         init.method === 'HEAD' ||
+        // a 101 to a request that asked for no upgrade is the response,
+        // with its body taken away, as Chrome has it (whatwg/fetch#1397,
+        // WPT's fetch/security/1xx-response)
+        status === 101 ||
         status === 204 ||
         status === 304 ||
         length === 0;

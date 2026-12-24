@@ -59,6 +59,21 @@ test('a synthetic document’s base URL is about:blank, or an absolute <base> in
   ]);
 });
 
+test('Document.parseHTMLUnsafe and parseHTML attach the shadow roots a template declares, and DOMParser none', async () => {
+  // HTML 8.5.1: the two statics parse with declarative shadow roots
+  // allowed, and DOMParser with them not
+  const logs = await logged(
+    '<script>' +
+      'var m = "<div><template shadowrootmode=open><span>in</span></template></div>";' +
+      'console.log([Document.parseHTMLUnsafe(m), Document.parseHTML(m), new DOMParser().parseFromString(m, "text/html")]' +
+      '  .map(function (d) { var host = d.body.firstElementChild;' +
+      '    return host.shadowRoot ? host.shadowRoot.textContent : host.children.length; }).join(" "));' +
+      '</script>',
+    1,
+  );
+  assert.deepEqual(logs, ['in in 1']);
+});
+
 test('a details the parser made open in a DOMParser document tells toggle', async () => {
   const logs = await logged(
     '<script>' +
