@@ -834,6 +834,21 @@ test('a number typed with a trailing dot is the number, and one that is none lea
   assert.equal(p.log.at(-1), 'r true|true');
 });
 
+test('a key that would edit a read-only field leaves its caret where it was', async () => {
+  // HTML 4.10.5.2.1 (WPT's selection-readonly-keyboard.tentative): no edit
+  // and no beforeinput. The value stayed and the caret moved on
+  const p = await page(
+    '<input id="r" readonly value="abcdef"><script>' +
+      'const r = document.getElementById("r"); r.focus(); r.setSelectionRange(2, 2);' +
+      'r.addEventListener("beforeinput", () => console.log("beforeinput"));' +
+      'r.addEventListener("keyup", () => console.log(r.value + "|" + r.selectionStart));' +
+      '</script>',
+  );
+  await p.key(0x78); // x
+  await p.key(0xff08); // BackSpace
+  assert.deepEqual(p.log, ['abcdef|2', 'abcdef|2']);
+});
+
 test("a mouse's events at what a disabled control holds stop there, and a pointer's and an auxclick go on", async () => {
   // whatwg/html#2368, as Chromium has it (WPT's
   // disabled-event-dispatch.tentative): the press, the release and the

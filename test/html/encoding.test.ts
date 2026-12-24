@@ -871,6 +871,39 @@ test("a form sends the entry list a page's script made, its formdata listeners' 
   );
 });
 
+test("a file the page made goes in the entry list's multipart body with its own type and bytes", () => {
+  // a custom element's `setFormValue(file)` (HTML 4.10.21.4, step 5.12),
+  // which no control chose: WPT's ElementInternals-setFormValue
+  const doc = parseDocument(
+    '<form method=post enctype="multipart/form-data" action="/go"></form>',
+  );
+  const form = (doc.children[0] as Element) ?? null;
+  const sent = formSubmission(form, null, {
+    base: 'https://example.test/',
+    entries: [
+      {
+        name: 'a',
+        value: 'b\nc',
+        file: true,
+        made: {
+          name: 'b\nc',
+          type: 'text/plain',
+          lastModified: 0,
+          bytes: new TextEncoder().encode('xy'),
+        },
+      },
+    ],
+  });
+  const body =
+    typeof sent?.body === 'string'
+      ? sent.body
+      : new TextDecoder().decode(sent?.body as Uint8Array);
+  assert.match(
+    body,
+    /name="a"; filename="b%0Ac"\r\nContent-Type: text\/plain\r\n\r\nxy\r\n/,
+  );
+});
+
 scripted(
   'what HTML encoding-parses has its query in the document’s encoding, and `URL` keeps UTF-8',
   async () => {
