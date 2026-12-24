@@ -98,6 +98,20 @@ test('a location member called on anything else is a TypeError', async () => {
   ]);
 });
 
+test("a document's location is its own, one getter and setter for every document", async () => {
+  // HTML 3.1.1, `[LegacyUnforgeable]` (WPT's document_location)
+  const out = await inPage(
+    `var a = Object.getOwnPropertyDescriptor(new Document(), 'location');
+     var b = Object.getOwnPropertyDescriptor(document, 'location');
+     return [
+       a.get === b.get, a.set === b.set, b.enumerable, b.configurable,
+       'location' in Document.prototype, document.location === location,
+       document.implementation.createHTMLDocument('').location,
+     ];`,
+  );
+  assert.deepEqual(out, [true, true, true, false, false, true, null]);
+});
+
 test('a URL that does not parse is a SyntaxError from href, assign() and replace(), and the address stays', async () => {
   const out = await inPage(
     `${TRY}
@@ -110,6 +124,38 @@ test('a URL that does not parse is a SyntaxError from href, assign() and replace
      ];`,
   );
   assert.deepEqual(out, ['SyntaxError', 'SyntaxError', 'SyntaxError', true]);
+});
+
+test('a scheme that comes to no HTTP(S) one navigates nowhere, and one that does navigates', async () => {
+  // HTML 7.2.4, the protocol setter's step 5 (WPT's
+  // location-protocol-setter-non-broken)
+  const out = await inPage(
+    `${TRY}
+     var went = [];
+     navigation.addEventListener('navigate', function (e) {
+       went.push(e.destination.url.split(':')[0]);
+       e.preventDefault();
+     });
+     var set = ['x', 'data', 'file', 'ftp', 'http+x', 'http'].map(function (v) {
+       return attempt(function () { location.protocol = v; return 'set'; });
+     });
+     return set.concat(went);`,
+  );
+  // a scheme the URL parser refuses to set (`x`, `data`, `http+x`) leaves
+  // the URL as it was, an HTTP(S) one, which navigates; `file` and `ftp`
+  // are set, and stop it
+  assert.deepEqual(out, [
+    'set',
+    'set',
+    'set',
+    'set',
+    'set',
+    'set',
+    'https',
+    'https',
+    'https',
+    'http',
+  ]);
 });
 
 test('a scheme the URL parser would refuse is a SyntaxError, and the address stays', async () => {

@@ -79,7 +79,12 @@ async function holding(
         return;
       }
       const box = boxOf(el, id);
-      el.setHover(abs.x + box.x + 2, abs.y + box.y + 2);
+      // its middle: a corner may be outside a rounded box, which takes no
+      // pointer there
+      el.setHover(
+        abs.x + box.x + box.width / 2,
+        abs.y + box.y + box.height / 2,
+      );
     },
     /** The frames up to `ms` on the held clock — which moves only while a
      *  frame waits, so a change that asks for none leaves it where it is. */
