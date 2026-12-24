@@ -6197,9 +6197,17 @@ function atomicRaise(
       if (!vertical || !centralBaseline(parent)) return 0;
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
-      return ownBaseline(box) === null
-        ? centred(fonts, box, parent)
-        : centralLift(fonts, parent) - centralLift(fonts, box.style);
+      {
+        const own = ownBaseline(box);
+        if (own === null) return centred(fonts, box, parent);
+        // an inline flex box or grid whose baseline its item made up, by
+        // that item's middle (WPT's synthesize-vrl-baseline)
+        const middle = middleBaseline(box);
+        if (middle !== null && middle !== own) {
+          return centralLift(fonts, parent) - own + middle;
+        }
+        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+      }
     case 'top':
     case 'bottom':
       return 0;
@@ -6614,7 +6622,23 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + item.height;
+  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+}
+
+/** Whether an item with no baseline makes one up in its middle, as one in
+ *  a vertical line's central baseline does, while `middleBaseline` asks. */
+let madeUpMiddles = false;
+
+/** An atomic's baseline with what its items make up made up in their
+ *  middles: the central baseline a vertical line lines it up by, where
+ *  the baseline it has is an item's made up (CSS Box Alignment 3, 9.1). */
+function middleBaseline(box: Box): number | null {
+  madeUpMiddles = true;
+  try {
+    return ownBaseline(box);
+  } finally {
+    madeUpMiddles = false;
+  }
 }
 
 /** The text engine a line's baseline is read with as its dominant one,

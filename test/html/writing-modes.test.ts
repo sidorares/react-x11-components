@@ -2366,6 +2366,22 @@ test('a flex box in a vertical writing mode lays its row out down the page', asy
   assert.deepStrictEqual(rect('b'), [80, 40, 20, 160]);
 });
 
+test('a vertical line lines an inline flex box up by the middle of an item that makes its baseline up', async () => {
+  // CSS Box Alignment 3, 9.1: an item with no baseline makes one up, and
+  // in a vertical line's central baseline that is its middle, as an
+  // inline-block with none is set by its middle (WPT's
+  // synthesize-vrl-baseline)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;line-height:0;writing-mode:vertical-rl">' +
+      '<span id="a" style="display:inline-block;width:100px;height:50px"></span>' +
+      '<span id="b" style="display:inline-flex"><div style="width:100px;height:50px"></div></span></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.deepStrictEqual([x('a'), x('b')], [0, 0]);
+});
+
 test('a vertical line lines up what is on it in another font by its central baseline', async () => {
   // CSS Writing Modes 4, 4.2: a vertical line's dominant baseline is the
   // central one where its text is not set sideways, so a smaller span and
