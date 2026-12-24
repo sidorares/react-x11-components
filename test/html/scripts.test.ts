@@ -14979,6 +14979,36 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test('a form that opens a window of no opener hands its host its document as the sender, and by noreferrer none of its address', async () => {
+  // HTML 7.4.2.2 (WPT's form-submission-target/rel-*-target): a tab a link
+  // opens was referred by its page, and one a form opened by nothing
+  const submitted: FormSubmission[] = [];
+  const logs: string[] = [];
+  await renderX11(
+    h(Html, {
+      source:
+        `<form id="a" action="/a" target="_blank"></form>` +
+        `<form id="b" action="/b" target="_blank" rel="noreferrer"></form>` +
+        `<form id="c" action="/c"></form>` +
+        `<script>a.submit(); b.submit(); c.submit();</script>`,
+      partial: false,
+      baseUrl: PAGE,
+      onSubmit: (s: FormSubmission) => void submitted.push(s),
+      scripts: { log: (level: string, text: string) => void logs.push(text) },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 50 && submitted.length < 3; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const by = (path: string) =>
+    submitted.find((s) => new URL(s.url).pathname === path);
+  assert.equal(by('/a')?.source?.referrer, PAGE, logs.join('\n'));
+  assert.ok(by('/b'), 'the noreferrer form is submitted');
+  assert.equal(by('/b')?.source?.referrer ?? null, null);
+  assert.equal(by('/c')?.source, undefined, 'its own window is no tab');
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is

@@ -1376,6 +1376,17 @@ export function useScriptedHtml(
       ) {
         return;
       }
+      // a window of no opener is referred by the form's document, as a tab a
+      // link opens is (`_openTab`), but where the form said `noreferrer`
+      const host = to === 'tab' ? scripts.runner?.()?.host : null;
+      if (host) {
+        const source = host.tabSource(undefined, submission.url);
+        const { noreferrer } = linkOpener(submission.target, rel);
+        submission = {
+          ...submission,
+          source: noreferrer ? { ...source, referrer: null } : source,
+        };
+      }
       latest.current.props.onSubmit?.(submission);
     },
     [scripts.navigateFrame],

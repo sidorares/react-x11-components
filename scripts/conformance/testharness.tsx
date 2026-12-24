@@ -1178,7 +1178,9 @@ function Tab(props: {
       onResource,
       // a form aimed at a window of no name, which a script may submit
       onSubmit: (submission) => {
-        if (/^_blank$/i.test(submission.target)) props.open(submission.url);
+        if (/^_blank$/i.test(submission.target)) {
+          props.open(submission.url, undefined, submission.source);
+        }
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
