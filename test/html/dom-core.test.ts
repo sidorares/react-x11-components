@@ -1046,6 +1046,28 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
+  // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
+  // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
+  // custom-elements/registries/define-customized-builtins)
+  const out = await inPage(
+    `var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     return ['bgsound', 'blink', 'spacer', 'nosuchelement', 'div', 'marquee'].map(function (name) {
+       return thrown(function () {
+         customElements.define('x-' + name, class {}, { extends: name });
+       });
+     });`,
+  );
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'none',
+    'none',
+  ]);
+});
+
 test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
   // HTML 4.13.6: an attribute in a namespace with no prefix, which
   // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
