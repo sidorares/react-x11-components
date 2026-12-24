@@ -2859,6 +2859,9 @@ export function installDom(
   const runHandler = (target: Any, self: Any, event: Any): void => {
     const handler = handlerOf(target, event._type);
     if (typeof handler !== 'function') return;
+    // a function a removed frame's realm made runs no more (HTML 8.1.8.1,
+    // the event handler processing algorithm, checks the callback's global)
+    if (!callbackRuns(handler)) return;
     // the incumbent while it runs is its window, which a message it posts
     // is from (HTML 9.4.3): a frame's, for one of its document's elements
     const was = incumbentWindow;
@@ -2903,6 +2906,13 @@ export function installDom(
     }
   };
 
+  /** Whether a target's listeners may run: its relevant global is no
+   *  window whose document is not fully active (DOM 2.10, "inner invoke";
+   *  whatwg/dom#1084). Made further down, with the frames. */
+  let listenersRun = (_target: Any): boolean => true;
+  /** Whether a listener's callback may run: the same of the global of the
+   *  realm it is of, a frame's that was removed or navigated away from. */
+  let callbackRuns = (_fn: Any): boolean => true;
   const invoke = (
     step: PathStep,
     event: Any,
@@ -2937,7 +2947,7 @@ export function installDom(
     // a handler is a listener in the place it was first set in
     // (`activateHandler`), but for an `on…` attribute the parser set, which
     // has had the first place since before anything could listen
-    if (!capture && !listeners.some((l) => l.handler)) {
+    if (!capture && !listeners.some((l) => l.handler) && listenersRun(target)) {
       runHandler(target, self, event);
       if (event._stopNow) {
         event._type = modern;
@@ -2948,7 +2958,11 @@ export function installDom(
     for (const l of listeners) {
       if (l.capture !== capture) continue;
       if (!list!.includes(l)) continue;
+      // asked at each listener, since one may remove the frame the target
+      // or the next callback is of
+      if (!listenersRun(target)) break;
       if (l.handler) runHandler(target, self, event);
+      else if (!callbackRuns(l.fn)) continue;
       else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
@@ -11855,15 +11869,15 @@ export function installDom(
       // against it, or it (HTML 2.4.1, "document base URL")
       const own = doc._ownUrl ?? (doc._blank ? 'about:blank' : undefined);
       if (own !== undefined) {
-        const href = doc.querySelector?.('base[href]')?.getAttribute('href');
+        const href = htmlBaseHref(doc);
         if (href != null) {
           try {
-            return encodingParse(str(href), own, doc);
+            return encodingParse(href, doc._baseFallback ?? own, doc);
           } catch {
             // no URL, and the fallback
           }
         }
-        return own;
+        return doc._baseCopied ?? own;
       }
       return String(call('base', doc === document ? 0 : doc._id));
     }
@@ -11931,6 +11945,7 @@ export function installDom(
           ? wrap(call('clone', this._id, !!deep))
           : copyOf('clone', this, !!deep, null, this.ownerDocument);
       keepCloned(this, copy, !!deep);
+      if (this.nodeType === 9 && copy) cloneDocumentUrls(this, copy);
       return copy;
     }
     /** Adjacent texts made one, and empty ones taken out (DOM 4.4). */
@@ -12818,6 +12833,18 @@ export function installDom(
    *  white space, NUL, `/`, `=` or `>` in it. */
   const validAttributeName = (n: string): boolean =>
     n.length > 0 && !/[\t\n\f\r \u0000/=>]/.test(n);
+  /** XML 1.0's `Name` production (2.3): a `NameStartChar`, then
+   *  `NameChar`s, which a processing instruction's target is held to (DOM
+   *  4.5, `createProcessingInstruction()`). */
+  const XML_NAME = new RegExp(
+    '^[:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D' +
+      '\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF' +
+      '\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}]' +
+      '[-.0-9\\u00B7\\u0300-\\u036F\\u203F\\u2040:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6' +
+      '\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F' +
+      '\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}]*$',
+    'u',
+  );
   class DOMTokenList {
     constructor() {
       throw new TypeError('Illegal constructor');
@@ -20298,6 +20325,8 @@ export function installDom(
    *  `on…` handlers and listeners are kept on, which a navigation that
    *  leaves the document tells (`documentTree`). */
   const frameTargets = new WeakMap<object, Any>();
+  /** The document each frame window's target was last the window of. */
+  const TARGET_DOCUMENTS = new WeakMap<object, Any>();
   frameTargetOf = (doc) => frameTargets.get(doc) ?? null;
   const frameSessionOf = (frame: Any, doc: Any, target: Any): Any => {
     let made = frameSessions.get(doc);
@@ -20776,6 +20805,7 @@ export function installDom(
         target._listeners = Object.create(null);
       }
       frameTargets.set(doc, target);
+      TARGET_DOCUMENTS.set(target, doc);
       // shown once it is the frame's, which it is only once it is in
       if (!last.initial) doc._pageShowing = true;
       last.doc = doc;
@@ -21234,6 +21264,7 @@ export function installDom(
     });
     frameWindows.set(doc, win);
     frameTargets.set(doc, target);
+    TARGET_DOCUMENTS.set(target, doc);
     const initial = call('frameInitialBlank', frame._id) === true;
     // a frame's document is put in once it has loaded, and is shown from
     // then on (HTML 7.4.6.5): its initial `about:blank` is never
@@ -21313,6 +21344,9 @@ export function installDom(
    * scripts write to.
    */
   const linkedFrames = new Map<number, Any>();
+  /** The globals of the realms of this page's linked frames, by their
+   *  `Function` (`__linkFrame`). */
+  const FOREIGN_GLOBALS = new WeakMap<object, Any>();
   /** Where this realm is a frame's: the global of the realm it is in, which
    *  is null where that is another origin's, the window that stands for
    *  that here, and its frame's id there. */
@@ -23951,6 +23985,9 @@ export function installDom(
         data: state.data,
         how,
         filter,
+        // the user space its filter objects are in, as Chromium runs them:
+        // a shadow under a turn falls the way the drawing is turned
+        matrix: [...this._matrix],
         ctxFilter,
         em: this._state[FONT_SIZE],
         // a layer opened under a transform with no inverse draws nothing,
@@ -23995,7 +24032,14 @@ export function installDom(
       if (!(width > 0 && height > 0) || !layer.drawn) return;
       for (const text of [layer.filter, layer.ctxFilter]) {
         if (!text || text === 'none') continue;
-        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+        pixels =
+          this._runFilter(
+            state,
+            pixels,
+            text,
+            layer.em,
+            text === layer.filter ? layer.matrix : undefined,
+          ) ?? pixels;
       }
       const changed = RASTER.image(
         state,
@@ -24024,6 +24068,7 @@ export function installDom(
       pixels: Uint8ClampedArray,
       filter: string,
       em: number,
+      matrix?: readonly number[],
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
@@ -24056,7 +24101,9 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}`,
+        },${-pad},${-pad},${width},${height}${
+          matrix ? `,${matrix.join(',')}` : ''
+        }`,
         base64OfBytes(
           new Uint8Array(input.buffer, input.byteOffset, input.length),
         ),
@@ -35290,6 +35337,10 @@ export function installDom(
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
+    /** A clone's: the base URL its source had, where it has no `<base>`,
+     *  and what a `<base>` in it resolves against (`cloneDocumentUrls`). */
+    declare _baseCopied?: string;
+    declare _baseFallback?: string;
     /** Made by `createDocument`, `createHTMLDocument` or `new Document()`,
      *  whose URL is `about:blank` (DOM 4.5), its base the page's still. */
     declare _blank?: boolean;
@@ -35971,7 +36022,7 @@ export function installDom(
     createProcessingInstruction(target: Any, data: Any): Any {
       const name = str(target);
       const text = str(data);
-      if (!/^[^\s\0/=>"']+$/.test(name) || text.includes('?>')) {
+      if (!XML_NAME.test(name) || text.includes('?>')) {
         throw new DOMException(
           `The target provided ('${name}') is not a valid name, or the data contains '?>'.`,
           'InvalidCharacterError',
@@ -39031,6 +39082,62 @@ export function installDom(
     }
     return false;
   };
+  /** Whether this realm's own document is fully active: not left by a
+   *  navigation, and, where a frame shows it, in a frame still in its
+   *  document. A realm no frame shows asks the host nothing. */
+  let realmFramed: boolean | null = null;
+  const realmActive = (): boolean => {
+    // a document being unloaded hears its unload's events, a removed
+    // frame's `pagehide` and `visibilitychange` among them, as its last
+    if (document._unloadCounter > 0) return true;
+    if (document._unloaded) return false;
+    realmFramed ??= Number(call('frameElement', document._id)) > 0;
+    return !realmFramed || call('fullyActive') !== false;
+  };
+  /** A node's relevant global is its node document's (an adopted node goes
+   *  with its document): a frame's document's, of this realm's, is fully
+   *  active all the way up; any other is this realm's own, as a document
+   *  `createHTMLDocument` made is. */
+  const documentRuns = (doc: Any): boolean => {
+    if (!doc || doc === document) return realmActive();
+    if (doc._unloadCounter > 0) return true;
+    const frame = Number(call('frameElement', doc._id));
+    return frame > 0 ? activeToTheTop(doc) : realmActive();
+  };
+  listenersRun = (target: Any): boolean => {
+    if (target instanceof Node) {
+      return documentRuns(
+        target.nodeType === 9 ? target : target.ownerDocument,
+      );
+    }
+    const doc = targetWindows.has(target) && TARGET_DOCUMENTS.get(target);
+    return doc ? documentRuns(doc) : realmActive();
+  };
+  callbackRuns = (fn: Any): boolean => {
+    if (fn === null || (typeof fn !== 'object' && typeof fn !== 'function')) {
+      return true;
+    }
+    const made = FUNCTION_WINDOWS.get(fn);
+    if (made) return listenersRun(made);
+    let F: Any;
+    try {
+      const proto = Object.getPrototypeOf(fn);
+      F =
+        typeof fn === 'function'
+          ? proto?.constructor
+          : proto?.constructor?.constructor;
+    } catch {
+      return true;
+    }
+    if (typeof F !== 'function' || F === Function) return true;
+    const global = FOREIGN_GLOBALS.get(F);
+    if (!global) return true;
+    try {
+      return global.__fullyActiveHere() !== false;
+    } catch {
+      return false;
+    }
+  };
   /** A document's child navigables' containers, in tree order, which its
    *  window's `length` and indices count (HTML 7.2.3.3): none where it is
    *  not fully active, a removed frame's. */
@@ -39366,7 +39473,11 @@ export function installDom(
         "Failed to construct 'Document': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
       );
     }
-    return madeBlank(wrap(Number(call('newXml', 'application/xml'))));
+    const made = wrap(Number(call('newXml', 'application/xml')));
+    // an XML document whose primary interface is `Document`, and no
+    // `XMLDocument`, which only `createDocument` makes (DOM 4.5)
+    Object.setPrototypeOf(made, Document.prototype);
+    return madeBlank(made);
   } as unknown as Any;
   DocumentConstructor.prototype = Document.prototype;
   Object.setPrototypeOf(DocumentConstructor, Object.getPrototypeOf(Document));
@@ -55838,9 +55949,13 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
-      return;
-    }
+    // a record the host queued for an observer queues the microtask itself,
+    // as it queues it (`__moQueued`), and not before: a promise a page
+    // queued after a change no observer sees comes first (DOM 4.3)
+    if (slotsHeard || slotsTracked) notifyObservers();
+  };
+  const notifyObservers = (): void => {
+    if (notifying) return;
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -61854,6 +61969,34 @@ export function installDom(
    * on a type no widget shows it for, and with it that it is dirty. The host
    * copies the rest.
    */
+  /** The `href` of a document's first HTML `<base>` that has one (HTML
+   *  2.4.1, "document base URL"): no other element's, an XML document's
+   *  `<base>` in no namespace among them. */
+  const htmlBaseHref = (doc: Any): string | null => {
+    const bases = doc.querySelectorAll?.('base[href]');
+    if (!bases) return null;
+    for (const base of bases) {
+      if (base.namespaceURI === HTML_NS) return str(base.getAttribute('href'));
+    }
+    return null;
+  };
+  /** A document's clone is at its URL, and its base URL where it has no
+   *  `<base>` is the source's as it was (DOM 4.4, "clone a node", the
+   *  document's URL copied; whatwg/dom#454): a `<base>` in it resolves
+   *  against what the source's resolved against, once. */
+  const cloneDocumentUrls = (from: Any, to: Any): void => {
+    const fallback =
+      from._baseFallback ??
+      from._ownUrl ??
+      (from._blank
+        ? 'about:blank'
+        : htmlBaseHref(from) === null
+          ? from.baseURI
+          : from.URL);
+    to._ownUrl = from.URL;
+    to._baseCopied = from.baseURI;
+    to._baseFallback = fallback;
+  };
   const keepCloned = (from: Any, to: Any, deep: boolean): void => {
     const pair = (a: Any, b: Any): void => {
       if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
@@ -71153,12 +71296,18 @@ export function installDom(
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
-      mutated();
+      notifyObservers();
     }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
   entry('__task', () => true);
+  // the host queued a record for an observer of this realm's, or observes
+  // a removed node for one: the mutation observer microtask, queued now
+  entry('__moQueued', () => {
+    if (observing.size) notifyObservers();
+    return true;
+  });
   // the parser put nodes in the document since a script ran — the host
   // has noted them for the page's observers (`parserInserted`), and the
   // entry has run what its custom elements owe. A `<body>` among them set
@@ -73877,6 +74026,14 @@ export function installDom(
     enumerable: false,
     writable: false,
   });
+  // whether this realm's document is fully active, which another realm asks
+  // of a listener's callback of this one's (`callbackRuns`)
+  Object.defineProperty(G, '__fullyActiveHere', {
+    value: () => realmActive(),
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
   // a shadow root another realm of this group asks this one to attach with
   // one of its registries (`attachShadow`): its host handed across, and the
   // root, its elements and their upgrades this realm's
@@ -73947,7 +74104,14 @@ export function installDom(
         frameApart(frame, String(call('frameLocation', frame._id)), false);
         frameLocations.delete(frame);
       }
-      linkedFrames.set(Number(id), handed());
+      const global = handed();
+      linkedFrames.set(Number(id), global);
+      // its functions' realm, which a listener's callback is asked about
+      // (`callbackRuns`), known by its `Function` as it was handed over
+      try {
+        const F = global?.Function;
+        if (typeof F === 'function') FOREIGN_GLOBALS.set(F, global);
+      } catch {}
       crossLinked.delete(Number(id));
     }
     return true;
