@@ -62710,11 +62710,14 @@ export function installDom(
     return el;
   };
 
-  /** Whether a value is a constructor, asked without calling it. */
+  /** Whether a value is a constructor, asked without calling it and
+   *  without reading its `prototype`, which `define()` reads once, after
+   *  the name is checked (HTML 4.13.4): a proxy's `construct` trap is had
+   *  only where its target constructs. */
   const isConstructor = (value: Any): boolean => {
     if (typeof value !== 'function') return false;
     try {
-      Reflect.construct(String, [], value);
+      new new Proxy(value, { construct: () => ({}) })();
       return true;
     } catch {
       return false;
@@ -62734,8 +62737,21 @@ export function installDom(
     }
     return out;
   };
-  const stringsOf = (value: Any): string[] =>
-    value === undefined || value === null ? [] : Array.from(value, str);
+  /** A `sequence<DOMString>`, as Web IDL converts one, or none for
+   *  `undefined`: what is no object, or has no iterator, is a TypeError. */
+  const stringsOf = (value: Any, what: string): string[] => {
+    if (value === undefined) return [];
+    if (
+      (typeof value !== 'object' && typeof value !== 'function') ||
+      value === null ||
+      typeof value[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError(
+        `Failed to execute 'define' on 'CustomElementRegistry': The '${what}' property is not iterable.`,
+      );
+    }
+    return Array.from(value, str);
+  };
 
   class CustomElementRegistry {
     /** A scoped registry (HTML 4.13.4): its definitions are its own, for
@@ -62829,10 +62845,12 @@ export function installDom(
         ]);
         const observed = new Set(
           callbacks.attributeChangedCallback
-            ? stringsOf(ctor.observedAttributes)
+            ? stringsOf(ctor.observedAttributes, 'observedAttributes')
             : [],
         );
-        const disabled = new Set(stringsOf(ctor.disabledFeatures));
+        const disabled = new Set(
+          stringsOf(ctor.disabledFeatures, 'disabledFeatures'),
+        );
         const formAssociated = !!ctor.formAssociated;
         if (formAssociated) {
           Object.assign(
