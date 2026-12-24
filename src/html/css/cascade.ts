@@ -83,6 +83,7 @@ import {
   treeGeneration,
   treesChanged,
   isRootElement,
+  isDocumentElementOf,
   isXmlDocument,
   localNameOf,
   namespaceOf,
@@ -15667,7 +15668,11 @@ const PSEUDOS = {
   root: (el: Element) => {
     const parent = el.parent;
     if (parent && isTag(parent as Element)) return false;
-    return el.name === 'html' || isXmlDocument(parent);
+    return (
+      el.name === 'html' ||
+      isXmlDocument(parent) ||
+      (!!parent && isDocumentElementOf(el, parent))
+    );
   },
   // the top of a shadow tree, where `:host > .x`'s `.x` is (`readHost`)
   '-rx-top': (el: Element) => el.parent instanceof ShadowRoot,

@@ -4237,9 +4237,42 @@ export function isXmlDocument(document: AnyNode | null): boolean {
  *  the one styled before it, and in a restyle in place of the last there is. */
 export function isRootElement(el: Element): boolean {
   const parent = el.parent;
-  if (el.name !== 'html')
-    return parent?.type === 'root' && isXmlDocument(parent);
+  if (el.name !== 'html') {
+    return (
+      parent?.type === 'root' &&
+      (isXmlDocument(parent) || isDocumentElementOf(el, parent))
+    );
+  }
   return !parent || (parent.type === 'root' && !(parent instanceof ShadowRoot));
+}
+
+/**
+ * Whether an element at the top of a tree is its document's element though
+ * it is no `<html>`: a doctype before it says the tree is a document, whose
+ * element a script made a `<div>` (WPT's color-scheme-should-apply-to-root),
+ * where a fragment's top elements stand in a body and are no root. Asked up
+ * to the first element, which is a fragment's first child as a rule.
+ */
+export function isDocumentElementOf(el: Element, parent: AnyNode): boolean {
+  if (parent instanceof ShadowRoot) return false;
+  let doctype = false;
+  for (const child of (parent as ParentNode).children) {
+    if (child === el) return doctype;
+    if (
+      child.type === 'tag' ||
+      child.type === 'script' ||
+      child.type === 'style'
+    ) {
+      return false;
+    }
+    if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return false;
 }
 
 /** The `<link>` a style sheet's processing instruction stands for, by the

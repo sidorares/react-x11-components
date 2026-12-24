@@ -1784,3 +1784,23 @@ test('a query finds nothing a <template> holds, from around it or from the templ
   );
   assert.deepEqual(out, ['in,out', 'out', 'out', '', null, 'deep', '', null]);
 });
+
+test("replaceWith() replaces the document's element in one step, and the element it is replaced with is the root", async () => {
+  // the new element went in before the old came out, which a document
+  // refuses: two elements (DOM 4.2.8; WPT's color-scheme-should-apply-to-root)
+  const out = await inPage(`
+    var style = document.createElement('style');
+    style.textContent = ':root { color-scheme: dark }';
+    document.head.append(style);
+    var root = document.createElement('div');
+    root.append(...document.documentElement.childNodes);
+    document.documentElement.replaceWith(root);
+    return [
+      document.documentElement === root,
+      document.documentElement.matches(':root'),
+      getComputedStyle(root).colorScheme,
+      root.getBoundingClientRect().left,
+    ];
+  `);
+  assert.deepEqual(out, [true, true, 'dark', 0]);
+});

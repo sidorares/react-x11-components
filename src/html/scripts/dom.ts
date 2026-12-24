@@ -12215,11 +12215,25 @@ export function installDom(
       call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
     }
   };
+  /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
+   *  in one step, so a document's element can be replaced with another,
+   *  and else what it is replaced with put before its first sibling after
+   *  it that is not among what it is replaced with. Put in before and the
+   *  node taken out after, a document held two elements in between, which
+   *  is refused (WPT's color-scheme-should-apply-to-root). */
   const childReplace = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (!parent) return;
-    call('insert', parent, nodesFrom(items), node._id);
-    call('remove', node._id);
+    const moved = new Set<number>();
+    for (const item of items) if (item instanceof Node) moved.add(item._id);
+    let next = Number(call('next', node._id)) || 0;
+    while (next && moved.has(next)) next = Number(call('next', next)) || 0;
+    const replacement = nodesFrom(items);
+    if (call('parent', node._id) === parent) {
+      call('replace', parent, replacement, node._id);
+    } else {
+      call('insert', parent, replacement, next);
+    }
   };
 
   class CharacterData extends Node {
