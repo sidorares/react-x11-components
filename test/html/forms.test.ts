@@ -6154,3 +6154,47 @@ test("a field the page left its look draws no background an animation gives it, 
     );
   }
 });
+
+test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
+  // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
+  // the gesture is asked about. Every one of them asked for the gesture
+  const page = await scriptedPage(
+    '<iframe sandbox="allow-scripts" srcdoc="<script>' +
+      'const r = [];' +
+      "for (const t of ['text', 'date', 'file', 'color']) {" +
+      "  const i = document.createElement('input'); i.type = t;" +
+      "  try { i.showPicker(); } catch (e) { r.push(t + ':' + e.name); }" +
+      '}' +
+      "try { document.createElement('select').showPicker(); } catch (e) { r.push('select:' + e.name); }" +
+      "parent.postMessage(r.join(','), '*');" +
+      '</script>"></iframe>' +
+      '<script>onmessage = (e) => console.log("R " + e.data);</script>',
+  );
+  assert.strictEqual(
+    await page.until('R'),
+    'text:SecurityError,date:SecurityError,file:NotAllowedError,color:NotAllowedError,select:SecurityError',
+  );
+});
+
+metric("a select's text-transform sizes it and is what it shows", async () => {
+  // WPT's html/select/select-capitalize-sizing: a select capitalized was
+  // as wide as its option in lower case, and showed it so
+  const { node } = await render(
+    '<style>body{margin:0}select{display:block}' +
+      '.cap{text-transform:capitalize}</style>' +
+      '<select id="cap" class="cap"><option>x x x x x</option></select>' +
+      '<select id="upper"><option>X X X X X</option></select>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'cap').width, boxOf(el, 'upper').width);
+  const rects = (
+    el as unknown as {
+      _controls: {
+        element: { attribs: Record<string, string> };
+        textTransform?: string;
+      }[];
+    }
+  )._controls;
+  const cap = rects.find((r) => r.element.attribs.id === 'cap')!;
+  assert.strictEqual(cap.textTransform, 'capitalize');
+});
