@@ -14773,6 +14773,29 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
