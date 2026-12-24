@@ -11473,6 +11473,21 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        // `outerHTML`'s: the element replaced by the fragment, as one change
+        // (HTML 8.5.1, "replace a child with a fragment"), which an observer
+        // hears as one record
+        if (where === 'outer') {
+          if (!node.parent) return null;
+          const fragment = new Document([]);
+          kids.forEach((kid, i) => {
+            kid.parent = fragment;
+            kid.prev = kids[i - 1] ?? null;
+            kid.next = kids[i + 1] ?? null;
+          });
+          fragment.children = kids;
+          this._replace(node.parent, fragment, node);
+          return null;
+        }
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;
