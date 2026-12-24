@@ -775,7 +775,12 @@ metric(
         '<p id="a"><u>sixteen</u></p>' +
         '<p id="b" style="font-size:40px"><u>forty ' +
         '<small style="font-size:10px">ten</small></u></p>' +
-        '<p id="c" style="font-size:9px"><u>nine</u></p>',
+        '<p id="c" style="font-size:9px"><u>nine</u></p>' +
+        // a block's line is drawn on the anonymous inline box around each
+        // block's own text, of that block's font, a span in it among it
+        // (WPT's text-decoration-subelements-004)
+        '<div style="font-size:40px;text-decoration:underline #ff0000">' +
+        '<p id="d" style="font-size:20px"><span>twenty</span> twenty</p></div>',
       600,
     );
     const el = view(node);
@@ -793,6 +798,15 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+    const twenty = rules('d');
+    assert.ok(twenty.length >= 1, 'the block underline is drawn');
+    for (const rule of twenty) {
+      assert.deepStrictEqual(
+        rule,
+        [1, 2],
+        'the paragraph’s, not the 40px box’s',
+      );
+    }
   },
 );
 
@@ -1426,6 +1440,23 @@ metric(
   },
 );
 
+metric('tabs a pre-wrap line ends on hang past it', async () => {
+  // each kept tab is a space spaced out to its stop, in a run of its own,
+  // and the engine hung only the last run's white space: the first of two
+  // tabs took room, and `X<wbr>X` broke at the `<wbr>` though `XX` fits
+  // (WPT's pre-wrap-tab-005 and -006, over ntk 8.30.6)
+  const { node } = await render(
+    '<style>body{margin:0}div{margin:0;font:10px monospace;width:12.5px;' +
+      'white-space:pre-wrap}</style>' +
+      '<div id="a">X<wbr>X\t\tXX</div><div id="b">X<wbr>X\t  \t\t XX</div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const lines = lineTextsOf(el, id).map((line) => line.replace(/[\s​]/g, ''));
+    assert.deepStrictEqual(lines, ['XX', 'XX'], id);
+  }
+});
+
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:
   // what is between them draws nothing and still breaks the line and goes
@@ -1594,6 +1625,42 @@ metric('text casts its shadows under it, the last first', async () => {
     `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
   );
 });
+
+metric(
+  "each stretch of a text's runs casts its shadow where it falls alone",
+  async () => {
+    // a shadow in each run's colour is cast a stretch at a time, clipped
+    // to where that stretch's shadow falls: the stretch moved by the
+    // offset. Clipped to the stretch and its shadow together, the second
+    // run's clip took in the shadow the first run's last glyph casts
+    // across it, drawn red (WPT's decorations-multiple-zorder)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
+        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
+        '<span style="color:red">red</span></p>',
+    );
+    const el = view(node);
+    const ops: PaintOp[] = [];
+    await fillsOf(el, ops);
+    const clips = ops.filter(
+      (op, i) =>
+        op.op === 'clip' &&
+        ops[i + 1]?.op === 'text' &&
+        (ops[i + 1] as { shadow?: unknown }).shadow,
+    ) as Extract<PaintOp, { op: 'clip' }>[];
+    const text = el.textContent();
+    const from = el.textCaretRect(text.indexOf('red'))!.x;
+    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
+    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
+    assert.ok(
+      red,
+      `the red stretch clipped from its shadow on: ${JSON.stringify(
+        clips.map((c) => [c.x, c.w]),
+      )}, ${from}..${to}`,
+    );
+    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+  },
+);
 
 metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',

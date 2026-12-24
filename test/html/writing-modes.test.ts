@@ -2693,6 +2693,42 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
   );
 });
 
+test('a vertical-lr fieldset places its legend in its block-start border, and a flex box lines its first line up past it', async () => {
+  // HTML 15.3.13: the legend is in the border at the block start, the left
+  // in vertical-lr, where the frame's foot is once put back across
+  // (`LegendPlace.flipped`); and the item beside it is put back across
+  // its own content box after the flex box aligns it, which its edges, the
+  // legend's room on one side, move its line by (WPT's
+  // flex-align-baseline-fieldset-003)
+  const { node } = await render(
+    '<style>body{margin:0}.t{display:flex;line-height:0;writing-mode:vertical-lr;' +
+      'align-items:first baseline}.t>div{font-size:30px}' +
+      'fieldset{padding:10px;border:solid 10px;margin:0;font-size:20px}' +
+      'span{display:inline-block;width:1em;height:1em}</style>' +
+      '<div class="t"><div id="d"><span id="ds"></span></div>' +
+      '<fieldset id="f"><legend id="l"><span></span></legend>' +
+      '<span id="s1"></span><br><span id="s2"></span></fieldset></div>',
+    400,
+  );
+  const el = view(node);
+  const x = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.width];
+  };
+  // the fieldset's content after its legend's room: 20, and its padding
+  assert.deepStrictEqual(
+    [x('f'), x('l'), x('s1'), x('s2')],
+    [
+      [0, 90],
+      [0, 20],
+      [30, 20],
+      [50, 20],
+    ],
+  );
+  // the square of 30 by its middle on the first line's, at 40
+  assert.deepStrictEqual(x('ds'), [25, 30]);
+});
+
 test("a vertical flex box, grid and table line their items up by their lines' central baselines", async () => {
   // A vertical line's dominant baseline is its central one, which its
   // frame lays it out above the alphabetic one by its font's own lift; read
