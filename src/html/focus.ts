@@ -530,18 +530,25 @@ export function tabOrder(stops: readonly FocusStop[]): {
       if (ap && a.index !== b.index) return a.index - b.index;
       return a.place - b.place;
     });
-    // what is out of the order, a negative tabindex, goes just before the
-    // first item after it in tree order that is in it, so that Tab from
-    // inside it goes there, as Chromium has it: a host of -1 a script
-    // focused into is left for what follows it, not for the scope's end
-    if (!list.some((item) => item.index < 0)) continue;
-    const inOrder = list.filter((item) => item.index >= 0);
+    // a scope's owner out of the order, a host of a negative tabindex,
+    // goes just before the first item after it in tree order that is in
+    // it, so that Tab from inside it goes there, as Chromium has it, and
+    // not to the scope's end; a stop of a negative tabindex stays where it
+    // was, among what is not positive
+    const owned = (item: Item): boolean =>
+      item.index < 0 && (!item.stop || ownsScope(item.element));
+    if (!list.some(owned)) continue;
+    const inOrder = list.filter((item) => !owned(item));
     const out = inOrder.slice();
     for (const item of list) {
-      if (item.index >= 0) continue;
+      if (!owned(item)) continue;
       let next: Item | null = null;
       for (const other of inOrder) {
-        if (other.place > item.place && (!next || other.place < next.place)) {
+        if (
+          other.index >= 0 &&
+          other.place > item.place &&
+          (!next || other.place < next.place)
+        ) {
           next = other;
         }
       }

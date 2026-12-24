@@ -360,6 +360,20 @@ test('Tab from inside a host with a negative tabindex goes through what it holds
   assert.strictEqual(id(stepFrom(stops, byId.get('hidden2')!, false)), 'next');
 });
 
+test('Tab from a plain control with a negative tabindex goes on from where it is among what is not positive', () => {
+  // only a scope's owner moves: a control of -1 a script focused stays
+  // among the stops of no positive tabindex, so Tab from it is the next of
+  // those, and not the positive one after it in tree order
+  const { byId, stops, id } = flatStopsIn(
+    '<div id="first" tabindex="0"></div>' +
+      '<div id="skipped" tabindex="-1"></div>' +
+      '<div id="late" tabindex="3"></div>' +
+      '<div id="last" tabindex="0"></div>' +
+      '<div id="h"><template shadowrootmode="open"><i tabindex="0"></i></template></div>',
+  );
+  assert.strictEqual(id(stepFrom(stops, byId.get('skipped')!, false)), 'last');
+});
+
 test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {
   // WPT radio-focus-navigation-*: Chromium's and Gecko's order
   const { byId, stops, id } = stopsIn(
