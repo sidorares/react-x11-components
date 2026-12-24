@@ -166,6 +166,21 @@ test("margin-trim trims what adjoins a block container's trimmed edges, and noth
   assert.strictEqual(n.height, 2 + 20, 'and no margin of its under it');
 });
 
+test('margin-trim trims what a vertical container holds, which its frame lays out', async () => {
+  // an orthogonal flow's root lays what it holds out in a frame of its
+  // own, which is what trims: the first item's block-start margin is its
+  // left in vertical-lr, and goes (WPT's margin-trim-computed-value)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="c" style="writing-mode:vertical-lr;margin-trim:block-start;border:1px solid">' +
+      '<div id="i" style="margin-block-start:20px;inline-size:10px;block-size:10px"></div>' +
+      '<div style="inline-size:10px;block-size:10px"></div></div>',
+  );
+  const el = view(node);
+  const left = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.strictEqual(left('i') - left('c'), 1);
+});
+
 metric('a probe of an unbounded width puts no box at infinity', async () => {
   // A flex item is measured at its max-content width, a layout in unbounded
   // room. Its table's cell centred a block by its auto margins in that room
