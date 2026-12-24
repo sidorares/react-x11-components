@@ -4128,3 +4128,17 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test('what is positioned in a flex box the columns cut is aligned in all of it, at its static position', async () => {
+  // CSS Flexbox 4.1, a lone flex item's static position, in the box the
+  // strip had; WPT's css-break/flexbox/single-line-row-flex-fragmentation-028
+  const { node } = await render(
+    '<style>body{margin:0} #flex{display:flex;height:200px;position:relative;align-items:flex-end}' +
+      ' #flex>div{width:100px;height:100px;flex:none}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;column-gap:0">' +
+      '<div id="flex"><div id="a" style="position:absolute"></div><div></div></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  assert.deepStrictEqual([a.x, a.y], [50, 0], "the second column's top");
+});
