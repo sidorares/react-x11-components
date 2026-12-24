@@ -8889,6 +8889,25 @@ test('a table a written script puts straight in the document fosters no text and
   assert.equal(doc.text('out'), 'TABLE|false', doc.logs.join('\n'));
 });
 
+test("XMLSerializer declares each namespace once, generates a prefix for an attribute's that none binds, and keeps an element's prefix where the default would do", async () => {
+  // DOM Parsing 3.2.1.1 (WPT's XMLSerializer-serializeToString)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var s = new XMLSerializer(); var out = [];' +
+      'var p = function (t) { return new DOMParser().parseFromString(t, "application/xml").documentElement; };' +
+      'out.push(s.serializeToString(p(\'<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>\')));' +
+      'var r = p("<root/>"); r.firstChild; r.setAttributeNS("uri1", "attr1", "v1"); out.push(s.serializeToString(r));' +
+      'var x = p(\'<root xmlns:p1="u1"><child xmlns:p2="u1"/></root>\'); x.firstChild.appendChild(document.implementation.createDocument(null, null).createElementNS("u1", "child2")); out.push(s.serializeToString(x));' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>|<root xmlns:ns1="uri1" ns1:attr1="v1"/>|<root xmlns:p1="u1"><child xmlns:p2="u1"><p2:child2/></child></root>',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
