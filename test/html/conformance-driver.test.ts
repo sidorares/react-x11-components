@@ -88,6 +88,15 @@ const PAGES = {
   </script>`,
 };
 
+const POPSTATE: Record<string, string> = {
+  'resources/testharness.js': HARNESS,
+  'pushes.html': `${LOAD}<script>
+    onpopstate = function () { history.pushState(2, null, '#2'); };
+    location.hash = '#1';
+    setTimeout(function () { end('done'); }, 1000);
+  </script>`,
+};
+
 const named = async (page: string) =>
   (await runTests([page], PAGES, 60000)).map((o) =>
     o.subtests?.map((s) => s.name).join(),
@@ -106,6 +115,19 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
     d: 'Strict',
     none: null,
   });
+});
+
+test('a fragment the document went to is no load of it, where a popstate handler pushed past it before the runner heard', async () => {
+  // WPT's history-traversal/event-order/pushState-inside-popstate: the
+  // runner took the fragment for another document and loaded the test again
+  const seen: { host: string; path: string; cookie: string }[] = [];
+  await runTests(['pushes.html'], POPSTATE, 60000, {}, {}, seen);
+  // the runner reads a test's file once before it loads it
+  assert.equal(
+    seen.filter((r) => r.path.startsWith('pushes.html')).length,
+    2,
+    JSON.stringify(seen),
+  );
 });
 
 test('New Window answers a handle of its own each time, and Navigate To loads an address in the window a handle names', async () => {

@@ -8801,7 +8801,12 @@ scroll at a document's load does not yet.
   calls `changed`**, or the host draws the history as it was; and the
   browser's history is the page process's session mirrored
   (`PageProps.onHistory`), never a second list kept beside it — that list,
-  stepped by the browser alone, was the bug. **A step back is asked for as
+  stepped by the browser alone, was the bug. A fragment the document went
+  to itself still reaches the host's `navigate` (`tellsFragments`), after
+  its `popstate`, so **a host loads nothing for a URL that is one of the
+  current document's entries**, not only the current one: a `pushState` in
+  the `popstate` handler had moved past it, and the WPT runner loaded the
+  test again (pushState-inside-popstate). **A step back is asked for as
   from the document that first sent the window there**: a new entry keeps
   its document's `sentBy` (`HtmlSessionEntry.source`, by the document
   beside `initiators`, `user` false), and a host's `go` and `reload` hand

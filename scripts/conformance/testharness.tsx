@@ -955,8 +955,20 @@ function Tab(props: {
           props.open(url, name, source);
           return;
         }
-        // a fragment the document went to itself, which its engine wrote
-        if (url.includes('#') && session.current?.url === url) return;
+        // a fragment the document went to itself, which its engine wrote:
+        // one of the current document's entries, where a `pushState` a
+        // `popstate` handler made may have gone past it by the time the
+        // host hears (WPT's pushState-inside-popstate)
+        const shown = session.current;
+        if (
+          url.includes('#') &&
+          shown &&
+          session.entries.some(
+            (e) => e.url === url && e.document === shown.document,
+          )
+        ) {
+          return;
+        }
         load(url, undefined, post, source);
       },
       popups: props.popups,
