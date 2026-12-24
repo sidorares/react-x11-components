@@ -27866,6 +27866,19 @@ test('window.resizeTo changes innerWidth at once, fires resize at the next frame
   );
 });
 
+test('window.resizeTo and resizeBy keep the window a pixel at least, whatever they are asked', async () => {
+  // CSSOM View lets a browser keep a window from getting too small, and
+  // every browser keeps it positive (WPT's resizeTo-negative)
+  const doc = await hosted(
+    '<!DOCTYPE html><html><body><p id="out"></p><script>' +
+      'resizeTo(-1, -1); var r = [innerWidth, innerHeight, outerWidth, outerHeight];' +
+      'resizeTo(300, 200); resizeBy(-500, -500); r.push(innerWidth, innerHeight);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1|1|1|1|1');
+});
+
 test("waitUntil holds a view transition's finished until its promise settles, and a removed frame's transition is skipped as it is made", async () => {
   const doc = await hosted(
     '<!DOCTYPE html><html><body><p id="out"></p><script>' +
