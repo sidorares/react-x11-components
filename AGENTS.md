@@ -5118,6 +5118,9 @@ style** (`inUsedFallback`, in the host's `computed` op): it is no part of the
 flat tree, so `getComputedStyle` answers nothing for it, as CSSOM has it, and
 answers again once the slot is assigned nothing. Only a slot's fallback: a
 light child no slot takes keeps its style, as in Chrome.
+Nor has what an `<audio>` or a `<video>` holds (`inMediaElement`), whose
+shadow trees have no slot, and the builder draws nothing an `<audio>` holds,
+its controls being all it shows.
 
 **What `getComputedStyle` reads of a box is what layout used** (`_usedBox`,
 `usedMargins`), for a `::before` and an `::after` as for an element. A
