@@ -381,6 +381,9 @@ export class ServiceClient {
     url: string,
     kind: ResourceKind,
     cors: CorsMode | null,
+    /** Its destination where it is not its kind's: a JSON, a CSS or a text
+     *  module's. */
+    destination?: string,
   ): Promise<ResourceResult | null | undefined> {
     const controller = new AbortController();
     // a font is asked for by CORS whatever its element says (CSS Fonts 4.9)
@@ -395,7 +398,7 @@ export class ServiceClient {
           body: null,
           mode: mode ? 'cors' : 'no-cors',
           credentials: mode === 'anonymous' ? 'same-origin' : 'include',
-          destination: DESTINATIONS[kind],
+          destination: destination ?? DESTINATIONS[kind],
           referrer: this.url,
         },
         controller.signal,
