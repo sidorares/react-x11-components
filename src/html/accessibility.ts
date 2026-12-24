@@ -20,6 +20,8 @@ import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import type { ComputedStyle } from './css/style.js';
 import {
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
+  ARIA_ELEMENTS,
   attr,
   flatChildrenOf,
   flatParentOf,
@@ -545,7 +547,13 @@ function drawnByParent(el: Element): boolean {
 /** The style an element is rendered with: its own, or for one something
  *  around it draws, that one's. Null where it is not rendered. */
 function styleIn(el: Element, seams: AccessibilitySeams): ComputedStyle | null {
-  for (let at: Element | null = el; at;) {
+  // an `<area>` is drawn by the image its map serves, whatever `display`
+  // the sheet gives it (`none`, HTML 15.3.1), so it is rendered as its map
+  // is (HTML-AAM's `area`, WPT's html-aam/area-role)
+  const up = el.parent;
+  const start =
+    tagOf(el) === 'area' && isElement(up) && tagOf(up) === 'map' ? up : el;
+  for (let at: Element | null = start; at;) {
     const style = seams.styleOf(at);
     if (style) return style;
     if (!drawnByParent(at)) return null;
@@ -1015,6 +1023,34 @@ function byId(from: Element, id: string): Element | null {
 
 /** The elements `aria-labelledby` names that there are. */
 function labelledBy(el: Element): Element[] {
+  // the elements a page's script set, each of them that is in the element's
+  // tree or one around it (HTML 2.6.1, "get the attr-associated elements")
+  // — while the attribute is the `''` setting them left, since a value
+  // the page wrote since names ids again
+  const set = ARIA_ELEMENTS.get(el)?.get('aria-labelledby');
+  if (set && attr(el, 'aria-labelledby') === '') {
+    // walked to each tree's top as it stands: `topOf` keeps its answers
+    // until the next index, which a page's change is ahead of
+    const rootOf = (node: AnyNode): AnyNode => {
+      let at = node;
+      while (at.parent) at = at.parent;
+      return at;
+    };
+    const trees = new Set<AnyNode>();
+    for (let top: AnyNode | null = rootOf(el); top;) {
+      trees.add(top);
+      const host = shadowHostOf(top);
+      top = host ? rootOf(host) : null;
+    }
+    return set.filter((target) => trees.has(rootOf(target)));
+  }
+  // what a custom element's internals were given, where the element says
+  // nothing of its own (HTML 4.13.7.6): its attribute goes over it, even
+  // one that names no element
+  const defaults = ARIA_DEFAULT_ELEMENTS.get(el)?.get('aria-labelledby');
+  if (defaults && attr(el, 'aria-labelledby') === undefined) {
+    return defaults.filter((target) => target.parent !== null);
+  }
   const value = aria(el, 'aria-labelledby');
   if (value === undefined) return [];
   const out: Element[] = [];
