@@ -1452,6 +1452,29 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
+  // a document's URL is its own (WPT's the-window-object/Window-document)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var first = f.contentDocument, before = first.URL;' +
+      'f.onload = function () {' +
+      "  document.getElementById('out').textContent = [before, first.URL, f.contentDocument.URL.split('/').pop(), first !== f.contentDocument].join('|');" +
+      '};' +
+      'f.src = "b.html";' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank|about:blank|b.html|true',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran
@@ -14924,6 +14947,38 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
   );
+});
+
+test("an option in a wrapper is a select's placeholder label option, and one in a disabled optgroup's wrapper is passed over", async () => {
+  // whatwg/html#12892 (WPT's placeholder-label-option-wrapper): the first
+  // option in no optgroup, wrapped or not, with no value, is the
+  // placeholder; and the selectedness setting algorithm passes over a
+  // disabled option, which one in a disabled optgroup is through a wrapper
+  // (option-disabled-optgroup-wrapper). The first was valid, and the
+  // second chose the disabled option
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="w" required><div><option value="">p</option><option value="a">a</option></div></select>
+     <select id="g" required><div><optgroup><option value="">n</option></optgroup></div></select>
+     <script>
+       const s = document.createElement('select');
+       const og = document.createElement('optgroup');
+       og.disabled = true;
+       const div = document.createElement('div');
+       div.appendChild(new Option('x', 'disabled-wrapped'));
+       og.appendChild(div);
+       s.appendChild(og);
+       s.appendChild(new Option('y', 'enabled'));
+       document.body.appendChild(s);
+       const w = document.getElementById('w');
+       const r = [w.checkValidity(), document.getElementById('g').checkValidity()];
+       w.value = 'a';
+       r.push(w.checkValidity(), s.value);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|true|true|enabled', doc.logs.join('\n'));
 });
 
 test("an image button's width and height are its attributes where it is not rendered", async () => {
