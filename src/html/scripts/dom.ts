@@ -51213,6 +51213,29 @@ export function installDom(
    *  `new FormData(form)`. Read once by the constructor and put back, so a
    *  list a `formdata` listener makes is UTF-8's again. */
   let entryEncoding = 'UTF-8';
+  /** The window of the linked realm whose `HTMLFormElement` a form is,
+   *  where it is another realm's than this one: one whose classes would
+   *  each say no of its controls. */
+  const linkedFormRealm = (form: Any): Any => {
+    if (!form || typeof form !== 'object') return null;
+    let view: Any = null;
+    try {
+      view = form.ownerDocument?.defaultView;
+    } catch {
+      return null;
+    }
+    if (
+      !view ||
+      view === window ||
+      typeof view.FormData !== 'function' ||
+      view.FormData === FormData ||
+      typeof view.HTMLFormElement !== 'function' ||
+      !(form instanceof view.HTMLFormElement)
+    ) {
+      return null;
+    }
+    return view;
+  };
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
@@ -51221,9 +51244,18 @@ export function installDom(
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
-        throw new TypeError(
-          "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
-        );
+        // a form of a linked same-origin realm's, a frame's document's: no
+        // class here knows it, so its own realm makes the list, whose
+        // entries this one takes
+        const view = linkedFormRealm(form);
+        if (!view) {
+          throw new TypeError(
+            "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+          );
+        }
+        const theirs = new view.FormData(form, submitter);
+        for (const [name, value] of theirs) this.append(name, value);
+        return;
       }
       // the button that submits it, which is in the entry list where it
       // stands (XHR's `FormData(form, submitter)`): one of the form's
