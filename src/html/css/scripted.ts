@@ -28,7 +28,7 @@ import type {
   FillMode,
   Phase,
 } from './animation.js';
-import { keyframeDeclaration } from './parse.js';
+import { absoluteUrls, keyframeDeclaration } from './parse.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
 import { isLogicalProperty, isShorthandProperty } from './style.js';
 import { animatedWillChange, animatesInherited } from './timeline.js';
@@ -99,6 +99,9 @@ const LINEAR: Easing = { type: 'linear' };
  */
 export class ScriptAnimations {
   private _of = new Map<object, ScriptAnimation[]>();
+  /** The document's base, which a frame's `url()` resolves against as an
+   *  inline style's does (`readEffect`); null leaves it as written. */
+  constructor(private readonly _base: () => string | null = () => null) {}
   /** The last animation `of` lists: `commitStyles` asks what the effect
    *  stack comes to with one animation at the top of it (Web Animations 1,
    *  6.4), so those made after it are left out while it asks. */
@@ -156,7 +159,7 @@ export class ScriptAnimations {
         ? null
         : was?.effect === effect
           ? was
-          : readEffect(effect);
+          : readEffect(effect, this._base());
     const time = read && play !== null ? readPlay(play) : null;
     if (!read || !time) {
       if (was) {
@@ -201,6 +204,7 @@ export class ScriptAnimations {
  */
 export function readEffect(
   json: string,
+  base: string | null = null,
 ): { pseudo: ScriptPseudo; rule: KeyframesRule; timing: ScriptTiming } | null {
   let given: unknown;
   try {
@@ -240,7 +244,10 @@ export function readEffect(
       const [name, value] = pair as unknown[];
       if (typeof name !== 'string' || typeof value !== 'string') return null;
       const d = keyframeDeclaration(name, value);
-      if (d) declarations.push(d);
+      if (!d) continue;
+      // a `url()` against the document's base (CSSOM's base URI)
+      if (base !== null) d.value = absoluteUrls(d.value, base);
+      declarations.push(d);
     }
     // the realm lists them in code-point order of their names, and where
     // two set one thing the one that wins comes last in the frame's cascade

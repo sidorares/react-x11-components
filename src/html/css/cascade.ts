@@ -250,7 +250,7 @@ import type {
   RootLook,
 } from './style.js';
 import type { FontFamilies } from '../fonts.js';
-import { parseDeclarations } from './parse.js';
+import { absoluteUrls, parseDeclarations } from './parse.js';
 import { CounterStyles, counterStyleRule } from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
 import { PALETTE_CHROME } from './ua.js';
@@ -6554,6 +6554,10 @@ export class Cascade {
    *  base and in its encoding (HTML 2.4.2, "encoding-parse a URL"): a
    *  `background` attribute's. The node sets it; null leaves it as written. */
   hintUrl: ((url: string) => string) | null = null;
+  /** The document's base, which a `style` attribute's `url()` resolves
+   *  against, as a sheet's resolves against its own (CSSOM's base URI).
+   *  The node sets it; null leaves it as written. */
+  urlBase: string | null = null;
   /** Whether a `content-visibility: auto` element is not relevant to the
    *  user, and so skips what it holds (`HtmlViewNode._autoSkipped`). Its
    *  style is its own alone (`_running`). */
@@ -15197,6 +15201,10 @@ export class Cascade {
     const inline = attr(el, 'style');
     if (inline && (!this.styleGate || this.styleGate.attribute(el, inline))) {
       const declarations = parseDeclarations(inline);
+      const base = this.urlBase;
+      if (base !== null) {
+        for (const d of declarations) d.value = absoluteUrls(d.value, base);
+      }
       if (!this._vars && usesVars(declarations)) this._vars = true;
       if (!this._lh && usesLh(declarations)) this._lh = true;
       if (!this._reverts) this._reverts = usesRevert(declarations);
