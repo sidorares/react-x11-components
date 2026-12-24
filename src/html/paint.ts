@@ -202,6 +202,7 @@ import {
   BROKEN_BY,
   CUT_BLOCKS,
   CUT_PIECES,
+  CONTENT_GRADIENTS,
   FADED_BLOCKS,
   GENERATED_FROM,
   PAINT_ORDER,
@@ -20362,6 +20363,22 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const w = Math.round(left + box.contentWidth) - x;
   const h = Math.round(top + box.contentHeight) - y;
   if (w <= 0 || h <= 0) return;
+  // a gradient its `content` replaces it with, across its content box, an
+  // image of no size of its own (CSS Content 3, 1)
+  const gradient = CONTENT_GRADIENTS.get(box);
+  if (gradient) {
+    const fill = gradientFill(
+      ctx,
+      gradient.gradient,
+      x,
+      y,
+      w,
+      h,
+      box.style.color,
+    );
+    if (fill) fillGradient(ctx, fill, { x, y, w, h });
+    return;
+  }
   // upright, level with the page, where a frame of a writing mode turns
   // the box: what it shows is drawn in the axes the turn takes it to
   const level =
