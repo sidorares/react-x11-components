@@ -1042,6 +1042,22 @@ test("a layer's filter objects are run over it, and a clip there was cuts it aft
   ]);
 });
 
+test("a layer's blur brings in what is drawn past the canvas's edge, and its room is no transform a page reads", async () => {
+  // WPT's 2d.layer.blur-from-outside-canvas: a layer the canvas's size had
+  // nothing past its edge for the blur to spread back in
+  const out = await inPage(
+    `x.filter = 'blur(10px)';
+     x.beginLayer();
+     var m = x.getTransform();
+     x.beginPath(); x.rect(0, 0, 20, 20);
+     var hit = [x.isPointInPath(10, 10), x.isPointInPath(30, 10)];
+     x.fillStyle = 'rgb(0, 0, 255)'; x.fillRect(101, 0, 50, 50);
+     x.endLayer();
+     return [[m.e, m.f], hit, at(99, 25)[2] > 0, at(10, 25)];`,
+  );
+  assert.deepEqual(out, [[0, 0], [true, false], true, [0, 0, 0, 0]]);
+});
+
 test('a canvas asked for image/jpeg is had as a JPEG, and as a PNG for any other type', async () => {
   // HTML 4.12.5 (WPT density-size-correction/density-corrected-natural-
   // size, whose piexif refused the PNG `toDataURL('image/jpeg')` gave)

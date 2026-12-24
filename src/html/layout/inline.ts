@@ -48,7 +48,11 @@ import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
-import { unitsPerEmOf, verticalAdvanceOf } from '../font-tables.js';
+import {
+  metricDeltaOf,
+  unitsPerEmOf,
+  verticalAdvanceOf,
+} from '../font-tables.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
 import type { SettledText } from './settled.js';
@@ -3241,8 +3245,28 @@ function linesOf(
     }
     const forced = breakBefore(segment.runs, first.end);
     if (forced && hung.total) holdHung();
-    close(forced);
     const advanced = advance(items, index, offset, first.end);
+    // the end of an inline box that closes right after a forced break is on
+    // the line the break ends, its padding and border with it, as Blink and
+    // Gecko place a close tag there (WPT's CSS2 content-175)
+    if (forced && advanced.offset === 0) {
+      while (advanced.index < items.length) {
+        const next = items[advanced.index];
+        if (next.kind !== 'edge' || next.side !== 'end') break;
+        placePending(band.left);
+        const placed: EdgePlacement = {
+          box: next.box,
+          side: 'end',
+          x: band.left + open.x,
+          width: next.width,
+        };
+        open.edges.push(placed);
+        open.order.push({ kind: 'edge', at: open.x, item: placed });
+        open.x += next.width;
+        advanced.index += 1;
+      }
+    }
+    close(forced);
     index = advanced.index;
     offset = advanced.offset;
   }
@@ -10423,14 +10447,14 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
   if (!position && !thick) return;
   let file: { unitsPerEm?: number; post?: Record<string, unknown> } | undefined;
+  let face: unknown;
   try {
-    file = (
-      fonts.match(style.fontFamily, {
-        size: style.textSize,
-        weight: style.fontWeight,
-        style: style.fontStyle,
-      }) as { fk?: typeof file }
-    ).fk;
+    face = fonts.match(style.fontFamily, {
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+    });
+    file = (face as { fk?: typeof file }).fk;
   } catch {
     return;
   }
@@ -10438,8 +10462,15 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   const said = file?.post;
   if (!(typeof em === 'number' && em > 0) || !said) return;
   const scale = style.textSize / em;
-  const fromPosition = said.underlinePosition;
-  const fromThickness = said.underlineThickness;
+  // a variable face's at the axis values its text is set at, which MVAR
+  // moves its default instance's by (`metricDeltaOf`)
+  const axes = style.fontVariationSettings;
+  const moved = (value: unknown, tag: string): unknown =>
+    typeof value === 'number' && axes
+      ? value + metricDeltaOf(face, tag, axes)
+      : value;
+  const fromPosition = moved(said.underlinePosition, 'undo');
+  const fromThickness = moved(said.underlineThickness, 'unds');
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))

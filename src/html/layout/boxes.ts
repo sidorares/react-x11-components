@@ -18,6 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
+import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -29,6 +30,7 @@ import {
   flatParentOf,
   imageUrlOf,
   isElement,
+  isForeign,
   isCheckable,
   isDropDown,
   baseSelectOf,
@@ -116,7 +118,12 @@ import {
   svgIntrinsics,
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
-import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
+import type {
+  BoxShadow,
+  ComputedStyle,
+  Gradient,
+  GradientImage,
+} from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -634,7 +641,10 @@ export class Box {
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
     this.kind = kind;
     this.el = el;
-    this.style = style;
+    // a visited link's colours, which paint alone reads (`css/visited.ts`):
+    // the element's style stays the unvisited one, so what a page reads of
+    // it is too, and a restyle in place finds this no element's and builds
+    this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
   }
 
   append(child: Box): void {
@@ -780,6 +790,12 @@ export type SelectionStyler = (box: Box | null) => SelectionStyle | null;
 /** The url of an image generated content put in a pseudo-element: it has
  *  no element of its own to name it (`imageUrlOf`). */
 export const CONTENT_IMAGES = new WeakMap<Box, string>();
+
+/** The gradient a replaced box's `content` replaces its element with
+ *  (`replacingImage`), which the paint draws in its content box: an image
+ *  of no size of its own, so the box is the default object size where its
+ *  style gives it none. */
+export const CONTENT_GRADIENTS = new WeakMap<Box, GradientImage>();
 
 /** How far `position: relative` moved an inline box (`offsetInline`), how
  *  far each text on a line moved with the boxes it is in, and the lines
@@ -1061,6 +1077,12 @@ export const STICKY_SIZES = new WeakMap<
  *  fragment of an inline box around such a block starts there, and takes
  *  the clearance in (`elementRect`). Only the blocks that had clearance. */
 export const CLEARED_FROM = new WeakMap<Box, number>();
+
+/** Where a float the columns pushed to the next column's top would have
+ *  started without the push, its margin box's top (`pushedToNextColumn`):
+ *  the room between is the strip's to break in, and no part of what the
+ *  float is in starts with it. Only the floats so pushed. */
+export const PUSHED_FROM = new WeakMap<Box, number>();
 
 /**
  * One piece of a block that a column break falls inside (CSS Multi-column
@@ -4246,6 +4268,119 @@ function subgridsIn(style: ComputedStyle, into: Box): boolean {
   );
 }
 
+function vertical(mode: ComputedStyle['writingMode']): boolean {
+  return mode !== 'horizontal-tb';
+}
+
+/** Which way along the page an axis of a writing mode runs: `x` or `y`,
+ *  and whether towards its far end. */
+function axisOn(
+  style: ComputedStyle,
+  inline: boolean,
+): { x: boolean; up: boolean } {
+  const mode = style.writingMode;
+  const rtl = style.direction === 'rtl';
+  if (mode === 'horizontal-tb') {
+    return inline ? { x: true, up: rtl } : { x: false, up: false };
+  }
+  if (inline) return { x: false, up: rtl !== (mode === 'sideways-lr') };
+  return { x: true, up: mode !== 'vertical-lr' && mode !== 'sideways-lr' };
+}
+
+/**
+ * A subgrid whose writing mode is orthogonal to its grid's (CSS Grid 2, 9)
+ * is laid out in its grid's axes, as any subgrid is, and has no frame of
+ * its own (`subgridsIn`). So what is logical about it is turned onto those
+ * axes, as a frame's root has its sides turned (`framedStyle`): its
+ * columns are its grid's rows and its rows its grid's columns, and with
+ * them its implicit tracks, its gaps, its areas, its flow, its alignments,
+ * and its items' places and alignments. Its own columns run whichever way
+ * its rows do along its grid's columns, which its `direction` says
+ * (`runsAgainst`); where its columns run against its grid's rows, its
+ * content is put back across after its layout (`ROWS_UP`).
+ */
+function transposeSubgrid(box: Box): void {
+  const own = box.style;
+  const grid = box.parent!;
+  const across = axisOn(own, false);
+  const down = axisOn(own, true);
+  const gridInline = axisOn(grid.style, true);
+  const gridBlock = axisOn(grid.style, false);
+  const out = swapGridAxes(copyStyle(own));
+  out.writingMode = 'horizontal-tb';
+  const against = across.up !== gridInline.up;
+  const rtl = grid.style.direction === 'rtl';
+  out.direction = against !== rtl ? 'rtl' : 'ltr';
+  if (down.up !== gridBlock.up) ROWS_UP.add(box);
+  else ROWS_UP.delete(box);
+  box.style = out;
+  for (const child of box.children) {
+    child.style = swapItemAxes(copyStyle(child.style));
+  }
+}
+
+/** The subgrids whose rows run up their grid's rows (`transposeSubgrid`). */
+export const ROWS_UP = new WeakSet<Box>();
+
+const GRID_AXIS_PAIRS = [
+  ['gridColumns', 'gridRows'],
+  ['gridAutoColumns', 'gridAutoRows'],
+  ['gridAutoColumnsWritten', 'gridAutoRowsWritten'],
+  ['columnGap', 'rowGap'],
+  ['columnGapNormal', 'rowGapNormal'],
+  ['justifyContent', 'alignContent'],
+  ['justifyContentText', 'alignContentText'],
+  ['justifyItems', 'alignItems'],
+  ['justifyItemsText', 'alignItemsText'],
+  ['columnRule', 'rowRule'],
+] as const;
+
+const ITEM_AXIS_PAIRS = [
+  ['gridColumnStart', 'gridRowStart'],
+  ['gridColumnEnd', 'gridRowEnd'],
+  ['justifySelf', 'alignSelf'],
+  ['justifySelfText', 'alignSelfText'],
+] as const;
+
+function swapPairs(
+  style: ComputedStyle,
+  pairs: readonly (readonly [string, string])[],
+): ComputedStyle {
+  const s = style as unknown as Record<string, unknown>;
+  for (const [a, b] of pairs) [s[a], s[b]] = [s[b], s[a]];
+  return style;
+}
+
+function swapGridAxes(style: ComputedStyle): ComputedStyle {
+  swapPairs(style, GRID_AXIS_PAIRS);
+  const flow = style.gridAutoFlow;
+  style.gridAutoFlow = (
+    flow.startsWith('row')
+      ? flow.replace('row', 'column')
+      : flow.replace('column', 'row')
+  ) as ComputedStyle['gridAutoFlow'];
+  const areas = style.gridAreas;
+  if (areas) {
+    const turned = new Map<
+      string,
+      { rows: [number, number]; columns: [number, number] }
+    >();
+    for (const [name, at] of areas.areas) {
+      turned.set(name, { rows: at.columns, columns: at.rows });
+    }
+    style.gridAreas = {
+      rows: areas.columns,
+      columns: areas.rows,
+      areas: turned,
+    };
+  }
+  return style;
+}
+
+function swapItemAxes(style: ComputedStyle): ComputedStyle {
+  return swapPairs(style, ITEM_AXIS_PAIRS);
+}
+
 /** What of a `<foreignObject>`'s own style is the drawing's, and none of
  *  its box's (`foreignRootStyle`): where it is, its size, and what moves,
  *  fades, cuts or filters it, which the drawing does to it as it does to
@@ -4358,6 +4493,10 @@ class Builder {
    *  horizontal one, which a frame is made in once the fix-up has run
    *  (`makeFrame`). */
   private _orthogonal: Box[] = [];
+  /** The subgrids whose writing mode is orthogonal to their parent grid's,
+   *  laid out in its axes with what is logical about them turned
+   *  (`transposeSubgrid`). */
+  private _transposed: Box[] = [];
   /** Whether the document built is in quirks mode (`BoxTree.quirks`). */
   private _quirks = false;
   /** Those of `_orthogonal` that are horizontal in a vertical flow's frame,
@@ -4442,7 +4581,10 @@ class Builder {
       root as unknown as Parameters<typeof isQuirksDocument>[0],
     );
     const body = xml || hasBody(root);
-    const html = xml || hasHtml(root);
+    // and a document's, with a doctype, is whatever element it holds: a
+    // script may replace its `<html>` with a `<div>`, which has nothing
+    // implied around it (WPT's color-scheme-should-apply-to-root)
+    const html = xml || hasHtml(root) || holdsDocumentElement(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
       body,
       html,
@@ -4648,6 +4790,8 @@ class Builder {
     }
     box.parent = null;
     fixUp(box, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     return this._subtree([box]);
   }
 
@@ -4742,6 +4886,8 @@ class Builder {
       into.children.unshift(held);
     }
     fixUp(into, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     if (into.children[0] !== before) return null;
     into.children.shift();
     const boxes = into.children;
@@ -4749,6 +4895,28 @@ class Builder {
     const built = this._subtree(boxes);
     built.ranFrom = ranFrom;
     return built;
+  }
+
+  /** Turn the subgrids orthogonal to their grids onto their grids' axes
+   *  (`transposeSubgrid`), once the fix-up has wrapped their text: what it
+   *  wrapped is an item in its subgrid's writing mode, orthogonal to the
+   *  axes it is laid out in, as its other items are, and has a frame. */
+  private _transposeAll(): void {
+    for (const box of this._transposed) {
+      transposeSubgrid(box);
+      for (const child of box.children) {
+        if (
+          !child.el &&
+          !child.pseudo &&
+          child.kind === 'block' &&
+          child.style.writingMode !== 'horizontal-tb' &&
+          !this._orthogonal.includes(child)
+        ) {
+          this._orthogonal.push(child);
+        }
+      }
+    }
+    this._transposed = [];
   }
 
   /** Whether what was just built can be built apart from what is around it
@@ -4853,6 +5021,7 @@ class Builder {
     const cascade = this._options.cascade;
     const anonymous = anonymousStyles(cascade.initial);
     fixUp(rootBox, anonymous);
+    this._transposeAll();
     const later = this._turnBack.size ? new Set(this._turnBack.keys()) : null;
     for (const box of this._orthogonal) {
       makeFrame(
@@ -5093,10 +5262,22 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // a list box's rows are its options and its optgroups' labels: text
+    // it holds, or an optgroup holds, outside an option is no row (HTML
+    // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
+    // but in a customizable select, which shows what it holds
+    const rowsOnly = owner !== null && listBoxPart(owner);
+    // what a list box holds is in the slot of its user agent's shadow tree,
+    // whose style is what an element in it inherits (`selectSlotStyle`)
+    const slotted =
+      owner === node && owner.name === 'select' && !isForeign(owner)
+        ? this._options.cascade.selectSlotStyle(parentStyle)
+        : null;
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
+      if (rowsOnly && !isElement(child)) continue;
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5114,7 +5295,14 @@ class Builder {
         continue;
       }
       if (!isElement(child)) continue;
-      this._element(child, into, parentStyle, inFlex, parentKey, onlyColumns);
+      this._element(
+        child,
+        into,
+        slotted ?? parentStyle,
+        inFlex,
+        parentKey,
+        onlyColumns,
+      );
     }
     if (held?.length) {
       this._detailsContent(owner!, held, into, parentStyle, inFlex);
@@ -5258,7 +5446,7 @@ class Builder {
     // what an element counts is in scope for it and what it holds, and for
     // what follows it where its parent has no such counter
     // (`CounterScopes`)
-    this._scopes.open(style.display === 'contents');
+    this._scopes.open(style.display === 'contents', tag === 'slot');
     // style containment keeps what the element's subtree does to counters
     // and quotes in it (CSS Containment 2, 3.4)
     const contains =
@@ -5453,10 +5641,11 @@ class Builder {
     // An element whose `content` is one image is replaced by it (CSS
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
-    // a frame and a drawing keep what they are, as Blink's do.
+    // a frame and a drawing keep what they are, as Blink's do, but for an
+    // image button, which Blink lays out as the image it shows
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img') &&
+      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -5477,7 +5666,15 @@ class Builder {
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
-    const box = new Box(kind, el, style);
+    // an image that renders its alt text is no replaced box, and its `width`
+    // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
+    // img-aspect-ratio-alt-text): its box is its text's
+    let own = style;
+    if (brokenAlt !== null && style.aspectRatio) {
+      own = copyStyle(style);
+      own.aspectRatio = null;
+    }
+    const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
@@ -5536,6 +5733,14 @@ class Builder {
       // `back`)
       this._turnBack.set(box, flowModeAround(into));
       this._orthogonal.push(box);
+    }
+    if (
+      kind === 'flex' &&
+      style.grid &&
+      subgridsIn(style, into) &&
+      vertical(box.style.writingMode) !== vertical(flowModeAround(into))
+    ) {
+      this._transposed.push(box);
     }
     if (
       (kind === 'block' || kind === 'table-cell' || kind === 'table-caption') &&
@@ -5773,7 +5978,11 @@ class Builder {
       }
       this._pseudo(el, 'before', style, box);
       if (brokenAlt) this._textNode(brokenAlt, box, style, el);
-      else this._children(el, box, style, childInFlex, el, key);
+      // an `<audio>`'s shadow tree has no slot, so nothing it holds is
+      // drawn (HTML 15.5.11): its controls, where it shows them, are all
+      else if (tag !== 'audio' || isForeign(el)) {
+        this._children(el, box, style, childInFlex, el, key);
+      }
       this._pseudo(el, 'after', style, box);
       this._scrollButtons(el, style, into);
       this._scrollMarkers(el, style, box, into);
@@ -5802,7 +6011,10 @@ class Builder {
     into: Box,
     /** The image its `content` replaces it with (`replacingImage`), which
      *  it shows in place of any of its own. */
-    content: { url: string; density: number } | null = null,
+    content:
+      | { url: string; density: number }
+      | { gradient: GradientImage }
+      | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5827,6 +6039,19 @@ class Builder {
       if (cues) this._cues(el, box, style, cues);
     }
 
+    if (content && 'gradient' in content) {
+      // a gradient has no size of its own: the default object size on both
+      // axes, which its style's sizes take over (CSS Images 3, 4.3)
+      CONTENT_GRADIENTS.set(box, content.gradient);
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 150 * scale,
+        missing: 3,
+        ratio: 0,
+      };
+      return;
+    }
     if (content) {
       // asked for, and built again as it arrives, as generated content's
       // image is (`contentImages`); one that never comes takes no room, as
@@ -6666,14 +6891,26 @@ class Builder {
           )
         : null;
     let marker = written?.text ?? '';
+    let flush = !!written?.flush;
     // its own `::marker`, the `::before::marker` rules', where any reach it
-    const markerStyle = marker
+    const markerStyle = written
       ? this._options.cascade.markerStyle(
           el,
           style,
           which === 'before' || which === 'after' ? which : undefined,
         )
       : null;
+    // and set as its `content`, as an element's `::marker` is: `none` is no
+    // marker, and strings and counters are what it says (WPT's css-lists/
+    // nested-marker-styling)
+    const markerContent = markerStyle?.content;
+    if (markerContent === 'none') marker = '';
+    else if (Array.isArray(markerContent) && markerStyle) {
+      marker = this._generated(markerContent, markerStyle, el)
+        .filter((piece) => typeof piece === 'string')
+        .join('');
+      flush = true;
+    }
     if (marker && style.listStylePosition !== 'inside') {
       box.marker = {
         text: markerStyle
@@ -6689,7 +6926,7 @@ class Builder {
         y: 0,
         style: markerStyle,
       };
-      if (written?.flush) box.marker.flush = true;
+      if (flush) box.marker.flush = true;
       marker = '';
     }
     placeInFlow(box, style, into);
@@ -6716,7 +6953,7 @@ class Builder {
       // (`_insideMarker`), and no part of what a first letter is found in
       const search = this._firstLetter;
       this._firstLetter = null;
-      const text = written?.flush ? marker : `${marker} `;
+      const text = flush ? marker : `${marker} `;
       this._insideMarker(text, style, markerStyle, box, el);
       this._firstLetter = search;
     }
@@ -6944,7 +7181,11 @@ class Builder {
     // the element that resets it counts in it too, after the reset
     note(style);
     if (place) {
-      const siblings = this._scopes.reachesSiblings(name);
+      // an `<ol reversed>` starts from the items it owns (HTML 4.4.5, the
+      // ol's starting value), which are what it holds: a list item after it
+      // that its `list-item` reaches counts on it, and not into its start
+      const owned = name === 'list-item' && tagOf(place.node) === 'ol';
+      const siblings = !owned && this._scopes.reachesSiblings(name);
       inside(place.node, place.style, place.key);
       const parent = place.parent;
       const node = place.node as Element & { parent?: Element | null };
@@ -7481,6 +7722,9 @@ class CounterScopes {
   private _contained: number[] = [];
   /** The levels of the open `display: contents` elements. */
   private _boxless: number[] = [];
+  /** The levels of the open `<slot>`s among them, which a reset in one
+   *  reaches past (`reset`). */
+  private _slots: number[] = [];
   /**
    * A subtree's build, apart from the document around it (`runSubtree`,
    * `runTail`), knows none of the counters in scope where it starts. So it
@@ -7584,8 +7828,9 @@ class CounterScopes {
 
   /** An element's or a pseudo-element's level; `boxless` where it makes no
    *  box, which a counter used with none in scope is not made in. */
-  open(boxless = false): void {
+  open(boxless = false, slot = false): void {
     if (boxless) this._boxless.push(this._made.length);
+    if (boxless && slot) this._slots.push(this._made.length);
     this._made.push(null);
     if (this._detached) this._ids.push(this._nextId++);
   }
@@ -7604,6 +7849,8 @@ class CounterScopes {
     if (contained[contained.length - 1] === level) contained.pop();
     const boxless = this._boxless;
     if (boxless[boxless.length - 1] === level) boxless.pop();
+    const slots = this._slots;
+    if (slots[slots.length - 1] === level) slots.pop();
   }
 
   /** The element whose level is open has style containment. */
@@ -7656,6 +7903,10 @@ class CounterScopes {
     if (implied && !own) {
       while (level > 0 && this._boxless.includes(level)) level -= 1;
     }
+    // a reset in a `<slot>` reaches what follows the slot, as Blink's
+    // counters go by the boxes and a slot makes none (WPT's css-lists/
+    // counter-slot-order-scoping)
+    if (!own) while (level > 0 && this._slots.includes(level)) level -= 1;
     let stack = this._instances.get(name);
     if (!stack) {
       stack = [];
@@ -7861,6 +8112,25 @@ function hasHtml(root: Element | { children: unknown }): boolean {
     if (isElement(child) && tagOf(child) === 'html') return true;
   }
   return false;
+}
+
+/** Whether a root is a document's, with a doctype, and holds an element:
+ *  its document element, whatever its name. A source with no doctype and
+ *  no `<html>` is a fragment, which the root stands in a body for
+ *  (`HtmlSource.setDocument`). */
+function holdsDocumentElement(root: Element | { children: unknown }): boolean {
+  let doctype = false;
+  let element = false;
+  for (const child of childrenOf(root as Element)) {
+    if (isElement(child)) element = true;
+    else if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return doctype && element;
 }
 
 function hasBody(root: Element | { children: unknown }): boolean {
@@ -8547,6 +8817,18 @@ function isImageButton(el: Element, tag: string): boolean {
   );
 }
 
+/** Whether an element is a list box, a `<select>` no drop-down, or an
+ *  optgroup in one, and not a customizable select's. */
+function listBoxPart(el: Element): boolean {
+  let select: Element | null = el;
+  const tag = tagOf(el);
+  if (tag === 'optgroup') {
+    const up = el.parent;
+    select = up && isElement(up) && tagOf(up) === 'select' ? up : null;
+  } else if (tag !== 'select') return false;
+  return !!select && !isDropDown(select) && !BASE_SELECTS.has(select);
+}
+
 /** Whether an option is one of a `<select>`'s, in it or in an optgroup in
  *  it, where it is a row of a list box. */
 function inSelect(option: Element): boolean {
@@ -8559,9 +8841,10 @@ function inSelect(option: Element): boolean {
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
   content: ContentItem[],
-): { url: string; density: number } | null {
+): { url: string; density: number } | { gradient: GradientImage } | null {
   if (content.length !== 1) return null;
   const only = content[0];
+  if (only.kind === 'gradient') return { gradient: only.image };
   return only.kind === 'url'
     ? { url: only.url, density: only.density ?? 1 }
     : null;
