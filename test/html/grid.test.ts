@@ -309,6 +309,35 @@ test('a checkbox, a radio button and a range stretch across a grid area and down
   assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
 });
 
+test("a subgrid in a writing mode orthogonal to its grid's takes its grid's rows for its columns", async () => {
+  // CSS Grid 2, 9: a subgrid is laid out in its grid's axes, and its own
+  // columns, which run down in a vertical writing mode, are its grid's
+  // rows. A vertical-lr subgrid of its columns took its grid's columns, and
+  // in one whose lines run up, its first column is its grid's last row
+  // (WPT's subgrid/orthogonal-writing-mode-001 to -004, grid-gap-007 to -009)
+  const placed = async (direction: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="display:grid;grid:30px 60px/100px 50px">' +
+        `<div style="writing-mode:vertical-lr;direction:${direction};` +
+        'display:grid;grid:auto/subgrid;grid-area:1/1/3/3">' +
+        '<div id="a"></div><div id="b"></div></div></div>',
+    );
+    return ['a', 'b'].map((id) => {
+      const b = boxOf(view(node), id);
+      return [b.x, b.y, b.width, b.height];
+    });
+  };
+  assert.deepStrictEqual(await placed('ltr'), [
+    [0, 0, 150, 30],
+    [0, 30, 150, 60],
+  ]);
+  assert.deepStrictEqual(await placed('rtl'), [
+    [0, 30, 150, 60],
+    [0, 0, 150, 30],
+  ]);
+});
+
 test('an absolute box in a subgrid placed at a line past its ends is at that end', async () => {
   // CSS Grid 2, 9: a subgrid has no lines past its ends, and a line its
   // placement names past one is that end, as an item's is. An absolutely

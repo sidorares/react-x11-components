@@ -53,6 +53,7 @@ import {
   GRID_TRACKS,
   inOrder,
   isBlank,
+  ROWS_UP,
 } from './boxes.js';
 import {
   FLEXED_HEIGHT,
@@ -93,6 +94,7 @@ import {
   wholeAgain,
   widthThroughRatio,
   handedQuirk,
+  translate,
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
@@ -588,8 +590,28 @@ export function alignColumnBaselines(
 
 /**
  * Lay out a grid container's children. Returns the content height.
+ *
+ * A subgrid whose rows run up its grid's (`ROWS_UP`, an orthogonal one in
+ * a writing mode whose lines run up) is laid out top down, as any grid is,
+ * and what it holds put back across its content box after: its tracks were
+ * handed to it from its own start (`placedFor`), which is its bottom.
  */
 export function layoutGrid(
+  box: Box,
+  ctx: LayoutContext,
+  contentWidth: number,
+): number {
+  const height = layoutGridDown(box, ctx, contentWidth);
+  if (ROWS_UP.has(box)) {
+    const top = box.contentY;
+    for (const child of box.children) {
+      translate(child, 0, 2 * top + height - 2 * child.y - child.height);
+    }
+  }
+  return height;
+}
+
+function layoutGridDown(
   box: Box,
   ctx: LayoutContext,
   contentWidth: number,
@@ -1167,7 +1189,10 @@ export function layoutGrid(
       // A subgrid is its area's height whatever its own height and
       // alignment say (CSS Grid 2, 9), and laid out again in it, its rows
       // now the rows it spans here
-      subgrid.rows.placed = spanOf(heights, tops, item.row, item.rows);
+      subgrid.rows.placed = placedFor(
+        subgrid.rows,
+        spanOf(heights, tops, item.row, item.rows),
+      );
       subgrid.rows.gap = rowGap;
       const height = Math.max(
         child.verticalExtra,
@@ -1793,7 +1818,7 @@ export function laneSubgrid(
     return false;
   }
   const which = axis === 'cols' ? 'columns' : 'rows';
-  const flipped = axis === 'cols' && runsAgainst(child);
+  const flipped = axis === 'cols' ? runsAgainst(child) : ROWS_UP.has(child);
   const sub: SubgridAxis = {
     lines: subgridLines(
       lines,
@@ -2012,7 +2037,8 @@ function subgridOf(
     gap: number,
     which: 'columns' | 'rows',
   ): SubgridAxis => {
-    const flipped = which === 'columns' && runsAgainst(child);
+    const flipped =
+      which === 'columns' ? runsAgainst(child) : ROWS_UP.has(child);
     return {
       lines: subgridLines(
         lines,
@@ -2118,7 +2144,10 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
       moved.cols = span;
       moved.row = -1;
     } else {
-      moved.row = at + start;
+      moved.row = at + (sub.flipped ? n - end : start);
+      if (sub.flipped && it.edge && it.edge !== 'both') {
+        moved.edge = it.edge === 'start' ? 'end' : 'start';
+      }
       moved.rows = span;
       moved.col = -1;
     }
