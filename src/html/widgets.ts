@@ -1088,7 +1088,7 @@ export function useForms(options: FormsOptions): Forms {
     // a customizable drop-down opens and shuts its picker, and an option in
     // its picker is chosen and shuts it
     else if (at.kind === 'picker') {
-      pickerChanged(at.element, !isPickerOpen(at.element));
+      if (!at.inside) pickerChanged(at.element, !isPickerOpen(at.element));
     } else if (at.kind === 'option') {
       if (isDropDown(at.control)) {
         pickOption(at.control, at.element, ev);
@@ -1517,7 +1517,9 @@ type Pressable =
   | { kind: 'option'; element: Element; control: Element }
   | { kind: 'summary'; element: Element }
   /** A customizable drop-down, whose press opens and shuts its picker. */
-  | { kind: 'picker'; element: Element }
+  /** A customizable drop-down: its button, or `inside` its picker, which a
+   *  press opens and shuts nothing on. */
+  | { kind: 'picker'; element: Element; inside?: boolean }
   | { kind: 'label'; element: Element; control: Element };
 
 /**
@@ -1552,7 +1554,19 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
       }
     }
     if (tag === 'select' && isBaseDropDown(node)) {
-      return isDisabled(node) ? null : { kind: 'picker', element: node };
+      if (isDisabled(node)) return null;
+      // on its picker, and not on an option in it, is no press of its
+      // button: it shuts nothing, as a press there is no light dismiss
+      const on = (
+        target as {
+          pseudoAtPoint?: (
+            x: number,
+            y: number,
+          ) => { element: Element; which: string } | null;
+        }
+      ).pseudoAtPoint?.(ev.x, ev.y);
+      const inside = on?.element === node && on.which === 'picker';
+      return { kind: 'picker', element: node, ...(inside && { inside }) };
     }
     if (tag === 'input' && inputType(node) === 'image') {
       return isDisabled(node) ? null : { kind: 'image', element: node };

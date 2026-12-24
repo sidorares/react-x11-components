@@ -12638,7 +12638,8 @@ export class HtmlViewNode extends Node {
   /**
    * The pseudo-element a logical window point is on, as `pseudoElementRect`
    * names it, with the element it is of: a `::before`, an `::after`, a
-   * `::scroll-marker` or a `::scroll-button()`, the innermost around what
+   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
+   * `::picker(select)`, the innermost around what
    * is drawn there. Null where the point is on none.
    */
   pseudoAtPoint(
@@ -12672,7 +12673,8 @@ export class HtmlViewNode extends Node {
         pseudo !== 'before' &&
         pseudo !== 'after' &&
         pseudo !== 'scroll-marker' &&
-        pseudo !== 'scroll-button'
+        pseudo !== 'scroll-button' &&
+        pseudo !== 'picker'
       ) {
         continue;
       }
