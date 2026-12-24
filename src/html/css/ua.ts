@@ -102,12 +102,16 @@ function uaText(look: RootLook): string {
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
-summary, dir, menu, center, marquee, dialog, search {
+summary, dir, menu, center, dialog, search {
   display: block;
 }
-/* HTML's rendering of a marquee: what it holds goes by inside it, and is
-   cut to it whatever the page says */
+/* HTML's rendering of a marquee: an inline block as wide as its line,
+   whose content goes by inside it, cut to it whatever the page says
+   (HTML 15.5.10), as Blink and WebKit draw it */
 marquee {
+  display: inline-block;
+  width: stretch;
+  text-align: initial;
   overflow: hidden !important;
 }
 /* HTML 15.3.1's hidden elements. <map> is inline, so an <area> in it the
@@ -167,9 +171,12 @@ bdi { unicode-bidi: isolate; }
 bdo { unicode-bidi: isolate-override; }
 
 /* the theme's colour and font are the root's (\`initialStyle\`), and the
-   body inherits them, from an author's \`html\` rule too */
+   body inherits them, from an author's \`html\` rule too. The root
+   element's, whatever its name: a script may make a \`<div>\` the root,
+   which is in the scheme its \`color-scheme\` says (WPT's
+   color-scheme-should-apply-to-root) */
 body { margin: 8px; }
-html { color: ${inScheme(look.color, 'text')}; }
+:root { color: ${inScheme(look.color, 'text')}; }
 
 /* the margins and paddings of HTML's rendering section, which are logical
    (15.3.3, 15.3.7, 15.3.8): along the lines' blocks and before their
