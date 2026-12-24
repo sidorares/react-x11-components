@@ -64,6 +64,7 @@ import {
   columned,
 } from './boxes.js';
 import type { Box, ColumnPiece, LineBox, LineText } from './boxes.js';
+import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 
 /** A multicol container's columns: how many, how wide, and the gap. */
 export interface Columns {
@@ -731,9 +732,12 @@ function gather(
   };
   // where each item of a grid ends its area, down the strip
   const areas = gridAreaBottoms(box);
+  // a fieldset's rendered legend, which is in its border (`placeLegend`)
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   for (const child of emptyGrid
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
+    if (child === legend) continue;
     if (laning) itemsAt.push([child, into.units.length]);
     if (emptyGrid && flows(child)) {
       gridRoom(child.y - Math.max(0, child.marginTop));
@@ -2694,7 +2698,10 @@ export function layoutColumns(
         unit.below !== undefined &&
         !unit.stays &&
         unit.below > top + heightOf(0) + EPS,
-    )
+    ) &&
+    // and no multicol container in it these columns cut the rows of runs
+    // on past the first column (`cutRowsNested`, `beyond`)
+    !nestedPast(gathered, top + heightOf(0))
   ) {
     return answer;
   }
@@ -2931,7 +2938,12 @@ export function cutRowsNested(
   // the column feet down the strip the container reaches past
   const foot = (y: number): number =>
     base + (Math.floor((y - base + EPS) / height) + 1) * height;
-  if (foot(box.contentY) >= bottom - EPS) return;
+  // past the container's end too, where a spanner's content runs on out of
+  // the spanner, which goes on in the columns after (WPT's css-multicol/
+  // spanner-fragmentation-004)
+  let reach = bottom;
+  for (const spanner of spanners) reach = Math.max(reach, flowReach(spanner));
+  if (foot(box.contentY) >= reach - EPS) return;
   NESTED_ROWS.add(box);
   ROWS_CUT.add(box);
   for (const spanner of spanners) {
@@ -3810,6 +3822,41 @@ function moveNested(box: Box, to: Moving): void {
   }
 }
 
+/** Whether a multicol container these columns gathered whole, whose
+ *  rows they cut (`cutRowsNested`), runs on past `foot` down the strip. */
+function nestedPast(gathered: Gathered, foot: number): boolean {
+  for (const b of gathered.boxes.keys()) {
+    if (NESTED_ROWS.has(b) && flowReach(b) > foot + EPS) return true;
+  }
+  return false;
+}
+
+/** What moves the content of a multicol container these columns cut on
+ *  past the last of them the flow came to, as far down the strip as
+ *  `reach`: in the columns after, set where the geometry has them, as a
+ *  spanner's content that runs on out of it does (WPT's css-multicol/
+ *  spanner-fragmentation-004). */
+function beyond(to: Placing, reach: number): Moving {
+  const g = to.geometry;
+  const n = to.tops.length;
+  if (!(g.height >= 1) || to.tops[n - 1] + g.height >= reach - EPS) return to;
+  const m = g.tops.length;
+  const topOf = (c: number): number =>
+    c < m ? g.tops[c] : g.tops[m - 1] + (c - m + 1) * g.height;
+  const tops = [...to.tops];
+  while (
+    tops.length < MOST_COLUMNS &&
+    topOf(tops.length - 1) + g.height < reach - EPS
+  ) {
+    tops.push(topOf(tops.length));
+  }
+  return {
+    tops,
+    dx: (c) => (c < n ? to.dx(c) : g.dx(c)),
+    dy: (c) => (c < n ? to.dy(c) : g.dy(c)),
+  };
+}
+
 /** The column a row that starts at `y` down the strip is in: at a
  *  column's top, that column. */
 function startsIn(y: number, tops: number[]): number {
@@ -3954,7 +4001,12 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     }
     // and one whose content runs on past its column has what it holds
     // placed a box at a time, so that such a box in it is reached
-    if (!(span[0] !== span[1] && flowReach(box) > to.room(first) + EPS)) {
+    if (
+      !(span[0] !== span[1] && flowReach(box) > to.room(first) + EPS) &&
+      // nor a multicol container these columns cut the rows of, whose
+      // content runs on past its column (`cutRowsNested`)
+      !(NESTED_ROWS.has(box) && flowReach(box) > to.room(first) + EPS)
+    ) {
       shift(box, first, to);
       return;
     }
@@ -4032,6 +4084,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   if (span && first === last) {
     // in one column, with a float in it that went its own way: the box
     // itself, which what it holds was moved without
+    // — or a multicol container whose rows these columns cut, whose content
+    // runs on past the column: what it holds by the column each is in
+    if (nested) moveNested(box, beyond(to, flowReach(box)));
     STRIP.set(box, {
       geometry: to.geometry,
       dx: to.dx(first),
@@ -4171,7 +4226,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     box.y = y1;
     box.width = x2 - x1;
     box.height = y2 - y1;
-    if (nested) moveNested(box, to);
+    if (nested) moveNested(box, beyond(to, flowReach(box)));
     const repeat = gathered.repeats?.get(box);
     if (repeat) noteRepeated(box, pieces, repeat);
   }
