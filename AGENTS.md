@@ -8175,7 +8175,7 @@ closes a way out a DOM binding opens by accident:
   A name a frame's realm finds in none of its own documents is looked for
   in its parent's (`__openInFrame`), up each linked realm, as HTML looks a
   target name up across the whole tree: a frame's `window.open(url,
-  "sibling")` had opened a tab. **Anything new that finds a frame by name
+"sibling")` had opened a tab. **Anything new that finds a frame by name
   goes on up the same way.**
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
