@@ -718,6 +718,8 @@ test("a legacy name alias is its property's under either name, and written under
     ['grid-row-gap', 'row-gap'],
     // and CSS UI 4, 7.2.2's, which WPT's webkit-appearance-* hold to it
     ['-webkit-appearance', 'appearance'],
+    // and CSS Text 3, 5.5's (WPT's word-wrap-alias)
+    ['word-wrap', 'overflow-wrap'],
   ];
   const page = await scriptedPage(
     `<div id="e"></div><script>
