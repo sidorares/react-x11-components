@@ -11187,7 +11187,12 @@ export class DomHost {
       'byTag',
       function (op, a, b, c, d) {
         const root = this._node(a) as ParentNode;
-        const xml = this._xml.has(this._ownerOf(root) as Document);
+        // the list's document's, as it was made (`c`, DOM 4.2.6.2): it
+        // stays one as its root is adopted into another kind
+        const fixed = text(c);
+        const xml = fixed
+          ? fixed === '1'
+          : this._xml.has(this._ownerOf(root) as Document);
         // in an HTML document, an HTML element by the name in ASCII lower
         // case and any other by the name as given (DOM 4.2.6.2), so
         // `FONT` finds no SVG `<font>` and `altGlyph` finds SVG's
@@ -11202,6 +11207,13 @@ export class DomHost {
           return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
         };
         return this._handOut(elementsIn(root, matches));
+      },
+    ],
+    [
+      // whether a node's document is an XML one, which no HTML-ness is
+      'xmlDocument',
+      function (op, a, b, c, d) {
+        return this._xml.has(this._ownerOf(this._node(a)) as Document);
       },
     ],
     [
