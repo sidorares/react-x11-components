@@ -59001,6 +59001,14 @@ export function installDom(
    *  navigation"): it takes the step after the current one, and what every
    *  other navigable had past that is cleared; what answers tells their
    *  `dispose`, once the push itself is told. */
+  /** The steps a frame's realm linked to this one has taken in its
+   *  document and told of (`__frameStepComing`), which come here a task
+   *  later (`__frameStepped`): counted by `history.length` until they do,
+   *  for the task that took them alone. */
+  let comingSteps = 0;
+  let comingTask = -1;
+  const stepsComing = (): number =>
+    comingTask === taskEpoch ? comingSteps : 0;
   const jointPush = (
     s: Session | null,
     entry: SessionEntry | null,
@@ -59011,6 +59019,9 @@ export function installDom(
     // (`__frameStepped`)
     if (!jointOn) {
       if (s === pageSession.session && entry) {
+        // which the realm above, where it is linked to this one, counts at
+        // once, as the page reads `history.length` straight after
+        parentLink?.global?.__frameStepComing?.();
         call('frameStepped', 'state', entry.url);
       }
       return () => {};
@@ -61842,7 +61853,8 @@ export function installDom(
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
       const s = historyOf(this);
-      return jointOn ? jointSteps().length : s.entries.length;
+      if (!jointOn) return s.entries.length;
+      return jointSteps().length + stepsComing();
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -75003,6 +75015,22 @@ export function installDom(
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
+  // a frame's realm linked to this one took a step in its document, which
+  // it tells this realm of through the host a task later: counted until then
+  Object.defineProperty(G, '__frameStepComing', {
+    value: () => {
+      if (!jointOn) {
+        parentLink?.global?.__frameStepComing?.();
+        return;
+      }
+      if (comingTask !== taskEpoch) comingSteps = 0;
+      comingTask = taskEpoch;
+      comingSteps += 1;
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   entry('__frameStepped', () => {
     const [id, kind, url, from] = input();
     const frame = wrap(id);

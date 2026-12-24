@@ -32103,6 +32103,32 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
+  // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
+  // traversable's as the frame takes it, where the page read the length
+  // before it a task later (WPT's the-history-interface/001 and 002)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { setTimeout(function () {' +
+      '  var a = history.length; f.contentWindow.location.hash = "t"; var b = history.length;' +
+      '  f.contentWindow.history.pushState("", ""); var c = history.length;' +
+      '  setTimeout(function () { document.getElementById("out").textContent = [a, b, c, history.length].join(","); }, 50);' +
+      '}, 100); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,2,3,3',
+    logs.join('\n'),
+  );
+});
+
 test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
   // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
   // is aborted, and tells no `load` at its window or at its frame
