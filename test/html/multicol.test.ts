@@ -3882,6 +3882,22 @@ test('a fixed box in a relative box in a transformed one in columns is cut where
   );
 });
 
+test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
+  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
+  // its narrowest is the least of its content and its column-width, and at
+  // its widest the most of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article id="min" style="width:min-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>' +
+      '<article id="max" style="width:max-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
+});
+
 test('a container with a huge column count, or no width to speak of, is laid out by the columns that hold something', async () => {
   // WPT's css-multicol/file-control-crash asks for a billion columns of
   // every element: a list of them was more than the heap holds. Every
@@ -4129,6 +4145,26 @@ metric(
   },
 );
 
+test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
+  // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
+  // and multicol-table-cell-001: a cell is a block container, and its
+  // lines are set in its columns
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="c" style="display:table-cell;font:20px/1 monospace;' +
+      'column-count:3;column-gap:0;orphans:1;widows:1">P<br>A<br>S</div>',
+  );
+  const c = boxOf(view(node), 'c') as unknown as Box;
+  const lines = c.lines ?? [];
+  assert.deepStrictEqual(
+    lines.map((l) => l.y),
+    [0, 0, 0],
+    'side by side',
+  );
+  assert.ok(lines[0].x < lines[1].x && lines[1].x < lines[2].x, 'one a column');
+  assert.strictEqual(c.height, 20, 'one line tall');
+});
+
 test("a float that cannot break and does not fit what is left of its column goes to the next column's top", async () => {
   // CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/tall-float-
   // pushed-to-next-fragmentainer-003: the block it is in is cut where the
@@ -4191,18 +4227,20 @@ test('a float `break-inside: avoid` cannot keep whole, taller than a column, bre
   );
 });
 
-test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
-  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
-  // its narrowest is the least of its content and its column-width, and at
-  // its widest the most of them
+test('a spanner in a container of one column comes under the floats before it', async () => {
+  // CSS Multi-column 1, 6.1; WPT's css-multicol/multicol-span-float-002:
+  // one column is a multicol container all the same, its spanner the end
+  // of a set of columns, which holds the floats in it
   const { node } = await render(
     '<style>body{margin:0}</style>' +
-      '<article id="min" style="width:min-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>' +
-      '<article id="max" style="width:max-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>',
+      '<article style="column-count:1;width:300px">' +
+      '<div id="a" style="float:left;width:60px;height:20px">a</div>' +
+      '<div id="s" style="column-span:all;height:20px"></div>' +
+      '<div id="c" style="float:left;width:60px;height:20px">c</div>' +
+      '</article>',
   );
   const el = view(node);
-  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
-  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
+  const s = boxOf(el, 's');
+  assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
+  assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });

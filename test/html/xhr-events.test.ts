@@ -36,7 +36,11 @@ const RECORD =
  *  failing where `fail` is set, and gives back what it logged. */
 async function run(
   script: string,
-  options: { delayMs?: number; fail?: boolean } = {},
+  options: {
+    delayMs?: number;
+    fail?: boolean;
+    headers?: [string, string][];
+  } = {},
 ): Promise<string> {
   const logs: string[] = [];
   await renderX11(
@@ -55,7 +59,7 @@ async function run(
             status: 200,
             statusText: 'OK',
             redirected: false,
-            headers: [['content-length', '12']],
+            headers: options.headers ?? [['content-length', '12']],
             body: 'Test Message',
           };
         },
@@ -81,6 +85,26 @@ test("an upload's events come between loadstart and the answer", async () => {
     '1 loadstart(0,0,false) upload.loadstart(0,12,true)' +
       ' upload.progress(12,12,true) upload.load(12,12,true) upload.loadend(12,12,true)' +
       ' 2 3 progress(12,12,true) 4 load(12,12,true) loadend(12,12,true)',
+  );
+});
+
+test('a compressed body says no total, and counts what it decodes to', async () => {
+  // XHR's progress-events-response-data-gzip: a body handed over decoded
+  // cannot count its bytes on the wire against the length its header gives
+  const got = await run(
+    'var x = new XMLHttpRequest(); record(x); x.open("GET", "a");' +
+      'x.onloadend = function () { console.log(events.join(" ")) };' +
+      'x.send();',
+    {
+      headers: [
+        ['content-length', '6'],
+        ['content-encoding', 'gzip'],
+      ],
+    },
+  );
+  assert.equal(
+    got,
+    '1 loadstart(0,0,false) 2 3 progress(12,0,false) 4 load(12,0,false) loadend(12,0,false)',
   );
 });
 

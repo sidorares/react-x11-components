@@ -37,7 +37,8 @@ import type { Style } from 'react-x11/style';
 
 import type { RangeLook, RangePart } from './controls.js';
 import type { Element } from './dom.js';
-import { rangeValue } from './form.js';
+import { isElement, tagOf } from './dom.js';
+import { optionValue, rangeValue } from './form.js';
 import type { FormState } from './form.js';
 import { hx } from './hx.js';
 
@@ -48,6 +49,56 @@ const THUMB = 16;
 
 /** How thick the track is that the widget here draws: core's. */
 const TRACK = 4;
+
+/** How long a tick of the range's list is across the track. */
+const TICK = 4;
+
+/** A valid floating-point number (HTML 2.3.4.3), which is all an option's
+ *  value may be to be one of a range's suggestions. */
+const FLOAT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+
+/**
+ * Where along a range its list's suggestions are, each a share of the way
+ * from `min` to `max` (HTML 4.10.5.1.13, "the list attribute"): the values of
+ * the enabled options in the `<datalist>` that is the first element in its
+ * tree with the id `list` names, each a number between the two. A browser
+ * draws a tick at each. None where there is no such list.
+ */
+function ticksOf(el: Element, min: number, max: number): number[] {
+  const id = el.attribs.list;
+  if (!id || !(max > min)) return [];
+  let root = el as { parent: unknown };
+  while (root.parent) root = root.parent as { parent: unknown };
+  const stack = [...((root as Element).children ?? [])].reverse();
+  let list: Element | null = null;
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isElement(node)) continue;
+    if (node.attribs.id === id) {
+      list = node;
+      break;
+    }
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      stack.push(node.children[i]);
+    }
+  }
+  if (!list || tagOf(list) !== 'datalist') return [];
+  const shares: number[] = [];
+  const options = [...list.children].reverse();
+  for (let node = options.pop(); node; node = options.pop()) {
+    if (!isElement(node)) continue;
+    if (tagOf(node) === 'option') {
+      const value = optionValue(node);
+      if (node.attribs.disabled === undefined && FLOAT.test(value)) {
+        const n = Number(value);
+        if (n >= min && n <= max) shares.push((n - min) / (max - min));
+      }
+    }
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      options.push(node.children[i]);
+    }
+  }
+  return shares;
+}
 
 export interface RangeProps {
   element: Element;
@@ -166,6 +217,24 @@ export function RangeWidget(props: RangeProps): ReactElement {
     },
   };
   const live = disabled ? null : handlers;
+  // a tick under the track at each suggestion, where the thumb's centre is
+  // for its value, drawn over nothing the press is taken from
+  const run = vertical ? size.height : size.width;
+  const ticks = ticksOf(el, line.min, line.max).map((share, i) => {
+    const at = length / 2 + (flipped ? 1 - share : share) * (run - length);
+    const across = (vertical ? size.width : size.height) / 2 + TRACK / 2 + 1;
+    return hx('box', {
+      key: `tick${i}`,
+      style: {
+        position: 'absolute',
+        pointerEvents: 'none',
+        backgroundColor: theme.textMuted,
+        ...(vertical
+          ? { top: at - 0.5, left: across, width: TICK, height: 1 }
+          : { left: at - 0.5, top: across, width: 1, height: TICK }),
+      },
+    });
+  });
   // the document draws the ring, as the outline `:focus-visible` gives the
   // element. A press is the element's on all of its box and on a thumb that
   // stands out of it, and on no more.
@@ -263,7 +332,7 @@ export function RangeWidget(props: RangeProps): ReactElement {
     );
   }
 
-  return h(Slider, {
+  const slider = h(Slider, {
     value,
     min: line.min,
     max: line.max,
@@ -288,6 +357,13 @@ export function RangeWidget(props: RangeProps): ReactElement {
     },
     ...live,
   } as React.ComponentProps<typeof Slider>);
+  if (!ticks.length) return slider;
+  return hx(
+    'box',
+    { style: { width: '100%', height: '100%' } },
+    slider,
+    ...ticks,
+  );
 }
 
 /**
