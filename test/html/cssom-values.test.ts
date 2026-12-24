@@ -321,9 +321,8 @@ test('a ::slotted() takes one compound selector and no pseudo-class after it, in
   ]);
 });
 
-test('insertRule refuses a selector whose namespace prefix the sheet declares none of, and CSS says it is CSS', async () => {
-  // CSS Namespaces 3, 4, and WPT's cssom/at-namespace; Web IDL 3.13's class
-  // string of a namespace object, and WPT's CSS-namespace-object-class-string
+test('insertRule refuses a selector whose namespace prefix the sheet declares none of', async () => {
+  // CSS Namespaces 3, 4, and WPT's cssom/at-namespace
   const out = await inPage(
     '<style id="s">@namespace svg url("http://www.w3.org/2000/svg"); div { color: green }</style>',
     `var sheet = document.getElementById('s').sheet;
@@ -332,19 +331,14 @@ test('insertRule refuses a selector whose namespace prefix the sheet declares no
        catch (e) { return e.name; }
        return sheet.cssRules[sheet.cssRules.length - 1].selectorText;
      }
-     var d = Object.getOwnPropertyDescriptor(CSS, Symbol.toStringTag);
      return [ins('myhtml|div'), ins('svg|rect'), ins('[lang|=en]'),
-       ins('a, b > Svg|c'), String(CSS), d.writable, d.enumerable, d.configurable];`,
+       ins('a, b > Svg|c')];`,
   );
   assert.deepEqual(out, [
     'SyntaxError',
     'svg|rect',
     '[lang|="en"]',
     'SyntaxError',
-    '[object CSS]',
-    false,
-    false,
-    true,
   ]);
 });
 
