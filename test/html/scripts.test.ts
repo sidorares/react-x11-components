@@ -26192,6 +26192,34 @@ test('an animation whose end comes before the callbacks of a frame another finis
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'b finished');
 });
 
+test('a CSS animation a page reads after its end, before its end timer fires, finishes', async () => {
+  // A read of a CSS animation brings it to the cascade, and its end timer
+  // is armed again from where it is: one already past its end armed none,
+  // and the timer it cleared was the one that would have finished it, so
+  // its finished promise never settled. A page timer due just before the
+  // end, behind a long task, reads it in the task between, as a slow
+  // runner did once a content-visibility test hid and showed the element
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      '#a, #b, #c { animation: f 30ms linear }</style>' +
+      '<div id="a">a</div><div id="b">b</div><div id="c">c</div>' +
+      '<p id="out"></p><script>' +
+      'var reads = { a: function (x) { return x.playState }, b: function (x) { return x.effect.target.getAnimations() },' +
+      '  c: function () { return document.getAnimations() } }, done = [];' +
+      'Object.keys(reads).forEach(function (id) {' +
+      '  var x = document.getElementById(id).getAnimations()[0];' +
+      '  x.finished.then(function () { done.push(id); done.sort();' +
+      '    document.getElementById("out").textContent = done.join(" ") });' +
+      '  x.ready.then(function () {' +
+      '    setTimeout(function () { reads[id](x) }, 5);' +
+      '    var t = performance.now(); while (performance.now() - t < 80) {}' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t === 'a b c'), 'a b c');
+});
+
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {
   // A mega menu's panels are `hidden="until-found"` under a `display:
   // block` of its own, each faded out with `animate()` and hidden again in
