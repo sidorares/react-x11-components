@@ -8521,6 +8521,22 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("a child of a template's content takes markup beside it, in the template's context", async () => {
+  // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var t = document.createElement("template"), ref = document.createElement("span");' +
+      't.content.append(ref); ref.beforeHTML("<td>x</td>"); ref.afterHTML("<b>y</b>");' +
+      'document.getElementById("out").textContent = Array.prototype.map.call(t.content.childNodes, function (n) { return n.nodeName; }).join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TD,SPAN,B',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
