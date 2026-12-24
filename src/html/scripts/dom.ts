@@ -9764,7 +9764,15 @@ export function installDom(
       const end = this._effectEnd();
       const left =
         this._rate > 0 ? (end - cur) / this._rate : cur / -this._rate;
-      if (!Number.isFinite(left) || left < 0) return;
+      if (!Number.isFinite(left)) return;
+      // already past it, its timer cleared before it fired — a change told
+      // late on a busy thread — so due at the next frame, or its finished
+      // state is never updated and its finished promise never settles
+      if (left < 0) {
+        dueAnimations.add(this);
+        wantFrame();
+        return;
+      }
       this._timer = setTimer(
         () => {
           this._timer = 0;
@@ -14887,6 +14895,17 @@ export function installDom(
           (arg.block !== undefined || arg.inline !== undefined)
         ),
       );
+    }
+    /** WebKit's, which Chrome and Firefox have and pages call: nothing
+     *  where the element shows in each container around it already, and
+     *  else brought into its middle, or as little as shows it where
+     *  `centerIfNeeded` is false (CSSOM View's proposal, csswg-drafts#9542) */
+    scrollIntoViewIfNeeded(centerIfNeeded?: Any): void {
+      const how =
+        centerIfNeeded === undefined || !!centerIfNeeded
+          ? 'center-if-needed'
+          : 'nearest';
+      this._intoView(how, how, true);
     }
     /** `scrollIntoView` as the focusing steps run it, and as it is
      *  asked: where `quiet`, a container the element shows in already is
@@ -41934,7 +41953,7 @@ export function installDom(
    * `resize` at a window whose viewport is another size than these steps
    * last saw, and at its `visualViewport`; the document's `scroll` the pane
    * owes; and a `change` at each media query list a listener hears whose
-   * answer moved, oldest first. What they are measured from is the host's,
+   * answer moved, the one made first first. What they are measured from is the host's,
    * read once a frame (`rendering`). Answers the viewports, for the
    * frame's animation frame callbacks.
    */
@@ -41991,6 +42010,7 @@ export function installDom(
 
   /** Made by `matchMedia` and by nothing else. */
   let makingList = false;
+  let listsMade = 0;
   /**
    * A media query list (CSSOM View 4.2): its query, answered as `matches`
    * is read, in the viewport of the document whose window made it, and a
@@ -42003,6 +42023,10 @@ export function installDom(
     /** What it answered as its listeners last heard, or as the first was
      *  added. */
     _matched = false;
+    /** When it was made, of every list: its viewport keeps those a
+     *  listener hears in this order, which their changes are fired in
+     *  (HTML 8.1.7.3, "evaluate media queries and report changes"). */
+    _made = ++listsMade;
     constructor() {
       super();
       if (!makingList) throw new TypeError('Illegal constructor');
@@ -42047,7 +42071,9 @@ export function installDom(
       }
       if (at >= 0) return;
       this._matched = this.matches;
-      v.lists.push(this);
+      let i = v.lists.length;
+      while (i > 0 && v.lists[i - 1]._made > this._made) i -= 1;
+      v.lists.splice(i, 0, this);
       watchViewport(v);
     }
   }

@@ -13708,6 +13708,23 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
 });
 
+test('scrollIntoViewIfNeeded scrolls nothing for what shows already, and centres what does not, or shows as little where it is told false', async () => {
+  const doc = await hosted(
+    '<div id="s" style="overflow:hidden;width:100px;height:100px">' +
+      '<div style="height:1000px;position:relative">' +
+      '<b id="t" style="position:absolute;top:500px;width:10px;height:20px"></b>' +
+      '<b id="u" style="position:absolute;top:50px;width:10px;height:20px"></b>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("u").scrollIntoViewIfNeeded(); r.push(s.scrollTop);' +
+      'document.getElementById("t").scrollIntoViewIfNeeded(); r.push(s.scrollTop);' +
+      's.scrollTop = 0; document.getElementById("t").scrollIntoViewIfNeeded(false); r.push(s.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|460|420');
+});
+
 test("a field's selection a script changes tells selectionchange at the field, once a task", async () => {
   const doc = await hosted(
     '<input id="i" value="abcdef"><p id="out"></p><script>' +
@@ -25156,6 +25173,30 @@ test('a media query list hears a change only where its answer moved, through eac
   );
 });
 
+test('media query lists hear their changes in the order they were made, whatever order their listeners were added in', async () => {
+  // HTML 8.1.7.3; WPT's cssom-view/MediaQueryList-addListener-removeListener
+  const doc = await hosted(
+    '<style>body{margin:0}iframe{display:block;border:0;width:200px;height:100px}</style>' +
+      '<iframe id="f"></iframe><p id="heard"></p><script>' +
+      'var f = document.getElementById("f"), w = f.contentWindow, heard = [];' +
+      'var one = w.matchMedia("(min-width: 250px)"), two = w.matchMedia("(min-width: 250px)");' +
+      'two.addListener(function () { heard.push("two"); });' +
+      'one.addListener(function () { heard.push("one"); });' +
+      'setTimeout(function () {' +
+      '  f.style.width = "300px";' +
+      '  w.requestAnimationFrame(function () { setTimeout(function () {' +
+      '    document.getElementById("heard").textContent = heard.join("|") + "|done";' +
+      '  }, 0); });' +
+      '}, 30);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'heard', (t) => t.endsWith('done')),
+    'one|two|done',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a form whose target names a frame posts into the frame, and the tab stays where it is', async () => {
   // Facebook's pixel: a hidden form posting into a frame inside it, named
   // as the form's target, submitted once the frame has loaded, and taken
@@ -26166,6 +26207,34 @@ test('an animation whose end comes before the callbacks of a frame another finis
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'b finished');
+});
+
+test('a CSS animation a page reads after its end, before its end timer fires, finishes', async () => {
+  // A read of a CSS animation brings it to the cascade, and its end timer
+  // is armed again from where it is: one already past its end armed none,
+  // and the timer it cleared was the one that would have finished it, so
+  // its finished promise never settled. A page timer due just before the
+  // end, behind a long task, reads it in the task between, as a slow
+  // runner did once a content-visibility test hid and showed the element
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      '#a, #b, #c { animation: f 30ms linear }</style>' +
+      '<div id="a">a</div><div id="b">b</div><div id="c">c</div>' +
+      '<p id="out"></p><script>' +
+      'var reads = { a: function (x) { return x.playState }, b: function (x) { return x.effect.target.getAnimations() },' +
+      '  c: function () { return document.getAnimations() } }, done = [];' +
+      'Object.keys(reads).forEach(function (id) {' +
+      '  var x = document.getElementById(id).getAnimations()[0];' +
+      '  x.finished.then(function () { done.push(id); done.sort();' +
+      '    document.getElementById("out").textContent = done.join(" ") });' +
+      '  x.ready.then(function () {' +
+      '    setTimeout(function () { reads[id](x) }, 5);' +
+      '    var t = performance.now(); while (performance.now() - t < 80) {}' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t === 'a b c'), 'a b c');
 });
 
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {
