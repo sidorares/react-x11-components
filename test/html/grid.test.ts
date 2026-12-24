@@ -309,19 +309,6 @@ test('a checkbox, a radio button and a range stretch across a grid area and down
   assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
 });
 
-test('a grid item of width fit-content gives an auto minimum its min-content contribution', async () => {
-  // CSS Grid 1, 11.5: an item whose width is a size of its own gives the
-  // `auto` minimum of `minmax(auto, 50px)` its min-content contribution, as
-  // Chromium sizes it, where it took the automatic minimum, held to the
-  // track's 50px (WPT's grid-item-min-contribution-fit-content-001)
-  const { node } = await render(
-    '<style>body{margin:0}</style>' +
-      '<div id="g" style="display:inline-grid;grid-template-columns:minmax(auto,50px)">' +
-      '<div style="width:fit-content"><div style="width:100px;height:25px"></div></div></div>',
-  );
-  assert.strictEqual(boxOf(view(node), 'g').width, 100);
-});
-
 test('an absolute box in a subgrid placed at a line past its ends is at that end', async () => {
   // CSS Grid 2, 9: a subgrid has no lines past its ends, and a line its
   // placement names past one is that end, as an item's is. An absolutely
@@ -2240,6 +2227,19 @@ test('gaps may be percentages, and a grid is as wide as its tracks', async () =>
   assert.strictEqual(boxOf(el, 'c').x, 70);
   assert.strictEqual(boxOf(el, 'd').width, 50);
   assert.ok(boxOf(el, 'e').width >= 120, `${boxOf(el, 'e').width}`);
+});
+
+test('a grid item of width fit-content gives an auto minimum its min-content contribution', async () => {
+  // CSS Grid 1, 11.5: an item whose width is a size of its own gives the
+  // `auto` minimum of `minmax(auto, 50px)` its min-content contribution, as
+  // Chromium sizes it, where it took the automatic minimum, held to the
+  // track's 50px (WPT's grid-item-min-contribution-fit-content-001)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="g" style="display:inline-grid;grid-template-columns:minmax(auto,50px)">' +
+      '<div style="width:fit-content"><div style="width:100px;height:25px"></div></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'g').width, 100);
 });
 
 test("a grid item's intrinsic minimum wins over a smaller maximum", async () => {
