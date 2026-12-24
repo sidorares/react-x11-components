@@ -5642,7 +5642,15 @@ export class DomHost {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
     } else {
-      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+      // and refers it as any navigation, but where the page said not to
+      const source = this.tabSource(user, url);
+      this._seams.navigate(
+        url,
+        'tab',
+        null,
+        name,
+        noreferrer ? { ...source, referrer: null } : source,
+      );
     }
   }
 
