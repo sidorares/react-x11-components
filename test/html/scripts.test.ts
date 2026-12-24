@@ -12201,6 +12201,37 @@ test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML p
   );
 });
 
+test("a shadow root's innerHTML in an XML document is parsed in its host's namespaces", async () => {
+  // DOM's fragment parsing algorithm: a shadow root's context element is its
+  // host, so its default namespace and the prefixes in scope there are the
+  // fragment's (WPT's shadow-dom/innerHTML-setter.xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var root = d.getElementById("h").attachShadow({ mode: "open" });' +
+      '  root.innerHTML = "<span/><bar:i/>";' +
+      '  document.getElementById("out").textContent = [root.firstChild.namespaceURI, root.lastChild.namespaceURI].join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:bar="bar"><body><div id="h"/></body></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml|bar',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
