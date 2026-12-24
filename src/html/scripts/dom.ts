@@ -30718,16 +30718,22 @@ export function installDom(
    *  or not; on one of a document with no window they are nothing (HTML
    *  8.1.8.1, "determining the target of an event handler"). */
   const reflectWindowHandlers = (proto: Any): void => {
+    // the window's: this realm's own document's, or a frame's document this
+    // realm runs, whose window's target it holds (`frameTargets`)
+    const windowOf = (el: Any): Any => {
+      const doc = el.ownerDocument;
+      return doc === document ? windowTarget : (frameTargets.get(doc) ?? null);
+    };
     for (const type of WINDOW_REFLECTING) {
       Object.defineProperty(proto, `on${type}`, {
         get(this: Any) {
-          return this.ownerDocument === document
-            ? handlerOf(windowTarget, type)
-            : null;
+          const target = windowOf(this);
+          return target ? handlerOf(target, type) : null;
         },
         set(this: Any, fn: Any) {
-          if (this.ownerDocument !== document) return;
-          setHandler(windowTarget, type, handlerValue(fn));
+          const target = windowOf(this);
+          if (!target) return;
+          setHandler(target, type, handlerValue(fn));
         },
         configurable: true,
         enumerable: true,

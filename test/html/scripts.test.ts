@@ -1030,6 +1030,25 @@ test("a page's scripts run in order once it is parsed, and what they change is d
   assert.ok(doc.view.textContent().includes('item 2'), 'drawn');
 });
 
+test("an element a frame's document made, in no tree yet, resolves its URLs against that document's base", async () => {
+  // HTML 2.4.2, relative to the element's node document (WPT's
+  // terminology-0/document-base-url)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument;' +
+      'var base = d.createElement("base"); base.href = "sub/"; d.body.appendChild(base);' +
+      'var img = d.createElement("img"); img.src = "foo";' +
+      'var mine = document.createElement("img"); mine.src = "foo";' +
+      'document.getElementById("out").textContent = img.src + "|" + mine.src;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'https://example.test/dir/sub/foo|https://example.test/dir/foo',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a frame window's DOMParser makes documents at its own document's URL", async () => {
   // DOM Parsing 2.1: the document of its global, which was the page's for
   // every frame of the page's realm (WPT's DOMParser-parseFromString-url-
@@ -2325,6 +2344,24 @@ test('a script is prepared by its type string: its language read, a type matched
   assert.equal(
     await rootLog(doc, (t) => t.includes('module')),
     'language spaced-type empty-type made end module',
+  );
+});
+
+test("a frame document's body reflects its window's handlers, which run as a global's onerror does", async () => {
+  // HTML 8.1.8.1 (WPT's frameset-element-synthetic-errorevent)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow; var body = w.document.body;' +
+      'var args = 0; body.onerror = function () { args = arguments.length; return true; };' +
+      'var e = new w.ErrorEvent("error", { bubbles: true, cancelable: true });' +
+      'body.dispatchEvent(e);' +
+      'document.getElementById("out").textContent = [w.onerror === body.onerror, args, e.defaultPrevented].join(",");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,5,true',
+    doc.logs.join('\n'),
   );
 });
 
@@ -16848,6 +16885,27 @@ test("a slot's fallback has no computed style while the slot is assigned somethi
       '</script>',
   );
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
+});
+
+test('what an <audio> or a <video> holds has no computed style and draws nothing: their shadow trees have no slot', async () => {
+  // HTML 15.5.11 (WPT's html/rendering/widgets/shadow-dom): it had both,
+  // and an <audio controls> drew its child
+  const doc = await hosted(
+    '<p id="out"></p><audio id="a" controls></audio><video id="v"></video>' +
+      '<div id="d"></div><script>' +
+      'const got = [];' +
+      'for (const id of ["a", "v", "d"]) {' +
+      '  const c = document.getElementById(id).appendChild(document.createElement("span"));' +
+      '  c.textContent = "x";' +
+      '  got.push(getComputedStyle(c).length > 0, c.getClientRects().length);' +
+      '}' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '[false,0,false,0,true,1]',
+  );
 });
 
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {

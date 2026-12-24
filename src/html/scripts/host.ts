@@ -14127,6 +14127,9 @@ export class DomHost {
         // is no part of the flat tree, and so has no computed style (CSSOM
         // 9, getComputedStyle; WPT's dir-shadow-39)
         if (inUsedFallback(this._element(a))) return '';
+        // and what an `<audio>` or a `<video>` holds, whose shadow tree has
+        // no slot (HTML 15.5.11; WPT's html/rendering/widgets/shadow-dom)
+        if (inMediaElement(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -24386,8 +24389,15 @@ export class DomHost {
   ): string {
     try {
       // against the document the node is in: a frame's of this realm's has
-      // its own address, and its own `<base>`, and its own encoding
-      const doc = node ? this._frameDocumentOf(node) : null;
+      // its own address, and its own `<base>`, and its own encoding; and
+      // one in no tree, against its node document where a frame shows that
+      // (HTML 2.4.2: "relative to the element's node document"), what a
+      // frame document's `createElement` made
+      let doc = node ? this._frameDocumentOf(node) : null;
+      if (node && !doc && !node.parent) {
+        const owner = this._ownerOf(node);
+        if (owner !== this.document && this._frameOf.has(owner)) doc = owner;
+      }
       const own = doc ? this._documentBase(doc) : null;
       // kept by what it is worked out from besides the tree: the address,
       // which history moves, and `<Html>`'s own base
@@ -28901,6 +28911,18 @@ function parsesAsUrl(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether an element is inside an `<audio>` or a `<video>`, however deep:
+ *  their shadow trees have no slot, so nothing they hold is in the flat
+ *  tree. */
+function inMediaElement(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if ((at.name === 'video' || at.name === 'audio') && !isForeign(at)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether an element is in the fallback of a `<slot>` that has light
