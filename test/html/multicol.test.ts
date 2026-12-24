@@ -4138,7 +4138,7 @@ test("a table's cell with columns is a multicol container, as wide as its column
       '<div id="c" style="display:table-cell;font:20px/1 monospace;' +
       'column-count:3;column-gap:0;orphans:1;widows:1">P<br>A<br>S</div>',
   );
-  const c = boxOf(view(node), 'c');
+  const c = boxOf(view(node), 'c') as unknown as Box;
   const lines = c.lines ?? [];
   assert.deepStrictEqual(
     lines.map((l) => l.y),
