@@ -380,6 +380,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
@@ -599,6 +600,7 @@ export function installDom(
     'holdsDocument',
     'framePending',
     'scriptsSandboxed',
+    'refreshSandboxed',
     'docNames',
     'lastModified',
     'byId',
@@ -734,6 +736,10 @@ export function installDom(
     'rangeSurround',
     'setAttr',
     'delAttr',
+    // an attribute `EXTRA_ATTRIBUTES` holds, which a custom element hears
+    // of as of any (`_customExtra`)
+    'extraSet',
+    'extraDelete',
     'setStyle',
     'setHtml',
     'adjacent',
@@ -1112,6 +1118,11 @@ export function installDom(
    *  `Function` made a function (`frameWindowOf`): where what it throws as a
    *  callback is reported, as it would be in its realm (`reportFor`). */
   const FUNCTION_WINDOWS = new WeakMap<object, Any>();
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Promise` made a promise: where its rejection with no handler is told
+   *  (HTML 8.1.6.3, the promise's relevant global), as it would be in its
+   *  realm (`__rejected`). */
+  const PROMISE_WINDOWS = new WeakMap<object, Any>();
   /** The window of a frame's document, of no realm of its own, that an
    *  `on…` attribute of one of its elements was compiled for, which is the
    *  incumbent while it runs (`runHandler`). */
@@ -1119,6 +1130,14 @@ export function installDom(
   /** The window a message posted now is from: this realm's, but where a
    *  frame's handler runs (`HANDLER_WINDOWS`). */
   let incumbentWindow: Any = null;
+  /** The frame's document, of no realm of its own, whose script runs here
+   *  now (`__frameScript`, `runInFrame`): the entry settings object's
+   *  document, which a URL a script hands a `Location` resolves against. */
+  let entryFrameDocument: Any = null;
+  /** The document of the entry settings object (HTML 8.1.3.4): this
+   *  realm's, but where a frame's script or handler runs here. */
+  const entryDocument = (): Any =>
+    entryFrameDocument ?? incumbentWindow?.document ?? document;
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -3141,6 +3160,16 @@ export function installDom(
     }
     return dispatchNow(target, event);
   };
+  /** A mouse's events a disabled control stops on their way out of what it
+   *  holds: not a pointer's, and not `auxclick`, which every engine tells
+   *  a disabled control too. */
+  const BARRED_MOUSE = new Set([
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'click',
+    'dblclick',
+  ]);
   /** Event Timing 1's event types: what `performance.eventCounts` counts
    *  and what an `event` entry may be of. */
   const TIMED_EVENTS = new Set([
@@ -3183,6 +3212,13 @@ export function installDom(
   ]);
   const dispatchNow = (target: Any, event: Any): boolean => {
     const [path, clear] = pathOf(target, event);
+    // a user's mouse event at what a disabled control holds goes no
+    // further than what it was at, as Chromium has it: the control and
+    // what is around it hear nothing of it (whatwg/html#2368)
+    if (event._trusted && BARRED_MOUSE.has(event._type)) {
+      const at = path.findIndex((step, i) => i > 0 && mouseBarred(step.at));
+      if (at > 0) path.length = at;
+    }
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
@@ -8733,8 +8769,11 @@ export function installDom(
           // the rest of the update this one began, ahead of a timer that
           // came due meanwhile: a `setTimeout` a fullscreenchange listener
           // sets runs after the animation frame callback it asks for too
-          // (WPT's element-request-fullscreen-timing)
-          true,
+          // (WPT's element-request-fullscreen-timing), and never ahead of
+          // what the update queued before it: a finish event, a view
+          // transition's ready (WPT's update-and-send-events,
+          // pagereveal-microtask-sequence)
+          'page',
         );
       });
       return;
@@ -10851,7 +10890,7 @@ export function installDom(
     treeEpoch: () => treeEpoch,
     rawHeard: () => rawUpdateHeard,
     secure: () => call('secureContext') === true,
-    disabled: (el) => el instanceof HTMLElement && isDisabled(el),
+    disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
   });
@@ -11335,6 +11374,7 @@ export function installDom(
       for (const key of REFLECT.ownKeys(node)) {
         REFLECT.defineProperty(node, key, HIDDEN);
       }
+      REFLECT.defineProperty(node, 'location', DOC_LOCATION);
       node = new Proxy(node, DOC_PROXY);
       new NodeSlot(node, slot);
     } else if (
@@ -11714,9 +11754,6 @@ export function installDom(
     readsAttributes = false,
     Proto: Any = NodeList,
   ): Any => listMade(Proto, [], read, readsAttributes, null);
-  /** An `HTMLCollection` that holds what it was made with. */
-  const collection = (items: Any[]): Any =>
-    listMade(HTMLCollection, items, null, false, NAMED);
   /** An `HTMLCollection` that holds what `read` answers now. */
   const liveCollection = (
     read: () => Any[],
@@ -12215,11 +12252,25 @@ export function installDom(
       call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
     }
   };
+  /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
+   *  in one step, so a document's element can be replaced with another,
+   *  and else what it is replaced with put before its first sibling after
+   *  it that is not among what it is replaced with. Put in before and the
+   *  node taken out after, a document held two elements in between, which
+   *  is refused (WPT's color-scheme-should-apply-to-root). */
   const childReplace = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (!parent) return;
-    call('insert', parent, nodesFrom(items), node._id);
-    call('remove', node._id);
+    const moved = new Set<number>();
+    for (const item of items) if (item instanceof Node) moved.add(item._id);
+    let next = Number(call('next', node._id)) || 0;
+    while (next && moved.has(next)) next = Number(call('next', next)) || 0;
+    const replacement = nodesFrom(items);
+    if (call('parent', node._id) === parent) {
+      call('replace', parent, replacement, node._id);
+    } else {
+      call('insert', parent, replacement, next);
+    }
   };
 
   class CharacterData extends Node {
@@ -12659,7 +12710,16 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRegistry(shadowRegistryOf(this), this.host.ownerDocument);
+      const doc = this.host.ownerDocument;
+      const registry = shadowRegistryOf(this);
+      // one of none that its template did not keep so — made in a
+      // template's contents, whose inert document has no registry — takes
+      // the global one of the document it is adopted into (DOM 4.5, "adopt")
+      if (registry === null && !shadowRegistries.has(this)) {
+        const now = documentRegistryOf(doc);
+        return isGlobalRegistry(now) ? now : null;
+      }
+      return adoptedRootRegistry(registry, doc);
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -15090,6 +15150,14 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // a root is the internals' only where its host was custom, or being
+      // made so, as it was attached (DOM 4.9, "attach a shadow root": its
+      // available to element internals), and a closed one attached before
+      // stays hidden from them after
+      const state = customOf.get(this)?.state;
+      if (state !== 'custom' && state !== 'precustomized') {
+        internalsUnavailable.add(root);
+      } else internalsUnavailable.delete(root);
       // what its slots are assigned is watched from now on, whether or not
       // a `slotchange` listener comes: one a constructor adds after it
       // gives the root its slots hears that change
@@ -16244,6 +16312,13 @@ export function installDom(
    *  `<fieldset>` around it. */
   const isDisabled = (el: Any): boolean =>
     FORM_TAGS.has(el._name) && !!call('disabled', el._id);
+  /** Whether an element is a disabled form control a mouse's events do not
+   *  reach: a form control, or a form-associated custom element, that is
+   *  disabled (HTML 4.10.18.5, whatwg/html#2368). */
+  const mouseBarred = (el: Any): boolean =>
+    el instanceof HTMLElement &&
+    (isDisabled(el) ||
+      (!!customOf.get(el)?.def?.formAssociated && el.matches(':disabled')));
   const FORM_TAGS = new Set([
     'button',
     'input',
@@ -17615,6 +17690,17 @@ export function installDom(
    *  then the top-level document's autofocus is done with, so that an
    *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
+    // an inert dialog takes no focus (step 1), and where it is modal, what
+    // has the focus is blocked by it now, so the focus fixup takes the
+    // focus from it, at once, as Chromium has it (WPT's
+    // dialog-focusing-steps-inert)
+    if (el.closest('[inert]')) {
+      if (isModalDialog(el)) {
+        const active = focusedIn(document);
+        if (active && !el.contains(active)) active.blur();
+      }
+      return;
+    }
     const control = el.hasAttribute('autofocus')
       ? el
       : (focusDelegate(el) ?? el);
@@ -17625,6 +17711,18 @@ export function installDom(
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
    *  given back, and `close` told in a task of its own; `source` is the
    *  button that closed it, for its toggle events. */
+  /** Whether `inner` is `outer` or in it in the flat tree: through a
+   *  shadow root to its host, and from a slotted node to its slot. */
+  const flatHolds = (outer: Any, inner: Any): boolean => {
+    for (let at = inner; at;) {
+      if (at === outer) return true;
+      at =
+        at.assignedSlot ??
+        at.parentNode ??
+        (at instanceof ShadowRoot ? at.host : null);
+    }
+    return false;
+  };
   const closeDialog = (
     el: Any,
     result: string | null,
@@ -17651,7 +17749,9 @@ export function installDom(
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
       const active = focusedIn(document);
-      if (wasModal || (active && el.contains(active))) previous.focus();
+      // in the dialog in the flat tree: in a shadow tree in it, or slotted
+      // into it from outside (whatwg/html#8904)
+      if (wasModal || (active && flatHolds(el, active))) previous.focus();
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
@@ -18155,6 +18255,15 @@ export function installDom(
     'reset',
     'submit',
   ]);
+  /** The input types whose activation shows a picker (HTML 6.5.5). */
+  const PICKER_TYPES = new Set([
+    'color',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+  ]);
   /**
    * `showPicker()` (HTML 4.10.5.4, and 4.10.7 for a `<select>`): a control
    * that is not mutable is refused, so is a call no press or key of the
@@ -18178,6 +18287,18 @@ export function installDom(
       throw refused(
         `${iface}::showPicker() cannot be used on immutable controls.`,
         'InvalidStateError',
+      );
+    }
+    // in a frame of another origin than the top-level document's, none but
+    // a file's and a colour's (HTML 4.10.5.4, 4.10.7), before the gesture
+    // is asked about
+    if (
+      !(el._name === 'input' && (el.type === 'file' || el.type === 'color')) &&
+      call('sameOriginTop') !== true
+    ) {
+      throw refused(
+        `${iface}::showPicker() called from cross-origin iframe.`,
+        'SecurityError',
       );
     }
     if (!hasTransientActivation()) {
@@ -18868,6 +18989,11 @@ export function installDom(
         );
       }
       call('setFiles', this._id, JSON.stringify(given));
+      // its selected files are the File objects it was given, which the
+      // getter and the entry list hand back (HTML 4.10.5.4): made again
+      // from what the host holds, `formData.get()` answered another File
+      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
       if (!selectsAll(this)) return;
@@ -19054,7 +19180,23 @@ export function installDom(
       return select ? Array.from(select.options).indexOf(this) : 0;
     }
     get form(): Any {
-      return this.closest('select')?.form ?? null;
+      // the form of the select whose list of options it is in (HTML
+      // 4.10.10, whatwg/html#11708): through what wraps it and one
+      // optgroup, and none past an `<hr>`, a `<datalist>`, an option or a
+      // second optgroup
+      let grouped = false;
+      for (let at = this.parentElement; at; at = at.parentElement) {
+        const name = at.localName;
+        if (name === 'select' && at instanceof HTMLSelectElement) {
+          return at.form ?? null;
+        }
+        if (name === 'hr' || name === 'datalist' || name === 'option') break;
+        if (name === 'optgroup') {
+          if (grouped) break;
+          grouped = true;
+        }
+      }
+      return null;
     }
   }
 
@@ -19098,7 +19240,9 @@ export function installDom(
       marked[marked.length - 1] ??
       (none || Number(select.getAttribute('size')) > 1
         ? null
-        : options.find((o) => !o.disabled));
+        : // an option's disabled state, an optgroup's around it through
+          // what wraps it as much as its own attribute
+          options.find((o) => !o.matches(':disabled')));
     return chosen ? [chosen] : [];
   };
 
@@ -19373,6 +19517,15 @@ export function installDom(
     if (el instanceof HTMLDialogElement && isModalDialog(el)) {
       return fail('Invalid on popover elements that are modal dialogs.');
     }
+    // nor one that is fullscreen (step 7, its fullscreen flag), which is in
+    // the top layer as that
+    if (
+      !expectShowing &&
+      fullscreenStack.includes(el) &&
+      call('fullscreen', el._id) === true
+    ) {
+      return fail('Invalid on popover elements that are fullscreen.');
+    }
     return true;
   };
   /** A node's parent in the flat tree: its slot, closed tree or open, or
@@ -19574,7 +19727,11 @@ export function installDom(
         return;
       }
       if (!popoverValid(el, false, raise, doc)) return;
-      const restore = topPopover() === null;
+      // only an auto or a hint popover gives the focus back as it hides
+      // (HTML 6.12.4, "show popover", shouldRestoreFocus): a manual one
+      // leaves it where it is
+      const restore =
+        (original === 'auto' || original === 'hint') && topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
       // is hidden
@@ -20803,6 +20960,8 @@ export function installDom(
   const runInFrame = (doc: Any, code: string): Any => {
     const win = windowOfDocument(doc);
     if (!win) return undefined;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       return new NativeFunction(
         'window',
@@ -20831,6 +20990,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return undefined;
+    } finally {
+      entryFrameDocument = was;
     }
   };
   /** The window that sent each frame where it is, by the frame's name. */
@@ -20883,7 +21044,11 @@ export function installDom(
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
-    return frame && frameDocumentOf(frame) === doc ? frameProxyOf(frame) : null;
+    // a frame taken out of the document discarded its navigable, so its
+    // document has no browsing context and no window (HTML 7.2.3)
+    return frame && frame.isConnected && frameDocumentOf(frame) === doc
+      ? frameProxyOf(frame)
+      : null;
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
@@ -21160,6 +21325,34 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `eval` of its own, as an indirect eval in a realm of the
+    // window's would be (ECMA-262, 19.2.1): its code reaches this window's
+    // names before the page's — `window`, `location`, `open` — as the
+    // window's handlers do, where the page's `eval` sent the page itself
+    // somewhere at a frame's `contentWindow.eval("location.replace(…)")`
+    Object.defineProperty(win, 'eval', {
+      value: {
+        eval(code: Any): Any {
+          if (typeof code !== 'string') return code;
+          // the window's own `eval` under `with` would be this one again:
+          // the realm's is bound inside it, which keeps the call direct
+          return new NativeFunction(
+            '\u0275eval',
+            '\u0275window',
+            `with (\u0275window) with ({ eval: \u0275eval }) return eval(arguments[2]);`,
+          )(NativeEval, proxy, code);
+        },
+      }.eval,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // and out of reach of a `with` over the window, as a handler's scope
+    // is: what compiles a handler there calls the realm's `eval` by name
+    Object.defineProperty(win, Symbol.unscopables, {
+      value: Object.assign(Object.create(null), { eval: true }),
+      configurable: true,
+    });
     // and an `Object` and a `Proxy` of their own the same way, whose
     // objects as a callback interface (an `EventListener`'s `handleEvent`)
     // are this window's (WPT's EventListener-handleEvent-cross-realm)
@@ -21184,6 +21377,42 @@ export function installDom(
       Object.defineProperty(OwnObject, 'length', { value: 1 });
       Object.defineProperty(win, 'Object', {
         value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    // and a `Promise` of its own, whose promises are this window's: one it
+    // made that is rejected with no handler is told here (WPT's
+    // promise-rejection-events-iframe)
+    const PagePromise = win.Promise;
+    if (typeof PagePromise === 'function') {
+      const OwnPromise = function Promise(this: Any, executor: Any): Any {
+        if (!new.target) {
+          throw new TypeError(
+            "Promise constructor cannot be invoked without 'new'",
+          );
+        }
+        const made: Any = Reflect.construct(
+          PagePromise,
+          [executor],
+          new.target === OwnPromise ? PagePromise : new.target,
+        );
+        PROMISE_WINDOWS.set(made, target);
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PagePromise)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PagePromise, key);
+        if (d) Object.defineProperty(OwnPromise, key, d);
+      }
+      Object.defineProperty(OwnPromise, 'prototype', {
+        value: PagePromise.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnPromise, 'length', { value: 1 });
+      Object.defineProperty(win, 'Promise', {
+        value: OwnPromise,
         writable: true,
         configurable: true,
         enumerable: false,
@@ -21390,10 +21619,21 @@ export function installDom(
     defineBased();
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
-    // they upgrade, and are made, in the document it shows
-    const registry = globalRegistry(() => current);
+    // they upgrade, and are made, in the document it shows. One a document,
+    // since a registry is its document's: the window a frame's initial
+    // about:blank is navigated away from in place keeps none of it (WPT's
+    // custom-elements/registries/per-document)
+    const registries = new WeakMap<object, Any>();
     Object.defineProperty(win, 'customElements', {
-      get: () => registry,
+      get: () => {
+        const doc = current;
+        let registry = registries.get(doc);
+        if (!registry) {
+          registry = globalRegistry(() => doc);
+          registries.set(doc, registry);
+        }
+        return registry;
+      },
       configurable: true,
       enumerable: true,
     });
@@ -21533,6 +21773,9 @@ export function installDom(
     // a frame's document is put in once it has loaded, and is shown from
     // then on (HTML 7.4.6.5): its initial `about:blank` is never
     if (!initial) doc._pageShowing = true;
+    /** What this window is made with, which a page's own properties on it
+     *  are not: those go with a new document's new window (`setDoc`). */
+    const madeWith = new Set<PropertyKey>(Reflect.ownKeys(win));
     keptFrameWindows.set(frame, {
       win,
       doc,
@@ -21542,6 +21785,14 @@ export function installDom(
           basedFor.doc = current;
           basedFor = { doc: null };
           defineBased();
+          // HTML 7.4.6.2 makes the next document a window of its own, where
+          // the one before was no initial `about:blank`: what the page set
+          // on the one before goes with it
+          for (const key of Reflect.ownKeys(win)) {
+            if (madeWith.has(key)) continue;
+            const d0 = Object.getOwnPropertyDescriptor(win, key);
+            if (d0?.configurable) delete win[key];
+          }
         }
         current = d;
       },
@@ -21786,15 +22037,41 @@ export function installDom(
     const linked = linkedFrames.get(frame._id);
     return linked ? linked.document : frameDocumentOf(frame);
   };
+  /** A frame's `Location` that its realm, linked to this one, hands out:
+   *  answering by origin-domain at each reach as the frame's window does
+   *  (`locationAcross`), so one taken before its document set
+   *  `document.domain` is out of reach after it, the same object each time
+   *  (WPT's cross-origin-due-to-document-domain-only). The frame's realm
+   *  takes it for its own location, which its members are called on
+   *  (`__aliasLocation`). */
+  const linkedLocations = new WeakMap<object, Any>();
+  const linkedLocationOf = (frame: Any, win: Any, own: Any): Any => {
+    let loc = linkedLocations.get(own);
+    if (!loc) {
+      loc = locationAcross(
+        own,
+        () => !crossLinked.has(frame._id) && linkedFrames.has(frame._id),
+      );
+      win.__aliasLocation?.(loc);
+      linkedLocations.set(own, loc);
+    }
+    return loc;
+  };
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
+    // a frame taken out of the document discards its navigable, and the
+    // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
+    // with no document was given a new `about:blank`, whose window the
+    // proxy then was (WPT's document-attribute.window)
+    let last: Any = null;
     const current = (): Any => {
-      if (crossLinked.has(frame._id)) return null;
+      if (!frame.isConnected) return last;
+      if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return linked;
+      if (linked) return (last = linked);
       const doc = frameDocumentOf(frame);
-      return doc ? frameWindowOf(doc, frame) : null;
+      return (last = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
@@ -21817,13 +22094,19 @@ export function installDom(
         value === win &&
         (key === 'self' || key === 'window' || key === 'frames')
           ? proxy
-          : value !== undefined || typeof key !== 'string'
-            ? value
-            : childWindowOf(frameDocumentOf(frame), key),
+          : key === 'location' && value && linkedFrames.get(frame._id) === win
+            ? linkedLocationOf(frame, win, value)
+            : value !== undefined || typeof key !== 'string'
+              ? value
+              : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    // the window it is now, kept for after the frame goes: a proxy taken
+    // and the frame taken out before anything was read through it was
+    // none, which read as another origin's (WPT's settimeout-detached-iframe)
+    if (frame.isConnected) current();
     return proxy;
   };
   /**
@@ -22265,13 +22548,15 @@ export function installDom(
       if (typeof url === 'symbol') {
         throw new TypeError('Cannot convert a Symbol value to a string');
       }
-      // against the frame's address, not the page's: `?1` on a blank
-      // frame is that blank's query, as a browser resolves a frame's
-      // `location` — and encoding-parsed, in the encoding of the document
-      // whose script sets it, the entry settings object's (HTML 7.2.4)
+      // relative to the entry settings object, the document whose script
+      // sets it, and encoding-parsed in its encoding (HTML 7.2.4): against
+      // the frame's own address, `resources/redirect.py` from a frame at
+      // `/common/blank.html` went to `/common/resources/` (WPT's
+      // redirect-to-about, multiple-globals/context-for-location)
       let href: string;
       try {
-        href = encodingParse(str(url), at(), document);
+        const entry = entryDocument();
+        href = encodingParse(str(url), str(entry.baseURI), entry);
       } catch {
         href = String(call('resolve', str(url)));
       }
@@ -22368,8 +22653,12 @@ export function installDom(
             if (to !== null) go(to);
             return;
           }
+          if (part === 'protocol') protocolSettable(v);
           const url = new URL(at());
           (url as Any)[part] = v;
+          // as the page's own `location` has it: a scheme that comes to no
+          // HTTP(S) one navigates nowhere (HTML 7.2.4)
+          if (part === 'protocol' && !HTTP_SCHEME.test(url.protocol)) return;
           go(url.href);
         },
         enumerable: true,
@@ -22916,6 +23205,11 @@ export function installDom(
      *  is then the innermost layer's, which every draw goes to, and what is
      *  shown, and flushed to the host, is this. */
     base?: Uint8ClampedArray | null;
+    /** The room round the canvas an open layer's bitmap has, in pixels,
+     *  for what its filters bring in from past the canvas's edge
+     *  (`beginLayer`): `width` and `height` are the layer's while it is
+     *  open, and every draw is moved in by it, through the transform. */
+    room?: number;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -23127,6 +23421,7 @@ export function installDom(
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
     state.base = null;
+    state.room = 0;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -23494,8 +23789,11 @@ export function installDom(
       const w = Math.max(0, x1 - x0);
       const h = Math.max(0, y1 - y0);
       const rows = new Uint8Array(w * h * 4);
+      // the canvas's own size, which an open layer's room is round
+      const room = state.base ? (state.room ?? 0) : 0;
+      const stride = state.width - 2 * room;
       for (let y = 0; y < h; y += 1) {
-        const from = ((y0 + y) * state.width + x0) * 4;
+        const from = ((y0 + y) * stride + x0) * 4;
         rows.set(
           (state.base ?? state.data).subarray(from, from + w * 4),
           y * w * 4,
@@ -23506,7 +23804,7 @@ export function installDom(
       if (space !== 'srgb') {
         convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
       }
-      const size = [state.width, state.height, x0, y0, w, h].join(',');
+      const size = [stride, state.height - 2 * room, x0, y0, w, h].join(',');
       const pixels = base64OfBytes(rows);
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
       if (route) {
@@ -23633,6 +23931,54 @@ export function installDom(
    * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
    * exceptions tests): a member there that is `undefined` among it.
    */
+  /** How far an open layer's filters reach past what they are run over,
+   *  in the canvas's pixels (`beginLayer`'s room): a blur three of its
+   *  deviations, a shadow its offset besides, a layer's own filter objects
+   *  in the user space it was opened in, the context's filter a CSS one. */
+  const layerReach = (
+    filter: string | null,
+    ctxFilter: string,
+    em: number,
+    matrix: readonly number[],
+  ): number => {
+    let reach = 0;
+    const cssReach = (text: string): number => {
+      const raw = call('canvasFilterOf', text, em);
+      const sides =
+        typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+      return sides ? Math.max(0, ...sides) : 0;
+    };
+    // a lone blur is the context's `blur()` (`layerFilterOf`)
+    if (filter && !filter.startsWith('<')) reach += cssReach(filter);
+    else if (filter) {
+      let most = 0;
+      for (const m of filter.matchAll(/stdDeviation="([^"]*)"/g)) {
+        for (const n of m[1].split(/\s+/).map(Number)) {
+          if (Number.isFinite(n)) most = Math.max(most, 3 * Math.abs(n));
+        }
+      }
+      let shift = 0;
+      for (const m of filter.matchAll(/\bd[xy]="([^"]*)"/g)) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n)) shift = Math.max(shift, Math.abs(n));
+      }
+      const [a, b, c, d] = matrix;
+      const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+      reach += (most + shift) * (Number.isFinite(scale) ? scale : 1);
+    }
+    if (ctxFilter && ctxFilter !== 'none') reach += cssReach(ctxFilter);
+    reach = Math.ceil(reach);
+    return reach > 0 && reach <= 1024 ? reach : 0;
+  };
+  /** A canvas's bitmap as its own size again, where the outermost layer
+   *  had room round it (`CanvasState.room`). */
+  const unroom = (state: CanvasState): void => {
+    const room = state.room ?? 0;
+    if (!room) return;
+    state.width -= 2 * room;
+    state.height -= 2 * room;
+    state.room = 0;
+  };
   const layerFilterOf = (filter: Any): string | null => {
     if (filter === undefined || filter === null) return null;
     if (typeof filter !== 'object' && typeof filter !== 'function') {
@@ -24195,6 +24541,7 @@ export function installDom(
         state.data = state.base;
         state.base = null;
       }
+      unroom(state);
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -24258,7 +24605,30 @@ export function installDom(
         // whatever transform is set in it (WPT's non-invertible-matrix)
         drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
       };
+      // the outermost layer has room round the canvas for as far as its
+      // filters reach: a blur of what is drawn past the canvas's edge
+      // brings some of it in (WPT's 2d.layer.blur-from-outside-canvas)
+      const room = state.base
+        ? 0
+        : layerReach(filter, ctxFilter, this._state[FONT_SIZE], this._matrix);
+      entry.layer.room = room;
       if (!state.base) state.base = state.data;
+      if (room) {
+        state.room = room;
+        state.width += 2 * room;
+        state.height += 2 * room;
+        this._matrix = [
+          a,
+          b,
+          c,
+          d,
+          this._matrix[4] + room,
+          this._matrix[5] + room,
+        ];
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, room, room]);
+        this._path = moved;
+      }
       state.data = new Uint8ClampedArray(state.width * state.height * 4);
       // the clip there was cuts the layer as it is drawn, and not what is
       // drawn in it: a blur reaches past it before it is cut
@@ -24291,24 +24661,37 @@ export function installDom(
       this._nclip = top.nclip ?? [];
       state.data = layer.data;
       if (state.data === state.base) state.base = null;
+      const room = layer.room ?? 0;
+      const lw = state.width;
+      const lh = state.height;
+      if (room) {
+        // the path drawn in the layer is the canvas's again
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, -room, -room]);
+        this._path = moved;
+      }
+      if (lw > 0 && lh > 0 && layer.drawn) {
+        for (const text of [layer.filter, layer.ctxFilter]) {
+          if (!text || text === 'none') continue;
+          pixels =
+            this._runFilter(
+              state,
+              pixels,
+              text,
+              layer.em,
+              text === layer.filter ? layer.matrix : undefined,
+              room,
+            ) ?? pixels;
+        }
+      }
+      if (room) unroom(state);
       const width = state.width;
       const height = state.height;
       if (!(width > 0 && height > 0) || !layer.drawn) return;
-      for (const text of [layer.filter, layer.ctxFilter]) {
-        if (!text || text === 'none') continue;
-        pixels =
-          this._runFilter(
-            state,
-            pixels,
-            text,
-            layer.em,
-            text === layer.filter ? layer.matrix : undefined,
-          ) ?? pixels;
-      }
       const changed = RASTER.image(
         state,
-        { width, height, data: pixels },
-        [0, 0, width, height],
+        { width: lw, height: lh, data: pixels },
+        [room, room, width, height],
         [0, 0, width, height],
         IDENTITY,
         false,
@@ -24333,9 +24716,17 @@ export function installDom(
       filter: string,
       em: number,
       matrix?: readonly number[],
+      room = 0,
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
+      // a lone blur is SVG's `feGaussianBlur`, as it is in an SVG image
+      // the page draws, and not the CSS blur the document runs over pixels:
+      // Chromium blurs both one way, and the two here round apart
+      const lone = /^blur\(([\d.]+)px\)$/.exec(filter);
+      if (lone) {
+        filter = `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${lone[1]} ${lone[1]}"/></filter>`;
+      }
       // a CSS filter is run with room round the bitmap for as far as it
       // reaches past what it is run over, nothing being there, as the
       // context's filter is (`_paintFiltered`): a blur cut at the edge
@@ -24365,7 +24756,7 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}${
+        },${-pad - room},${-pad - room},${width - 2 * room},${height - 2 * room}${
           matrix ? `,${matrix.join(',')}` : ''
         }`,
         base64OfBytes(
@@ -24396,10 +24787,16 @@ export function installDom(
               "Failed to execute 'setTransform' on 'CanvasRenderingContext2D'",
             )
           : [a, b, c, d, e, f].map(Number);
-      if (m.every(Number.isFinite)) this._matrix = m;
+      if (m.every(Number.isFinite)) this._matrix = this._roomed(m);
     }
     resetTransform(): void {
-      this._matrix = [1, 0, 0, 1, 0, 0];
+      this._matrix = this._roomed([1, 0, 0, 1, 0, 0]);
+    }
+    /** A transform as the bitmap draws it: moved in by the room an open
+     *  layer has round the canvas (`CanvasState.room`). */
+    _roomed(m: number[]): number[] {
+      const room = canvasState(this._canvas).room ?? 0;
+      return room ? [m[0], m[1], m[2], m[3], m[4] + room, m[5] + room] : m;
     }
     transform(a: Any, b: Any, c: Any, d: Any, e: Any, f: Any): void {
       const n = [a, b, c, d, e, f].map(Number);
@@ -24425,7 +24822,11 @@ export function installDom(
       this.transform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0);
     }
     getTransform(): Any {
-      return GEOMETRY.matrix2D(this._matrix);
+      const room = canvasState(this._canvas).room ?? 0;
+      const m = this._matrix;
+      return GEOMETRY.matrix2D(
+        room ? [m[0], m[1], m[2], m[3], m[4] - room, m[5] - room] : m,
+      );
     }
     /** A rectangle in the canvas's pixels, where the transform keeps it
      *  one: null where it turns or skews it. */
@@ -25406,41 +25807,43 @@ export function installDom(
           "Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'.",
         );
       }
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.contains(
           given,
           this._matrix,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
           fillRuleOf(d),
         );
       }
       return RASTER.contains(
         this._path,
         IDENTITY,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
         fillRuleOf(c),
       );
     }
     isPointInStroke(a: Any, b: Any, c?: Any): boolean {
       const given = RASTER.pathOf(a);
       const style = this._strokeStyle();
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.strokeContains(
           given,
           this._matrix,
           style,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
         );
       }
       return RASTER.strokeContains(
         this._path,
         IDENTITY,
         style,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
       );
     }
     fillText(text: Any, x: Any, y: Any, ...rest: Any[]): void {
@@ -34705,9 +35108,21 @@ export function installDom(
       // calls `click()` for
       if (input?.type === 'file') {
         if (!isDisabled(input) && hasTransientActivation()) {
+          consumeActivation();
           call('pickFiles', input._id);
         }
         return true;
+      }
+      // and the others with a picker spend the activation as theirs shows
+      // (HTML 6.5.5, "show the picker, if applicable", step 3)
+      if (
+        input &&
+        PICKER_TYPES.has(input.type) &&
+        !isDisabled(input) &&
+        !input.hasAttribute('readonly') &&
+        hasTransientActivation()
+      ) {
+        consumeActivation();
       }
       // a submit button submits its form and a reset button resets it
       // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
@@ -34718,10 +35133,15 @@ export function installDom(
           ['submit', 'image', 'reset'].includes(owner.type))
           ? owner.type
           : '';
-      if (role && !isDisabled(owner)) {
+      // and only a button that did one of those handles the click: one that
+      // did nothing, with no form or of type button, leaves it to the link
+      // around it, as every engine has it (whatwg/html#10032; WPT's
+      // controls-inside-link-activation.tentative), decided as the
+      // listeners have run
+      if (role && !isDisabled(owner) && owner.form && role !== 'button') {
         const form = owner.form;
-        if (form && role === 'reset') form._resetForm();
-        else if (form && role !== 'button') {
+        if (role === 'reset') form._resetForm();
+        else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
@@ -34746,9 +35166,15 @@ export function installDom(
       // the element whose activation it is: the target, or the nearest
       // element around it that has one
       for (const at of path) {
+        // a control that handled nothing is passed over (above), and so is
+        // a label with no control as the listeners leave it
+        if (at instanceof HTMLButtonElement || at instanceof HTMLInputElement) {
+          continue;
+        }
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
-          if (control && control !== target && !control.contains(target)) {
+          if (!control) continue;
+          if (control !== target && !control.contains(target)) {
             control.click();
             control.focus?.();
           }
@@ -34759,13 +35185,7 @@ export function installDom(
         if (isHyperlink(at) && at.isContentEditable) continue;
         if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
-        if (
-          isHyperlink(at) ||
-          at instanceof HTMLButtonElement ||
-          at instanceof HTMLInputElement
-        ) {
-          break;
-        }
+        if (isHyperlink(at)) break;
       }
       return true;
     } finally {
@@ -35660,6 +36080,9 @@ export function installDom(
 
   // --- the document --------------------------------------------------------------
 
+  /** The URL each frame's document this realm runs was last read at while
+   *  it was its frame's (`Document.URL`). */
+  const DOCUMENT_URLS = new WeakMap<object, string>();
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
@@ -35833,12 +36256,22 @@ export function installDom(
       if (this._blank) return 'about:blank';
       if (this._ownUrl !== undefined) return this._ownUrl;
       // a frame's document this realm runs is at the frame's address: its
-      // first `about:blank`, or what it loaded
+      // first `about:blank`, or what it loaded — while it is the frame's
+      // document, and where it was after that, as a document's URL is its
+      // own (WPT's Window-document: the initial `about:blank` read the
+      // address the frame went on to)
       if (this !== document) {
         const frame = Number(call('frameElement', this._id));
-        if (frame) return String(call('frameLocation', frame));
+        if (frame) {
+          if (Number(call('frameDocument', frame)) !== this._id) {
+            return DOCUMENT_URLS.get(this) ?? 'about:blank';
+          }
+          const url = String(call('frameLocation', frame));
+          DOCUMENT_URLS.set(this, url);
+          return url;
+        }
       }
-      return String(call('location'));
+      return String(call('shownLocation'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -35852,7 +36285,9 @@ export function installDom(
         'Document parseHTMLUnsafe',
       );
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
-      const doc = wrap(Number(call('parseDocument', text, json)));
+      const doc = wrap(
+        Number(call('parseDocument', text, json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -35861,7 +36296,9 @@ export function installDom(
      *  with the default where no sanitizer is named. */
     static parseHTML(html: Any, options: Any = undefined): Any {
       const json = sanitizerJson(options, true, 'parseHTML');
-      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      const doc = wrap(
+        Number(call('parseDocument', str(html), json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -36614,6 +37051,12 @@ export function installDom(
         }
         // what its frame was on its way to goes no further (HTML 8.4.2)
         call('openDocument', this._id);
+        // and it is no initial `about:blank` any more (step 10): the next
+        // document its frame shows has a window of its own
+        if (frame) {
+          const kept = keptFrameWindows.get(wrap(frame));
+          if (kept && kept.doc === this) kept.initial = false;
+        }
         eraseListeners(this);
         // loading again, which no listener is left to hear (step 15)
         this._ready = 'loading';
@@ -36672,6 +37115,15 @@ export function installDom(
       }
     }
   }
+  /** A document's `location` is `[LegacyUnforgeable]` (HTML 3.1.1): an
+   *  accessor of each document's own, one getter and one setter for all of
+   *  them, which `wrapAs` defines, and none on the prototype. */
+  const DOC_LOCATION: PropertyDescriptor = Object.assign(
+    Object.create(null),
+    Object.getOwnPropertyDescriptor(Document.prototype, 'location'),
+    { enumerable: true, configurable: false },
+  );
+  delete (Document.prototype as Any).location;
   /**
    * `open`'s "erase all event listeners and handlers" (HTML 8.4.2): of the
    * document, everything in it, its shadow trees with it, and its window's
@@ -36703,7 +37155,10 @@ export function installDom(
         erase(node);
       }
     }
-    const win = frameTargets.get(doc);
+    // the realm's own window too, whose `onload` heard the written
+    // document's load where the page set it for the one it replaced (WPT's
+    // reload_document_open_write)
+    const win = doc === document ? windowTarget : frameTargets.get(doc);
     if (win) erase(win);
   };
   /** What refuses `document.write` and its kin in an XML document, which
@@ -37003,6 +37458,9 @@ export function installDom(
         ]),
         allow: TEXT,
         allowFullscreen: FLAG,
+        // a credentialless iframe (HTML's anonymous iframes), whose document
+        // loads under any embedder policy (`_embedderRefuses`)
+        credentialless: FLAG,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
@@ -39544,6 +40002,13 @@ export function installDom(
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
+  /** Whether a frame still in the document holds a document, of any origin
+   *  or none: one a script made has no frame, and one whose frame was taken
+   *  out has lost its navigable (HTML 7.2.3). */
+  const framedDocument = (doc: Any): boolean => {
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    return !!frame && frame.isConnected;
+  };
   const leftByFrame = (doc: Any): boolean => {
     if (doc._unloaded) return true;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -40009,6 +40474,10 @@ export function installDom(
     Object.defineProperty(SVGElement.prototype, name, property);
     Object.defineProperty(MathMLElement.prototype, name, property);
     Object.defineProperty(Document.prototype, name, property);
+    // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
+    if (type === 'slotchange') {
+      Object.defineProperty(ShadowRoot.prototype, name, property);
+    }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
@@ -41473,7 +41942,10 @@ export function installDom(
    * queued from five timers deep waited 4ms and came after the next one, and
    * a shared worker's test results reached the page before the test had
    * started. An `urgent` one is the scheduler's, which the host runs ahead
-   * of the timers due (`queueScheduled`).
+   * of the timers due (`queueScheduled`); one urgent `'page'` goes ahead of
+   * the page's timers alone, and keeps its place among the tasks the user
+   * agent queued before it: the animation frame callbacks after the finish
+   * events and the promises of the update they are the rest of.
    */
   const setTimer = (
     fn: Any,
@@ -41482,7 +41954,7 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
-    urgent = false,
+    urgent: boolean | 'page' = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -41500,7 +41972,15 @@ export function installDom(
       ms: timeout,
       due: now() + timeout,
     });
-    call('timer', id, timeout, repeat, urgent);
+    // the host's bits: 1 urgent, 4 urgent only ahead of the page's
+    // timers, 2 one of the page's
+    call(
+      'timer',
+      id,
+      timeout,
+      repeat,
+      (urgent === true ? 1 : 0) | (urgent === 'page' ? 4 : 0) | (page ? 2 : 0),
+    );
     return id;
   };
   /** The window's timers, fetches and animation frame callbacks let go of
@@ -41758,7 +42238,7 @@ export function installDom(
   const locationOwn: Any = {
     get href(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
     set href(v: Any) {
       isLocation(this, true);
@@ -41784,7 +42264,7 @@ export function installDom(
     },
     toString(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
   };
   /** `location`, over the host's address for the document: an immutable
@@ -41794,10 +42274,26 @@ export function installDom(
     setPrototypeOf: (t, proto) => proto === Reflect.getPrototypeOf(t),
     preventExtensions: () => false,
   });
+  /** What a realm linked to this one holds of this realm's `location`: a
+   *  proxy that answers by origin-domain (`linkedLocationOf`), which a
+   *  member is called on as on the location itself. */
+  const locationAliases = new WeakSet<object>();
+  Object.defineProperty(G, '__aliasLocation', {
+    value: (alias: Any) => {
+      if (alias && typeof alias === 'object') locationAliases.add(alias);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
    *  but this realm's `location`, a `TypeError`. */
   function isLocation(self: Any, across = false): void {
-    if (self !== location && self !== locationOwn) {
+    if (
+      self !== location &&
+      self !== locationOwn &&
+      !locationAliases.has(self)
+    ) {
       // another window's `Location`, which is one, and which a member
       // another origin may not reach refuses for being of another origin
       // (HTML 7.2.4: a `SecurityError`, of this realm's)
@@ -41820,17 +42316,26 @@ export function installDom(
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(String(call('location')))?.[part] ?? '';
+        // a `srcdoc` document shows `about:srcdoc`, and has its parent's
+        // origin (`shownLocation`)
+        const at = part === 'origin' ? 'location' : 'shownLocation';
+        return urlParts(String(call(at)))?.[part] ?? '';
       },
       set(v: Any) {
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
+        // set against the address the document is at, which a `srcdoc`
+        // document's `about:srcdoc` is not
+        const at = String(call('location'));
         if (part === 'hash') {
-          const to = hashTarget(this.href, v);
+          const to = hashTarget(at, v);
           if (to !== null) navigateDocument(to, false);
         } else {
-          const url = new URL(this.href);
+          const url = new URL(at);
           (url as Any)[part] = v;
+          // a scheme that comes to no HTTP(S) one navigates nowhere (HTML
+          // 7.2.4, the `protocol` setter, step 5)
+          if (part === 'protocol' && !HTTP_SCHEME.test(url.protocol)) return;
           this.href = url.href;
         }
       },
@@ -41845,6 +42350,7 @@ export function installDom(
    *  throws a `SyntaxError` where the value with a colon after it fails the
    *  URL parser's scheme start state (HTML 7.2.4), which `URL`'s setter
    *  ignores. Tabs and newlines are removed first, as the parser does. */
+  const HTTP_SCHEME = /^https?:$/;
   const protocolSettable = (v: Any): void => {
     const scheme = str(v)
       .replace(/[\t\n\r]/g, '')
@@ -43190,6 +43696,33 @@ export function installDom(
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null ? 'Object' : tag;
   };
+  /** An error's own `stack`, where it is a string: a data property, or the
+   *  accessor V8 gives an error (HTML 2.7.3, StructuredSerialize, which
+   *  keeps it as an implementation-defined property). */
+  const errorStackOf = (value: Any): string | undefined => {
+    const d = Object.getOwnPropertyDescriptor(value, 'stack');
+    if (!d) return undefined;
+    let stack: unknown;
+    if ('value' in d) stack = d.value;
+    else if (d.get) {
+      try {
+        stack = Reflect.apply(d.get, value, []);
+      } catch {
+        return undefined;
+      }
+    }
+    return typeof stack === 'string' ? stack : undefined;
+  };
+  /** `stack` on what a clone made, as an error's own is. */
+  const setStack = (out: Any, stack: string | undefined): void => {
+    if (stack === undefined) return;
+    Object.defineProperty(out, 'stack', {
+      value: stack,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  };
   const sharedBody = (init: Any): boolean =>
     typeof init === 'object' &&
     init !== null &&
@@ -43502,8 +44035,14 @@ export function installDom(
           'blob',
           kind,
           false,
-          (bytes: Uint8Array) =>
-            new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
+          // its type is the MIME type its headers come to (Fetch 5, "package
+          // data", "get the MIME type"), serialized, where it took the
+          // header's values as they were joined: `, text/plain` for an empty
+          // one and `text/plain` (WPT's fetch/content-type/response)
+          (bytes: Uint8Array) => {
+            const mime = extractMime(this.headers.get('content-type') ?? null);
+            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+          },
         );
       },
       bytes(this: Any) {
@@ -44896,6 +45435,9 @@ export function installDom(
     headers.set('content-type', serializeMime(record));
   };
 
+  /** How long after `send()` an XMLHttpRequest's request may leave before
+   *  its timeout counts from when it left (`_armTimeout`). */
+  const XHR_HELD_MS = 10;
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -45245,6 +45787,15 @@ export function installDom(
       const controller = new AbortController();
       this._controller = controller;
       this._sentAt = now();
+      this._wentAt = Infinity;
+      setTimer(
+        () => {
+          if (attempt === this._attempt) this._wentAt = now();
+        },
+        0,
+        [],
+        false,
+      );
       this._progress('loadstart', { loaded: 0, total: 0 });
       if (!this._uploadDone && this._uploadHeard) {
         this._uploadProgress('loadstart', 0, length);
@@ -45297,12 +45848,22 @@ export function installDom(
           if (attempt !== this._attempt || this.readyState !== 2) {
             return undefined;
           }
-          // the body's length is what its header says, as it came, so a
-          // compressed body counts its compressed bytes (step 11.8)
+          // the body's length is what its header says, as it came (step
+          // 11.8). A compressed body is handed over decoded, so its bytes
+          // as they arrive cannot be counted against that length: such a
+          // body says no total, and counts what it decodes to, as XHR's
+          // progress tests allow a browser that cannot count the bytes on
+          // the wire to
           const said = /^\s*(\d+)\s*$/.exec(
             response.headers.get('content-length') ?? '',
           );
-          const total = said ? Number(said[1]) : 0;
+          const coding = str(response.headers.get('content-encoding') ?? '')
+            .trim()
+            .toLowerCase();
+          const total =
+            said && (coding === '' || coding === 'identity')
+              ? Number(said[1])
+              : 0;
           const reader = response.body?.getReader?.();
           const ended = () => this._receivedAll(attempt, total);
           if (!reader) {
@@ -45365,6 +45926,9 @@ export function installDom(
     _uploadDone = true;
     _timedOut = false;
     _sentAt = 0;
+    /** When the thread first turned from the task that called `send()`,
+     *  which is when its request could leave. */
+    _wentAt = 0;
     _timer = 0;
     /** How much of the body the last `progress` told of, -1 for none. */
     _toldLoaded = -1;
@@ -45380,7 +45944,14 @@ export function installDom(
       this._timer = setTimer(
         () => {
           // what the network said while a long task held the thread is
-          // heard before the clock is believed
+          // heard before the clock is believed. And the network is this
+          // thread's: a request a long task held from leaving left only as
+          // the task ended, where a browser's network thread sent it at
+          // `send()`, so its timeout counts from then (WPT's
+          // xhr-timeout-longtask)
+          const held = Number.isFinite(this._wentAt)
+            ? this._wentAt - this._sentAt
+            : 0;
           this._timer = setTimer(
             () => {
               if (attempt !== this._attempt || !this._sent) return;
@@ -45390,7 +45961,9 @@ export function installDom(
               this._controller = null;
               this._fail('timeout');
             },
-            0,
+            held > XHR_HELD_MS
+              ? Math.max(0, this._wentAt + this._timeout - now())
+              : 0,
             [],
             false,
           );
@@ -45872,6 +46445,15 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
+      // a callback whose realm's document is no longer fully active is not
+      // called, and the call throws (Web IDL 3.11, "call a user object's
+      // operation": its settings cannot run script)
+      if (!callbackRuns(filter)) {
+        throw new DOMException(
+          "The filter's document is not fully active.",
+          'NotSupportedError',
+        );
+      }
       this._active = true;
       try {
         const answer =
@@ -47375,12 +47957,21 @@ export function installDom(
    *  global, and a frame's window. */
   class Window extends EventTarget {
     static override [Symbol.hasInstance](value: Any): boolean {
-      return (
-        value === G ||
-        (value !== null &&
-          typeof value === 'object' &&
-          proxiedFrames.has(value))
-      );
+      if (value === G) return true;
+      if (value === null || typeof value !== 'object') return false;
+      if (proxiedFrames.has(value)) return true;
+      // and what has this realm's `Window.prototype` on its chain, as an
+      // interface object answers (Web IDL 3.7.1): another realm's proxy over
+      // this window, an opener's over its popup among them (WPT's
+      // document.open-02), whose prototype is this window's
+      for (
+        let at = Object.getPrototypeOf(value), depth = 0;
+        at && depth < 64;
+        at = Object.getPrototypeOf(at), depth++
+      ) {
+        if (at === Window.prototype) return true;
+      }
+      return false;
     }
   }
   // what the global inherits is a window's (HTML 7.2.2.1): `EventTarget`'s
@@ -47467,9 +48058,12 @@ export function installDom(
       seen.set(value, out);
       return out;
     }
-    // and a `DOMException`, by its name and message (WebIDL 3.14.1)
-    if (value instanceof DOMException) {
-      out = new DOMException(value.message, value.name);
+    // and a `DOMException`, by its name and message (WebIDL 3.14.1), and
+    // its stack; another realm's of the page's, a same-origin frame's, by
+    // its tag
+    if (value instanceof DOMException || tag === 'DOMException') {
+      out = new DOMException(str(value.message), str(value.name));
+      setStack(out, errorStackOf(value));
       seen.set(value, out);
       return out;
     }
@@ -47652,9 +48246,7 @@ export function installDom(
           enumerable: false,
         });
       }
-      const stack = Object.prototype.hasOwnProperty.call(value, 'stack')
-        ? value.stack
-        : undefined;
+      const stack = errorStackOf(value);
       if (typeof stack === 'string') {
         Object.defineProperty(out, 'stack', {
           value: stack,
@@ -48542,12 +49134,13 @@ export function installDom(
           e: [...Set.prototype.values.call(v)].map((x) => walk(x)),
         };
       }
-      if (v instanceof DOMException) {
+      if (v instanceof DOMException || tag === 'DOMException') {
         return {
           i: index,
           t: 'DE',
           en: str(v.name),
           m: str(v.message),
+          k: errorStackOf(v),
           qq: v instanceof QuotaExceededError ? v.quota : null,
           qr: v instanceof QuotaExceededError ? v.requested : null,
         };
@@ -48562,14 +49155,14 @@ export function installDom(
         };
         const name = v.name;
         const message = own('message');
-        const stack = own('stack');
+        const stack = errorStackOf(v);
         const cause = own('cause');
         return {
           i: index,
           t: 'E',
           en: NATIVE_ERRORS.has(name) ? name : 'Error',
           m: message ? str(message.value) : undefined,
-          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          k: stack,
           c: cause ? walk(cause.value) : undefined,
           hc: !!cause,
         };
@@ -48962,6 +49555,7 @@ export function installDom(
                   ...(v.qr !== null && { requested: v.qr }),
                 })
               : new DOMException(str(v.m), str(v.en));
+          if (typeof v.k === 'string') setStack(out, v.k);
           break;
         case 'P':
           out = Object(make(v.v));
@@ -50834,6 +51428,29 @@ export function installDom(
    *  `new FormData(form)`. Read once by the constructor and put back, so a
    *  list a `formdata` listener makes is UTF-8's again. */
   let entryEncoding = 'UTF-8';
+  /** The window of the linked realm whose `HTMLFormElement` a form is,
+   *  where it is another realm's than this one: one whose classes would
+   *  each say no of its controls. */
+  const linkedFormRealm = (form: Any): Any => {
+    if (!form || typeof form !== 'object') return null;
+    let view: Any = null;
+    try {
+      view = form.ownerDocument?.defaultView;
+    } catch {
+      return null;
+    }
+    if (
+      !view ||
+      view === window ||
+      typeof view.FormData !== 'function' ||
+      view.FormData === FormData ||
+      typeof view.HTMLFormElement !== 'function' ||
+      !(form instanceof view.HTMLFormElement)
+    ) {
+      return null;
+    }
+    return view;
+  };
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
@@ -50842,9 +51459,18 @@ export function installDom(
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
-        throw new TypeError(
-          "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
-        );
+        // a form of a linked same-origin realm's, a frame's document's: no
+        // class here knows it, so its own realm makes the list, whose
+        // entries this one takes
+        const view = linkedFormRealm(form);
+        if (!view) {
+          throw new TypeError(
+            "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+          );
+        }
+        const theirs = new view.FormData(form, submitter);
+        for (const [name, value] of theirs) this.append(name, value);
+        return;
       }
       // the button that submits it, which is in the entry list where it
       // stands (XHR's `FormData(form, submitter)`): one of the form's
@@ -54981,6 +55607,9 @@ export function installDom(
       '-webkit-perspective': 'perspective',
       '-webkit-perspective-origin': 'perspective-origin',
       '-webkit-backface-visibility': 'backface-visibility',
+      '-webkit-print-color-adjust': 'print-color-adjust',
+      // a legacy shorthand of it alone (CSS Color Adjustment 1, 4.1)
+      'color-adjust': 'print-color-adjust',
     },
   );
   /** The name a computed style holds what `key` reads under, kept as
@@ -58051,6 +58680,11 @@ export function installDom(
      *  replace copies it, and a traversal to the entry restores where it was
      *  scrolled to only where it is `auto`. A new document's is `auto`. */
     manual?: boolean;
+    /** What its document's controls held that their markup did not as the
+     *  document left it, serialized (HTML 7.4.1, "persisted user state";
+     *  `persistedFormState`): a traversal back to a document made again
+     *  restores it. Every entry of the document holds the same. */
+    form?: string;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -58112,6 +58746,9 @@ export function installDom(
     /** Where the document is scrolled to, and a scroll of it. */
     scroll(): [number, number];
     scrollTo(x: number, y: number): void;
+    /** What the document's controls hold that their markup does not
+     *  (`persistedFormState`), where the session keeps it. */
+    form?(): string | undefined;
     /** What makes the document's entries and events disabled besides not
      *  being fully active (`entriesDisabled`): being its frame's initial
      *  `about:blank`, or of an opaque origin. Absent, false. */
@@ -58271,6 +58908,14 @@ export function installDom(
     }
     return s.entries.slice(lo, hi + 1);
   };
+  /** What a document's controls hold that their markup does not, kept
+   *  with each of its entries as it leaves them for another document (HTML
+   *  7.4.1, "persisted user state"), where the session is the host's. */
+  const keepFormState = (s: Session): void => {
+    if (!s.host || !s.ctx.form) return;
+    const form = s.ctx.form();
+    for (const e of s.entries) if (!e.other) e.form = form;
+  };
   /** The session changed: the host's is told what it holds now, where it
    *  is the host's. */
   const persist = (s: Session): void => {
@@ -58285,6 +58930,7 @@ export function installDom(
   ): void => {
     if (!s.host) return;
     currentOf(s).scroll = s.ctx.scroll();
+    keepFormState(s);
     persist(s);
     s.ctx.plan?.(plan);
   };
@@ -58447,6 +59093,14 @@ export function installDom(
    *  navigation"): it takes the step after the current one, and what every
    *  other navigable had past that is cleared; what answers tells their
    *  `dispose`, once the push itself is told. */
+  /** The steps a frame's realm linked to this one has taken in its
+   *  document and told of (`__frameStepComing`), which come here a task
+   *  later (`__frameStepped`): counted by `history.length` until they do,
+   *  for the task that took them alone. */
+  let comingSteps = 0;
+  let comingTask = -1;
+  const stepsComing = (): number =>
+    comingTask === taskEpoch ? comingSteps : 0;
   const jointPush = (
     s: Session | null,
     entry: SessionEntry | null,
@@ -58457,6 +59111,9 @@ export function installDom(
     // (`__frameStepped`)
     if (!jointOn) {
       if (s === pageSession.session && entry) {
+        // which the realm above, where it is linked to this one, counts at
+        // once, as the page reads `history.length` straight after
+        parentLink?.global?.__frameStepComing?.();
         call('frameStepped', 'state', entry.url);
       }
       return () => {};
@@ -59363,7 +60020,13 @@ export function installDom(
           results.push(Promise.reject(error));
         }
       }
-      after?.();
+      // an intercepted traversal's in a task of its own, after the method's
+      // `finished` has settled where no handler holds it: HTML queues
+      // "update document for history step application" after the
+      // `navigate` event (WPT's intercept-popstate-no-handler)
+      if (after && event._intercepted && params.type === 'traverse') {
+        setTimer(after, 0, [], false);
+      } else after?.();
       waitForAll(
         results,
         () => {
@@ -59606,7 +60269,11 @@ export function installDom(
     let decoded = raw;
     try {
       decoded = decodeURIComponent(raw);
-    } catch {}
+    } catch {
+      // bytes that are no UTF-8 come to U+FFFD, a BOM kept (step 2), which
+      // the host decodes: `#%C2` named nothing
+      decoded = String(call('decodeFragment', raw));
+    }
     const find = (name: string): Any =>
       (name && doc.getElementById(name)) ||
       (name && doc.querySelector(`a[name="${cssEscape(name)}"]`)) ||
@@ -59738,6 +60405,10 @@ export function installDom(
   let refreshing: Any = null;
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
+    // nothing refreshes a document whose sandbox takes away what happens
+    // by itself (the sandboxed automatic features flag): `allow-scripts`
+    // gives it back
+    if (call('refreshSandboxed', doc._id)) return;
     const refresh = (found: { seconds: number; url: string }): void => {
       doc._refreshing = true;
       if (JAVASCRIPT_URL.test(found.url)) return;
@@ -59871,8 +60542,19 @@ export function installDom(
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
       if ((s.leftFor ?? 0) !== left) return;
+      const planned = plannedNavigations.get(s);
       const value = s.ctx.evaluate?.(javascriptSource(url));
-      if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
+      // a form submission the script planned for this navigable goes ahead,
+      // and its result is no document (WPT's jsurl-form-submit): replacing
+      // the document lets go of the window's timers, the plan's among them
+      const submits =
+        plannedNavigations.has(s) && plannedNavigations.get(s) !== planned;
+      if (
+        typeof value === 'string' &&
+        !submits &&
+        s.ctx.active() &&
+        s.ctx.replaceWith
+      ) {
         // the documents it unloads are not asked first: no `beforeunload`
         for (const [d] of documentTree(owner, s.ctx.target)) {
           d._leaveChecked = true;
@@ -60108,13 +60790,17 @@ export function installDom(
    *  `target` is none, as all three engines read it, where the text has
    *  it the link's own (WPT's base_multiple). */
   const linkTargetOf = (anchor: Any): string => {
+    // one that holds an ASCII tab or newline and a `<` is `_blank` (step 3,
+    // `targetChecked` in form.ts)
+    const checked = (t: string): string =>
+      /[\t\n\r]/.test(t) && t.includes('<') ? '_blank' : t;
     const own = str(anchor.getAttribute('target') ?? '');
-    if (own) return own;
+    if (own) return checked(own);
     const doc = anchor.ownerDocument;
     if (!doc) return '';
     for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
       if ((base as Any).namespaceURI === HTML_NS) {
-        return str((base as Any).getAttribute('target') ?? '');
+        return checked(str((base as Any).getAttribute('target') ?? ''));
       }
     }
     return '';
@@ -60137,8 +60823,21 @@ export function installDom(
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
+    // and so does one in a document with no browsing context, one a script
+    // made, and an `<area>` in no document (step 1's "cannot navigate"): an
+    // `<a>` out of the document is still followed. A document has one where
+    // a frame in the document holds it, which is asked of the frame and not
+    // of its window: a sandbox's frame has a document this realm runs and
+    // no window of this realm's to reach
     const owner = anchor.ownerDocument;
-    if (owner && owner !== document && leftByFrame(owner)) return false;
+    if (
+      owner &&
+      owner !== document &&
+      (!framedDocument(owner) || leftByFrame(owner))
+    ) {
+      return false;
+    }
+    if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
@@ -60368,7 +61067,20 @@ export function installDom(
         made
           ? JSON.stringify(
               made._entries.map(([n, v]: [string, Any]) =>
-                v instanceof File ? [n, v.name, 1] : [n, v, 0],
+                !(v instanceof File)
+                  ? [n, v, 0]
+                  : hostIdOf(v)
+                    ? [n, v.name, 1]
+                    : // one the page made, which no control chose: its
+                      // type and its bytes go with it
+                      [
+                        n,
+                        v.name,
+                        1,
+                        v.type,
+                        v.lastModified,
+                        base64OfBytes(v._bytes),
+                      ],
               ),
             )
           : undefined,
@@ -61176,6 +61888,7 @@ export function installDom(
       ? [Number(r.scroll[0]) || 0, Number(r.scroll[1]) || 0]
       : undefined,
     ...(r.manual === true ? { manual: true } : {}),
+    ...(typeof r.form === 'string' ? { form: r.form } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -61197,6 +61910,7 @@ export function installDom(
     navState: e.navState ?? null,
     scroll: e.scroll ?? null,
     ...(e.manual ? { manual: true } : {}),
+    ...(e.form !== undefined ? { form: e.form } : {}),
     mine: !e.other,
   });
 
@@ -61233,7 +61947,8 @@ export function installDom(
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
       const s = historyOf(this);
-      return jointOn ? jointSteps().length : s.entries.length;
+      if (!jointOn) return s.entries.length;
+      return jointSteps().length + stepsComing();
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -61391,6 +62106,105 @@ export function installDom(
   const ownOpen = Document.prototype.open;
   const ownWrite = Document.prototype.write;
   const ownClose = Document.prototype.close;
+  /** The controls whose state a session entry keeps (HTML 7.4.1,
+   *  "persisted user state"), each with a key that finds it again in the
+   *  document made again: its tag, its type, its name and its place among
+   *  the controls alike. No password, file, hidden input or button. */
+  const PERSIST_SKIPPED = new Set([
+    'password',
+    'file',
+    'hidden',
+    'submit',
+    'reset',
+    'button',
+    'image',
+  ]);
+  const persistedControls = (doc: Any): [string, Any][] => {
+    const seen = new Map<string, number>();
+    const out: [string, Any][] = [];
+    for (const el of Array.from(
+      doc.querySelectorAll('input, textarea, select') as Iterable<Any>,
+    )) {
+      if (el.namespaceURI !== HTML_NS) continue;
+      const type = el.localName === 'input' ? str(el.type) : '';
+      if (PERSIST_SKIPPED.has(type)) continue;
+      const kind = `${el.localName}\u0001${type}\u0001${str(el.getAttribute('name') ?? '')}`;
+      const n = seen.get(kind) ?? 0;
+      seen.set(kind, n + 1);
+      out.push([`${kind}\u0001${n}`, el]);
+    }
+    return out;
+  };
+  /** Whether a control's autofill field name is `off`, its own or its
+   *  form's: its state is no entry's to keep (HTML 4.10.18.7.1). */
+  const autocompleteOff = (el: Any): boolean => {
+    const own = str(el.getAttribute('autocomplete') ?? '')
+      .trim()
+      .toLowerCase();
+    if (own) return own === 'off';
+    const form = el.form;
+    return (
+      !!form &&
+      str(form.getAttribute('autocomplete') ?? '')
+        .trim()
+        .toLowerCase() === 'off'
+    );
+  };
+  /** What a document's controls hold that their markup does not, as JSON,
+   *  or undefined where none holds anything of its own. */
+  const persistedFormState = (doc: Any): string | undefined => {
+    const state: Record<string, Any> = {};
+    let any = false;
+    for (const [key, el] of persistedControls(doc)) {
+      if (autocompleteOff(el)) continue;
+      if (el.localName === 'select') {
+        const options = Array.from(el.options as Iterable<Any>);
+        if (options.some((o) => !!o.selected !== !!o.defaultSelected)) {
+          state[key] = {
+            s: options.flatMap((o, i) => (o.selected ? [i] : [])),
+          };
+          any = true;
+        }
+      } else if (el.type === 'checkbox' || el.type === 'radio') {
+        if (!!el.checked !== !!el.defaultChecked) {
+          state[key] = { c: !!el.checked };
+          any = true;
+        }
+      } else if (str(el.value) !== str(el.defaultValue)) {
+        state[key] = { v: str(el.value) };
+        any = true;
+      }
+    }
+    return any ? JSON.stringify(state) : undefined;
+  };
+  /** The state the entry kept put back where a traversal made the
+   *  document again, through the controls' own setters, which tell no
+   *  `input` and no `change`. */
+  const restoreFormState = (): void => {
+    const s = pageSession.session;
+    if (!s.host || s.arrived?.type !== 'traverse') return;
+    const json = currentOf(s).form;
+    if (!json) return;
+    let state: Record<string, Any>;
+    try {
+      state = JSON.parse(json);
+    } catch {
+      return;
+    }
+    for (const [key, el] of persistedControls(document)) {
+      const kept = state[key];
+      if (!kept || autocompleteOff(el)) continue;
+      if (el.localName === 'select') {
+        if (!Array.isArray(kept.s)) continue;
+        if (el.multiple) {
+          Array.from(el.options as Iterable<Any>).forEach(
+            (o, i) => (o.selected = kept.s.includes(i)),
+          );
+        } else el.selectedIndex = kept.s.length ? Number(kept.s[0]) : -1;
+      } else if ('c' in kept) el.checked = !!kept.c;
+      else if ('v' in kept) el.value = str(kept.v);
+    }
+  };
   /** The host's session the document was shown in, where it keeps one
    *  (`HtmlSessionHistory`), as JSON: null where it keeps none. */
   const hostSession = ((): Any => {
@@ -61464,13 +62278,21 @@ export function installDom(
         call('reload');
       },
       go: (delta) => {
-        if (unloadAllowed(document, windowTarget)) call('go', delta);
+        if (!unloadAllowed(document, windowTarget)) return;
+        keepFormState(pageSession.session);
+        persist(pageSession.session);
+        call('go', delta);
       },
       scroll: () => [Number(G.scrollX) || 0, Number(G.scrollY) || 0],
       scrollTo: (x, y) => G.scrollTo?.(x, y),
+      form: () => persistedFormState(document),
       // the host's session, where it keeps one across documents
       plan: (plan) => void call('sessionPlan', JSON.stringify(plan)),
-      traverseAway: (delta) => void call('go', delta),
+      traverseAway: (delta) => {
+        keepFormState(pageSession.session);
+        persist(pageSession.session);
+        call('go', delta);
+      },
       changed: (s) =>
         void call(
           'sessionWrite',
@@ -62258,11 +63080,10 @@ export function installDom(
    *  `shadowrootcustomelementregistry`, its host document's otherwise. */
   const shadowRegistryOf = (root: Any): Any => {
     if (shadowRegistries.has(root)) return shadowRegistries.get(root);
-    const registry =
-      call('shadowRegistryNull', root._id) === true
-        ? null
-        : documentRegistryOf(root.host.ownerDocument);
-    shadowRegistries.set(root, registry);
+    const kept = call('shadowRegistryNull', root._id) === true;
+    const registry = kept ? null : documentRegistryOf(root.host.ownerDocument);
+    // none for want of a document's is not kept: adopted, it takes one
+    if (kept || registry !== null) shadowRegistries.set(root, registry);
     return registry;
   };
   /** Whether a page has made registries other than the window's matter
@@ -62304,7 +63125,10 @@ export function installDom(
         if (rootA && rootB) {
           let shadow = rootA.customElementRegistry;
           if (isGlobalRegistry(shadow)) shadow = globalOfDoc();
-          setShadowRegistry(rootB, shadow);
+          // none for want of a document's is none the copy keeps either
+          if (shadow !== null || shadowRegistries.has(rootA)) {
+            setShadowRegistry(rootB, shadow);
+          }
           walk(rootA, rootB, null);
         }
       }
@@ -62394,22 +63218,52 @@ export function installDom(
     if (takesNotes) takeReactions();
     return copy;
   };
-  /** A registry as adoption leaves it (DOM 4.5, "adopt"): a global one
-   *  made in another document is the global one of the document it is in
-   *  now, or none where that document's is scoped; a scoped one stays. */
-  const adoptedRegistry = (registry: Any, doc: Any): Any => {
+  /** The effective global registry an adopted element takes (DOM 4.5,
+   *  "adopt"): its parent's registry where that is a global one, and none
+   *  where it is scoped or null — an element's, a shadow root's, or the
+   *  document's it is in now, which is the one the node the adoption moved
+   *  takes, since it was out of its parent as it went. */
+  const effectiveGlobalAround = (el: Any): Any => {
+    // the node an adoption moved was out of its parent as it went
+    const parent = call('adoptedAlone', el._id) === true ? null : el.parentNode;
+    let registry: Any;
+    if (parent instanceof Element) registry = registryOf(parent);
+    else if (parent instanceof ShadowRoot) {
+      const kept = shadowRegistries.get(parent);
+      registry = isGlobalRegistry(kept)
+        ? documentRegistryOf(parent.host.ownerDocument)
+        : kept === undefined && call('shadowRegistryNull', parent._id) !== true
+          ? documentRegistryOf(parent.host.ownerDocument)
+          : null;
+    } else registry = documentRegistryOf(el.ownerDocument);
+    return isGlobalRegistry(registry) ? registry : null;
+  };
+  /** A shadow root's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the global one of the document
+   *  it is in now, or none where that document's is scoped; a scoped one
+   *  stays. */
+  const adoptedRootRegistry = (registry: Any, doc: Any): Any => {
     if (!registry || registryStates.get(registry)?.scoped) return registry;
     const now = documentRegistryOf(doc);
     if (now === registry) return registry;
-    return now && !registryStates.get(now)?.scoped ? now : null;
+    return isGlobalRegistry(now) ? now : null;
+  };
+  /** An element's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the effective global one around the
+   *  element now (`effectiveGlobalAround`); a scoped one stays. */
+  const adoptedRegistry = (registry: Any, el: Any): Any => {
+    if (!registry || registryStates.get(registry)?.scoped) return registry;
+    if (documentRegistryOf(el.ownerDocument) === registry) return registry;
+    return effectiveGlobalAround(el);
   };
   const registryOf = (el: Any): Any => {
     const pinned = pinnedRegistryOf(el);
-    if (pinned !== null) return adoptedRegistry(pinned, el.ownerDocument);
+    if (pinned !== null) return adoptedRegistry(pinned, el);
     const was = noneIn.get(el);
     if (!was || was === el.ownerDocument) return null;
-    const now = documentRegistryOf(el.ownerDocument);
-    const registry = isGlobalRegistry(now) ? now : null;
+    // an element with none takes, adopted, its parent's effective global
+    // registry: none, in a shadow root that keeps none
+    const registry = effectiveGlobalAround(el);
     pinRegistry(el, registry);
     return registry;
   };
@@ -62702,7 +63556,7 @@ export function installDom(
     }
   };
   const noteReactions = (log: Any[][]): void => {
-    for (const [kind, id, a, b, c] of log) {
+    for (const [kind, id, a, b, c, d] of log) {
       if (kind === 's') {
         associateConnected(id, wrap(a));
         continue;
@@ -62727,7 +63581,8 @@ export function installDom(
         } else if (kind === 'a') {
           enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
         } else if (kind === 't') {
-          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
+          // the namespace of one `EXTRA_ATTRIBUTES` holds (`_customExtra`)
+          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, d ?? null]);
         }
       } else if (
         (kind === 'c' || kind === 'u') &&
@@ -63128,7 +63983,14 @@ export function installDom(
           );
         }
         local = str(extending);
-        if (customName(local) || !/^[a-z][a-z0-9]*$/.test(local)) {
+        // a custom element's name, or an element whose interface is
+        // HTMLUnknownElement — `bgsound`, `blink` — extends nothing (HTML
+        // 4.13.4, define(), step 7)
+        if (
+          customName(local) ||
+          (classOf(ELEMENT_CLASSES, local) ?? htmlKind(local)) ===
+            HTMLUnknownElement
+        ) {
           fail(
             `"${local}" is not an HTML element to extend`,
             'NotSupportedError',
@@ -63230,7 +64092,14 @@ export function installDom(
     get(name: Any): Any {
       return stateOf(this).definitions.get(str(name))?.ctor;
     }
+    /** HTML 4.13.4, `getName()`: its argument a `CustomElementConstructor`,
+     *  which Web IDL refuses where it is not callable. */
     getName(ctor: Any): string | null {
+      if (typeof ctor !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'Function'.",
+        );
+      }
       return stateOf(this).byCtor.get(ctor)?.name ?? null;
     }
     whenDefined(name: Any): Promise<Any> {
@@ -63390,7 +64259,8 @@ export function installDom(
     }
     // the element's own, closed or open (HTML 4.13.7.4)
     get shadowRoot(): Any {
-      return wrap(Number(call('shadowRoot', this._el._id, true)));
+      const root = wrap(Number(call('shadowRoot', this._el._id, true)));
+      return root && internalsUnavailable.has(root) ? null : root;
     }
     get states(): Any {
       return this._states;
@@ -63541,6 +64411,9 @@ export function installDom(
   // default semantics, which no content attribute holds, each null until
   // a page sets it
   const internalsAria = new WeakMap<object, Map<string, Any>>();
+  /** The shadow roots `attachShadow` attached while their host was neither
+   *  custom nor being made so, which its internals do not reveal. */
+  const internalsUnavailable = new WeakSet<object>();
   const internalsAriaOf = (self: Any): Map<string, Any> => {
     if (!(self instanceof ElementInternals)) {
       throw new TypeError('Illegal invocation');
@@ -63596,8 +64469,13 @@ export function installDom(
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
+        // and the host, whose name computation reads them where the
+        // element says nothing of its own
+        const id = nodeStateOf(this._el)?.id;
+        const attr = `aria-${name.slice(4, -8).toLowerCase()}`;
         if (v === null || v === undefined) {
           map.delete(name);
+          if (id !== undefined) call('ariaElements', id, attr, null, true);
           return;
         }
         const items = [...v];
@@ -63605,6 +64483,15 @@ export function installDom(
           if (!(item instanceof Element)) throw ARIA_ELEMENT_ERROR(name);
         }
         map.set(name, Object.freeze(items));
+        if (id !== undefined) {
+          call(
+            'ariaElements',
+            id,
+            attr,
+            items.map((el: Any) => idOf(el)).join(','),
+            true,
+          );
+        }
       },
       enumerable: true,
       configurable: true,
@@ -64188,6 +65075,10 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+      }
+      // a frame's document the page runs is drawn by a view of its own,
+      // which answers for its selection as the page's answers for the page's
+      {
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
@@ -64196,8 +65087,8 @@ export function installDom(
         // tree, and a range in one keeps its own text
         if (
           r &&
-          r.startContainer.getRootNode() === document &&
-          r.endContainer.getRootNode() === document
+          r.startContainer.getRootNode() === this._doc &&
+          r.endContainer.getRootNode() === this._doc
         ) {
           const drawn = call(
             'selectionText',
@@ -66055,7 +66946,7 @@ export function installDom(
     if (!(field instanceof HTMLElement)) return null;
     const tag = field.localName;
     if (tag !== 'input' && tag !== 'textarea') return null;
-    if ((field as Any).readOnly || (field as Any).disabled) return null;
+    if ((field as Any).disabled) return null;
     if (tag === 'input' && !TYPED_INPUTS.has((field as Any).type)) return null;
     const key = String(e.key ?? '');
     const start = (field as Any).selectionStart;
@@ -66106,6 +66997,23 @@ export function installDom(
    *  no op ran. */
   const fieldShown = (field: Any, since: number): boolean =>
     since === opEpoch || !!call('visible', field._id, false, false, false);
+  /** Whether a number field refuses a sign typed at its caret, as Chromium
+   *  does (crbug.com/428657806): a `-` at its start, before no sign, and
+   *  either sign straight after an `e` with none after it, and no other. A
+   *  `+1e+1` or a `1e-+1` is no number, so a valid field stays one. */
+  const numberRefuses = (field: Any, data: Any): boolean => {
+    if (data !== '+' && data !== '-') return false;
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const text = str(call('fieldText', field._id) ?? '');
+    const { start, end } = fieldSelectionOf(field);
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    if (/^[+-]/.test(after)) return true;
+    if (before === '') return data !== '-';
+    return !/[eE]$/.test(before);
+  };
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
    *  told with what it did. Whether the default goes on. `since` is the
@@ -66115,6 +67023,14 @@ export function installDom(
     const typed = fieldEditOf(field, e);
     if (!typed) return true;
     if (!fieldShown(field, since)) return false;
+    // a read-only field takes no edit, and hears of none (HTML 4.10.5.2.1;
+    // WPT's selection-readonly-keyboard): core's widget has no read-only
+    // state of its own, so the key is kept from it, and the caret stays
+    if ((field as Any).readOnly) return false;
+    // a sign a number field could not hold where it goes is not typed
+    if (typed.inputType === 'insertText' && numberRefuses(field, typed.data)) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,
@@ -67081,13 +67997,16 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            const text = trustedString(
-              html,
-              'TrustedHTML',
-              `${owner} ${unsafe}`,
-            );
-            const run = runScriptsOf(options);
-            const json = sanitizerJson(options, false, unsafe);
+            // options vetted first, before the markup or the place (the
+            // parser options of Trusted Types), and markup vetted with them
+            const vetting = ttOf
+              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
+              : { options, vetted: false };
+            const text = vetting.vetted
+              ? ttOf.htmlString(html)
+              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
+            const run = runScriptsOf(vetting.options);
+            const json = sanitizerJson(vetting.options, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
@@ -67941,10 +68860,40 @@ export function installDom(
     }
     placeStorage();
   };
+  /** `registerProtocolHandler` and `unregisterProtocolHandler`, Navigator's
+   *  `[SecureContext]` operations (HTML 8.9.1.3): where each was defined,
+   *  taken the first time, and put back only in a secure context. */
+  let protocolMethods: [Any, string, PropertyDescriptor][] | null = null;
+  const placeProtocolHandlers = (secure: boolean): void => {
+    if (!protocolMethods) {
+      protocolMethods = [];
+      const proto = Object.getPrototypeOf(navigator);
+      for (const name of [
+        'registerProtocolHandler',
+        'unregisterProtocolHandler',
+      ]) {
+        for (const on of [proto, navigator]) {
+          const d = Object.getOwnPropertyDescriptor(on, name);
+          if (d) {
+            protocolMethods.push([on, name, d]);
+            break;
+          }
+        }
+      }
+    }
+    // and a worker's navigator has neither (WorkerNavigator), wherever the
+    // window's were
+    const proto = Object.getPrototypeOf(navigator);
+    for (const [on, name, d] of protocolMethods) {
+      for (const at of [on, navigator, proto]) delete at[name];
+      if (secure && !workerGlobal) Object.defineProperty(on, name, d);
+    }
+  };
   /** What only a secure context has, which a worker asks again of its own
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
+    placeProtocolHandlers(secure);
     locksSecure = secure;
     placeLocks();
     UI_EVENTS.secure(secure);
@@ -69183,10 +70132,16 @@ export function installDom(
     }
     // one that runs in a realm of its own, which that realm navigates
     const id = Number(call('frameNamed', name));
-    if (!id) return null;
-    const frame = wrap(id);
-    if (href) call('frameNavigate', id, href);
-    return frameProxyOf(frame);
+    if (id) {
+      const frame = wrap(id);
+      if (href) call('frameNavigate', id, href);
+      return frameProxyOf(frame);
+    }
+    // and else one the documents above this one hold, a sibling of this
+    // frame's among them, by the realm of each that this one is linked to:
+    // the navigables a name is looked for in are the whole tree's (HTML
+    // 7.3.1.7, "find a navigable by target name")
+    return parentLink?.global?.__openInFrame?.(name, href, noopener) ?? null;
   };
   /** This window: a navigation of its own, which the page hears first. */
   const openHere = (href: string, name: string): void => {
@@ -69478,6 +70433,30 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** Of what a name finds in a document, what the window answers by it as
+   *  elements: a frame only where its id is the name. */
+  const namedElements = (found: Any[], key: string): Any[] =>
+    found.filter(
+      (el) =>
+        !(el.localName === 'iframe' || el.localName === 'frame') ||
+        el.id === key,
+    );
+  /** What `childTargetNames` answered, for the task it was asked in: a
+   *  name a frame's window set comes from another realm, which moves no
+   *  count of this one's. */
+  let targetNamesKept: { task: number; key: string; names: Any[] } | null =
+    null;
+  const childTargetNames = (frames: Any[]): [string, boolean][] => {
+    const key = frames.map((f: Any) => f._id).join(',');
+    if (targetNamesKept?.task !== taskEpoch || targetNamesKept.key !== key) {
+      targetNamesKept = {
+        task: taskEpoch,
+        key,
+        names: JSON.parse(String(call('childTargetNames', key))),
+      };
+    }
+    return targetNamesKept.names;
+  };
   windowNames = (
     base: Any,
     docOf: () => Any,
@@ -69505,6 +70484,23 @@ export function installDom(
       }
       const doc = docOf();
       if (!doc) return undefined;
+      // a child navigable by its target name first, which its document's
+      // own script may have set: the first of a name decides, and one of
+      // another origin-domain its container does not name so answers
+      // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
+      // child navigable target name property set")
+      const frames = framesOf();
+      if (frames.length) {
+        const names = childTargetNames(frames);
+        for (let i = 0; i < frames.length; i++) {
+          const [name, hidden] = names[i] ?? ['', false];
+          if (name !== key) continue;
+          if (hidden) return undefined;
+          const win = childWindowOfFrame(frames[i]);
+          if (win) return win;
+          break;
+        }
+      }
       const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an
@@ -69527,13 +70523,17 @@ export function installDom(
       // a frame is a name only as a navigable's target name: one that holds
       // none, as in a document its frame was taken out of, is no name of
       // the window's, but where its id is the name
-      const elements = found.filter(
-        (el) =>
-          !(el.localName === 'iframe' || el.localName === 'frame') ||
-          el.id === key,
-      );
+      const elements = namedElements(found, key);
       if (!elements.length) return undefined;
-      return elements.length === 1 ? elements[0] : collection(elements);
+      if (elements.length === 1) return elements[0];
+      // and more than one is a collection that stays live, as the page holds
+      // it, its document's tree as it changes (HTML 7.2.3.3; WPT's
+      // live-collection)
+      return liveCollection(() => {
+        const at = docOf();
+        if (!at) return [];
+        return namedElements(idList(call('named', key, at._id)).map(wrap), key);
+      }, true);
     };
     // what these touch runs for every name a script looks up that the window
     // has not got, another origin's among them, so the builtins are this
@@ -71672,7 +72672,12 @@ export function installDom(
       outerScripts.length = 0;
       outerMuted.length = 0;
     }
-    document._current = script ? wrap(script) : null;
+    // a script whose root is a shadow root, as it runs, is no document's
+    // `currentScript` (HTML 4.12.1.1, "execute the script element"), and one
+    // taken out of its shadow tree before it ran is
+    const el = script ? wrap(script) : null;
+    document._current =
+      el && !(el.getRootNode() instanceof ShadowRoot) ? el : null;
     namesUnheard = muted === true;
     return true;
   });
@@ -72253,6 +73258,9 @@ export function installDom(
           return false;
         }
         target = POINTERS.clicked(target);
+        // a disabled control hears no click of a mouse's, and no double
+        // click (HTML 4.10.18.5)
+        if (e.type !== 'auxclick' && mouseBarred(target)) return false;
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
         // the mouse's where a press made it, and no pointer's where the
@@ -73710,6 +74718,10 @@ export function installDom(
     // it: what autofocus does not take the focus from, even once it is
     // taken out (`DomHost._autofocusFlush`)
     if (state === 'interactive' && !told) call('noteTarget');
+    // what its controls held as it was left, where a traversal made the
+    // document again (HTML 7.4.1, "persisted user state"): the parse has
+    // made every control, and nothing is told of it
+    if (state === 'interactive' && !told) restoreFormState();
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
     if (state === 'interactive' && !told && textTracksOf) {
@@ -73746,7 +74758,15 @@ export function installDom(
       // put the page, which then moves it no more
       // -1 where the document's policy keeps it at its top as it loads,
       // which scrolls it to neither (Document Policy's `force-load-at-top`)
-      const found = navigated ? Number(call('textFragment')) : 0;
+      let asked = navigated ? call('textFragment') : 0;
+      // what it names is hidden until found: revealed, its `beforematch`
+      // told, and the search asked again (HTML 6.1, the ancestor revealing
+      // algorithm, which a text directive's scroll runs)
+      if (typeof asked === 'string' && asked.startsWith('r')) {
+        revealAncestors(wrap(Number(asked.slice(1))));
+        asked = call('textFragment', true);
+      }
+      const found = typeof asked === 'string' ? 0 : Number(asked);
       const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
       else if (
@@ -73944,6 +74964,12 @@ export function installDom(
     revealOwed = true;
     wantFrame();
     return true;
+  });
+  // a step the host takes to another document: what the controls hold
+  // goes with the document's entries (`keepFormState`)
+  entry('__keepFormState', () => {
+    keepFormState(pageSession.session);
+    persist(pageSession.session);
   });
   // the host goes to one of the document's own entries, as its Back and
   // Forward do (`HtmlSessionHistory.go`): as `history.go` would, by a
@@ -74200,6 +75226,22 @@ export function installDom(
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
+  // a frame's realm linked to this one took a step in its document, which
+  // it tells this realm of through the host a task later: counted until then
+  Object.defineProperty(G, '__frameStepComing', {
+    value: () => {
+      if (!jointOn) {
+        parentLink?.global?.__frameStepComing?.();
+        return;
+      }
+      if (comingTask !== taskEpoch) comingSteps = 0;
+      comingTask = taskEpoch;
+      comingSteps += 1;
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   entry('__frameStepped', () => {
     const [id, kind, url, from] = input();
     const frame = wrap(id);
@@ -74326,6 +75368,8 @@ export function installDom(
     const win = windowOfDocument(doc);
     if (!win) return false;
     const own = FRAME_OWN;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       new NativeFunction(
         'window',
@@ -74350,6 +75394,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return false;
+    } finally {
+      entryFrameDocument = was;
     }
   });
 
@@ -74603,9 +75649,64 @@ export function installDom(
         preventExtensions: () => false,
       },
     );
-    proxiedFrames.set(made, null);
-    siblings.set(id, made);
-    return made;
+    // of this realm's origin-domain, its window itself, handed by the host
+    // at each reach (`siblingGlobal`), as `document.domain` can part the two
+    // or join them at any time (HTML 7.2.3.1): two frames of one origin
+    // behind a parent of another's reach each other (WPT's
+    // document_domain_access_details)
+    const stub = made;
+    // what crosses origins of it as own properties, which the proxy reads
+    // (`windowProxy`'s `across`), as `crossOriginWindow`'s are
+    const crossing: Any = Object.create(null);
+    const value = (v: Any) => ({
+      value: v,
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperties(crossing, {
+      location: {
+        get: () => place,
+        set: (v: Any) => go(v),
+        enumerable: true,
+        configurable: true,
+      },
+      window: { get: () => proxy, enumerable: true, configurable: true },
+      self: { get: () => proxy, enumerable: true, configurable: true },
+      frames: { get: () => proxy, enumerable: true, configurable: true },
+      parent: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      top: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      postMessage: value(allowed.postMessage),
+      closed: value(false),
+      length: value(0),
+      opener: value(null),
+      close: value(allowed.close),
+      focus: value(allowed.focus),
+      blur: value(allowed.blur),
+    });
+    const proxy: Any = windowProxy({
+      current: () => (call('siblingGlobal', id) === true ? handed() : null),
+      across: () => crossing,
+      post: () => postAcross(SIBLING + id),
+      closed: () => false,
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value,
+      quiet: () => false,
+    });
+    proxiedFrames.set(stub, null);
+    proxiedFrames.set(proxy, null);
+    siblings.set(id, proxy);
+    return proxy;
   };
   /**
    * A window of another origin's that this realm reaches by a name the host
@@ -74621,6 +75722,10 @@ export function installDom(
     go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
+    /** A frame of its document's by its name, which a window of another
+     *  origin answers too (HTML 7.2.3.3, its child navigables' target
+     *  names); undefined for none. */
+    named?: (name: string) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
@@ -74683,6 +75788,10 @@ export function installDom(
             key === Symbol.isConcatSpreadable
           ) {
             return undefined;
+          }
+          if (opts.named && typeof key === 'string') {
+            const found = opts.named(key);
+            if (found !== undefined) return found;
           }
           throw blocked();
         },
@@ -74748,6 +75857,10 @@ export function installDom(
         // its frames, this one's among them (`parentFrames`)
         length: () => Number(call('parentFrames')),
         at: siblingAt,
+        named: (name) => {
+          const index = Number(call('parentFrameNamed', name));
+          return index >= 0 ? siblingAt(index) : undefined;
+        },
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),
@@ -75072,6 +76185,15 @@ export function installDom(
   // the element a frame of this page's is, for that frame's `frameElement`
   Object.defineProperty(G, '__frameElement', {
     value: (id: Any) => wrap(Number(id)),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // a frame of this document's, or of one above it, that a name names, for a
+  // frame below whose own documents have none (`openInFrame`)
+  Object.defineProperty(G, '__openInFrame', {
+    value: (name: Any, href: Any, noopener: Any) =>
+      openInFrame(str(name), href == null ? null : str(href), !!noopener),
     writable: false,
     configurable: false,
     enumerable: false,
@@ -75405,7 +76527,12 @@ export function installDom(
       cancelable: true,
     });
     ev.isTrusted = true;
-    if (!dispatch(windowTarget, ev)) return true;
+    const at =
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+      windowTarget;
+    if (!dispatch(at, ev)) return true;
     bridge('log', 'error', `Uncaught (in promise) ${describe(reason).text}`);
     return true;
   });
@@ -75422,7 +76549,13 @@ export function installDom(
       reason,
     });
     ev.isTrusted = true;
-    dispatch(windowTarget, ev);
+    dispatch(
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+        windowTarget,
+      ev,
+    );
     return true;
   });
 
