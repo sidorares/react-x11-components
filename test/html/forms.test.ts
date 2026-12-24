@@ -6155,6 +6155,31 @@ test("a field the page left its look draws no background an animation gives it, 
   }
 });
 
+test("an option is :checked by its selectedness: a list box's first is not, and a drop-down's first in a <div> is", async () => {
+  // WPT's customizable-select/select-size-multiple-new-content: css-select
+  // took the first of a select's own children wherever it has no
+  // `multiple`, so a list box drew its first row selected, which it does
+  // not hold, and an option a <div> wraps was never the default
+  const page = await scriptedPage(
+    '<select id="list" size="5"><option>a</option><option>b</option></select>' +
+      '<select id="drop"><div><option disabled>a</option><option>b</option>' +
+      '<option>c</option></div></select>' +
+      '<select id="marked"><option>a</option><option selected>b</option></select>' +
+      '<select id="many" multiple><option>a</option></select>' +
+      '<input id="box" type="checkbox" checked>' +
+      '<script>' +
+      'const all = [...document.querySelectorAll("option, input")];' +
+      'console.log("R " + all.filter((e) => e.matches(":checked"))' +
+      '  .map((e) => e.closest("select")?.id + ":" + (e.text ?? e.id)).join(" ")' +
+      '  + " | " + getComputedStyle(list.options[0]).backgroundColor);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await page.until('R'),
+    'drop:b marked:b undefined:box | rgba(0, 0, 0, 0)',
+  );
+});
+
 metric("a select's text-transform sizes it and is what it shows", async () => {
   // WPT's html/select/select-capitalize-sizing: a select capitalized was
   // as wide as its option in lower case, and showed it so
