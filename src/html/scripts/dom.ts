@@ -9764,7 +9764,15 @@ export function installDom(
       const end = this._effectEnd();
       const left =
         this._rate > 0 ? (end - cur) / this._rate : cur / -this._rate;
-      if (!Number.isFinite(left) || left < 0) return;
+      if (!Number.isFinite(left)) return;
+      // already past it, its timer cleared before it fired — a change told
+      // late on a busy thread — so due at the next frame, or its finished
+      // state is never updated and its finished promise never settles
+      if (left < 0) {
+        dueAnimations.add(this);
+        wantFrame();
+        return;
+      }
       this._timer = setTimer(
         () => {
           this._timer = 0;
