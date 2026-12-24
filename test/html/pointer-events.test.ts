@@ -225,6 +225,27 @@ test('a pointer’s capture changes hands before its next event, with its bounda
   ]);
 });
 
+test('a promise a lostpointercapture listener settles runs before the capture goes on, and may take out what was to have it', async () => {
+  // HTML 8.1.4.4: the checkpoint after the listener, with the stack empty,
+  // comes before gotpointercapture (WPT's lostpointercapture_remove_setcapture_node)
+  const p = await page(
+    BOXES +
+      LOGS(['gotpointercapture', 'lostpointercapture']) +
+      `<script>
+        const a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');
+        b.addEventListener('pointerdown', (e) => c.setPointerCapture(e.pointerId));
+        c.addEventListener('pointermove', (e) => a.setPointerCapture(e.pointerId), { once: true });
+        c.addEventListener('lostpointercapture', () => Promise.resolve().then(() => a.remove()));
+      </script>`,
+  );
+  await p.move(50, 150);
+  await p.press();
+  await p.move(55, 155);
+  await p.move(60, 160);
+  await p.release();
+  assert.deepEqual(p.log, ['gotpointercapture@c', 'lostpointercapture@c']);
+});
+
 test('a stroke dragged off the window goes on being told, and its release ends it', async () => {
   const p = await page(
     BOXES +
@@ -791,6 +812,148 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   for (const c of codes.reverse()) p.server.injectKey(c, false);
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
+});
+
+test('a number field refuses a sign it could not hold where it goes', async () => {
+  // as Chromium (WPT's number-invalid-scientific-key-events): a `-` at its
+  // start, and a sign straight after an `e` with none after it, and no
+  // other. A second sign after the `e` made the field invalid
+  const p = await page(
+    '<input id="n" type="number" step="any"><script>' +
+      'const n = document.getElementById("n"); n.focus();' +
+      'n.oninput = () => console.log(n.value + "|" + n.validity.valid);' +
+      '</script>',
+  );
+  const LEFT = 0xff51;
+  for (const sym of [0x31, 0x65, 0x2d, 0x31]) await p.key(sym);
+  // after the `e`, where a sign is already: refused
+  await p.key(LEFT);
+  await p.key(LEFT);
+  await p.key(0x2d);
+  // at the start: taken
+  await p.key(LEFT);
+  await p.key(LEFT);
+  await p.key(0x2d);
+  assert.deepEqual(p.log, [
+    '1|true',
+    '|false',
+    '|false',
+    '1e-1|true',
+    '-1e-1|true',
+  ]);
+});
+
+test('a number typed with a trailing dot is the number, and one that is none leaves a required field missing as well as bad', async () => {
+  // WPT's number-constraint-validation: `1.` reads `1`, where it read
+  // nothing and was bad input; and `1.e` in a required field is bad input
+  // and a value missing, where it was only the first
+  const p = await page(
+    '<input id="n" type="number"><input id="r" type="number" required><script>' +
+      'const n = document.getElementById("n"), r = document.getElementById("r");' +
+      'n.oninput = () => console.log("n " + n.value + "|" + n.validity.badInput);' +
+      'r.oninput = () => console.log("r " + r.validity.badInput + "|" + r.validity.valueMissing);' +
+      'n.focus();</script>',
+  );
+  await p.key(0x31);
+  await p.key(0x2e);
+  assert.equal(p.log.at(-1), 'n 1|false');
+  p.log.length = 0;
+  await p.key(0xff09); // Tab to the required one
+  for (const sym of [0x31, 0x2e, 0x65]) await p.key(sym);
+  assert.equal(p.log.at(-1), 'r true|true');
+});
+
+test('a key that would edit a read-only field leaves its caret where it was', async () => {
+  // HTML 4.10.5.2.1 (WPT's selection-readonly-keyboard.tentative): no edit
+  // and no beforeinput. The value stayed and the caret moved on
+  const p = await page(
+    '<input id="r" readonly value="abcdef"><script>' +
+      'const r = document.getElementById("r"); r.focus(); r.setSelectionRange(2, 2);' +
+      'r.addEventListener("beforeinput", () => console.log("beforeinput"));' +
+      'r.addEventListener("keyup", () => console.log(r.value + "|" + r.selectionStart));' +
+      '</script>',
+  );
+  await p.key(0x78); // x
+  await p.key(0xff08); // BackSpace
+  assert.deepEqual(p.log, ['abcdef|2', 'abcdef|2']);
+});
+
+test("a mouse's events at what a disabled control holds stop there, and a pointer's and an auxclick go on", async () => {
+  // whatwg/html#2368, as Chromium has it (WPT's
+  // disabled-event-dispatch.tentative): the press, the release and the
+  // click reach the child and neither the control nor what is around it;
+  // a form-associated custom element is a control. They went all the way
+  const types = ['pointerdown', 'mousedown', 'mouseup', 'click', 'auxclick'];
+  const listen = (id: string) =>
+    `for (const n of ${JSON.stringify(types)}) document.getElementById('${id}').addEventListener(n, () => console.log(n + '@${id}'));`;
+  const p = await page(
+    '<style>body{margin:0}button,my-c{display:block;width:200px;height:100px;' +
+      'margin:0;padding:0;border:0}span{display:block;width:100px;height:50px}</style>' +
+      '<div id="parent"><button id="b" disabled><span id="bc">x</span></button>' +
+      '<my-c id="m" disabled><span id="mc">x</span></my-c></div>' +
+      `<script>customElements.define('my-c', class extends HTMLElement { static formAssociated = true; });` +
+      `${listen('parent')}${listen('b')}${listen('bc')}${listen('m')}${listen('mc')}</script>`,
+  );
+  for (const [y, inner, control] of [
+    [50, 'bc', 'b'],
+    [120, 'mc', 'm'],
+  ] as const) {
+    await p.move(20, y);
+    p.log.length = 0;
+    await p.press();
+    await p.release();
+    assert.deepEqual(
+      p.log,
+      [
+        `pointerdown@${inner}`,
+        `pointerdown@${control}`,
+        'pointerdown@parent',
+        `mousedown@${inner}`,
+        `mouseup@${inner}`,
+        `click@${inner}`,
+      ],
+      control,
+    );
+    // on the control itself, past its child (a button centres what it
+    // holds): no mouse's event, but an auxclick
+    await p.move(150, y);
+    p.log.length = 0;
+    await p.press(2);
+    await p.release(2);
+    assert.deepEqual(
+      p.log,
+      [
+        `pointerdown@${control}`,
+        'pointerdown@parent',
+        `auxclick@${control}`,
+        'auxclick@parent',
+      ],
+      `${control}, its middle button`,
+    );
+  }
+});
+
+test("click() on an input with a picker spends the user's activation", async () => {
+  // HTML 6.5.5, "show the picker, if applicable" (WPT's click-user-gesture):
+  // it kept the activation for whatever came next
+  const p = await page(
+    '<style>body{margin:0}#b{width:100px;height:50px}</style>' +
+      '<button id="b">b</button><script>' +
+      'document.getElementById("b").onclick = () => {' +
+      '  const r = [];' +
+      '  for (const t of ["text", "date"]) {' +
+      '    const i = document.createElement("input"); i.type = t;' +
+      '    const before = navigator.userActivation.isActive;' +
+      '    i.click();' +
+      '    r.push(t + ":" + before + ">" + navigator.userActivation.isActive);' +
+      '  }' +
+      '  console.log(r.join(","));' +
+      '};</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['text:true>true,date:true>false']);
 });
 
 test('a popover that is fullscreen cannot be shown as a popover', async () => {
