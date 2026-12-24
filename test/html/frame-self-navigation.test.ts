@@ -172,3 +172,120 @@ test("a frame's initial about:blank its location reloads is loaded again, though
   }
   assert.deepEqual(logs, ['reloaded about:blank true']);
 });
+
+test("a frame window's eval runs with the frame's names, so location.replace in it sends the frame and not the page", async () => {
+  const logs: string[] = [];
+  const sent: string[] = [];
+  const navigated: string[] = [];
+  const result = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var i = document.createElement("iframe");' +
+        'document.body.appendChild(i);' +
+        'var w = i.contentWindow;' +
+        'console.log([w.eval("window") === w, w.eval("self") === w,' +
+        '  w.eval("document") === i.contentDocument, w.eval(3), w.eval("1 + 1"),' +
+        '  w.eval("eval") === eval].join(" "));' +
+        'i.addEventListener("load", function () {' +
+        '  console.log("frame " + w.location.href + " page " + location.href);' +
+        '}, { once: true });' +
+        'w.eval("location.replace(\\"next.html\\")");' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        navigate: (url: string) => void navigated.push(url),
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          sent.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<p>next',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('frame')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.equal(logs[0], 'true true true 3 2 true');
+  assert.deepEqual(
+    logs.filter((l) => l.startsWith('frame')),
+    [
+      'frame https://example.test/next.html page https://example.test/page.html',
+    ],
+  );
+  assert.deepEqual(navigated, []);
+  result.unmount();
+});
+
+test("a form a page's script submits in a frame's about:blank before the page lays the frame out still sends its frame there", async () => {
+  const logs: string[] = [];
+  const sent: string[] = [];
+  const result = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        // a first frame, loaded and taken out: the second is put in at its
+        // `load`, before any layout has a view drawn over it
+        'var g = document.createElement("iframe");' +
+        'g.src = "first.html";' +
+        'g.onload = function () { g.remove(); second(); };' +
+        'document.body.appendChild(g);' +
+        'function second() {' +
+        '  var f = document.createElement("iframe");' +
+        '  f.addEventListener("load", function () {' +
+        '    var doc = f.contentDocument, form = doc.body.appendChild(doc.createElement("form"));' +
+        '    var submit = form.appendChild(doc.createElement("input"));' +
+        '    form.action = "https://example.test/posted"; form.method = "POST";' +
+        '    submit.type = "submit"; submit.click();' +
+        '    f.addEventListener("load", function () {' +
+        '      console.log("landed " + f.contentDocument.body.textContent);' +
+        '    }, { once: true });' +
+        '  }, { once: true });' +
+        '  document.body.appendChild(f);' +
+        '}' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          sent.push(`${request.method} ${request.url}`);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: request.url.endsWith('/posted') ? '<p>posted' : '<p>first',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('landed')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.ok(
+    sent.includes('POST https://example.test/posted'),
+    `sent: ${sent.join(', ')}`,
+  );
+  assert.deepEqual(
+    logs.filter((l) => l.startsWith('landed')),
+    ['landed posted'],
+  );
+  result.unmount();
+});

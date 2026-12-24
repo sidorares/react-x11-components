@@ -65,6 +65,17 @@ test('innerText keeps each segment break pre-line keeps, one a text node ends wi
   assert.deepEqual(out, ['two\n\nthree', 'abc\ndef']);
 });
 
+test('innerText reads no character for a collapsed space a line may break at after nowrap text', async () => {
+  // the space after a `nowrap` element's own collapses, and a line may
+  // break where it was (CSS Text 3, 4.1.1): the space of no advance the
+  // drawn text holds for it is no text of the page's
+  const out = await innerTexts([
+    '<div id="t"><span style="white-space:nowrap">12345 </span> 67890</div>',
+    '<div id="t"><span style="white-space:nowrap">a </span> <span style="white-space:nowrap">b </span> c</div>',
+  ]);
+  assert.deepEqual(out, ['12345 67890', 'a b c']);
+});
+
 test('innerText leaves out what is hidden or not rendered', async () => {
   const out = await innerTexts([
     '<div>123<span style="display:none">abc</span></div>',
@@ -74,6 +85,25 @@ test('innerText leaves out what is hidden or not rendered', async () => {
     '<div><details><summary>abc</summary>123</details></div>',
   ]);
   assert.deepEqual(out, ['123', '123', 'abc', '', 'abc']);
+});
+
+test("innerText of an element in a frame's document is what the frame's view draws of it", async () => {
+  // a frame's document with no realm of its own is the page realm's, and
+  // its elements read their text content where the page's view was asked
+  // (WPT's shadow-dom/declarative/declarative-shadow-dom-write-to-iframe)
+  const page = await scriptedPage(
+    '<iframe srcdoc="<div>\n  <p>one</p>\n  <p>two</p>\n</div>' +
+      '<section>\n <template shadowrootmode=open><slot></slot></template>\n <b>slotted</b>\n</section>"></iframe>' +
+      '<script>onload = () => {' +
+      '  const doc = document.querySelector("iframe").contentDocument;' +
+      '  console.log("text " + JSON.stringify([doc.querySelector("div").innerText, doc.querySelector("section").innerText]));' +
+      '};</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('text')), [
+    'one\n\ntwo',
+    'slotted',
+  ]);
+  page.result.unmount();
 });
 
 test("innerText keeps an inline-block's edges its own and the spaces beside it", async () => {

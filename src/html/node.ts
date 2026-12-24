@@ -335,6 +335,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -407,6 +408,7 @@ import type {
   AtomicPlacement,
   LineBox,
   LineText,
+  Marker,
   ReplacedKind,
   TextLayoutLike,
   TransitionTree,
@@ -714,6 +716,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -877,6 +880,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -2606,6 +2612,55 @@ export class HtmlViewNode extends Node {
 
   private _props(): HtmlViewProps {
     return this.props as unknown as HtmlViewProps;
+  }
+
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
   }
 
   // --- units ----------------------------------------------------------------
@@ -5969,6 +6024,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -11614,6 +11674,30 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y, origin);
     const at = tree && this._unitsAt(local.x, local.y, origin);
     return tree && at !== null ? pointOfUnit(tree, at) : null;
+  }
+
+  /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
   }
 
   /**
@@ -29696,6 +29780,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
+      p.textTransform !== q.textTransform ||
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
@@ -30823,6 +30908,21 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** Whether a point is on an outside marker: its image, or its text's
+ *  layout, where it was set. */
+function onMarker(marker: Marker, x: number, y: number): boolean {
+  const width = marker.image?.width ?? marker.layout?.width ?? 0;
+  const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  return (
+    width > 0 &&
+    height > 0 &&
+    x >= marker.x &&
+    x < marker.x + width &&
+    y >= marker.y &&
+    y < marker.y + height
+  );
+}
+
 /** The deepest element box containing a document-space point. */
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
@@ -31240,6 +31340,17 @@ function deepestAt(
     // lost the hover in the frame it left the pointer and slid back.
     const named = child.el ?? GENERATED_FROM.get(child) ?? null;
     if (own && named && clipped.length === 0) {
+      const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
+      take(named, style, key, false, null, child);
+    } else if (
+      named &&
+      clipped.length === 0 &&
+      child.marker &&
+      onMarker(child.marker, x, y)
+    ) {
+      // an outside marker is drawn past its item's box, and is its item's
+      // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
+      // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
     }
@@ -33336,6 +33447,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and
