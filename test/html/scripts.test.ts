@@ -8521,6 +8521,22 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("document.open() sets a frame document's URL to the entry document's, its fragment null", async () => {
+  // HTML 8.4.2, step 12 (WPT's url-fragment.window)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'location.hash = "heya";' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'document.getElementById("out").textContent = d.URL;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    PAGE,
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
