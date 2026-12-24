@@ -423,6 +423,11 @@ function initialLetter(word: string): string | null {
   const atLeastOne = (w: string): boolean =>
     MATH.test(w) || (NUMBER.test(w) && Number(w) >= 1);
   if (!numbers.every(atLeastOne)) return null;
+  // the sink is a whole number of lines (CSS Inline 3, 7.2; WPT's
+  // initial-letter-invalid)
+  if (numbers.length === 2 && !MATH.test(numbers[1])) {
+    if (!/^\+?\d+$/.test(numbers[1])) return null;
+  }
   return [...numbers, ...sinks].join(' ');
 }
 

@@ -410,6 +410,30 @@ const countFromOneComputed = (v: string, ctx: UnitContext): string => {
   return String(Math.max(1, Math.round(n ?? 1)));
 };
 
+/** `initial-letter` computed: a math function the number it comes to, the
+ *  size at least 1 and the sink a whole number of 1 or more, rounded as an
+ *  integer is (CSS Inline 3, 7.2; WPT's initial-letter-computed). */
+const initialLetterComputed = (v: string, ctx: UnitContext): string => {
+  if (!v.includes('(')) return v;
+  const words = v.split(/\s+(?![^(]*\))/);
+  let count = 0;
+  return words
+    .map((w) => {
+      if (w === 'drop' || w === 'raise') return w;
+      count += 1;
+      if (!MATH_FUNCTION.test(w)) return w;
+      const n =
+        parseMathNumberWith(w, (token) => {
+          const len = parseLength(token, ctx);
+          return typeof len === 'number' ? len / ctx.scale : null;
+        }) ?? 1;
+      return count === 1
+        ? String(Math.max(1, n))
+        : String(Math.max(1, Math.floor(n + 0.5)));
+    })
+    .join(' ');
+};
+
 /**
  * `text-fit` (CSS Text 5, 2): `[ none | grow | shrink ] [ consistent |
  * per-line | per-line-all ]? <percentage>?`, in that order, the percentage
@@ -738,10 +762,10 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
     // nothing lays a letter out by it yet, and a page reads it as it computes
     // (CSS Inline 3, 7.2; WPT's various-values-important)
-    'initial-letter': own(
-      'normal',
-      (v) => GRAMMARS['initial-letter'](v.trim()) ?? null,
-    ),
+    'initial-letter': {
+      ...own('normal', (v) => GRAMMARS['initial-letter'](v.trim()) ?? null),
+      computed: initialLetterComputed,
+    },
     // read where MathML lays a formula out (`layout/math.ts`): `compact`
     // sets fractions and limits tighter and keeps a large operator its own
     // size, and `math-shift: compact` raises a superscript less (MathML

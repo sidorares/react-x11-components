@@ -6943,6 +6943,18 @@ test('initial-letter computes as written, a size and a sink, and normal where it
   assert.equal(take('123'), '123');
   assert.equal(take('3 DROP'), '3 drop');
   assert.equal(take('0.5'), null);
+  // the sink is a whole number of lines (WPT's initial-letter-invalid)
+  assert.equal(take('1 1.5'), null);
+  assert.equal(take('1.5 2'), '1.5 2');
+  // and a math function computes to the number it comes to, the sink
+  // rounded as an integer is (WPT's initial-letter-computed and
+  // initial-letter-sign-function)
+  const computed = PASSIVE['initial-letter'].computed!;
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  assert.equal(computed('1.23 calc(45.6)', ctx), '1.23 46');
+  assert.equal(computed('calc(sign(1rem - 1px) * 1.5)', ctx), '1.5');
+  assert.equal(computed('calc(2 * 1.5) drop', ctx), '3 drop');
+  assert.equal(computed('1.23 raise', ctx), '1.23 raise');
 });
 
 test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
