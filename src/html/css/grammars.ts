@@ -176,11 +176,29 @@ function textDecorationLine(word: string): string | null {
   return words && inOrder(words, DECORATION_LINES);
 }
 
+/** What `text-decoration` sets each of its longhands to, as each is
+ *  written back: what it does not name at its initial value. */
+export interface TextDecorationParts {
+  line: string;
+  thickness: string;
+  style: string;
+  color: string;
+}
+
 /** `text-decoration` (CSS Text Decoration 4, 2.6): the lines, together,
  *  a style, a colour and a thickness, each at most once and in any order,
  *  written back lines, thickness, style, colour, each left out where it is
  *  at its initial value, and `none` where all of them are. */
 function textDecoration(word: string): string | null | undefined {
+  const parts = textDecorationParts(word);
+  return parts ? textDecorationText(parts) : parts;
+}
+
+/** `text-decoration` read into its longhands' values; null where it is
+ *  no value of it, undefined where a function in it is not judged here. */
+export function textDecorationParts(
+  word: string,
+): TextDecorationParts | null | undefined {
   const words = splitValue(word);
   const lines: string[] = [];
   let lineAt = -1;
@@ -219,15 +237,23 @@ function textDecoration(word: string): string | null | undefined {
     } else return w.includes('(') ? undefined : null;
   }
   if (!words.length) return null;
-  const parts = [
-    lines.length && lines[0] !== 'none'
-      ? inOrder(lines, DECORATION_LINES) || lines[0]
-      : null,
-    thickness === 'auto' ? null : thickness,
-    style === 'solid' ? null : style,
-    color === 'currentcolor' ? null : color,
+  return {
+    line: lines.length ? inOrder(lines, DECORATION_LINES) || lines[0] : 'none',
+    thickness: thickness ?? 'auto',
+    style: style ?? 'solid',
+    color: color ?? 'currentcolor',
+  };
+}
+
+/** `text-decoration` written back from its longhands' values. */
+export function textDecorationText(parts: TextDecorationParts): string {
+  const written = [
+    parts.line === 'none' ? null : parts.line,
+    parts.thickness === 'auto' ? null : parts.thickness,
+    parts.style === 'solid' ? null : parts.style,
+    parts.color === 'currentcolor' ? null : parts.color,
   ];
-  return parts.filter(Boolean).join(' ') || 'none';
+  return written.filter(Boolean).join(' ') || 'none';
 }
 
 /** `text-overflow` (CSS Overflow 4, 4.1): one or two of `clip`,

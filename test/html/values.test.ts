@@ -3265,10 +3265,9 @@ test('the longhands font cannot say read back as all three engines compute them'
       'font-synthesis',
       'weight style small-caps position',
     ],
-    // `font-width`, `font-stretch`'s own name now, and a calculation held
-    // to nought
+    // `font-width`, `font-stretch`'s own name now, which the page's realm
+    // reads it by, and a calculation held to nought
     ['font-width: ultra-condensed', 'font-width', '50%'],
-    ['font-width: ultra-condensed', 'font-stretch', '50%'],
     ['font-stretch: calc(-100%)', 'font-width', '0%'],
   ];
   const { node } = await render(
@@ -6042,6 +6041,31 @@ test('the anchor positioning properties take their grammars, and anchor() and an
   );
 });
 
+test('el.style keeps text-decoration as its four longhands', () => {
+  // CSSOM 6.7: the shorthand sets its lines, thickness, style and colour,
+  // what it leaves out at its initial value, and reads back from them
+  // (WPT's text-decoration-shorthand)
+  const kept = (value: string) =>
+    new Map(expandShorthand('text-decoration', value));
+  const back = (map: Map<string, string>) =>
+    composeShorthand('text-decoration', (n) => map.get(n) ?? null);
+  const all = kept('overline from-font dotted green');
+  assert.deepStrictEqual(Object.fromEntries(all), {
+    'text-decoration-line': 'overline',
+    'text-decoration-thickness': 'from-font',
+    'text-decoration-style': 'dotted',
+    'text-decoration-color': 'green',
+  });
+  assert.strictEqual(back(all), 'overline from-font dotted green');
+  const lines = kept('double overline underline');
+  assert.strictEqual(lines.get('text-decoration-line'), 'underline overline');
+  assert.strictEqual(lines.get('text-decoration-thickness'), 'auto');
+  assert.strictEqual(lines.get('text-decoration-color'), 'currentcolor');
+  assert.strictEqual(back(lines), 'underline overline double');
+  assert.strictEqual(back(kept('solid')), 'none');
+  assert.strictEqual(back(kept('inherit')), 'inherit');
+});
+
 test('getComputedStyle reads the anchor positioning properties, a logical position-area said with start and end', async () => {
   const { node } = await render(
     '<div id="a" style="position-area: inline-start block-end; anchor-scope: all;' +
@@ -6475,18 +6499,25 @@ const readsAsChromiumMeans = (
   Number(read).toPrecision(6) === Number(value).toPrecision(6);
 
 /** What of `expected` a computed style reads otherwise, one line a read. */
+/** A legacy name's longhand, which the host's record holds it under: the
+ *  page's realm reads the alias as it (`COMPUTED_ALIASES`). */
+const RECORD_NAMES: Readonly<Record<string, string>> = {
+  'font-stretch': 'font-width',
+};
+
 function readsApart(
   label: string,
   read: Record<string, string>,
   expected: Readonly<Record<string, string>>,
 ): string[] {
   if (APART_FROM_CHROMIUM.has(label)) return [];
+  const got = (name: string): string => read[RECORD_NAMES[name] ?? name];
   return Object.entries(expected)
     .filter(
       ([name, value]) =>
-        read[name] !== value && !readsAsChromiumMeans(name, value, read[name]),
+        got(name) !== value && !readsAsChromiumMeans(name, value, got(name)),
     )
-    .map(([name, value]) => `${label}: ${name} ${read[name]}, not ${value}`);
+    .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
 
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
