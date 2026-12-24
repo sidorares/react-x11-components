@@ -4648,6 +4648,32 @@ test("a quirks document's line of a <br> alone is the <br>'s line height, and a 
   );
 });
 
+test("a limited-quirks document's lines take the line height calculation quirk", async () => {
+  // Quirks Mode Standard 3.3 applies in quirks and limited-quirks mode,
+  // the parser's for a transitional or frameset doctype (HTML 13.2.6.4.1):
+  // there was no limited-quirks mode, so such a document's lines kept the
+  // strut (WPT's quirks/blocks-ignore-line-height, "almost standards mode")
+  const source = (doctype: string) =>
+    `${doctype}<html><body style="margin:0;font:20px/1 monospace">` +
+    '<div id="z"><br style="line-height:5px"></div>' +
+    '<div id="i" style="line-height:100px"><span style="line-height:20px">X</span>' +
+    '<br><span style="line-height:40px">X</span></div>' +
+    '</body></html>';
+  const read = async (doctype: string) => {
+    const { node } = await render(source(doctype), 400, { scripting: true });
+    const el = view(node);
+    const out = ['z', 'i'].map((id) => Math.round(boxOf(el, id).height));
+    cleanup();
+    return out;
+  };
+  for (const doctype of [
+    '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">',
+    '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "">',
+  ]) {
+    assert.deepStrictEqual(await read(doctype), [5, 60], doctype);
+  }
+});
+
 test("a percentage of a vertical canvas's block size does not compress it at its narrowest", async () => {
   // css-sizing/intrinsic-percent-replaced-029 and -030 (csswg-drafts#12133):
   // its width is its block size, so a percentage of it leaves the canvas

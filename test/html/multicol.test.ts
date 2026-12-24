@@ -157,6 +157,22 @@ test('column-rule is drawn down the gaps between the columns that hold something
   );
 });
 
+test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
+  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
+  // its narrowest is the least of its content and its column-width, and at
+  // its widest the most of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article id="min" style="width:min-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>' +
+      '<article id="max" style="width:max-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
+});
+
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
   const columns = async (style: string) => {
     const { node } = await render(
@@ -3882,22 +3898,6 @@ test('a fixed box in a relative box in a transformed one in columns is cut where
   );
 });
 
-test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
-  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
-  // its narrowest is the least of its content and its column-width, and at
-  // its widest the most of them
-  const { node } = await render(
-    '<style>body{margin:0}</style>' +
-      '<article id="min" style="width:min-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>' +
-      '<article id="max" style="width:max-content;column-width:80px">' +
-      '<div style="width:100px">a</div></article>',
-  );
-  const el = view(node);
-  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
-  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
-});
-
 test('a container with a huge column count, or no width to speak of, is laid out by the columns that hold something', async () => {
   // WPT's css-multicol/file-control-crash asks for a billion columns of
   // every element: a list of them was more than the heap holds. Every
@@ -4144,6 +4144,25 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test('what runs on out of a spanner in a multicol container the columns about it cut goes on in the columns after', async () => {
+  // WPT's css-multicol/spanner-fragmentation-004: the spanner's content
+  // past its own height is in the strip of the columns about the
+  // container, and goes on at the top of the next of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:50px">' +
+      '<div style="height:100px"></div>' +
+      '<div id="c" style="height:100px"></div></div>' +
+      '<div style="column-span:all;height:10px"></div>' +
+      '<div style="height:80px"></div>' +
+      '</div></div>',
+  );
+  const c = boxOf(view(node), 'c');
+  assert.deepStrictEqual([c.x, c.y, c.height], [50, 0, 100]);
+});
 
 test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
   // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
