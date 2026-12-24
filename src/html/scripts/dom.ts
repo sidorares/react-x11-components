@@ -62308,12 +62308,15 @@ export function installDom(
     }
     return any ? JSON.stringify(state) : undefined;
   };
-  /** The state the entry kept put back where a traversal made the
+  /** The state the entry kept put back where a traversal or a reload made the
    *  document again, through the controls' own setters, which tell no
    *  `input` and no `change`. */
   const restoreFormState = (): void => {
     const s = pageSession.session;
-    if (!s.host || s.arrived?.type !== 'traverse') return;
+    // a step back or forward to it, or a reload of it, as Chrome and
+    // Firefox put a reloaded document's controls back
+    const how = s.arrived?.type;
+    if (!s.host || (how !== 'traverse' && how !== 'reload')) return;
     const json = currentOf(s).form;
     if (!json) return;
     let state: Record<string, Any>;
@@ -74865,7 +74868,7 @@ export function installDom(
     // it: what autofocus does not take the focus from, even once it is
     // taken out (`DomHost._autofocusFlush`)
     if (state === 'interactive' && !told) call('noteTarget');
-    // what its controls held as it was left, where a traversal made the
+    // what its controls held as it was left, where a traversal or a reload made the
     // document again (HTML 7.4.1, "persisted user state"): the parse has
     // made every control, and nothing is told of it
     if (state === 'interactive' && !told) restoreFormState();
