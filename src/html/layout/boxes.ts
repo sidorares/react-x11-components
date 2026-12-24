@@ -1062,6 +1062,12 @@ export const STICKY_SIZES = new WeakMap<
  *  the clearance in (`elementRect`). Only the blocks that had clearance. */
 export const CLEARED_FROM = new WeakMap<Box, number>();
 
+/** Where a float the columns pushed to the next column's top would have
+ *  started without the push, its margin box's top (`pushedToNextColumn`):
+ *  the room between is the strip's to break in, and no part of what the
+ *  float is in starts with it. Only the floats so pushed. */
+export const PUSHED_FROM = new WeakMap<Box, number>();
+
 /**
  * One piece of a block that a column break falls inside (CSS Multi-column
  * 1): its border box in one column, as far as the box goes in it, and where
@@ -7893,7 +7899,7 @@ function numberAttr(el: Element, name: string): number | null {
  * the language it is in where that is one with rules of its own
  * (`tailoredLanguage`), then its width and its kana.
  */
-function transformText(
+export function transformText(
   text: string,
   transform: ComputedStyle['textTransform'],
   lettered = false,
