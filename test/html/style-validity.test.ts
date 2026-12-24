@@ -720,6 +720,9 @@ test("a legacy name alias is its property's under either name, and written under
     ['-webkit-appearance', 'appearance'],
     // and CSS Text 3, 5.5's (WPT's word-wrap-alias)
     ['word-wrap', 'overflow-wrap'],
+    // and the Compatibility Standard's (WPT's
+    // custom-elements/reactions/CSSStyleDeclaration)
+    ['-webkit-filter', 'filter'],
   ];
   const page = await scriptedPage(
     `<div id="e"></div><script>

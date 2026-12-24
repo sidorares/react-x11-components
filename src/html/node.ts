@@ -124,6 +124,7 @@ import {
   feImageUrlOf,
   isSvgImage,
   indicatedElement,
+  isDropDown,
   isElement,
   isForeign,
   isClassicScriptType,
@@ -335,6 +336,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -878,6 +880,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -2609,6 +2614,55 @@ export class HtmlViewNode extends Node {
     return this.props as unknown as HtmlViewProps;
   }
 
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
+  }
+
   // --- units ----------------------------------------------------------------
   //
   // The whole pipeline — the cascade's lengths, the box tree, the paint, the
@@ -4146,6 +4200,32 @@ export class HtmlViewNode extends Node {
       if (first && this.revealSkipped(first)) revealed = true;
     }
     if (revealed) t.sought = null;
+  }
+
+  /**
+   * The `hidden="until-found"` element whose text holds where a text
+   * directive not found yet starts, which the page's realm reveals (HTML's
+   * ancestor revealing algorithm, `beforematch` and all) before the search
+   * is asked again: what it holds has no boxes until then, and the search
+   * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
+   * content hidden until found). Null where there is none.
+   */
+  textFragmentHidden(): Element | null {
+    const t = this._targetText;
+    if (!t?.directives.length || t.ranges.every(Boolean)) return null;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .map((d) => foldQuery(d.start).trim())
+      .filter(Boolean);
+    if (!wanted.length) return null;
+    const found = findOne(
+      (el) =>
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
+        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+      this._source.document.children,
+      true,
+    );
+    return found ?? null;
   }
 
   /**
@@ -5970,6 +6050,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -13382,11 +13467,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
     }
-    // a customizable select's picker (CSS UI 4), of any select, as Chrome
-    // answers it: what its rules make of it, inheriting from the select,
-    // and never the select's own style, whose `appearance` is not its
-    if (pseudo === 'picker(select)') {
+    // a customizable select's picker (CSS UI 4), of a select drawn as a
+    // drop-down, as Chrome answers it: what its rules make of it,
+    // inheriting from the select, and never the select's own style, whose
+    // `appearance` is not its. A list box, by its `size` or `multiple`, has
+    // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
+    if (pseudo === 'picker(select)' && !isDropDown(element)) {
       if (tagOf(element) !== 'select') return null;
+    } else if (pseudo === 'picker(select)') {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -13418,7 +13506,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.backdropStyleFor(element, style);
       return cssomStyle(own, this._scale, null, computed, true);
     }
-    if (pseudo && pseudo !== 'file-selector-button') return null;
+    // a file input's button, and a list box's picker, which it has none
+    // of, read as the element itself
+    if (
+      pseudo &&
+      pseudo !== 'file-selector-button' &&
+      pseudo !== 'picker(select)'
+    )
+      return null;
     let box = this._measuredBoxOf(tree, element)?.box ?? null;
     // a box a script's animation has resized since it was laid out is laid
     // out again first: the box answers its used size, and a page that seeks
@@ -27799,7 +27894,7 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
-      askImage: (url, box) => {
+      askImage: (url, box, markup) => {
         const element = box.el ?? GENERATED_FROM.get(box);
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
@@ -27812,7 +27907,11 @@ export class HtmlViewNode extends Node {
             this._imagePainted(new Set([element]));
             return;
           }
-          this._resources.request({ url, kind: 'image', element }, true, true);
+          this._resources.request(
+            { url, kind: 'image', element, ...(markup && { markup: true }) },
+            true,
+            true,
+          );
         };
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
@@ -33360,6 +33459,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and
