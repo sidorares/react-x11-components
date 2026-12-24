@@ -18970,6 +18970,11 @@ export function installDom(
         );
       }
       call('setFiles', this._id, JSON.stringify(given));
+      // its selected files are the File objects it was given, which the
+      // getter and the entry list hand back (HTML 4.10.5.4): made again
+      // from what the host holds, `formData.get()` answered another File
+      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
       if (!selectsAll(this)) return;
