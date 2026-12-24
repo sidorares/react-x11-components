@@ -1452,6 +1452,31 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test("a window held across its frame's removal is still the window of the document it had", async () => {
+  // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
+  // window it was (WPT's the-window-object/document-attribute.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () {' +
+      '  var w = f.contentWindow, d = f.contentDocument, r = [w.document === d];' +
+      '  f.remove(); r.push(w.document === d, f.contentWindow);' +
+      "  setTimeout(function () { r.push(w.document === d); document.getElementById('out').textContent = r.join('|'); }, 20);" +
+      '};' +
+      'f.src = "b.html"; document.body.append(f);' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'true|true||true',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
@@ -1582,6 +1607,36 @@ test("what a box decides in a written frame's document is read as the view that 
       (t) => t !== '',
     ),
     '40px',
+    logs.join('\n'),
+  );
+});
+
+test("a length the cascade resolves in a frame's document is read as an animation a page sought fills it, before the view lays it out again", async () => {
+  // the view's box is from its last layout, which a page's seek since has
+  // not been laid out into: a length the cascade worked out is read from
+  // it (WPT's css-animations/responsive/fill-forwards-viewport-units)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:200px;height:200px" srcdoc="' +
+      '<style>@keyframes g { from { width: 10vw } to { width: 50vw } }' +
+      ' #t { width: 0; height: 10px; animation: g 100s forwards linear }</style>' +
+      '<div id=t></div>"></iframe><script>' +
+      'document.getElementById("f").onload = async function () {' +
+      '  var w = this.contentWindow, t = this.contentDocument.getElementById("t");' +
+      '  var a = t.getAnimations()[0];' +
+      '  a.currentTime = 100000; await a.finished;' +
+      '  await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });' +
+      '  document.getElementById("out").textContent = w.getComputedStyle(t).width;' +
+      '};' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '100px',
     logs.join('\n'),
   );
 });
@@ -15048,6 +15103,34 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("a dialog closed gives the focus back where the focus is in it in the flat tree, a shadow tree's or slotted", async () => {
+  // whatwg/html#8904 (WPT's dialog-focus-previous-outside): a button in a
+  // shadow tree in the dialog, or slotted into a dialog in a shadow tree.
+  // The focus stayed where it was
+  const doc = await hosted(
+    `<p id="out"></p><button id="b2">b2</button>
+     <dialog id="d"><div id="dh"><template shadowrootmode="open"><button>in</button></template></div></dialog>
+     <div id="h2"><template shadowrootmode="open"><dialog><slot></slot></dialog></template><button id="hb">hb</button></div>
+     <script>
+       const b2 = document.getElementById('b2');
+       const d = document.getElementById('d');
+       const r = [];
+       b2.focus(); d.show();
+       document.getElementById('dh').shadowRoot.querySelector('button').focus();
+       d.close();
+       r.push(document.activeElement.id);
+       const d2 = document.getElementById('h2').shadowRoot.querySelector('dialog');
+       b2.focus(); d2.show();
+       document.getElementById('hb').focus();
+       d2.close();
+       r.push(document.activeElement.id);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'b2|b2', doc.logs.join('\n'));
+});
+
 test("an option in a wrapper is a select's placeholder label option, and one in a disabled optgroup's wrapper is passed over", async () => {
   // whatwg/html#12892 (WPT's placeholder-label-option-wrapper): the first
   // option in no optgroup, wrapped or not, with no value, is the
@@ -18914,6 +18997,34 @@ test("an animation frame callback a frame's event asks for runs in that frame, b
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'frame|timer',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an animation frame callback runs after the finish events its rendering update queued, whatever timer came due meanwhile', async () => {
+  // the callbacks are the rest of the update and go ahead of the page's
+  // timers, never ahead of what the update queued before them: the frame
+  // callback that first sees the animation finished has heard its finish
+  // event (WPT's update-and-send-events)
+  const doc = await hosted(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), heard = false, n = 0;' +
+      'var busy = setInterval(function () { n++; }, 0);' +
+      'var done = function (t) { clearInterval(busy);' +
+      '  document.getElementById("out").textContent = t; };' +
+      'requestAnimationFrame(function () {' +
+      '  var a = d.animate({ opacity: [0, 1] }, 1), frames = 0;' +
+      '  a.onfinish = function () { heard = true; };' +
+      '  (function wait() { requestAnimationFrame(function () {' +
+      '    if (a.playState === "finished") done(heard ? "heard" : "not yet");' +
+      '    else if (++frames > 60) done("never finished");' +
+      '    else wait(); }); })();' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'heard',
     doc.logs.join('\n'),
   );
 });

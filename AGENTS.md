@@ -2998,6 +2998,12 @@ keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
 
+**A flex or grid fieldset places its rendered legend as a block one does**
+(`legendToPlace`, `placeLegend`), and its items are what else it holds:
+`layoutFlex` and `layoutGrid` leave the legend out (`legendPlacedIn`).
+**Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
+the legend is laid out twice, in the border and among them.
+
 **A fieldset is laid out as a block container whatever `display` it is
 given, and reads back the one it was given** (`settleFieldset`,
 `displayAsWritten`): the used value is the block container's and the
@@ -3527,7 +3533,10 @@ The host's `nav` check asks the running realm's policies first
 (`incumbentEntries`), where its violation is told, then the window's own,
 and the window's realm asks it whatever policies it has itself. **Anything
 new that checks a navigation's CSP from the realm of the window navigated
-asks whose code is running.**
+asks whose code is running.** And whether it runs at all is same
+origin-domain, not same origin (`_javascriptSent`): a frame of another
+origin whose document set the `document.domain` the page set is one the
+page's `javascript:` URL runs in.
 
 **A frame's first `javascript:` URL holds its `about:blank`'s `load` until
 it has run** (`_javascriptLoads`, `javascriptRan`, HTML 4.8.5), and runs in
@@ -5185,6 +5194,13 @@ origin. An inside one is in the line, and takes them there.
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
+
+**What a style keeps beside a value, in a `WeakMap` by it, is compared
+with it** (`sameValue`): a `content`'s alternative text is kept by its
+items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two
+values only where `sameValue` asks the map too, and a restyle that found
+them the same kept the style without the alternative. **Anything new kept
+beside a style's value, and not in it, is asked in `sameValue`.**
 
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
@@ -8412,7 +8428,13 @@ closes a way out a DOM binding opens by accident:
   window of this realm inherits too, past a named object of its own above
   `Window.prototype`: so the page's answers nothing while a frame's is asked
   (`pageNamesQuiet`), and an index is a frame only on a read whose receiver is
-  the window, as `has` cannot tell the window from `Window.prototype`. A page's request is made a hop at a time in `_fetchFor`, so **anything
+  the window, as `has` cannot tell the window from `Window.prototype`. A
+  frame is a name by its navigable's target name before any element's
+  (`childTargetNames`), which its own document's script may have set in a
+  realm of its own, so the first frame of a name decides, and one of another
+  origin-domain its container does not name so answers nothing; what it
+  answers is kept for the task, since another realm's `window.name` moves no
+  count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
@@ -8501,6 +8523,9 @@ closes a way out a DOM binding opens by accident:
   goes by a document's origin holds. Six things are load-bearing. **`'null'` is
   never another `'null'`**: anything new that compares two origins treats an
   opaque one as no other (`_sameOrigin`, `sameOrigin` in `popups.ts`, `takeNode`),
+  and a document a sandbox takes the origin from has an opaque origin of its
+  own whatever made it (`opaqueOrigin`), or a sandbox's popup is the sandbox's
+  to read,
   and **anything keyed by an origin asks `originless` first**, and refuses, as
   storage, locks, a permission and a device do, or keys it apart, as
   `BroadcastChannel` does: every sandbox and `data:` document serializes to the

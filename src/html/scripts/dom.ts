@@ -8754,8 +8754,11 @@ export function installDom(
           // the rest of the update this one began, ahead of a timer that
           // came due meanwhile: a `setTimeout` a fullscreenchange listener
           // sets runs after the animation frame callback it asks for too
-          // (WPT's element-request-fullscreen-timing)
-          true,
+          // (WPT's element-request-fullscreen-timing), and never ahead of
+          // what the update queued before it: a finish event, a view
+          // transition's ready (WPT's update-and-send-events,
+          // pagereveal-microtask-sequence)
+          'page',
         );
       });
       return;
@@ -17678,6 +17681,18 @@ export function installDom(
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
    *  given back, and `close` told in a task of its own; `source` is the
    *  button that closed it, for its toggle events. */
+  /** Whether `inner` is `outer` or in it in the flat tree: through a
+   *  shadow root to its host, and from a slotted node to its slot. */
+  const flatHolds = (outer: Any, inner: Any): boolean => {
+    for (let at = inner; at;) {
+      if (at === outer) return true;
+      at =
+        at.assignedSlot ??
+        at.parentNode ??
+        (at instanceof ShadowRoot ? at.host : null);
+    }
+    return false;
+  };
   const closeDialog = (
     el: Any,
     result: string | null,
@@ -17704,7 +17719,9 @@ export function installDom(
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
       const active = focusedIn(document);
-      if (wasModal || (active && el.contains(active))) previous.focus();
+      // in the dialog in the flat tree: in a shadow tree in it, or slotted
+      // into it from outside (whatwg/html#8904)
+      if (wasModal || (active && flatHolds(el, active))) previous.focus();
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
@@ -20955,7 +20972,11 @@ export function installDom(
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
-    return frame && frameDocumentOf(frame) === doc ? frameProxyOf(frame) : null;
+    // a frame taken out of the document discarded its navigable, so its
+    // document has no browsing context and no window (HTML 7.2.3)
+    return frame && frame.isConnected && frameDocumentOf(frame) === doc
+      ? frameProxyOf(frame)
+      : null;
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
@@ -21900,12 +21921,18 @@ export function installDom(
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
+    // a frame taken out of the document discards its navigable, and the
+    // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
+    // with no document was given a new `about:blank`, whose window the
+    // proxy then was (WPT's document-attribute.window)
+    let last: Any = null;
     const current = (): Any => {
-      if (crossLinked.has(frame._id)) return null;
+      if (!frame.isConnected) return last;
+      if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return linked;
+      if (linked) return (last = linked);
       const doc = frameDocumentOf(frame);
-      return doc ? frameWindowOf(doc, frame) : null;
+      return (last = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
@@ -21935,6 +21962,10 @@ export function installDom(
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    // the window it is now, kept for after the frame goes: a proxy taken
+    // and the frame taken out before anything was read through it was
+    // none, which read as another origin's (WPT's settimeout-detached-iframe)
+    if (frame.isConnected) current();
     return proxy;
   };
   /**
@@ -37257,6 +37288,9 @@ export function installDom(
         ]),
         allow: TEXT,
         allowFullscreen: FLAG,
+        // a credentialless iframe (HTML's anonymous iframes), whose document
+        // loads under any embedder policy (`_embedderRefuses`)
+        credentialless: FLAG,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
@@ -41731,7 +41765,10 @@ export function installDom(
    * queued from five timers deep waited 4ms and came after the next one, and
    * a shared worker's test results reached the page before the test had
    * started. An `urgent` one is the scheduler's, which the host runs ahead
-   * of the timers due (`queueScheduled`).
+   * of the timers due (`queueScheduled`); one urgent `'page'` goes ahead of
+   * the page's timers alone, and keeps its place among the tasks the user
+   * agent queued before it: the animation frame callbacks after the finish
+   * events and the promises of the update they are the rest of.
    */
   const setTimer = (
     fn: Any,
@@ -41740,7 +41777,7 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
-    urgent = false,
+    urgent: boolean | 'page' = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -41758,7 +41795,15 @@ export function installDom(
       ms: timeout,
       due: now() + timeout,
     });
-    call('timer', id, timeout, repeat, urgent);
+    // the host's bits: 1 urgent, 4 urgent only ahead of the page's
+    // timers, 2 one of the page's
+    call(
+      'timer',
+      id,
+      timeout,
+      repeat,
+      (urgent === true ? 1 : 0) | (urgent === 'page' ? 4 : 0) | (page ? 2 : 0),
+    );
     return id;
   };
   /** The window's timers, fetches and animation frame callbacks let go of
@@ -66499,6 +66544,23 @@ export function installDom(
    *  no op ran. */
   const fieldShown = (field: Any, since: number): boolean =>
     since === opEpoch || !!call('visible', field._id, false, false, false);
+  /** Whether a number field refuses a sign typed at its caret, as Chromium
+   *  does (crbug.com/428657806): a `-` at its start, before no sign, and
+   *  either sign straight after an `e` with none after it, and no other. A
+   *  `+1e+1` or a `1e-+1` is no number, so a valid field stays one. */
+  const numberRefuses = (field: Any, data: Any): boolean => {
+    if (data !== '+' && data !== '-') return false;
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const text = str(call('fieldText', field._id) ?? '');
+    const { start, end } = fieldSelectionOf(field);
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    if (/^[+-]/.test(after)) return true;
+    if (before === '') return data !== '-';
+    return !/[eE]$/.test(before);
+  };
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
    *  told with what it did. Whether the default goes on. `since` is the
@@ -66512,6 +66574,10 @@ export function installDom(
     // WPT's selection-readonly-keyboard): core's widget has no read-only
     // state of its own, so the key is kept from it, and the caret stays
     if ((field as Any).readOnly) return false;
+    // a sign a number field could not hold where it goes is not typed
+    if (typed.inputType === 'insertText' && numberRefuses(field, typed.data)) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,
@@ -69881,6 +69947,22 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** What `childTargetNames` answered, for the task it was asked in: a
+   *  name a frame's window set comes from another realm, which moves no
+   *  count of this one's. */
+  let targetNamesKept: { task: number; key: string; names: Any[] } | null =
+    null;
+  const childTargetNames = (frames: Any[]): [string, boolean][] => {
+    const key = frames.map((f: Any) => f._id).join(',');
+    if (targetNamesKept?.task !== taskEpoch || targetNamesKept.key !== key) {
+      targetNamesKept = {
+        task: taskEpoch,
+        key,
+        names: JSON.parse(String(call('childTargetNames', key))),
+      };
+    }
+    return targetNamesKept.names;
+  };
   windowNames = (
     base: Any,
     docOf: () => Any,
@@ -69908,6 +69990,23 @@ export function installDom(
       }
       const doc = docOf();
       if (!doc) return undefined;
+      // a child navigable by its target name first, which its document's
+      // own script may have set: the first of a name decides, and one of
+      // another origin-domain its container does not name so answers
+      // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
+      // child navigable target name property set")
+      const frames = framesOf();
+      if (frames.length) {
+        const names = childTargetNames(frames);
+        for (let i = 0; i < frames.length; i++) {
+          const [name, hidden] = names[i] ?? ['', false];
+          if (name !== key) continue;
+          if (hidden) return undefined;
+          const win = childWindowOfFrame(frames[i]);
+          if (win) return win;
+          break;
+        }
+      }
       const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an

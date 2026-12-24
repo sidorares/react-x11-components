@@ -105,6 +105,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
 import type { FontsLike } from './inline.js';
+import { legendPlacedIn } from './fieldset.js';
 
 // `react-x11/yoga` re-exports yoga's own declarations, so the node shape and
 // the enum constants are typed rather than written out here and cast at every
@@ -232,12 +233,14 @@ export function layoutFlex(
   }
 
   const flowing: Box[] = [];
+  const legend = legendPlacedIn(box);
   for (const child of box.children) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
     if (child.outOfFlow) {
       positionOutOfFlow(child, box, ctx, true);
       continue;
     }
+    if (child === legend) continue;
     flowing.push(child);
   }
   // in `order`: Yoga places its children in the order they were given

@@ -1860,6 +1860,39 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test('a frame is a name of the window by the name its own script gave it, and one of another origin by such a name shadows the frames after it', async () => {
+  // HTML 7.2.3.3, "document-tree child navigable target name property set":
+  // the first child of a name decides, and one of another origin-domain
+  // whose container does not name it so answers nothing (WPT's
+  // document-tree-child-browsing-context-name-property-set)
+  const s = await scene(
+    page(`
+      let came = 0;
+      addEventListener('message', () => {
+        if (++came < 2) return;
+        console.log('names', window.spices === undefined, window.fruits === frames[3],
+          window.mine === frames[1]);
+      });
+      for (const [src, name] of [['${PROVIDER}set', ''], ['${APP}mine', ''], ['', 'spices'], ['', 'fruits']]) {
+        const f = document.createElement('iframe');
+        if (name) f.name = name;
+        if (src) f.src = src;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}set`]: page(
+        `window.name = 'spices'; parent.postMessage('up', '*');`,
+      ),
+      [`${APP}mine`]: page(
+        `window.name = 'mine'; parent.postMessage('up', '*');`,
+      ),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('names'), 'true true true');
+});
+
 test("a frame's window.open finds a window of its origin by name and is handed that window, its global reachable", async () => {
   // a frame's realm is no window of the group, so it was never linked to
   // the window it found: a window of its own origin read as one of another
@@ -2037,6 +2070,40 @@ test('document.domain: a page and a frame of its site that both set it reach eac
     await s.until('page'),
     'app.test victim-secret victim-title true',
   );
+});
+
+test('a javascript: URL the page sends a frame of its origin inside a frame of its site runs, where each set the same document.domain', async () => {
+  // HTML, "navigate to a `javascript:` URL": the check is same
+  // origin-domain, which the page and the inner frame are, though the frame
+  // between is of another origin (WPT's
+  // javascript-url-security-check-multi-globals)
+  const s = await scene(
+    page(`
+      document.domain = 'app.test';
+      addEventListener('message', () => {
+        const side = document.querySelector('iframe');
+        const inner = side.contentDocument.querySelector('iframe');
+        inner.onload = () =>
+          console.log('ran', inner.contentDocument.body.textContent);
+        inner.src = "javascript:'test'";
+      }, { once: true });
+      const f = document.createElement('iframe');
+      f.src = '${SUB}side';
+      document.body.append(f);
+    `),
+    {
+      [`${SUB}side`]: page(`
+        document.domain = 'app.test';
+        const f = document.createElement('iframe');
+        f.onload = () => parent.postMessage('up', '*');
+        f.src = '${APP}inner';
+        document.body.append(f);
+      `),
+      [`${APP}inner`]: page(`document.domain = 'app.test';`),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('ran'), 'test');
 });
 
 test("a message a frame posts through its page's window for another frame is from that frame, and the reply comes back to the window it posted to", async () => {
@@ -3347,6 +3414,30 @@ for (const [how, open] of NO_OPENER) {
     assert.equal(s.popups.length, 1);
   });
 }
+
+test("a sandbox's window of no origin of its own is another opaque origin than the sandbox's, out of its reach", async () => {
+  // HTML 7.3.1.2, "creating a new browsing context": a sandbox with no
+  // allow-same-origin makes a new opaque origin, where the window took the
+  // frame's, and its document was the frame's to read (WPT's
+  // sandbox-window-open-srcdoc)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('reached', e.data));
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-popups allow-scripts';
+      frame.srcdoc = \`<script>
+        const w = window.open();
+        let read = 'read';
+        try { w.document; } catch (e) { read = e.name; }
+        parent.postMessage(read, '*');
+      <\\/script>\`;
+      document.body.append(frame);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('reached'), 'SecurityError');
+});
 
 test("a sandbox's window with no allow-scripts keeps them through two documents", async () => {
   const s = await scene(
