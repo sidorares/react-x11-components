@@ -3106,3 +3106,18 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
     assert.strictEqual(await p.until('R'), '0 20 10', mode);
   }
 });
+
+test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
+  // its content down the page is what its frame holds along its lines
+  // (WPT's fieldset min-inline-size): a vertical box `height: 0` came out
+  // 0 tall whatever its `min-height` said
+  const p = await scriptedPage(
+    '<style>fieldset,.d{width:0;height:0;writing-mode:vertical-lr;margin:0;padding:0;border:0}' +
+      '.d{min-inline-size:min-content}.in{width:100px;height:100px}</style>' +
+      '<fieldset id="f"><div class="in"></div></fieldset>' +
+      '<div class="d" id="d"><div class="in"></div></div>' +
+      '<script>const h = (id) => getComputedStyle(document.getElementById(id)).height;' +
+      'console.log("R " + h("f") + " " + h("d"));</script>',
+  );
+  assert.strictEqual(await p.until('R'), '100px 100px');
+});
