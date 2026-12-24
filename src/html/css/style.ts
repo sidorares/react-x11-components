@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import {
@@ -60,6 +61,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
   readFamilies,
@@ -2314,6 +2316,11 @@ export interface RootLook {
   /** Which scheme the palette is — what `@media (prefers-color-scheme)`
    *  is answered from. */
   colorScheme: 'light' | 'dark';
+  /** What the selection is lit in where no `::selection` says otherwise
+   *  (`HtmlProps.selectionColor`), which is the palette's `Highlight`: a
+   *  browser lights a selection in `Highlight`, and a page that paints
+   *  its own in it matches (WPT's system-color-hightlights-vs-getSelection). */
+  selection?: string;
   /** The scheme `color-scheme: normal` is drawn in, the user agent's
    *  default (`HtmlProps.defaultColorScheme`): the palette's, where it is
    *  missing. */
@@ -5698,7 +5705,9 @@ export function applyDeclaration(
       const fallback = generic ? null : (ctx.fallbackFamily?.() ?? null);
       const full =
         fallback && list ? `${list}, ${fallback}` : list || fallback || '';
-      style.fontFamily = ctx.families ? ctx.families(full) : full;
+      style.fontFamily = ctx.families
+        ? ctx.families(full)
+        : withoutQuotedGenerics(full);
       style.familyWritten = full;
       // the generic `monospace` alone — a browser's IsMonospace, which a
       // quoted 'monospace' is not — or the host's code face where the UA
@@ -15098,7 +15107,17 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return sameComputedOverflow(a, b);
+  return sameComputedOverflow(a, b) && sameVisited(a, b);
+}
+
+/** Whether two styles are drawn alike under a visited link, which is in no
+ *  field: their visited styles, where either has one (`css/visited.ts`). */
+export function sameVisited(a: ComputedStyle, b: ComputedStyle): boolean {
+  if (!visitedSeen.any) return true;
+  const va = VISITED_STYLE.get(a);
+  const vb = VISITED_STYLE.get(b);
+  if (va === vb) return true;
+  return !!va && !!vb && sameStyle(va, vb);
 }
 
 /** `scroll-snap-type`: `none`, or an axis and maybe a strictness;

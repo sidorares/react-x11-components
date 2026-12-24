@@ -335,6 +335,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -878,6 +879,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -2607,6 +2611,55 @@ export class HtmlViewNode extends Node {
 
   private _props(): HtmlViewProps {
     return this.props as unknown as HtmlViewProps;
+  }
+
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
   }
 
   // --- units ----------------------------------------------------------------
@@ -5970,6 +6023,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -33360,6 +33418,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and

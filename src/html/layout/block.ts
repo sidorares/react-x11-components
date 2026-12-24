@@ -180,6 +180,7 @@ import {
   CLAMP_CUT,
   COLUMN_BOXES,
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_PIECES,
   CUT_BLOCKS,
   CUT_HEAD,
@@ -4080,7 +4081,10 @@ function layoutInlineContent(
       ? {
           size: (child: Box) => sizeFloat(child, ctx, contentWidth),
           place: (child: Box, y: number) =>
-            placeFloat(child, floats, y, contentLeft, contentWidth, ctx),
+            // among a line's content, where it is placed beside the lines
+            // and goes on with them, not pushed on its own (WPT's
+            // css-break/float-010)
+            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false),
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
@@ -5500,8 +5504,10 @@ function layoutBoxAt(
   }
   // a column wide while its content is laid out, for what reads the box
   // it is in rather than the width it is handed
-  // and about a box that spans them, in rows of columns (`layoutRows`)
-  const spanned = columns && columns.count > 1 ? spannedRows(box) : null;
+  // and about a box that spans them, in rows of columns (`layoutRows`):
+  // one column as much as more, a spanner the end of a set of columns that
+  // holds the floats before it (WPT's css-multicol/multicol-span-float-002)
+  const spanned = columns ? spannedRows(box) : null;
   const rows =
     columns && spanned
       ? layoutRows(box, ctx, columns, contentWidth, borderBoxWidth, spanned)
@@ -10978,19 +10984,26 @@ function placeFloat(
   containingLeft: number,
   containingWidth: number,
   ctx: LayoutContext,
+  /** Whether it may be pushed to the next column (`pushedToNextColumn`). */
+  pushes = true,
 ): void {
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   const clearance = floats.clearance(box.style.clear);
   const from = Math.max(y, clearance === -Infinity ? y : clearance);
   const left = containingLeft;
   const right = containingLeft + containingWidth;
-  const top = floats.placeAt(
-    from,
-    outerWidth,
-    box.style.float === 'right' ? 'right' : 'left',
-    left,
-    right,
-  );
+  const side = box.style.float === 'right' ? 'right' : 'left';
+  let top = floats.placeAt(from, outerWidth, side, left, right);
+  // a float that does not fit what is left of its column goes to the top
+  // of the next, and what comes after it is laid out as though it were not
+  // here (CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/
+  // tall-float-pushed-to-next-fragmentainer-*): where the columns are of a
+  // height known as the strip is laid out, and the float cannot break
+  const pushed = pushes ? pushedToNextColumn(box, top) : null;
+  if (pushed !== null) {
+    PUSHED_FROM.set(box, top);
+    top = floats.placeAt(pushed, outerWidth, side, left, right);
+  } else PUSHED_FROM.delete(box);
   const band = floats.bandAt(top, 1, left, right);
   const x =
     box.style.float === 'right'
@@ -11017,6 +11030,49 @@ function placeFloat(
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
   });
+}
+
+/**
+ * Where down the strip a float goes that does not fit what is left of the
+ * column it would start in (`placeFloat`): the next column's top, or null
+ * where it stays. Only in columns of a height known as the strip is laid
+ * out (`columnsAround`), and only a float with nothing in it to break
+ * between, which the columns otherwise break as a block (`floatBreaks`).
+ */
+function pushedToNextColumn(box: Box, top: number): number | null {
+  const around = columnsAround.current;
+  if (!around) return null;
+  let inside = false;
+  for (let at = box.parent; at; at = at.parent) {
+    if (at === around.box) {
+      inside = true;
+      break;
+    }
+  }
+  if (!inside) return null;
+  const lines = box.lines?.length ?? 0;
+  const parts = box.children.filter(
+    (c) =>
+      c.kind !== 'text' &&
+      c.kind !== 'break' &&
+      c.kind !== 'inline' &&
+      c.kind !== 'marker' &&
+      !c.outOfFlow &&
+      !c.isFloat,
+  ).length;
+  if (lines > 1 || parts > 1) return null;
+  // and one the columns could cut is cut: a float of a height of its own
+  // with nothing in it is (WPT's css-break/break-float-dynamic-001)
+  if (box.style.breakInside !== 'avoid' && lines === 0) return null;
+  const outer = box.height + box.marginTop + box.marginBottom;
+  // nor is one with nothing in it taller than a column, which breaks
+  // wherever it goes, so it breaks where it is (WPT's css-break/float-007)
+  if (lines === 0 && outer > around.height + 0.01) return null;
+  const into = (top - around.base) % around.height;
+  if (into < 0.01) return null;
+  const room = around.height - into;
+  if (outer <= room + 0.01) return null;
+  return top + room;
 }
 
 /** Whether a box is a form control's: a replaced box for what draws it,
