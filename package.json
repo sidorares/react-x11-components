@@ -1,6 +1,6 @@
 {
   "name": "@react-x11/components",
-  "version": "0.75.1",
+  "version": "0.75.2",
   "description": "Components for react-x11 that do not belong in the core package",
   "keywords": [
     "react",
@@ -249,7 +249,7 @@
     "jxl-oxide-wasm": ">=0.12.6 <0.13.0",
     "node-pty": "^1.0.0",
     "ondine": ">=0.0.3 <0.1.0",
-    "quico": ">=0.8.0 <0.9.0",
+    "quico": ">=0.8.0 <0.11.0",
     "react": "^19.0.0",
     "react-x11": "^3.16.1",
     "tldts": "^7.4.19",
