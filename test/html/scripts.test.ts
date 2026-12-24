@@ -14773,6 +14773,23 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('an inert dialog takes no focus as it shows, and a modal one takes it from what it blocks', async () => {
+  // HTML 4.11.4.2, the dialog focusing steps (WPT's
+  // dialog-focusing-steps-inert): the focus stayed on the input a modal
+  // dialog had made inert
+  const doc = await hosted(
+    `<input id="o"><dialog id="d" inert><input autofocus></dialog><p id="out"></p>
+     <script>
+       const o = document.getElementById('o'), d = document.getElementById('d'), r = [];
+       o.focus(); d.show(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       o.focus(); d.showModal(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
