@@ -14453,6 +14453,15 @@ export class DomHost {
           typeof b === 'number' && Number.isFinite(b) ? b * z : undefined;
         const y =
           typeof c === 'number' && Number.isFinite(c) ? c * z : undefined;
+        // a text area's box scrolls nothing: its widget does, whose cut of a
+        // line follows (`scrollControl`)
+        if (
+          d !== true &&
+          typeof d !== 'number' &&
+          this._handle.scrollControl?.(el, x, y)
+        ) {
+          return '';
+        }
         const to = this._handle.scrollElementTo(
           el,
           { x, y },

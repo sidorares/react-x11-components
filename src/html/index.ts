@@ -1275,6 +1275,14 @@ export interface HtmlHandle {
     end: number,
     direction?: FieldSelection['direction'],
   ): boolean;
+  /**
+   * Scroll a text area as a page's `scrollLeft` and `scrollTop` do, in its
+   * own pixels from its start, each axis left where it is undefined: its
+   * widget scrolls, a line across only where it does not wrap, and a line
+   * scrolled to its end is cut by no `text-overflow` mark. False where no
+   * widget that scrolls is mounted for it.
+   */
+  scrollControl(element: Element, x?: number, y?: number): boolean;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -2466,6 +2474,8 @@ export function makeHtmlHandle(
             ? direction
             : 'none',
       }) ?? false,
+    scrollControl: (element: Element, x?: number, y?: number) =>
+      nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2658,6 +2668,8 @@ function documentInteraction(
       live.current?.forms.rangeRects(el, start, end) ?? null,
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
+    scrollControl: (el, x, y) =>
+      live.current?.forms.scrollField(el, x, y) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {

@@ -1169,6 +1169,9 @@ export interface DocumentInteraction {
     end: number,
   ): FieldRangeRects | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
+  /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
+   *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
+  scrollControl?(el: Element, x?: number, y?: number): boolean;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
