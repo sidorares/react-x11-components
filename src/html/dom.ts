@@ -3714,6 +3714,14 @@ class TreeHandler extends DomHandler {
     }
     const place = this.place;
     if (place) {
+      // a table a script put straight in the document fosters nothing there
+      // that a document cannot hold: no text, and no second element (HTML
+      // 13.2.6.1, "insert an element at the adjusted insertion location":
+      // only where it is possible)
+      if (!fitsIn(place.parent, node)) {
+        this.lastNode = null;
+        return;
+      }
       putNode(place.parent, node, place.before);
       // foster parented, which no record of a chunk says
       if (record && place.before) record.unknown = true;
@@ -4152,6 +4160,8 @@ class Handler extends TreeHandler {
     data: string,
   ): void {
     const { parent, before } = place;
+    // nothing is put in a document as text (13.2.6.1, "insert a character")
+    if (parent instanceof DomDocument) return;
     const prev = before
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
@@ -8117,4 +8127,16 @@ function formAround(context: Element): Element | null {
  *  `<textarea>`'s value comes from it rather than from a child box. */
 export function isRawText(tag: string): boolean {
   return RAW_TEXT.has(tag);
+}
+
+/** Whether the parser may put `node` in `parent`: anything but a document,
+ *  which takes no text and only one element (DOM's pre-insertion validity,
+ *  as the parser's foster parenting asks it). */
+function fitsIn(parent: ParentNode, node: ChildNode): boolean {
+  if (!(parent instanceof DomDocument)) return true;
+  if (node instanceof Text) return false;
+  if (node instanceof Element) {
+    return !parent.children.some((kid) => kid instanceof Element);
+  }
+  return true;
 }
