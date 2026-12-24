@@ -20081,7 +20081,19 @@ export class DomHost {
     if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return false;
+    if (!doc) return false;
+    // of this document's origin, or of another its `document.domain` makes
+    // one origin-domain with it, which is what HTML asks ("navigate to a
+    // `javascript:` URL"): a frame of another origin whose document set the
+    // domain this one set ran nothing (WPT's
+    // javascript-url-security-check-multi-globals)
+    const domain = this._domainOf(this.document);
+    if (
+      !this._reaches(frame) &&
+      (domain === null || domain !== this._domainOf(doc))
+    ) {
+      return false;
+    }
     if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
