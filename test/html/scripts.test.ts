@@ -10819,6 +10819,25 @@ test('streams read, pipe, tee and transform, and a response’s body is one', as
   assert.equal(text, 'ab|123|123|€!|no|héllo|true|function|TypeError');
 });
 
+test("a body's blob is of the MIME type its headers come to, not their values as joined", async () => {
+  // Fetch 5, "package data": WPT's fetch/content-type/response, whose
+  // separate `Content-Type` headers, an empty one first, join as
+  // `, text/plain`
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function typed(values) { var h = new Headers(); values.forEach(function (v) { h.append("content-type", v); });' +
+      '  return new Response("x", { headers: h }).blob().then(function (b) { return JSON.stringify(b.type); }); }' +
+      'Promise.all([typed(["", "text/plain"]), typed(["text/html", "text/plain"]),' +
+      '  typed(["text/plain;charset=gbk", "text/plain"]), typed(["nonsense"]), typed([])])' +
+      '.then(function (got) { document.getElementById("out").textContent = got.join("|"); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+  );
+});
+
 test('a byte stream is read into the reader’s own buffer, a writer is held back while the queue is full, and the interfaces are the standard’s', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -12935,6 +12954,27 @@ test("an element's internals reach its shadow root, closed or open, where the pa
       '</script>',
   );
   assert.strictEqual(doc.text('out'), '|in', doc.logs.join('\n'));
+});
+
+test("an element's internals do not reveal a shadow root attached before it was custom, and do one its constructor attached", async () => {
+  // DOM 4.9, "attach a shadow root": a root is available to element
+  // internals where its host was custom, or being made so, as it was
+  // attached (WPT's custom-elements/element-internals-shadowroot)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var before = document.createElement("x-b"); before.attachShadow({ mode: "closed" });' +
+      'customElements.define("x-b", class extends HTMLElement { constructor() { super(); r.push(this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(before);' +
+      'var during = document.createElement("x-d");' +
+      'customElements.define("x-d", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(during);' +
+      'customElements.define("x-n", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'document.createElement("x-n");' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '|true|true', doc.logs.join('\n'));
 });
 
 test('setHTMLUnsafe takes a declarative shadow root where innerHTML does not, and a template reflects its shadow root attributes', async () => {
