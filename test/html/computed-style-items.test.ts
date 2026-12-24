@@ -34,6 +34,23 @@ test("a computed style's items are its longhands and then its custom properties 
   assert.equal(await page.until('first'), 'true');
 });
 
+test("a computed style's items are in lexicographic order, every prefixed name after the rest", async () => {
+  // as all three engines list them (WPT's
+  // css/cssom/getComputedStyle-property-order): they were in the order the
+  // host's record had them in
+  const page = await scriptedPage(
+    '<div id="d" style="--z: 1; --a: 2"></div>' +
+      '<script>var items = Array.from(getComputedStyle(document.getElementById("d")));' +
+      'var plain = items.filter(function (n) { return n[0] !== "-"; });' +
+      'var prefixed = items.filter(function (n) { return n[0] === "-"; });' +
+      'var sorted = function (l) { return l.every(function (n, i) { return !i || l[i - 1] < n; }); };' +
+      'console.log("order " + [sorted(plain), sorted(prefixed),' +
+      ' items.indexOf(prefixed[0]) === plain.length, prefixed.indexOf("--a") < prefixed.indexOf("--z")].join(" "));' +
+      '</script>',
+  );
+  assert.equal(await page.until('order'), 'true true true true');
+});
+
 test('a computed style lists font-width, and reads font-stretch, its legacy name, as no item', async () => {
   // CSS Fonts 4, 3.3: `font-stretch` is an alias of `font-width`, which a
   // computed style holds (WPT's css-fonts/parsing/font-stretch-alias)

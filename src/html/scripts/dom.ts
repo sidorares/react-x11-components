@@ -56041,6 +56041,20 @@ export function installDom(
         const custom = String(call('customNames', id, which) ?? '');
         if (custom) names.push(...custom.split('\n'));
       }
+      // in lexicographic order, a prefixed name after every other, as all
+      // three engines list them (WPT's getComputedStyle-property-order):
+      // they were in the order the host's record had them in
+      names.sort((a, b) =>
+        (a[0] === '-') !== (b[0] === '-')
+          ? a[0] === '-'
+            ? 1
+            : -1
+          : a < b
+            ? -1
+            : a > b
+              ? 1
+              : 0,
+      );
       return names;
     };
     const read = (): void => {
