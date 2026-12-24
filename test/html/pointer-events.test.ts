@@ -813,3 +813,26 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test("click() on an input with a picker spends the user's activation", async () => {
+  // HTML 6.5.5, "show the picker, if applicable" (WPT's click-user-gesture):
+  // it kept the activation for whatever came next
+  const p = await page(
+    '<style>body{margin:0}#b{width:100px;height:50px}</style>' +
+      '<button id="b">b</button><script>' +
+      'document.getElementById("b").onclick = () => {' +
+      '  const r = [];' +
+      '  for (const t of ["text", "date"]) {' +
+      '    const i = document.createElement("input"); i.type = t;' +
+      '    const before = navigator.userActivation.isActive;' +
+      '    i.click();' +
+      '    r.push(t + ":" + before + ">" + navigator.userActivation.isActive);' +
+      '  }' +
+      '  console.log(r.join(","));' +
+      '};</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, ['text:true>true,date:true>false']);
+});
