@@ -5,7 +5,7 @@
 import { Comment, Element, ProcessingInstruction, Text } from 'domhandler';
 import type { AnyNode, ParentNode } from 'domhandler';
 
-import { attributeNamespaceOf, namespaceOf } from '../dom.js';
+import { attributeEntries, attributeNamespaceOf, namespaceOf } from '../dom.js';
 import { HTML_NS } from './xpath.js';
 
 const VOID = new Set([
@@ -160,8 +160,9 @@ export function serializeXml(root: AnyNode, writer: XmlWriter): string {
       }
     }
     // its attributes (3.2.1.1.1, "serialization of the attributes")
-    for (const [key, value] of Object.entries(el.attribs)) {
-      const namespace = attributeNamespaceOf(el, key);
+    // every one, those `attribs` cannot hold among them (`EXTRA_ATTRIBUTES`,
+    // in `attributeEntries`), in their place in the list
+    for (const [key, namespace, value] of attributeEntries(el)) {
       const at = key.indexOf(':');
       const attrPrefix = namespace === null || at < 0 ? null : key.slice(0, at);
       const attrLocal = namespace === null || at < 0 ? key : key.slice(at + 1);
