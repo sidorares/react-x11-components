@@ -45528,6 +45528,15 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
+      // a callback whose realm's document is no longer fully active is not
+      // called, and the call throws (Web IDL 3.11, "call a user object's
+      // operation": its settings cannot run script)
+      if (!callbackRuns(filter)) {
+        throw new DOMException(
+          "The filter's document is not fully active.",
+          'NotSupportedError',
+        );
+      }
       this._active = true;
       try {
         const answer =
