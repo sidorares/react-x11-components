@@ -458,6 +458,24 @@ test('CSS.supports() is false for a property a style has not got, a value that i
   ]);
 });
 
+test('the CSS namespace object is `[object CSS]`, by an @@toStringTag of its own a page can change or delete', async () => {
+  // Web IDL 3.13: a namespace object's class string, configurable and not
+  // writable or enumerable (WPT's css/cssom/CSS-namespace-object-class-string)
+  const out = await inPage(
+    '<div></div>',
+    `const d = Object.getOwnPropertyDescriptor(CSS, Symbol.toStringTag);
+     const r = [d && [d.value, d.writable, d.enumerable, d.configurable], String(CSS)];
+     delete CSS[Symbol.toStringTag];
+     r.push(Object.prototype.toString.call(CSS));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['CSS', false, false, true],
+    '[object CSS]',
+    '[object Object]',
+  ]);
+});
+
 test('CSS.supports() takes every property a browser knows and every colour a colour property takes', async () => {
   // a property nothing here draws is still one a page sets, and a WPT
   // interpolation test asks before anything else; a colour is held to a
@@ -1293,6 +1311,27 @@ test('all in a declaration block sets every property it covers, and reads as its
     ['', '', 'rtl'],
     ['initial', 'initial', 'direction: rtl; all: initial;'],
     ['', 'red', 'initial'],
+  ]);
+});
+
+test('insertRule refuses a selector whose namespace prefix the sheet does not declare', async () => {
+  // CSS Namespaces 3, 5: such a rule is invalid, and a sheet's parse drops
+  // it (WPT's css/cssom/at-namespace); `*|`, `|`, `|=` and a declared
+  // prefix stand
+  const out = await inPage(
+    '<style id="a">@namespace svg url(http://www.w3.org/2000/svg); div {}</style>',
+    `var a = document.getElementById('a').sheet;
+     function name(text) { try { a.insertRule(text, a.cssRules.length); return 'ok'; } catch (e) { return e.name; } }
+     return ['myhtml|div {}', '[x|a] {}', 'svg|rect {}', '*|div {}', '|div {}', '[a|=b] {}', '[title="a|b"] {}'].map(name);`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'SyntaxError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
   ]);
 });
 
