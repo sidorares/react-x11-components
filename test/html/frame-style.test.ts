@@ -64,6 +64,20 @@ test("a frame's device-width and device-height are the page's screen, not the fr
   assert.equal(await page.until('device'), 'true true false true true false');
 });
 
+test("a frame's window has the page's screen, and one of no size once its frame is gone", async () => {
+  // CSSOM View 4.3: a frame's window of the page's realm had no `screen`
+  // (WPT's css/cssom-view/screen-detached-frame)
+  const page = await scriptedPage(
+    '<iframe id="f"></iframe><script>var f = document.getElementById("f");' +
+      'var win = f.contentWindow, s = win.screen;' +
+      'var was = [s.width === screen.width, s.availHeight === screen.availHeight];' +
+      'f.remove();' +
+      'console.log("screen " + was.concat([win.screen === s, s.width, s.height,' +
+      ' s.availWidth, s.availHeight, s.colorDepth, s.pixelDepth]).join(" "));</script>',
+  );
+  assert.equal(await page.until('screen'), 'true true true 0 0 0 0 24 24');
+});
+
 test("a frame's linked sheet styles it as the view that drew the frame loaded it", async () => {
   const page = await scriptedPage(
     '<iframe id="f" style="border:0;width:120px;height:60px" srcdoc="' +
