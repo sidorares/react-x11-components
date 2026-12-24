@@ -113,6 +113,30 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     }
   }
 
+  /** What each `TrustedHTMLParserOptions` holds: the options a policy's
+   *  `createParserOptions` answered, read as the dictionary they are. */
+  const PARSER_OPTIONS = new WeakMap<object, Any>();
+  class TrustedHTMLParserOptions {
+    constructor(token: Any = undefined) {
+      if (token !== TOKEN) throw new TypeError('Illegal constructor');
+    }
+  }
+  /** What a policy's `createParserOptions` answered, as the options an
+   *  insertion takes: a dictionary, so anything but an object is none. */
+  const parserOptionsFrom = (answer: Any, policy: string): Any => {
+    if (
+      answer === null ||
+      (typeof answer !== 'object' && typeof answer !== 'function')
+    ) {
+      throw new TypeError(
+        `Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy ${policy}'s createParserOptions did not return a dictionary.`,
+      );
+    }
+    const sanitizer = answer.sanitizer;
+    const runScripts = !!answer.runScripts;
+    return sanitizer === undefined ? { runScripts } : { sanitizer, runScripts };
+  };
+
   /** Each policy's name and the callbacks its options named, read once. */
   const POLICIES = new WeakMap<object, Any>();
   const CREATE = [
@@ -171,6 +195,26 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
         input,
         args,
       );
+    }
+    /** Options an HTML insertion takes vetted by this policy, which no
+     *  default policy is asked of again where they are handed to one. */
+    createParserOptions(options: Any = undefined, ...args: Any[]): Any {
+      const p = POLICIES.get(this);
+      if (!p) throw new TypeError('Illegal invocation');
+      const fn = p.createParserOptions;
+      if (fn === null || fn === undefined) {
+        throw new TypeError(
+          `Failed to execute 'createParserOptions' on 'TrustedTypePolicy': Policy ${p.name}'s TrustedTypePolicyOptions did not specify a 'createParserOptions' member.`,
+        );
+      }
+      const answer = fn.call(
+        undefined,
+        options === undefined || options === null ? {} : options,
+        ...args,
+      );
+      const value = new TrustedHTMLParserOptions(TOKEN);
+      PARSER_OPTIONS.set(value, parserOptionsFrom(answer, p.name));
+      return value;
     }
   }
 
@@ -255,6 +299,15 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
           );
         }
         read[member] = fn ?? null;
+      }
+      {
+        const fn = options.createParserOptions;
+        if (fn !== undefined && fn !== null && typeof fn !== 'function') {
+          throw new TypeError(
+            "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': The provided value for 'createParserOptions' is not a function.",
+          );
+        }
+        read.createParserOptions = fn ?? null;
       }
       // the document's `trusted-types` directives, asked by the host
       // (Trusted Types, "Should Trusted Type policy creation be blocked by
@@ -349,6 +402,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     TrustedHTML,
     TrustedScript,
     TrustedScriptURL,
+    TrustedHTMLParserOptions,
     TrustedTypePolicy,
     TrustedTypePolicyFactory,
   ] as Any[]) {
@@ -408,6 +462,50 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       );
     }
     return text;
+  };
+  /**
+   * The options an `…HTMLUnsafe` insertion parses with, and whether they
+   * were vetted (the parser options proposal of Trusted Types, its "get
+   * Trusted Type compliant parser options"): a `TrustedHTMLParserOptions`'s
+   * own; where nothing requires Trusted Types, the options as they are;
+   * else what the default policy's `createParserOptions` makes of them,
+   * handed the type and the sink's name, and with none, the options as
+   * they are where they ask for nothing a policy vets — no sanitizer, no
+   * scripts run — and a `TypeError` where they do. Vetted options vet the
+   * markup with them: no `createHTML` is asked of it.
+   */
+  const parserOptions = (
+    options: Any,
+    sink: string,
+  ): { options: Any; vetted: boolean } => {
+    if (options !== null && typeof options === 'object') {
+      const held = PARSER_OPTIONS.get(options);
+      if (held) return { options: held, vetted: true };
+    }
+    if (!required) return { options, vetted: false };
+    const own = stateOf(factory).defaultPolicy;
+    const p = own ? POLICIES.get(own) : null;
+    const fn = p?.createParserOptions;
+    if (fn) {
+      const answer = fn.call(
+        undefined,
+        options === undefined || options === null ? {} : options,
+        'TrustedHTMLParserOptions',
+        sink,
+      );
+      return { options: parserOptionsFrom(answer, p.name), vetted: true };
+    }
+    const asks =
+      options !== undefined &&
+      options !== null &&
+      typeof options === 'object' &&
+      (options.sanitizer !== undefined || !!options.runScripts);
+    if (asks) {
+      throw new TypeError(
+        `${sink}: This document requires 'TrustedHTMLParserOptions' for options that sanitize or run scripts.`,
+      );
+    }
+    return { options, vetted: false };
   };
   /**
    * A navigation to a `javascript:` URL, as the document's policies let it
@@ -475,6 +573,13 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
      *  the types and keeping its own policies. */
     newFactory: (): Any => new TrustedTypePolicyFactory(TOKEN),
     comply,
+    parserOptions,
+    /** The string of a TrustedHTML, or of anything else, unchecked: what
+     *  vetted parser options take markup as. */
+    htmlString: (value: Any): string => {
+      const held = DATA.get(value);
+      return held?.kind === 'html' ? held.data : String(value);
+    },
     javascriptUrl,
     sinkOfAttribute,
     isHTML: (value: Any): boolean => DATA.get(value)?.kind === 'html',
@@ -493,6 +598,7 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     },
     interfaces: {
       TrustedHTML,
+      TrustedHTMLParserOptions,
       TrustedScript,
       TrustedScriptURL,
       TrustedTypePolicy,

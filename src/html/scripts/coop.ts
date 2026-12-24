@@ -240,6 +240,35 @@ export function embedderPolicyOf(
     : 'unsafe-none';
 }
 
+/** A response's embedder policy and its report-only one, each with the
+ *  `report-to` group it names (HTML, "obtain an embedder policy"): what the
+ *  violations of either are reported to. */
+export interface EmbedderReporting {
+  value: EmbedderPolicy;
+  reportTo: string | null;
+  reportOnly: EmbedderPolicy;
+  reportOnlyTo: string | null;
+}
+
+export function embedderReportingOf(
+  headers: [string, string][],
+  secure: boolean,
+): EmbedderReporting {
+  const read = (name: string): [EmbedderPolicy, string | null] => {
+    if (!secure) return ['unsafe-none', null];
+    const raw = headerList(headers, name);
+    const token = raw === null ? null : itemToken(raw);
+    return token === 'require-corp' || token === 'credentialless'
+      ? [token, reportToOf(raw)]
+      : ['unsafe-none', null];
+  };
+  const [value, reportTo] = read('cross-origin-embedder-policy');
+  const [reportOnly, reportOnlyTo] = read(
+    'cross-origin-embedder-policy-report-only',
+  );
+  return { value, reportTo, reportOnly, reportOnlyTo };
+}
+
 /**
  * What a response asks of the windows around it (HTML, "obtain an opener
  * policy"). `secure` is whether its address is a secure context, which COOP
