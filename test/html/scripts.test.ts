@@ -1372,7 +1372,9 @@ test("a frame's window and location members refuse what is not theirs, and the p
       ' name(function () { return Object.create(w.location).href; }),' +
       " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
       ' name(function () { w.location.href = Symbol(); }));' +
-      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      // resolved against the page, the setting script's document, so it
+      // names the frame's own document to be a fragment navigation of it
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, 'f.html#b');" +
       'r.push(w.location.hash, location.hash);' +
       "document.getElementById('out').textContent = r.join('|')\"></iframe>",
     { 'f.html': '<p>f</p>' },
@@ -8767,6 +8769,22 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("a child of a template's content takes markup beside it, in the template's context", async () => {
+  // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var t = document.createElement("template"), ref = document.createElement("span");' +
+      't.content.append(ref); ref.beforeHTML("<td>x</td>"); ref.afterHTML("<b>y</b>");' +
+      'document.getElementById("out").textContent = Array.prototype.map.call(t.content.childNodes, function (n) { return n.nodeName; }).join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TD,SPAN,B',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a cloned error and DOMException keep their stack, whatever kind of property it is', async () => {
   // HTML 2.7.3 (WPT's structured-cloning-error-stack-optional)
   const doc = await hosted(
@@ -15281,6 +15299,31 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
   assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
+test("a control the parser makes in an open element a script moved out of its form is the form's, and none's where the element left the document", async () => {
+  // HTML 13.2.6.1, "create an element for the token", step 12 (WPT's
+  // parser-reparented-open-element): the form element pointer's form, where
+  // the intended parent is in its tree. The moved one had no form
+  const doc = await hosted(
+    `<form id="f1"><div id="moved"><script>document.body.appendChild(document.getElementById("moved"));</script>` +
+      `<input id="i1" name="i1"></div></form>` +
+      `<form id="f2"><div id="gone"><script>document.getElementById("gone").remove();</script>` +
+      `<input id="i2"></div></form>` +
+      `<p id="out"></p><script>
+         const f1 = document.getElementById('f1');
+         const i1 = document.getElementById('i1');
+         document.getElementById('out').textContent = [
+           f1.contains(i1),
+           i1.form === f1,
+           f1.elements.length,
+           f1.elements.namedItem('i1') === i1,
+           document.getElementById('f2').elements.length,
+         ].join(' ');
+       </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -15503,6 +15546,27 @@ test("a window's document is referred by what sent the window there, and a tab o
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
   );
+});
+
+test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
+  // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
+  // files were made again from what the host held, and another File came
+  // back
+  const doc = await hosted(
+    `<form id="f"><input name="file" type="file"></form><p id="out"></p>
+     <script>
+       const input = document.querySelector('input');
+       const file = new File(['x'], 'name.txt');
+       const dt = new DataTransfer();
+       dt.items.add(file);
+       input.files = dt.files;
+       const got = new FormData(document.getElementById('f')).get('file');
+       document.getElementById('out').textContent =
+         [input.files[0] === file, got === file, input.files === input.files].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
 });
 
 test("a select's selectedcontent is updated at the post-connection steps of what an insert brought, in tree order with a script's", async () => {
@@ -32585,6 +32649,41 @@ test("a frame's document that declares a refresh is sent where it says once its 
       6000,
     ),
     'load a.html|replace b.html|load b.html|reload b.html',
+    logs.join('\n'),
+  );
+});
+
+test('a refresh is blocked by a sandbox that takes away what happens by itself, as the pragma goes in, wherever it was made', async () => {
+  // HTML 4.2.5.3, the shared declarative refresh steps (WPT's
+  // allow-scripts-flag-changing-1): the sandboxed frame refreshed, which
+  // its flags keep it from
+  const { text, logs } = await hostedFrames(
+    '<iframe id="s" sandbox="allow-same-origin" src="a.html"></iframe>' +
+      '<iframe id="d" src="c.html"></iframe><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), d = document.getElementById("d"), loads = 0;' +
+      'var at = function (f) { return f.contentWindow.location.href.replace(/^.*\\//, ""); };' +
+      'var both = function () {' +
+      '  if (++loads === 2) d.contentDocument.body.appendChild(s.contentDocument.querySelector("meta"));' +
+      '  if (loads === 3) setTimeout(function () {' +
+      '    document.getElementById("out").textContent = at(s) + " " + at(d);' +
+      '  }, 300);' +
+      '};' +
+      's.onload = both; d.onload = both;' +
+      '</script>',
+    {
+      'a.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'a.html b.html',
     logs.join('\n'),
   );
 });
