@@ -23027,6 +23027,11 @@ export function installDom(
      *  is then the innermost layer's, which every draw goes to, and what is
      *  shown, and flushed to the host, is this. */
     base?: Uint8ClampedArray | null;
+    /** The room round the canvas an open layer's bitmap has, in pixels,
+     *  for what its filters bring in from past the canvas's edge
+     *  (`beginLayer`): `width` and `height` are the layer's while it is
+     *  open, and every draw is moved in by it, through the transform. */
+    room?: number;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -23238,6 +23243,7 @@ export function installDom(
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
     state.base = null;
+    state.room = 0;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -23605,8 +23611,11 @@ export function installDom(
       const w = Math.max(0, x1 - x0);
       const h = Math.max(0, y1 - y0);
       const rows = new Uint8Array(w * h * 4);
+      // the canvas's own size, which an open layer's room is round
+      const room = state.base ? (state.room ?? 0) : 0;
+      const stride = state.width - 2 * room;
       for (let y = 0; y < h; y += 1) {
-        const from = ((y0 + y) * state.width + x0) * 4;
+        const from = ((y0 + y) * stride + x0) * 4;
         rows.set(
           (state.base ?? state.data).subarray(from, from + w * 4),
           y * w * 4,
@@ -23617,7 +23626,7 @@ export function installDom(
       if (space !== 'srgb') {
         convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
       }
-      const size = [state.width, state.height, x0, y0, w, h].join(',');
+      const size = [stride, state.height - 2 * room, x0, y0, w, h].join(',');
       const pixels = base64OfBytes(rows);
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
       if (route) {
@@ -23744,6 +23753,54 @@ export function installDom(
    * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
    * exceptions tests): a member there that is `undefined` among it.
    */
+  /** How far an open layer's filters reach past what they are run over,
+   *  in the canvas's pixels (`beginLayer`'s room): a blur three of its
+   *  deviations, a shadow its offset besides, a layer's own filter objects
+   *  in the user space it was opened in, the context's filter a CSS one. */
+  const layerReach = (
+    filter: string | null,
+    ctxFilter: string,
+    em: number,
+    matrix: readonly number[],
+  ): number => {
+    let reach = 0;
+    const cssReach = (text: string): number => {
+      const raw = call('canvasFilterOf', text, em);
+      const sides =
+        typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+      return sides ? Math.max(0, ...sides) : 0;
+    };
+    // a lone blur is the context's `blur()` (`layerFilterOf`)
+    if (filter && !filter.startsWith('<')) reach += cssReach(filter);
+    else if (filter) {
+      let most = 0;
+      for (const m of filter.matchAll(/stdDeviation="([^"]*)"/g)) {
+        for (const n of m[1].split(/\s+/).map(Number)) {
+          if (Number.isFinite(n)) most = Math.max(most, 3 * Math.abs(n));
+        }
+      }
+      let shift = 0;
+      for (const m of filter.matchAll(/\bd[xy]="([^"]*)"/g)) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n)) shift = Math.max(shift, Math.abs(n));
+      }
+      const [a, b, c, d] = matrix;
+      const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+      reach += (most + shift) * (Number.isFinite(scale) ? scale : 1);
+    }
+    if (ctxFilter && ctxFilter !== 'none') reach += cssReach(ctxFilter);
+    reach = Math.ceil(reach);
+    return reach > 0 && reach <= 1024 ? reach : 0;
+  };
+  /** A canvas's bitmap as its own size again, where the outermost layer
+   *  had room round it (`CanvasState.room`). */
+  const unroom = (state: CanvasState): void => {
+    const room = state.room ?? 0;
+    if (!room) return;
+    state.width -= 2 * room;
+    state.height -= 2 * room;
+    state.room = 0;
+  };
   const layerFilterOf = (filter: Any): string | null => {
     if (filter === undefined || filter === null) return null;
     if (typeof filter !== 'object' && typeof filter !== 'function') {
@@ -24306,6 +24363,7 @@ export function installDom(
         state.data = state.base;
         state.base = null;
       }
+      unroom(state);
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -24369,7 +24427,30 @@ export function installDom(
         // whatever transform is set in it (WPT's non-invertible-matrix)
         drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
       };
+      // the outermost layer has room round the canvas for as far as its
+      // filters reach: a blur of what is drawn past the canvas's edge
+      // brings some of it in (WPT's 2d.layer.blur-from-outside-canvas)
+      const room = state.base
+        ? 0
+        : layerReach(filter, ctxFilter, this._state[FONT_SIZE], this._matrix);
+      entry.layer.room = room;
       if (!state.base) state.base = state.data;
+      if (room) {
+        state.room = room;
+        state.width += 2 * room;
+        state.height += 2 * room;
+        this._matrix = [
+          a,
+          b,
+          c,
+          d,
+          this._matrix[4] + room,
+          this._matrix[5] + room,
+        ];
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, room, room]);
+        this._path = moved;
+      }
       state.data = new Uint8ClampedArray(state.width * state.height * 4);
       // the clip there was cuts the layer as it is drawn, and not what is
       // drawn in it: a blur reaches past it before it is cut
@@ -24402,24 +24483,37 @@ export function installDom(
       this._nclip = top.nclip ?? [];
       state.data = layer.data;
       if (state.data === state.base) state.base = null;
+      const room = layer.room ?? 0;
+      const lw = state.width;
+      const lh = state.height;
+      if (room) {
+        // the path drawn in the layer is the canvas's again
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, -room, -room]);
+        this._path = moved;
+      }
+      if (lw > 0 && lh > 0 && layer.drawn) {
+        for (const text of [layer.filter, layer.ctxFilter]) {
+          if (!text || text === 'none') continue;
+          pixels =
+            this._runFilter(
+              state,
+              pixels,
+              text,
+              layer.em,
+              text === layer.filter ? layer.matrix : undefined,
+              room,
+            ) ?? pixels;
+        }
+      }
+      if (room) unroom(state);
       const width = state.width;
       const height = state.height;
       if (!(width > 0 && height > 0) || !layer.drawn) return;
-      for (const text of [layer.filter, layer.ctxFilter]) {
-        if (!text || text === 'none') continue;
-        pixels =
-          this._runFilter(
-            state,
-            pixels,
-            text,
-            layer.em,
-            text === layer.filter ? layer.matrix : undefined,
-          ) ?? pixels;
-      }
       const changed = RASTER.image(
         state,
-        { width, height, data: pixels },
-        [0, 0, width, height],
+        { width: lw, height: lh, data: pixels },
+        [room, room, width, height],
         [0, 0, width, height],
         IDENTITY,
         false,
@@ -24444,9 +24538,17 @@ export function installDom(
       filter: string,
       em: number,
       matrix?: readonly number[],
+      room = 0,
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
+      // a lone blur is SVG's `feGaussianBlur`, as it is in an SVG image
+      // the page draws, and not the CSS blur the document runs over pixels:
+      // Chromium blurs both one way, and the two here round apart
+      const lone = /^blur\(([\d.]+)px\)$/.exec(filter);
+      if (lone) {
+        filter = `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${lone[1]} ${lone[1]}"/></filter>`;
+      }
       // a CSS filter is run with room round the bitmap for as far as it
       // reaches past what it is run over, nothing being there, as the
       // context's filter is (`_paintFiltered`): a blur cut at the edge
@@ -24476,7 +24578,7 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}${
+        },${-pad - room},${-pad - room},${width - 2 * room},${height - 2 * room}${
           matrix ? `,${matrix.join(',')}` : ''
         }`,
         base64OfBytes(
@@ -24507,10 +24609,16 @@ export function installDom(
               "Failed to execute 'setTransform' on 'CanvasRenderingContext2D'",
             )
           : [a, b, c, d, e, f].map(Number);
-      if (m.every(Number.isFinite)) this._matrix = m;
+      if (m.every(Number.isFinite)) this._matrix = this._roomed(m);
     }
     resetTransform(): void {
-      this._matrix = [1, 0, 0, 1, 0, 0];
+      this._matrix = this._roomed([1, 0, 0, 1, 0, 0]);
+    }
+    /** A transform as the bitmap draws it: moved in by the room an open
+     *  layer has round the canvas (`CanvasState.room`). */
+    _roomed(m: number[]): number[] {
+      const room = canvasState(this._canvas).room ?? 0;
+      return room ? [m[0], m[1], m[2], m[3], m[4] + room, m[5] + room] : m;
     }
     transform(a: Any, b: Any, c: Any, d: Any, e: Any, f: Any): void {
       const n = [a, b, c, d, e, f].map(Number);
@@ -24536,7 +24644,11 @@ export function installDom(
       this.transform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0);
     }
     getTransform(): Any {
-      return GEOMETRY.matrix2D(this._matrix);
+      const room = canvasState(this._canvas).room ?? 0;
+      const m = this._matrix;
+      return GEOMETRY.matrix2D(
+        room ? [m[0], m[1], m[2], m[3], m[4] - room, m[5] - room] : m,
+      );
     }
     /** A rectangle in the canvas's pixels, where the transform keeps it
      *  one: null where it turns or skews it. */
@@ -25517,41 +25629,43 @@ export function installDom(
           "Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'.",
         );
       }
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.contains(
           given,
           this._matrix,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
           fillRuleOf(d),
         );
       }
       return RASTER.contains(
         this._path,
         IDENTITY,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
         fillRuleOf(c),
       );
     }
     isPointInStroke(a: Any, b: Any, c?: Any): boolean {
       const given = RASTER.pathOf(a);
       const style = this._strokeStyle();
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.strokeContains(
           given,
           this._matrix,
           style,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
         );
       }
       return RASTER.strokeContains(
         this._path,
         IDENTITY,
         style,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
       );
     }
     fillText(text: Any, x: Any, y: Any, ...rest: Any[]): void {
