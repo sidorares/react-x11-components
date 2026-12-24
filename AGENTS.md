@@ -5565,6 +5565,10 @@ the form's document under its Trusted Types and CSP checks: handed to the
 host, it ran nowhere. A link or a form whose target is its own window's
 name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
 another window, its `javascript:` URL went past those checks.
+A target that holds an ASCII tab or newline and a `<` is `_blank` (HTML
+4.6.5, step 3), which three readers ask, the realm's `linkTargetOf`,
+`linkTarget` and a submission's: **anything new that reads an element's
+target ends in `targetChecked`**, or its copy in the facade.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
