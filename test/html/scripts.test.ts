@@ -1051,6 +1051,35 @@ test("a frame window's DOMParser makes documents at its own document's URL", asy
   );
 });
 
+test("a frame window's Request and Response.redirect parse their URL against its own document's base", async () => {
+  // Fetch 6.4, 6.5: the current settings object's API base URL, which was
+  // the realm's document for a frame of the page's realm (WPT's fetch/api
+  // request and response multi-globals/url-parsing)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      '<iframe id="f" srcdoc="<base href=https://example.test/b/>"></iframe><script>' +
+      'addEventListener("load", function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  document.getElementById("out").textContent = [' +
+      '    new w.Request("x").url,' +
+      '    w.Response.redirect("y").headers.get("location"),' +
+      '    new Request("x").url === new URL("x", document.baseURI).href,' +
+      '    new w.Request("x") instanceof Request,' +
+      '  ].join("|");' +
+      '});' +
+      '</script>',
+    {},
+  );
+  assert.strictEqual(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'https://example.test/b/x|https://example.test/b/y|true|true',
+    logs.join('\n'),
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
