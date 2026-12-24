@@ -1383,14 +1383,15 @@ test("a frame's document with no script loads only once its own frames have", as
   // HTML 13.2.7, "the end": a frame's navigation delays its parent
   // document's load event (WPT's beforeunload-on-navigation-of-parent)
   const { text, logs } = await hostedFrames(
-    '<p id="out"></p><script>var r = [];' +
-      'onmessage = function (e) { r.push(e.data); };</script>' +
+    '<p id="out"></p><script>var r = [];</script>' +
       '<iframe src="f.html" onload="r.push(\'frame\');' +
       " document.getElementById('out').textContent = r.join('|')\"></iframe>",
     {
       'f.html': '<iframe src="g.html"></iframe>',
+      // told straight into the page, which a message, a task of its own,
+      // would not be in order with the frame's `load`
       'g.html':
-        "<script>onload = function () { top.postMessage('inner', '*'); };</script>",
+        "<script>onload = function () { top.r.push('inner'); };</script>",
     },
   );
   assert.equal(
