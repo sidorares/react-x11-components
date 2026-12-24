@@ -352,6 +352,21 @@ function scaleOf(m: readonly number[]): [number, number] {
   return [Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])];
 }
 
+/**
+ * An offset of a primitive's (`feOffset`, `feDropShadow`) in device
+ * pixels: through the matrix's turn and skew as well as its scale, so a
+ * shadow drawn in a user space turned half round falls up and to the left
+ * (Filter Effects 1, 15.7, "in the coordinate system established by the
+ * primitiveUnits"). Read through the scale alone, it fell as though the
+ * space were not turned.
+ */
+function offsetOf(c: CompiledFilter, dx: number, dy: number): [number, number] {
+  const m = c.matrix;
+  const u = dx * (c.primitiveBox ? c.primitiveBox.width : 1);
+  const v = dy * (c.primitiveBox ? c.primitiveBox.height : 1);
+  return [Math.round(m[0] * u + m[2] * v), Math.round(m[1] * u + m[3] * v)];
+}
+
 /** A user rectangle's device box, rounded out to whole pixels. */
 function deviceBox(m: readonly number[], r: FRect): DeviceRect {
   const xs = [
@@ -1394,8 +1409,7 @@ function run(
       return made(out);
     }
     case 'feoffset': {
-      const dx = Math.round((p.dx as number) * c.ux);
-      const dy = Math.round((p.dy as number) * c.uy);
+      const [dx, dy] = offsetOf(c, p.dx as number, p.dy as number);
       return made(shift(inputs[0].data, W, H, dx, dy));
     }
     case 'fegaussianblur': {
@@ -1449,13 +1463,8 @@ function run(
         prim,
         c,
       );
-      const moved = shift(
-        shadow,
-        W,
-        H,
-        Math.round((p.dx as number) * c.ux),
-        Math.round((p.dy as number) * c.uy),
-      );
+      const [ox, oy] = offsetOf(c, p.dx as number, p.dy as number);
+      const moved = shift(shadow, W, H, ox, oy);
       // the input over its shadow
       for (let i = 0; i < n; i += 4) {
         const k = 1 - src[i + 3];
@@ -2535,8 +2544,8 @@ export function filterGraphOf(compiled: CompiledFilter): FilterGraph | null {
         break;
       case 'feoffset':
         params = {
-          dx: Math.round((p.dx as number) * ux),
-          dy: Math.round((p.dy as number) * uy),
+          dx: offsetOf(compiled, p.dx as number, p.dy as number)[0],
+          dy: offsetOf(compiled, p.dx as number, p.dy as number)[1],
         };
         break;
       case 'fegaussianblur':
@@ -2545,8 +2554,8 @@ export function filterGraphOf(compiled: CompiledFilter): FilterGraph | null {
       case 'fedropshadow':
         params = {
           rgba: premultiplied(p.rgba as number[]),
-          dx: Math.round((p.dx as number) * ux),
-          dy: Math.round((p.dy as number) * uy),
+          dx: offsetOf(compiled, p.dx as number, p.dy as number)[0],
+          dy: offsetOf(compiled, p.dx as number, p.dy as number)[1],
           sdx: (p.sdx as number) * ux,
           sdy: (p.sdy as number) * uy,
         };
