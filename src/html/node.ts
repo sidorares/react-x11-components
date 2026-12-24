@@ -146,6 +146,10 @@ import {
   isRootElement,
   isXmlDocument,
   isXmlType,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
+  showsMedia,
+  setQuirksDocument,
   namespaceOf,
   SVG_NS,
   scriptTypeOf,
@@ -3483,11 +3487,27 @@ export class HtmlViewNode extends Node {
     const released = this._source.setYields(!!props.onParserBlocked);
     this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
+    // an image or a media file served at the top is a document that shows
+    // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
+    const media =
+      !props.document && !!props.contentType && showsMedia(props.contentType);
     const changed = props.document
       ? this._source.adopt(props.document)
-      : props.contentType && isXmlType(props.contentType)
-        ? this._source.setXml(props.source ?? '', props.contentType, complete)
-        : this._source.setSource(props.source ?? '', complete);
+      : media
+        ? this._source.setSource(
+            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+            true,
+          )
+        : props.contentType && isXmlType(props.contentType)
+          ? this._source.setXml(props.source ?? '', props.contentType, complete)
+          : this._source.setSource(props.source ?? '', complete);
+    if (media && changed) {
+      MEDIA_DOCUMENTS.set(
+        this._source.document,
+        props.contentType!.split(';')[0].trim().toLowerCase(),
+      );
+      setQuirksDocument(this._source.document, false);
+    }
     if (changed) setResponseLanguage(this._source.document, props.headers);
     if (changed) {
       // A stream's chunk restyles and builds what it reaches, as a change
@@ -17412,7 +17432,10 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(root, scrolledTowards(dx, dy));
+    this._scrolledLast.set(
+      root,
+      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+    );
     return true;
   }
 
@@ -25573,7 +25596,10 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(el, scrolledTowards(to.x - was.x, to.y - was.y));
+    this._scrolledLast.set(
+      el,
+      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+    );
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -28962,14 +28988,15 @@ function focusCandidates(
 }
 
 /** The edges a scroll by `dx` and `dy` went towards: a scroll down is
- *  towards the bottom (`scrolled: bottom`). */
-function scrolledTowards(dx: number, dy: number): number {
-  return (
-    (dy < 0 ? TOP_EDGE : 0) |
-    (dy > 0 ? BOTTOM_EDGE : 0) |
-    (dx < 0 ? LEFT_EDGE : 0) |
-    (dx > 0 ? RIGHT_EDGE : 0)
-  );
+ *  towards the bottom (`scrolled: bottom`). An axis it did not move on
+ *  keeps the way it went last, `was`'s (CSS Conditional 5, 3.2.6: the
+ *  state is per axis; WPT's scroll-state-scrolled-hv). */
+function scrolledTowards(dx: number, dy: number, was = 0): number {
+  const y =
+    dy < 0 ? TOP_EDGE : dy > 0 ? BOTTOM_EDGE : was & (TOP_EDGE | BOTTOM_EDGE);
+  const x =
+    dx < 0 ? LEFT_EDGE : dx > 0 ? RIGHT_EDGE : was & (LEFT_EDGE | RIGHT_EDGE);
+  return x | y;
 }
 
 /** An element that defines timeline triggers: its first box, and each

@@ -12669,11 +12669,13 @@ export function installDom(
         'TrustedHTML',
         'ShadowRoot setHTMLUnsafe',
       );
+      // its scripts run where `runScripts` says (HTML 8.5.1)
+      const run = runScriptsOf(options);
       call(
         'setHtml',
         this._id,
         text,
-        true,
+        run ? 2 : true,
         sanitizerJson(options, false, 'setHTMLUnsafe'),
       );
       upgradeParsed(this);
@@ -14081,11 +14083,13 @@ export function installDom(
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
       const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
+      // its scripts run where `runScripts` says (HTML 8.5.1)
+      const run = runScriptsOf(options);
       call(
         'setHtml',
         this._id,
         text,
-        true,
+        run ? 2 : true,
         sanitizerJson(options, false, 'setHTMLUnsafe'),
       );
       upgradeParsed(this);
@@ -55818,9 +55822,13 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
-      return;
-    }
+    // a record the host queued for an observer queues the microtask itself,
+    // as it queues it (`__moQueued`), and not before: a promise a page
+    // queued after a change no observer sees comes first (DOM 4.3)
+    if (slotsHeard || slotsTracked) notifyObservers();
+  };
+  const notifyObservers = (): void => {
+    if (notifying) return;
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -59102,6 +59110,9 @@ export function installDom(
     doc: Any,
     url: string,
     toTop?: () => void,
+    /** A fragment navigation's, which runs the focusing steps for what it
+     *  scrolled to (`focusFragment`). */
+    focus = false,
   ): boolean => {
     // the fragment as written, and only then percent-decoded (HTML 7.4.6.3,
     // "find a potential indicated element"): `#a%20b` is the element whose
@@ -59119,14 +59130,29 @@ export function installDom(
     const el = find(raw) || (decoded !== raw ? find(decoded) : null);
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
-    if (el?.isConnected) el.scrollIntoView?.();
-    else if (!name || name.toLowerCase() === 'top') {
+    if (el?.isConnected) {
+      el.scrollIntoView?.();
+      if (focus) focusFragment(doc, el);
+    } else if (!name || name.toLowerCase() === 'top') {
       // the top of the document is what an empty fragment or `top`
       // indicates (HTML 7.4.6.4), a frame's document's as much as this one
       if (toTop) toTop();
       else if (doc === document) G.scrollTo?.(0, 0);
     }
     return !!el;
+  };
+  /** The focusing steps for what a fragment navigation scrolled to, with
+   *  the viewport for the fallback (HTML 7.4.6.4, "scroll to the fragment",
+   *  step 3.5): it takes the focus where it is a focusable area, with no
+   *  scroll of its own, and anything else leaves what had the focus to let
+   *  it go to the viewport. */
+  const focusFragment = (doc: Any, el: Any): void => {
+    el.focus?.({ preventScroll: true });
+    if (doc.activeElement === el) return;
+    const held = doc.activeElement;
+    if (held && held !== doc.body && held !== doc.documentElement) {
+      held.blur?.();
+    }
   };
   /** `hashchange`, queued, where the fragment changed. */
   const queueHashChange = (
@@ -59480,7 +59506,7 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0));
+        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap
@@ -71115,12 +71141,18 @@ export function installDom(
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
-      mutated();
+      notifyObservers();
     }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
   entry('__task', () => true);
+  // the host queued a record for an observer of this realm's, or observes
+  // a removed node for one: the mutation observer microtask, queued now
+  entry('__moQueued', () => {
+    if (observing.size) notifyObservers();
+    return true;
+  });
   // the parser put nodes in the document since a script ran — the host
   // has noted them for the page's observers (`parserInserted`), and the
   // entry has run what its custom elements owe. A `<body>` among them set
