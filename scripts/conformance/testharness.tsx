@@ -82,6 +82,7 @@ import { ThemeProvider, loadFont } from 'react-x11';
 import { act, fakeVideoCodecs, renderX11 } from 'react-x11/test';
 import type { RenderX11Options, RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
+import { Element as DomElement } from 'domhandler';
 
 import {
   CookieJar,
@@ -104,6 +105,8 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { WebFonts } from '../../src/html/fonts.js';
+import { parseStylesheet } from '../../src/html/css/parse.js';
 import {
   VirtualAuthenticator,
   base64url,
@@ -813,6 +816,39 @@ function Tab(props: {
       redirects: [],
       prefetched: false,
     };
+    const show = (doc: typeof blank) => {
+      if (page !== current) return;
+      // no content is no navigation (HTML 7.4.2.3.3): the window goes on
+      // showing what it was, its initial `about:blank` among it
+      if (doc.status === 204 || doc.status === 205) return;
+      // at the fragment it was asked for, which a fetch's answer drops
+      const hash = url.indexOf('#');
+      const at =
+        doc.url.includes('#') || hash < 0 ? doc.url : doc.url + url.slice(hash);
+      const n = ++seq.current;
+      setWin((w) => ({
+        docs: [
+          ...w.docs,
+          {
+            n,
+            doc: {
+              source: doc.source,
+              baseUrl: at,
+              charset: doc.charset,
+              contentType: doc.type,
+              headers: doc.headers,
+              redirects: doc.redirects,
+              prefetched: doc.prefetched,
+              timing: doc.timing,
+              earlyHints: doc.earlyHints,
+              sentBy: source,
+            },
+            number,
+          },
+        ],
+        shown: n,
+      }));
+    };
     void (
       url === 'about:blank'
         ? Promise.resolve(blank)
@@ -821,45 +857,20 @@ function Tab(props: {
             source,
           })
     )
-      .then((doc) => {
-        if (page !== current) return;
-        // no content is no navigation (HTML 7.4.2.3.3): the window goes on
-        // showing what it was, its initial `about:blank` among it
-        if (doc.status === 204 || doc.status === 205) return;
-        // at the fragment it was asked for, which a fetch's answer drops
-        const hash = url.indexOf('#');
-        const at =
-          doc.url.includes('#') || hash < 0
-            ? doc.url
-            : doc.url + url.slice(hash);
-        const n = ++seq.current;
-        setWin((w) => ({
-          docs: [
-            ...w.docs,
-            {
-              n,
-              doc: {
-                source: doc.source,
-                baseUrl: at,
-                charset: doc.charset,
-                contentType: doc.type,
-                headers: doc.headers,
-                redirects: doc.redirects,
-                prefetched: doc.prefetched,
-                timing: doc.timing,
-                earlyHints: doc.earlyHints,
-                sentBy: source,
-              },
-              number,
-            },
-          ],
-          shown: n,
-        }));
-      })
+      .then(show)
       .catch((error) => {
-        if (page === current && page.errors.length < 8) {
+        if (page !== current) return;
+        if (page.errors.length < 8) {
           page.errors.push(`navigation to ${url}: ${String(error)}`);
         }
+        // and the window shows an error page, of an origin of its own, as a
+        // browser's does where a navigation fails: a top-level window sent to
+        // `about:srcdoc` (WPT's sandbox-window-open-srcdoc)
+        show({
+          ...blank,
+          source: '<!doctype html><title>Navigation failed</title>',
+          url: 'data:text/html,error',
+        });
       });
   };
   // a window opened at an address loads it as it opens
@@ -960,14 +971,12 @@ function Tab(props: {
         props.close?.();
         return true;
       },
+      // a reload is no step back: asked for as from the document that sent
+      // the window there, a cross-site one, it carried none of the
+      // document's strict cookies (WPT's cookies/samesite/*-reload)
       reload: () => {
         const entry = session.current;
-        load(
-          entry?.url ?? doc.baseUrl,
-          entry?.document,
-          undefined,
-          entry?.source,
-        );
+        load(entry?.url ?? doc.baseUrl, entry?.document);
       },
       // a step to an entry of a document the window keeps shows it again
       // as the session tells of it; to another document's, loads it
@@ -1165,6 +1174,7 @@ function Tab(props: {
       ...(main && display && { foldingScreen: display }),
       ...(main && orientation && { screenOrientation: orientation }),
       baseUrl: at,
+      visitedLinks: ownPageVisited(at),
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
@@ -1173,9 +1183,24 @@ function Tab(props: {
       fontFamily: 'serif',
       monoFamily: 'monospace',
       onResource,
-      // a form aimed at a window of no name, which a script may submit
+      // a form aimed at a window of no name, which a script may submit; and
+      // in a window the test opened, one aimed at that window, which goes
+      // there as its links do: a popup's form submitted in its `onload` went
+      // nowhere (WPT's navigation-in-onload)
       onSubmit: (submission) => {
         if (/^_blank$/i.test(submission.target)) props.open(submission.url);
+        else if (!main && /^(_self)?$/i.test(submission.target)) {
+          load(
+            submission.url,
+            undefined,
+            submission.body === null
+              ? null
+              : {
+                  body: submission.body,
+                  contentType: submission.contentType ?? '',
+                },
+          );
+        }
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
@@ -1343,12 +1368,32 @@ async function installAhem(app: Parameters<typeof loadFont>[0]): Promise<void> {
   try {
     const response = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
     if (!response.ok) return;
-    loadFont(app, new Uint8Array(await response.arrayBuffer()), {
-      family: 'Ahem',
-    });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    loadFont(app, bytes, { family: 'Ahem' });
+    await warmAhemSheet(app, bytes);
   } catch {
     // no server, or no font there: the run goes on without it
   }
+}
+
+async function warmAhemSheet(
+  app: Parameters<typeof loadFont>[0],
+  bytes: Uint8Array,
+): Promise<void> {
+  const url = `http://${HOST}:${HTTP_PORT}/fonts/ahem.css`;
+  const response = await fetch(url);
+  if (!response.ok) return;
+  const sheet = parseStylesheet(await response.text(), 0, new Map(), url);
+  const fonts = new WebFonts(
+    app,
+    (request) =>
+      request.kind === 'font' ? { kind: 'font' as const, bytes } : null,
+    () => {},
+    'sans-serif',
+  );
+  const element = new DomElement('style', {});
+  fonts.setFaces(sheet.fontFaces.map((rule) => ({ rule, element })));
+  await fonts.load(fonts.faces().map((face) => face.key));
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -2611,3 +2656,13 @@ for (const test of tests) {
 }
 await show(null);
 process.exit(0);
+
+/**
+ * The links a page in a browser finds visited: its own address, which the
+ * browser has in its history from the moment it shows the page, and
+ * nothing else. WPT's `:visited` tests link to `""` for that reason.
+ */
+function ownPageVisited(page: string): (url: string) => boolean {
+  const own = page.split('#')[0];
+  return (url) => url.split('#')[0] === own;
+}

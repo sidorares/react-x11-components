@@ -65,6 +65,42 @@ const PAGES = {
   'target.html': `<!doctype html><script>
     new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
   </script>`,
+  'submits.html': `${LOAD}<script>
+    new BroadcastChannel('submitted').onmessage = function (e) { end(e.data); };
+    window.open('form.html');
+  </script>`,
+  'form.html': `<!doctype html><body onload="document.forms[0].submit()">
+    <form action="submitted.html"><input name="q" value="1"></form>`,
+  // the server finds a page by its path and query alike
+  'submitted.html?q=1': `<!doctype html><script>
+    new BroadcastChannel('submitted').postMessage('at ' + location.pathname + location.search);
+  </script>`,
+  'fails.html': `${LOAD}<script>
+    var w = window.open();
+    w.location = 'about:srcdoc';
+    var tries = 0;
+    var look = setInterval(function () {
+      try {
+        w.origin;
+        if (++tries > 100) { clearInterval(look); end('still reachable'); }
+      } catch (e) { clearInterval(look); end(e.name); }
+    }, 20);
+  </script>`,
+};
+
+const RELOADS: Record<string, string> = {
+  'resources/testharness.js': HARNESS,
+  'opens.html': `${LOAD}<script>
+    window.open('http://not-web-platform.test:' + location.port + '/strict.html');
+    setTimeout(function () { end('done'); }, 3000);
+  </script>`,
+  'strict.html': `<!doctype html><script>
+    if (!sessionStorage.reloaded) {
+      sessionStorage.reloaded = '1';
+      document.cookie = 'k=1; SameSite=Strict; Path=/';
+      location.reload();
+    }
+  </script>`,
 };
 
 const named = async (page: string) =>
@@ -87,8 +123,32 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
   });
 });
 
+test('a reload of a document another site sent the window to carries its strict cookies', async () => {
+  // a step back is asked for as from the document that first sent the window
+  // there, and a reload is not: WPT's cookies/samesite/window-open-reload
+  const seen: { host: string; path: string; cookie: string }[] = [];
+  await runTests(['opens.html'], RELOADS, 60000, {}, {}, seen);
+  const loads = seen.filter((r) => r.path === 'strict.html');
+  assert.deepEqual(
+    loads.map((r) => r.cookie),
+    ['', 'k=1'],
+    JSON.stringify(seen),
+  );
+});
+
 test('New Window answers a handle of its own each time, and Navigate To loads an address in the window a handle names', async () => {
   assert.deepEqual(await named('windows.html'), [
     'string,true,loaded at /target.html',
   ]);
+});
+
+test('a form a window the test opened submits to itself goes there, as its links do', async () => {
+  // WPT's navigation-in-onload: only a form aimed at `_blank` went anywhere
+  assert.deepEqual(await named('submits.html'), ['at /submitted.html?q=1']);
+});
+
+test('a window a navigation fails in shows an error page, of an origin of its own', async () => {
+  // as a browser shows one: a window sent to about:srcdoc kept its
+  // about:blank, of its opener's origin (WPT's sandbox-window-open-srcdoc)
+  assert.deepEqual(await named('fails.html'), ['SecurityError']);
 });

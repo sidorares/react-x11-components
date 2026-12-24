@@ -114,7 +114,11 @@ import { loadFont, openFont } from 'react-x11';
 import { faceDescriptor } from './css/font-face-descriptors.js';
 import type { Element } from 'domhandler';
 
-import { faceUpdated } from './css/parse.js';
+import {
+  QUOTED_GENERIC,
+  faceUpdated,
+  withoutQuotedGenerics,
+} from './css/parse.js';
 import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
@@ -514,7 +518,7 @@ export class WebFonts implements FontFamilies {
   }
 
   map(list: string): string {
-    if (!this._families.size) return list;
+    if (!this._families.size) return withoutQuotedGenerics(list);
     const known = this._memo.get(list);
     if (known !== undefined) return known;
     const out: string[] = [];
@@ -524,7 +528,9 @@ export class WebFonts implements FontFamilies {
       if (!name) continue;
       const family = this._families.get(name.toLowerCase());
       if (!family) {
-        out.push(name);
+        // a generic family's name a string gave, which no face of the
+        // document's takes, is a name nobody has (`QUOTED_GENERIC`)
+        if (!name.startsWith(QUOTED_GENERIC)) out.push(name);
         continue;
       }
       used.push(family);
@@ -1086,7 +1092,7 @@ export class WebFonts implements FontFamilies {
       const { rule } = face;
       out.push({
         key,
-        family: rule.family,
+        family: rule.family.replace(QUOTED_GENERIC, ''),
         style: writtenAs('font-style', rule.written?.style) ?? rule.style,
         weight:
           writtenAs('font-weight', rule.written?.weight) ??

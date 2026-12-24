@@ -1673,6 +1673,17 @@ export class HtmlNetwork {
           throw new TypeError('Failed to fetch: a redirect to a named URL.');
         }
         headers.origin = tainted ? 'null' : cors.origin;
+      } else if (
+        headers.origin !== undefined &&
+        metadata?.origin &&
+        metadata.origin !== 'null' &&
+        redirectTainted([...before, at, next], metadata.origin)
+      ) {
+        // a request outside CORS that says its origin — a form's POST — is
+        // asked of the next in nobody's name the same way, once its way has
+        // come through an origin not its own (Fetch 3.1, "serializing a
+        // request origin")
+        headers.origin = 'null';
       }
       // and goes on with no name in it: a URL's credentials are for an
       // authentication fetch (Fetch 4.5, step 13), which no transport here
@@ -3469,6 +3480,7 @@ export class HtmlNetwork {
           kind,
           request.quirks ? page : null,
           sniffed,
+          !!request.markup,
         );
       });
     };
@@ -4312,6 +4324,9 @@ export function resourceResult(
    *  `<img>`'s and a style's are (HTML 4.8.4.3: an image is sniffed), where
    *  only an `<object>` or an `<embed>` holds a document. */
   sniffed = false,
+  /** Whether markup is read as a document whatever its type says, as the
+   *  one a `<use>` names an element of is (`ResourceRequest.markup`). */
+  markup = false,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
     if (!sheetTypeAllowed(fetched, quirksPage)) return null;
@@ -4349,6 +4364,7 @@ export function resourceResult(
   // drawing's own type: markup served as anything else is a broken image
   if (
     sniffed &&
+    !markup &&
     fetched.type !== 'image/svg+xml' &&
     startsAsMarkup(fetched.bytes)
   ) {
