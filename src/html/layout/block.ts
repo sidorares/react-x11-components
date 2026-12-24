@@ -5488,9 +5488,11 @@ function layoutBoxAt(
   // of its own face tall: an empty `<li>` is a line tall in a browser, and
   // an inline-block around one sits on its marker's baseline.
   let height = flow.height;
-  let markerFloats = Infinity;
+  // an outside marker is moved by the floats placed before what the item
+  // holds, and not by one of its own content's (WPT's css-lists/outside-
+  // marker-with-float-in-content)
+  const markerFloats = floatsBefore;
   if (box.marker && ctx.fonts && !markerHasLine(box)) {
-    markerFloats = floatsBefore;
     const own = strutOf(ctx.fonts, box.style);
     // as tall as the marker on it, as a first line with text is
     const room = MARKER_ROOM.get(box);
