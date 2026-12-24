@@ -2266,6 +2266,41 @@ test('document.domain set by both hands the frame its page: the search that find
   assert.match(found, /^false \[.*plain:global.*\]$/, found);
 });
 
+test('two frames of one origin behind a page of another reach each other through it, and part as document.domain parts them', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a window this realm reaches
+  // by its parent of another origin (WPT's document_domain_access_details)
+  const s = await scene(
+    page(`
+      // frame one reads frame two once two has loaded, which tells the page
+      addEventListener('message', () => frames.one.postMessage('ready', '*'));
+      for (const name of ['one', 'two']) {
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}' + name;
+        f.name = name;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}one`]: page(`
+        addEventListener('message', (e) => {
+          if (e.data !== 'ready') return;
+          const read = () => {
+            try { return parent.two.secret; } catch (error) { return error.name; }
+          };
+          const before = read();
+          document.domain = 'provider.test';
+          console.log('sibling', before, read());
+        });
+      `),
+      [`${PROVIDER}two`]: page(`${VICTIM} parent.postMessage('two', '*');`),
+    },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}one] sibling`),
+    'victim-secret SecurityError',
+  );
+});
+
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {
   // the host checks the value (HTML 7.1.1, "is a registrable domain suffix
   // of or is equal to"): a public suffix, another site, a port, a path, an

@@ -75313,9 +75313,64 @@ export function installDom(
         preventExtensions: () => false,
       },
     );
-    proxiedFrames.set(made, null);
-    siblings.set(id, made);
-    return made;
+    // of this realm's origin-domain, its window itself, handed by the host
+    // at each reach (`siblingGlobal`), as `document.domain` can part the two
+    // or join them at any time (HTML 7.2.3.1): two frames of one origin
+    // behind a parent of another's reach each other (WPT's
+    // document_domain_access_details)
+    const stub = made;
+    // what crosses origins of it as own properties, which the proxy reads
+    // (`windowProxy`'s `across`), as `crossOriginWindow`'s are
+    const crossing: Any = Object.create(null);
+    const value = (v: Any) => ({
+      value: v,
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperties(crossing, {
+      location: {
+        get: () => place,
+        set: (v: Any) => go(v),
+        enumerable: true,
+        configurable: true,
+      },
+      window: { get: () => proxy, enumerable: true, configurable: true },
+      self: { get: () => proxy, enumerable: true, configurable: true },
+      frames: { get: () => proxy, enumerable: true, configurable: true },
+      parent: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      top: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      postMessage: value(allowed.postMessage),
+      closed: value(false),
+      length: value(0),
+      opener: value(null),
+      close: value(allowed.close),
+      focus: value(allowed.focus),
+      blur: value(allowed.blur),
+    });
+    const proxy: Any = windowProxy({
+      current: () => (call('siblingGlobal', id) === true ? handed() : null),
+      across: () => crossing,
+      post: () => postAcross(SIBLING + id),
+      closed: () => false,
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value,
+      quiet: () => false,
+    });
+    proxiedFrames.set(stub, null);
+    proxiedFrames.set(proxy, null);
+    siblings.set(id, proxy);
+    return proxy;
   };
   /**
    * A window of another origin's that this realm reaches by a name the host
@@ -75331,6 +75386,10 @@ export function installDom(
     go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
+    /** A frame of its document's by its name, which a window of another
+     *  origin answers too (HTML 7.2.3.3, its child navigables' target
+     *  names); undefined for none. */
+    named?: (name: string) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
@@ -75393,6 +75452,10 @@ export function installDom(
             key === Symbol.isConcatSpreadable
           ) {
             return undefined;
+          }
+          if (opts.named && typeof key === 'string') {
+            const found = opts.named(key);
+            if (found !== undefined) return found;
           }
           throw blocked();
         },
@@ -75458,6 +75521,10 @@ export function installDom(
         // its frames, this one's among them (`parentFrames`)
         length: () => Number(call('parentFrames')),
         at: siblingAt,
+        named: (name) => {
+          const index = Number(call('parentFrameNamed', name));
+          return index >= 0 ? siblingAt(index) : undefined;
+        },
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),
