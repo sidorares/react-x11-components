@@ -34,6 +34,7 @@ import type { Config as YogaConfig, Node as YogaNode } from 'react-x11/yoga';
 
 import { AUTO, gapOf, isPct, resolve, resolveOrNull } from '../css/values.js';
 import { scrolls } from '../css/style.js';
+import { tagOf } from '../dom.js';
 import type { ComputedStyle, ContentSize, SizeOf } from '../css/style.js';
 import { Box, inOrder, isBlank } from './boxes.js';
 import {
@@ -56,6 +57,7 @@ import {
   boundingWords,
   exactMinContent,
   intrinsicWidth,
+  narrowestOf,
   measureIntrinsicWidth,
   moveTo,
   ownIntrinsic,
@@ -104,6 +106,7 @@ import {
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FlexNode } from './flex-line.js';
 import type { FontsLike } from './inline.js';
+import { legendPlacedIn } from './fieldset.js';
 
 // `react-x11/yoga` re-exports yoga's own declarations, so the node shape and
 // the enum constants are typed rather than written out here and cast at every
@@ -231,12 +234,14 @@ export function layoutFlex(
   }
 
   const flowing: Box[] = [];
+  const legend = legendPlacedIn(box);
   for (const child of box.children) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
     if (child.outOfFlow) {
       positionOutOfFlow(child, box, ctx, true);
       continue;
     }
+    if (child === legend) continue;
     flowing.push(child);
   }
   // in `order`: Yoga places its children in the order they were given
@@ -3034,6 +3039,20 @@ function innerWidth(
  * (`Laid`), so a row with room pays for nothing. True where some item
  * was given a minimum and the row has to be laid out again.
  */
+/** Whether a box is a compressible replaced element's, whose percentage
+ *  size counts for nothing in its min-content contribution (CSS Sizing 3,
+ *  5.2.2): a form control's but a button's, a `<select>` and a
+ *  `<textarea>`. */
+function compressible(box: Box): boolean {
+  const el = box.el;
+  if (box.kind !== 'replaced' || !el) return false;
+  if (el.name === 'select' || el.name === 'textarea') return true;
+  if (el.name !== 'input') return false;
+  const type = (el.attribs.type ?? '').toLowerCase();
+  return !BUTTON_INPUTS.has(type);
+}
+const BUTTON_INPUTS = new Set(['button', 'submit', 'reset', 'image']);
+
 function autoMinimums(
   items: { box: Box; node: FlexNode; laid: Laid }[],
   row: boolean,
@@ -3042,8 +3061,14 @@ function autoMinimums(
   hold: Hold,
 ): boolean {
   let changed = false;
+  // the legacy flexible box has no automatic minimum: an item that may
+  // shrink shrinks to the box, an image or a field as much as a block, as
+  // Blink lays one out, but for a fieldset, which no engine compresses
+  // (WPT's compat/webkit-box-item-shrink-001, -002)
+  const legacy = !!items[0]?.box.parent?.style.webkitBox;
   for (const { box, node, laid } of items) {
     if (box.kind === 'text' || box.kind === 'break') continue;
+    if (legacy && !(box.el && tagOf(box.el) === 'fieldset')) continue;
     const style = box.style;
     // a measure left the percentages in its padding of nothing
     if (
@@ -3278,8 +3303,22 @@ function autoMinimums(
       // its height, or where it has one of its own and its content comes to
       // less, its content's: the lesser of the two (4.5), which one it was
       // not shrunk under needs no measure of
-      const tall =
+      let tall =
         box.kind === 'replaced' && style.height === AUTO ? Infinity : height;
+      // a height that is a percentage is the specified size suggestion as it
+      // resolves against the flex box's height, and not the height the item
+      // was shrunk to; a compressible control's percentage is nothing there
+      // (CSS Sizing 3, 5.2.2: its min-content contribution), so a text field
+      // shrinks with the box and a button holds to its label (WPT's
+      // flex-item-compressible-002)
+      if (isPct(style.height) && !style.height.of) {
+        const extra = style.boxSizing === 'border-box' ? 0 : box.verticalExtra;
+        if (compressible(box)) tall = (style.height.px ?? 0) + extra;
+        else {
+          const own = resolveOrNull(style.height, box.percentHeightBase);
+          if (own !== null) tall = own + extra;
+        }
+      }
       if (
         !ofAuto &&
         laid.main >= tall - 0.01 &&
@@ -3346,6 +3385,13 @@ function columnContent(
       replacedHeight(box, across - box.horizontalExtra) ??
       defaultObjectHeight(box);
     return content === null ? laid.height : content + box.verticalExtra;
+  }
+  // an item in another writing mode runs its lines down the column: its
+  // content there is its frame's at its narrowest, its longest word, and
+  // not the height it was laid out at, which is the room it was given
+  const frame = framed.any ? FRAMES.get(box) : undefined;
+  if (frame && frame.kind === 'block') {
+    return narrowestOf(frame, ctx) + box.verticalExtra;
   }
   if (measuredApart(box)) {
     // what its content comes to where it has no height to take
@@ -4746,11 +4792,30 @@ function alignedBaseline(
       ? null
       : firstAlignedBaselineIn(box, fonts);
   if (found === null) {
-    return last
+    const made = last
       ? central
         ? box.height / 2
         : box.height
       : itemBaseline(box, fonts, central);
+    // one made up at an edge of the item, which a box that runs left to
+    // right moves the item across once aligned, whole (`reflectFrame`):
+    // it is where the other edge has it then (WPT's
+    // baseline-synthesis-vert-lr-line-under)
+    return fonts !== null && leftToRight(style) ? box.height - made : made;
+  }
+  // a box that runs left to right puts its items back across it after it
+  // aligns them, each whole (`reflectFrame`), and an item that runs left
+  // to right puts its own lines back across its content box: where the
+  // baseline ends up is where it was in the item, moved by how much more
+  // edge the item has on one side than the other, for an item that is put
+  // back, and from its other edge, for one that is not
+  if (fonts !== null && leftToRight(style)) {
+    if (leftToRight(box.style)) {
+      const near = box.contentY - box.y;
+      const far = box.height - near - box.contentHeight;
+      return found - box.y + far - near;
+    }
+    return box.height - (found - box.y);
   }
   if (fonts !== null && stacksAgainst(style, box.style)) {
     return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
@@ -4780,6 +4845,14 @@ function baselineGroup(
 
 /** Whether an item's lines stack the other way across a vertical flex box
  *  from the box's own: the one left to right, the other right to left. */
+/** Whether a vertical box runs left to right, and is put back across its
+ *  frame once laid out (`reflectFrame`). */
+function leftToRight(style: ComputedStyle): boolean {
+  return (
+    style.writingMode === 'vertical-lr' || style.writingMode === 'sideways-lr'
+  );
+}
+
 function stacksAgainst(container: ComputedStyle, item: ComputedStyle): boolean {
   const c = container.writingMode;
   const i = item.writingMode;
@@ -5904,8 +5977,9 @@ const WRAP: Record<string, number> = {
 /**
  * A `justify-content` as the main axis takes it (CSS Box Alignment 3,
  * 6.1): `start` and `end` are the writing mode's, the main axis's own ends
- * turned round in a reversed direction; `left` and `right` are the page's
- * along a row, and `start` along a column, which has neither.
+ * turned round in a reversed direction; `left` and `right` are the line's
+ * along a row, the page's along a column in a vertical writing mode, and
+ * `start` along a horizontal column, which has neither.
  */
 function mainJustify(style: ComputedStyle): string {
   const justify = style.justifyContent;
@@ -5922,8 +5996,21 @@ function mainJustify(style: ComputedStyle): string {
   let start: boolean;
   if (justify === 'start') start = true;
   else if (justify === 'end') start = false;
-  else if (!row) start = true;
-  else start = (justify === 'left') === (style.direction !== 'rtl');
+  else {
+    // along a row they are line-left and line-right, in any writing mode;
+    // along a column the page's own, which are along the block axis in a
+    // vertical writing mode, right to left in vertical-rl and left to right
+    // in vertical-lr, and along neither in a horizontal one (WPT's
+    // flexbox-justify-content-wmvert-002 and -003)
+    if (row) start = (justify === 'left') === (style.direction !== 'rtl');
+    else if (style.writingMode === 'horizontal-tb') start = true;
+    else {
+      const leftToRight =
+        style.writingMode === 'vertical-lr' ||
+        style.writingMode === 'sideways-lr';
+      start = (justify === 'left') === leftToRight;
+    }
+  }
   return start !== reverse ? 'flex-start' : 'flex-end';
 }
 
