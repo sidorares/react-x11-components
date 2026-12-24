@@ -44847,12 +44847,22 @@ export function installDom(
           if (attempt !== this._attempt || this.readyState !== 2) {
             return undefined;
           }
-          // the body's length is what its header says, as it came, so a
-          // compressed body counts its compressed bytes (step 11.8)
+          // the body's length is what its header says, as it came (step
+          // 11.8). A compressed body is handed over decoded, so its bytes
+          // as they arrive cannot be counted against that length: such a
+          // body says no total, and counts what it decodes to, as XHR's
+          // progress tests allow a browser that cannot count the bytes on
+          // the wire to
           const said = /^\s*(\d+)\s*$/.exec(
             response.headers.get('content-length') ?? '',
           );
-          const total = said ? Number(said[1]) : 0;
+          const coding = str(response.headers.get('content-encoding') ?? '')
+            .trim()
+            .toLowerCase();
+          const total =
+            said && (coding === '' || coding === 'identity')
+              ? Number(said[1])
+              : 0;
           const reader = response.body?.getReader?.();
           const ended = () => this._receivedAll(attempt, total);
           if (!reader) {
