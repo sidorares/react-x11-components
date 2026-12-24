@@ -74340,7 +74340,15 @@ export function installDom(
       // put the page, which then moves it no more
       // -1 where the document's policy keeps it at its top as it loads,
       // which scrolls it to neither (Document Policy's `force-load-at-top`)
-      const found = navigated ? Number(call('textFragment')) : 0;
+      let asked = navigated ? call('textFragment') : 0;
+      // what it names is hidden until found: revealed, its `beforematch`
+      // told, and the search asked again (HTML 6.1, the ancestor revealing
+      // algorithm, which a text directive's scroll runs)
+      if (typeof asked === 'string' && asked.startsWith('r')) {
+        revealAncestors(wrap(Number(asked.slice(1))));
+        asked = call('textFragment', true);
+      }
+      const found = typeof asked === 'string' ? 0 : Number(asked);
       const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
       else if (
