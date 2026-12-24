@@ -1100,6 +1100,35 @@ test('a script the parser meets runs there, and sees the document only as far as
   );
 });
 
+test('document.open() on a navigating frame document aborts its fetches', async () => {
+  // HTML 8.4.2, step 11 (WPT's abort-while-navigating)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f"), out = [];' +
+      'var w = f.contentWindow;' +
+      // with no navigation under way, nothing is aborted
+      'var idle = w.fetch("held.txt");' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'idle.then(null, function (e) { out.push("idle " + e.name); });' +
+      'setTimeout(function () {' +
+      ' out.push("then");' +
+      ' var made = w.fetch("held.txt");' +
+      ' w.location.href = "next.html"; f.contentDocument.open();' +
+      ' made.then(function () { out.push("loaded"); }, function (e) { out.push(e.name); })' +
+      '  .then(function () { document.getElementById("out").textContent = out.join(); });' +
+      '}, 20);' +
+      '</script>',
+    // the network holds every request: the frame's next document, and
+    // what its window fetched, are both still under way
+    { answer: () => new Promise<null>(() => {}) },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'then,idle AbortError,AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
@@ -2327,6 +2356,22 @@ test("a body's window handlers are its window's only in the window's document, a
   assert.equal(
     await rootLog(doc, (t) => t.length > 0),
     'true,true,true,true,true,true,false',
+  );
+});
+
+test("document.open() sets a frame document's URL to the entry document's, its fragment null", async () => {
+  // HTML 8.4.2, step 12 (WPT's url-fragment.window)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'location.hash = "heya";' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'document.getElementById("out").textContent = d.URL;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    PAGE,
+    doc.logs.join('\n'),
   );
 });
 
@@ -15659,6 +15704,33 @@ test("a select's selectedcontent is updated at the post-connection steps of what
   );
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
+});
+
+test("a focused list box's checked option is drawn in the selection's colours over a page's own option colours", async () => {
+  // as Chromium forces them (crbug.com/415953695; WPT's
+  // list-box-important-colors): the page's green and blue won
+  const doc = await hosted(
+    `<style>option{background-color:green;color:blue}#ref{background-color:SelectedItem;color:SelectedItemText}</style>
+     <select multiple size="4"><option>a</option><option id="t" selected>b</option></select>
+     <div id="ref"></div><p id="out"></p>
+     <script>
+       document.querySelector('select').focus();
+       const t = getComputedStyle(document.getElementById('t'));
+       const ref = getComputedStyle(document.getElementById('ref'));
+       const other = getComputedStyle(document.querySelector('option'));
+       document.getElementById('out').textContent = [
+         t.backgroundColor === ref.backgroundColor,
+         t.color === ref.color,
+         other.backgroundColor,
+       ].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'true true rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a form that opens a window of no opener hands its host its document as the sender, and by noreferrer none of its address', async () => {

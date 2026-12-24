@@ -476,8 +476,15 @@ select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
 option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
-option:checked { background-color: light-dark(#c8c8c8, #545454); }
-select:focus option:checked { background-color: SelectedItem; color: SelectedItemText; }
+/* a list box's selection colours are the user agent's over a page's own
+   option colours, as Chromium forces them (crbug.com/415953695); a
+   customizable select's options are the page's to colour */
+select:not(:-rx-base-select) option:checked {
+  background-color: light-dark(#c8c8c8, #545454) !important;
+}
+select:not(:-rx-base-select):focus option:checked {
+  background-color: SelectedItem !important; color: SelectedItemText !important;
+}
 /* A customizable select's options (CSS UI 4, \`appearance: base-select\`),
    as Chromium's base values have them: a flex row each, at least 24px
    tall, a checkmark before what it holds, shown on the checked ones; the

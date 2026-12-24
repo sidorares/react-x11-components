@@ -5851,6 +5851,12 @@ takes a press on all of its box and a thumb that stands out of it, and a
 go a tenth of the way, and `step=any` makes a hundredth of it an arrow's step. A
 press focuses it with no ring, and Tab with the element's own `outline`.
 
+**A range with a `list` draws a tick at each suggestion**: under the track, at
+the point its thumb's centre takes for the value, for each enabled option of the
+`<datalist>` it names whose value is a number between `min` and `max`.
+The ticks are read as the widget renders, so a script's change to the list
+shows at the range's next render.
+
 **It runs as the writing mode runs.** In a vertical writing mode its box is 16 by
 129 and its value grows down the page, or up it at `direction: rtl` and in
 `sideways-lr`, and its keys are Chrome's in each, read from a range in each. Core's
