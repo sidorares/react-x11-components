@@ -39041,6 +39041,9 @@ export function installDom(
    *  document. A realm no frame shows asks the host nothing. */
   let realmFramed: boolean | null = null;
   const realmActive = (): boolean => {
+    // a document being unloaded hears its unload's events, a removed
+    // frame's `pagehide` and `visibilitychange` among them, as its last
+    if (document._unloadCounter > 0) return true;
     if (document._unloaded) return false;
     realmFramed ??= Number(call('frameElement', document._id)) > 0;
     return !realmFramed || call('fullyActive') !== false;
@@ -39051,6 +39054,7 @@ export function installDom(
    *  `createHTMLDocument` made is. */
   const documentRuns = (doc: Any): boolean => {
     if (!doc || doc === document) return realmActive();
+    if (doc._unloadCounter > 0) return true;
     const frame = Number(call('frameElement', doc._id));
     return frame > 0 ? activeToTheTop(doc) : realmActive();
   };
