@@ -202,6 +202,7 @@ import {
   BROKEN_BY,
   CUT_BLOCKS,
   CUT_PIECES,
+  CONTENT_GRADIENTS,
   FADED_BLOCKS,
   GENERATED_FROM,
   PAINT_ORDER,
@@ -3365,18 +3366,25 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // box scaled from its bottom drew its second column's content over its
   // first (WPT's css-break/transform-019)
   // one columns did not break is a piece of its own, which what it holds
-  // may still overflow into the columns after
+  // may still overflow into the columns after — where it is in columns at
+  // all: a box around a multicol container, the frame a vertical writing
+  // mode turns among them, is no fragment, and cut to the pieces of what
+  // it holds it drew no column past the multicol container's end (WPT's
+  // css-position/multicol/static-position/vlr-in-multicol-ref)
   const broken = columned.any
-    ? (COLUMN_PIECES.get(box) ?? [
-        {
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-          wholeY: box.y,
-          wholeHeight: box.height,
-        },
-      ])
+    ? (COLUMN_PIECES.get(box) ??
+      (!inMulticol(box)
+        ? undefined
+        : [
+            {
+              x: box.x,
+              y: box.y,
+              width: box.width,
+              height: box.height,
+              wholeY: box.y,
+              wholeHeight: box.height,
+            },
+          ]))
     : undefined;
   const pieces = broken && overflowPieces(box, broken);
   if (
@@ -3404,6 +3412,15 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     }
   }
   paintThrough(ctx, box, options, matrix, null);
+}
+
+/** Whether a box is laid out in a multicol container's columns: one is
+ *  around it. */
+function inMulticol(box: Box): boolean {
+  for (let up = box.parent; up; up = up.parent) {
+    if (up.style.columns) return true;
+  }
+  return false;
 }
 
 /**
@@ -5957,7 +5974,7 @@ function backdropRootOf(box: Box): Box | null {
     }
     if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
       for (const name of style.willChangeNames.split(',')) {
-        if (BACKDROP_ROOT_NAMES.has(name.trim())) return at;
+        if (BACKDROP_ROOT_NAMES.has(name.trim().toLowerCase())) return at;
       }
     }
   }
@@ -8468,16 +8485,20 @@ function paintBackgroundOf(
   // starts there and has its own border, for its edges alone
   const legend = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   if (legend && legend.legend.parent === box && !style.borderShape) {
-    const { y, height, borderTop } = box;
-    box.y = y + legend.shift;
+    const { y, height, borderTop, borderBottom } = box;
+    // where the legend is at the frame's bottom (`LegendPlace.flipped`),
+    // the box ends short of it there
+    if (!legend.flipped) box.y = y + legend.shift;
     box.height = height - legend.shift;
-    box.borderTop = legend.border;
+    if (legend.flipped) box.borderBottom = legend.border;
+    else box.borderTop = legend.border;
     try {
       paintEdges(ctx, box, options, legend.legend);
     } finally {
       box.y = y;
       box.height = height;
       box.borderTop = borderTop;
+      box.borderBottom = borderBottom;
     }
   } else if (style.borderShape && !box.bordersCollapsed) {
     paintShapedBorder(ctx, box, options);
@@ -20362,6 +20383,22 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const w = Math.round(left + box.contentWidth) - x;
   const h = Math.round(top + box.contentHeight) - y;
   if (w <= 0 || h <= 0) return;
+  // a gradient its `content` replaces it with, across its content box, an
+  // image of no size of its own (CSS Content 3, 1)
+  const gradient = CONTENT_GRADIENTS.get(box);
+  if (gradient) {
+    const fill = gradientFill(
+      ctx,
+      gradient.gradient,
+      x,
+      y,
+      w,
+      h,
+      box.style.color,
+    );
+    if (fill) fillGradient(ctx, fill, { x, y, w, h });
+    return;
+  }
   // upright, level with the page, where a frame of a writing mode turns
   // the box: what it shows is drawn in the axes the turn takes it to
   const level =
@@ -23871,14 +23908,18 @@ function castShadows(
     const s = cast.shadows[i];
     ctx.save!();
     if (stretch && ctx.beginPath && ctx.rect && ctx.clip) {
-      // the stretch, as far as its shadow falls
+      // where the stretch's shadow falls, and no more: the stretch moved by
+      // the offset, and its blur. Taken with the stretch itself, the next
+      // stretch's clip took in the shadow the last glyph before it casts
+      // across it, drawn in the next stretch's colour (WPT's
+      // decorations-multiple-zorder)
       const reach = shadowReach(s.blur);
       ctx.beginPath();
       ctx.rect(
-        stretch.x + Math.min(0, s.x) - reach,
-        stretch.y + Math.min(0, s.y) - reach,
-        stretch.width + Math.abs(s.x) + 2 * reach,
-        stretch.height + Math.abs(s.y) + 2 * reach,
+        stretch.x + s.x - reach,
+        stretch.y + s.y - reach,
+        stretch.width + 2 * reach,
+        stretch.height + 2 * reach,
       );
       ctx.clip();
     }

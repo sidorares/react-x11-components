@@ -753,6 +753,17 @@ export interface HtmlProps {
    */
   earlyHints?: [string, string][];
   /**
+   * Which links the user has visited: asked of each `<a>` and `<area>` with
+   * an `href`, given its URL resolved against the document's base, and true
+   * where it is in the user's history. A visited link, and what is inside
+   * one, is drawn in the colours its `:visited` rules give it, and in those
+   * alone (Selectors 4, 8.2). Nothing a page can read differs:
+   * `getComputedStyle`, `matches(':visited')` and every other answer to a
+   * script are those of an unvisited link, as in every browser. Default:
+   * none is visited, since this component keeps no history of its own.
+   */
+  visitedLinks?: (url: string) => boolean;
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1342,6 +1353,8 @@ function deriveLook(
     mutedColor: String(theme.textMuted ?? '#7f8c8d'),
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
+    selection:
+      props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
     ...(((props as InternalHtmlProps)._preferredScheme ??
       props.preferredColorScheme) && {
@@ -1623,6 +1636,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.fontFamily,
       props.monoFamily,
       props.defaultColorScheme,
+      props.selectionColor,
       (props as InternalHtmlProps)._preferredScheme,
       props.preferredColorScheme,
     ],
@@ -1811,8 +1825,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [lifecycle.imageHeld],
   );
 
-  const selectionColor =
-    props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
+  const selectionColor = look.selection!;
 
   const viewProps: HtmlViewProps & {
     ref?: React.Ref<unknown>;
@@ -1826,6 +1839,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     charset,
     headers: props.headers,
     earlyHints: props.earlyHints,
+    ...(props.visitedLinks && { visitedLinks: props.visitedLinks }),
     baseUrl,
     look,
     selectionColor,
@@ -2223,10 +2237,18 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
+    viewless: (document, size, baseUrl, charset) => {
+      const page = nodeRef.current;
+      if (!page) return null;
+      const node = page.viewlessOf(document, size, baseUrl, charset);
+      return makeHtmlHandle({ current: node }, () => {});
+    },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
-      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
+      nodeRef.current?.fieldIndexAt(element, x, y) ??
+      null,
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
@@ -3373,13 +3395,14 @@ function useDocumentEvents(
       if (!onDomEvent || !down || !up) return true;
       const target = sharedAncestor(down, up);
       if (!target) return true;
-      // a disabled control hears no click (HTML 4.10.18.5)
-      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
-      // the others' click is a click of no default (UI Events 3.5)
+      // the others' click is a click of no default (UI Events 3.5), which
+      // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
         fire('auxclick', target, mouse(ev));
         return true;
       }
+      // a disabled control hears no click (HTML 4.10.18.5)
+      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (
