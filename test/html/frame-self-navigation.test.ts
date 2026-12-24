@@ -88,6 +88,56 @@ test("a form in a frame's document navigates the frame", async () => {
   );
 });
 
+test('a frame a page sends to the address about:srcdoc does not show its srcdoc again', async () => {
+  // WPT's navigating-across-documents/about-srcdoc-navigation-blocked: only
+  // the attribute, a step back and a reload load a srcdoc; a navigation to
+  // the address is a network error, an error page of an origin of its own
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><iframe srcdoc="<p id=p>made</p>"></iframe><script>' +
+        'var i = document.querySelector("iframe");' +
+        'onload = function () {' +
+        '  i.onload = function () {' +
+        '    i.onload = null;' +
+        '    i.contentWindow.location = "about:srcdoc";' +
+        '    setTimeout(function () {' +
+        '      var d = i.contentDocument, p = d && d.getElementById("p");' +
+        '      console.log("after " + (p ? p.textContent : d === null ? "null" : "other"));' +
+        '    }, 500);' +
+        '  };' +
+        '  i.contentWindow.location.href = "/b.html";' +
+        '};' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          // a network fetches no about: URL
+          if (!/^https?:/.test(request.url)) throw new TypeError('failed');
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '<p>b',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 1 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['after null']);
+});
+
 test('a frame given a srcdoc after it loaded shows it, and a step back to it shows it again, where about:srcdoc was fetched', async () => {
   // WPT's content-security-policy/inheritance/iframe-srcdoc-history-
   // inheritance: the navigation the attribute starts reached the host as
