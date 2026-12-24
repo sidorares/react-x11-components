@@ -1452,6 +1452,31 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test("a window held across its frame's removal is still the window of the document it had", async () => {
+  // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
+  // window it was (WPT's the-window-object/document-attribute.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () {' +
+      '  var w = f.contentWindow, d = f.contentDocument, r = [w.document === d];' +
+      '  f.remove(); r.push(w.document === d, f.contentWindow);' +
+      "  setTimeout(function () { r.push(w.document === d); document.getElementById('out').textContent = r.join('|'); }, 20);" +
+      '};' +
+      'f.src = "b.html"; document.body.append(f);' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'true|true||true',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
@@ -1582,6 +1607,36 @@ test("what a box decides in a written frame's document is read as the view that 
       (t) => t !== '',
     ),
     '40px',
+    logs.join('\n'),
+  );
+});
+
+test("a length the cascade resolves in a frame's document is read as an animation a page sought fills it, before the view lays it out again", async () => {
+  // the view's box is from its last layout, which a page's seek since has
+  // not been laid out into: a length the cascade worked out is read from
+  // it (WPT's css-animations/responsive/fill-forwards-viewport-units)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" style="width:200px;height:200px" srcdoc="' +
+      '<style>@keyframes g { from { width: 10vw } to { width: 50vw } }' +
+      ' #t { width: 0; height: 10px; animation: g 100s forwards linear }</style>' +
+      '<div id=t></div>"></iframe><script>' +
+      'document.getElementById("f").onload = async function () {' +
+      '  var w = this.contentWindow, t = this.contentDocument.getElementById("t");' +
+      '  var a = t.getAnimations()[0];' +
+      '  a.currentTime = 100000; await a.finished;' +
+      '  await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });' +
+      '  document.getElementById("out").textContent = w.getComputedStyle(t).width;' +
+      '};' +
+      '</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '100px',
     logs.join('\n'),
   );
 });
@@ -18942,6 +18997,34 @@ test("an animation frame callback a frame's event asks for runs in that frame, b
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'frame|timer',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an animation frame callback runs after the finish events its rendering update queued, whatever timer came due meanwhile', async () => {
+  // the callbacks are the rest of the update and go ahead of the page's
+  // timers, never ahead of what the update queued before them: the frame
+  // callback that first sees the animation finished has heard its finish
+  // event (WPT's update-and-send-events)
+  const doc = await hosted(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var d = document.getElementById("d"), heard = false, n = 0;' +
+      'var busy = setInterval(function () { n++; }, 0);' +
+      'var done = function (t) { clearInterval(busy);' +
+      '  document.getElementById("out").textContent = t; };' +
+      'requestAnimationFrame(function () {' +
+      '  var a = d.animate({ opacity: [0, 1] }, 1), frames = 0;' +
+      '  a.onfinish = function () { heard = true; };' +
+      '  (function wait() { requestAnimationFrame(function () {' +
+      '    if (a.playState === "finished") done(heard ? "heard" : "not yet");' +
+      '    else if (++frames > 60) done("never finished");' +
+      '    else wait(); }); })();' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'heard',
     doc.logs.join('\n'),
   );
 });
