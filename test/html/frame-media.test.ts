@@ -115,6 +115,26 @@ test('a frame sent to text is the text still, and to an image the image, and eac
   ]);
 });
 
+test("a frame sent to markup served as an image type but a drawing's shows nothing of it", async () => {
+  // WPT's svg-image-document-svg-xml-mime-type: markup is no image by a
+  // raster's signature, so it is in no image document's `<img>`, which
+  // drew it as a broken image
+  const logs = await framesOf({
+    'a.svg': {
+      type: 'image/svg',
+      body: new TextEncoder().encode(
+        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      ),
+    },
+    'b.png': 'image/png',
+  });
+  assert.equal(logs.pop(), 'page');
+  assert.deepEqual(logs.sort(), [
+    'a.svg complete image/svg ',
+    'b.png complete image/png IMG',
+  ]);
+});
+
 test('a frame sent to what says no type, or `*/*`, shows what its bytes are, as MIME Sniffing finds them', async () => {
   // WPT's a-type.historical serves text with a byte order mark as `*/*`:
   // it was a document of type `*/*`, and is text

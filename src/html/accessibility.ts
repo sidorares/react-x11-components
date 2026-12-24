@@ -20,6 +20,7 @@ import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import type { ComputedStyle } from './css/style.js';
 import {
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   attr,
   flatChildrenOf,
@@ -546,7 +547,13 @@ function drawnByParent(el: Element): boolean {
 /** The style an element is rendered with: its own, or for one something
  *  around it draws, that one's. Null where it is not rendered. */
 function styleIn(el: Element, seams: AccessibilitySeams): ComputedStyle | null {
-  for (let at: Element | null = el; at;) {
+  // an `<area>` is drawn by the image its map serves, whatever `display`
+  // the sheet gives it (`none`, HTML 15.3.1), so it is rendered as its map
+  // is (HTML-AAM's `area`, WPT's html-aam/area-role)
+  const up = el.parent;
+  const start =
+    tagOf(el) === 'area' && isElement(up) && tagOf(up) === 'map' ? up : el;
+  for (let at: Element | null = start; at;) {
     const style = seams.styleOf(at);
     if (style) return style;
     if (!drawnByParent(at)) return null;
@@ -1036,6 +1043,13 @@ function labelledBy(el: Element): Element[] {
       top = host ? rootOf(host) : null;
     }
     return set.filter((target) => trees.has(rootOf(target)));
+  }
+  // what a custom element's internals were given, where the element says
+  // nothing of its own (HTML 4.13.7.6): its attribute goes over it, even
+  // one that names no element
+  const defaults = ARIA_DEFAULT_ELEMENTS.get(el)?.get('aria-labelledby');
+  if (defaults && attr(el, 'aria-labelledby') === undefined) {
+    return defaults.filter((target) => target.parent !== null);
   }
   const value = aria(el, 'aria-labelledby');
   if (value === undefined) return [];

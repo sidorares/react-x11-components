@@ -302,8 +302,14 @@ export function stepFrom(
   const { order, skipped } = tabOrder(stops);
   let passed = radiosPassed(stops);
   if (skipped) {
-    if (passed) for (const stop of skipped) passed.add(stop);
-    else passed = skipped;
+    // from inside a host with a negative tabindex, Tab goes through what
+    // that host holds before it leaves it, as Chromium has it: only what
+    // is outside the scope the start is in is passed over
+    const inside = from && !isPlace(from) ? negativeOwnerOf(from) : null;
+    for (const stop of skipped) {
+      if (inside && holds(inside, stop.element)) continue;
+      (passed ??= new Set()).add(stop);
+    }
   }
   // a focusgroup's segments are a stop each (`focusgroup.ts`)
   const groups = focusGroupsOf(
@@ -388,9 +394,11 @@ function firstAfter(
  * and then the flat tree's order, and the rest in the flat tree's order; a
  * scope's owner stands among its parent scope's items by its own `tabindex`,
  * a host or a slot with none at 0, and what it holds follows straight after
- * it. A popover is the exception, placed straight after its invoker and what
- * that holds, wherever the popover is in the document — an open menu is the
- * next stop after the button that opened it.
+ * it. A popover is the exception, placed straight after its invoker,
+ * before what the invoker holds and wherever the popover is in the
+ * document — an open menu is the next stop after the button that opened it
+ * (whatwg/html#12871). An invoker that is no stop has it after all it
+ * holds.
  *
  * What an owner with a negative `tabindex` holds is in the order, where a
  * place inside it is found, and Tab passes over all of it; so it does over a
@@ -465,6 +473,9 @@ export function tabOrder(stops: readonly FocusStop[]): {
   }
   const items = new Map<Element | null, Item[]>();
   const listed = new Set<Element>();
+  /** The popovers each invoker that is a stop leads to, emitted straight
+   *  after it and before what it holds (whatwg/html#12871). */
+  const invoked = new Map<Element, Element[]>();
   const add = (scope: Element | null, item: Item): void => {
     const list = items.get(scope);
     if (list) list.push(item);
@@ -475,8 +486,18 @@ export function tabOrder(stops: readonly FocusStop[]): {
     for (let at: Element | null = owner; at && !listed.has(at);) {
       listed.add(at);
       const invoker = popovers.get(at);
+      if (invoker && rank.has(invoker)) {
+        // straight after its invoker, which leads to it before what the
+        // invoker holds, a shadow tree's or its children
+        const list = invoked.get(invoker);
+        if (list) list.push(at);
+        else invoked.set(invoker, [at]);
+        at = scopeOf(invoker);
+        continue;
+      }
       if (invoker) {
-        // after its invoker and what that holds, by the invoker's tabindex
+        // after an invoker that is no stop and what that holds, by the
+        // invoker's tabindex
         const parent = scopeOf(invoker);
         const after = firstAfter(
           stops,
@@ -516,7 +537,7 @@ export function tabOrder(stops: readonly FocusStop[]): {
     });
     if (scope) addOwner(scope);
   }
-  for (const list of items.values()) {
+  for (const [scope, list] of items) {
     list.sort((a, b) => {
       const ap = a.index > 0;
       const bp = b.index > 0;
@@ -524,6 +545,32 @@ export function tabOrder(stops: readonly FocusStop[]): {
       if (ap && a.index !== b.index) return a.index - b.index;
       return a.place - b.place;
     });
+    // a scope's owner out of the order, a host of a negative tabindex,
+    // goes just before the first item after it in tree order that is in
+    // it, so that Tab from inside it goes there, as Chromium has it, and
+    // not to the scope's end; a stop of a negative tabindex stays where it
+    // was, among what is not positive
+    const owned = (item: Item): boolean =>
+      item.index < 0 && (!item.stop || ownsScope(item.element));
+    if (!list.some(owned)) continue;
+    const inOrder = list.filter((item) => !owned(item));
+    const out = inOrder.slice();
+    for (const item of list) {
+      if (!owned(item)) continue;
+      let next: Item | null = null;
+      for (const other of inOrder) {
+        if (
+          other.index >= 0 &&
+          other.place > item.place &&
+          (!next || other.place < next.place)
+        ) {
+          next = other;
+        }
+      }
+      const at = next ? out.indexOf(next) : out.length;
+      out.splice(at, 0, item);
+    }
+    items.set(scope, out);
   }
 
   const out: FocusStop[] = [];
@@ -539,6 +586,7 @@ export function tabOrder(stops: readonly FocusStop[]): {
         if (passing || shadowRootOf(el)?.delegatesFocus) {
           (skipped ??= new Set()).add(item.stop);
         }
+        for (const popover of invoked.get(el) ?? []) emit(popover, passing);
       }
       if (el !== scope && items.has(el)) emit(el, passing || item.index < 0);
     }
@@ -550,6 +598,15 @@ export function tabOrder(stops: readonly FocusStop[]): {
     for (const stop of stops) if (!kept.has(stop)) out.push(stop);
   }
   return { order: out, skipped };
+}
+
+/** The nearest shadow host around an element, in the flat tree, whose
+ *  negative tabindex keeps what it holds out of Tab's order. */
+function negativeOwnerOf(el: Element): Element | null {
+  for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+    if (shadowRootOf(at) && (tabIndexOf(at) ?? 0) < 0) return at;
+  }
+  return null;
 }
 
 /** Whether an element's parent in the flat tree is a reading flow

@@ -16,7 +16,14 @@
 import { serializeMath } from './calc-tree.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
-import { rgbaOf, rgbaUnclipped, specifiedColorText } from './color.js';
+import {
+  colorFormText,
+  isModernColor,
+  mixInOklab,
+  rgbaOf,
+  rgbaUnclipped,
+  specifiedColorText,
+} from './color.js';
 
 /** What a computed value is worked out against: the element's font size and
  *  the root's, the viewport, in CSS pixels, and its `color`, already
@@ -268,6 +275,9 @@ function paintComputed(specified: string, units: SvgUnits): string {
   return parts.map(one).join(' ');
 }
 function colorComputed(value: string, units: SvgUnits): string {
+  // a colour in a space of its own keeps it, as every colour property's
+  // computed value does (CSS Color 4, 15.1)
+  if (isModernColor(value)) return colorFormText(value) ?? value;
   const parsed =
     value.toLowerCase() === 'currentcolor' ? units.color : parseColor(value);
   return parsed ? units.colorText(parsed) : value;
@@ -803,6 +813,16 @@ export function animateSvgValue(
       const x = end(a, aMode);
       const y = end(b, bMode);
       if (!x || !y) return over();
+      // in Oklab where either end is no legacy sRGB colour, and an
+      // `oklab()` it comes to (CSS Color 4, 12.4)
+      if (
+        aMode === 'replace' &&
+        bMode === 'replace' &&
+        (isModernColor(a) || isModernColor(b))
+      ) {
+        const mixed = mixInOklab(a, b, q);
+        if (mixed) return colorFormText(mixed) ?? mixed;
+      }
       // premultiplied, as a colour is interpolated (CSS Color 4, 12.3)
       const alpha = x[3] + (y[3] - x[3]) * q;
       if (!(alpha > 0)) return colorText('rgba(0, 0, 0, 0)');
