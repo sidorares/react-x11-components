@@ -1004,7 +1004,10 @@ function gather(
     !box.style.grid &&
     !box.style.columns
   ) {
-    flexRoom(into, unitsFrom, box);
+    // the room before the items, where there is any, is what the box
+    // starts with, which its start edges go with
+    const lead = flexRoom(into, unitsFrom, box);
+    if (lead && first) first = lead;
   }
   if (laning) laneSets(itemsAt, into, lined, areas);
   into.after = pending;
@@ -1014,19 +1017,30 @@ function gather(
 
 /** Room for the stretches of a flex container's strip, from its first unit
  *  to its last, that none of its units cover. */
-function flexRoom(into: Gathered, from: number, box: Box): void {
+function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
   const units = into.units
     .slice(from)
     .filter((u) => u.bottom > u.top + EPS)
     .sort((a, b) => a.top - b.top);
-  if (units.length < 2) return;
+  if (!units.length) return null;
   let reached = units[0].bottom;
   const gaps: [number, number][] = [];
+  // and before the first, where they are aligned away from the start:
+  // `justify-content: end` leaves its room above them (WPT's css-break/
+  // flexbox/single-line-column-flex-fragmentation-063)
+  if (units[0].top > box.contentY + EPS) {
+    gaps.push([box.contentY, units[0].top]);
+  }
   for (const unit of units.slice(1)) {
     if (unit.top > reached + EPS) gaps.push([reached, unit.top]);
     reached = Math.max(reached, unit.bottom);
   }
-  for (const [top, bottom] of gaps) space(top, bottom, box, into);
+  let lead: Unit | null = null;
+  for (const [top, bottom] of gaps) {
+    const unit = space(top, bottom, box, into);
+    if (top <= box.contentY + EPS) lead = unit;
+  }
+  return lead;
 }
 
 /** Where each item of a grid ends its area down the strip, the end of the
@@ -4524,9 +4538,26 @@ function heightOwn(box: Box): boolean {
     // a flex box of rows, or an item of one: in a column, an item's height
     // is where its flexing starts, and no more what it comes to
     // — not a grid, which has a flex box's kind
-    (flexRows(box) || (!!box.parent && flexRows(box.parent))) &&
+    // — and a flex box of columns of a height of its own, which an item
+    // that cannot break pushed on takes from the room before it rather
+    // than growing (WPT's css-break/flexbox/single-line-column-flex-
+    // fragmentation-063)
+    (flexRows(box) ||
+      (flexColumns(box) && box.style.flexWrap === 'nowrap') ||
+      (!!box.parent && flexRows(box.parent))) &&
     box.style.boxDecorationBreak !== 'clone' &&
     !box.style.columns
+  );
+}
+
+/** Whether a box is a flex box of columns. */
+function flexColumns(box: Box): boolean {
+  const display = box.style.display;
+  return (
+    box.kind === 'flex' &&
+    (display === 'flex' || display === 'inline-flex') &&
+    !box.style.grid &&
+    columnFlex(box)
   );
 }
 

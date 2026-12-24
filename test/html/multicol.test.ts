@@ -1893,6 +1893,42 @@ test("a flex container's items break however tall its height holds it, and what 
   ]);
 });
 
+test('the room a column flex box leaves before items aligned to its end is cut by the columns, and an item that cannot break goes on in the next', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-063: a
+  // flex box 340px tall half way down the first of four columns, its two
+  // items of 50px that cannot break at its end. The room above them is
+  // room as any is, so the box is cut at each column's foot, and the first
+  // item, which the third column's foot would fall in, starts the fourth,
+  // taking the room rather than making the box taller
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="column-count:4;column-gap:0;column-fill:auto;width:100px;' +
+      'height:100px"><div style="height:50px"></div>' +
+      '<div id="f" style="display:flex;flex-direction:column;height:340px;' +
+      'border:5px solid;justify-content:end">' +
+      '<div id="a" style="contain:size;width:15px;height:50px"></div>' +
+      '<div style="contain:size;width:15px;height:50px"></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(el, 'f') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 50, 25, 50],
+      [25, 0, 25, 100],
+      [50, 0, 25, 100],
+      // and no taller than the box: the item pushed on took the room
+      [75, 0, 25, 100],
+    ],
+  );
+  const a = boxOf(el, 'a');
+  assert.deepStrictEqual([a.x, a.y], [80, 0]);
+});
+
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
   // single-line-row-flex-fragmentation-002: an item 10px tall whose content
   // runs 190px past it, in a flex box of a height of its own. The content
