@@ -11855,15 +11855,15 @@ export function installDom(
       // against it, or it (HTML 2.4.1, "document base URL")
       const own = doc._ownUrl ?? (doc._blank ? 'about:blank' : undefined);
       if (own !== undefined) {
-        const href = doc.querySelector?.('base[href]')?.getAttribute('href');
+        const href = htmlBaseHref(doc);
         if (href != null) {
           try {
-            return encodingParse(str(href), own, doc);
+            return encodingParse(href, doc._baseFallback ?? own, doc);
           } catch {
             // no URL, and the fallback
           }
         }
-        return own;
+        return doc._baseCopied ?? own;
       }
       return String(call('base', doc === document ? 0 : doc._id));
     }
@@ -11931,6 +11931,7 @@ export function installDom(
           ? wrap(call('clone', this._id, !!deep))
           : copyOf('clone', this, !!deep, null, this.ownerDocument);
       keepCloned(this, copy, !!deep);
+      if (this.nodeType === 9 && copy) cloneDocumentUrls(this, copy);
       return copy;
     }
     /** Adjacent texts made one, and empty ones taken out (DOM 4.4). */
@@ -35274,6 +35275,10 @@ export function installDom(
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
+    /** A clone's: the base URL its source had, where it has no `<base>`,
+     *  and what a `<base>` in it resolves against (`cloneDocumentUrls`). */
+    declare _baseCopied?: string;
+    declare _baseFallback?: string;
     /** Made by `createDocument`, `createHTMLDocument` or `new Document()`,
      *  whose URL is `about:blank` (DOM 4.5), its base the page's still. */
     declare _blank?: boolean;
@@ -39350,7 +39355,11 @@ export function installDom(
         "Failed to construct 'Document': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
       );
     }
-    return madeBlank(wrap(Number(call('newXml', 'application/xml'))));
+    const made = wrap(Number(call('newXml', 'application/xml')));
+    // an XML document whose primary interface is `Document`, and no
+    // `XMLDocument`, which only `createDocument` makes (DOM 4.5)
+    Object.setPrototypeOf(made, Document.prototype);
+    return madeBlank(made);
   } as unknown as Any;
   DocumentConstructor.prototype = Document.prototype;
   Object.setPrototypeOf(DocumentConstructor, Object.getPrototypeOf(Document));
@@ -55822,9 +55831,13 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
-      return;
-    }
+    // a record the host queued for an observer queues the microtask itself,
+    // as it queues it (`__moQueued`), and not before: a promise a page
+    // queued after a change no observer sees comes first (DOM 4.3)
+    if (slotsHeard || slotsTracked) notifyObservers();
+  };
+  const notifyObservers = (): void => {
+    if (notifying) return;
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -61838,6 +61851,34 @@ export function installDom(
    * on a type no widget shows it for, and with it that it is dirty. The host
    * copies the rest.
    */
+  /** The `href` of a document's first HTML `<base>` that has one (HTML
+   *  2.4.1, "document base URL"): no other element's, an XML document's
+   *  `<base>` in no namespace among them. */
+  const htmlBaseHref = (doc: Any): string | null => {
+    const bases = doc.querySelectorAll?.('base[href]');
+    if (!bases) return null;
+    for (const base of bases) {
+      if (base.namespaceURI === HTML_NS) return str(base.getAttribute('href'));
+    }
+    return null;
+  };
+  /** A document's clone is at its URL, and its base URL where it has no
+   *  `<base>` is the source's as it was (DOM 4.4, "clone a node", the
+   *  document's URL copied; whatwg/dom#454): a `<base>` in it resolves
+   *  against what the source's resolved against, once. */
+  const cloneDocumentUrls = (from: Any, to: Any): void => {
+    const fallback =
+      from._baseFallback ??
+      from._ownUrl ??
+      (from._blank
+        ? 'about:blank'
+        : htmlBaseHref(from) === null
+          ? from.baseURI
+          : from.URL);
+    to._ownUrl = from.URL;
+    to._baseCopied = from.baseURI;
+    to._baseFallback = fallback;
+  };
   const keepCloned = (from: Any, to: Any, deep: boolean): void => {
     const pair = (a: Any, b: Any): void => {
       if (a instanceof HTMLInputElement && a._checkedness !== undefined) {
@@ -71137,12 +71178,18 @@ export function installDom(
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
-      mutated();
+      notifyObservers();
     }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
   entry('__task', () => true);
+  // the host queued a record for an observer of this realm's, or observes
+  // a removed node for one: the mutation observer microtask, queued now
+  entry('__moQueued', () => {
+    if (observing.size) notifyObservers();
+    return true;
+  });
   // the parser put nodes in the document since a script ran — the host
   // has noted them for the page's observers (`parserInserted`), and the
   // entry has run what its custom elements owe. A `<body>` among them set
