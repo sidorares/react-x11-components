@@ -397,6 +397,15 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     await markersOf('<ol reversed><li>a<ol reversed><li>x<li>y</ol><li>b</ol>'),
     ['2.', '2.', '1.', '1.'],
   );
+  // and it starts from the items it holds, whatever list item comes after
+  // it (HTML 4.4.5; WPT's grouping-ol-rev-reftest-001): it started at 4
+  assert.deepStrictEqual(
+    await markersOf(
+      '<span><ol reversed><li>a<li>b<li>c</ol>' +
+        '<p style="display:list-item">p</p></span>',
+    ),
+    ['3.', '2.', '1.', '•'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
@@ -1653,7 +1662,8 @@ test('an element whose content is one image is replaced by it, and what it holds
     '<div id="a" class="r">text<span id="in">x</span></div>' +
     '<img id="b" class="r" src="large.png" alt="Alt">' +
     '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
-    '<input id="d" class="r">';
+    '<input id="d" class="r">' +
+    '<input id="e" class="r" type="image">';
   const { asked, el } = await renderAsking(source, {
     'small.png': SMALL,
     'large.png': LARGE,
@@ -1676,6 +1686,11 @@ test('an element whose content is one image is replaced by it, and what it holds
     (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
     'image',
   );
+  // but for an image button, which Blink lays out as the image it shows
+  // (WPT's html/rendering/replaced-elements/images/input-image-content)
+  const e = boxOf(el, 'e') as LaidBox & { replaced: string };
+  assert.strictEqual(e.replaced, 'image');
+  assert.deepStrictEqual([e.width, e.height], [20, 10]);
 });
 
 metric(
@@ -3147,6 +3162,32 @@ test('a ::before that is a list item has a marker, which ::before::marker styles
   assert.ok(drawnText(el).includes('3. x'), drawnText(el));
 });
 
+test("a ::before's marker is set as its ::before::marker content, and none is no marker", async () => {
+  // as an element's ::marker is (WPT's css-lists/nested-marker-styling)
+  const { node } = await render(
+    '<style>' +
+      'div::before{content:"x";display:list-item;list-style-position:inside}' +
+      'div::after{content:"y";display:list-item}' +
+      '#a::before::marker{content:"m"}' +
+      '#a::after::marker{content:"n"}' +
+      '#b::before::marker{content:none}' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const text = drawnText(el);
+  assert.ok(text.includes('mx'), text);
+  type Laid = {
+    pseudo?: string;
+    marker: { text: string } | null;
+    children: Laid[];
+  };
+  const after = (boxOf(el, 'a') as unknown as Laid).children.find(
+    (c) => c.pseudo === 'after',
+  )!;
+  assert.strictEqual(after.marker?.text, 'n');
+  assert.ok(!/\d|\u2022/.test(text.replace(/[mnxy]/g, '')), text);
+});
+
 test('content takes an alternative text after a slash, which draws nothing and reads back after the content', async () => {
   // CSS Content 3, 2: `<content-list> / [ <string> | <counter> | attr() ]+`,
   // what the UA sheet gives a customizable select's `::checkmark`; read as
@@ -3374,4 +3415,18 @@ test('a counter-reset in a slot reaches what follows the slot', async () => {
   );
   const text = drawnText(view(node));
   assert.ok(text.includes('1b'), text);
+});
+
+test('a content with counter(c, none) in it is no value, and generates nothing', async () => {
+  // `none` is no counter style's name (CSS Lists 3, 4.1), so the cascade
+  // drops the declaration as el.style does (WPT's CSS2 content-counter-001)
+  const { node } = await render(
+    '<style>#t{counter-reset:c} #t span{counter-increment:c}' +
+      '#t span::before{content:counter(c, none) "z"}' +
+      '#t span::after{content:counter(c, lower-roman) "y"}</style>' +
+      '<div id="t"><span></span><span></span></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(!text.includes('z'), text);
+  assert.ok(text.includes('iy'), text);
 });
