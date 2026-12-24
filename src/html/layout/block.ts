@@ -7903,8 +7903,12 @@ export function itemsTakeHeight(
 function handsHeightOn(box: Box): boolean {
   let found = TAKES_HEIGHT.get(box);
   if (found === undefined) {
-    found = false;
-    if (box.kind !== 'replaced') {
+    // the root of an orthogonal flow is as wide as its frame comes to at
+    // the inline size its height gives it, which a shorter one wraps into
+    // more lines across: its width turns on its height (CSS Writing Modes
+    // 4, 7.3; WPT's css-flexbox/dynamic-orthogonal-flex-item)
+    found = framed.any && FRAMES.has(box);
+    if (!found && box.kind !== 'replaced') {
       const handsOn =
         box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
@@ -7925,17 +7929,24 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
-/** Whether something in a box takes a percentage of its height and a width
- *  from that (`handsHeightOn`'s `percentOwn` half), which a height of the
- *  box's own that moves changes the content's width by. */
+/** Whether something in a box takes a percentage of its height, or is
+ *  stretched down it, and a width from that, which a height of the box's
+ *  own that moves changes the content's width by. */
 function handsPercentOn(box: Box): boolean {
   let found = HANDS_PERCENT.get(box);
   if (found === undefined) {
     found = false;
     if (box.kind !== 'replaced') {
+      // or what a row of it stretches down its height, which moves with it
+      // as a percentage of it does: an orthogonal item, whose lines wrap in
+      // it (WPT's css-flexbox/dynamic-orthogonal-flex-item)
+      const handsOn =
+        box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
         if (child.kind === 'text' || child.kind === 'break') continue;
-        if (percentOwn(child) && takesHeight(child)) {
+        const down =
+          percentOwn(child) || (handsOn && stretchedDown(child, true));
+        if (down && takesHeight(child)) {
           found = true;
           break;
         }
