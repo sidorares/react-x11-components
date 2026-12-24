@@ -20179,10 +20179,18 @@ export class DomHost {
       this._objectFailed(frame);
       return;
     }
-    // a frame is never its own document's address again, which would hold
-    // the page in itself without end (HTML 7.8.1, the iframe's "process the
-    // iframe attributes", an ancestor's URL)
-    if (src && src.split('#')[0] === this.url.split('#')[0]) src = null;
+    // a frame is never the address of a document above the one it is in,
+    // which would hold the page in itself without end (HTML 4.8.5, "shared
+    // attribute processing steps": an ancestor navigable of the element's
+    // node navigable). Not of that document itself, which a page may hold
+    // once, as Chromium has it (WPT's location-ancestor-origins, a frame
+    // sent to its parent's own address)
+    if (src) {
+      const bare = src.split('#')[0];
+      if (this._urlsAbove(frame).some((url) => url.split('#')[0] === bare)) {
+        src = null;
+      }
+    }
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
@@ -20660,6 +20668,24 @@ export class DomHost {
   /** Whether a document that is not this one's to read is loaded for a frame:
    *  one of the network's, a `data:` URL, which is its own body, and a `file:`
    *  one for a `file:` page, which the host's network has the say over. */
+  /** The addresses of the documents above the one a frame is in, nearest
+   *  first: those of this realm's frames it is in, and this document's
+   *  where it is in one of them, then each realm's above this one. */
+  private _urlsAbove(frame: Element): string[] {
+    const out: string[] = [];
+    let doc: Document | undefined = this._ownerOf(frame);
+    for (let depth = 0; doc && doc !== this.document && depth < 64; depth++) {
+      const holder = this._frameOf.get(doc);
+      if (!holder) break;
+      doc = this._ownerOf(holder);
+      out.push(this._documentUrl(doc));
+    }
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      out.push(host.url);
+    }
+    return out;
+  }
+
   private _framed(src: string): boolean {
     return (
       /^(?:https?|data):/i.test(src) ||

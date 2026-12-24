@@ -1427,6 +1427,26 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test('a frame may be sent to the address of the document it is in once, and no deeper', async () => {
+  // HTML 4.8.5, "shared attribute processing steps": the URLs of the
+  // navigables above the frame's own document stop it, not that document's
+  // (WPT's location-ancestor-origins, a frame at its parent's address)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = 0;' +
+      "setTimeout(function () { document.getElementById('out').textContent = String(r); }, 600);" +
+      '</script><iframe src="f.html"></iframe>',
+    { 'f.html': '<script>top.r++;</script><iframe src="f.html"></iframe>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '2',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran
