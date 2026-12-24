@@ -3,7 +3,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
+import { act, cleanup, fireEvent, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
 import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
@@ -1271,6 +1271,36 @@ metric(
       lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
       ['12345 67890'],
     );
+  },
+);
+
+metric(
+  'a copy across a collapsed space after nowrap text takes the space alone',
+  async () => {
+    // the space of no advance a line breaks at, where the space after a
+    // `nowrap` element's own collapsed, is the engine's: what the document
+    // holds, and a copy of all of it, is the text as written, with no
+    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
+        '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
+        '<span style="white-space:nowrap">12345 </span> </span>67890</div>',
+    );
+    const el = view(node);
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      ['12345', '67890'],
+      'still a break',
+    );
+    assert.strictEqual(el.textContent(), '12345 67890');
+    await act(async () => {
+      fireEvent.mouseDown(node, {});
+      fireEvent.mouseUp(node, {});
+    });
+    await act(async () => {
+      fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+    });
+    assert.strictEqual(node.selectedText(), '12345 67890', 'a copy');
   },
 );
 
