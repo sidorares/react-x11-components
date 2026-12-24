@@ -12570,6 +12570,27 @@ test("an adopted element takes its parent's effective global registry, none in a
   assert.strictEqual(doc.text('out'), '||||true', doc.logs.join('\n'));
 });
 
+test('an adopted element keeps the registry it took from its parent as it was adopted, wherever it is moved after', async () => {
+  // DOM 4.5, "adopt": the registry is settled as the adoption is made, and
+  // nothing reads it then, so it is worked out later from the parent each
+  // element had as it went; from where it is now, what went in a root
+  // that keeps none took the document's once it was moved out of it (WPT's
+  // custom-elements/registries/adoption-null-registry-element)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.body.appendChild(document.createElement("iframe")), into = f.contentDocument.body;' +
+      'var c = document.createElement("div");' +
+      'c.setHTMLUnsafe(\'<div><template shadowrootmode="open" shadowrootcustomelementregistry><x-a><x-a></x-a></x-a></template></div>\');' +
+      'var outer = c.firstChild.shadowRoot.firstChild, inner = outer.firstChild;' +
+      'into.append(c); into.append(outer); into.append(inner);' +
+      'var d = document.createElement("div"); d.append(document.createElement("x-b"));' +
+      'var b = d.firstChild; into.append(d); into.append(b);' +
+      "document.getElementById('out').textContent = [outer.customElementRegistry, inner.customElementRegistry, b.customElementRegistry === f.contentWindow.customElements].join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '||true', doc.logs.join('\n'));
+});
+
 test("createContextualFragment parses in its context's registry, and in a template in none until what it made is put somewhere", async () => {
   // HTML 13.4 and its scoped registries: the fragment's elements take the
   // context element's registry, and a template's content is parsed as

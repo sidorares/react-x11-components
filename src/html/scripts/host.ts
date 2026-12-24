@@ -8581,6 +8581,9 @@ export class DomHost {
   /** The node each adoption moved into a document, the root of what went
    *  with it (`_adopt`). */
   private _adoptedAlone = new WeakMap<AnyNode, Document>();
+  /** What held each node an adoption took with it, as it was taken, and
+   *  the document it went to (`adoptedParent`). */
+  private _adoptedUnder = new WeakMap<AnyNode, [Document, AnyNode]>();
 
   private _adopt(node: AnyNode, doc: Document): void {
     const old = this._ownerOf(node);
@@ -8599,6 +8602,7 @@ export class DomHost {
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
         this._adoptedAlone.delete(kid);
+        if (old !== doc) this._adoptedUnder.set(kid, [doc, at]);
         forget(kid);
       }
       const root = at instanceof Element ? shadowRootOf(at) : null;
@@ -8611,7 +8615,10 @@ export class DomHost {
     // the node adopted is out of its parent as it is (DOM 4.5, "adopt"), and
     // what it holds is adopted with it: which one it was, for the registry
     // an element takes, its parent's or the document's (`adoptedAlone`)
-    if (old !== doc) this._adoptedAlone.set(node, doc);
+    if (old !== doc) {
+      this._adoptedAlone.set(node, doc);
+      this._adoptedUnder.delete(node);
+    }
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
@@ -11035,6 +11042,20 @@ export class DomHost {
         return this._adoptedAlone.get(node) === this._ownerOf(node);
       },
     ],
+    // what held a node an adoption took with it into the document it is in,
+    // as it went: the effective global registry it takes is that parent's
+    // (DOM 4.5, "adopt"), wherever it has been moved since. 0 where no
+    // adoption took it there with what held it
+    [
+      'adoptedParent',
+      function (op, a, b, c, d) {
+        const node = this._node(a);
+        const under = this._adoptedUnder.get(node);
+        return under && under[0] === this._ownerOf(node)
+          ? this.idOf(under[1])
+          : 0;
+      },
+    ],
     // whether the parser has made an element or a root of no registry
     [
       'registriesParsedNull',
@@ -11452,6 +11473,21 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        // `outerHTML`'s: the element replaced by the fragment, as one change
+        // (HTML 8.5.1, "replace a child with a fragment"), which an observer
+        // hears as one record
+        if (where === 'outer') {
+          if (!node.parent) return null;
+          const fragment = new Document([]);
+          kids.forEach((kid, i) => {
+            kid.parent = fragment;
+            kid.prev = kids[i - 1] ?? null;
+            kid.next = kids[i + 1] ?? null;
+          });
+          fragment.children = kids;
+          this._replace(node.parent, fragment, node);
+          return null;
+        }
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;

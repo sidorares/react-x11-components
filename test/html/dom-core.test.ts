@@ -1808,6 +1808,21 @@ test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fra
   ]);
 });
 
+test('outerHTML replaces its element with the fragment as one record', async () => {
+  const out = await inPage(
+    `var d = document.createElement('div');
+     d.innerHTML = '<p>old</p>';
+     document.body.append(d);
+     var mo = new MutationObserver(function () {});
+     mo.observe(d, { childList: true });
+     var old = d.firstChild;
+     old.outerHTML = '<p>next</p><i>x</i>';
+     var r = mo.takeRecords();
+     return [r.length, r[0].removedNodes[0] === old, r[0].addedNodes.length, d.innerHTML];`,
+  );
+  assert.deepEqual(out, [1, true, 2, '<p>next</p><i>x</i>']);
+});
+
 test("a navigator's productSub and vendor are its compatibility mode's, as its user agent says it, and clientInformation is it", async () => {
   // WPT the-navigator-object/navigator.any and clientinformation.window
   const out = await inPage(

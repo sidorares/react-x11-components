@@ -14480,8 +14480,7 @@ export function installDom(
           'NoModificationAllowedError',
         );
       }
-      call('adjacent', this._id, 'beforebegin', markup);
-      call('remove', this._id);
+      call('adjacent', this._id, 'outer', markup);
     }
     // HTML 8.5: the position first, and nothing beside an element with no
     // parent or a document's
@@ -63383,8 +63382,15 @@ export function installDom(
    *  document's it is in now, which is the one the node the adoption moved
    *  takes, since it was out of its parent as it went. */
   const effectiveGlobalAround = (el: Any): Any => {
-    // the node an adoption moved was out of its parent as it went
-    const parent = call('adoptedAlone', el._id) === true ? null : el.parentNode;
+    // the node an adoption moved was out of its parent as it went, and
+    // what went with it had the parent it had then, wherever it is now
+    const under = Number(call('adoptedParent', el._id));
+    const parent =
+      call('adoptedAlone', el._id) === true
+        ? null
+        : under
+          ? wrap(under)
+          : el.parentNode;
     let registry: Any;
     if (parent instanceof Element) registry = registryOf(parent);
     else if (parent instanceof ShadowRoot) {
@@ -63449,7 +63455,10 @@ export function installDom(
         if (keep) registriesMatter = true;
         break;
       }
-      const parent = at.parentNode;
+      // what held it as an adoption took it, wherever it is now: its
+      // registry was settled then (DOM 4.5, "adopt")
+      const under = Number(call('adoptedParent', at._id));
+      const parent = under ? wrap(under) : at.parentNode;
       if (parent instanceof Element) {
         at = parent;
         continue;
