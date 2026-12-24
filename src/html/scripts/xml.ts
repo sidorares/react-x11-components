@@ -124,7 +124,10 @@ export function serializeXml(root: AnyNode, writer: XmlWriter): string {
     const ns = namespaceOf(el) || null;
     const html = ns === HTML_NS;
     const name = el.name;
-    const colon = el.namespace !== undefined ? name.indexOf(':') : -1;
+    // only an element in a namespace has a prefix: one `createElement`
+    // made in no namespace has its whole name for its local name (DOM 4.9)
+    const colon =
+      el.namespace !== undefined && ns !== null ? name.indexOf(':') : -1;
     const prefix = colon < 0 ? null : name.slice(0, colon);
     const local = colon < 0 ? name : name.slice(colon + 1);
     let ignoreDefault = false;
