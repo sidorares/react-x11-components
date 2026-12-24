@@ -2783,6 +2783,24 @@ for (const scale of [1, 2]) {
 }
 
 scripted(
+  "an object sent to about:blank holds that document: the window names it, and its window's frameElement is the object",
+  async () => {
+    // WPT's nested-browsing-contexts/frameElement.sub: an <object> whose
+    // data is about:blank was taken for one that holds no document yet
+    const { until } = await framing(
+      `<object id="o" name="named" type="text/html" data="about:blank"></object>${HEARS}<script>
+      addEventListener('load', () => {
+        const w = window.named;
+        console.log('framed ' + (w && w.frameElement === document.getElementById('o')) + ' ' + window.length);
+      });
+    </script>`,
+      {},
+    );
+    await until('framed true 1');
+  },
+);
+
+scripted(
   'an object and an embed that hold a document are child navigables of the window, counted and indexed as frames, and one that shows an image is not',
   async () => {
     // WPT's fetch/metadata/embed: `window.frames[window.length - 1]` was no

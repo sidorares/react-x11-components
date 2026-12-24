@@ -693,6 +693,56 @@ test('a pseudo-element ends its selector: a group with one inside is dropped', a
   assert.deepStrictEqual(selectorList('a::before:hover'), ['a::before:hover']);
 });
 
+test("::picker() is a select's, and what follows it is its own box's pseudo-elements and another picker", async () => {
+  // CSS Forms 1, the ::picker() pseudo-element (WPT's
+  // picker-select-pseudo-element): `::picker(foo)` was a selector, and
+  // nothing could follow `::picker(select)`
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  for (const s of [
+    '::picker(select)',
+    '::picker(SELECT)',
+    '::picker(select)::picker(select)',
+    '::picker(select)::before',
+    '::picker(select)::marker',
+    '::picker(select)::placeholder',
+    '::part(foo)::picker(select)',
+    '::slotted(*)::picker(select)',
+  ]) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of [
+    '::picker(foo)',
+    '::picker()',
+    '::picker',
+    '::picker(select) *',
+    '::before::picker(select)',
+    '::slotted(*)::picker(select)::slotted(*)',
+  ]) {
+    assert.ok(!valid(s), s);
+  }
+});
+
+test("a class prefix, .foo-*, is a selector wherever one is read, a :has()'s argument among them, and .foo* is none", async () => {
+  // CSS Selectors 5, tentative: a class ending in `-` and then `*`; a
+  // `:has()`'s argument is judged as a sheet's selector, and took it for
+  // none (WPT's parse-has-class-prefix.tentative, parse-class-prefix)
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  for (const s of [
+    '.foo-*',
+    ':has(.foo-*)',
+    ':has(~ .bar > .foo-*)',
+    '.a:has(.foo-*)',
+    ':not(:has(.foo-*))',
+  ]) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of ['.foo*', ':has(.foo*)', ':has(.foo-*, .bar*)']) {
+    assert.ok(!valid(s), s);
+  }
+});
+
 test('a :host() takes one compound, and what follows a ::part() or a ::slotted() is what may', async () => {
   const { selectorList } = await import('../../src/html/css/parse.js');
   const valid = (s: string): boolean => selectorList(s) !== null;
