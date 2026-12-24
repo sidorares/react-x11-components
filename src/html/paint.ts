@@ -8468,16 +8468,20 @@ function paintBackgroundOf(
   // starts there and has its own border, for its edges alone
   const legend = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
   if (legend && legend.legend.parent === box && !style.borderShape) {
-    const { y, height, borderTop } = box;
-    box.y = y + legend.shift;
+    const { y, height, borderTop, borderBottom } = box;
+    // where the legend is at the frame's bottom (`LegendPlace.flipped`),
+    // the box ends short of it there
+    if (!legend.flipped) box.y = y + legend.shift;
     box.height = height - legend.shift;
-    box.borderTop = legend.border;
+    if (legend.flipped) box.borderBottom = legend.border;
+    else box.borderTop = legend.border;
     try {
       paintEdges(ctx, box, options, legend.legend);
     } finally {
       box.y = y;
       box.height = height;
       box.borderTop = borderTop;
+      box.borderBottom = borderBottom;
     }
   } else if (style.borderShape && !box.bordersCollapsed) {
     paintShapedBorder(ctx, box, options);
