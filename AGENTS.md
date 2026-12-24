@@ -11015,6 +11015,12 @@ reads.
 half-way point, and anything that reads one of them for a page goes through
 `svgComputed`, which brings the element to the time a page sought
 (`_styledNow`).
+A CSS transition of one runs there too (`_svgTransitions`), from what a
+page last read of the element to what it reads now, since no style change
+is kept: so **it is what a page reads, and nothing draws it**, and a change
+nobody read before is no transition.
+A colour of a space of its own keeps it as it computes (`colorComputed`),
+and one interpolated with it runs in Oklab and reads back as `oklab()`.
 
 **What is inside an inline `<svg>` has no boxes, and a cascade of its
 own.** An `<svg>` is one replaced box, so the builder never reaches a

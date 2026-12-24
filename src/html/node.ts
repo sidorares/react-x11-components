@@ -292,6 +292,7 @@ import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
+  ease,
   easingText,
   overTiming,
   timingAt,
@@ -13614,10 +13615,84 @@ export class HtmlViewNode extends Node {
         declare(over, important);
         for (const name in over) out[name] = resolve(name, over[name]);
       }
+      // and its transitions, over everything else (CSS Cascade 5, 6.1)
+      if (style) this._svgTransitions(el, style, out, units.colorText);
       memo.set(el, out);
       return out;
     };
     return of(element);
+  }
+
+  /** What each element's SVG properties came to as a page last read them,
+   *  which a change of one starts a transition from (`_svgTransitions`). */
+  private _svgSeen = new WeakMap<Element, Record<string, string>>();
+  /** The transitions of SVG properties under way, by element and name. */
+  private _svgRuns = new WeakMap<Element, Map<string, SvgTransit>>();
+
+  /**
+   * CSS transitions of SVG's properties (CSS Transitions 1, 3), over `out`.
+   * No computed style keeps one, so the change a transition starts on is
+   * one between what a page read last and what it reads now, worked out
+   * here as `getComputedStyle` reads it. A transition runs between the two
+   * on the document's clock as the property's kind runs, or goes over
+   * half-way under `allow-discrete` where it does not interpolate. What is
+   * drawn of a drawing does not follow it.
+   */
+  private _svgTransitions(
+    el: Element,
+    style: ComputedStyle,
+    out: Record<string, string>,
+    colorText: (value: string) => string,
+  ): void {
+    const list = style.transitions;
+    const seen = this._svgSeen.get(el);
+    let runs = this._svgRuns.get(el);
+    const now = this._timeline.now;
+    const next: Record<string, string> = {};
+    for (const name in SVG_PROPERTIES) {
+      const after = out[name];
+      next[name] = after;
+      let index = list.properties.lastIndexOf(name);
+      if (index < 0) index = list.properties.lastIndexOf('all');
+      const item = <T>(values: readonly T[]): T =>
+        values[index % values.length];
+      let run = runs?.get(name);
+      if (run && run.to !== after) {
+        // a change while one runs starts again from where it has come to
+        const at = svgTransitAt(run, now, colorText);
+        runs!.delete(name);
+        run = undefined;
+        if (seen) seen[name] = at;
+      }
+      if (!run && index >= 0 && seen && seen[name] !== after) {
+        const from = seen[name];
+        const duration = Math.max(0, item(list.durations));
+        const delay = item(list.delays);
+        const discrete = !svgInterpolates(name, from, after, colorText);
+        if (
+          duration + delay > 0 &&
+          (!discrete || item(list.behaviors) === 'allow-discrete')
+        ) {
+          run = {
+            name,
+            from,
+            to: after,
+            start: now + delay,
+            duration,
+            easing: item(list.easings),
+          };
+          (runs ??= new Map()).set(name, run);
+          this._svgRuns.set(el, runs);
+        }
+      }
+      if (!run) continue;
+      if (now >= run.start + run.duration) {
+        runs!.delete(name);
+        continue;
+      }
+      out[name] = svgTransitAt(run, now, colorText);
+    }
+    this._svgSeen.set(el, next);
   }
 
   /**
@@ -35327,4 +35402,61 @@ function slottingHost(
     if (parent && isElement(parent) && shadowRootOf(parent)) return parent;
   }
   return null;
+}
+
+/** A transition of an SVG property under way (`_svgTransitions`). */
+interface SvgTransit {
+  name: string;
+  from: string;
+  to: string;
+  start: number;
+  duration: number;
+  easing: Parameters<typeof ease>[0];
+}
+
+/** What a transition of an SVG property comes to at `now`: where it starts
+ *  before its delay is over, and as its kind runs, eased, after. */
+function svgTransitAt(
+  run: SvgTransit,
+  now: number,
+  colorText: (value: string) => string,
+): string {
+  const t =
+    run.duration > 0
+      ? Math.min(1, Math.max(0, (now - run.start) / run.duration))
+      : now >= run.start
+        ? 1
+        : 0;
+  return animateSvgValue(
+    run.name,
+    run.from,
+    run.from,
+    'replace',
+    run.to,
+    'replace',
+    ease(run.easing, t),
+    colorText,
+  );
+}
+
+/** Whether an SVG property runs between two values rather than going over
+ *  at once: its kind interpolates them, and half-way is neither end. */
+function svgInterpolates(
+  name: string,
+  from: string,
+  to: string,
+  colorText: (value: string) => string,
+): boolean {
+  if (!SVG_PROPERTIES[name]?.kind) return false;
+  const mid = animateSvgValue(
+    name,
+    from,
+    from,
+    'replace',
+    to,
+    'replace',
+    0.5,
+    colorText,
+  );
+  return mid !== from && mid !== to;
 }
