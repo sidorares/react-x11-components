@@ -13874,14 +13874,23 @@ function insideRect(
 /** A box's content or padding box as the strip had it, where the columns
  *  cut it: as tall as all of it, as what is positioned in it is aligned
  *  (WPT's css-break/flexbox/single-line-row-flex-fragmentation-028),
- *  where the cut left its first piece's height. */
+ *  where the cut left the rect around its pieces. */
 function wholeInsideRect(
   box: Box,
   which: 'content' | 'padding',
 ): { x: number; y: number; width: number; height: number } {
   const rect = insideRect(box, which);
-  const first = columned.any ? COLUMN_PIECES.get(box)?.[0] : undefined;
-  if (first) rect.height += first.wholeHeight - box.height;
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  if (!pieces || pieces.length < 2) return rect;
+  // where the strip had it: what is out of the flow is laid out in the
+  // strip, and the box's own rect is around its pieces in the columns (WPT's
+  // css-break/flexbox/single-line-row-flex-fragmentation-033, a box
+  // aligned to the end of a flex container a column after its start)
+  const strip = stripOf(box);
+  if (strip) {
+    rect.y += strip.y - box.y;
+    rect.height += strip.height - box.height;
+  } else rect.height += pieces[0].wholeHeight - box.height;
   return rect;
 }
 

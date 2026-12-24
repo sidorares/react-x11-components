@@ -4142,3 +4142,22 @@ test('what is positioned in a flex box the columns cut is aligned in all of it, 
   const a = boxOf(el, 'a');
   assert.deepStrictEqual([a.x, a.y], [50, 0], "the second column's top");
 });
+
+test('what is positioned at the end of a flex box the columns cut stands at the end of its last piece', async () => {
+  // WPT's css-break/flexbox/single-line-row-flex-fragmentation-033: the
+  // box is laid out in the strip, from where the strip had the flex box,
+  // and is cut with it into the column the flex box ends in
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;column-gap:0">' +
+      '<div style="height:40px"></div>' +
+      '<div style="display:flex;position:relative;align-items:flex-end;width:50px">' +
+      '<div id="a" style="position:absolute;width:50px;height:100px"></div>' +
+      '<div style="width:50px;flex:none">' +
+      '<div style="contain:size;height:40px"></div>' +
+      '<div style="contain:size;height:100px"></div>' +
+      '</div></div></div>',
+  );
+  const a = boxOf(view(node), 'a');
+  assert.deepStrictEqual([a.x, a.y, a.height], [50, 0, 100]);
+});
