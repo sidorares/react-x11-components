@@ -12991,6 +12991,7 @@ export class DomHost {
         return (
           !!doc &&
           this._initialBlank.has(doc) &&
+          !this._openedBlank.has(doc) &&
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
@@ -13529,6 +13530,9 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
+        // the next document its frame shows has a window of its own
+        this._openedBlank.add(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
@@ -18179,10 +18183,20 @@ export class DomHost {
     for (const select of selects) {
       if (!this._inDocument(select)) continue;
       if (contents.has(select) || selectionMoved(select)) {
-        this._selectedUpdate(select);
+        // in an insert, at the post-connection steps of what brought it —
+        // the selectedcontent put in, else the option — which run in tree
+        // order with a script's (HTML 4.10.17 and 4.10.10, whatwg/html#12096)
+        const trigger = this._selectedAtSteps
+          ? stepOfSelect(added, select, contents.has(select))
+          : null;
+        if (trigger) this._selectedAtSteps!.set(trigger, select);
+        else this._selectedUpdate(select);
       }
     }
   }
+  /** In an insert, the selects to update and the element at whose
+   *  post-connection steps each is (`_connected`), null outside one. */
+  private _selectedAtSteps: Map<Element, Element> | null = null;
 
   /**
    * An option put into a select's list of options with its selectedness
@@ -18256,6 +18270,7 @@ export class DomHost {
       else DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, index, nodes.length);
+    this._selectedAtSteps = new Map();
     this._childList(parent, nodes, [], previous, before);
     this._connected(nodes, parent);
   }
@@ -18365,6 +18380,7 @@ export class DomHost {
       DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, 0, nodes.length);
+    this._selectedAtSteps = new Map();
     if (removed.length || nodes.length) {
       this._childList(parent, nodes, removed, null, null);
     }
@@ -20486,6 +20502,10 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The initial `about:blank` documents a `document.open()` made no
+   *  longer so (`frameInitialBlank`), which keep the rest of what being
+   *  one says: the encoding they take, among others. */
+  private _openedBlank = new WeakSet<Document>();
 
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
@@ -20828,10 +20848,18 @@ export class DomHost {
       this._objectFailed(frame);
       return;
     }
-    // a frame is never its own document's address again, which would hold
-    // the page in itself without end (HTML 7.8.1, the iframe's "process the
-    // iframe attributes", an ancestor's URL)
-    if (src && src.split('#')[0] === this.url.split('#')[0]) src = null;
+    // a frame is never the address of a document above the one it is in,
+    // which would hold the page in itself without end (HTML 4.8.5, "shared
+    // attribute processing steps": an ancestor navigable of the element's
+    // node navigable). Not of that document itself, which a page may hold
+    // once, as Chromium has it (WPT's location-ancestor-origins, a frame
+    // sent to its parent's own address)
+    if (src) {
+      const bare = src.split('#')[0];
+      if (this._urlsAbove(frame).some((url) => url.split('#')[0] === bare)) {
+        src = null;
+      }
+    }
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
@@ -21327,6 +21355,24 @@ export class DomHost {
   /** Whether a document that is not this one's to read is loaded for a frame:
    *  one of the network's, a `data:` URL, which is its own body, and a `file:`
    *  one for a `file:` page, which the host's network has the say over. */
+  /** The addresses of the documents above the one a frame is in, nearest
+   *  first: those of this realm's frames it is in, and this document's
+   *  where it is in one of them, then each realm's above this one. */
+  private _urlsAbove(frame: Element): string[] {
+    const out: string[] = [];
+    let doc: Document | undefined = this._ownerOf(frame);
+    for (let depth = 0; doc && doc !== this.document && depth < 64; depth++) {
+      const holder = this._frameOf.get(doc);
+      if (!holder) break;
+      doc = this._ownerOf(holder);
+      out.push(this._documentUrl(doc));
+    }
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      out.push(host.url);
+    }
+    return out;
+  }
+
   private _framed(src: string): boolean {
     return (
       /^(?:https?|data):/i.test(src) ||
@@ -22452,9 +22498,16 @@ export class DomHost {
     this._noteAutofocus(nodes, true);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
-    if (this._moving) return;
+    const atSteps = this._selectedAtSteps;
+    this._selectedAtSteps = null;
+    if (this._moving) {
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
+      return;
+    }
     const found = DomUtils.findAll(
       (el) =>
+        !!atSteps?.has(el) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
@@ -22465,7 +22518,11 @@ export class DomHost {
     );
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
-    if (found.length) this._renderBlocking.connected(found);
+    if (found.length) {
+      this._renderBlocking.connected(
+        atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
+      );
+    }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
     // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;
@@ -22498,6 +22555,12 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
+        const select = atSteps?.get(el);
+        if (select) {
+          atSteps!.delete(el);
+          this._selectedUpdate(select);
+          if (el.name !== 'script' && el.name !== 'style') continue;
+        }
         if (el.name === 'style') {
           this._contextlessStyle(el);
           continue;
@@ -22548,6 +22611,9 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      // what no step reached, a select in a shadow tree among it
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
     }
   }
 
@@ -28771,4 +28837,24 @@ function inUsedFallback(el: Element): boolean {
     if (root && root.assignedTo(at).length) return true;
   }
   return false;
+}
+
+/** The element of what an insert put in at whose post-connection steps a
+ *  select's selectedcontent elements are updated: the first selectedcontent
+ *  put in, where one was, else the first option. */
+function stepOfSelect(
+  added: readonly AnyNode[],
+  select: Element,
+  content: boolean,
+): Element | null {
+  const name = content ? 'selectedcontent' : 'option';
+  return (
+    DomUtils.findOne(
+      (el) => el.name === name && el !== select,
+      added.filter((n): n is Element => n instanceof Element),
+      true,
+    ) ??
+    added.find((n): n is Element => n instanceof Element && n.name === name) ??
+    null
+  );
 }

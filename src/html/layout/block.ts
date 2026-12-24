@@ -5701,7 +5701,12 @@ export function contentAlignment(
  */
 function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   const mode = frameTurn(frame);
-  const inline = frameInlineSize(box, frame, ctx);
+  const inline = limitedByFrame(
+    box,
+    frame,
+    ctx,
+    frameInlineSize(box, frame, ctx),
+  );
   const across = box.contentWidth;
   // laid out already, at this inline size, for its root's width to be
   // found from (`framedWidth`), and by nothing since
@@ -5957,6 +5962,47 @@ function frameGiven(box: Box): number | null {
     }
   }
   return null;
+}
+
+/**
+ * A frame's inline size within its root's `min-height` and `max-height`
+ * where either is a size of its content (`limitedByContent`): its content
+ * down the page is what the frame holds along its lines, at its narrowest
+ * for `min-content` and at its widest for the rest, which `clampHeight`
+ * has no way to know (WPT's fieldset min-inline-size: a fieldset's UA
+ * `min-inline-size: min-content` is a `min-height` in a vertical one, and
+ * a vertical fieldset `height: 0` came out 0 tall).
+ */
+function limitedByFrame(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  inline: number,
+): number {
+  const style = box.style;
+  if (!limitedByContent(style)) return inline;
+  const of = (keyword: ContentSize): number => {
+    if (keyword === 'min-content') {
+      if (frame.intrinsicMinContent < 0) {
+        frame.intrinsicMinContent = measureIntrinsicWidth(
+          frame,
+          ctx,
+          MIN_CONTENT_PROBE,
+        );
+      }
+      return frame.intrinsicMinContent;
+    }
+    if (frame.intrinsicMaxContent < 0) {
+      frame.intrinsicMaxContent = measureIntrinsicWidth(frame, ctx, Infinity);
+    }
+    return frame.intrinsicMaxContent;
+  };
+  let out = inline;
+  const most = style.maxHeightKeyword;
+  if (most !== null && most !== 'stretch') out = Math.min(out, of(most));
+  const least = style.minHeightKeyword;
+  if (least !== null && least !== 'stretch') out = Math.max(out, of(least));
+  return out;
 }
 
 /** How wide a frame is laid out, which is how tall its root's content box

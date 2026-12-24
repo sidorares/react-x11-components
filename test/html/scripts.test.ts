@@ -1454,6 +1454,30 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test('a frame may be sent to the address of the document it is in once, and no deeper', async () => {
+  // HTML 4.8.5, "shared attribute processing steps": the URLs of the
+  // navigables above the frame's own document stop it, not that document's
+  // (WPT's location-ancestor-origins, a frame at its parent's address)
+  const { text, logs } = await hostedFrames(
+    // read once the second level has loaded, and a while after, so a third
+    // would have been counted: a fixed wait was too short on a slow runner
+    '<p id="out"></p><script>var r = 0, at = Date.now();' +
+      'var look = setInterval(function () { if (r < 2 && Date.now() - at < 10000) return; clearInterval(look);' +
+      "  setTimeout(function () { document.getElementById('out').textContent = String(r); }, 600); }, 20);" +
+      '</script><iframe src="f.html"></iframe>',
+    { 'f.html': '<script>top.r++;</script><iframe src="f.html"></iframe>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      15000,
+    ),
+    '2',
+    logs.join('\n'),
+  );
+});
+
 test("a window held across its frame's removal is still the window of the document it had", async () => {
   // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
   // window it was (WPT's the-window-object/document-attribute.window)
@@ -2327,6 +2351,24 @@ test('document.open erases the listeners and handlers of what the document holds
       '</script></body></html>',
   );
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
+});
+
+test("document.open() ends a frame's initial about:blank, so the next document it shows has a window of its own", async () => {
+  // HTML 8.4.2, step 10 (WPT's remove-initial-about-blankness)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.contentWindow.kept = "kept";' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'f.onload = function () { document.getElementById("out").textContent = String(f.contentWindow.kept); };' +
+      'f.srcdoc = "<p>next</p>";' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined',
+    doc.logs.join('\n'),
+  );
 });
 
 test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
@@ -15567,6 +15609,37 @@ test('a file input set to a FileList holds the File objects it was given, which 
   );
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
+});
+
+test("a select's selectedcontent is updated at the post-connection steps of what an insert brought, in tree order with a script's", async () => {
+  // HTML 4.10.17 and 4.10.10, whatwg/html#12096 (WPT's
+  // selectedcontent-insertion-removal): a script put in before the
+  // selectedcontent, or the option, reads it as it was, and one after reads
+  // it updated. Both read it updated
+  const doc = await hosted(
+    `<select id="s1"><option>one</option><option>two</option></select>
+     <select id="s2"><button><selectedcontent></selectedcontent></button><option>one</option></select>
+     <p id="out"></p>
+     <script>
+       const r = [];
+       const read = (id) => 'r.push(document.getElementById("' + id + '").querySelector("selectedcontent").innerHTML || "-")';
+       const script = (code) => { const el = document.createElement('script'); el.textContent = code; return el; };
+       const s1 = document.getElementById('s1');
+       const button = document.createElement('button');
+       button.append(script(read('s1')), document.createElement('selectedcontent'), script(read('s1')));
+       s1.insertBefore(button, s1.querySelector('option'));
+       const s2 = document.getElementById('s2');
+       const div = document.createElement('div');
+       const option = document.createElement('option');
+       option.selected = true;
+       option.textContent = 'two';
+       div.append(script(read('s2')), option, script(read('s2')));
+       s2.appendChild(div);
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
