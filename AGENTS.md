@@ -1318,13 +1318,19 @@ over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
 it. Its names go as `casedHeaders` writes them. **And it reads no more than
 a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
-ends no line, a CR anywhere after a status line ended in a bare LF, white
-space in the status line but one space either side of the code, white space
-before the first field and a field line with no colon or no token for a name
-are each a network error, as they were when llhttp refused them, and WPT's
-h1-parsing tests hold a browser to them. A bare LF after a status line ended
-in CRLF ends a line, as in every browser: WPT's CORS tests serve one. Anything
-new it reads leniently is checked against those tests and wpt.fyi first.
+ends no line in the status line or in a field's name, white space in the
+status line but one space either side of the code, white space before the
+first field and a field line with no colon or no token for a name are each a
+network error, as they were when llhttp refused them, and WPT's h1-parsing
+tests hold a browser to them. A bare LF after a status line ended in CRLF ends
+a line, as in every browser: WPT's CORS tests serve one. **A CR that ends no
+line in a field's value is a space** (RFC 9110, 5.5, which lets a recipient
+reject the message or put SP for it): Chrome and Firefox read it so, and on
+wpt.fyi pass the trusted-types tests that serve a CSP header with `%0D` in it,
+where each was a network error here and timed out. That gives up
+h1-parsing's lone-cr cases of a CR in a value, which those two browsers fail
+as well (0 and 1 of 10). Anything new it reads leniently is checked against
+those tests and wpt.fyi first.
 
 ## Running someone else's program
 
@@ -2016,6 +2022,26 @@ the outermost `attr()` is worked out): only an `attr()` outside the cycle
 takes its fallback, where the cycle had failed only where it closed and come
 to the fallback of the last `attr()` in it.
 
+**An attribute in a namespace is no HTML attribute, and two may share a
+qualified name** (DOM 4.9, `EXTRA_ATTRIBUTES` in `dom.ts`). `attribs` is
+what every reader of HTML's semantics reads, the cascade's and a widget's
+among them, so it holds attributes in no namespace, those with a prefix,
+and XLink's, XML's and XMLNS's. An attribute of any other namespace with no
+prefix — `setAttributeNS(ns, 'style')` — and a second one of a qualified
+name `attribs` holds in another namespace go into `EXTRA_ATTRIBUTES`
+instead, kept in their place in the list. Only the DOM's attribute API
+(`entriesOf` in the facade), the HTML serializer, a clone and a selector in
+a namespace or of any (`namespacedAttribute`) read them, so a namespaced
+`style`, `id`, `slot`, `src` or `onclick` does nothing, as in every engine,
+and `getAttribute(name)` still answers the first of the name, which may be
+one of them. Three things are load-bearing. **Anything new that lists an
+element's attributes for the page reads `entriesOf`**, or it lists one
+fewer than there are. **A change to one is told to the view under its local
+name, and never through `_changed`** (`extraSet`, `extraDelete`), whose
+every effect is an HTML attribute's. And **nothing that reads `attribs` for
+what an attribute does goes looking for them**: what it would find is what
+it must not act on.
+
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
 applied (`Cascade._apply`), in case that is no value, and
@@ -2341,6 +2367,11 @@ widget draws in reads its colours from the theme in force, or from
 `fieldChrome`'s scheme**, never from `look` directly, and the UA sheet's
 control rules name system colours rather than the look's values, so a
 control the page styles builds on its scheme's colours as well.
+**`Highlight` is the colour the selection is lit in** (`RootLook.selection`,
+`FROM_PALETTE`), in the palette's scheme: a browser lights a selection in
+`Highlight`, and a page that paints its own in it matches (WPT's
+system-color-hightlights-vs-getSelection). So anything new that lights the
+default selection reads `look.selection`, never a colour of its own.
 An element's `accent-color` is its widget's accent the same way
 (`ControlRect.accent`, `accented`): a theme over the palette in force, a
 translucent one made opaque over its scheme's `Canvas` as Chrome draws it
@@ -5343,20 +5374,39 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
-What `el.style` keeps of a relative colour is what was written, whichever
-function names it (`colorSpecified`): read as the legacy colour an `rgb()`
+**What a relative colour's origin and a mix read is the conversion's, not
+what is drawn** (`exactOf`, `Rgba.exact`): a Lab or Oklab lightness at an
+end of its range is white or black to draw, and its channels past sRGB's
+gamut to the colour made from it, as `hsl()` and `hwb()` keep theirs
+unclamped there. So **anything new that reads an `Rgba`'s channels for a
+computed value reads `exactOf`**, and a `none` a colour holds goes on into
+an analogous component of the space it is read in (`ANALOGOUS`), or a mix
+in `hwb` gives a missing hue a value.
+What `el.style` keeps of a relative colour is a relative colour, whichever
+function names it (`relativeSpecified`, through `colorSpecified`): read as
+the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
-from `currentcolor` was refused.
+from `currentcolor` was refused. Its name, its origin and each channel's
+calculation are canonical (`rgba()` as `rgb()`, `calc(g * 2)` as `calc(2 *
+g)`), and so is a mix (`mixSpecified`: its default method left out, each
+colour's percentage after it) and a legacy colour with a calculation only
+the cascade works out (`legacyMath`).
+**What the cascade computes from is this text**, so a colour inside another
+— an origin, a mix's colour — is written with nothing rounded
+(`nestedColor`): a legacy colour's channels as unrounded `rgb()` numbers, a
+function's to twelve digits. Rounded, `oklch(from hsl(180 0% 50%) l c h)`
+computed from 128 grey, not 127.5. **Anything new that rewrites a colour
+nested in another goes through `nestedColor`**, never `colorSpecified`.
 Every other colour a colour property is set to is kept in its canonical form
 (`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
 it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
 lower case, an absolute function's plain components as the numbers they come
 to and its calculations simplified, a legacy colour with a `none` in it in
 its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
-canonical form of stays as written** (undefined from `colorLonghand`): a
-mix, a relative colour, `light-dark()`, a calculation only the cascade works
-out (`sign(1em - 10px)`).
+canonical form of stays as written** (undefined from `colorLonghand`):
+`light-dark()`, and a mix or a relative colour it cannot read (a `var()` in
+it).
 A declaration block a page reads is held to the same (`declarationsIn`): a
 rule's colours and a `style` attribute's read back in that form, as a CSS
 module's `cssText` does in Chrome, where they were kept as written.
@@ -8138,6 +8188,11 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+- **What scripts reach of a frame's document goes by origin-domain, and what
+  navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
+  `document.domain` reaches no frame of its origin that did not, which
+  `frameDocument` and `frameLocation` answer by `_scriptable`. **Anything new
+  that hands a script a frame's document asks `_scriptable`.**
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -8429,7 +8484,9 @@ closes a way out a DOM binding opens by accident:
   URL made in a sandbox is `blob:null`, since a worker's host has its address to
   go by and nothing else, and `workerStart` holds an address to the document's
   origin, or a worker comes out at the page's. **What a frame
-  loads asks `_frameSandbox` as it loads**, and of the document the frame is in
+  loads asks `_frameSandbox` as its navigation begins** (`sandboxed` in
+  `_loadFrame`, which all after the response reads, so a `sandbox` set once
+  the frame went in changes nothing of what it brings), and of the document the frame is in
   (`_ownerOf`), never of `this`: a frame's document with no realm has its frames
   loaded by a host that is no sandbox's. **A request a sandbox makes says so**
   (`opaqueOrigin`), since a frame's `client` is its address, which `HtmlNetwork`
@@ -10074,6 +10131,9 @@ not before. Three things are load-bearing:
   page that measured what it put in the frame from `onload` read no box,
   since no view had laid it out. **Anything new that puts a document of the
   realm's in a frame owes its `load` through `_loadsOwed`.**
+  And a document of the realm's that holds frames owes it until they have
+  loaded too (`_afterFramesIn`, HTML 13.2.7): **anything new that tells such
+  a frame's `load` goes through `_afterFramesIn`**.
 - **An address given to an `<object>` or an `<embed>` during the parse is
   `loadFrames`' to find** (`_framesLoaded`). Loaded as it is set, its `load`
   comes before the first layout, and before the image that sizes it: a page

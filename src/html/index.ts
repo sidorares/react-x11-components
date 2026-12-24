@@ -1342,6 +1342,8 @@ function deriveLook(
     mutedColor: String(theme.textMuted ?? '#7f8c8d'),
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
+    selection:
+      props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
     ...(((props as InternalHtmlProps)._preferredScheme ??
       props.preferredColorScheme) && {
@@ -1623,6 +1625,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.fontFamily,
       props.monoFamily,
       props.defaultColorScheme,
+      props.selectionColor,
       (props as InternalHtmlProps)._preferredScheme,
       props.preferredColorScheme,
     ],
@@ -1811,8 +1814,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [lifecycle.imageHeld],
   );
 
-  const selectionColor =
-    props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
+  const selectionColor = look.selection!;
 
   const viewProps: HtmlViewProps & {
     ref?: React.Ref<unknown>;
@@ -2226,7 +2228,9 @@ export function makeHtmlHandle(
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
-      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
+      nodeRef.current?.fieldIndexAt(element, x, y) ??
+      null,
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
