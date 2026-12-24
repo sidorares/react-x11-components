@@ -8264,7 +8264,13 @@ closes a way out a DOM binding opens by accident:
   since what another origin is told of is configurable and a proxy may say so
   only of what its target holds; and **anything new that decides whether the
   frame is of this origin-domain asks what its window asks** (`crossLinked`),
-  or the location reaches a frame whose window does not. Its `replace()` is
+  or the location reaches a frame whose window does not. A frame in a realm of
+  its own linked to this one hands out its own location, which is wrapped the
+  same way as it is read through the frame's window (`linkedLocationOf`), so a
+  location taken while linked is out of reach once the frame sets
+  `document.domain`; the frame's realm takes the proxy as its location for
+  its members' brand check (`__aliasLocation`), since a proxy cannot stand a
+  wrapper in for a method its target holds non-configurable. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
   `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
@@ -8636,6 +8642,15 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An `…HTMLUnsafe` insertion's options are vetted before its markup**
+  (`parserOptions`, Trusted Types' parser options): a
+  `TrustedHTMLParserOptions` a policy's `createParserOptions` made is taken
+  as it is, and where Trusted Types are required anything else goes to the
+  default policy's `createParserOptions`, handed the type and the sink,
+  before any check of the place. With none, options that sanitize or run
+  scripts are a `TypeError`. Vetted options vet the markup with them, so no
+  `createHTML` is asked of it. **Anything new that parses markup with
+  options a page hands in goes through `parserOptions` first.**
 - **An attribute is a sink by its namespace and its local name as kept**
   (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
   attribute value"): one in another namespace, or one `setAttributeNS`
@@ -11147,6 +11162,12 @@ reads.
 half-way point, and anything that reads one of them for a page goes through
 `svgComputed`, which brings the element to the time a page sought
 (`_styledNow`).
+A CSS transition of one runs there too (`_svgTransitions`), from what a
+page last read of the element to what it reads now, since no style change
+is kept: so **it is what a page reads, and nothing draws it**, and a change
+nobody read before is no transition.
+A colour of a space of its own keeps it as it computes (`colorComputed`),
+and one interpolated with it runs in Oklab and reads back as `oklab()`.
 
 **What is inside an inline `<svg>` has no boxes, and a cascade of its
 own.** An `<svg>` is one replaced box, so the builder never reaches a

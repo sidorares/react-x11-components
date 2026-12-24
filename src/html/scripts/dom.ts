@@ -11738,9 +11738,6 @@ export function installDom(
     readsAttributes = false,
     Proto: Any = NodeList,
   ): Any => listMade(Proto, [], read, readsAttributes, null);
-  /** An `HTMLCollection` that holds what it was made with. */
-  const collection = (items: Any[]): Any =>
-    listMade(HTMLCollection, items, null, false, NAMED);
   /** An `HTMLCollection` that holds what `read` answers now. */
   const liveCollection = (
     read: () => Any[],
@@ -21934,6 +21931,26 @@ export function installDom(
     const linked = linkedFrames.get(frame._id);
     return linked ? linked.document : frameDocumentOf(frame);
   };
+  /** A frame's `Location` that its realm, linked to this one, hands out:
+   *  answering by origin-domain at each reach as the frame's window does
+   *  (`locationAcross`), so one taken before its document set
+   *  `document.domain` is out of reach after it, the same object each time
+   *  (WPT's cross-origin-due-to-document-domain-only). The frame's realm
+   *  takes it for its own location, which its members are called on
+   *  (`__aliasLocation`). */
+  const linkedLocations = new WeakMap<object, Any>();
+  const linkedLocationOf = (frame: Any, win: Any, own: Any): Any => {
+    let loc = linkedLocations.get(own);
+    if (!loc) {
+      loc = locationAcross(
+        own,
+        () => !crossLinked.has(frame._id) && linkedFrames.has(frame._id),
+      );
+      win.__aliasLocation?.(loc);
+      linkedLocations.set(own, loc);
+    }
+    return loc;
+  };
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
@@ -21971,9 +21988,11 @@ export function installDom(
         value === win &&
         (key === 'self' || key === 'window' || key === 'frames')
           ? proxy
-          : value !== undefined || typeof key !== 'string'
-            ? value
-            : childWindowOf(frameDocumentOf(frame), key),
+          : key === 'location' && value && linkedFrames.get(frame._id) === win
+            ? linkedLocationOf(frame, win, value)
+            : value !== undefined || typeof key !== 'string'
+              ? value
+              : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -39856,6 +39875,13 @@ export function installDom(
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
+  /** Whether a frame still in the document holds a document, of any origin
+   *  or none: one a script made has no frame, and one whose frame was taken
+   *  out has lost its navigable (HTML 7.2.3). */
+  const framedDocument = (doc: Any): boolean => {
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    return !!frame && frame.isConnected;
+  };
   const leftByFrame = (doc: Any): boolean => {
     if (doc._unloaded) return true;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -42121,10 +42147,26 @@ export function installDom(
     setPrototypeOf: (t, proto) => proto === Reflect.getPrototypeOf(t),
     preventExtensions: () => false,
   });
+  /** What a realm linked to this one holds of this realm's `location`: a
+   *  proxy that answers by origin-domain (`linkedLocationOf`), which a
+   *  member is called on as on the location itself. */
+  const locationAliases = new WeakSet<object>();
+  Object.defineProperty(G, '__aliasLocation', {
+    value: (alias: Any) => {
+      if (alias && typeof alias === 'object') locationAliases.add(alias);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
    *  but this realm's `location`, a `TypeError`. */
   function isLocation(self: Any, across = false): void {
-    if (self !== location && self !== locationOwn) {
+    if (
+      self !== location &&
+      self !== locationOwn &&
+      !locationAliases.has(self)
+    ) {
       // another window's `Location`, which is one, and which a member
       // another origin may not reach refuses for being of another origin
       // (HTML 7.2.4: a `SecurityError`, of this realm's)
@@ -60565,8 +60607,21 @@ export function installDom(
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
+    // and so does one in a document with no browsing context, one a script
+    // made, and an `<area>` in no document (step 1's "cannot navigate"): an
+    // `<a>` out of the document is still followed. A document has one where
+    // a frame in the document holds it, which is asked of the frame and not
+    // of its window: a sandbox's frame has a document this realm runs and
+    // no window of this realm's to reach
     const owner = anchor.ownerDocument;
-    if (owner && owner !== document && leftByFrame(owner)) return false;
+    if (
+      owner &&
+      owner !== document &&
+      (!framedDocument(owner) || leftByFrame(owner))
+    ) {
+      return false;
+    }
+    if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
@@ -67614,13 +67669,16 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            const text = trustedString(
-              html,
-              'TrustedHTML',
-              `${owner} ${unsafe}`,
-            );
-            const run = runScriptsOf(options);
-            const json = sanitizerJson(options, false, unsafe);
+            // options vetted first, before the markup or the place (the
+            // parser options of Trusted Types), and markup vetted with them
+            const vetting = ttOf
+              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
+              : { options, vetted: false };
+            const text = vetting.vetted
+              ? ttOf.htmlString(html)
+              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
+            const run = runScriptsOf(vetting.options);
+            const json = sanitizerJson(vetting.options, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
@@ -70047,6 +70105,14 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** Of what a name finds in a document, what the window answers by it as
+   *  elements: a frame only where its id is the name. */
+  const namedElements = (found: Any[], key: string): Any[] =>
+    found.filter(
+      (el) =>
+        !(el.localName === 'iframe' || el.localName === 'frame') ||
+        el.id === key,
+    );
   /** What `childTargetNames` answered, for the task it was asked in: a
    *  name a frame's window set comes from another realm, which moves no
    *  count of this one's. */
@@ -70129,13 +70195,17 @@ export function installDom(
       // a frame is a name only as a navigable's target name: one that holds
       // none, as in a document its frame was taken out of, is no name of
       // the window's, but where its id is the name
-      const elements = found.filter(
-        (el) =>
-          !(el.localName === 'iframe' || el.localName === 'frame') ||
-          el.id === key,
-      );
+      const elements = namedElements(found, key);
       if (!elements.length) return undefined;
-      return elements.length === 1 ? elements[0] : collection(elements);
+      if (elements.length === 1) return elements[0];
+      // and more than one is a collection that stays live, as the page holds
+      // it, its document's tree as it changes (HTML 7.2.3.3; WPT's
+      // live-collection)
+      return liveCollection(() => {
+        const at = docOf();
+        if (!at) return [];
+        return namedElements(idList(call('named', key, at._id)).map(wrap), key);
+      }, true);
     };
     // what these touch runs for every name a script looks up that the window
     // has not got, another origin's among them, so the builtins are this

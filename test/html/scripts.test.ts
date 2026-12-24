@@ -8750,6 +8750,33 @@ test("a child of a template's content takes markup beside it, in the template's 
   );
 });
 
+test("innerHTML in an XML document takes the default namespace in scope, an ancestor's where the context element has a prefix", async () => {
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       const xml = new DOMParser().parseFromString(
+         '<r xmlns="urn:d" xmlns:h="http://www.w3.org/1999/xhtml"><h:span/><i/></r>',
+         'application/xml',
+       );
+       const [prefixed, plain] = xml.documentElement.children;
+       prefixed.innerHTML = '<b/><h:b/>';
+       plain.innerHTML = '<b/>';
+       document.getElementById('out').textContent = [
+         prefixed.firstChild.namespaceURI,
+         String(prefixed.firstChild.prefix),
+         prefixed.lastChild.namespaceURI,
+         plain.firstChild.namespaceURI,
+       ].join('|');
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    'urn:d|null|http://www.w3.org/1999/xhtml|urn:d',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a table a written script puts straight in the document fosters no text and no second element there', async () => {
   const doc = await hosted(
     `<p id=out></p><iframe id=f></iframe>
@@ -15199,6 +15226,33 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
   );
+});
+
+test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
+  // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
+  // activation-behavior.window): an <a> in no document still goes. Every
+  // one of them went
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       const r = [];
+       const go = (link, hash) => {
+         history.replaceState(null, '', location.pathname);
+         link.href = '#' + hash;
+         link.click();
+         r.push(location.hash || '-');
+       };
+       go(document.createElement('a'), 'a');
+       go(document.createElement('area'), 'area');
+       const other = document.implementation.createDocument('', '');
+       const ns = 'http://www.w3.org/1999/xhtml';
+       go(other.createElementNS(ns, 'a'), 'otherA');
+       go(other.createElementNS(ns, 'area'), 'otherArea');
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '#a - - -', doc.logs.join('\n'));
 });
 
 test('a control in a link that handles nothing leaves the click to the link', async () => {
