@@ -645,7 +645,8 @@ export function shapeValue(
     case 'display': {
       // `none`, or some box: which one is nothing to a shape
       const v = value.toLowerCase();
-      if (v === 'none') return v;
+      // and `contents`, which unboxes an SVG element (`unboxed`)
+      if (v === 'none' || v === 'contents') return v;
       return v.split(/\s+/).every((word) => DISPLAY.test(word))
         ? 'inline'
         : null;
