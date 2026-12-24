@@ -31,6 +31,7 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import { linksOf } from '../link-header.js';
 import {
   ceremonyJson,
   creationRequestOf,
@@ -200,6 +201,7 @@ import {
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
@@ -476,7 +478,12 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
-import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  embedderReportingOf,
+  type EmbedderPolicy,
+  type EmbedderReporting,
+} from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
@@ -1597,6 +1604,16 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** A view of a frame's document that no window draws, laid out at its
+   *  content box, `width` by `height` CSS pixels, in this view's look: what
+   *  a read of the document is answered from before the frame's own view
+   *  is mounted (`HtmlViewNode.viewlessOf`, `DomHost._viewless`). */
+  viewless(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -2350,9 +2367,21 @@ function templateContent(template: Element): Document {
   return content;
 }
 
+/** The submissions of forms in a frame's document no view draws yet, sent
+ *  as its view mounts (`DomHost.frameDrawn`). */
+const SUBMITS_OWED = new WeakMap<
+  Document,
+  {
+    form: Element;
+    submitter: Element | null;
+    entries: SubmittedEntry[] | undefined;
+  }[]
+>();
+
 /** The entry list a page's realm sent with a submission, as JSON of
- *  `[name, value, file]` triples: what the page wrote is no reason to
- *  throw, so anything else sends none. */
+ *  `[name, value, file]` triples, a file the page made with its type, its
+ *  last change and its bytes as base64 after them: what the page wrote is
+ *  no reason to throw, so anything else sends none. */
 function submittedEntries(json: string): SubmittedEntry[] | undefined {
   try {
     const list: unknown = JSON.parse(json);
@@ -2361,6 +2390,15 @@ function submittedEntries(json: string): SubmittedEntry[] | undefined {
       name: String(e[0]),
       value: String(e[1]),
       file: e[2] === 1,
+      made:
+        e[2] === 1 && typeof e[5] === 'string'
+          ? {
+              name: String(e[1]),
+              type: String(e[3] ?? ''),
+              lastModified: Number(e[4]) || 0,
+              bytes: bytesOf(e[5]),
+            }
+          : undefined,
     }));
   } catch {
     return undefined;
@@ -2525,7 +2563,12 @@ function hasScripts(doc: Document): boolean {
       (isClassicScriptType(scriptTypeOf(el)) ||
         scriptTypeOf(el) === 'module')) ||
     ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
-      Object.keys(el.attribs).some((name) => name.startsWith('on')));
+      Object.keys(el.attribs).some((name) => name.startsWith('on'))) ||
+    // and an element's `onload` or `onerror`, which its own resource fires:
+    // a `data:` page of `<img onerror>` alone told its parent nothing
+    // (WPT's dangling-markup-mitigation-data-url)
+    el.attribs.onload !== undefined ||
+    el.attribs.onerror !== undefined;
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
@@ -3077,6 +3120,9 @@ const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
     // and CSS Text 3, 5.5's: `word-wrap`, which every engine reads
     // `overflow-wrap` under
     'word-wrap': 'overflow-wrap',
+    // and the Compatibility Standard's `-webkit-filter`, an alias of
+    // `filter` in every engine, which a block keeps as `filter`
+    '-webkit-filter': 'filter',
   },
 );
 
@@ -3089,7 +3135,7 @@ function legacyAlias(name: string): string | undefined {
 
 /** A declaration under the name a block keeps it by, a legacy name's
  *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`,
- *  `word-wrap`) its standard one's. */
+ *  `word-wrap`, `-webkit-filter`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
   const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
@@ -5529,6 +5575,9 @@ export class DomHost {
    *  page's `no-cors` responses of another origin are its to refuse
    *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
   embedderPolicy: EmbedderPolicy = 'unsafe-none';
+  /** What the document's own response's embedder policies report to
+   *  (`_coepReport`), or null for a document of no response of its own. */
+  embedderReporting: EmbedderReporting | null = null;
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -8338,6 +8387,10 @@ export class DomHost {
   }
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
+  /** The node each adoption moved into a document, the root of what went
+   *  with it (`_adopt`). */
+  private _adoptedAlone = new WeakMap<AnyNode, Document>();
+
   private _adopt(node: AnyNode, doc: Document): void {
     const old = this._ownerOf(node);
     if (this._custom && old !== doc) {
@@ -8347,6 +8400,7 @@ export class DomHost {
     const forget = (at: AnyNode): void => {
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
+        this._adoptedAlone.delete(kid);
         forget(kid);
       }
       const root = at instanceof Element ? shadowRootOf(at) : null;
@@ -8356,6 +8410,10 @@ export class DomHost {
       }
     };
     forget(node);
+    // the node adopted is out of its parent as it is (DOM 4.5, "adopt"), and
+    // what it holds is adopted with it: which one it was, for the registry
+    // an element takes, its parent's or the document's (`adoptedAlone`)
+    if (old !== doc) this._adoptedAlone.set(node, doc);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
@@ -9375,16 +9433,18 @@ export class DomHost {
         if (node instanceof Text || node instanceof Comment) return node.data;
         if (node instanceof ProcessingInstruction) return node.data;
         if (node === this.document) return null;
-        // `innerText`: what the document draws of it, where it is drawn
-        if (
-          b === 'rendered' &&
-          node instanceof Element &&
-          this._inDocument(node)
-        ) {
-          this.flush();
-          const handle = this._seams.handle as Partial<HandleInternals>;
-          const shown = handle.innerText?.(node);
-          if (typeof shown === 'string') return shown;
+        // `innerText`: what the document draws of it, where it is drawn, by
+        // the view that draws it — a frame's for a frame's document of this
+        // realm's, whose elements read their text content otherwise
+        if (b === 'rendered' && node instanceof Element) {
+          const view = this._inDocument(node)
+            ? this._seams.handle
+            : this._drawing(node);
+          if (view) {
+            this.flush();
+            const shown = (view as Partial<HandleInternals>).innerText?.(node);
+            if (typeof shown === 'string') return shown;
+          }
         }
         return DomUtils.textContent(node);
       },
@@ -9449,11 +9509,13 @@ export class DomHost {
       'ariaElements',
       function (op, a, b, c, d) {
         const el = this._element(a);
-        let held = ARIA_ELEMENTS.get(el);
+        // the internals' (`ARIA_DEFAULT_ELEMENTS`) where `d` says so
+        const map = d === true ? ARIA_DEFAULT_ELEMENTS : ARIA_ELEMENTS;
+        let held = map.get(el);
         if (c === null || c === undefined) {
           held?.delete(text(b));
         } else {
-          if (!held) ARIA_ELEMENTS.set(el, (held = new Map()));
+          if (!held) map.set(el, (held = new Map()));
           held.set(
             text(b),
             text(c)
@@ -10193,6 +10255,7 @@ export class DomHost {
           attributeName: local,
           oldValue: oldValue,
         });
+        this._customExtra(el, local, oldValue, text(d), ns);
         return null;
       },
     ],
@@ -10230,6 +10293,7 @@ export class DomHost {
           attributeName: local,
           oldValue: gone.value,
         });
+        this._customExtra(el, local, gone.value, null, ns);
         return null;
       },
     ],
@@ -10749,6 +10813,15 @@ export class DomHost {
       'shadowRegistryNull',
       function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).registryNull;
+      },
+    ],
+    // whether a node was moved into the document it is in on its own, and
+    // not with what held it (`_adopt`)
+    [
+      'adoptedAlone',
+      function (op, a, b, c, d) {
+        const node = this._node(a);
+        return this._adoptedAlone.get(node) === this._ownerOf(node);
       },
     ],
     // whether the parser has made an element or a root of no registry
@@ -13284,7 +13357,17 @@ export class DomHost {
     [
       'parseDocument',
       function (op, a, b, c, d) {
-        const doc = this._documentOf(text(a));
+        // `Document.parseHTMLUnsafe` and `parseHTML` attach the shadow roots
+        // a template declares, where `DOMParser` and a response attach none
+        // (HTML 8.5.1, "parse HTML from a string")
+        const doc = this._documentOf(
+          text(a),
+          false,
+          false,
+          false,
+          true,
+          d === true,
+        );
         // a document response's bytes were in this (XHR 3.6.9)
         if (typeof c === 'string') this._s.encodings.set(doc, c);
         if (typeof b === 'string') {
@@ -15391,13 +15474,29 @@ export class DomHost {
       'submit',
       function (op, a, b, c, d) {
         this.flush();
+        const form = this._element(a);
+        const submitter = b ? this._element(b) : null;
         // the entry list the page's `formdata` listeners added to, where
         // the page made one
-        this._handle.submitForm(
-          this._element(a),
-          b ? this._element(b) : null,
-          typeof c === 'string' ? submittedEntries(c) : undefined,
-        );
+        const entries = typeof c === 'string' ? submittedEntries(c) : undefined;
+        // a frame's document of this realm's whose view has not mounted yet,
+        // as a frame put in at a test's `onload` before the page lays it
+        // out: sent once its view is there (`frameDrawn`), where the page's
+        // view, which does not have the form, sent nothing
+        const doc = treeRootOf(form);
+        if (
+          !this._opView &&
+          doc !== this.document &&
+          doc instanceof Document &&
+          this._s.frameOf.has(doc) &&
+          !this._s.drawn.has(doc)
+        ) {
+          const owed = SUBMITS_OWED.get(doc) ?? [];
+          owed.push({ form, submitter, entries });
+          SUBMITS_OWED.set(doc, owed);
+          return null;
+        }
+        this._handle.submitForm(form, submitter, entries);
         return null;
       },
     ],
@@ -16207,6 +16306,23 @@ export class DomHost {
       'topLevel',
       function (op, a, b, c, d) {
         return this.frameParent === null;
+      },
+    ],
+    // what the document's `location` and `URL` show: its address, but for a
+    // `srcdoc` document, which is shown at its parent's address for its base
+    // and its origin (`frames()`) and is at `about:srcdoc` (HTML 4.8.5), with
+    // the fragment it went to
+    [
+      'shownLocation',
+      function () {
+        const frame = this._frameOf.get(this.document);
+        if (!frame || this._frameAt.get(frame) !== 'about:srcdoc') {
+          return this.url;
+        }
+        const hash = this.url.indexOf('#');
+        return hash < 0
+          ? 'about:srcdoc'
+          : `about:srcdoc${this.url.slice(hash)}`;
       },
     ],
     [
@@ -18268,6 +18384,21 @@ export class DomHost {
 
   /** What happened to each element in `node` that may be a custom
    *  element, noted for the facade, as `kind` and its id and `more`. */
+  /** An attribute `EXTRA_ATTRIBUTES` holds set or taken away, which a
+   *  custom element hears of as of any (HTML 4.13.6): `_changed`, which
+   *  tells the rest, is not asked of one. */
+  private _customExtra(
+    el: Element,
+    local: string,
+    oldValue: string | null,
+    value: string | null,
+    ns: string,
+  ): void {
+    if (this._custom && this._customCandidate(el)) {
+      this._custom.log.push(['t', this.idOf(el), local, oldValue, value, ns]);
+    }
+  }
+
   private _customLog(
     kind: 'c' | 'd' | 'a' | 'u' | 'm',
     node: AnyNode,
@@ -18845,7 +18976,61 @@ export class DomHost {
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
-    return this._s.drawn.get(at as Document) ?? null;
+    return this._s.drawn.get(at as Document) ?? this._viewless(at);
+  }
+
+  /** The views no window draws, by the frame's document each is of, and
+   *  the content box each was laid out at (`_viewless`). */
+  private _viewlessViews = new Map<
+    Document,
+    { view: HtmlHandle; width: number; height: number }
+  >();
+
+  /**
+   * What a read of a frame's document of this realm's is answered from
+   * where no view draws it yet: a page that makes a frame and measures in
+   * its `about:blank`, or writes into it, in the same task finds it laid out
+   * and not unrendered, as a browser lays it out for the read (WPT's
+   * shadow-dom/untriaged/styles, which make a frame and read `offsetTop` in
+   * it at once). A view of the document laid out at the frame's content box
+   * in the page's look (`HtmlViewNode.viewlessOf`), made at the first read
+   * and kept until the document changes, the frame's size moves or the
+   * frame's own view mounts, so a frame that has a view, and one nothing
+   * reads, costs nothing. Null for anything but a frame's document of this
+   * realm's that is shown, in a frame that has a box.
+   */
+  private _viewless(at: AnyNode): HtmlHandle | null {
+    if (!(at instanceof Document) || at instanceof ShadowRoot) return null;
+    if (at === this.document || this._s.realms.has(at)) return null;
+    const frame = this._frameOf.get(at);
+    if (!frame || this._s.frames.get(frame) !== at) return null;
+    if (!this._inShownDocument(frame)) return null;
+    // a frame with no box lays nothing out, in a browser as here: its
+    // document is unrendered, as a `display: none` frame's is
+    this.flush();
+    const around = this._drawing(frame) ?? this._seams.handle;
+    if (!around.elementRect(frame)) return null;
+    const size = this._frameSize(at);
+    const kept = this._viewlessViews.get(at);
+    if (kept && kept.width === size.width && kept.height === size.height) {
+      return kept.view;
+    }
+    const view =
+      this._seams.handle.viewless?.(
+        at,
+        size,
+        this._documentBase(at),
+        this.encodingOfDocument(at),
+      ) ?? null;
+    if (view) this._viewlessViews.set(at, { view, ...size });
+    else this._viewlessViews.delete(at);
+    return view;
+  }
+
+  /** A frame's document's view mounted, or the document changed: the view
+   *  no window draws that stood in for it goes (`_viewless`). */
+  dropViewless(doc: Document): void {
+    this._viewlessViews.delete(doc);
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -19308,6 +19493,9 @@ export class DomHost {
       return;
     }
     this._s.foreignChanges += 1;
+    // what stood in for a view, which no change reaches, is made again at
+    // the next read (`_viewless`)
+    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -21047,21 +21235,100 @@ export class DomHost {
   ): boolean {
     const doc = this._ownerOf(frame);
     const parent = this._embedderPolicyOfDoc(doc);
-    if (parent === 'unsafe-none') return false;
     // a document of no response of its own takes the parent's
     if (!/^https?:/i.test(url)) return false;
-    if (
-      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
-    ) {
-      return true;
-    }
     const origin = doc ? this._docOrigin(doc) : this._origin();
-    return corpBlocked(
-      origin,
-      url,
-      response.headers,
-      registrableSite,
-      'require-corp',
+    // what it violates of each policy, the response's CORP first, as Fetch
+    // checks it before the navigation response is seen (HTML 7.1.4)
+    const violated = (policy: EmbedderPolicy): 'corp' | 'navigation' | null =>
+      policy === 'unsafe-none'
+        ? null
+        : corpBlocked(
+              origin,
+              url,
+              response.headers,
+              registrableSite,
+              'require-corp',
+            )
+          ? 'corp'
+          : embedderPolicyOf(response.headers, trustworthy(url)) ===
+              'unsafe-none'
+            ? 'navigation'
+            : null;
+    const reporting = this._embedderReportingOfDoc(doc);
+    if (reporting) {
+      const enforced = violated(parent);
+      if (enforced) {
+        this._coepReport(doc, reporting.reportTo, enforced, url, 'enforce');
+      }
+      const reported = violated(reporting.reportOnly);
+      if (reported) {
+        this._coepReport(
+          doc,
+          reporting.reportOnlyTo,
+          reported,
+          url,
+          'reporting',
+        );
+      }
+    }
+    return violated(parent) !== null;
+  }
+
+  /** The embedder policies a document's own response sent, with what they
+   *  report to, or null for a document of no response of its own. */
+  private _embedderReportingOfDoc(
+    doc: Document | undefined,
+  ): EmbedderReporting | null {
+    if (!doc || doc === this.document) {
+      return this.embedderReporting;
+    }
+    const holder = this._frameOf.get(doc);
+    const address = holder ? this._frameAt.get(holder) : undefined;
+    if (!address || !/^https?:/i.test(address)) return null;
+    return embedderReportingOf(
+      this.responseHeadersOf(doc),
+      trustworthy(address),
+    );
+  }
+
+  /** A frame's response the embedder policy of the document it is in
+   *  refused, or would have, reported to the group the policy names
+   *  (HTML 7.1.4, "queue a cross-origin embedder policy CORP violation
+   *  report" and its navigation twin). */
+  private _coepReport(
+    doc: Document | undefined,
+    group: string | null,
+    type: 'corp' | 'navigation',
+    blocked: string,
+    disposition: 'enforce' | 'reporting',
+    destination = 'iframe',
+  ): void {
+    if (group === null) return;
+    const own = !doc || doc === this.document;
+    const holder = own ? undefined : this._frameOf.get(doc);
+    const docUrl = own ? this.url : (holder && this._frameAt.get(holder)) || '';
+    const endpoints = own
+      ? this.reportEndpoints
+      : reportEndpointsOf(this.responseHeadersOf(doc));
+    const endpoint = endpointUrl(endpoints.get(group), docUrl);
+    if (!endpoint) return;
+    const body =
+      type === 'corp'
+        ? { type, blockedURL: blocked, destination, disposition }
+        : { type, blockedURL: blocked, disposition };
+    this._sendReport(
+      endpoint,
+      JSON.stringify([
+        {
+          type: 'coep',
+          age: 0,
+          url: reportedUrl(docUrl),
+          user_agent: '',
+          body,
+        },
+      ]),
+      'application/reports+json',
     );
   }
 
@@ -21259,6 +21526,9 @@ export class DomHost {
       if (scripted) this._goLive(doc);
       return;
     }
+    // the dictionaries its response names, which no runner of its own asks
+    // for (`headerDictionaries`)
+    this.headerDictionaries(this.responseHeadersOf(doc), address);
     // what in it is `autofocus`, the top-level document's candidates, and
     // none the view that draws it takes for itself
     this._noteFrameAutofocus(
@@ -22338,6 +22608,17 @@ export class DomHost {
    *  own: a candidate of the top-level document's that waited for one may
    *  take the focus now (`_autofocusFlush`). */
   frameDrawn(doc: Document): void {
+    const owed = SUBMITS_OWED.get(doc);
+    if (owed) {
+      SUBMITS_OWED.delete(doc);
+      void Promise.resolve().then(() => {
+        const view = this._s.drawn.get(doc);
+        if (!view || this._disposed) return;
+        for (const { form, submitter, entries } of owed) {
+          view.submitForm(form, submitter, entries);
+        }
+      });
+    }
     const top = this._realmOf(this._topOf(doc));
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
@@ -22405,6 +22686,71 @@ export class DomHost {
   }
 
   /**
+   * A compression dictionary fetched for a later response to be coded
+   * against (RFC 9842, 3; HTML's `compression-dictionary` link type): in
+   * CORS, under its `referrerpolicy`, and with no integrity. The network
+   * keeps it where its response says `Use-As-Dictionary`, once its body is
+   * in. Whether it came with a 2xx, for its element's `load` or `error`.
+   */
+  private _fetchDictionary(
+    url: string,
+    cors: string | undefined,
+    referrerPolicy: string | undefined,
+  ): Promise<boolean> {
+    return this._timedFetch({
+      url,
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'cors',
+      credentials:
+        cors !== undefined && cors.toLowerCase() === 'use-credentials'
+          ? 'include'
+          : 'same-origin',
+      destination: '',
+      initiator: 'link',
+      ...(referrerPolicy !== undefined && { referrerPolicy }),
+    }).then(
+      (response) => {
+        release(response);
+        return response.status >= 200 && response.status < 300;
+      },
+      () => false,
+    );
+  }
+
+  /**
+   * The dictionaries a document's response names in its `Link` header
+   * (HTML 4.6.4, "process link headers"; RFC 9842, 3): fetched as a
+   * `<link rel=compression-dictionary>` of the document would be, each
+   * target against the response's own URL, which no `<base>` moves. Asked
+   * of the realm's own document as it starts, and of a frame's document
+   * that has no realm of its own as it comes in.
+   */
+  headerDictionaries(headers: readonly [string, string][], base: string): void {
+    for (const { href, params } of linksOf(headers)) {
+      if (
+        !/(?:^|[\t\n\f\r ])compression-dictionary(?:[\t\n\f\r ]|$)/i.test(
+          params.rel ?? '',
+        )
+      ) {
+        continue;
+      }
+      let url: string;
+      try {
+        url = new URL(href, base).href;
+      } catch {
+        continue;
+      }
+      void this._fetchDictionary(
+        url,
+        params.crossorigin,
+        params.referrerpolicy,
+      );
+    }
+  }
+
+  /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
    * a sheet, an image, a script, a font): a preload `as=fetch` or
@@ -22439,30 +22785,11 @@ export class DomHost {
       // and is told nothing, against its own document's base
       const url = this._resolve(href, el, true);
       if (!url) return;
-      const cors = el.attribs.crossorigin;
-      this._timedFetch({
+      void this._fetchDictionary(
         url,
-        method: 'GET',
-        headers: [],
-        body: null,
-        mode: 'cors',
-        credentials:
-          cors !== undefined && cors.toLowerCase() === 'use-credentials'
-            ? 'include'
-            : 'same-origin',
-        destination: '',
-        initiator: 'link',
-        ...(el.attribs.referrerpolicy !== undefined && {
-          referrerPolicy: el.attribs.referrerpolicy,
-        }),
-      }).then(
-        (response) => {
-          release(response);
-          const { status } = response;
-          tell(status >= 200 && status < 300 ? 'load' : 'error');
-        },
-        () => tell('error'),
-      );
+        el.attribs.crossorigin,
+        el.attribs.referrerpolicy,
+      ).then((ok) => tell(ok ? 'load' : 'error'));
       return;
     }
     if (prefetch) {
@@ -23328,13 +23655,14 @@ export class DomHost {
     live = false,
     srcdoc = false,
     scripting = true,
+    declarative = document,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
     const tree = this._htmlTree(
       markup,
       document && live,
-      document,
+      declarative,
       document && scripting,
     );
     const doc = new Document([]);
@@ -27218,6 +27546,45 @@ export class DomHost {
       }
       // a `no-cors` response another origin keeps from this one, at any
       // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      // what the document's embedder policies keep or would keep from it is
+      // reported to the groups they name (HTML 7.1.4, "queue a
+      // cross-origin embedder policy CORP violation report")
+      const corpOf = (policy: EmbedderPolicy): boolean =>
+        request.mode === 'no-cors' &&
+        policy !== 'unsafe-none' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+          policy,
+          include,
+        );
+      if (this.embedderReporting && request.mode === 'no-cors') {
+        const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+        const blocked = response.url || hop.url;
+        const destination = request.destination ?? '';
+        if (corpOf(this.embedderPolicy)) {
+          this._coepReport(
+            undefined,
+            reportTo,
+            'corp',
+            blocked,
+            'enforce',
+            destination,
+          );
+        }
+        if (corpOf(reportOnly)) {
+          this._coepReport(
+            undefined,
+            reportOnlyTo,
+            'corp',
+            blocked,
+            'reporting',
+            destination,
+          );
+        }
+      }
       if (
         request.mode === 'no-cors' &&
         corpBlocked(

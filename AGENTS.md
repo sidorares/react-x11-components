@@ -2886,6 +2886,11 @@ one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
 
+**A picker shuts when its select comes to be the other kind**, a
+customizable drop-down for a native one or the other way round, by a
+change of its own `appearance` or its `::picker(select)`'s
+(`pickerBase`): what drew it is gone.
+
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
 them, and HTML's range differs from an application's in every one: a press
@@ -8188,6 +8193,13 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+  A name a frame's realm finds in none of its own documents is looked for
+  in its parent's (`__openInFrame`), up each linked realm, as HTML looks a
+  target name up across the whole tree: a frame's `window.open()` aimed
+  at a sibling's name had opened a tab. **Anything new that finds a frame by name
+  goes on up the same way.** And a window a frame's realm finds by name is
+  linked to it there, as `topOpener` links its top's opener (`find`), or a
+  window of its own origin reads as one of another.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
@@ -8364,6 +8376,14 @@ closes a way out a DOM binding opens by accident:
   (`WorkerInit.embedder`); a dedicated worker whose owner is under a policy
   and whose response sets none fails to load (HTML 10.2.4, "check a global
   object's embedder policy"), where a shared one starts.
+  What either policy keeps, and what `-Report-Only` would keep, is a `coep`
+  report to the group its `report-to` names (`_coepReport`): of type `corp`
+  for a response CORP refuses, checked first, and `navigation` for a frame's
+  response that sets no policy. A document's own reporting is read with its
+  policy (`embedderReporting`, set in the runner), and a frame's document of
+  no realm of its own from its headers (`_embedderReportingOfDoc`), so
+  **anything new that refuses for an embedder policy reports through
+  `_coepReport`**.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -8671,6 +8691,10 @@ scroll at a document's load does not yet.
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
   was kept as the address to load and fetched, and the frame showed an
   error page of no origin the page could read.
+  A srcdoc document's realm is at its parent's address, which is its base
+  and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
+  as its location or `URL` asks `shownLocation`, and what resolves or
+  checks an origin asks `location`**.
 - **A frame's document in a realm of its own is shown before the page's
   `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
   frame's `load` in the page, then its `pageshow`, as every browser orders
@@ -10176,6 +10200,23 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A read of a frame's document before its view mounts is answered by a
+  view no window draws** (`_viewless`, `HtmlViewNode.viewlessOf`). A frame's
+  view is React's, a render after the frame went in, so a page that makes a
+  frame and measures in its `about:blank` in the same task read it as
+  unrendered: `offsetTop` 0 and `innerText` its text content (WPT's
+  shadow-dom/untriaged/styles). `_drawing` falls back, for a frame's
+  document of this realm's in a frame that has a box, to a detached
+  `HtmlViewNode` of the document at the frame's content box, in the page's
+  look and through its resources, with none of its callbacks. It is made at
+  the first read, so a page of frames nothing reads makes none, and goes
+  once the document changes, the frame's size moves or the frame's view
+  mounts (`dropViewless`). So **anything new that reads a frame's document
+  asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
+  unrendered, and **anything new a frame's view is handed that changes what
+  it lays out is handed in `viewlessOf` too**, or the two come apart:
+  `test/html/frame-viewless.test.ts` holds a read before the view to one
+  after it, over generated documents.
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by
@@ -10865,6 +10906,11 @@ parser's trees is not true here. Nine things are load-bearing.
   of a tree is a check for that, and it has to ask `isRootElement` or a drawing's
   `rem`, canvas, overflow and stacking are nobody's. It asks `isXmlDocument`
   only where the parent is the document, so it costs a box a string compare.
+  An HTML document's root is no name either: a script can replace its `<html>`
+  with a `<div>` (`replaceWith`, in one step), which is the root where a
+  doctype comes before it (`isDocumentElementOf`, which `:root` and the box
+  tree's implied `<html>` ask), as a fragment's top elements, which stand in
+  a body, are not. The UA sheet's colour is `:root`'s for the same reason.
 - **The user agent's rules are for what it knows** (`_matchInto`'s `unknown`). An
   author's `div {}` reaches a `<div>` in no namespace, as in a browser with no
   `@namespace`, and the user agent's does not. A sharing key tells such a name
@@ -13268,6 +13314,31 @@ one a later layer can reach stays the document's and stays pinned; a box
 fixed after it is a layer over it, and both go up. And **a few at most,
 none larger than the viewport** (`MAX_FIXED_PARTS`): each is a raster, and
 a fixed backdrop the size of the window is better drawn as it was.
+
+**`:visited` is painted, and nothing a page can read knows of it**
+(`css/visited.ts`, Selectors 4, 8.2), as every browser keeps a reader's
+history from the page.
+Five things are load-bearing.
+**Which links are visited is the host's to say** (`visitedLinks`), and with
+no answer none is: nothing is stored by construction, and the conformance
+runner counts the page's own address alone, as a browser has it in history
+once it shows the page.
+**A visited link and what it holds have a second style** (`_withVisited`),
+worked out with `:visited` matching the nearest link at or around the
+element, where that link is visited, and no link around that one. **Only its
+colours are taken** (`VISITED_FIELDS`), each with the unvisited colour's
+alpha, and none where that is transparent, so a visited rule recolours
+nothing an unvisited one did not paint and changes no size.
+**Paint alone reads them**: a box is made with the element's style with
+those colours over it (`VISITED_PAINT`, in `Box`'s constructor), and a
+highlight of one is styled from its visited style. `getComputedStyle`, a
+page's selector query (whose adapter has no `isVisited`) and geometry read
+the element's style, which is the unvisited one. **Anything new that answers
+a page from a style reads the element's style, never a box's**, or it reads
+a visited colour.
+**And a visited style is in no field**, so `sameStyle` and `hoverChange` ask
+`sameVisited`: a change only a `:visited` rule reads restyles nothing by its
+fields, and has to build the boxes for paint to see it.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the

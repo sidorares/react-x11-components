@@ -102,6 +102,7 @@ import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
 import {
   embedderPolicyOf,
+  embedderReportingOf,
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
@@ -558,6 +559,8 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.documentHeaders = headers;
+    // the compression dictionaries its response names (HTML 4.6.4)
+    this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
     this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
@@ -683,6 +686,10 @@ export class ScriptRunner {
       this.host.embedderPolicy = popup.creatorEmbedder;
     } else {
       this.host.embedderPolicy = embedderPolicyOf(headers, trustworthy(url));
+      this.host.embedderReporting = embedderReportingOf(
+        headers,
+        trustworthy(url),
+      );
     }
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
