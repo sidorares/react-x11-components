@@ -2412,6 +2412,21 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open erases the listeners and handlers of what the document holds', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
