@@ -8492,6 +8492,25 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("an element a frame's document made, in no tree yet, resolves its URLs against that document's base", async () => {
+  // HTML 2.4.2, relative to the element's node document (WPT's
+  // terminology-0/document-base-url)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument;' +
+      'var base = d.createElement("base"); base.href = "sub/"; d.body.appendChild(base);' +
+      'var img = d.createElement("img"); img.src = "foo";' +
+      'var mine = document.createElement("img"); mine.src = "foo";' +
+      'document.getElementById("out").textContent = img.src + "|" + mine.src;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'https://example.test/dir/sub/foo|https://example.test/dir/foo',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
