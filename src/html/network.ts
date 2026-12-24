@@ -1354,7 +1354,10 @@ export class HtmlNetwork {
    */
   private _objectFetches = new Map<
     string,
-    { held: Promise<HeldObject | null>; timer: ReturnType<typeof setTimeout> }
+    {
+      held: Promise<(HeldObject & { stamps: ResourceHop[] }) | null>;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
 
   private _exchange(
@@ -1398,13 +1401,25 @@ export class HtmlNetwork {
       return kept.held.then((held) => {
         if (!held) return once();
         if (hops) hops.push(...held.hops);
+        // and its timing, each hop as the first asker's was stamped, so that
+        // its entry tells of the redirects it went through (Resource Timing
+        // 2): stamped with the final hop alone, an `<object>` redirected
+        // through another origin said its status where it is 0
+        init.clock?.hops.push(...held.stamps.map((hop) => ({ ...hop })));
+        // and a caller that times the redirects itself is told of each,
+        // as `_exchangeOnce` tells it as it follows them
+        for (const hop of held.stamps.slice(1)) nextHop?.(hop.url);
         return held.copy();
       });
     }
     const own: HtmlDocumentHop[] = hops ?? [];
+    // stamped on a clock of its own where its asker keeps none, for the
+    // asker who takes the copy
+    const stamping = init.clock ?? { start: timingNow(), hops: [] };
+    const from = stamping.hops.length;
     const made = this._exchangeOnce(
       url,
-      init,
+      init.clock ? init : { ...init, clock: stamping },
       cookies,
       manual,
       hops ? own : null,
@@ -1417,12 +1432,15 @@ export class HtmlNetwork {
     // or not: read whole, a sandbox's refusal came after the server had
     // sent all of it (WPT's iframe_sandbox_navigation_download_block_downloads)
     const held = made.then(
-      (response) =>
+      async (response) =>
         /^\s*attachment/i.test(
           response.headers.get('content-disposition') ?? '',
         )
           ? null
-          : holdObject(response, own),
+          : {
+              ...(await holdObject(response, own)),
+              stamps: stamping.hops.slice(from),
+            },
       () => null,
     );
     const timer = setTimeout(() => {
