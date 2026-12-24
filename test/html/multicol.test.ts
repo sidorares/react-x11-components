@@ -2096,6 +2096,32 @@ test("a flex container's items break however tall its height holds it, and what 
   ]);
 });
 
+test('what a box of no height holds past its bottom takes no part in where the columns break', async () => {
+  // WPT's css-break/parallel-flow-trailing-margin-001: a box of
+  // `max-height: 0` holding a leaf 150px tall that cannot break and an
+  // empty flow root with a bottom margin. That is overflow, a parallel
+  // flow: the block after it starts at the first column's top and fills
+  // both columns, where the leaf's foot started the second for it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;gap:0;width:100px;column-fill:auto;height:100px">' +
+      '<div style="max-height:0"><div style="height:150px;contain:size"></div>' +
+      '<div style="display:flow-root;margin-bottom:80px"></div></div>' +
+      '<div id="g" style="height:200px"></div></div>',
+  );
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(view(node), 'g') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 0, 100],
+      [50, 0, 100],
+    ],
+  );
+});
+
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
   // single-line-row-flex-fragmentation-002: an item 10px tall whose content
   // runs 190px past it, in a flex box of a height of its own. The content

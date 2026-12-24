@@ -446,8 +446,14 @@ function overrunBySibling(box: Box): boolean {
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat || child.kind === 'text') continue;
     if (child.y + child.height <= bottom + EPS) continue;
+    // a box of no height past the bottom has nothing to break between
+    // (WPT's css-break/parallel-flow-trailing-margin-001: an empty flow
+    // root with a bottom margin, after the leaf)
+    if (!(child.height > 0) && !child.children.length) continue;
     if (
-      child.y >= bottom - EPS ||
+      // one at the block's top started inside it, where the block is of
+      // no height (a `max-height: 0` around a leaf taller than a column)
+      (child.y >= bottom - EPS && child.y > box.y + EPS) ||
       child.children.length ||
       child.lines?.length ||
       (over += 1) > 1
