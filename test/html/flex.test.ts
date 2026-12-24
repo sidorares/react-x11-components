@@ -5318,6 +5318,26 @@ test('items of one negative z-index are painted below the flow in order-modified
   assert.deepStrictEqual(below, ['d', 'b', 'a']);
 });
 
+test("down a column, a percentage height is an item's specified size suggestion, of nothing for a text field, and a vertical label holds a button", async () => {
+  // CSS Flexbox 4.5: the automatic minimum is the lesser of the specified
+  // and content size suggestions, the first a percentage as it resolves
+  // against the column, and a compressible control's percentage nothing
+  // in it (CSS Sizing 3, 5.2.2); a button's content, its label running
+  // down the column, is as long as the label (WPT's
+  // flex-item-compressible-002)
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:inline-flex;flex-direction:column;width:40px;height:300px}' +
+      '.s{flex:0 0 200px}input{writing-mode:vertical-lr;font:20px/1 monospace;appearance:none;' +
+      'border:0;padding:0;margin:0;height:100%}</style>' +
+      '<div class="f"><div class="s"></div><input id="t" type="text"></div>' +
+      '<div class="f"><div class="s"></div><input id="b" type="button" value="XXXXXXXXXXXX"></div>',
+  );
+  const el = view(node);
+  const h = (id: string) => el.elementRect(findById(el.document, id)!)!.height;
+  assert.strictEqual(h('t'), 100);
+  assert.ok(h('b') > 140, `a button as long as its label, not ${h('b')}`);
+});
+
 test("down a column, an item's flex basis of its content is its content's height, not the least height that holds it", async () => {
   // CSS Flexbox 9.2.3, E: `min-height` limits the hypothetical main size
   // and not the flex base size, so each item grows from its content (WPT's
