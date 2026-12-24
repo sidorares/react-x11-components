@@ -6154,3 +6154,26 @@ test("a field the page left its look draws no background an animation gives it, 
     );
   }
 });
+
+metric("a select's text-transform sizes it and is what it shows", async () => {
+  // WPT's html/select/select-capitalize-sizing: a select capitalized was
+  // as wide as its option in lower case, and showed it so
+  const { node } = await render(
+    '<style>body{margin:0}select{display:block}' +
+      '.cap{text-transform:capitalize}</style>' +
+      '<select id="cap" class="cap"><option>x x x x x</option></select>' +
+      '<select id="upper"><option>X X X X X</option></select>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'cap').width, boxOf(el, 'upper').width);
+  const rects = (
+    el as unknown as {
+      _controls: {
+        element: { attribs: Record<string, string> };
+        textTransform?: string;
+      }[];
+    }
+  )._controls;
+  const cap = rects.find((r) => r.element.attribs.id === 'cap')!;
+  assert.strictEqual(cap.textTransform, 'capitalize');
+});
