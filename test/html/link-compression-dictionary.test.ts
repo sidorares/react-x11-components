@@ -77,10 +77,10 @@ scripted(
               statusText: 'OK',
               redirected: false,
               headers: frame
-                ? [
+                ? ([
                     ['Content-Type', 'text/html'],
                     ['Link', '<frame-dict>; rel=compression-dictionary'],
-                  ]
+                  ] as [string, string][])
                 : [],
               body: frame ? '<!doctype html><p>frame</p>' : '',
             };
