@@ -13241,11 +13241,16 @@ export class DomHost {
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
+        // whether its frame was navigating: fetching the next document
+        // (`frameAbort`), which stops this one loading (HTML 8.4.2, step 11)
+        let navigating = false;
         if (frame) {
-          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          const serial = this._frameLoads.get(frame) ?? 0;
+          navigating = this._frameFetches.get(frame) === serial;
+          this._frameLoads.set(frame, serial + 1);
           this._frameDone(frame);
         }
-        return null;
+        return navigating;
       },
     ],
     // the realm's own document made again of what it wrote between
