@@ -8256,6 +8256,13 @@ closes a way out a DOM binding opens by accident:
   goes on up the same way.** And a window a frame's realm finds by name is
   linked to it there, as `topOpener` links its top's opener (`find`), or a
   window of its own origin reads as one of another.
+- **A URL a frame's `Location` is sent to resolves against the document
+  whose script sends it** (`frameLocationOf`'s `go`, HTML 7.2.4), never the
+  frame's own address. That is `entryDocument()`, which is the frame's
+  document where a frame's script runs in this realm (`__frameScript`,
+  `runInFrame`, a handler of one of its elements): **anything new that runs
+  a frame's script here sets `entryFrameDocument` around it**, or a
+  `location.href = '#a'` in it goes to the page's address.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
