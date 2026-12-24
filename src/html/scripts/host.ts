@@ -10640,6 +10640,19 @@ export class DomHost {
         return found.join(',');
       },
     ],
+    // the elements of a document with an `accesskey`, in shadow-including
+    // tree order, open and closed shadow trees alike, whose access keys
+    // are assigned as the document's are (HTML 6.7.3)
+    [
+      'accessKeys',
+      function (op, a, b, c, d) {
+        const found: number[] = [];
+        this._customWalk(this._node(a), (el) => {
+          if (el.attribs.accesskey !== undefined) found.push(this.idOf(el));
+        });
+        return found.join(',');
+      },
+    ],
     // the elements in a node that may be custom elements, for
     // `customElements.upgrade()`
     [

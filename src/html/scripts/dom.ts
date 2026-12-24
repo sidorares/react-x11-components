@@ -17174,7 +17174,9 @@ export function installDom(
     const want = typed.toLowerCase();
     const doc = target.nodeType === 9 ? target : target.ownerDocument;
     if (!doc) return false;
-    const all = doc.querySelectorAll('[accesskey]');
+    // what a shadow tree holds too, in shadow-including tree order (the
+    // host's walk), so a button in one is reached by its key
+    const all = idList(call('accessKeys', doc._id)).map(wrap);
     for (let i = 0; i < all.length; i += 1) {
       const el = all[i];
       const token = String(el.getAttribute('accesskey'))
