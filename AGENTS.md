@@ -7901,9 +7901,16 @@ closes a way out a DOM binding opens by accident:
   while a layer is open (`refuseLayeredSource`, `_refuseLayered`), as
   `getImageData`, `toDataURL` and a canvas as an image source do. A layer's
   filter objects come to `<filter>` markup the host runs
-  (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
-  what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  (`layerFilterOf`, `_canvasMarkupFilter`), and a lone blur is SVG's
+  `feGaussianBlur`, as an SVG image's is, since the CSS blur rounds apart
+  from it. The outermost layer has room round the canvas for as far as its
+  filters reach (`layerReach`, `CanvasState.room`): `width` and `height`
+  are the layer's while it is open, and every draw is moved in by the
+  room through the transform, so a blur brings in what is drawn past the
+  canvas's edge. **What reads the canvas's own bitmap while a layer is
+  open reads it at the canvas's size**, as `flushCanvases` does, and
+  what a page reads of the transform or hit tests (`getTransform`,
+  `isPointInPath`) has the room taken off. The markup is compiled in the layer's user
   space, the transform there was as it opened (`layer.matrix`), and **a
   filter primitive's offset goes through the whole matrix** (`offsetOf`),
   never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
