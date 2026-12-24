@@ -1368,6 +1368,47 @@ metric(
 );
 
 metric(
+  'a caret from a point in a text area just put in is where its lines put it, before any widget answers',
+  async () => {
+    // a script that puts a text area in and asks in the same task finds it
+    // laid out and no widget over it, which answered offset 0 wherever the
+    // point was (WPT's shadow-dom/Document-caretPositionFromPoint). What it
+    // answers then is what the widget answers once it is mounted, at the
+    // same points, whichever fonts set the text: each point is inside a
+    // character, measured by a span in the text area's font
+    const page = await scriptedPage(
+      '<style>textarea, #m { font: 20px/1 monospace; border: none; padding: 0 }</style>' +
+        '<span id="m">0000000000</span>' +
+        '<div id="c"></div><div style="height:300px"></div><script>' +
+        'const c = document.getElementById("c");' +
+        'const ch = document.getElementById("m").getBoundingClientRect().width / 10;' +
+        'const at = (p) => p && [p.offsetNode.nodeName, p.offset];' +
+        'onload = async () => { await new Promise((go) => setTimeout(go, 100));' +
+        '  c.innerHTML = "<textarea rows=3 cols=4>12345678\\n901234567890</textarea>";' +
+        '  const r = c.firstChild.getBoundingClientRect();' +
+        '  const line = r.height / 3;' +
+        '  const ask = () => [' +
+        '    at(document.caretPositionFromPoint(r.left + ch * 0.2, r.top + line * 1.5)),' +
+        '    at(document.caretPositionFromPoint(r.left + ch * 1.2, r.bottom - line / 2)),' +
+        '  ];' +
+        '  const before = ask();' +
+        '  await new Promise((go) => setTimeout(go, 500));' +
+        '  console.log("caret " + JSON.stringify([before, ask()])); };' +
+        '</script>',
+    );
+    const [before, after] = JSON.parse(await page.until('caret'));
+    // the widget's own answers are past the first row, and the second past
+    // the first
+    assert.ok(
+      after[0][1] > 0 && after[1][1] > after[0][1],
+      JSON.stringify(after),
+    );
+    assert.deepStrictEqual(before, after);
+    page.result.unmount();
+  },
+);
+
+metric(
   'a press on a button starts no selection, and one on text beside it does',
   async () => {
     // Blink starts none from a button, and leaves the selection where it was
@@ -1382,5 +1423,23 @@ metric(
       el.startsSelectionAt(el.abs.x + x, el.abs.y + y);
     assert.strictEqual(at(b.x + b.width / 2, b.y + b.height / 2), false);
     assert.strictEqual(at(10, 8), true);
+  },
+);
+
+metric(
+  "a frame's selection reads as the text its view draws, leaving out what a modal dialog makes inert",
+  async () => {
+    // Selection.toString() asked the view only for the page's own document,
+    // so a frame's read its range's raw text, inert text and all
+    // (WPT's inertness-with-modal-dialogs-and-iframes)
+    const page = await scriptedPage(
+      '<iframe id="f" srcdoc="<div id=w>(outer)<dialog id=d>(dialog)</dialog></div>"></iframe>' +
+        '<script>f.onload = () => {' +
+        '  const w = f.contentWindow, s = w.getSelection();' +
+        '  w.d.showModal(); s.selectAllChildren(w.w);' +
+        '  console.log("R " + JSON.stringify(s.toString().trim()));' +
+        '};</script>',
+    );
+    assert.strictEqual(await page.until('R'), '"(dialog)"');
   },
 );
