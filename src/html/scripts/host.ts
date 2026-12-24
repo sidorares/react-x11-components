@@ -192,6 +192,11 @@ import {
   namespaceFor,
   namespaceOf,
   attributeNamespaceOf,
+  attributeEntries,
+  attributeIsExtra,
+  copyExtraAttributes,
+  EXTRA_ATTRIBUTES,
+  EXTRAS_MADE,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
@@ -3063,10 +3068,16 @@ const CSS_WIDE_VALUE =
 
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
- *  keeps as `appearance` and reads back under both. */
+ *  keeps as `appearance` and reads back under both, and `word-wrap`
+ *  likewise. */
 const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
   Object.create(null),
-  { '-webkit-appearance': 'appearance' },
+  {
+    '-webkit-appearance': 'appearance',
+    // and CSS Text 3, 5.5's: `word-wrap`, which every engine reads
+    // `overflow-wrap` under
+    'word-wrap': 'overflow-wrap',
+  },
 );
 
 /** A property's standard name for a legacy one, or undefined. */
@@ -3077,8 +3088,8 @@ function legacyAlias(name: string): string | undefined {
 }
 
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`) its
- *  standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`,
+ *  `word-wrap`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
   const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
@@ -3898,10 +3909,11 @@ function withShadowTemplates(
     const attribs: Record<string, string> = { shadowrootmode: root.mode };
     if (root.delegatesFocus) attribs.shadowrootdelegatesfocus = '';
     if (root.serializable) attribs.shadowrootserializable = '';
-    if (root.clonable) attribs.shadowrootclonable = '';
+    // between serializable and clonable, as HTML 13.3 writes them
     if (root.slotAssignment === 'manual') {
       attribs.shadowrootslotassignment = 'manual';
     }
+    if (root.clonable) attribs.shadowrootclonable = '';
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -8331,6 +8343,7 @@ export class DomHost {
     this._cloneShadows(node, clone, deep);
     this._copiedScripts(node, clone, deep);
     this._copiedNonces(node, clone, deep);
+    copyExtraAttributes(node, clone, deep);
     const owner = this._ownerOf(node);
     if (owner !== this.document) this._owners.set(clone, owner);
     this._imagesMade([clone]);
@@ -10074,6 +10087,124 @@ export class DomHost {
       },
     ],
     [
+      // the realm's microtasks run now, from inside an op of a host's entry
+      // whose page code has returned: `__drain` called from inside an op is
+      // run as a script, and every script run in the context ends in a
+      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
+      // falls between two dispatches of one host task (`takeCapture`)
+      'microtaskCheckpoint',
+      function (op, a, b, c, d) {
+        this.entries?.call('__drain', []);
+        return null;
+      },
+    ],
+    [
+      // an element's attributes in DOM order, where it has any `attribs`
+      // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
+      'attrEntries',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        return EXTRA_ATTRIBUTES.get(el)?.length
+          ? JSON.stringify(attributeEntries(el))
+          : '';
+      },
+    ],
+    [
+      // whether an attribute of a namespace and a qualified name goes in
+      // `EXTRA_ATTRIBUTES` rather than `attribs` (`attributeIsExtra`)
+      'attrIsExtra',
+      function (op, a, b, c, d) {
+        const ns = text(b);
+        return attributeIsExtra(this._element(a), ns || null, text(c));
+      },
+    ],
+    [
+      // one of those set, by its namespace and local name: its value where
+      // it is there, and a new one at the end of the list where it is not
+      'extraSet',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const name = text(c);
+        const local = name.slice(name.indexOf(':') + 1);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        const held = extras.find(
+          (x) => x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+        );
+        const oldValue = held ? held.value : null;
+        if (held) held.value = text(d);
+        else {
+          const keys = Object.keys(el.attribs);
+          extras.push({
+            name,
+            ns,
+            value: text(d),
+            after: keys.length ? keys[keys.length - 1] : null,
+          });
+        }
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: oldValue,
+        });
+        return null;
+      },
+    ],
+    [
+      'extraDelete',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const local = text(c);
+        const extras = EXTRA_ATTRIBUTES.get(el);
+        const at =
+          extras?.findIndex(
+            (x) =>
+              x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+          ) ?? -1;
+        if (!extras || at < 0) return null;
+        const [gone] = extras.splice(at, 1);
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue: gone.value,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: gone.value,
+        });
+        return null;
+      },
+    ],
+    [
       'attrSpace',
       function (op, a, b, c, d) {
         const el = this._element(a);
@@ -10409,13 +10540,14 @@ export class DomHost {
             "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
           );
         }
-        const [clonable, serializable, manual] = text(d).split(',');
+        const [clonable, serializable, manual, ...local] = text(d).split(',');
         const root = attachShadow(host, {
           mode,
           delegatesFocus: c === true,
           clonable: clonable === '1',
           serializable: serializable === '1',
           slotAssignment: manual === '1' ? 'manual' : 'named',
+          localName: local.length ? local.join(',') : undefined,
         });
         if (!root) {
           throw new DomError(
@@ -10636,6 +10768,19 @@ export class DomHost {
           }
           if (local === name || isValueOf(el) === name)
             found.push(this.idOf(el));
+        });
+        return found.join(',');
+      },
+    ],
+    // the elements of a document with an `accesskey`, in shadow-including
+    // tree order, open and closed shadow trees alike, whose access keys
+    // are assigned as the document's are (HTML 6.7.3)
+    [
+      'accessKeys',
+      function (op, a, b, c, d) {
+        const found: number[] = [];
+        this._customWalk(this._node(a), (el) => {
+          if (el.attribs.accesskey !== undefined) found.push(this.idOf(el));
         });
         return found.join(',');
       },
@@ -12711,7 +12856,7 @@ export class DomHost {
         const frame = this._element(a);
         this._frameDocument(frame);
         const at = this._frameAt.get(frame) ?? 'about:blank';
-        if (!this._reaches(frame)) {
+        if (!this._scriptable(frame)) {
           throw new DomError(
             'SecurityError',
             "A frame of another origin's address is none of this document's.",
@@ -15702,6 +15847,18 @@ export class DomHost {
           }
         }
         return id;
+      },
+    ],
+    // whether this document's origin is the top-level document's
+    // (`showPicker()`'s cross-origin check, HTML 4.10.5.4): an opaque one is
+    // no other's
+    [
+      'sameOriginTop',
+      function (op, a, b, c, d) {
+        // the top-level document is itself, a `file:` page's too
+        if (!this.frameParent) return true;
+        const own = this._origin();
+        return own !== 'null' && own === originOf(this.top);
       },
     ],
     [
@@ -19754,7 +19911,19 @@ export class DomHost {
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
       this._loadFrame(frame, false, null, inserted);
     }
-    return this._reaches(frame) ? doc : null;
+    return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
+   *  IsPlatformObjectSameOrigin): one of its origin (`_reaches`) that is
+   *  of one origin-domain with it, so a page that set `document.domain`
+   *  reaches no frame of its origin that did not set it the same. A blank
+   *  another document navigated to answers this already, by its root. */
+  private _scriptable(frame: Element): boolean {
+    if (!this._reaches(frame)) return false;
+    const doc = this._frames.get(frame);
+    if (!doc || this._originWalk(doc).initiated) return true;
+    return this._domainOf(this.document) === this._domainOf(doc);
   }
 
   /** A frame's navigable's name: what its windows set, else its element's
@@ -23358,6 +23527,10 @@ export class DomHost {
    * `SyntaxError` where that is not well-formed. Its scripts never run.
    */
   private _parseXml(context: AnyNode, markup: string): ChildNode[] {
+    // a shadow root's fragment is parsed in its host's context, the
+    // namespaces in scope there and its own (DOM's fragment parsing
+    // algorithm, whose context element a shadow root's is its host)
+    if (context instanceof ShadowRoot) context = context.host;
     const scope = new Map<string, string>();
     for (let at: AnyNode | null = context; at; at = at.parent) {
       if (!(at instanceof Element)) continue;

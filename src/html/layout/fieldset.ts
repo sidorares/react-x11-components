@@ -24,6 +24,12 @@ export interface LegendPlace {
   /** How far down from the fieldset's top its border and background are
    *  drawn: through the middle of a legend taller than the border. */
   shift: number;
+  /** Whether the room is in its frame's bottom border: a `vertical-lr`
+   *  fieldset, laid out as `vertical-rl` and put back across after, whose
+   *  block start is its frame's bottom then (`reflectFrame`). The legend is
+   *  laid out at the top and put back across the border box, and `shift`
+   *  is from the bottom. */
+  flipped: boolean;
 }
 
 /** Each fieldset's legend as its last layout placed it. */

@@ -27,6 +27,7 @@
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
 import { COLUMN_PIECES, columned } from './boxes.js';
+import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
 import { AUTO } from '../css/values.js';
@@ -988,7 +989,16 @@ export function reflectFrame(
           moveLine(line, top + bottom - 2 * line.y - line.height);
         }
       } else {
+        // a fieldset's legend, in its border at the frame's top, goes to
+        // its border at the bottom, its block start once put back
+        // (`LegendPlace.flipped`)
+        const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+        const legend = place?.flipped ? place.legend : null;
         for (const child of box.children) {
+          if (child === legend) {
+            move(child, 0, 2 * box.y + box.height - 2 * child.y - child.height);
+            continue;
+          }
           if (child.outOfFlow || child.isFloat) continue;
           // a turn-back root's own frame is placed in it, turned, and its
           // box is not where it draws: the root is moved, and it with it
