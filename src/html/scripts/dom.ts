@@ -60511,7 +60511,20 @@ export function installDom(
         made
           ? JSON.stringify(
               made._entries.map(([n, v]: [string, Any]) =>
-                v instanceof File ? [n, v.name, 1] : [n, v, 0],
+                !(v instanceof File)
+                  ? [n, v, 0]
+                  : hostIdOf(v)
+                    ? [n, v.name, 1]
+                    : // one the page made, which no control chose: its
+                      // type and its bytes go with it
+                      [
+                        n,
+                        v.name,
+                        1,
+                        v.type,
+                        v.lastModified,
+                        base64OfBytes(v._bytes),
+                      ],
               ),
             )
           : undefined,
