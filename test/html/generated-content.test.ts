@@ -397,6 +397,15 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     await markersOf('<ol reversed><li>a<ol reversed><li>x<li>y</ol><li>b</ol>'),
     ['2.', '2.', '1.', '1.'],
   );
+  // and it starts from the items it holds, whatever list item comes after
+  // it (HTML 4.4.5; WPT's grouping-ol-rev-reftest-001): it started at 4
+  assert.deepStrictEqual(
+    await markersOf(
+      '<span><ol reversed><li>a<li>b<li>c</ol>' +
+        '<p style="display:list-item">p</p></span>',
+    ),
+    ['3.', '2.', '1.', '•'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
