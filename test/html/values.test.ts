@@ -7018,6 +7018,25 @@ test("a word no calculation reads makes a property's math function no value of i
   );
 });
 
+test("a b and a strong are bolder than what holds them, as HTML's sheet has them", async () => {
+  // HTML 15.3.4: `font-weight: bolder`, so a `<b>` in thin text is normal
+  // weight and one in a `<b>` heavier again (WPT's b-strong-styles). They
+  // were 700 wherever they were
+  const { node } = await render(
+    '<div style="font-weight:100"><b id="a">x<b id="b">y</b></b></div>' +
+      '<div><strong id="c">x<strong id="d">y</strong></strong></div>',
+  );
+  const el = view(node);
+  const w = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['font-weight'];
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(w), [
+    '400',
+    '700',
+    '700',
+    '900',
+  ]);
+});
+
 test('print-color-adjust is read and inherited, -webkit-print-color-adjust its alias', async () => {
   // nothing prints, so it adjusts nothing; a page reads it back (WPT's
   // css-color-adjust/inheritance)
