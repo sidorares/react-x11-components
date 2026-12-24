@@ -12705,10 +12705,16 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRootRegistry(
-        shadowRegistryOf(this),
-        this.host.ownerDocument,
-      );
+      const doc = this.host.ownerDocument;
+      const registry = shadowRegistryOf(this);
+      // one of none that its template did not keep so — made in a
+      // template's contents, whose inert document has no registry — takes
+      // the global one of the document it is adopted into (DOM 4.5, "adopt")
+      if (registry === null && !shadowRegistries.has(this)) {
+        const now = documentRegistryOf(doc);
+        return isGlobalRegistry(now) ? now : null;
+      }
+      return adoptedRootRegistry(registry, doc);
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -18970,6 +18976,11 @@ export function installDom(
         );
       }
       call('setFiles', this._id, JSON.stringify(given));
+      // its selected files are the File objects it was given, which the
+      // getter and the entry list hand back (HTML 4.10.5.4): made again
+      // from what the host holds, `formData.get()` answered another File
+      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
       if (!selectsAll(this)) return;
@@ -58990,6 +59001,14 @@ export function installDom(
    *  navigation"): it takes the step after the current one, and what every
    *  other navigable had past that is cleared; what answers tells their
    *  `dispose`, once the push itself is told. */
+  /** The steps a frame's realm linked to this one has taken in its
+   *  document and told of (`__frameStepComing`), which come here a task
+   *  later (`__frameStepped`): counted by `history.length` until they do,
+   *  for the task that took them alone. */
+  let comingSteps = 0;
+  let comingTask = -1;
+  const stepsComing = (): number =>
+    comingTask === taskEpoch ? comingSteps : 0;
   const jointPush = (
     s: Session | null,
     entry: SessionEntry | null,
@@ -59000,6 +59019,9 @@ export function installDom(
     // (`__frameStepped`)
     if (!jointOn) {
       if (s === pageSession.session && entry) {
+        // which the realm above, where it is linked to this one, counts at
+        // once, as the page reads `history.length` straight after
+        parentLink?.global?.__frameStepComing?.();
         call('frameStepped', 'state', entry.url);
       }
       return () => {};
@@ -61831,7 +61853,8 @@ export function installDom(
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
       const s = historyOf(this);
-      return jointOn ? jointSteps().length : s.entries.length;
+      if (!jointOn) return s.entries.length;
+      return jointSteps().length + stepsComing();
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -62856,11 +62879,10 @@ export function installDom(
    *  `shadowrootcustomelementregistry`, its host document's otherwise. */
   const shadowRegistryOf = (root: Any): Any => {
     if (shadowRegistries.has(root)) return shadowRegistries.get(root);
-    const registry =
-      call('shadowRegistryNull', root._id) === true
-        ? null
-        : documentRegistryOf(root.host.ownerDocument);
-    shadowRegistries.set(root, registry);
+    const kept = call('shadowRegistryNull', root._id) === true;
+    const registry = kept ? null : documentRegistryOf(root.host.ownerDocument);
+    // none for want of a document's is not kept: adopted, it takes one
+    if (kept || registry !== null) shadowRegistries.set(root, registry);
     return registry;
   };
   /** Whether a page has made registries other than the window's matter
@@ -62902,7 +62924,10 @@ export function installDom(
         if (rootA && rootB) {
           let shadow = rootA.customElementRegistry;
           if (isGlobalRegistry(shadow)) shadow = globalOfDoc();
-          setShadowRegistry(rootB, shadow);
+          // none for want of a document's is none the copy keeps either
+          if (shadow !== null || shadowRegistries.has(rootA)) {
+            setShadowRegistry(rootB, shadow);
+          }
           walk(rootA, rootB, null);
         }
       }
@@ -74990,6 +75015,22 @@ export function installDom(
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
+  // a frame's realm linked to this one took a step in its document, which
+  // it tells this realm of through the host a task later: counted until then
+  Object.defineProperty(G, '__frameStepComing', {
+    value: () => {
+      if (!jointOn) {
+        parentLink?.global?.__frameStepComing?.();
+        return;
+      }
+      if (comingTask !== taskEpoch) comingSteps = 0;
+      comingTask = taskEpoch;
+      comingSteps += 1;
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   entry('__frameStepped', () => {
     const [id, kind, url, from] = input();
     const frame = wrap(id);

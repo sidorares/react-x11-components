@@ -15299,6 +15299,31 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
   assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
+test("a control the parser makes in an open element a script moved out of its form is the form's, and none's where the element left the document", async () => {
+  // HTML 13.2.6.1, "create an element for the token", step 12 (WPT's
+  // parser-reparented-open-element): the form element pointer's form, where
+  // the intended parent is in its tree. The moved one had no form
+  const doc = await hosted(
+    `<form id="f1"><div id="moved"><script>document.body.appendChild(document.getElementById("moved"));</script>` +
+      `<input id="i1" name="i1"></div></form>` +
+      `<form id="f2"><div id="gone"><script>document.getElementById("gone").remove();</script>` +
+      `<input id="i2"></div></form>` +
+      `<p id="out"></p><script>
+         const f1 = document.getElementById('f1');
+         const i1 = document.getElementById('i1');
+         document.getElementById('out').textContent = [
+           f1.contains(i1),
+           i1.form === f1,
+           f1.elements.length,
+           f1.elements.namedItem('i1') === i1,
+           document.getElementById('f2').elements.length,
+         ].join(' ');
+       </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -15521,6 +15546,27 @@ test("a window's document is referred by what sent the window there, and a tab o
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
   );
+});
+
+test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
+  // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
+  // files were made again from what the host held, and another File came
+  // back
+  const doc = await hosted(
+    `<form id="f"><input name="file" type="file"></form><p id="out"></p>
+     <script>
+       const input = document.querySelector('input');
+       const file = new File(['x'], 'name.txt');
+       const dt = new DataTransfer();
+       dt.items.add(file);
+       input.files = dt.files;
+       const got = new FormData(document.getElementById('f')).get('file');
+       document.getElementById('out').textContent =
+         [input.files[0] === file, got === file, input.files === input.files].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
@@ -32053,6 +32099,32 @@ test("a frame in a realm of its own is one with the page's history too: its push
       8000,
     ),
     '1,3',
+    logs.join('\n'),
+  );
+});
+
+test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
+  // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
+  // traversable's as the frame takes it, where the page read the length
+  // before it a task later (WPT's the-history-interface/001 and 002)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { setTimeout(function () {' +
+      '  var a = history.length; f.contentWindow.location.hash = "t"; var b = history.length;' +
+      '  f.contentWindow.history.pushState("", ""); var c = history.length;' +
+      '  setTimeout(function () { document.getElementById("out").textContent = [a, b, c, history.length].join(","); }, 50);' +
+      '}, 100); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,2,3,3',
     logs.join('\n'),
   );
 });
