@@ -8504,6 +8504,15 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An `…HTMLUnsafe` insertion's options are vetted before its markup**
+  (`parserOptions`, Trusted Types' parser options): a
+  `TrustedHTMLParserOptions` a policy's `createParserOptions` made is taken
+  as it is, and where Trusted Types are required anything else goes to the
+  default policy's `createParserOptions`, handed the type and the sink,
+  before any check of the place. With none, options that sanitize or run
+  scripts are a `TypeError`. Vetted options vet the markup with them, so no
+  `createHTML` is asked of it. **Anything new that parses markup with
+  options a page hands in goes through `parserOptions` first.**
 - **An attribute is a sink by its namespace and its local name as kept**
   (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
   attribute value"): one in another namespace, or one `setAttributeNS`
