@@ -15968,6 +15968,23 @@ export class DomHost {
         return this.frameParent === null;
       },
     ],
+    // what the document's `location` and `URL` show: its address, but for a
+    // `srcdoc` document, which is shown at its parent's address for its base
+    // and its origin (`frames()`) and is at `about:srcdoc` (HTML 4.8.5), with
+    // the fragment it went to
+    [
+      'shownLocation',
+      function () {
+        const frame = this._frameOf.get(this.document);
+        if (!frame || this._frameAt.get(frame) !== 'about:srcdoc') {
+          return this.url;
+        }
+        const hash = this.url.indexOf('#');
+        return hash < 0
+          ? 'about:srcdoc'
+          : `about:srcdoc${this.url.slice(hash)}`;
+      },
+    ],
     [
       'opaqueSrcdoc',
       function (op, a, b, c, d) {
