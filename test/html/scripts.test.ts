@@ -1051,6 +1051,35 @@ test("a frame window's DOMParser makes documents at its own document's URL", asy
   );
 });
 
+test("a frame window's Request and Response.redirect parse their URL against its own document's base", async () => {
+  // Fetch 6.4, 6.5: the current settings object's API base URL, which was
+  // the realm's document for a frame of the page's realm (WPT's fetch/api
+  // request and response multi-globals/url-parsing)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      '<iframe id="f" srcdoc="<base href=https://example.test/b/>"></iframe><script>' +
+      'addEventListener("load", function () {' +
+      '  var w = document.getElementById("f").contentWindow;' +
+      '  document.getElementById("out").textContent = [' +
+      '    new w.Request("x").url,' +
+      '    w.Response.redirect("y").headers.get("location"),' +
+      '    new Request("x").url === new URL("x", document.baseURI).href,' +
+      '    new w.Request("x") instanceof Request,' +
+      '  ].join("|");' +
+      '});' +
+      '</script>',
+    {},
+  );
+  assert.strictEqual(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'https://example.test/b/x|https://example.test/b/y|true|true',
+    logs.join('\n'),
+  );
+});
+
 test('a script the parser meets runs there, and sees the document only as far as the parser has read it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script id="s1">' +
@@ -1379,6 +1408,31 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame's document with no script loads only once its own frames have", async () => {
+  // HTML 13.2.7, "the end": a frame's navigation delays its parent
+  // document's load event (WPT's beforeunload-on-navigation-of-parent)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe src="f.html" onload="r.push(\'frame\');' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    {
+      'f.html': '<iframe src="g.html"></iframe>',
+      // told straight into the page, which a message, a task of its own,
+      // would not be in order with the frame's `load`
+      'g.html':
+        "<script>onload = function () { top.r.push('inner'); };</script>",
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'inner|frame',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe
@@ -1419,6 +1473,29 @@ test("a window held across its frame's removal is still the window of the docume
       (t) => t !== '',
     ),
     'true|true||true',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
+  // a document's URL is its own (WPT's the-window-object/Window-document)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var first = f.contentDocument, before = first.URL;' +
+      'f.onload = function () {' +
+      "  document.getElementById('out').textContent = [before, first.URL, f.contentDocument.URL.split('/').pop(), first !== f.contentDocument].join('|');" +
+      '};' +
+      'f.src = "b.html";' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank|about:blank|b.html|true',
     logs.join('\n'),
   );
 });
@@ -2178,6 +2255,29 @@ test('document.open does nothing while its document, or a document around a fram
   );
 });
 
+test('createContextualFragment in an XML document takes out an html, a head and a body for what they hold', async () => {
+  // the XML fragment parser keeps them, where the HTML one never returns
+  // them (WPT's createContextualFragment-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString(' +
+      '  \'<html xmlns="http://www.w3.org/1999/xhtml"><body></body></html>\', "application/xhtml+xml");' +
+      'var r = x.createRange(); r.setStart(x.documentElement, 0);' +
+      'var NS = "http://www.w3.org/1999/xhtml";' +
+      "var a = r.createContextualFragment('<html xmlns=\"' + NS + '\"><html><head><title>t</title></head><body><p>p</p></body></html></html>');" +
+      'var b = r.createContextualFragment(\'<html xmlns="urn:x"><head/></html>\');' +
+      'var thrown = ""; try { r.createContextualFragment(); } catch (e) { thrown = e.name; }' +
+      'document.getElementById("out").textContent = [' +
+      '  Array.from(a.childNodes).map(function (n) { return n.localName; }).join(","),' +
+      '  b.firstChild.localName, thrown].join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'title,p|html|TypeError',
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -2920,6 +3020,27 @@ test('a box a script reads before the page is rendered is placed afresh after: w
   const [before, after, top] = doc.text('out').split('|').map(Number);
   assert.ok(before > after, `the fallback first: ${doc.text('out')}`);
   assert.equal(after, top + 50, 'then the base style, under the anchor');
+});
+
+test("a @font-face rule's style is a CSSFontFaceDescriptors, whose descriptors are attributes by name and in camel case", async () => {
+  // CSS Fonts 5, 4.12 (WPT's css-fonts/idlharness): an interface of its
+  // own over CSSStyleDeclaration, which no page constructs
+  const doc = await hosted(
+    '<style>@font-face { font-family: Foo; src: local(Foo) }</style>' +
+      '<p id="out">-</p><script>' +
+      'var style = document.styleSheets[0].cssRules[0].style, r = [];' +
+      'r.push(typeof CSSFontFaceDescriptors, style instanceof CSSFontFaceDescriptors,' +
+      '  style instanceof CSSStyleDeclaration, style.fontFamily, style["font-family"],' +
+      '  "fontDisplay" in CSSFontFaceDescriptors.prototype);' +
+      'style.fontDisplay = "swap"; r.push(style.getPropertyValue("font-display"));' +
+      'try { new CSSFontFaceDescriptors(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '-'),
+    'function|true|true|Foo|Foo|true|swap|TypeError',
+  );
 });
 
 test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the properties it takes, which a page sets and the box is placed by', async () => {
@@ -10723,6 +10844,25 @@ test('streams read, pipe, tee and transform, and a response’s body is one', as
   assert.equal(text, 'ab|123|123|€!|no|héllo|true|function|TypeError');
 });
 
+test("a body's blob is of the MIME type its headers come to, not their values as joined", async () => {
+  // Fetch 5, "package data": WPT's fetch/content-type/response, whose
+  // separate `Content-Type` headers, an empty one first, join as
+  // `, text/plain`
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function typed(values) { var h = new Headers(); values.forEach(function (v) { h.append("content-type", v); });' +
+      '  return new Response("x", { headers: h }).blob().then(function (b) { return JSON.stringify(b.type); }); }' +
+      'Promise.all([typed(["", "text/plain"]), typed(["text/html", "text/plain"]),' +
+      '  typed(["text/plain;charset=gbk", "text/plain"]), typed(["nonsense"]), typed([])])' +
+      '.then(function (got) { document.getElementById("out").textContent = got.join("|"); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+  );
+});
+
 test('a byte stream is read into the reader’s own buffer, a writer is held back while the queue is full, and the interfaces are the standard’s', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -11968,6 +12108,34 @@ test("upgrade() upgrades its own registry's elements, and a copy of no registry 
   assert.strictEqual(doc.text('out'), 'false|true||true', doc.logs.join('\n'));
 });
 
+test("an adopted element takes its parent's effective global registry, none in a root that keeps none or a scoped one", async () => {
+  // DOM 4.5, "adopt": an element of no registry, or of another document's
+  // global one, takes its parent's registry where that is global and none
+  // where it is scoped or null, so what is in a root that keeps none stays
+  // in none (WPT's custom-elements/registries/scoped-registry-append)
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<template id="t"><div id="h"><template shadowrootmode="open" shadowrootclonable shadowrootcustomelementregistry><x-a><x-a></x-a></x-a></template></div></template>' +
+      '<script>' +
+      'var r = [], f = document.createElement("iframe"); document.body.append(f);' +
+      'var into = f.contentDocument.body, t = document.getElementById("t");' +
+      'var c = t.content.cloneNode(true), root = c.querySelector("#h").shadowRoot;' +
+      'into.append(c);' +
+      'r.push(root.querySelector("x-a").customElementRegistry, root.querySelector("x-a x-a").customElementRegistry);' +
+      'c = t.content.cloneNode(true); root = c.querySelector("#h").shadowRoot;' +
+      'new CustomElementRegistry().initialize(root);' +
+      'root.append(document.createElement("y-a", { customElementRegistry: null }), document.createElement("y-b"));' +
+      'into.append(c);' +
+      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry);' +
+      'c = t.content.cloneNode(true).firstElementChild; c.append(document.createElement("z-a"));' +
+      'into.append(c);' +
+      'r.push(c.querySelector("z-a").customElementRegistry === f.contentWindow.customElements);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '||||true', doc.logs.join('\n'));
+});
+
 test("createContextualFragment parses in its context's registry, and in a template in none until what it made is put somewhere", async () => {
   // HTML 13.4 and its scoped registries: the fragment's elements take the
   // context element's registry, and a template's content is parsed as
@@ -12078,6 +12246,37 @@ test("a frame's window's registry upgrades, makes and calls back the elements of
   );
 });
 
+test("a frame's window's registry is its document's, a new one once its initial about:blank is navigated away from", async () => {
+  // HTML 4.13.4: a document's custom element registry is its own, so the
+  // window a frame's initial about:blank shares with the document it goes
+  // to hands out another (WPT's custom-elements/registries/per-document)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var win = f.contentWindow, before = win.customElements;' +
+      'f.onload = function () {' +
+      '  var after = win.customElements;' +
+      '  document.getElementById("out").textContent = [after !== before, after === win.customElements, !!after].join("|"); };' +
+      'f.src = "x.html";' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<!doctype html><p>x</p>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a custom element is connected and disconnected in whatever document it is put in', async () => {
   // DOM 4.2.3: "insert" calls back each custom element it connects, and
   // "remove" each it disconnects, in any document — one a page made with
@@ -12170,6 +12369,37 @@ test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML p
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '|http://www.w3.org/1999/xhtml|1|true|2|SyntaxError',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a shadow root's innerHTML in an XML document is parsed in its host's namespaces", async () => {
+  // DOM's fragment parsing algorithm: a shadow root's context element is its
+  // host, so its default namespace and the prefixes in scope there are the
+  // fragment's (WPT's shadow-dom/innerHTML-setter.xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var root = d.getElementById("h").attachShadow({ mode: "open" });' +
+      '  root.innerHTML = "<span/><bar:i/>";' +
+      '  document.getElementById("out").textContent = [root.firstChild.namespaceURI, root.lastChild.namespaceURI].join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:bar="bar"><body><div id="h"/></body></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml|bar',
     doc.logs.join('\n'),
   );
 });
@@ -12749,6 +12979,27 @@ test("an element's internals reach its shadow root, closed or open, where the pa
       '</script>',
   );
   assert.strictEqual(doc.text('out'), '|in', doc.logs.join('\n'));
+});
+
+test("an element's internals do not reveal a shadow root attached before it was custom, and do one its constructor attached", async () => {
+  // DOM 4.9, "attach a shadow root": a root is available to element
+  // internals where its host was custom, or being made so, as it was
+  // attached (WPT's custom-elements/element-internals-shadowroot)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var before = document.createElement("x-b"); before.attachShadow({ mode: "closed" });' +
+      'customElements.define("x-b", class extends HTMLElement { constructor() { super(); r.push(this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(before);' +
+      'var during = document.createElement("x-d");' +
+      'customElements.define("x-d", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(during);' +
+      'customElements.define("x-n", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'document.createElement("x-n");' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '|true|true', doc.logs.join('\n'));
 });
 
 test('setHTMLUnsafe takes a declarative shadow root where innerHTML does not, and a template reflects its shadow root attributes', async () => {
@@ -14754,6 +15005,30 @@ test('an access key focuses its element as a key does, ringed, and clicks what h
   assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
 });
 
+test('an access key reaches a button in a shadow tree, closed or open', async () => {
+  // HTML 6.7.3: the document's elements are found in shadow-including tree
+  // order, as Chromium assigns them (WPT's shadow-dom/accesskey.tentative)
+  const doc = await hosted(
+    `<input id="c"><div id="h"></div>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('c').focus();
+       const root = document.getElementById('h').attachShadow({ mode: 'closed' });
+       root.innerHTML = '<button accesskey="g">b</button>';
+       root.firstChild.onclick = () => r.push('click');
+       window.show = () => {
+         document.getElementById('out').textContent = r.join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x67 /* g */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
@@ -14795,6 +15070,116 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     doc.text('out'),
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
+  );
+});
+
+test("an option in a wrapper is a select's placeholder label option, and one in a disabled optgroup's wrapper is passed over", async () => {
+  // whatwg/html#12892 (WPT's placeholder-label-option-wrapper): the first
+  // option in no optgroup, wrapped or not, with no value, is the
+  // placeholder; and the selectedness setting algorithm passes over a
+  // disabled option, which one in a disabled optgroup is through a wrapper
+  // (option-disabled-optgroup-wrapper). The first was valid, and the
+  // second chose the disabled option
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="w" required><div><option value="">p</option><option value="a">a</option></div></select>
+     <select id="g" required><div><optgroup><option value="">n</option></optgroup></div></select>
+     <script>
+       const s = document.createElement('select');
+       const og = document.createElement('optgroup');
+       og.disabled = true;
+       const div = document.createElement('div');
+       div.appendChild(new Option('x', 'disabled-wrapped'));
+       og.appendChild(div);
+       s.appendChild(og);
+       s.appendChild(new Option('y', 'enabled'));
+       document.body.appendChild(s);
+       const w = document.getElementById('w');
+       const r = [w.checkValidity(), document.getElementById('g').checkValidity()];
+       w.value = 'a';
+       r.push(w.checkValidity(), s.value);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|true|true|enabled', doc.logs.join('\n'));
+});
+
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
+});
+
+test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
+  // HTML's interest invokers (WPT's interestfor-css-shorthands.tentative):
+  // `normal` or a time, the end the start where it says one. It was a
+  // property of its own, and set none of them
+  const doc = await hosted(
+    `<p id="out"></p><div id="e"></div>
+     <script>
+       const s = document.getElementById('e').style;
+       const r = [];
+       for (const v of ['0.23s 450ms', '450ms', 'normal 0.23s', '0', '1s 2s 3s']) {
+         s.cssText = '';
+         s.setProperty('interest-delay', v);
+         r.push([s.getPropertyValue('interest-delay-start'),
+                 s.getPropertyValue('interest-delay-end'),
+                 s.getPropertyValue('interest-delay'), s.length].join(','));
+       }
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.23s,450ms,0.23s 450ms,2|450ms,450ms,450ms,2|normal,0.23s,normal 0.23s,2|,,,0|,,,0',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
+  // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
+  // its policy, an origin alone across origins. A tab's document read none
+  // (WPT's form-submission-target/rel-*-target)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       window.open('${PAGE}?a', '_blank', 'noopener');
+       window.open('${PAGE}?b', '_blank', 'noopener,noreferrer');
+       document.getElementById('out').textContent = document.referrer;
+     </script>`,
+    {
+      sentBy: {
+        origin: 'https://other.test',
+        user: false,
+        referrer: 'https://other.test/from?q',
+        referrerPolicy: '',
+      },
+    },
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'https://other.test/', doc.logs.join('\n'));
+  assert.deepEqual(
+    doc.tabs.map((t) => t?.referrer ?? null),
+    [PAGE, null],
   );
 });
 
@@ -15375,6 +15760,25 @@ test('a popover shown with another popover as its source is that one’s child, 
       '</script>',
   );
   assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
+test('a manual popover gives no focus back as it hides, where an auto one does', async () => {
+  // HTML 6.12.4, "show popover", shouldRestoreFocus (WPT's popover-focus):
+  // a manual popover sent the focus back to what had it before it showed
+  const doc = await hosted(
+    '<button id="o">o</button>' +
+      '<div id="m" popover="manual"><button id="mi">mi</button></div>' +
+      '<div id="a" popover><button id="ai">ai</button></div><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'for (const id of ["m", "a"]) {' +
+      '  o.focus(); const p = document.getElementById(id); p.showPopover();' +
+      '  document.getElementById(id + "i").focus(); p.hidePopover();' +
+      '  r.push(document.activeElement.id);' +
+      '}' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'mi|o');
 });
 
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
@@ -19511,6 +19915,31 @@ test('document.currentScript is the script through the microtasks it queued, and
   );
   await settle(60);
   assert.equal(doc.text('out'), 's s null');
+});
+
+test('a script in a shadow tree, inline or from a file, is no document.currentScript, and one taken out of its tree before it runs is', async () => {
+  // HTML 4.12.1.1, "execute the script element": currentScript is set only
+  // where the script's root is not a shadow root as it runs (WPT's
+  // shadow-dom/Document-prototype-currentScript)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var seen = [], tests = [["inline", false], ["file", false], ["taken out", true]];' +
+      'window.report = function () { seen.push(document.currentScript ? document.currentScript.id : "null"); next(); };' +
+      'function next() {' +
+      '  var t = tests.shift();' +
+      "  if (!t) { document.getElementById('out').textContent = seen.join(' '); return; }" +
+      '  var host = document.createElement("div"), root = host.attachShadow({ mode: "closed" });' +
+      '  var s = document.createElement("script"); s.id = t[0].replace(" ", "-");' +
+      '  if (t[0] === "inline") s.textContent = "report()"; else s.src = "report.js";' +
+      '  root.appendChild(s); document.body.appendChild(host);' +
+      '  if (t[1]) s.remove();' +
+      '}' +
+      'next();' +
+      '</script>',
+    { scripts: { 'https://example.test/dir/report.js': 'report();' } },
+  );
+  await settle(80);
+  assert.equal(doc.text('out'), 'null null taken-out');
 });
 
 test('a promise nothing catches is told as unhandledrejection and reported with its reason', async () => {
@@ -23931,6 +24360,32 @@ test('a link and window.open aimed at a frame are the frame’s navigations, whi
   assert.deepEqual(doc.links, []);
 });
 
+test('window.open from a frame names a frame beside it, in the document above, which it sends there', async () => {
+  // HTML 7.3.1.7, "find a navigable by target name": the whole tree's
+  // navigables, where only the frame's own document's were looked in, and
+  // a new tab was opened (WPT's choose-existing-001)
+  const { text, logs } = await hostedFrames(
+    '<iframe src="opener.html"></iframe><iframe name="iExist"></iframe>' +
+      '<p id="out"></p><script>' +
+      'addEventListener("message", function (e) {' +
+      '  document.getElementById("out").textContent = e.data; });' +
+      '</script>',
+    {
+      'opener.html': '<script>window.open("post.html", "iExist");</script>',
+      'post.html':
+        '<script>top.postMessage("from " + window.name, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'from iExist',
+    logs.join('\n'),
+  );
+});
+
 test('a link whose target is empty goes where its document’s first <base target> says, as one with none does', async () => {
   // WPT's base_multiple: the frame's link, `target=""`, was followed in its
   // own frame, where all three engines take the first `<base target>`
@@ -25471,6 +25926,12 @@ metric(
         'var sy = sbox.top + sbox.height / 2, sx = sbox.left + 3 * w;' +
         'r.push(CSS.highlights.highlightsFromPoint(sx, sy).length,' +
         ' CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length);' +
+        // and a range of the light tree that spans the host paints nothing
+        // of what the host's tree holds (WPT's
+        // shadow-dom/HighlightRegistry-highlightsFromPoint)
+        'var around = new Range(); around.setStart(t, 0); around.setEnd(document.getElementById("out"), 0);' +
+        'CSS.highlights.set("around", new Highlight(around));' +
+        'r.push(CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length, label(at(5)).split(",").length);' +
         'document.getElementById("out").textContent = r.join("|");' +
         '</script>',
     );
@@ -25489,6 +25950,8 @@ metric(
         '2',
         '0',
         '1',
+        '1',
+        '3',
       ].join('|'),
       doc.logs.join('\n'),
     );
@@ -27717,6 +28180,11 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
       'var root = host.attachShadow({ mode: "closed" }); root.innerHTML = "<u>c</u>";' +
       'var r = [div.getHTML(), div.getHTML({ serializableShadowRoots: true }),' +
       '  div.getHTML({ shadowRoots: [root] }), div.innerHTML];' +
+      // each of a root's flags in HTML 13.3's order, a manual slot
+      // assignment between serializable and clonable
+      'var all = document.createElement("div");' +
+      'all.attachShadow({ mode: "open", delegatesFocus: true, serializable: true, clonable: true, slotAssignment: "manual" });' +
+      'r.push(all.getHTML({ serializableShadowRoots: true }));' +
       "document.getElementById('out').textContent = JSON.stringify(r);</script>",
   );
   assert.deepEqual(JSON.parse(doc.text('out')), [
@@ -27724,6 +28192,7 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
     '<span><template shadowrootmode="open" shadowrootserializable=""><b>s</b></template></span><input disabled=""><section></section>',
     '<span></span><input disabled=""><section><template shadowrootmode="closed"><u>c</u></template></section>',
     '<span></span><input disabled=""><section></section>',
+    '<template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""></template>',
   ]);
 });
 
@@ -32785,6 +33254,26 @@ test("an iframe's srcdoc is its document, at about:srcdoc, the page's origin and
   );
   assert.equal(page, 'from srcdoc|about:srcdoc', logs.join('\n'));
   assert.equal(text('f', 'in'), 'from srcdoc');
+});
+
+test("a srcdoc frame that runs a script of its own reads about:srcdoc as its location and URL, with its parent's origin", async () => {
+  // HTML 4.8.5, of a realm of its own (WPT's grandparent_session_aboutsrcdoc)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>onmessage = function (e) {' +
+      "  document.getElementById('out').textContent = e.data; };</script>" +
+      '<iframe srcdoc="<script>location.hash = &quot;x&quot;;' +
+      " parent.postMessage([location.href, document.URL, location.origin === parent.origin].join('|'), '*');" +
+      '</script>"></iframe>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:srcdoc#x|about:srcdoc#x|true',
+    logs.join('\n'),
+  );
 });
 
 test('an iframe given a srcdoc by a script goes to it, and one that loses it goes to its src', async () => {

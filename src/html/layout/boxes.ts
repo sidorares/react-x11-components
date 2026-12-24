@@ -18,6 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
+import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -634,7 +635,10 @@ export class Box {
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
     this.kind = kind;
     this.el = el;
-    this.style = style;
+    // a visited link's colours, which paint alone reads (`css/visited.ts`):
+    // the element's style stays the unvisited one, so what a page reads of
+    // it is too, and a restyle in place finds this no element's and builds
+    this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
   }
 
   append(child: Box): void {
@@ -1061,6 +1065,12 @@ export const STICKY_SIZES = new WeakMap<
  *  fragment of an inline box around such a block starts there, and takes
  *  the clearance in (`elementRect`). Only the blocks that had clearance. */
 export const CLEARED_FROM = new WeakMap<Box, number>();
+
+/** Where a float the columns pushed to the next column's top would have
+ *  started without the push, its margin box's top (`pushedToNextColumn`):
+ *  the room between is the strip's to break in, and no part of what the
+ *  float is in starts with it. Only the floats so pushed. */
+export const PUSHED_FROM = new WeakMap<Box, number>();
 
 /**
  * One piece of a block that a column break falls inside (CSS Multi-column
@@ -4442,7 +4452,10 @@ class Builder {
       root as unknown as Parameters<typeof isQuirksDocument>[0],
     );
     const body = xml || hasBody(root);
-    const html = xml || hasHtml(root);
+    // and a document's, with a doctype, is whatever element it holds: a
+    // script may replace its `<html>` with a `<div>`, which has nothing
+    // implied around it (WPT's color-scheme-should-apply-to-root)
+    const html = xml || hasHtml(root) || holdsDocumentElement(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
       body,
       html,
@@ -7863,6 +7876,25 @@ function hasHtml(root: Element | { children: unknown }): boolean {
   return false;
 }
 
+/** Whether a root is a document's, with a doctype, and holds an element:
+ *  its document element, whatever its name. A source with no doctype and
+ *  no `<html>` is a fragment, which the root stands in a body for
+ *  (`HtmlSource.setDocument`). */
+function holdsDocumentElement(root: Element | { children: unknown }): boolean {
+  let doctype = false;
+  let element = false;
+  for (const child of childrenOf(root as Element)) {
+    if (isElement(child)) element = true;
+    else if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return doctype && element;
+}
+
 function hasBody(root: Element | { children: unknown }): boolean {
   for (const child of childrenOf(root as Element)) {
     if (!isElement(child)) continue;
@@ -7893,7 +7925,7 @@ function numberAttr(el: Element, name: string): number | null {
  * the language it is in where that is one with rules of its own
  * (`tailoredLanguage`), then its width and its kana.
  */
-function transformText(
+export function transformText(
   text: string,
   transform: ComputedStyle['textTransform'],
   lettered = false,
