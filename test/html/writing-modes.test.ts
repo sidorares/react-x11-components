@@ -1681,12 +1681,15 @@ metric(
 );
 
 metric(
-  'a box in a vertical writing mode that no frame holds is laid out as though the document had no frame',
+  "a vertical subgrid's text is laid out the same whether or not a frame is elsewhere on the page",
   async () => {
-    // A subgrid makes no frame, its tracks being its grid's, so its text
-    // is level whatever else is on the page. With a frame elsewhere it was
-    // made a line at a time and set upright for a paint that only a frame's
-    // root does (a flex container was the case, before it made a frame)
+    // A subgrid makes no frame of its own, its tracks being its grid's, and
+    // its text is an item in its writing mode, orthogonal to the axes the
+    // subgrid is laid out in, with a frame (CSS Grid 2, 9; CSS Writing
+    // Modes 4, 7.3; WPT's subgrid/orthogonal-writing-mode-001): its lines
+    // run down the page. A frame elsewhere on the page changes none of it.
+    // Before the text had a frame, one elsewhere had it made a line at a
+    // time and set upright for a paint that only a frame's root does
     const sheet =
       // a vertical paragraph's margins are on its left and right, so
       // neither has any, and the two are as tall as each other
@@ -1702,28 +1705,13 @@ metric(
       );
       const el = view(node);
       await act();
-      const box = boxOf(el, 'g') as unknown as {
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-        children: {
-          lines: {
-            y: number;
-            texts: { drawY: number; layout: never }[];
-          }[];
-        }[];
-      };
-      const block = box.children[0];
-      assert.ok(block.lines.length > 1, 'the text wraps');
-      for (const line of block.lines) {
-        for (const text of line.texts) {
-          assert.ok(
-            uprightCells(text.layout) === null,
-            'set upright, for a paint no frame does',
-          );
+      const box = boxOf(el, 'g');
+      const item = (
+        box as unknown as {
+          children: { width: number; height: number }[];
         }
-      }
+      ).children[0];
+      assert.ok(item.height > item.width, 'its lines run down the page');
       const data = await pixelsIn(result.ctx, {
         x: Math.round(box.x),
         y: Math.round(box.y),
@@ -1733,7 +1721,7 @@ metric(
       let ink = 0;
       for (let i = 0; i < data.length; i += 4) if (data[i] < 128) ink += 1;
       assert.ok(ink > 0, 'the text is drawn');
-      return { ink, at: block.lines.map((l) => l.texts.map((t) => t.drawY)) };
+      return { ink, size: [item.width, item.height] };
     };
     assert.deepStrictEqual(
       await laid('<p class="r">x</p>'),
