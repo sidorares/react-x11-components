@@ -12991,6 +12991,7 @@ export class DomHost {
         return (
           !!doc &&
           this._initialBlank.has(doc) &&
+          !this._openedBlank.has(doc) &&
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
@@ -13529,6 +13530,9 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
+        // the next document its frame shows has a window of its own
+        this._openedBlank.add(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
@@ -20491,6 +20495,10 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The initial `about:blank` documents a `document.open()` made no
+   *  longer so (`frameInitialBlank`), which keep the rest of what being
+   *  one says: the encoding they take, among others. */
+  private _openedBlank = new WeakSet<Document>();
 
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
@@ -22267,14 +22275,23 @@ export class DomHost {
   private _wroteFrame(doc: Document): void {
     const frame = this._frameOf.get(doc);
     if (!frame || this._frames.get(frame) !== doc) return;
-    const serial = (this._frameLoads.get(frame) ?? 0) + 1;
-    this._frameLoads.set(frame, serial);
+    // a count of its own, never the frame's loads': moved, it would take a
+    // navigation on its way to the frame for one that went on from it, and
+    // a page that sent its frame elsewhere from inside the writing (WPT's
+    // throw-on-dynamic-markup-insertion-counter-construct) had it dropped
+    const serial = (this._writtenLoads.get(frame) ?? 0) + 1;
+    this._writtenLoads.set(frame, serial);
+    const loads = this._frameLoads.get(frame);
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      if (this._frameLoads.get(frame) !== serial) return;
+      if (this._writtenLoads.get(frame) !== serial) return;
+      if (this._frames.get(frame) !== doc) return;
+      // and none where the frame was taken out since (`_discardNavigable`)
+      if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
       this.entries.call('__fire', [this.idOf(frame), 'load']);
     }, 0);
   }
+  private readonly _writtenLoads = new WeakMap<Element, number>();
 
   /** Markup read as a document is, by the parser `<Html>` reads one with,
    *  and made a document's tree; its scripts never run where it goes. */
