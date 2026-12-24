@@ -200,6 +200,7 @@ import {
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
@@ -9470,11 +9471,13 @@ export class DomHost {
       'ariaElements',
       function (op, a, b, c, d) {
         const el = this._element(a);
-        let held = ARIA_ELEMENTS.get(el);
+        // the internals' (`ARIA_DEFAULT_ELEMENTS`) where `d` says so
+        const map = d === true ? ARIA_DEFAULT_ELEMENTS : ARIA_ELEMENTS;
+        let held = map.get(el);
         if (c === null || c === undefined) {
           held?.delete(text(b));
         } else {
-          if (!held) ARIA_ELEMENTS.set(el, (held = new Map()));
+          if (!held) map.set(el, (held = new Map()));
           held.set(
             text(b),
             text(c)

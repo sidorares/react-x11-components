@@ -619,6 +619,15 @@ export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
  *  own value is then `''` and names no id. */
 export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
 
+/** The elements a custom element's `ElementInternals` were given as its
+ *  ARIA references (HTML 4.13.7.6), by the attribute each stands for: its
+ *  default semantics, which an attribute of the element's own, or the
+ *  elements set on it (`ARIA_ELEMENTS`), go over. */
+export const ARIA_DEFAULT_ELEMENTS = new WeakMap<
+  Element,
+  Map<string, Element[]>
+>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */

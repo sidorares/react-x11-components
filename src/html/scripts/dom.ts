@@ -63753,8 +63753,13 @@ export function installDom(
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
+        // and the host, whose name computation reads them where the
+        // element says nothing of its own
+        const id = nodeStateOf(this._el)?.id;
+        const attr = `aria-${name.slice(4, -8).toLowerCase()}`;
         if (v === null || v === undefined) {
           map.delete(name);
+          if (id !== undefined) call('ariaElements', id, attr, null, true);
           return;
         }
         const items = [...v];
@@ -63762,6 +63767,15 @@ export function installDom(
           if (!(item instanceof Element)) throw ARIA_ELEMENT_ERROR(name);
         }
         map.set(name, Object.freeze(items));
+        if (id !== undefined) {
+          call(
+            'ariaElements',
+            id,
+            attr,
+            items.map((el: Any) => idOf(el)).join(','),
+            true,
+          );
+        }
       },
       enumerable: true,
       configurable: true,
