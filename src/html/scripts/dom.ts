@@ -68245,9 +68245,12 @@ export function installDom(
         }
       }
     }
+    // and a worker's navigator has neither (WorkerNavigator), wherever the
+    // window's were
+    const proto = Object.getPrototypeOf(navigator);
     for (const [on, name, d] of protocolMethods) {
-      delete on[name];
-      if (secure) Object.defineProperty(on, name, d);
+      for (const at of [on, navigator, proto]) delete at[name];
+      if (secure && !workerGlobal) Object.defineProperty(on, name, d);
     }
   };
   /** What only a secure context has, which a worker asks again of its own
