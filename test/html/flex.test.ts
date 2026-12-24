@@ -440,6 +440,45 @@ metric(
   },
 );
 
+test("justify-content's left and right are the page's along a vertical column, and the line's along a vertical row", async () => {
+  // CSS Box Alignment 3, 6.1: a column in a vertical writing mode runs
+  // across the page, right to left in vertical-rl and left to right in
+  // vertical-lr, and a row there along the line, whose left is its top
+  // (WPT's justify-content-sideways-001, flexbox-justify-content-wmvert-002)
+  const place = async (css: string) => {
+    const { node } = await render(
+      '<style>body{margin:0} .f{display:flex;width:100px;height:100px}' +
+        '.f>div{width:20px;height:20px}</style>' +
+        `<div class="f" style="${css}"><div id="i"></div></div>`,
+    );
+    const el = view(node);
+    const r = el.elementRect(findById(el.document, 'i')!)!;
+    cleanup();
+    return [r.x, r.y];
+  };
+  for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr']) {
+    // across a column its lines start at the top, and at the bottom in
+    // sideways-lr, whose lines run upwards
+    const y = mode === 'sideways-lr' ? 80 : 0;
+    const column = `writing-mode:${mode};flex-direction:column`;
+    assert.deepStrictEqual(
+      await place(`${column};justify-content:left`),
+      [0, y],
+      mode,
+    );
+    assert.deepStrictEqual(
+      await place(`${column};justify-content:right`),
+      [80, y],
+      mode,
+    );
+  }
+
+  assert.deepStrictEqual(
+    await place('writing-mode:vertical-rl;justify-content:right'),
+    [80, 80],
+  );
+});
+
 metric(
   'a replaced flex item is the size the flex layout makes it',
   async () => {
@@ -2937,6 +2976,44 @@ test("a vertical flex box's item with no baseline makes one up in its middle, wh
   assert.strictEqual(edge('swn'), edge('sww'), 'by their edges, set sideways');
 });
 
+test("a vertical flex column's item whose lines run along it makes its baseline up in its middle, beside one whose lines cross it", async () => {
+  // CSS Box Alignment 3, 9.1 (WPT's flex-align-baseline-006 and -007): an
+  // item of the column's own writing mode has no baseline across it, and
+  // one made up at its edge stood it half its height off the middle
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;flex-direction:column;align-items:last baseline;' +
+      'writing-mode:vertical-rl;height:100px;width:200px;line-height:0;position:relative">' +
+      '<div id="h" style="flex:none;writing-mode:horizontal-tb;font-size:30px">' +
+      '<span style="display:inline-block;width:1em;height:1em"></span></div>' +
+      '<div id="v" style="flex:none;font-size:10px">' +
+      '<span style="display:inline-block;width:1em;height:1em"></span></div></div>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+  // the horizontal item's last baseline is its span's bottom
+  const baseline = rect('h').y + rect('h').height;
+  const v = rect('v');
+  assert.strictEqual(v.y + v.height / 2, baseline);
+});
+
+test("a vertical-lr flex box's items with no baseline, set sideways, line up by their block-start edges", async () => {
+  // CSS Writing Modes 4: a vertical-lr item's line-under edge is its block
+  // start, the left, where its baseline is made up with its text sideways;
+  // the box puts its items back across it after aligning them, so the
+  // baseline is read from the other edge (WPT's
+  // baseline-synthesis-vert-lr-line-under)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;writing-mode:vertical-lr;text-orientation:sideways;' +
+      'align-items:baseline"><div id="w" style="width:100px;height:50px"></div>' +
+      '<div id="n" style="width:50px;height:50px"></div></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.deepStrictEqual([x('w'), x('n')], [0, 0]);
+});
+
 test("a vertical flex box's item whose lines stack the other way is aligned by its lines as they are put back", async () => {
   // a vertical-lr item in a vertical-rl box has its lines put back across
   // itself once the row is laid out (`reflectFrame`), its first line at its
@@ -5295,6 +5372,26 @@ test('items of one negative z-index are painted below the flow in order-modified
     (box) => box.el?.attribs.id,
   );
   assert.deepStrictEqual(below, ['d', 'b', 'a']);
+});
+
+test("down a column, a percentage height is an item's specified size suggestion, of nothing for a text field, and a vertical label holds a button", async () => {
+  // CSS Flexbox 4.5: the automatic minimum is the lesser of the specified
+  // and content size suggestions, the first a percentage as it resolves
+  // against the column, and a compressible control's percentage nothing
+  // in it (CSS Sizing 3, 5.2.2); a button's content, its label running
+  // down the column, is as long as the label (WPT's
+  // flex-item-compressible-002)
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:inline-flex;flex-direction:column;width:40px;height:300px}' +
+      '.s{flex:0 0 200px}input{writing-mode:vertical-lr;font:20px/1 monospace;appearance:none;' +
+      'border:0;padding:0;margin:0;height:100%}</style>' +
+      '<div class="f"><div class="s"></div><input id="t" type="text"></div>' +
+      '<div class="f"><div class="s"></div><input id="b" type="button" value="XXXXXXXXXXXX"></div>',
+  );
+  const el = view(node);
+  const h = (id: string) => el.elementRect(findById(el.document, id)!)!.height;
+  assert.strictEqual(h('t'), 100);
+  assert.ok(h('b') > 140, `a button as long as its label, not ${h('b')}`);
 });
 
 test("down a column, an item's flex basis of its content is its content's height, not the least height that holds it", async () => {

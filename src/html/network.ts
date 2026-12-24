@@ -1673,6 +1673,17 @@ export class HtmlNetwork {
           throw new TypeError('Failed to fetch: a redirect to a named URL.');
         }
         headers.origin = tainted ? 'null' : cors.origin;
+      } else if (
+        headers.origin !== undefined &&
+        metadata?.origin &&
+        metadata.origin !== 'null' &&
+        redirectTainted([...before, at, next], metadata.origin)
+      ) {
+        // a request outside CORS that says its origin — a form's POST — is
+        // asked of the next in nobody's name the same way, once its way has
+        // come through an origin not its own (Fetch 3.1, "serializing a
+        // request origin")
+        headers.origin = 'null';
       }
       // and goes on with no name in it: a URL's credentials are for an
       // authentication fetch (Fetch 4.5, step 13), which no transport here

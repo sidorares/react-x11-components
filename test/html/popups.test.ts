@@ -1407,6 +1407,33 @@ test('close is told at once and done in a task, and a name goes with it', async 
   await s.when(() => s.shown().length === 1, 'a window still showed');
 });
 
+test('a window with no opener that goes to another origin has no name there, and one with an opener keeps its own', async () => {
+  // HTML 7.4.2.3, the browsing context name cleared at a cross-origin
+  // navigation (WPT's clear-window-name and unset_context_name)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}alone', 'a');
+      window.open('${APP}kept', 'b');
+    `),
+    {
+      [`${APP}alone`]: page(`
+        window.name = 'mine'; window.opener = null;
+        location.href = '${PROVIDER}alone';
+      `),
+      [`${APP}kept`]: page(`
+        window.name = 'mine';
+        location.href = '${PROVIDER}kept';
+      `),
+      [`${PROVIDER}alone`]: page(`console.log('alone', JSON.stringify(name));`),
+      [`${PROVIDER}kept`]: page(`console.log('kept', JSON.stringify(name));`),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('alone'), '""');
+  assert.equal(await s.until('kept'), '"mine"');
+});
+
 test('a window a window opened has it for its opener, and a name finds it from anywhere', async () => {
   const s = await scene(
     pressed(`
@@ -1833,6 +1860,34 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test("a frame's window.open finds a window of its origin by name and is handed that window, its global reachable", async () => {
+  // a frame's realm is no window of the group, so it was never linked to
+  // the window it found: a window of its own origin read as one of another
+  // (WPT's duplicate-name-order)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}named', 'C');
+      const f = document.createElement('iframe');
+      f.src = '${APP}finder';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}named`]: page(`window.marker = 'popup C';`),
+      [`${APP}finder`]: page(`
+        setTimeout(() => {
+          const w = window.open('', 'C');
+          let read;
+          try { read = w.marker; } catch (e) { read = e.name; }
+          console.log('found', read);
+        }, 100);
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${APP}finder] found`), 'popup C');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`
@@ -2173,6 +2228,33 @@ test('document.domain set by one of two documents of one origin takes back what 
     'victim-secret SecurityError null victim-title',
   );
   assert.equal(await s.until('joined'), 'victim-secret true');
+});
+
+test('document.domain set by the page takes its frame of its origin with no script of its own out of reach: its location, window and document', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a frame's document this
+  // realm runs (WPT's location- and windowproxy-prototype-setting-goes-
+  // cross-origin-domain)
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.src = '${APP}plain';
+      f.onload = () => {
+        const loc = frames[0].location;
+        const win = frames[0];
+        const before = Object.getPrototypeOf(loc) !== null && !!f.contentDocument;
+        document.domain = 'app.test';
+        let read;
+        try { read = win.document; } catch (e) { read = e.name; }
+        console.log(
+          'apart', before, Object.getPrototypeOf(loc), Object.getPrototypeOf(win),
+          f.contentDocument, read,
+        );
+      };
+      document.body.append(f);
+    `),
+    { [`${APP}plain`]: '<!doctype html><p>plain</p>' },
+  );
+  assert.equal(await s.until('apart'), 'true null null null SecurityError');
 });
 
 test("document.domain set by an opener is its about:blank popup's too, which it writes into as before", async () => {
@@ -3265,6 +3347,30 @@ for (const [how, open] of NO_OPENER) {
     assert.equal(s.popups.length, 1);
   });
 }
+
+test("a sandbox's window of no origin of its own is another opaque origin than the sandbox's, out of its reach", async () => {
+  // HTML 7.3.1.2, "creating a new browsing context": a sandbox with no
+  // allow-same-origin makes a new opaque origin, where the window took the
+  // frame's, and its document was the frame's to read (WPT's
+  // sandbox-window-open-srcdoc)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('reached', e.data));
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-popups allow-scripts';
+      frame.srcdoc = \`<script>
+        const w = window.open();
+        let read = 'read';
+        try { w.document; } catch (e) { read = e.name; }
+        parent.postMessage(read, '*');
+      <\\/script>\`;
+      document.body.append(frame);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('reached'), 'SecurityError');
+});
 
 test("a sandbox's window with no allow-scripts keeps them through two documents", async () => {
   const s = await scene(

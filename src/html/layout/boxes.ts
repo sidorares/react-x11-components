@@ -18,6 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
+import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -116,7 +117,12 @@ import {
   svgIntrinsics,
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
-import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
+import type {
+  BoxShadow,
+  ComputedStyle,
+  Gradient,
+  GradientImage,
+} from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -634,7 +640,10 @@ export class Box {
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
     this.kind = kind;
     this.el = el;
-    this.style = style;
+    // a visited link's colours, which paint alone reads (`css/visited.ts`):
+    // the element's style stays the unvisited one, so what a page reads of
+    // it is too, and a restyle in place finds this no element's and builds
+    this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
   }
 
   append(child: Box): void {
@@ -780,6 +789,12 @@ export type SelectionStyler = (box: Box | null) => SelectionStyle | null;
 /** The url of an image generated content put in a pseudo-element: it has
  *  no element of its own to name it (`imageUrlOf`). */
 export const CONTENT_IMAGES = new WeakMap<Box, string>();
+
+/** The gradient a replaced box's `content` replaces its element with
+ *  (`replacingImage`), which the paint draws in its content box: an image
+ *  of no size of its own, so the box is the default object size where its
+ *  style gives it none. */
+export const CONTENT_GRADIENTS = new WeakMap<Box, GradientImage>();
 
 /** How far `position: relative` moved an inline box (`offsetInline`), how
  *  far each text on a line moved with the boxes it is in, and the lines
@@ -1061,6 +1076,12 @@ export const STICKY_SIZES = new WeakMap<
  *  fragment of an inline box around such a block starts there, and takes
  *  the clearance in (`elementRect`). Only the blocks that had clearance. */
 export const CLEARED_FROM = new WeakMap<Box, number>();
+
+/** Where a float the columns pushed to the next column's top would have
+ *  started without the push, its margin box's top (`pushedToNextColumn`):
+ *  the room between is the strip's to break in, and no part of what the
+ *  float is in starts with it. Only the floats so pushed. */
+export const PUSHED_FROM = new WeakMap<Box, number>();
 
 /**
  * One piece of a block that a column break falls inside (CSS Multi-column
@@ -4394,6 +4415,10 @@ class Builder {
   /** Whether the space `_ws` says the content ends in is text that does not
    *  wrap, so that no line may break at it. */
   private _spaceHeld = false;
+  /** Where the last space of no advance `_textNode` put in for a collapsed
+   *  space a line may break at stands in the text, or -1: a character of
+   *  the drawn text alone, which no text node and no selection holds. */
+  private _breakMark = -1;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -4438,7 +4463,10 @@ class Builder {
       root as unknown as Parameters<typeof isQuirksDocument>[0],
     );
     const body = xml || hasBody(root);
-    const html = xml || hasHtml(root);
+    // and a document's, with a doctype, is whatever element it holds: a
+    // script may replace its `<html>` with a `<div>`, which has nothing
+    // implied around it (WPT's color-scheme-should-apply-to-root)
+    const html = xml || hasHtml(root) || holdsDocumentElement(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
       body,
       html,
@@ -4692,9 +4720,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, into, style, holder);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
           continue;
         }
         if (!isElement(child)) continue;
@@ -5108,9 +5134,7 @@ class Builder {
         this._textNode(child.data, into, parentStyle, owner);
         // where the line it ends takes back a space it ended on, `end`
         // is a unit past the text, which a lookup clamps
-        if (this._length > start) {
-          this._textNodes.push({ node: child, start, end: this._length });
-        }
+        this._textSource(child, start);
         continue;
       }
       if (!isElement(child)) continue;
@@ -5160,9 +5184,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, into, style, details);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
         } else if (isElement(child)) {
           this._element(child, into, style, inFlex, key);
         }
@@ -5205,9 +5227,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, box, style, details);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
         } else if (isElement(child)) {
           this._element(child, box, style, inFlex, key);
         }
@@ -5806,7 +5826,10 @@ class Builder {
     into: Box,
     /** The image its `content` replaces it with (`replacingImage`), which
      *  it shows in place of any of its own. */
-    content: { url: string; density: number } | null = null,
+    content:
+      | { url: string; density: number }
+      | { gradient: GradientImage }
+      | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5831,6 +5854,19 @@ class Builder {
       if (cues) this._cues(el, box, style, cues);
     }
 
+    if (content && 'gradient' in content) {
+      // a gradient has no size of its own: the default object size on both
+      // axes, which its style's sizes take over (CSS Images 3, 4.3)
+      CONTENT_GRADIENTS.set(box, content.gradient);
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 150 * scale,
+        missing: 3,
+        ratio: 0,
+      };
+      return;
+    }
     if (content) {
       // asked for, and built again as it arrives, as generated content's
       // image is (`contentImages`); one that never comes takes no room, as
@@ -7194,6 +7230,7 @@ class Builder {
         const breaks =
           this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
         text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
+        if (breaks) this._breakMark = this._length;
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
@@ -7413,6 +7450,18 @@ class Builder {
     }
   }
 
+  /** Note a text node's slice of the document text, where it came to any:
+   *  past the space of no advance it starts with where a collapsed space
+   *  became one, which is no character of the node's, so `innerText`, an
+   *  accessible name and a point in the DOM read the node as they would
+   *  with the space gone (`dom-text.ts`). */
+  private _textSource(node: Text, start: number): void {
+    if (start === this._breakMark) start += 1;
+    if (this._length > start) {
+      this._textNodes.push({ node, start, end: this._length });
+    }
+  }
+
   /** Give a box its slice of the document text index. */
   private _push(text: string, box: Box): void {
     box.textStart = this._length;
@@ -7424,6 +7473,14 @@ class Builder {
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
       } else ranges.push(box.textStart, box.textEnd);
+    } else if (box.textStart === this._breakMark && text) {
+      // the space of no advance that stands for a collapsed space is no
+      // text a copy or `textContent()` takes: it is there for the engine
+      // to break the line at
+      const ranges = this._unselectable;
+      if (ranges[ranges.length - 1] === box.textStart) {
+        ranges[ranges.length - 1] = box.textStart + 1;
+      } else ranges.push(box.textStart, box.textStart + 1);
     }
     if (box.kind === 'text') {
       this._textBoxes.push(box);
@@ -7846,6 +7903,25 @@ function hasHtml(root: Element | { children: unknown }): boolean {
   return false;
 }
 
+/** Whether a root is a document's, with a doctype, and holds an element:
+ *  its document element, whatever its name. A source with no doctype and
+ *  no `<html>` is a fragment, which the root stands in a body for
+ *  (`HtmlSource.setDocument`). */
+function holdsDocumentElement(root: Element | { children: unknown }): boolean {
+  let doctype = false;
+  let element = false;
+  for (const child of childrenOf(root as Element)) {
+    if (isElement(child)) element = true;
+    else if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return doctype && element;
+}
+
 function hasBody(root: Element | { children: unknown }): boolean {
   for (const child of childrenOf(root as Element)) {
     if (!isElement(child)) continue;
@@ -7876,7 +7952,7 @@ function numberAttr(el: Element, name: string): number | null {
  * the language it is in where that is one with rules of its own
  * (`tailoredLanguage`), then its width and its kana.
  */
-function transformText(
+export function transformText(
   text: string,
   transform: ComputedStyle['textTransform'],
   lettered = false,
@@ -8542,9 +8618,10 @@ function inSelect(option: Element): boolean {
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
   content: ContentItem[],
-): { url: string; density: number } | null {
+): { url: string; density: number } | { gradient: GradientImage } | null {
   if (content.length !== 1) return null;
   const only = content[0];
+  if (only.kind === 'gradient') return { gradient: only.image };
   return only.kind === 'url'
     ? { url: only.url, density: only.density ?? 1 }
     : null;

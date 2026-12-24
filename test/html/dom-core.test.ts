@@ -30,6 +30,21 @@ async function inPage(code: string): Promise<unknown> {
   return out;
 }
 
+/** What an async function of the page's comes to, through JSON. */
+async function laterInPage(code: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `<div id="box"></div><script>
+     var task = function () { return new Promise(function (r) { setTimeout(r); }); };
+     (async function () {${code}})().then(
+       function (out) { console.log('out ' + JSON.stringify(out)); },
+       function (e) { console.log('out ' + JSON.stringify('threw ' + e)); });
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  return out;
+}
+
 const name = (f: string): string =>
   `(function () { try { ${f}; return 'none'; } catch (e) { return e.name; } })()`;
 
@@ -206,6 +221,71 @@ test('replaceChild and a fragment each make the records a browser makes', async 
   ]);
 });
 
+test('a subtree removed from an observed one is observed until the observers are notified, takeRecords or not', async () => {
+  const out = await laterInPage(
+    `var box = document.getElementById('box');
+     var child = document.createElement('i'), grand = document.createElement('b');
+     child.append(grand); box.append(child);
+     var said = function (records) {
+       return records.map(function (r) {
+         return r.type + ' ' + r.target.localName + ' +' + r.addedNodes.length +
+           ' -' + r.removedNodes.length + (r.attributeName ? ' ' + r.attributeName : '');
+       });
+     };
+     var mo = new MutationObserver(function () {});
+     mo.observe(box, { childList: true, attributes: true, subtree: true });
+     child.remove();
+     child.append(document.createElement('u'));
+     var first = said(mo.takeRecords());
+     grand.setAttribute('data-x', '');
+     var taken = said(mo.takeRecords());
+     await task();
+     child.append(document.createElement('s'));
+     var after = said(mo.takeRecords());
+     // observed again, the registration's transient observers go with it
+     var p = document.createElement('p'), q = document.createElement('q');
+     p.append(q); box.append(p); await task();
+     q.remove();
+     mo.observe(box, { childList: true, subtree: true });
+     q.append(document.createElement('a'));
+     var again = said(mo.takeRecords());
+     return [first, taken, after, again];`,
+  );
+  assert.deepEqual(out, [
+    ['childList div +0 -1', 'childList i +1 -0'],
+    ['attributes b +0 -0 data-x'],
+    [],
+    ['childList p +0 -1'],
+  ]);
+});
+
+test('the observers’ microtask is queued as a record is, or a removed node is observed, and not before', async () => {
+  const out = await laterInPage(
+    `var order = [];
+     var t = document.createElement('div');
+     var mo = new MutationObserver(function () { order.push('observer'); });
+     mo.observe(t, { attributes: true });
+     document.createElement('div').append('text');
+     Promise.resolve().then(function () { order.push('promise'); });
+     t.setAttribute('data-x', '');
+     await task();
+     var first = order.splice(0);
+     var p = document.createElement('p'), c = document.createElement('i');
+     p.append(c);
+     var mo2 = new MutationObserver(function () { order.push('observer'); });
+     mo2.observe(p, { attributes: true, subtree: true });
+     c.remove();
+     Promise.resolve().then(function () { order.push('promise'); });
+     c.setAttribute('data-y', '');
+     await task();
+     return [first, order];`,
+  );
+  assert.deepEqual(out, [
+    ['promise', 'observer'],
+    ['observer', 'promise'],
+  ]);
+});
+
 test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
   // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
   const out = await inPage(
@@ -250,6 +330,27 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a processing instruction’s target is an XML Name, and its data has no ?>', async () => {
+  const out = await inPage(
+    `var made = function (t, d) {
+       try { document.createProcessingInstruction(t, d); return 'made'; }
+       catch (e) { return e.name; }
+     };
+     return [made('-A', 'x'), made('0A', 'x'), made('A B', 'x'), made('\\u00b7A', 'x'),
+       made('A', '?>'), made('xml:fail', 'x'), made('A\\u00b7A', 'x'), made('_0', 'x')];`,
+  );
+  assert.deepEqual(out, [
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'made',
+    'made',
+    'made',
+  ]);
+});
+
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
   // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
   const out = await inPage(
@@ -265,13 +366,25 @@ test('a link’s rel is split on ASCII white space, which a vertical tab is not'
   assert.deepEqual(out, [0, 1, 1]);
 });
 
-test('only an HTML element hosts a shadow root', async () => {
+test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {
+  // DOM 4.9, "valid shadow host name": an `xhtml:div` an XML document wrote
+  // is a `div` (WPT's shadow-dom/host-with-namespace)
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
+     var html = 'http://www.w3.org/1999/xhtml';
      return [${name("svg.attachShadow({ mode: 'open' })")},
-       ${name("document.createElement('div').attachShadow({ mode: 'open' })")}];`,
+       ${name("document.createElement('div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:my-el').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:img').attachShadow({ mode: 'open' })")}];`,
   );
-  assert.deepEqual(out, ['NotSupportedError', 'none']);
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'none',
+    'none',
+    'none',
+    'NotSupportedError',
+  ]);
 });
 
 test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
@@ -306,6 +419,36 @@ test('a document made by a script is at about:blank', async () => {
        document.URL === 'about:blank'];`,
   );
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
+});
+
+test('an element’s HTML-ness is its document’s: tagName and a new tag list follow an adoption, and a live list keeps its own', async () => {
+  const out = await inPage(
+    `var x = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'div', null);
+     var t = document.createElement('t');
+     var before = t.tagName;
+     x.documentElement.appendChild(t);
+     var p = document.createElement('div');
+     var c = [document.createElementNS('http://www.w3.org/1999/xhtml', 'a'),
+       document.createElementNS('http://www.w3.org/1999/xhtml', 'A'),
+       document.createElementNS('', 'a'), document.createElementNS('', 'A')];
+     c.forEach(function (e) { p.append(e); });
+     var live = p.getElementsByTagName('A');
+     var at = function (l) { return Array.from(l).map(function (e) { return c.indexOf(e); }).join(); };
+     var first = at(live);
+     x.documentElement.appendChild(p);
+     return [before, t.tagName, first, at(live), at(p.getElementsByTagName('A'))];`,
+  );
+  assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
+});
+
+test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
+  const out = await inPage(
+    `var d = new Document();
+     return [d instanceof XMLDocument, Object.getPrototypeOf(d) === Document.prototype,
+       d.contentType, d.createElement('DIV').localName,
+       document.implementation.createDocument(null, 'x') instanceof XMLDocument];`,
+  );
+  assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
 });
 
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
@@ -903,6 +1046,114 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
+  // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
+  // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
+  // custom-elements/registries/define-customized-builtins)
+  const out = await inPage(
+    `var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     return ['bgsound', 'blink', 'spacer', 'nosuchelement', 'div', 'marquee'].map(function (name) {
+       return thrown(function () {
+         customElements.define('x-' + name, class {}, { extends: name });
+       });
+     });`,
+  );
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'none',
+    'none',
+  ]);
+});
+
+test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
+  // HTML 4.13.6: an attribute in a namespace with no prefix, which
+  // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
+  // (WPT's custom-elements/attribute-changed-callback)
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     customElements.define('x-n', class extends HTMLElement {
+       static observedAttributes = ['title'];
+       attributeChangedCallback(n, was, now, ns) { log.push([n, was, now, ns].join(',')); }
+     });
+     var el = document.createElement('x-n');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'one');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'two');
+     el.removeAttributeNS('http://www.w3.org/2000/svg', 'title');
+     console.log('out ' + JSON.stringify(log));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'title,,one,http://www.w3.org/2000/svg',
+    'title,one,two,http://www.w3.org/2000/svg',
+    'title,two,,http://www.w3.org/2000/svg',
+  ]);
+  page.result.unmount();
+});
+
+test('getName() refuses what is no function, and names the definition of one', async () => {
+  // HTML 4.13.4: its argument is a CustomElementConstructor, which Web IDL
+  // refuses where it is not callable, a name it returned among them (WPT's
+  // custom-elements/CustomElementRegistry-getName)
+  const out = await inPage(
+    `var thrown = function (f) { try { return f(); } catch (e) { return e.name; } };
+     class Named extends HTMLElement {}
+     customElements.define('n-d', Named);
+     return [
+       thrown(function () { return customElements.getName(undefined); }),
+       thrown(function () { return customElements.getName('n-d'); }),
+       thrown(function () { return customElements.getName(Named); }),
+       thrown(function () { return customElements.getName(class extends HTMLElement {}); }),
+     ];`,
+  );
+  assert.deepEqual(out, ['TypeError', 'TypeError', 'n-d', null]);
+});
+
+test('define() checks the name before it reads the prototype, reads it once, and converts what lists attributes as a sequence', async () => {
+  // HTML 4.13.4, define(): IsConstructor reads nothing of the constructor,
+  // so a proxy that logs what is read sees the prototype once, after a bad
+  // name is refused, and a number for observedAttributes is no sequence
+  // (WPT's custom-elements/CustomElementRegistry)
+  const out = await inPage(
+    `var read = [];
+     var logging = function (extra) {
+       return new Proxy(function () {}, {
+         get: function (target, name) {
+           if (typeof name === 'string') read.push(name);
+           if (name === 'prototype') {
+             return { attributeChangedCallback: function () {} };
+           }
+           return extra[name];
+         },
+       });
+     };
+     var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     var bad = thrown(function () { customElements.define('Bad', logging({})); });
+     var steps = [bad, read.splice(0)];
+     var throwing = new Proxy(function () {}, {
+       get: function (t, name) { if (name === 'prototype') throw new RangeError(); },
+     });
+     steps.push(thrown(function () { customElements.define('t-p', throwing); }));
+     steps.push(thrown(function () {
+       customElements.define('o-a', logging({ observedAttributes: 1 }));
+     }), read.splice(0));
+     customElements.define('o-b', logging({ observedAttributes: ['x'] }));
+     steps.push(read.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    [],
+    'RangeError',
+    'TypeError',
+    ['prototype', 'observedAttributes'],
+    ['prototype', 'observedAttributes', 'disabledFeatures', 'formAssociated'],
+  ]);
+});
+
 test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
   // HTML 13.2.6.4.4 and DOM 4.2.14, "attach a shadow root"; WPT
   // shadow-dom/declarative/declarative-with-disabled-shadow
@@ -1309,6 +1560,39 @@ test('a <base> whose URL is data: or javascript: is none, and the document’s o
   assert.deepEqual(out, [page, page, 'https://example.com/blah']);
 });
 
+test('a document’s clone is at its URL, with its base URL where it has no <base>, and only an HTML <base> counts', async () => {
+  const out = await inPage(
+    `var B = 'http://example.com/foo/bar';
+     var d = new DOMParser().parseFromString('<!DOCTYPE html><base href="' + B + '">', 'text/html');
+     var shallow = d.cloneNode(false);
+     d.querySelector('base').remove();
+     var rel = new DOMParser().parseFromString('<!DOCTYPE html><base href="sub/">', 'text/html');
+     var sub = new URL('sub/', rel.URL).href;
+     var xml = new DOMParser().parseFromString('<root><base href="' + B + '"/></root>', 'application/xml');
+     var blank = document.implementation.createHTMLDocument('');
+     var inserted = shallow.cloneNode(false);
+     var base = inserted.createElement('base');
+     base.setAttribute('href', 'http://example.org/other/');
+     inserted.appendChild(base);
+     return [
+       shallow.URL === d.URL, shallow.baseURI === B,
+       rel.cloneNode(true).baseURI === sub, rel.cloneNode(false).baseURI === sub,
+       xml.baseURI === xml.URL, xml.cloneNode(true).baseURI === xml.URL,
+       blank.cloneNode(false).baseURI, inserted.baseURI,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    'about:blank',
+    'http://example.org/other/',
+  ]);
+});
+
 test('an element named for a property of Object.prototype is an element like any', async () => {
   // WPT html/syntax/parsing/Object-prototype-names
   const out = await inPage(
@@ -1325,6 +1609,82 @@ test('an element named for a property of Object.prototype is an element like any
     ['hasownproperty', true, 'hasOwnProperty', true],
     ['__proto__', true, '__proto__', true],
     ['tostring', true, 'toString', true],
+  ]);
+});
+
+test('an attribute in a namespace is no HTML attribute, and two may share a name, in the order they were set', async () => {
+  const out = await inPage(
+    `var ns = 'https://example.com/attributes';
+     var d = document.createElement('div');
+     d.setAttributeNS(ns, 'style', 'before');
+     d.setAttributeNS(null, 'style', 'color: green');
+     d.setAttributeNS(ns, 'style', 'after');
+     var f = document.createElement('form');
+     f.id = 'owner';
+     f.setAttributeNS(ns, 'id', 'unrelated');
+     document.body.append(f);
+     var p = document.createElement('p');
+     p.setAttributeNS('foo', 'x', 'first');
+     p.setAttributeNS('foo2', 'x', 'second');
+     p.setAttribute('x', 'changed');
+     var copy = d.cloneNode(false);
+     var q = document.createElement('p');
+     q.setAttribute('x', 'first');
+     q.setAttributeNS('foo', 'x', 'second');
+     q.removeAttribute('x');
+     return [
+       d.style.color, d.getAttribute('style'), d.getAttributeNS(ns, 'style'),
+       d.attributes.length, d.outerHTML,
+       document.getElementById('owner') === f, document.getElementById('unrelated'),
+       p.getAttributeNS('foo', 'x'), p.getAttributeNS('foo2', 'x'),
+       copy.getAttributeNS(ns, 'style'),
+       q.attributes.length, q.getAttribute('x'), q.getAttributeNS(null, 'x'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'green',
+    'after',
+    'after',
+    2,
+    '<div style="after" style="color: green"></div>',
+    true,
+    null,
+    'changed',
+    'second',
+    'after',
+    1,
+    'second',
+    null,
+  ]);
+});
+
+test('names are DOM’s: ASCII white space alone excluded, setAttributeNS validated and extracted, and an XML document’s createElement keeps a colon in its local name', async () => {
+  const out = await inPage(
+    `var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+     var el = document.createElement('p');
+     var x = document.implementation.createDocument(null, 'r');
+     var e = x.createElement('f:oo');
+     return [
+       tried(function () { document.createElement('a\\u000b'); }),
+       tried(function () { document.createElement('a b'); }),
+       tried(function () { document.createAttribute('a"b'); }),
+       tried(function () { el.setAttributeNS('a', 'b:', 'x'); }),
+       tried(function () { el.setAttributeNS('', 'aa:bb', 'x'); }),
+       tried(function () { el.setAttributeNS('a', 'xmlns', 'x'); }),
+       tried(function () { document.createAttributeNS('a', 'xml:bb'); }),
+       e.localName + '|' + e.prefix, x.createAttribute('X').localName,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'ok',
+    'InvalidCharacterError',
+    'ok',
+    'InvalidCharacterError',
+    'NamespaceError',
+    'NamespaceError',
+    'NamespaceError',
+    'f:oo|null',
+    'X',
   ]);
 });
 
@@ -1589,4 +1949,24 @@ test('a query finds nothing a <template> holds, from around it or from the templ
      ];`,
   );
   assert.deepEqual(out, ['in,out', 'out', 'out', '', null, 'deep', '', null]);
+});
+
+test("replaceWith() replaces the document's element in one step, and the element it is replaced with is the root", async () => {
+  // the new element went in before the old came out, which a document
+  // refuses: two elements (DOM 4.2.8; WPT's color-scheme-should-apply-to-root)
+  const out = await inPage(`
+    var style = document.createElement('style');
+    style.textContent = ':root { color-scheme: dark }';
+    document.head.append(style);
+    var root = document.createElement('div');
+    root.append(...document.documentElement.childNodes);
+    document.documentElement.replaceWith(root);
+    return [
+      document.documentElement === root,
+      document.documentElement.matches(':root'),
+      getComputedStyle(root).colorScheme,
+      root.getBoundingClientRect().left,
+    ];
+  `);
+  assert.deepEqual(out, [true, true, 'dark', 0]);
 });
