@@ -136,6 +136,11 @@ function htmlEntity(name: string): string {
  *  in brackets, whose declarations may hold a `>` (XML 1.0, 2.8). */
 const DOCTYPE_DECL = /<!DOCTYPE\s[^[>]*(?:\[[\s\S]*?\]\s*)?>/y;
 
+/** What a document type declaration says before its internal subset: its
+ *  name, and an external ID where it has one (XML 1.0, 2.8 and 4.2.2). */
+const DOCTYPE_HEAD =
+  /^<!DOCTYPE\s+[^\s[>]+(?:\s+(?:SYSTEM\s*(?:"[^"]*"|'[^']*')|PUBLIC\s*(?:"[^"]*"|'[^']*')\s*(?:"[^"]*"|'[^']*')))?\s*$/;
+
 /** A surrogate with no other half, which is no character of XML's (XML
  *  1.0, 2.2, `Char`). */
 const LONE_SURROGATE =
@@ -163,6 +168,11 @@ function wellFormedSyntax(text: string): boolean {
       DOCTYPE_DECL.lastIndex = open;
       if (!DOCTYPE_DECL.test(text)) return false;
       end = DOCTYPE_DECL.lastIndex - 1;
+      // its external ID is a system literal, or a public one and a system
+      // literal after it, never a public one alone (XML 1.0, 4.2.2; WPT's
+      // DOMParser-parseFromString-xml-doctype)
+      const head = /^[^[>]*/.exec(text.slice(open, end + 1))![0];
+      if (!DOCTYPE_HEAD.test(head)) return false;
     } else {
       end = open;
       let quote = '';

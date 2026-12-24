@@ -2060,6 +2060,50 @@ function linesAbout(groups: Group[], i: number): number[] {
 }
 
 /**
+ * The least height balanced columns can be where forced breaks part the
+ * strip: each run between two of them takes whole columns of its own, so
+ * the columns are no shorter than the least height at which the runs fit
+ * in as many columns as there are (WPT's css-multicol/multicol-fill-
+ * balance-025). Started from the strip over the count alone, the balancing
+ * stepped past it.
+ */
+function forcedLeast(
+  groups: Group[],
+  from: number,
+  strip: number,
+  count: number,
+): number {
+  const at: number[] = [];
+  for (let i = 1; i < groups.length; i += 1) {
+    const forced = groups[i].forced;
+    if (forced !== undefined) at.push(Math.min(forced, groups[i].top));
+  }
+  if (!at.length) return 0;
+  const runs: number[] = [];
+  let start = from;
+  for (const y of at.sort((a, b) => a - b)) {
+    runs.push(Math.max(0, y - start));
+    start = y;
+  }
+  runs.push(Math.max(0, from + strip - start));
+  if (runs.length > count) return 0;
+  const fits = (h: number): boolean => {
+    let used = 0;
+    for (const run of runs) used += Math.max(1, Math.ceil(run / h - 1e-9));
+    return used <= count;
+  };
+  // the least of the heights at which some run fills whole columns
+  let least = Infinity;
+  for (const run of runs) {
+    for (let k = 1; k <= count; k += 1) {
+      const h = run / k;
+      if (h > 0 && h < least && fits(h)) least = h;
+    }
+  }
+  return Number.isFinite(least) ? least : 0;
+}
+
+/**
  * The tallest thing in the strip no break may fall inside, which a column
  * is no shorter than: a box that goes whole, a line, and the lines of a
  * block that `orphans` keeps together at its start and `widows` at its end
@@ -2532,10 +2576,16 @@ export function layoutColumns(
   // the row before's, which it would make taller
   const balanced =
     box.style.columnFill !== 'auto' || beforeSpanner || !Number.isFinite(limit);
+  // how far down the strip what is positioned in the row reached the last
+  // time, where it is balanced over that
+  let reached = 0;
   if (!filled && (!row || row.grid === null) && (balanced || row)) {
     const flow = strip;
     const index = stripReach.note(box, from, flow, balanced);
-    if (balanced) strip = Math.max(strip, stripReach.hintOf(box, index));
+    if (balanced) {
+      reached = stripReach.hintOf(box, index);
+      strip = Math.max(strip, reached);
+    }
   }
   if (filled) {
     // set in rows, above
@@ -2560,13 +2610,35 @@ export function layoutColumns(
     // in, until the columns there are hold it all
     height = Math.min(
       limit,
-      Math.max(strip / columns.count, tallestOf(groups)),
+      Math.max(
+        strip / columns.count,
+        tallestOf(groups),
+        forcedLeast(groups, from, strip, columns.count),
+      ),
     );
     filled = fill(groups, from, height, height >= limit, clones?.edges);
     for (let pass = 0; pass < 4096; pass += 1) {
       if (filled.starts.length <= columns.count && !filled.over) break;
       if (height >= limit || !Number.isFinite(filled.shortage)) break;
       height = Math.min(limit, height + filled.shortage);
+      filled = fill(groups, from, height, height >= limit, clones?.edges);
+    }
+    // and what is positioned has the columns there are to go on in after
+    // the flow: past the last the flow starts, it has that one's room and
+    // every empty one's, and where that is not as far as it reached, the
+    // columns are taller (WPT's css-break/out-of-flow-in-multicolumn-094:
+    // two boxes that cannot break, and one positioned after them, are two
+    // columns of 200px, not three of 150px)
+    for (let pass = 0; pass < 64 && reached > EPS; pass += 1) {
+      const used = Math.max(1, Math.min(columns.count, filled.tops.length));
+      const room =
+        filled.tops[used - 1] + height * (columns.count - used + 1) - from;
+      const short = reached - room;
+      if (short <= EPS || height >= limit) break;
+      height = Math.min(
+        limit,
+        height + Math.max(short / (columns.count - used + 1), 1 / 64),
+      );
       filled = fill(groups, from, height, height >= limit, clones?.edges);
     }
     columnHeight = height;
@@ -3897,7 +3969,137 @@ function moveOne(child: Box, to: Moving): void {
  * around that one whose rows its columns cut.
  */
 export function intoOuterColumns(box: Box, geometry: ColumnGeometry): void {
-  let container = geometry.container;
+  outerColumnsFrom(box, geometry.container);
+}
+
+/**
+ * Where the containing block of an out-of-flow box positioned in a spanner
+ * stands down the strip, where the spanner is of a multicol container whose
+ * rows the columns about it cut: a spanner is in none of its own
+ * container's columns, so nothing cuts what is positioned in it but the
+ * columns about the container, which had cut the spanner and moved what is
+ * in it by then (WPT's css-break/out-of-flow-in-multicolumn-077 to -080).
+ * The box is laid out against that, as one in the columns is laid out in
+ * their strip (`inColumns`), and cut after (`cutFromSpanner`). Null for any
+ * other box.
+ */
+export function spannerStrip(containing: Box): {
+  container: Box;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null {
+  let spanner: Box | null = null;
+  for (let at: Box | null = containing; at; at = at.parent) {
+    if (at.style.columnSpan && isSpanner(at)) {
+      spanner = at;
+      break;
+    }
+    if (at.style.columns) return null;
+  }
+  if (!spanner) return null;
+  // the container it spans: the nearest block above with columns
+  let container: Box | null = spanner.parent;
+  while (container && !container.style.columns) container = container.parent;
+  if (!container || !ROWS_CUT.has(container)) return null;
+  if (!COLUMN_PIECES.get(spanner)?.length) return null;
+  const geometry = outerGeometry(container);
+  if (!geometry) return null;
+  // the column a place the columns moved is in now: of the columns whose
+  // rows hold it, the one furthest along that starts before it
+  const columnAt = (x: number, y: number): number => {
+    const base = geometry.container.contentX;
+    let found = 0;
+    let best = -Infinity;
+    for (let c = 0; c < geometry.tops.length; c += 1) {
+      const top = geometry.tops[c] + geometry.dy(c);
+      const left = base + geometry.dx(c);
+      if (
+        y >= top - EPS &&
+        y < top + geometry.height - EPS &&
+        x >= left - EPS &&
+        left > best
+      ) {
+        found = c;
+        best = left;
+      }
+    }
+    return found;
+  };
+  // a box cut into pieces by its first one's whole box, any other by the
+  // column it was moved to
+  const pieces = COLUMN_PIECES.get(containing);
+  if (pieces?.length) {
+    const first = pieces[0];
+    const c = columnAt(first.x, first.y);
+    return {
+      container,
+      x: first.x - geometry.dx(c),
+      y: first.wholeY - geometry.dy(c),
+      width: first.width,
+      height: first.wholeHeight,
+    };
+  }
+  const c = columnAt(containing.x, containing.y);
+  return {
+    container,
+    x: containing.x - geometry.dx(c),
+    y: containing.y - geometry.dy(c),
+    width: containing.width,
+    height: containing.height,
+  };
+}
+
+/** The columns about a multicol container whose rows they cut. */
+function outerGeometry(container: Box): ColumnGeometry | null {
+  for (let at = container.parent; at; at = at.parent) {
+    const g = GEOMETRY.get(at);
+    if (g) return g.tops.length && g.height >= 1 ? g : null;
+  }
+  return null;
+}
+
+/**
+ * An out-of-flow box laid out against where its containing block in a
+ * spanner stands down the strip (`spannerStrip`), cut at the feet of the
+ * columns about the spanner's container as the spanner was
+ * (`cutRowsNested`), and set on in them.
+ */
+export function cutFromSpanner(box: Box, container: Box): void {
+  const outer = outerGeometry(container);
+  if (!outer) return;
+  const { tops, height } = outer;
+  const top = box.y;
+  const end = top + box.height;
+  const foot = (y: number): number => {
+    const c = startsIn(y, tops);
+    return c < tops.length - 1
+      ? tops[c + 1]
+      : tops[c] + Math.max(1, Math.ceil((y - tops[c] + EPS) / height)) * height;
+  };
+  if (foot(top) < end - EPS) {
+    const pieces: ColumnPiece[] = [];
+    for (let y = top; y < end - EPS && pieces.length < MOST_COLUMNS;) {
+      const next = Math.min(end, foot(y));
+      pieces.push({
+        x: box.x,
+        y,
+        width: box.width,
+        height: next - y,
+        wholeY: top,
+        wholeHeight: box.height,
+      });
+      y = next;
+    }
+    COLUMN_PIECES.set(box, pieces);
+    columned.any = true;
+  }
+  outerColumnsFrom(box, container);
+}
+
+function outerColumnsFrom(box: Box, from: Box): void {
+  let container = from;
   for (let depth = 0; depth < 32 && ROWS_CUT.has(container); depth += 1) {
     let outer: ColumnGeometry | null = null;
     for (let at = container.parent; at; at = at.parent) {
