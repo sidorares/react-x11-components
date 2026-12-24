@@ -19123,6 +19123,15 @@ export function installDom(
     if (el instanceof HTMLDialogElement && isModalDialog(el)) {
       return fail('Invalid on popover elements that are modal dialogs.');
     }
+    // nor one that is fullscreen (step 7, its fullscreen flag), which is in
+    // the top layer as that
+    if (
+      !expectShowing &&
+      fullscreenStack.includes(el) &&
+      call('fullscreen', el._id) === true
+    ) {
+      return fail('Invalid on popover elements that are fullscreen.');
+    }
     return true;
   };
   /** A node's parent in the flat tree: its slot, closed tree or open, or
