@@ -511,12 +511,16 @@ function reachOf(box: Box): number {
 function floatUnit(float: Box, from: Box, into: Gathered): void {
   if (columned.any) COLUMN_PIECES.delete(float);
   into.loose.add(from);
-  if (sliceable(float)) return;
+  // one `break-inside: avoid` cannot keep whole, taller than a column, is
+  // cut where it stands (WPT's css-break/float-007 and -008)
+  const tall = into.tall?.has(float) ?? false;
+  const cut = sliceable(float, !tall);
+  if (cut && !tall) return;
   const unit: Unit = {
     top: float.y - Math.max(0, float.marginTop),
     bottom: float.y + float.height + Math.max(0, float.marginBottom),
     block: null,
-    sliced: false,
+    sliced: cut,
     size: 0,
     end: 0,
     group: NO_GROUP,

@@ -11059,6 +11059,9 @@ function pushedToNextColumn(box: Box, top: number): number | null {
   // with nothing in it is (WPT's css-break/break-float-dynamic-001)
   if (box.style.breakInside !== 'avoid' && lines === 0) return null;
   const outer = box.height + box.marginTop + box.marginBottom;
+  // nor is one with nothing in it taller than a column, which breaks
+  // wherever it goes, so it breaks where it is (WPT's css-break/float-007)
+  if (lines === 0 && outer > around.height + 0.01) return null;
   const into = (top - around.base) % around.height;
   if (into < 0.01) return null;
   const room = around.height - into;

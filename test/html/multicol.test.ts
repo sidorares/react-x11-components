@@ -4157,3 +4157,36 @@ test("a float that cannot break and does not fit what is left of its column goes
     'its block in both columns',
   );
 });
+
+test('a float `break-inside: avoid` cannot keep whole, taller than a column, breaks where it stands', async () => {
+  // WPT's css-break/float-007: the float goes on from where the block
+  // before it ends, and what follows it from where it ends
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:4;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="height:70px"></div>' +
+      '<div id="f" style="float:left;break-inside:avoid;width:100%;height:150px"></div>' +
+      '<div id="r" style="display:flow-root;width:100%;height:180px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const pieces = (id: string) =>
+    COLUMN_PIECES.get(boxOf(el, id) as never)?.map((p) => [p.x, p.y, p.height]);
+  assert.deepStrictEqual(
+    pieces('f'),
+    [
+      [0, 70, 30],
+      [25, 0, 100],
+      [50, 0, 20],
+    ],
+    'the float',
+  );
+  assert.deepStrictEqual(
+    pieces('r'),
+    [
+      [50, 20, 80],
+      [75, 0, 100],
+    ],
+    'what follows it',
+  );
+});
