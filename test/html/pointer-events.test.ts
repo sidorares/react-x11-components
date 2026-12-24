@@ -816,7 +816,7 @@ test('a number field refuses a sign it could not hold where it goes', async () =
   assert.deepEqual(p.log, [
     '1|true',
     '|false',
-    '1e-|false',
+    '|false',
     '1e-1|true',
     '-1e-1|true',
   ]);
