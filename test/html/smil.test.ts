@@ -315,3 +315,23 @@ test("an inline drawing is drawn with what the page's SMIL sets, a use of an ani
   });
   page.result.unmount();
 });
+
+test('a to animation of what does not interpolate is what is under it for its first half, and one in an element conditional processing turns off runs nothing', async () => {
+  // WPT's animate-display-to-none-001 and conditional-processing-01
+  const out = await atLoad(
+    `<rect id="g" width="100" height="10">
+       <animate attributeName="display" to="none" begin="0s" dur="4s"/>
+     </rect>
+     <g systemLanguage="x-xl">
+       <set href="#w" attributeName="width" begin="0s" to="0"/>
+     </g>
+     <rect id="w" width="100" height="10"/>`,
+    `var out = [];
+     [3, 1].forEach(function (t) {
+       at(t); out.push(getComputedStyle($('g')).display);
+     });
+     out.push($('w').width.animVal.value);
+     return out;`,
+  );
+  assert.deepEqual(out, ['none', 'inline', 100]);
+});

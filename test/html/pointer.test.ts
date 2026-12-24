@@ -2723,3 +2723,26 @@ test('a point in the margin of a block an inline box broke around is the inline 
   assert.strictEqual(at(350, 150), 'a', 'across from it');
   assert.strictEqual(at(150, 150), 't', 'and the block itself');
 });
+
+test('a point in a corner a box rounds off is no point of the box', async () => {
+  // CSS Backgrounds 3, 5.3: neither the background nor the border is drawn
+  // there, and the point is what is under it, the body here (WPT's
+  // fieldset-border-radius-hittest). The box's rectangle took it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="r" style="width:100px;height:100px;border-radius:50px;' +
+      'background:lime"></div>' +
+      '<fieldset id="f" style="margin:0;width:80px;height:80px;' +
+      'border:10px solid;border-radius:100px"></fieldset>',
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  assert.strictEqual(at(5, 5), null, 'off the top left of a circle');
+  assert.strictEqual(at(95, 95), null, 'and off the bottom right');
+  assert.strictEqual(at(50, 50), 'r', 'its middle');
+  assert.strictEqual(at(50, 2), 'r', 'its top edge, inside the curve');
+  assert.strictEqual(at(10, 110), null, 'off a rounded fieldset');
+  assert.strictEqual(at(50, 150), 'f', 'and in it');
+});

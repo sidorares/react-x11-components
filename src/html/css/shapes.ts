@@ -14,7 +14,7 @@
 // properties for the dozen a shape has, on a page of hundreds of icons.
 import type { Element } from 'domhandler';
 import { LIGHT_DARK, SYSTEM_COLOR, lightDark, systemColors } from './color.js';
-import { familyList } from './parse.js';
+import { familyList, withoutQuotedGenerics } from './parse.js';
 import {
   inkColor,
   parseAlpha,
@@ -645,7 +645,8 @@ export function shapeValue(
     case 'display': {
       // `none`, or some box: which one is nothing to a shape
       const v = value.toLowerCase();
-      if (v === 'none') return v;
+      // and `contents`, which unboxes an SVG element (`unboxed`)
+      if (v === 'none' || v === 'contents') return v;
       return v.split(/\s+/).every((word) => DISPLAY.test(word))
         ? 'inline'
         : null;
@@ -665,7 +666,9 @@ export function shapeValue(
       if (list === null) return null;
       // the families the document loads itself, as the text engine knows
       // them (`fonts.ts`): a page's `Ahem` is no name the engine has
-      return quotedFamilies(ctx.units.families?.(list) ?? list);
+      return quotedFamilies(
+        ctx.units.families?.(list) ?? withoutQuotedGenerics(list),
+      );
     }
     case 'font-weight': {
       const v = value.toLowerCase();
