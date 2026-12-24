@@ -87,7 +87,9 @@ const REACH = 2048;
  */
 export function columnsOf(box: Box, available: number): Columns | null {
   const style = box.style;
-  if (!style.columns || box.kind !== 'block') return null;
+  if (!style.columns || (box.kind !== 'block' && box.kind !== 'table-cell')) {
+    return null;
+  }
   if (!Number.isFinite(available)) return null;
   // `normal` is an em between columns (4.1)
   const gap = style.columnGapNormal
