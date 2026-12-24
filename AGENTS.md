@@ -10179,7 +10179,10 @@ not before. Three things are load-bearing:
   is, which `length` and an index count in tree order (`childFrameList`):
   **anything that lists a document's child navigables goes through
   `childFrameList`**, and reaches each window by `childWindowOfFrame`, since
-  an `<embed>` has no `contentWindow`.
+  an `<embed>` has no `contentWindow`. One whose `data` or `src` is
+  `about:blank` holds that document (`_loadFrame` takes it out of
+  `_initialBlank`), or `window[name]` was the element and not its window
+  (WPT's frameElement.sub).
   **What the two ask for is one request** (`_objectFetches`): the store's
   image and the host's frame both ask, and the first's response is read
   whole and handed to the second, once, within a few seconds, as a browser
