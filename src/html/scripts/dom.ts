@@ -9764,7 +9764,15 @@ export function installDom(
       const end = this._effectEnd();
       const left =
         this._rate > 0 ? (end - cur) / this._rate : cur / -this._rate;
-      if (!Number.isFinite(left) || left < 0) return;
+      if (!Number.isFinite(left)) return;
+      // already past it, its timer cleared before it fired — a change told
+      // late on a busy thread — so due at the next frame, or its finished
+      // state is never updated and its finished promise never settles
+      if (left < 0) {
+        dueAnimations.add(this);
+        wantFrame();
+        return;
+      }
       this._timer = setTimer(
         () => {
           this._timer = 0;
@@ -14887,6 +14895,17 @@ export function installDom(
           (arg.block !== undefined || arg.inline !== undefined)
         ),
       );
+    }
+    /** WebKit's, which Chrome and Firefox have and pages call: nothing
+     *  where the element shows in each container around it already, and
+     *  else brought into its middle, or as little as shows it where
+     *  `centerIfNeeded` is false (CSSOM View's proposal, csswg-drafts#9542) */
+    scrollIntoViewIfNeeded(centerIfNeeded?: Any): void {
+      const how =
+        centerIfNeeded === undefined || !!centerIfNeeded
+          ? 'center-if-needed'
+          : 'nearest';
+      this._intoView(how, how, true);
     }
     /** `scrollIntoView` as the focusing steps run it, and as it is
      *  asked: where `quiet`, a container the element shows in already is
