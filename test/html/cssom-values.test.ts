@@ -114,6 +114,33 @@ test("a custom property's value is serialized exactly as it was written, its url
   ]);
 });
 
+test("a style attribute's url() and a script's keyframe's compute against the document's base, as a sheet's do", async () => {
+  // CSSOM's base URI is the document's (WPT's css/cssom/base-uri): what
+  // the element's style keeps is as written, and its computed value
+  // absolute; a reference into the document stays one, and a custom
+  // property's value is as written
+  const out = await inPage(
+    '<base href="http://example.test/base/"><div id="a" style="background-image: url(a.png)"></div><div id="b"></div><div id="c"></div><div id="d" style="mask-image: url(#m); --x: url(x.png)"></div>',
+    `var b = document.getElementById('b'), c = document.getElementById('c');
+     b.style.backgroundImage = 'url(b.png)';
+     c.animate([{ backgroundImage: 'url(c.png)' }, { backgroundImage: 'url(c.png)' }], 100000);
+     return [getComputedStyle(document.getElementById('a')).backgroundImage,
+       getComputedStyle(b).backgroundImage, b.style.backgroundImage,
+       getComputedStyle(c).backgroundImage,
+       getComputedStyle(document.getElementById('d')).maskImage,
+       getComputedStyle(document.getElementById('d')).getPropertyValue('--x')];`,
+  );
+  assert.deepEqual(out, [
+    'url("http://example.test/base/a.png")',
+    'url("http://example.test/base/b.png")',
+    'url("b.png")',
+    'url("http://example.test/base/c.png")',
+    'url("#m")',
+    // a custom property's value is as written (CSS Variables 1, 2.4)
+    'url(x.png)',
+  ]);
+});
+
 test('a sheet in a shadow tree has no title, whatever its element says', async () => {
   // HTML 4.2.6 and CSSOM 6.1.1 (WPT's stylesheet-title-002)
   const out = await inPage(

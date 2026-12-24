@@ -37240,6 +37240,10 @@ export function installDom(
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
         // `open` from a script it runs does nothing there.
+        // At the address of the entry document, with its fragment null,
+        // where another realm's code opened it (HTML 8.4.2, step 12)
+        const entryUrl = String(call('openEntryUrl') ?? '');
+        if (entryUrl) call('setLocation', entryUrl.split('#')[0]);
         this._written = '';
         this._parsing = undefined;
         eraseListeners(this);

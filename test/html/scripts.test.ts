@@ -2412,6 +2412,33 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
+test("document.open() of a frame realm's own document, called by the page's code, sets its URL to the page's", async () => {
+  // HTML 8.4.2, step 12: the entry document is the page's, whose code
+  // called the frame's function (WPT's url-entry-document-sync-call.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var before = f.contentDocument.URL.split("/").pop();' +
+      '  f.contentWindow.callOpen();' +
+      "  document.getElementById('out').textContent = [before, f.contentDocument.URL === document.URL, f.contentWindow.location.href === document.URL].join('|');" +
+      '};' +
+      '</script>',
+    {
+      'f.html':
+        '<script>window.callOpen = function () { document.open(); document.close(); };</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'f.html|true|true',
+    logs.join('\n'),
+  );
+});
+
 test('document.open erases the listeners and handlers of what the document holds', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
