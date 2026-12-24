@@ -10698,6 +10698,25 @@ test('streams read, pipe, tee and transform, and a response’s body is one', as
   assert.equal(text, 'ab|123|123|€!|no|héllo|true|function|TypeError');
 });
 
+test("a body's blob is of the MIME type its headers come to, not their values as joined", async () => {
+  // Fetch 5, "package data": WPT's fetch/content-type/response, whose
+  // separate `Content-Type` headers, an empty one first, join as
+  // `, text/plain`
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'function typed(values) { var h = new Headers(); values.forEach(function (v) { h.append("content-type", v); });' +
+      '  return new Response("x", { headers: h }).blob().then(function (b) { return JSON.stringify(b.type); }); }' +
+      'Promise.all([typed(["", "text/plain"]), typed(["text/html", "text/plain"]),' +
+      '  typed(["text/plain;charset=gbk", "text/plain"]), typed(["nonsense"]), typed([])])' +
+      '.then(function (got) { document.getElementById("out").textContent = got.join("|"); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+  );
+});
+
 test('a byte stream is read into the reader’s own buffer, a writer is held back while the queue is full, and the interfaces are the standard’s', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
