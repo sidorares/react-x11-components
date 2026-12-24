@@ -1318,6 +1318,31 @@ test('a block with a height of its own that spanners break takes in each row onl
   );
 });
 
+test('a bordered block with a height of its own that a spanner breaks keeps its bottom border in its last row', async () => {
+  // WPT's css-multicol/multicol-span-all-children-height-006: the 250px
+  // block's top border is in its first row and its bottom border in its
+  // last, which takes the 50px its first row left and the 20px border.
+  // The top border counted as height taken left the last row 50px, with
+  // no border
+  const { node } = await render(
+    '<style>body{margin:0}.b{width:100px;height:200px}</style>' +
+      '<div style="column-count:2;width:400px">' +
+      '<div id="c" style="height:250px;border:20px solid purple">' +
+      '<div class="b"></div><div style="column-span:all;height:50px"></div>' +
+      '<div class="b"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'c') as never)?.map((p) => [p.y, p.height]),
+    [
+      [0, 110],
+      [0, 110],
+      [160, 70],
+    ],
+  );
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
