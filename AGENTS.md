@@ -2652,7 +2652,12 @@ an option's `selected`, a reset, and what resets selectedness (`size`,
 `multiple`, `disabled`); a tree change updates them only where it brought a
 selectedcontent or moved which option is selected (`selectionMoved`), and a
 removal waits for the page's next op (`_selectedPending`), which stands in
-for HTML's microtask. **Anything new that changes which option is selected
+for HTML's microtask. An insert's update is at the post-connection steps of
+what brought it, the selectedcontent or else the option (`_selectedAtSteps`,
+run in `_connected`'s loop), so a script put in before it reads the copy as
+it was: **an insert path that calls `_childList` sets `_selectedAtSteps`
+before it and calls `_connected` after**, or the copy is made before any
+script in it runs. **Anything new that changes which option is selected
 updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
 of a customizable select shows the option before. None of it runs before a
 `<selectedcontent>` is made in the process (`anySelectedContent`).
@@ -8882,6 +8887,18 @@ scroll at a document's load does not yet.
   copies and a traversal reads, so **anything that makes a session record
   of an entry keeps `manual`** (`sessionRecordOf`, `seedEntry`,
   `writeSession`), or a page's `manual` comes back `auto` from a step.
+  What a document's controls hold that their markup does not is its
+  entries' too (`SessionEntry.form`, HTML 7.4.1's persisted user state),
+  written to every entry of the document as it leaves for another
+  (`keepFormState`, from `planAway` and the page's `go`, and from the
+  session's `leaving` as the host's own step goes) and put back by a
+  document a traversal made again as it first turns `interactive`
+  (`restoreFormState`), through the controls' setters, which tell no
+  `input` and no `change`. So **anything new that sends the page's
+  document away calls `keepFormState` first**, and **anything that makes
+  a session record keeps `form`** as it keeps `manual`, and **a step the
+  session takes to another document tells the shown one `leaving` before
+  anything else**, while its writes are still taken.
   A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
