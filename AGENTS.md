@@ -8187,7 +8187,13 @@ closes a way out a DOM binding opens by accident:
   since what another origin is told of is configurable and a proxy may say so
   only of what its target holds; and **anything new that decides whether the
   frame is of this origin-domain asks what its window asks** (`crossLinked`),
-  or the location reaches a frame whose window does not. Its `replace()` is
+  or the location reaches a frame whose window does not. A frame in a realm of
+  its own linked to this one hands out its own location, which is wrapped the
+  same way as it is read through the frame's window (`linkedLocationOf`), so a
+  location taken while linked is out of reach once the frame sets
+  `document.domain`; the frame's realm takes the proxy as its location for
+  its members' brand check (`__aliasLocation`), since a proxy cannot stand a
+  wrapper in for a method its target holds non-configurable. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
   `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it

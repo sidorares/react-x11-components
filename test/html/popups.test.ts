@@ -2011,6 +2011,42 @@ test('document.domain: a page and a frame of its site that both set it reach eac
   );
 });
 
+test("a frame's location the page took while the frame was of its origin-domain is out of reach once the frame sets document.domain", async () => {
+  // HTML 7.2.3.4: a `Location` answers by origin-domain at each reach, the
+  // one taken before as much as a new one (WPT's
+  // cross-origin-due-to-document-domain-only)
+  const s = await scene(
+    page(`
+      addEventListener('message', () => {
+        const w = frames[0];
+        const loc = w.location;
+        loc.expando = 1;
+        const before = [loc === w.location, loc.expando, loc.pathname, String(loc)];
+        w.setDomain();
+        const after = [];
+        for (const read of [() => loc.expando, () => loc.host, () => loc.reload()]) {
+          try { read(); after.push('read'); } catch (e) { after.push(e.name); }
+        }
+        console.log('held', before.join(' '), after.join(' '));
+      }, { once: true });
+      const f = document.createElement('iframe');
+      f.src = '${APP}inner';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}inner`]: page(`
+        window.setDomain = () => { document.domain = 'app.test'; };
+        parent.postMessage('up', '*');
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until('held'),
+    `true 1 /inner ${APP}inner SecurityError SecurityError SecurityError`,
+  );
+});
+
 test("a message a frame posts through its page's window for another frame is from that frame, and the reply comes back to the window it posted to", async () => {
   // the page and the frame of its site set the same domain, so the frame
   // holds the page's own window and reaches the other frame through it: the
