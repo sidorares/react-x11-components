@@ -1100,6 +1100,35 @@ test('a script the parser meets runs there, and sees the document only as far as
   );
 });
 
+test('document.open() on a navigating frame document aborts its fetches', async () => {
+  // HTML 8.4.2, step 11 (WPT's abort-while-navigating)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f"), out = [];' +
+      'var w = f.contentWindow;' +
+      // with no navigation under way, nothing is aborted
+      'var idle = w.fetch("held.txt");' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'idle.then(null, function (e) { out.push("idle " + e.name); });' +
+      'setTimeout(function () {' +
+      ' out.push("then");' +
+      ' var made = w.fetch("held.txt");' +
+      ' w.location.href = "next.html"; f.contentDocument.open();' +
+      ' made.then(function () { out.push("loaded"); }, function (e) { out.push(e.name); })' +
+      '  .then(function () { document.getElementById("out").textContent = out.join(); });' +
+      '}, 20);' +
+      '</script>',
+    // the network holds every request: the frame's next document, and
+    // what its window fetched, are both still under way
+    { answer: () => new Promise<null>(() => {}) },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'then,idle AbortError,AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
@@ -8764,35 +8793,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
       'false',
       'true',
     ].join('|'),
-  );
-});
-
-test('document.open() on a navigating frame document aborts its fetches', async () => {
-  // HTML 8.4.2, step 11 (WPT's abort-while-navigating)
-  const doc = await hosted(
-    '<p id=out></p><iframe id=f></iframe><script>' +
-      'var f = document.getElementById("f"), out = [];' +
-      'var w = f.contentWindow;' +
-      // with no navigation under way, nothing is aborted
-      'var idle = w.fetch("held.txt");' +
-      'f.contentDocument.open(); f.contentDocument.close();' +
-      'idle.then(null, function (e) { out.push("idle " + e.name); });' +
-      'setTimeout(function () {' +
-      ' out.push("then");' +
-      ' var made = w.fetch("held.txt");' +
-      ' w.location.href = "next.html"; f.contentDocument.open();' +
-      ' made.then(function () { out.push("loaded"); }, function (e) { out.push(e.name); })' +
-      '  .then(function () { document.getElementById("out").textContent = out.join(); });' +
-      '}, 20);' +
-      '</script>',
-    // the network holds every request: the frame's next document, and
-    // what its window fetched, are both still under way
-    { answer: () => new Promise<null>(() => {}) },
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'then,idle AbortError,AbortError',
-    doc.logs.join('\n'),
   );
 });
 
