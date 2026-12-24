@@ -11361,6 +11361,7 @@ export function installDom(
       for (const key of REFLECT.ownKeys(node)) {
         REFLECT.defineProperty(node, key, HIDDEN);
       }
+      REFLECT.defineProperty(node, 'location', DOC_LOCATION);
       node = new Proxy(node, DOC_PROXY);
       new NodeSlot(node, slot);
     } else if (
@@ -17670,6 +17671,17 @@ export function installDom(
    *  then the top-level document's autofocus is done with, so that an
    *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
+    // an inert dialog takes no focus (step 1), and where it is modal, what
+    // has the focus is blocked by it now, so the focus fixup takes the
+    // focus from it, at once, as Chromium has it (WPT's
+    // dialog-focusing-steps-inert)
+    if (el.closest('[inert]')) {
+      if (isModalDialog(el)) {
+        const active = focusedIn(document);
+        if (active && !el.contains(active)) active.blur();
+      }
+      return;
+    }
     const control = el.hasAttribute('autofocus')
       ? el
       : (focusDelegate(el) ?? el);
@@ -37003,6 +37015,15 @@ export function installDom(
       }
     }
   }
+  /** A document's `location` is `[LegacyUnforgeable]` (HTML 3.1.1): an
+   *  accessor of each document's own, one getter and one setter for all of
+   *  them, which `wrapAs` defines, and none on the prototype. */
+  const DOC_LOCATION: PropertyDescriptor = Object.assign(
+    Object.create(null),
+    Object.getOwnPropertyDescriptor(Document.prototype, 'location'),
+    { enumerable: true, configurable: false },
+  );
+  delete (Document.prototype as Any).location;
   /**
    * `open`'s "erase all event listeners and handlers" (HTML 8.4.2): of the
    * document, everything in it, its shadow trees with it, and its window's

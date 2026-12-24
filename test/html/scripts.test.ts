@@ -15231,6 +15231,23 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('an inert dialog takes no focus as it shows, and a modal one takes it from what it blocks', async () => {
+  // HTML 4.11.4.2, the dialog focusing steps (WPT's
+  // dialog-focusing-steps-inert): the focus stayed on the input a modal
+  // dialog had made inert
+  const doc = await hosted(
+    `<input id="o"><dialog id="d" inert><input autofocus></dialog><p id="out"></p>
+     <script>
+       const o = document.getElementById('o'), d = document.getElementById('d'), r = [];
+       o.focus(); d.show(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       o.focus(); d.showModal(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
