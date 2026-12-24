@@ -518,6 +518,52 @@ test("a document's embedder policy refuses another origin's no-cors response tha
   }
 });
 
+test("what a document's embedder policies keep, or would keep, from it is a coep report to the group each names", async () => {
+  // WPT's reporting-to-document-reporting-endpoint: no report was sent
+  // for a no-cors response a policy refused, enforced or report-only
+  const { logs, asked } = await scene(
+    `
+    fetch('${OTHER}none', { mode: 'no-cors' }).then(
+      () => console.log('got answered'),
+      (e) => console.log('got', e.name),
+    );
+    `,
+    {
+      headers: [
+        ['cross-origin-embedder-policy', 'require-corp;report-to="e"'],
+        [
+          'cross-origin-embedder-policy-report-only',
+          'require-corp;report-to="r"',
+        ],
+        ['reporting-endpoints', 'e="/rep-e", r="/rep-r"'],
+      ],
+      pages: { [`${OTHER}none`]: { body: 'x' } },
+    },
+  );
+  assert.equal(await seen(logs, 'got'), 'TypeError');
+  const sent = async (to: string) => {
+    for (let i = 0; i < 100; i++) {
+      const report = asked.find((r) => r.url === `${APP}${to}`);
+      if (report) return JSON.parse(String(report.body))[0];
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return null;
+  };
+  const shape = (
+    report: { type: string; body: Record<string, string> } | null,
+  ) =>
+    report &&
+    [
+      report.type,
+      report.body.type,
+      report.body.blockedURL,
+      report.body.destination,
+      report.body.disposition,
+    ].join(' ');
+  assert.equal(shape(await sent('rep-e')), `coep corp ${OTHER}none  enforce`);
+  assert.equal(shape(await sent('rep-r')), `coep corp ${OTHER}none  reporting`);
+});
+
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
   // Fetch 4.1, step 22, and 4.2's blob scheme: WPT's scheme-data and
   // scheme-blob read a body from a HEAD and a blob from a POST
