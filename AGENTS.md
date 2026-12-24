@@ -8699,7 +8699,11 @@ scroll at a document's load does not yet.
   traversal, where it is not the one it shows: the page keeps no session for
   it, and skipped, a step back left the frame where it was. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
-  `history.length` above it does not count it. And **a document that goes to
+  `history.length` above it does not count it. A step in its document reaches
+  the realm above a task later, so a realm linked to it is told at once that
+  one is coming (`__frameStepComing`), which its `history.length` counts for
+  that task: a page that set its frame's hash read the length before the step.
+  And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
