@@ -5245,17 +5245,18 @@ browser would send and hands it over, sending nothing: whether a POST goes
 anywhere is the host's to decide, as whether an image loads is. Without
 `onSubmit` a form submits nothing, and is not checked either.
 
-| Member        | What it is                                                                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `form`        | The `<form>` element.                                                                                                                                                                               |
-| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                            |
-| `method`      | `'get'` or `'post'`.                                                                                                                                                                                |
-| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this. |
-| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                         |
-| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                |
-| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                              |
-| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                       |
-| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                          |
+| Member        | What it is                                                                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `form`        | The `<form>` element.                                                                                                                                                                                                   |
+| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                                                |
+| `method`      | `'get'` or `'post'`.                                                                                                                                                                                                    |
+| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this.                     |
+| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                                             |
+| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                                    |
+| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                                                  |
+| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                                           |
+| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                                              |
+| `source`      | Where a page's scripts run and the form opens a window of no opener: the document that sent it, as `navigate`'s `source` is, which the new window is referred by. No `referrer` in it where the form said `noreferrer`. |
 
 What goes in `entries` is HTML's entry list (HTML 4.10.21.4): every control
 the form owns — inside it, or anywhere with a `form` attribute naming it —
