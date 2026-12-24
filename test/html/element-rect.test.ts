@@ -741,3 +741,30 @@ test('an inline element broken around a block reads its fragments in the order t
   assert.ok(first.y < block.y && block.y < last.y, JSON.stringify(rects));
   assert.strictEqual(block.height, 10);
 });
+
+test('a <col> of a table columns cut is a client rect a piece of the table', async () => {
+  // CSSOM View 6.1's fragments; WPT's css-multicol/getclientrects-005: in
+  // each piece, across its column as its cells are set there and down the
+  // rows in that piece
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:3;gap:0;width:300px;column-fill:auto;height:100px">' +
+      '<div style="display:table;width:100%">' +
+      '<div id="col" style="display:table-column;width:20px"></div>' +
+      '<div style="display:table-row-group">' +
+      '<div style="display:table-cell"><div style="height:250px"></div></div>' +
+      '<div style="display:table-cell"></div></div></div></div>',
+  );
+  const el = view(node);
+  const rects = el.elementRects(findById(el.document, 'col') as never)!;
+  assert.strictEqual(rects.length, 3, JSON.stringify(rects));
+  assert.deepStrictEqual(
+    rects.map((r) => [r.x - rects[0].x, r.y, r.height]),
+    [
+      [0, rects[0].y, 100 - rects[0].y],
+      [100, 0, 100],
+      [200, 0, rects[2].height],
+    ],
+  );
+  assert.ok(rects.every((r) => r.width === rects[0].width && r.width > 0));
+});

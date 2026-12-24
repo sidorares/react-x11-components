@@ -111,6 +111,21 @@ test("an attr() names an attribute in ASCII's case in HTML, and as it is written
   ]);
 });
 
+test("a document type declaration's public ID needs a system literal after it", () => {
+  // XML 1.0, 4.2.2 (WPT's DOMParser-parseFromString-xml-doctype)
+  const strict = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"';
+  const body = '<html><div id="test"/></html>';
+  assert.equal(readProlog(`${strict}>${body}`).wellFormed, false);
+  assert.equal(readProlog(`${strict} "">${body}`).wellFormed, true);
+  assert.equal(readProlog(`${strict} "x">${body}`).wellFormed, true);
+  assert.equal(
+    readProlog(`<!DOCTYPE html SYSTEM "x">${body}`).wellFormed,
+    true,
+  );
+  assert.equal(readProlog(`<!DOCTYPE html SYSTEM>${body}`).wellFormed, false);
+  assert.equal(readProlog(`<!DOCTYPE html>${body}`).wellFormed, true);
+});
+
 test('an image or a media file served at the top is a document that shows it, of its type', async () => {
   // HTML 7.5.5 and 7.5.6 (WPT's read-media/pageload-image-in-popup): one
   // <img>, or one <video>, in the body, whatever the bytes read as text
@@ -401,6 +416,26 @@ test('what starts with <! is a comment, a CDATA section or the document type dec
     'an internal subset, whose declarations end in a >',
   );
   assert.equal(xmlTree('<!DOCTYPE x><x/>').wellFormed, true);
+});
+
+test('white space outside the root element is no node, and an instruction keeps its data as written', () => {
+  const read = xmlTree(
+    '<?xml version="1.0"?>\n<?xml-stylesheet href="data:text/css,&#x41;&amp;" type="text/css"?>\n<r>\n<a/>\n</r>\n',
+  );
+  assert.ok(read.wellFormed);
+  assert.deepEqual(
+    read.kids.map((k) => k.type),
+    ['directive', 'tag'],
+  );
+  assert.equal(
+    (read.kids[0] as unknown as { data: string }).data,
+    'href="data:text/css,&#x41;&amp;" type="text/css"',
+  );
+  // and inside it, white space is text as ever
+  assert.equal(
+    (read.kids[1] as unknown as { children: unknown[] }).children.length,
+    3,
+  );
 });
 
 test('a document that is not well-formed is the error and nothing of it', async () => {
@@ -743,19 +778,4 @@ var tries = 0;
   // the markup's instruction is the comment after the script's (8)
   assert.deepEqual(logs, ['3 true 1 8', 'end']);
   assert.ok(!asked.some((url) => url.includes('written.css')), asked.join(' '));
-});
-
-test("a document type declaration's public ID needs a system literal after it", () => {
-  // XML 1.0, 4.2.2 (WPT's DOMParser-parseFromString-xml-doctype)
-  const strict = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"';
-  const body = '<html><div id="test"/></html>';
-  assert.equal(readProlog(`${strict}>${body}`).wellFormed, false);
-  assert.equal(readProlog(`${strict} "">${body}`).wellFormed, true);
-  assert.equal(readProlog(`${strict} "x">${body}`).wellFormed, true);
-  assert.equal(
-    readProlog(`<!DOCTYPE html SYSTEM "x">${body}`).wellFormed,
-    true,
-  );
-  assert.equal(readProlog(`<!DOCTYPE html SYSTEM>${body}`).wellFormed, false);
-  assert.equal(readProlog(`<!DOCTYPE html>${body}`).wellFormed, true);
 });

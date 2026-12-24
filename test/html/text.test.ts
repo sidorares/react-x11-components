@@ -13,6 +13,7 @@ import type {
 } from '../../src/html/layout/pretty.js';
 import type { TextRun } from '../../src/richtext/index.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { metricDeltaOf } from '../../src/html/font-tables.js';
 import { textOverflowMarkOf } from '../../src/html/css/style.js';
 import {
   boxOf,
@@ -669,6 +670,73 @@ metric(
     assert.ok(right > line.width - 2, `across all of it: ${right}`);
   },
 );
+
+test("a variable face's underline offset and size move with its axes as its MVAR table says", () => {
+  // OpenType's MVAR: `undo` and `unds` are moved by an item variation store
+  // at the text's axis values, which fontkit applies to no `post` table
+  // (WPT's css-text-decor/text-decoration-thickness-from-font-variable)
+  const bytes = (n: number, write: (v: DataView) => void): Uint8Array => {
+    const b = new Uint8Array(n);
+    write(new DataView(b.buffer));
+    return b;
+  };
+  const tag = (v: DataView, at: number, t: string): void => {
+    for (let i = 0; i < 4; i++) v.setUint8(at + i, t.charCodeAt(i));
+  };
+  // one axis, UNDS, from 1 to 1000, at 1 by default
+  const fvar = bytes(16 + 20, (v) => {
+    v.setUint16(4, 16);
+    v.setUint16(8, 1);
+    v.setUint16(10, 20);
+    tag(v, 16, 'UNDS');
+    v.setInt32(20, 1 * 65536);
+    v.setInt32(24, 1 * 65536);
+    v.setInt32(28, 1000 * 65536);
+  });
+  // `unds` moved by 200 at the axis's top, in one region peaking there
+  const store = 20;
+  const mvar = bytes(store + 32, (v) => {
+    v.setUint16(6, 8);
+    v.setUint16(8, 1);
+    v.setUint16(10, store);
+    tag(v, 12, 'unds');
+    v.setUint16(store, 1);
+    v.setUint32(store + 2, 12);
+    v.setUint16(store + 6, 1);
+    v.setUint32(store + 8, 22);
+    // region list: one axis, one region from 0 through 1
+    v.setUint16(store + 12, 1);
+    v.setUint16(store + 14, 1);
+    v.setInt16(store + 16, 0);
+    v.setInt16(store + 18, 16384);
+    v.setInt16(store + 20, 16384);
+    // item data: one item, one word delta, region 0, delta 200
+    v.setUint16(store + 22, 1);
+    v.setUint16(store + 24, 1);
+    v.setUint16(store + 26, 1);
+    v.setUint16(store + 28, 0);
+    v.setInt16(store + 30, 200);
+  });
+  const tables: Record<string, Uint8Array> = { fvar, MVAR: mvar };
+  const face = {
+    fk: {
+      unitsPerEm: 1000,
+      directory: {
+        tables: Object.fromEntries(
+          Object.entries(tables).map(([k, t]) => [k, { length: t.length }]),
+        ),
+      },
+      _getTableStream: (t: string) =>
+        tables[t] ? { buffer: tables[t], pos: 0 } : null,
+    },
+  };
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1000 }), 200);
+  assert.ok(
+    Math.abs(metricDeltaOf(face, 'unds', { UNDS: 500.5 }) - 100) < 0.01,
+  );
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1 }), 0);
+  assert.strictEqual(metricDeltaOf(face, 'undo', { UNDS: 1000 }), 0);
+});
 
 test('text-decoration with a word it does not know is ignored, and draws every line it names', async () => {
   // CSS 2.1 4.2: the whole declaration goes, not the words after it

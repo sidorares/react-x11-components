@@ -2320,6 +2320,73 @@ test('a head the runtime refused is read leniently, and refused still where a br
   );
 });
 
+test('a 101 to a request that asked for no upgrade is the response, with no body, and another 1xx then the end is a network error', async (t) => {
+  // whatwg/fetch#1397, as Chrome has it: WPT's fetch/security/1xx-response.
+  // undici's client asserts it never meets a 101 it did not ask for, and
+  // its `fetch` fails, so a safe request goes to `lenient-http.ts`
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const status = head.split(' ')[1].slice(1);
+      socket.end(
+        `HTTP/1.1 ${status} Odd\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello`,
+        'latin1',
+      );
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  const switched = await get('/101');
+  assert.equal(switched.status, 101);
+  assert.equal(Buffer.from(switched.bytes ?? []).toString('latin1'), '');
+  await assert.rejects(get('/103'), 'a 103 and then no response');
+});
+
+test("an assertion undici's parser fails on a 101 it did not ask for is a parse failure, whatever its message says", async () => {
+  // Node 24's undici asserts with no message, so the error says only
+  // `false == true`, and its stack names the parser's `onUpgrade`: taken
+  // for no parse failure, the 101 test above failed on Node 24 alone
+  const { parseFailed } = await import('../../src/html/lenient-http.js');
+  const failure = (message: string, stack: string) => {
+    const cause = Object.assign(new Error(message), {
+      code: 'ERR_ASSERTION',
+      stack,
+    });
+    return Object.assign(new TypeError('fetch failed'), { cause });
+  };
+  assert.ok(
+    parseFailed(
+      failure(
+        'false == true',
+        'AssertionError: false == true\n    at Parser.onUpgrade (node:internal/deps/undici/undici:7616:9)',
+      ),
+    ),
+    "Node 24's",
+  );
+  assert.ok(
+    parseFailed(failure('assert(upgrade)', 'AssertionError')),
+    'one that names the upgrade',
+  );
+  assert.ok(
+    !parseFailed(
+      failure('false == true', 'AssertionError\n    at Parser.onBody'),
+    ),
+    'and another assertion is not',
+  );
+});
+
 test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
   // whatwg/fetch#883, as every browser does it: WPT's
   // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
@@ -2480,6 +2547,29 @@ test("an <img>'s image the server says is a page is an image, and an <object>'s 
     )?.kind;
   assert.equal(await as('img'), 'image');
   assert.equal(await as('object'), 'document');
+});
+
+test("a document a <use> names an element of is read whatever type its markup is served as, where an <img>'s is a broken image", async (t) => {
+  // WPT's use-external-html-resource: a sprite in an HTML page
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<html><svg xmlns="http://www.w3.org/2000/svg"></svg></html>');
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const as = async (markup: boolean) =>
+    (
+      await network.resources(`${origin}/`)({
+        url: `${origin}/sprite.html`,
+        kind: 'image',
+        element: new Element('svg', {}),
+        ...(markup && { markup: true as const }),
+      })
+    )?.kind ?? null;
+  assert.equal(await as(true), 'image');
+  assert.equal(await as(false), null);
 });
 
 test("another origin's image it labels a page or JSON under nosniff is blocked, as CORB has it", async (t) => {
