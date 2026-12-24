@@ -180,6 +180,7 @@ import {
   CLAMP_CUT,
   COLUMN_BOXES,
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_PIECES,
   CUT_BLOCKS,
   CUT_HEAD,
@@ -4076,7 +4077,10 @@ function layoutInlineContent(
       ? {
           size: (child: Box) => sizeFloat(child, ctx, contentWidth),
           place: (child: Box, y: number) =>
-            placeFloat(child, floats, y, contentLeft, contentWidth, ctx),
+            // among a line's content, where it is placed beside the lines
+            // and goes on with them, not pushed on its own (WPT's
+            // css-break/float-010)
+            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false),
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
@@ -5294,16 +5298,44 @@ function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
     box.kind === 'block' &&
-    style.writingMode === 'horizontal-tb' &&
+    // laid out horizontally: in the page's writing mode, or in a vertical
+    // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
+    // fieldset's block start and its bottom a `vertical-lr` one's
+    // (`legendFlipped`)
+    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box))) &&
     !style.columns
       ? renderedLegend(box)
       : null;
   // one whose legend a layout placed before, and none now: its border is
   // its own again, which `resolveEdges` gave the room
-  if (!legend && legendsPlaced.any && LEGEND_PLACE.delete(box)) {
-    box.borderTop = usedBorderTop(style);
+  if (!legend && legendsPlaced.any) {
+    const was = LEGEND_PLACE.get(box);
+    if (was && LEGEND_PLACE.delete(box)) {
+      if (was.flipped) box.borderBottom = usedBorderBottom(style);
+      else box.borderTop = usedBorderTop(style);
+    }
   }
   return legend;
+}
+
+/** Whether a fieldset's legend goes in its frame's bottom border: one that
+ *  runs left to right, whose frame is put back across after it is laid
+ *  out (`LegendPlace.flipped`). */
+function legendFlipped(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    framed.any &&
+    inFrame(box)
+  );
+}
+
+/** A box's block-end border as its style gives it, in its frame. */
+function usedBorderBottom(style: ComputedStyle): number {
+  return style.borderBottomStyle === 'none' ||
+    style.borderBottomStyle === 'hidden'
+    ? 0
+    : style.borderBottomWidth;
 }
 
 /** A box's block-start border as its style gives it. */
@@ -5333,7 +5365,10 @@ function placeLegend(
   ctx: LayoutContext,
   contentWidth: number,
 ): LegendPlace {
-  const border = usedBorderTop(box.style);
+  const flipped = legendFlipped(box);
+  const border = flipped
+    ? usedBorderBottom(box.style)
+    : usedBorderTop(box.style);
   legendsPlaced.any = true;
   RENDERED_LEGENDS.add(legend);
   resolveEdges(legend, contentWidth);
@@ -5362,8 +5397,9 @@ function placeLegend(
   const room = Math.max(border, offset + legend.height + legend.marginBottom);
   const shift =
     legend.height > border ? offset + (legend.height - border) / 2 : 0;
-  box.borderTop = room;
-  const place: LegendPlace = { legend, border, room, shift };
+  if (flipped) box.borderBottom = room;
+  else box.borderTop = room;
+  const place: LegendPlace = { legend, border, room, shift, flipped };
   LEGEND_PLACE.set(box, place);
   // what else it holds takes a percentage of what the legend leaves
   const spill = room - border;
@@ -5397,7 +5433,10 @@ function layoutBoxAt(
   // a fieldset's rendered legend, placed in the room its block-start
   // border takes (`placeLegend`): that border is its own width until then
   const legend = legendToPlace(box);
-  if (legend) box.borderTop = usedBorderTop(box.style);
+  if (legend) {
+    box.borderTop = usedBorderTop(box.style);
+    box.borderBottom = usedBorderBottom(box.style);
+  }
   givePercentBase(box, percentBaseInside(box));
 
   // a formula's root, or a MathML table's cell, laid out by MathML's
@@ -5461,8 +5500,10 @@ function layoutBoxAt(
   }
   // a column wide while its content is laid out, for what reads the box
   // it is in rather than the width it is handed
-  // and about a box that spans them, in rows of columns (`layoutRows`)
-  const spanned = columns && columns.count > 1 ? spannedRows(box) : null;
+  // and about a box that spans them, in rows of columns (`layoutRows`):
+  // one column as much as more, a spanner the end of a set of columns that
+  // holds the floats before it (WPT's css-multicol/multicol-span-float-002)
+  const spanned = columns ? spannedRows(box) : null;
   const rows =
     columns && spanned
       ? layoutRows(box, ctx, columns, contentWidth, borderBoxWidth, spanned)
@@ -5560,9 +5601,15 @@ function layoutBoxAt(
     // such least: as Chromium lays one out (WPT's contain-size-fieldset-002
     // and -003), where since the legend went in the border (#2698) a
     // contained fieldset was as tall as its legend
-    box.borderTop = place.border;
-    finishHeight(box, withFloats + place.room - place.border);
-    box.borderTop = place.room;
+    if (place.flipped) {
+      box.borderBottom = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderBottom = place.room;
+    } else {
+      box.borderTop = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderTop = place.room;
+    }
     if (!contained(box, CONTAIN_SIZE)) {
       box.height = Math.max(box.height, box.verticalExtra);
     }
@@ -10944,19 +10991,26 @@ function placeFloat(
   containingLeft: number,
   containingWidth: number,
   ctx: LayoutContext,
+  /** Whether it may be pushed to the next column (`pushedToNextColumn`). */
+  pushes = true,
 ): void {
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   const clearance = floats.clearance(box.style.clear);
   const from = Math.max(y, clearance === -Infinity ? y : clearance);
   const left = containingLeft;
   const right = containingLeft + containingWidth;
-  const top = floats.placeAt(
-    from,
-    outerWidth,
-    box.style.float === 'right' ? 'right' : 'left',
-    left,
-    right,
-  );
+  const side = box.style.float === 'right' ? 'right' : 'left';
+  let top = floats.placeAt(from, outerWidth, side, left, right);
+  // a float that does not fit what is left of its column goes to the top
+  // of the next, and what comes after it is laid out as though it were not
+  // here (CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/
+  // tall-float-pushed-to-next-fragmentainer-*): where the columns are of a
+  // height known as the strip is laid out, and the float cannot break
+  const pushed = pushes ? pushedToNextColumn(box, top) : null;
+  if (pushed !== null) {
+    PUSHED_FROM.set(box, top);
+    top = floats.placeAt(pushed, outerWidth, side, left, right);
+  } else PUSHED_FROM.delete(box);
   const band = floats.bandAt(top, 1, left, right);
   const x =
     box.style.float === 'right'
@@ -10983,6 +11037,49 @@ function placeFloat(
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
   });
+}
+
+/**
+ * Where down the strip a float goes that does not fit what is left of the
+ * column it would start in (`placeFloat`): the next column's top, or null
+ * where it stays. Only in columns of a height known as the strip is laid
+ * out (`columnsAround`), and only a float with nothing in it to break
+ * between, which the columns otherwise break as a block (`floatBreaks`).
+ */
+function pushedToNextColumn(box: Box, top: number): number | null {
+  const around = columnsAround.current;
+  if (!around) return null;
+  let inside = false;
+  for (let at = box.parent; at; at = at.parent) {
+    if (at === around.box) {
+      inside = true;
+      break;
+    }
+  }
+  if (!inside) return null;
+  const lines = box.lines?.length ?? 0;
+  const parts = box.children.filter(
+    (c) =>
+      c.kind !== 'text' &&
+      c.kind !== 'break' &&
+      c.kind !== 'inline' &&
+      c.kind !== 'marker' &&
+      !c.outOfFlow &&
+      !c.isFloat,
+  ).length;
+  if (lines > 1 || parts > 1) return null;
+  // and one the columns could cut is cut: a float of a height of its own
+  // with nothing in it is (WPT's css-break/break-float-dynamic-001)
+  if (box.style.breakInside !== 'avoid' && lines === 0) return null;
+  const outer = box.height + box.marginTop + box.marginBottom;
+  // nor is one with nothing in it taller than a column, which breaks
+  // wherever it goes, so it breaks where it is (WPT's css-break/float-007)
+  if (lines === 0 && outer > around.height + 0.01) return null;
+  const into = (top - around.base) % around.height;
+  if (into < 0.01) return null;
+  const room = around.height - into;
+  if (outer <= room + 0.01) return null;
+  return top + room;
 }
 
 /** Whether a box is a form control's: a replaced box for what draws it,
@@ -15580,7 +15677,11 @@ export function resolveEdges(box: Box, containingWidth: number): void {
   // layout made it (`placeLegend`), which a layout kept from that one keeps
   if (legendsPlaced.any) {
     const place = LEGEND_PLACE.get(box);
-    if (place && place.room > box.borderTop) box.borderTop = place.room;
+    if (place?.flipped) {
+      if (place.room > box.borderBottom) box.borderBottom = place.room;
+    } else if (place && place.room > box.borderTop) {
+      box.borderTop = place.room;
+    }
   }
   // a piece of a box a spanner breaks (`layoutRows`): its top edges in its
   // first row of columns and its bottom ones in its last (CSS

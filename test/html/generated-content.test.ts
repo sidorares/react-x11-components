@@ -1181,6 +1181,31 @@ metric(
   },
 );
 
+metric("a point over an outside marker is its item's", async () => {
+  // drawn past its item's box, which is all the walk named (CSS Pseudo 4,
+  // 3.2; WPT's css-pseudo/marker-hit-testing)
+  const { node } = await render(
+    '<style>ol { padding-left: 100px; margin: 0 } li { font-size: 40px; width: 50px }' +
+      '.s { list-style-type: "XX" } .m::marker { content: "XX" }</style>' +
+      '<ol id="ol"><li id="a" class="s">a</li><li id="b" class="m">b</li></ol>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id) as unknown as {
+      y: number;
+      height: number;
+      marker: { x: number } | null;
+    };
+    const hit = el.elementAtPoint(
+      box.marker!.x + 4,
+      box.y + box.height / 2,
+    ) as { attribs?: { id?: string } } | null;
+    return hit?.attribs?.id;
+  };
+  assert.strictEqual(at('a'), 'a');
+  assert.strictEqual(at('b'), 'b');
+});
+
 metric("a list item's marker goes where its item is moved", async () => {
   // a table cell is laid out at the origin and then placed; the marker was
   // left behind, a bullet at the document's corner
