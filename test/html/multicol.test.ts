@@ -3792,6 +3792,27 @@ test("a multicol fieldset's legend is in its border, and in none of its columns"
   assert.ok(a.y >= l.y + l.height, 'under the legend');
 });
 
+test('orphans give way where a break is avoided before a block and nothing before it can take the break', async () => {
+  // WPT's css-break/grid/grid-item-fragmentation-035: a grid row of 70px,
+  // and an item of two lines, 30px and 70px, after it, a break avoided
+  // before it, `orphans: 2`. Breaking before the item breaks between the
+  // rows, which is avoided, and leaves the first column half empty: the
+  // break goes between the lines, one in each column
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;gap:0;width:100px;height:100px">' +
+      '<div style="display:grid;orphans:2;widows:2;line-height:0">' +
+      '<div style="height:70px"></div><div style="break-before:avoid">' +
+      '<span id="a" style="display:inline-block;height:30px;width:50px">' +
+      '</span> <span id="b" style="display:inline-block;height:70px;' +
+      'width:50px"></span></div></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([a.x, a.y, b.x, b.y], [0, 70, 50, 0]);
+});
+
 test('a grid in columns with an item of any kind in a row a column ends inside is laid out, and the document after it', async () => {
   // an item that goes whole was placed across its row's columns, its lines
   // looked up where none were gathered: that threw, and left the document
