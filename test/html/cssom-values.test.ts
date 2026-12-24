@@ -381,6 +381,27 @@ test('a sheet the document adopts styles it in the task that adopted it', async 
   assert.deepEqual(out, ['rgb(0, 128, 0)', 'rgb(255, 0, 0)', true]);
 });
 
+test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no setter on Array.prototype its list', async () => {
+  // Web IDL 3.2.30 and CSSOM; WPT's cssom/adoptedstylesheets-observablearray
+  const out = await inPage(
+    '<style id="o"></style>',
+    `var r = [];
+     try { document.adoptedStyleSheets.push('foo'); } catch (e) { r.push(e.name); }
+     try { document.adoptedStyleSheets.push(document.getElementById('o').sheet); }
+     catch (e) { r.push(e.name); }
+     try { document.adoptedStyleSheets = [1]; } catch (e) { r.push(e.name); }
+     var backing = null;
+     Object.defineProperty(Array.prototype, '1', {
+       configurable: true, set: function () { backing = this; },
+     });
+     document.adoptedStyleSheets = [new CSSStyleSheet(), new CSSStyleSheet()];
+     delete Array.prototype['1'];
+     r.push(backing === null, document.adoptedStyleSheets.length);
+     return r;`,
+  );
+  assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
