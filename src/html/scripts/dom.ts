@@ -20972,7 +20972,11 @@ export function installDom(
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
-    return frame && frameDocumentOf(frame) === doc ? frameProxyOf(frame) : null;
+    // a frame taken out of the document discarded its navigable, so its
+    // document has no browsing context and no window (HTML 7.2.3)
+    return frame && frame.isConnected && frameDocumentOf(frame) === doc
+      ? frameProxyOf(frame)
+      : null;
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
@@ -21917,12 +21921,18 @@ export function installDom(
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
+    // a frame taken out of the document discards its navigable, and the
+    // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
+    // with no document was given a new `about:blank`, whose window the
+    // proxy then was (WPT's document-attribute.window)
+    let last: Any = null;
     const current = (): Any => {
-      if (crossLinked.has(frame._id)) return null;
+      if (!frame.isConnected) return last;
+      if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return linked;
+      if (linked) return (last = linked);
       const doc = frameDocumentOf(frame);
-      return doc ? frameWindowOf(doc, frame) : null;
+      return (last = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
@@ -21952,6 +21962,10 @@ export function installDom(
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    // the window it is now, kept for after the frame goes: a proxy taken
+    // and the frame taken out before anything was read through it was
+    // none, which read as another origin's (WPT's settimeout-detached-iframe)
+    if (frame.isConnected) current();
     return proxy;
   };
   /**
