@@ -53,6 +53,7 @@ import type { WidgetPart } from './css/cascade.js';
 import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
+import { transformText } from './layout/boxes.js';
 import { lineHeightMultiplier, lineHeightOf } from './layout/inline.js';
 import { frameOf } from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
@@ -189,6 +190,10 @@ export interface ControlRect {
    * it is not being edited, as a browser's field does.
    */
   textOverflow?: 'ellipsis' | `"${string}"`;
+  /** A `<select>`'s `text-transform`, which its options' labels are shown
+   *  and sized in (WPT's select-capitalize-sizing), where it is not
+   *  `none`. */
+  textTransform?: ComputedStyle['textTransform'];
   /** A text area's whose lines do not wrap: core's `textWrap: 'nowrap'`. */
   noWrap?: boolean;
   /** A text area's that draws no scrollbar: one whose `overflow-y` is
@@ -459,6 +464,10 @@ export function controlRectsOf(
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
           box.style.scrollbarWidth === 'none') && { noScrollbar: true }),
+      ...(box.replaced === 'select' &&
+        box.style.textTransform !== 'none' && {
+          textTransform: box.style.textTransform,
+        }),
       ...(box.replaced === 'file' &&
         fileButton(
           partOf?.(box.el, box.style, 'file-selector-button') ?? null,
@@ -1181,7 +1190,9 @@ export function measureControl(
           : Math.round(fieldLine(style, fonts));
       if (byContent && !empty) {
         const [option] = selectedOptions(el);
-        const label = option ? optionShown(option) : '';
+        const label = option
+          ? transformText(optionShown(option), style.textTransform)
+          : '';
         const text = textWidth(label, style, fonts, ch);
         if (styledField(kind, style)) {
           const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
@@ -1635,6 +1646,10 @@ function widestOf(
 ): number | null {
   if (!fonts) return null;
   const run = runOf(style);
+  // in the element's `text-transform`, as they are shown
+  if (style.textTransform !== 'none') {
+    texts = texts.map((text) => transformText(text, style.textTransform));
+  }
   try {
     let widest = 0;
     for (const text of texts) {

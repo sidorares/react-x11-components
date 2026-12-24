@@ -19,6 +19,8 @@ import {
   MATH_ROLES,
 } from '../../src/html/layout/math-boxes.js';
 import { mathFontScale } from '../../src/html/css/mathml.js';
+import { readsFace } from '../../src/html/css/cascade.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import { VALUE_NAMES, parseMathTable } from '../../src/html/math-table.js';
 import { FONTS, boxOf, findById, metric, render, view } from './harness.js';
 
@@ -74,6 +76,20 @@ test('math-depth scales a script by the face’s own fraction, or 0.71 a level',
   assert.equal(mathFontScale(0, 2, scales), 0.5);
   assert.ok(Math.abs(mathFontScale(1, 2, scales) - 0.5 / 0.7) < 1e-12);
   assert.ok(Math.abs(mathFontScale(0, 3, scales) - 0.5 * 0.71) < 1e-12);
+});
+
+test("a script sized by math-depth reads its parent's face, and is computed again as one arrives", async () => {
+  // its size is the parent's scaled by that face's MATH table, which a web
+  // font that comes after the first style changes (WPT's
+  // math-script-level-004): a style that reads it says so, as an `ex` does
+  const { node } = await render(
+    '<math><msup><mi id="b">x</mi><mi id="s">y</mi></msup></math>',
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  assert.ok(style('s').fontSize < style('b').fontSize, 'a script');
+  assert.equal(readsFace(style('s')), true);
 });
 
 test('a MATH table is read: constants, variants and assemblies', () => {
