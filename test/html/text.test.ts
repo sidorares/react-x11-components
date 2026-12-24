@@ -775,7 +775,12 @@ metric(
         '<p id="a"><u>sixteen</u></p>' +
         '<p id="b" style="font-size:40px"><u>forty ' +
         '<small style="font-size:10px">ten</small></u></p>' +
-        '<p id="c" style="font-size:9px"><u>nine</u></p>',
+        '<p id="c" style="font-size:9px"><u>nine</u></p>' +
+        // a block's line is drawn on the anonymous inline box around each
+        // block's own text, of that block's font, a span in it among it
+        // (WPT's text-decoration-subelements-004)
+        '<div style="font-size:40px;text-decoration:underline #ff0000">' +
+        '<p id="d" style="font-size:20px"><span>twenty</span> twenty</p></div>',
       600,
     );
     const el = view(node);
@@ -793,6 +798,15 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+    const twenty = rules('d');
+    assert.ok(twenty.length >= 1, 'the block underline is drawn');
+    for (const rule of twenty) {
+      assert.deepStrictEqual(
+        rule,
+        [1, 2],
+        'the paragraph’s, not the 40px box’s',
+      );
+    }
   },
 );
 
