@@ -388,6 +388,16 @@ test('a document made by a script is at about:blank', async () => {
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
 });
 
+test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
+  const out = await inPage(
+    `var d = new Document();
+     return [d instanceof XMLDocument, Object.getPrototypeOf(d) === Document.prototype,
+       d.contentType, d.createElement('DIV').localName,
+       document.implementation.createDocument(null, 'x') instanceof XMLDocument];`,
+  );
+  assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
+});
+
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
   // HTML 8.1.4.4: microtasks wait for the stack to empty. Speedometer's
   // TodoMVC web components app upgrades an app whose constructor appends a
