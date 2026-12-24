@@ -19854,6 +19854,7 @@ export class DomHost {
     // address to fetch
     if (
       url === 'about:srcdoc' &&
+      (how === 'traverse' || how === 'reload') &&
       frame.name === 'iframe' &&
       'srcdoc' in frame.attribs
     ) {

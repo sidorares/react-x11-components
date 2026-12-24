@@ -8736,11 +8736,14 @@ scroll at a document's load does not yet.
   its element is in (`_frameReferral`, `documentHolding`), which for a frame
   in a frame's document with no realm of its own is that document, never the
   page.
-  **`about:srcdoc` is no address**: a navigation that reaches
-  `navigateFrame` with it — the one the attribute starts, a step back to an
-  entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
-  was kept as the address to load and fetched, and the frame showed an
-  error page of no origin the page could read.
+  **`about:srcdoc` is no address**: a step back to an entry of it, and a
+  reload of it, that reach `navigateFrame` with it load the frame's
+  `srcdoc` (`_frameSent` cleared), where it was kept as the address to load
+  and fetched, and the frame showed an error page of no origin the page
+  could read. **But a page's own navigation to it is that error page**:
+  only the attribute, a traversal and a reload make a srcdoc document, and
+  a `location` or a `window.open()` of `about:srcdoc` is a network error
+  (WPT's about-srcdoc-navigation-blocked).
   A srcdoc document's realm is at its parent's address, which is its base
   and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
   as its location or `URL` asks `shownLocation`, and what resolves or
