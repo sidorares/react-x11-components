@@ -1353,6 +1353,8 @@ function deriveLook(
     mutedColor: String(theme.textMuted ?? '#7f8c8d'),
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
+    selection:
+      props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
     ...(((props as InternalHtmlProps)._preferredScheme ??
       props.preferredColorScheme) && {
@@ -1634,6 +1636,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.fontFamily,
       props.monoFamily,
       props.defaultColorScheme,
+      props.selectionColor,
       (props as InternalHtmlProps)._preferredScheme,
       props.preferredColorScheme,
     ],
@@ -1822,8 +1825,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [lifecycle.imageHeld],
   );
 
-  const selectionColor =
-    props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
+  const selectionColor = look.selection!;
 
   const viewProps: HtmlViewProps & {
     ref?: React.Ref<unknown>;
@@ -2235,10 +2237,18 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
+    viewless: (document, size, baseUrl, charset) => {
+      const page = nodeRef.current;
+      if (!page) return null;
+      const node = page.viewlessOf(document, size, baseUrl, charset);
+      return makeHtmlHandle({ current: node }, () => {});
+    },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
-      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
+      nodeRef.current?.fieldIndexAt(element, x, y) ??
+      null,
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
@@ -3385,13 +3395,14 @@ function useDocumentEvents(
       if (!onDomEvent || !down || !up) return true;
       const target = sharedAncestor(down, up);
       if (!target) return true;
-      // a disabled control hears no click (HTML 4.10.18.5)
-      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
-      // the others' click is a click of no default (UI Events 3.5)
+      // the others' click is a click of no default (UI Events 3.5), which
+      // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
         fire('auxclick', target, mouse(ev));
         return true;
       }
+      // a disabled control hears no click (HTML 4.10.18.5)
+      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (

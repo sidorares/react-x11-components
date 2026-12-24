@@ -715,6 +715,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -2610,6 +2611,55 @@ export class HtmlViewNode extends Node {
 
   private _props(): HtmlViewProps {
     return this.props as unknown as HtmlViewProps;
+  }
+
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
   }
 
   // --- units ----------------------------------------------------------------
@@ -11623,6 +11673,30 @@ export class HtmlViewNode extends Node {
     const local = this._toDocument(x, y, origin);
     const at = tree && this._unitsAt(local.x, local.y, origin);
     return tree && at !== null ? pointOfUnit(tree, at) : null;
+  }
+
+  /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
   }
 
   /**

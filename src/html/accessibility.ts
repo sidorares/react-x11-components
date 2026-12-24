@@ -20,6 +20,7 @@ import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import type { ComputedStyle } from './css/style.js';
 import {
   ARIA_DEFAULTS,
+  ARIA_DEFAULT_ELEMENTS,
   ARIA_ELEMENTS,
   attr,
   flatChildrenOf,
@@ -1042,6 +1043,13 @@ function labelledBy(el: Element): Element[] {
       top = host ? rootOf(host) : null;
     }
     return set.filter((target) => trees.has(rootOf(target)));
+  }
+  // what a custom element's internals were given, where the element says
+  // nothing of its own (HTML 4.13.7.6): its attribute goes over it, even
+  // one that names no element
+  const defaults = ARIA_DEFAULT_ELEMENTS.get(el)?.get('aria-labelledby');
+  if (defaults && attr(el, 'aria-labelledby') === undefined) {
+    return defaults.filter((target) => target.parent !== null);
   }
   const value = aria(el, 'aria-labelledby');
   if (value === undefined) return [];

@@ -734,6 +734,10 @@ export function installDom(
     'rangeSurround',
     'setAttr',
     'delAttr',
+    // an attribute `EXTRA_ATTRIBUTES` holds, which a custom element hears
+    // of as of any (`_customExtra`)
+    'extraSet',
+    'extraDelete',
     'setStyle',
     'setHtml',
     'adjacent',
@@ -3141,6 +3145,16 @@ export function installDom(
     }
     return dispatchNow(target, event);
   };
+  /** A mouse's events a disabled control stops on their way out of what it
+   *  holds: not a pointer's, and not `auxclick`, which every engine tells
+   *  a disabled control too. */
+  const BARRED_MOUSE = new Set([
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'click',
+    'dblclick',
+  ]);
   /** Event Timing 1's event types: what `performance.eventCounts` counts
    *  and what an `event` entry may be of. */
   const TIMED_EVENTS = new Set([
@@ -3183,6 +3197,13 @@ export function installDom(
   ]);
   const dispatchNow = (target: Any, event: Any): boolean => {
     const [path, clear] = pathOf(target, event);
+    // a user's mouse event at what a disabled control holds goes no
+    // further than what it was at, as Chromium has it: the control and
+    // what is around it hear nothing of it (whatwg/html#2368)
+    if (event._trusted && BARRED_MOUSE.has(event._type)) {
+      const at = path.findIndex((step, i) => i > 0 && mouseBarred(step.at));
+      if (at > 0) path.length = at;
+    }
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
@@ -10851,7 +10872,7 @@ export function installDom(
     treeEpoch: () => treeEpoch,
     rawHeard: () => rawUpdateHeard,
     secure: () => call('secureContext') === true,
-    disabled: (el) => el instanceof HTMLElement && isDisabled(el),
+    disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
   });
@@ -12215,11 +12236,25 @@ export function installDom(
       call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
     }
   };
+  /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
+   *  in one step, so a document's element can be replaced with another,
+   *  and else what it is replaced with put before its first sibling after
+   *  it that is not among what it is replaced with. Put in before and the
+   *  node taken out after, a document held two elements in between, which
+   *  is refused (WPT's color-scheme-should-apply-to-root). */
   const childReplace = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (!parent) return;
-    call('insert', parent, nodesFrom(items), node._id);
-    call('remove', node._id);
+    const moved = new Set<number>();
+    for (const item of items) if (item instanceof Node) moved.add(item._id);
+    let next = Number(call('next', node._id)) || 0;
+    while (next && moved.has(next)) next = Number(call('next', next)) || 0;
+    const replacement = nodesFrom(items);
+    if (call('parent', node._id) === parent) {
+      call('replace', parent, replacement, node._id);
+    } else {
+      call('insert', parent, replacement, next);
+    }
   };
 
   class CharacterData extends Node {
@@ -12659,7 +12694,10 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRegistry(shadowRegistryOf(this), this.host.ownerDocument);
+      return adoptedRootRegistry(
+        shadowRegistryOf(this),
+        this.host.ownerDocument,
+      );
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -15090,6 +15128,14 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // a root is the internals' only where its host was custom, or being
+      // made so, as it was attached (DOM 4.9, "attach a shadow root": its
+      // available to element internals), and a closed one attached before
+      // stays hidden from them after
+      const state = customOf.get(this)?.state;
+      if (state !== 'custom' && state !== 'precustomized') {
+        internalsUnavailable.add(root);
+      } else internalsUnavailable.delete(root);
       // what its slots are assigned is watched from now on, whether or not
       // a `slotchange` listener comes: one a constructor adds after it
       // gives the root its slots hears that change
@@ -16244,6 +16290,13 @@ export function installDom(
    *  `<fieldset>` around it. */
   const isDisabled = (el: Any): boolean =>
     FORM_TAGS.has(el._name) && !!call('disabled', el._id);
+  /** Whether an element is a disabled form control a mouse's events do not
+   *  reach: a form control, or a form-associated custom element, that is
+   *  disabled (HTML 4.10.18.5, whatwg/html#2368). */
+  const mouseBarred = (el: Any): boolean =>
+    el instanceof HTMLElement &&
+    (isDisabled(el) ||
+      (!!customOf.get(el)?.def?.formAssociated && el.matches(':disabled')));
   const FORM_TAGS = new Set([
     'button',
     'input',
@@ -18155,6 +18208,15 @@ export function installDom(
     'reset',
     'submit',
   ]);
+  /** The input types whose activation shows a picker (HTML 6.5.5). */
+  const PICKER_TYPES = new Set([
+    'color',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+  ]);
   /**
    * `showPicker()` (HTML 4.10.5.4, and 4.10.7 for a `<select>`): a control
    * that is not mutable is refused, so is a call no press or key of the
@@ -18178,6 +18240,18 @@ export function installDom(
       throw refused(
         `${iface}::showPicker() cannot be used on immutable controls.`,
         'InvalidStateError',
+      );
+    }
+    // in a frame of another origin than the top-level document's, none but
+    // a file's and a colour's (HTML 4.10.5.4, 4.10.7), before the gesture
+    // is asked about
+    if (
+      !(el._name === 'input' && (el.type === 'file' || el.type === 'color')) &&
+      call('sameOriginTop') !== true
+    ) {
+      throw refused(
+        `${iface}::showPicker() called from cross-origin iframe.`,
+        'SecurityError',
       );
     }
     if (!hasTransientActivation()) {
@@ -19090,7 +19164,9 @@ export function installDom(
       marked[marked.length - 1] ??
       (none || Number(select.getAttribute('size')) > 1
         ? null
-        : options.find((o) => !o.disabled));
+        : // an option's disabled state, an optgroup's around it through
+          // what wraps it as much as its own attribute
+          options.find((o) => !o.matches(':disabled')));
     return chosen ? [chosen] : [];
   };
 
@@ -21386,10 +21462,21 @@ export function installDom(
     defineBased();
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
-    // they upgrade, and are made, in the document it shows
-    const registry = globalRegistry(() => current);
+    // they upgrade, and are made, in the document it shows. One a document,
+    // since a registry is its document's: the window a frame's initial
+    // about:blank is navigated away from in place keeps none of it (WPT's
+    // custom-elements/registries/per-document)
+    const registries = new WeakMap<object, Any>();
     Object.defineProperty(win, 'customElements', {
-      get: () => registry,
+      get: () => {
+        const doc = current;
+        let registry = registries.get(doc);
+        if (!registry) {
+          registry = globalRegistry(() => doc);
+          registries.set(doc, registry);
+        }
+        return registry;
+      },
       configurable: true,
       enumerable: true,
     });
@@ -34701,9 +34788,21 @@ export function installDom(
       // calls `click()` for
       if (input?.type === 'file') {
         if (!isDisabled(input) && hasTransientActivation()) {
+          consumeActivation();
           call('pickFiles', input._id);
         }
         return true;
+      }
+      // and the others with a picker spend the activation as theirs shows
+      // (HTML 6.5.5, "show the picker, if applicable", step 3)
+      if (
+        input &&
+        PICKER_TYPES.has(input.type) &&
+        !isDisabled(input) &&
+        !input.hasAttribute('readonly') &&
+        hasTransientActivation()
+      ) {
+        consumeActivation();
       }
       // a submit button submits its form and a reset button resets it
       // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
@@ -35656,6 +35755,9 @@ export function installDom(
 
   // --- the document --------------------------------------------------------------
 
+  /** The URL each frame's document this realm runs was last read at while
+   *  it was its frame's (`Document.URL`). */
+  const DOCUMENT_URLS = new WeakMap<object, string>();
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
@@ -35829,12 +35931,22 @@ export function installDom(
       if (this._blank) return 'about:blank';
       if (this._ownUrl !== undefined) return this._ownUrl;
       // a frame's document this realm runs is at the frame's address: its
-      // first `about:blank`, or what it loaded
+      // first `about:blank`, or what it loaded — while it is the frame's
+      // document, and where it was after that, as a document's URL is its
+      // own (WPT's Window-document: the initial `about:blank` read the
+      // address the frame went on to)
       if (this !== document) {
         const frame = Number(call('frameElement', this._id));
-        if (frame) return String(call('frameLocation', frame));
+        if (frame) {
+          if (Number(call('frameDocument', frame)) !== this._id) {
+            return DOCUMENT_URLS.get(this) ?? 'about:blank';
+          }
+          const url = String(call('frameLocation', frame));
+          DOCUMENT_URLS.set(this, url);
+          return url;
+        }
       }
-      return String(call('location'));
+      return String(call('shownLocation'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -35848,7 +35960,9 @@ export function installDom(
         'Document parseHTMLUnsafe',
       );
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
-      const doc = wrap(Number(call('parseDocument', text, json)));
+      const doc = wrap(
+        Number(call('parseDocument', text, json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -35857,7 +35971,9 @@ export function installDom(
      *  with the default where no sanitizer is named. */
     static parseHTML(html: Any, options: Any = undefined): Any {
       const json = sanitizerJson(options, true, 'parseHTML');
-      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      const doc = wrap(
+        Number(call('parseDocument', str(html), json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -40005,6 +40121,10 @@ export function installDom(
     Object.defineProperty(SVGElement.prototype, name, property);
     Object.defineProperty(MathMLElement.prototype, name, property);
     Object.defineProperty(Document.prototype, name, property);
+    // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
+    if (type === 'slotchange') {
+      Object.defineProperty(ShadowRoot.prototype, name, property);
+    }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
@@ -41754,7 +41874,7 @@ export function installDom(
   const locationOwn: Any = {
     get href(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
     set href(v: Any) {
       isLocation(this, true);
@@ -41780,7 +41900,7 @@ export function installDom(
     },
     toString(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
   };
   /** `location`, over the host's address for the document: an immutable
@@ -41816,16 +41936,22 @@ export function installDom(
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(String(call('location')))?.[part] ?? '';
+        // a `srcdoc` document shows `about:srcdoc`, and has its parent's
+        // origin (`shownLocation`)
+        const at = part === 'origin' ? 'location' : 'shownLocation';
+        return urlParts(String(call(at)))?.[part] ?? '';
       },
       set(v: Any) {
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
+        // set against the address the document is at, which a `srcdoc`
+        // document's `about:srcdoc` is not
+        const at = String(call('location'));
         if (part === 'hash') {
-          const to = hashTarget(this.href, v);
+          const to = hashTarget(at, v);
           if (to !== null) navigateDocument(to, false);
         } else {
-          const url = new URL(this.href);
+          const url = new URL(at);
           (url as Any)[part] = v;
           this.href = url.href;
         }
@@ -43498,8 +43624,14 @@ export function installDom(
           'blob',
           kind,
           false,
-          (bytes: Uint8Array) =>
-            new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
+          // its type is the MIME type its headers come to (Fetch 5, "package
+          // data", "get the MIME type"), serialized, where it took the
+          // header's values as they were joined: `, text/plain` for an empty
+          // one and `text/plain` (WPT's fetch/content-type/response)
+          (bytes: Uint8Array) => {
+            const mime = extractMime(this.headers.get('content-type') ?? null);
+            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+          },
         );
       },
       bytes(this: Any) {
@@ -44892,6 +45024,9 @@ export function installDom(
     headers.set('content-type', serializeMime(record));
   };
 
+  /** How long after `send()` an XMLHttpRequest's request may leave before
+   *  its timeout counts from when it left (`_armTimeout`). */
+  const XHR_HELD_MS = 10;
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -45241,6 +45376,15 @@ export function installDom(
       const controller = new AbortController();
       this._controller = controller;
       this._sentAt = now();
+      this._wentAt = Infinity;
+      setTimer(
+        () => {
+          if (attempt === this._attempt) this._wentAt = now();
+        },
+        0,
+        [],
+        false,
+      );
       this._progress('loadstart', { loaded: 0, total: 0 });
       if (!this._uploadDone && this._uploadHeard) {
         this._uploadProgress('loadstart', 0, length);
@@ -45293,12 +45437,22 @@ export function installDom(
           if (attempt !== this._attempt || this.readyState !== 2) {
             return undefined;
           }
-          // the body's length is what its header says, as it came, so a
-          // compressed body counts its compressed bytes (step 11.8)
+          // the body's length is what its header says, as it came (step
+          // 11.8). A compressed body is handed over decoded, so its bytes
+          // as they arrive cannot be counted against that length: such a
+          // body says no total, and counts what it decodes to, as XHR's
+          // progress tests allow a browser that cannot count the bytes on
+          // the wire to
           const said = /^\s*(\d+)\s*$/.exec(
             response.headers.get('content-length') ?? '',
           );
-          const total = said ? Number(said[1]) : 0;
+          const coding = str(response.headers.get('content-encoding') ?? '')
+            .trim()
+            .toLowerCase();
+          const total =
+            said && (coding === '' || coding === 'identity')
+              ? Number(said[1])
+              : 0;
           const reader = response.body?.getReader?.();
           const ended = () => this._receivedAll(attempt, total);
           if (!reader) {
@@ -45361,6 +45515,9 @@ export function installDom(
     _uploadDone = true;
     _timedOut = false;
     _sentAt = 0;
+    /** When the thread first turned from the task that called `send()`,
+     *  which is when its request could leave. */
+    _wentAt = 0;
     _timer = 0;
     /** How much of the body the last `progress` told of, -1 for none. */
     _toldLoaded = -1;
@@ -45376,7 +45533,14 @@ export function installDom(
       this._timer = setTimer(
         () => {
           // what the network said while a long task held the thread is
-          // heard before the clock is believed
+          // heard before the clock is believed. And the network is this
+          // thread's: a request a long task held from leaving left only as
+          // the task ended, where a browser's network thread sent it at
+          // `send()`, so its timeout counts from then (WPT's
+          // xhr-timeout-longtask)
+          const held = Number.isFinite(this._wentAt)
+            ? this._wentAt - this._sentAt
+            : 0;
           this._timer = setTimer(
             () => {
               if (attempt !== this._attempt || !this._sent) return;
@@ -45386,7 +45550,9 @@ export function installDom(
               this._controller = null;
               this._fail('timeout');
             },
-            0,
+            held > XHR_HELD_MS
+              ? Math.max(0, this._wentAt + this._timeout - now())
+              : 0,
             [],
             false,
           );
@@ -60373,7 +60539,20 @@ export function installDom(
         made
           ? JSON.stringify(
               made._entries.map(([n, v]: [string, Any]) =>
-                v instanceof File ? [n, v.name, 1] : [n, v, 0],
+                !(v instanceof File)
+                  ? [n, v, 0]
+                  : hostIdOf(v)
+                    ? [n, v.name, 1]
+                    : // one the page made, which no control chose: its
+                      // type and its bytes go with it
+                      [
+                        n,
+                        v.name,
+                        1,
+                        v.type,
+                        v.lastModified,
+                        base64OfBytes(v._bytes),
+                      ],
               ),
             )
           : undefined,
@@ -62399,22 +62578,52 @@ export function installDom(
     if (takesNotes) takeReactions();
     return copy;
   };
-  /** A registry as adoption leaves it (DOM 4.5, "adopt"): a global one
-   *  made in another document is the global one of the document it is in
-   *  now, or none where that document's is scoped; a scoped one stays. */
-  const adoptedRegistry = (registry: Any, doc: Any): Any => {
+  /** The effective global registry an adopted element takes (DOM 4.5,
+   *  "adopt"): its parent's registry where that is a global one, and none
+   *  where it is scoped or null — an element's, a shadow root's, or the
+   *  document's it is in now, which is the one the node the adoption moved
+   *  takes, since it was out of its parent as it went. */
+  const effectiveGlobalAround = (el: Any): Any => {
+    // the node an adoption moved was out of its parent as it went
+    const parent = call('adoptedAlone', el._id) === true ? null : el.parentNode;
+    let registry: Any;
+    if (parent instanceof Element) registry = registryOf(parent);
+    else if (parent instanceof ShadowRoot) {
+      const kept = shadowRegistries.get(parent);
+      registry = isGlobalRegistry(kept)
+        ? documentRegistryOf(parent.host.ownerDocument)
+        : kept === undefined && call('shadowRegistryNull', parent._id) !== true
+          ? documentRegistryOf(parent.host.ownerDocument)
+          : null;
+    } else registry = documentRegistryOf(el.ownerDocument);
+    return isGlobalRegistry(registry) ? registry : null;
+  };
+  /** A shadow root's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the global one of the document
+   *  it is in now, or none where that document's is scoped; a scoped one
+   *  stays. */
+  const adoptedRootRegistry = (registry: Any, doc: Any): Any => {
     if (!registry || registryStates.get(registry)?.scoped) return registry;
     const now = documentRegistryOf(doc);
     if (now === registry) return registry;
-    return now && !registryStates.get(now)?.scoped ? now : null;
+    return isGlobalRegistry(now) ? now : null;
+  };
+  /** An element's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the effective global one around the
+   *  element now (`effectiveGlobalAround`); a scoped one stays. */
+  const adoptedRegistry = (registry: Any, el: Any): Any => {
+    if (!registry || registryStates.get(registry)?.scoped) return registry;
+    if (documentRegistryOf(el.ownerDocument) === registry) return registry;
+    return effectiveGlobalAround(el);
   };
   const registryOf = (el: Any): Any => {
     const pinned = pinnedRegistryOf(el);
-    if (pinned !== null) return adoptedRegistry(pinned, el.ownerDocument);
+    if (pinned !== null) return adoptedRegistry(pinned, el);
     const was = noneIn.get(el);
     if (!was || was === el.ownerDocument) return null;
-    const now = documentRegistryOf(el.ownerDocument);
-    const registry = isGlobalRegistry(now) ? now : null;
+    // an element with none takes, adopted, its parent's effective global
+    // registry: none, in a shadow root that keeps none
+    const registry = effectiveGlobalAround(el);
     pinRegistry(el, registry);
     return registry;
   };
@@ -62707,7 +62916,7 @@ export function installDom(
     }
   };
   const noteReactions = (log: Any[][]): void => {
-    for (const [kind, id, a, b, c] of log) {
+    for (const [kind, id, a, b, c, d] of log) {
       if (kind === 's') {
         associateConnected(id, wrap(a));
         continue;
@@ -62732,7 +62941,8 @@ export function installDom(
         } else if (kind === 'a') {
           enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
         } else if (kind === 't') {
-          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
+          // the namespace of one `EXTRA_ATTRIBUTES` holds (`_customExtra`)
+          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, d ?? null]);
         }
       } else if (
         (kind === 'c' || kind === 'u') &&
@@ -63235,7 +63445,14 @@ export function installDom(
     get(name: Any): Any {
       return stateOf(this).definitions.get(str(name))?.ctor;
     }
+    /** HTML 4.13.4, `getName()`: its argument a `CustomElementConstructor`,
+     *  which Web IDL refuses where it is not callable. */
     getName(ctor: Any): string | null {
+      if (typeof ctor !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'Function'.",
+        );
+      }
       return stateOf(this).byCtor.get(ctor)?.name ?? null;
     }
     whenDefined(name: Any): Promise<Any> {
@@ -63395,7 +63612,8 @@ export function installDom(
     }
     // the element's own, closed or open (HTML 4.13.7.4)
     get shadowRoot(): Any {
-      return wrap(Number(call('shadowRoot', this._el._id, true)));
+      const root = wrap(Number(call('shadowRoot', this._el._id, true)));
+      return root && internalsUnavailable.has(root) ? null : root;
     }
     get states(): Any {
       return this._states;
@@ -63546,6 +63764,9 @@ export function installDom(
   // default semantics, which no content attribute holds, each null until
   // a page sets it
   const internalsAria = new WeakMap<object, Map<string, Any>>();
+  /** The shadow roots `attachShadow` attached while their host was neither
+   *  custom nor being made so, which its internals do not reveal. */
+  const internalsUnavailable = new WeakSet<object>();
   const internalsAriaOf = (self: Any): Map<string, Any> => {
     if (!(self instanceof ElementInternals)) {
       throw new TypeError('Illegal invocation');
@@ -63601,8 +63822,13 @@ export function installDom(
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
+        // and the host, whose name computation reads them where the
+        // element says nothing of its own
+        const id = nodeStateOf(this._el)?.id;
+        const attr = `aria-${name.slice(4, -8).toLowerCase()}`;
         if (v === null || v === undefined) {
           map.delete(name);
+          if (id !== undefined) call('ariaElements', id, attr, null, true);
           return;
         }
         const items = [...v];
@@ -63610,6 +63836,15 @@ export function installDom(
           if (!(item instanceof Element)) throw ARIA_ELEMENT_ERROR(name);
         }
         map.set(name, Object.freeze(items));
+        if (id !== undefined) {
+          call(
+            'ariaElements',
+            id,
+            attr,
+            items.map((el: Any) => idOf(el)).join(','),
+            true,
+          );
+        }
       },
       enumerable: true,
       configurable: true,
@@ -64193,6 +64428,10 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+      }
+      // a frame's document the page runs is drawn by a view of its own,
+      // which answers for its selection as the page's answers for the page's
+      {
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
@@ -64201,8 +64440,8 @@ export function installDom(
         // tree, and a range in one keeps its own text
         if (
           r &&
-          r.startContainer.getRootNode() === document &&
-          r.endContainer.getRootNode() === document
+          r.startContainer.getRootNode() === this._doc &&
+          r.endContainer.getRootNode() === this._doc
         ) {
           const drawn = call(
             'selectionText',
@@ -71677,7 +71916,12 @@ export function installDom(
       outerScripts.length = 0;
       outerMuted.length = 0;
     }
-    document._current = script ? wrap(script) : null;
+    // a script whose root is a shadow root, as it runs, is no document's
+    // `currentScript` (HTML 4.12.1.1, "execute the script element"), and one
+    // taken out of its shadow tree before it ran is
+    const el = script ? wrap(script) : null;
+    document._current =
+      el && !(el.getRootNode() instanceof ShadowRoot) ? el : null;
     namesUnheard = muted === true;
     return true;
   });
@@ -72258,6 +72502,9 @@ export function installDom(
           return false;
         }
         target = POINTERS.clicked(target);
+        // a disabled control hears no click of a mouse's, and no double
+        // click (HTML 4.10.18.5)
+        if (e.type !== 'auxclick' && mouseBarred(target)) return false;
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
         // the mouse's where a press made it, and no pointer's where the
