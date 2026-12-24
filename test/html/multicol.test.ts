@@ -1513,6 +1513,42 @@ metric(
   },
 );
 
+test('what overflows a positioned box past its containing block in the columns hangs out of a column whole where it cannot break, and what follows starts the next', async () => {
+  // WPT's css-break/tall-content-inside-constrained-block-004: a box
+  // positioned in a block 25px tall at the first column's foot, holding
+  // two boxes that cannot break, 50px and 100px. What it holds past the
+  // block is overflow: the first stays in the first column, hanging out of
+  // it, the second starts the second column, and the box, which its
+  // content sets the height of, ends there
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;column-fill:auto;height:75px;' +
+      'width:100px"><div style="height:50px"></div>' +
+      '<div style="position:relative;height:25px">' +
+      '<div id="a" style="position:absolute;width:100%">' +
+      '<div id="c1" style="contain:size;height:50px"></div>' +
+      '<div id="c2" style="contain:size;height:100px"></div></div></div></div>',
+  );
+  const el = view(node);
+  const c1 = boxOf(el, 'c1');
+  const c2 = boxOf(el, 'c2');
+  assert.deepStrictEqual(
+    [c1.x, c1.y, c1.height, c2.x, c2.y, c2.height],
+    [0, 50, 50, 50, 0, 100],
+  );
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(el, 'a') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 50, 25],
+      [50, 0, 75],
+    ],
+  );
+});
+
 test('an absolutely positioned box whose containing block is broken across columns is laid out unbroken and cut into them, and sees an anchor in them unbroken', async () => {
   // CSS Fragmentation 3; CSS Anchor Positioning 1, 2: a box inside the
   // fragmentation context sees its anchor as unfragmented, and can be
