@@ -5453,10 +5453,11 @@ class Builder {
     // An element whose `content` is one image is replaced by it (CSS
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
-    // a frame and a drawing keep what they are, as Blink's do.
+    // a frame and a drawing keep what they are, as Blink's do, but for an
+    // image button, which Blink lays out as the image it shows
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img') &&
+      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
