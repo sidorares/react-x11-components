@@ -39856,6 +39856,13 @@ export function installDom(
   /** Whether a document is one its frame has gone from: unloaded, or
    *  another document shown in its place. A frame whose document this realm
    *  cannot reach, a sandbox's, is not taken to have left it. */
+  /** Whether a frame still in the document holds a document, of any origin
+   *  or none: one a script made has no frame, and one whose frame was taken
+   *  out has lost its navigable (HTML 7.2.3). */
+  const framedDocument = (doc: Any): boolean => {
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    return !!frame && frame.isConnected;
+  };
   const leftByFrame = (doc: Any): boolean => {
     if (doc._unloaded) return true;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -60565,8 +60572,21 @@ export function installDom(
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
+    // and so does one in a document with no browsing context, one a script
+    // made, and an `<area>` in no document (step 1's "cannot navigate"): an
+    // `<a>` out of the document is still followed. A document has one where
+    // a frame in the document holds it, which is asked of the frame and not
+    // of its window: a sandbox's frame has a document this realm runs and
+    // no window of this realm's to reach
     const owner = anchor.ownerDocument;
-    if (owner && owner !== document && leftByFrame(owner)) return false;
+    if (
+      owner &&
+      owner !== document &&
+      (!framedDocument(owner) || leftByFrame(owner))
+    ) {
+      return false;
+    }
+    if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement

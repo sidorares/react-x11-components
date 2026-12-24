@@ -15185,6 +15185,33 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
+  // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
+  // activation-behavior.window): an <a> in no document still goes. Every
+  // one of them went
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       const r = [];
+       const go = (link, hash) => {
+         history.replaceState(null, '', location.pathname);
+         link.href = '#' + hash;
+         link.click();
+         r.push(location.hash || '-');
+       };
+       go(document.createElement('a'), 'a');
+       go(document.createElement('area'), 'area');
+       const other = document.implementation.createDocument('', '');
+       const ns = 'http://www.w3.org/1999/xhtml';
+       go(other.createElementNS(ns, 'a'), 'otherA');
+       go(other.createElementNS(ns, 'area'), 'otherArea');
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '#a - - -', doc.logs.join('\n'));
+});
+
 test('a control in a link that handles nothing leaves the click to the link', async () => {
   // as every engine has it (whatwg/html#10032; WPT's
   // controls-inside-link-activation.tentative): a button with no form, or
