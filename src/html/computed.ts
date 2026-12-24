@@ -1016,7 +1016,24 @@ function fontText(
 function listStyleTypeText(type: string): string {
   return type.startsWith('"')
     ? `"${type.slice(1).replace(/[\\"]/g, '\\$&')}"`
-    : type;
+    : counterStyleText(type);
+}
+
+/** A counter style's name as it computes: a `symbols()` as its type and
+ *  strings, written as CSS writes them, its default `symbolic` left out
+ *  (CSS Counter Styles 3, 6.1), where its name keeps them as JSON
+ *  (`symbolsFunction`). */
+function counterStyleText(name: string): string {
+  const m = /^symbols\((\w+) (\[.*\])\)$/.exec(name);
+  if (!m) return name;
+  let strings: string[];
+  try {
+    strings = JSON.parse(m[2]) as string[];
+  } catch {
+    return name;
+  }
+  const type = m[1] === 'symbolic' ? '' : `${m[1]} `;
+  return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
 /** `display` as the author wrote it, where the box tree reads it as
@@ -1671,7 +1688,9 @@ function cssomAt(
       typeof style.verticalAlign === 'string'
         ? style.verticalAlign
         : len(style.verticalAlign, scale),
-    'font-stretch': `${num(style.fontStretch)}%`,
+    // the longhand, which `font-stretch` is a legacy name of (CSS Fonts 4,
+    // 3.3): the alias reads it and is no item of the list
+    'font-width': `${num(style.fontStretch)}%`,
     'view-transition-name': style.viewTransitionName,
     'view-transition-class': style.viewTransitionClass,
     'view-transition-scope': style.viewTransitionScope,
@@ -2284,15 +2303,17 @@ function contentItemsText(content: ContentItem[]): string {
           return stringText(item.text);
         case 'url':
           return urlText(item.url);
+        case 'gradient':
+          return item.image.text;
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
           return item.style === 'decimal'
             ? `counter(${item.name})`
-            : `counter(${item.name}, ${item.style})`;
+            : `counter(${item.name}, ${counterStyleText(item.style)})`;
         case 'counters':
           return `counters(${item.name}, ${stringText(item.separator)}${
-            item.style === 'decimal' ? '' : `, ${item.style}`
+            item.style === 'decimal' ? '' : `, ${counterStyleText(item.style)}`
           })`;
         default:
           return item.kind;
@@ -2894,6 +2915,10 @@ function radiusText(style: ComputedStyle, scale: number): string {
   const across = style.borderRadius.map((r) => len(r, scale));
   if (!style.borderRadiusY) return shortest(across);
   const down = style.borderRadiusY.map((r) => len(r, scale));
+  // radii down that are the radii across say nothing (CSSOM 6.7.2), as an
+  // animation from `20px` makes them where it runs them as numbers (WPT's
+  // group-children-animations)
+  if (down.every((d, i) => d === across[i])) return shortest(across);
   return `${shortest(across)} / ${shortest(down)}`;
 }
 
@@ -3229,8 +3254,6 @@ const SHORTHANDS: Record<string, Composer> = {
   'font-variant-position': (_, style) => fontVariantPartText(style, 'position'),
   // the longhands `font` sets that no text is set by here, at what they
   // computed to (`unsaidText`) or their initial values
-  // CSS Fonts 4's name for `font-stretch`
-  'font-width': (_, style) => `${num(style.fontStretch)}%`,
   'font-variant-east-asian': (_, style) =>
     style.fontUnsaidText['font-variant-east-asian'] ?? 'normal',
   'font-variant-alternates': (_, style) =>

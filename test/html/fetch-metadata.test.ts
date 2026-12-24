@@ -10,6 +10,7 @@ import {
   plainSite,
   trustworthy,
 } from '../../src/html/fetch-metadata.js';
+import type { ResourceClock } from '../../src/html/resource-timing.js';
 import { HtmlNetwork } from '../../src/html/network.js';
 import type { HtmlTransport } from '../../src/html/network.js';
 import { keepingFetchMode } from '../../src/html/undici.js';
@@ -415,6 +416,100 @@ test("an <object>'s request is made once, for the image the store asks for and t
   assert.equal(sent.length, 2);
 });
 
+test("the second asker of an <object>'s shared request is timed through the redirects it went through, where it saw the final hop alone", async () => {
+  // WPT's resource-timing response-status-code.cross-origin-redirect: the
+  // frame's entry said the final status where a redirect through another
+  // origin makes it 0
+  const network = new HtmlNetwork({
+    fetch: async (url) =>
+      url.endsWith('/start')
+        ? new Response(null, {
+            status: 302,
+            headers: { location: 'https://b.example/end' },
+          })
+        : new Response('<p>hi', { headers: { 'content-type': 'text/html' } }),
+  });
+  const clock: ResourceClock = { start: 0, hops: [] };
+  await network.resource(
+    'https://a.example/start',
+    'image',
+    PAGE,
+    undefined,
+    undefined,
+    undefined,
+    { element: new Element('object', {}), timing: clock },
+  );
+  const told: string[] = [];
+  await network.request(
+    {
+      url: 'https://a.example/start',
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+      nextHop: (to: string) => {
+        told.push(to);
+        return to;
+      },
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    clock.hops.map((hop) => hop.url),
+    ['https://a.example/start', 'https://b.example/end'],
+  );
+  assert.deepEqual(told, ['https://b.example/end']);
+});
+
+test("an <object>'s navigation to a download is not read whole to share it, so cancelling it leaves the rest unsent", async () => {
+  // WPT's iframe_sandbox_navigation_download_block_downloads: the server
+  // marks a download done once it has sent all of it, and read whole for a
+  // second asker, a download the sandbox refused was sent to its end
+  let finished = false;
+  const network = new HtmlNetwork({
+    fetch: async () => {
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((r) => setTimeout(r, 20));
+          controller.enqueue(new Uint8Array([10]));
+          if (++sent === 10) {
+            finished = true;
+            controller.close();
+          }
+        },
+      });
+      return new Response(body, {
+        headers: {
+          'content-type': 'text/html',
+          'content-disposition': 'attachment',
+        },
+      });
+    },
+  });
+  const answer = await network.request(
+    {
+      url: 'https://b.example/download',
+      method: 'GET',
+      headers: [],
+      body: null,
+      stream: true,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  // the host refuses the download at its first chunk
+  for await (const _ of answer.chunks ?? []) break;
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(finished, false);
+});
+
 test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Access: none, and nothing else does', async () => {
   // WPT's fetch/metadata/generated: an image of another site's, a fetch of
   // one with credentials included, a frame's document
@@ -451,4 +546,52 @@ test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Acces
     source: { origin: 'https://a.example', user: false },
   });
   assert.equal(access('https://b.example/top'), undefined);
+});
+
+test("a form's POST a redirect through another origin tainted says Origin: null at the hops after, and one that never left keeps its origin", async () => {
+  const seen = new Map<string, Record<string, string>>();
+  const routes: Record<string, string> = {
+    'https://a.example/out': 'https://b.example/r',
+    'https://b.example/r': 'https://a.example/back',
+    'https://a.example/stay': 'https://a.example/stayed',
+  };
+  const fetch: HtmlTransport = async (url, init) => {
+    seen.set(url, { ...init.headers });
+    const to = routes[url];
+    if (to) {
+      return new Response(null, { status: 308, headers: { location: to } });
+    }
+    return new Response('<!doctype html>', {
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+  const network = new HtmlNetwork({ fetch });
+  const post = (url: string) =>
+    network.request(
+      {
+        url,
+        method: 'POST',
+        headers: [['content-type', 'application/x-www-form-urlencoded']],
+        body: 'a=1',
+        mode: 'navigate',
+        destination: 'iframe',
+        credentials: 'include',
+      },
+      'https://a.example/page',
+      new AbortController().signal,
+    );
+  await post('https://a.example/out');
+  assert.deepEqual(
+    [
+      'https://a.example/out',
+      'https://b.example/r',
+      'https://a.example/back',
+    ].map((u) => seen.get(u)?.origin),
+    ['https://a.example', 'https://a.example', 'null'],
+  );
+  await post('https://a.example/stay');
+  assert.equal(
+    seen.get('https://a.example/stayed')?.origin,
+    'https://a.example',
+  );
 });
