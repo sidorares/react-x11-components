@@ -5663,3 +5663,20 @@ test('flex-wrap and flex-flow read balance back as Chrome does', async () => {
     assert.strictEqual(read(`f${i}`, 'flex-flow'), want, v),
   );
 });
+
+test('an item of a -webkit-box shrinks to it with no automatic minimum, but a fieldset', async () => {
+  // Blink's legacy box shrinks an image or a field as it shrinks a block
+  // (WPT's compat/webkit-box-item-shrink-001)
+  const item =
+    'display: block; -webkit-box-flex: 1; border: 0; padding: 0; margin: 0';
+  const { node } = await render(
+    `<div style="display: -webkit-box; width: 50px; height: 50px"><input id="f" style="${item}; width: 200px"></div>` +
+      `<div style="display: -webkit-box; width: 50px; height: 50px"><img id="i" style="${item}" width="300" height="100"></div>`,
+    400,
+  );
+  const el = view(node);
+  const width = (id: string) =>
+    el.elementRect(findById(el.document, id)!)!.width;
+  assert.strictEqual(width('f'), 50);
+  assert.strictEqual(width('i'), 50);
+});

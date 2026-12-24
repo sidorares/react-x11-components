@@ -1991,7 +1991,8 @@ test(":target is the element the fragment of the document's URL names, and moves
     '<style>p { color: #000000 } :target { color: #00ff00 } ' +
     'section:not(:target) b { color: #0000ff }</style>' +
     '<p id="a">a</p><p><a id="n" name="b">b</a></p>' +
-    '<p id="caf\u00e9">c</p><section id="s"><b id="x">x</b></section>' +
+    '<p id="caf\u00e9">c</p><p id="\ufffd">r</p>' +
+    '<section id="s"><b id="x">x</b></section>' +
     '<img src="i.png" alt="i">';
   const asked: string[] = [];
   const doc = (baseUrl: string | null) =>
@@ -2018,7 +2019,9 @@ test(":target is the element the fragment of the document's URL names, and moves
       .color;
   };
   const green = (): string[] =>
-    ['a', 'n', 'caf\u00e9', 's'].filter((id) => color(id) === '#00ff00');
+    ['a', 'n', 'caf\u00e9', '\ufffd', 's'].filter(
+      (id) => color(id) === '#00ff00',
+    );
   assert.deepStrictEqual(green(), []);
   assert.strictEqual(color('x'), '#0000ff');
   const cascade = (el() as unknown as { _cascade: unknown })._cascade;
@@ -2038,6 +2041,9 @@ test(":target is the element the fragment of the document's URL names, and moves
   // percent-decoded where it names nothing as written
   await act(() => result.rerender(doc('https://x.test/page#caf%C3%A9')));
   assert.deepStrictEqual(green(), ['caf\u00e9']);
+  // and bytes that are no UTF-8 come to U+FFFD (HTML 7.4.6.3, step 2)
+  await act(() => result.rerender(doc('https://x.test/page#%C2')));
+  assert.deepStrictEqual(green(), ['\ufffd']);
   await act(() => result.rerender(doc('https://x.test/page#s')));
   assert.deepStrictEqual(green(), ['s']);
   assert.notStrictEqual(color('x'), '#0000ff');

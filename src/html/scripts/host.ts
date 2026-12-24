@@ -121,6 +121,7 @@ import {
   PLACEHOLDER_SIZE,
   MEDIA_CUES,
   attachShadow,
+  decodeFragment,
   placeholderSize,
   parseFragment,
   applyPatchesIn,
@@ -5668,6 +5669,10 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
+  /** Hands this realm the global of a frame beside its own, by its id in the
+   *  parent's document, where the two are of one origin-domain
+   *  (`ScriptRunner`, the `siblingGlobal` op). */
+  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -9285,6 +9290,14 @@ export class DomHost {
       function () {
         this._s.screenReaders.add(this);
         return (this._screenSeen = this._screenOrientation());
+      },
+    ],
+    // a fragment percent-decoded as a URL's indicated part is matched
+    // (`decodeFragment`), where `decodeURIComponent` throws
+    [
+      'decodeFragment',
+      function (op, a) {
+        return decodeFragment(text(a));
       },
     ],
     // --- the tree
@@ -16292,6 +16305,29 @@ export class DomHost {
         return frame instanceof Element
           ? this._parentFrames().indexOf(frame)
           : -1;
+      },
+    ],
+    // a frame beside this document's, by its id in the parent's document,
+    // whose realm is of this one's origin-domain: its global handed to this
+    // realm (`handSibling`), and false where it is none
+    [
+      'siblingGlobal',
+      function (op, a) {
+        return this.handSibling?.(Number(a)) ?? false;
+      },
+    ],
+    // the first frame of the parent's document its navigable's name says,
+    // by its index among them, else -1 (`named` of a parent of another
+    // origin's)
+    [
+      'parentFrameNamed',
+      function (op, a) {
+        const name = text(a);
+        const parent = this.frameParent;
+        if (!name || !parent) return -1;
+        return this._parentFrames().findIndex(
+          (frame) => parent.frameName(frame) === name,
+        );
       },
     ],
     [
@@ -24056,7 +24092,14 @@ export class DomHost {
         if (!scope.has(name)) scope.set(name, at.attribs[name]);
       }
     }
-    if (context instanceof Element && context.namespace !== undefined) {
+    // the default namespace in scope is the context's own where it has no
+    // prefix, and an ancestor's `xmlns` where it has one (DOM's "locate a
+    // namespace" for null): `html:span` under `xmlns="x"` reads `<b/>` as x's
+    if (
+      context instanceof Element &&
+      context.namespace !== undefined &&
+      !context.name.includes(':')
+    ) {
       scope.set('xmlns', namespaceOf(context));
     }
     const declared = [...scope]

@@ -5565,6 +5565,10 @@ the form's document under its Trusted Types and CSP checks: handed to the
 host, it ran nowhere. A link or a form whose target is its own window's
 name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
 another window, its `javascript:` URL went past those checks.
+A target that holds an ASCII tab or newline and a `<` is `_blank` (HTML
+4.6.5, step 3), which three readers ask, the realm's `linkTargetOf`,
+`linkTarget` and a submission's: **anything new that reads an element's
+target ends in `targetChecked`**, or its copy in the facade.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -8225,6 +8229,9 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+  Of this realm's origin-domain the window is the frame's own global,
+  handed at each reach (`siblingGlobal`, the runner's `handSibling`), so
+  `document.domain` parts the two and joins them as it moves.
 - **And its top is the host's to say** (`ScriptRunner.linkTop`,
   `__linkTop`): a window of another origin says nothing of what is above it,
   so behind a parent of another origin that is not the top, the parent's
@@ -8642,6 +8649,15 @@ closes a way out a DOM binding opens by accident:
   past the other's check (`setParsedHtml`), since a second check refuses the
   string a policy made and tells the default policy the other sink's name,
   as `createContextualFragment` over `innerHTML` did.
+- **An `…HTMLUnsafe` insertion's options are vetted before its markup**
+  (`parserOptions`, Trusted Types' parser options): a
+  `TrustedHTMLParserOptions` a policy's `createParserOptions` made is taken
+  as it is, and where Trusted Types are required anything else goes to the
+  default policy's `createParserOptions`, handed the type and the sink,
+  before any check of the place. With none, options that sanitize or run
+  scripts are a `TypeError`. Vetted options vet the markup with them, so no
+  `createHTML` is asked of it. **Anything new that parses markup with
+  options a page hands in goes through `parserOptions` first.**
 - **An attribute is a sink by its namespace and its local name as kept**
   (`_trustedAttrValue`, Trusted Types' "get Trusted Types-compliant
   attribute value"): one in another namespace, or one `setAttributeNS`
@@ -11153,6 +11169,12 @@ reads.
 half-way point, and anything that reads one of them for a page goes through
 `svgComputed`, which brings the element to the time a page sought
 (`_styledNow`).
+A CSS transition of one runs there too (`_svgTransitions`), from what a
+page last read of the element to what it reads now, since no style change
+is kept: so **it is what a page reads, and nothing draws it**, and a change
+nobody read before is no transition.
+A colour of a space of its own keeps it as it computes (`colorComputed`),
+and one interpolated with it runs in Oklab and reads back as `oklab()`.
 
 **What is inside an inline `<svg>` has no boxes, and a cascade of its
 own.** An `<svg>` is one replaced box, so the builder never reaches a

@@ -811,6 +811,29 @@ test('a link names a window, and a form posts into one', async () => {
   assert.equal(await s.until('name'), 'side true');
 });
 
+test('a link whose target holds a newline and a < opens a tab with no name, as _blank', async () => {
+  // HTML 4.6.5, "get an element's target", step 3 (WPT's
+  // dangling-markup-window-name): it is markup left open, which a name would
+  // read on to, so it is `_blank`
+  const s = await scene(
+    page(`
+      addEventListener('mousedown', () => {
+        const a = document.createElement('a');
+        a.href = '${APP}a';
+        a.target = '\\n<side';
+        document.body.append(a);
+        a.click();
+      });
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.when(() => s.tabs.length > 0, 'no tab opened');
+  assert.deepEqual(s.tabs, [`${APP}a`]);
+  assert.equal(s.popups.length, 0);
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`
@@ -2241,6 +2264,41 @@ test('document.domain set by both hands the frame its page: the search that find
   );
   const found = await s.until(`[frame ${SUB}side] attacked`);
   assert.match(found, /^false \[.*plain:global.*\]$/, found);
+});
+
+test('two frames of one origin behind a page of another reach each other through it, and part as document.domain parts them', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a window this realm reaches
+  // by its parent of another origin (WPT's document_domain_access_details)
+  const s = await scene(
+    page(`
+      // frame one reads frame two once two has loaded, which tells the page
+      addEventListener('message', () => frames.one.postMessage('ready', '*'));
+      for (const name of ['one', 'two']) {
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}' + name;
+        f.name = name;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}one`]: page(`
+        addEventListener('message', (e) => {
+          if (e.data !== 'ready') return;
+          const read = () => {
+            try { return parent.two.secret; } catch (error) { return error.name; }
+          };
+          const before = read();
+          document.domain = 'provider.test';
+          console.log('sibling', before, read());
+        });
+      `),
+      [`${PROVIDER}two`]: page(`${VICTIM} parent.postMessage('two', '*');`),
+    },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}one] sibling`),
+    'victim-secret SecurityError',
+  );
 });
 
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {

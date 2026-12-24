@@ -34,6 +34,7 @@ import type { Config as YogaConfig, Node as YogaNode } from 'react-x11/yoga';
 
 import { AUTO, gapOf, isPct, resolve, resolveOrNull } from '../css/values.js';
 import { scrolls } from '../css/style.js';
+import { tagOf } from '../dom.js';
 import type { ComputedStyle, ContentSize, SizeOf } from '../css/style.js';
 import { Box, inOrder, isBlank } from './boxes.js';
 import {
@@ -3060,8 +3061,14 @@ function autoMinimums(
   hold: Hold,
 ): boolean {
   let changed = false;
+  // the legacy flexible box has no automatic minimum: an item that may
+  // shrink shrinks to the box, an image or a field as much as a block, as
+  // Blink lays one out, but for a fieldset, which no engine compresses
+  // (WPT's compat/webkit-box-item-shrink-001, -002)
+  const legacy = !!items[0]?.box.parent?.style.webkitBox;
   for (const { box, node, laid } of items) {
     if (box.kind === 'text' || box.kind === 'break') continue;
+    if (legacy && !(box.el && tagOf(box.el) === 'fieldset')) continue;
     const style = box.style;
     // a measure left the percentages in its padding of nothing
     if (
