@@ -92,30 +92,6 @@ test('a document that arrives a character at a time is the tree it would be whol
   assert.match(shape(chunked), /x\.dtd/);
 });
 
-test('a form a fragment parse made owns no control the parser makes outside it, where one a document parse made does', () => {
-  // HTML 13.2.6.1 (whatwg/html#12257; WPT's fragment-parse-form-owner-001)
-  const markup = '<div><form></div><input type=text></form>';
-  const find = (nodes: ChildNode[], name: string): Element | null => {
-    for (const node of nodes) {
-      if ((node as Element).name === name) return node as Element;
-      const deeper = find(
-        ((node as Element).children ?? []) as ChildNode[],
-        name,
-      );
-      if (deeper) return deeper;
-    }
-    return null;
-  };
-  const context = createElement('div');
-  const kids = parseFragment(markup, false, context);
-  for (const kid of kids) appendChild(context, kid);
-  assert.equal(formOwner(find(kids, 'input')!), null);
-  const source = new HtmlSource();
-  source.setSource(markup, true);
-  const nodes = source.document.children as ChildNode[];
-  assert.equal(formOwner(find(nodes, 'input')!), find(nodes, 'form'));
-});
-
 test('a source that is not an extension re-parses', () => {
   const source = new HtmlSource();
   source.setSource('<p>one</p>', false);
@@ -1886,6 +1862,30 @@ test('a <table> between a table’s parts ends that table, and in a cell or a ca
       'template(table() table(style()))',
     ],
   ]);
+});
+
+test('a form a fragment parse made owns no control the parser makes outside it, where one a document parse made does', () => {
+  // HTML 13.2.6.1 (whatwg/html#12257; WPT's fragment-parse-form-owner-001)
+  const markup = '<div><form></div><input type=text></form>';
+  const find = (nodes: ChildNode[], name: string): Element | null => {
+    for (const node of nodes) {
+      if ((node as Element).name === name) return node as Element;
+      const deeper = find(
+        ((node as Element).children ?? []) as ChildNode[],
+        name,
+      );
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  const context = createElement('div');
+  const kids = parseFragment(markup, false, context);
+  for (const kid of kids) appendChild(context, kid);
+  assert.equal(formOwner(find(kids, 'input')!), null);
+  const source = new HtmlSource();
+  source.setSource(markup, true);
+  const nodes = source.document.children as ChildNode[];
+  assert.equal(formOwner(find(nodes, 'input')!), find(nodes, 'form'));
 });
 
 test('a <form> goes by the form pointer, and its end tag leaves what it holds open', () => {
