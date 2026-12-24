@@ -2330,6 +2330,22 @@ test("a body's window handlers are its window's only in the window's document, a
   );
 });
 
+test("document.open() sets a frame document's URL to the entry document's, its fragment null", async () => {
+  // HTML 8.4.2, step 12 (WPT's url-fragment.window)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'location.hash = "heya";' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'document.getElementById("out").textContent = d.URL;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    PAGE,
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open erases the listeners and handlers of what the document holds', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

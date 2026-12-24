@@ -37036,7 +37036,8 @@ export function installDom(
         // step 12)
         const frame = Number(call('frameElement', this._id));
         if (this._ownUrl === undefined && frame && openedActive(this)) {
-          this._ownUrl = String(call('location'));
+          // with its fragment null (HTML 8.4.2, step 12)
+          this._ownUrl = String(call('location')).split('#')[0];
           // and its window's `location` with it, which the host keeps by the
           // frame (`frameLocation`)
           call('setFrameLocation', frame, this._ownUrl);
