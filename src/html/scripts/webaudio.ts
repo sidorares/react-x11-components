@@ -3568,6 +3568,22 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           domError('The context is closed.', 'InvalidStateError'),
         );
       }
+      // a document `speaker-selection` is not allowed in chooses no sink
+      // (Web Audio 1, 1.2.3, "sink identifier validation")
+      if (
+        call(
+          'featureAllowed',
+          'speaker-selection',
+          c.owner ? c.owner._id : undefined,
+        ) === false
+      ) {
+        return P.reject(
+          domError(
+            "Failed to execute 'setSinkId' on 'AudioContext': Access to the feature \"speaker-selection\" is disallowed by permissions policy.",
+            'NotAllowedError',
+          ),
+        );
+      }
       if (!sinkFound(sink)) {
         return P.reject(
           domError(`No audio output device is '${sink.id}'.`, 'NotFoundError'),
