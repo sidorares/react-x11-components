@@ -2373,7 +2373,10 @@ function isSelector(s: string, supports = false): boolean {
           }
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
-        else if (element && lower === 'slotted') return false;
+        // and a functional pseudo-element written bare is none (CSS Shadow
+        // Parts, CSS Scoping 1, CSS Highlight API 1): `::part {}` is no
+        // rule (WPT's css/cssom/invalid-pseudo-elements)
+        else if (element && BARE_REFUSED.has(lower)) return false;
         else if (element && ELEMENT_ARGUMENT.has(lower)) {
           return false;
         }
@@ -2755,6 +2758,8 @@ const SUPPORTED_ELEMENTS = new Set([
 /** The pseudo-elements that name what they are of, and are nothing
  *  without it. */
 const ELEMENT_ARGUMENT = new Set(['picker', 'scroll-button']);
+/** The pseudo-elements that are functions alone. */
+const BARE_REFUSED = new Set(['part', 'slotted', 'highlight']);
 
 const VENDOR_ELEMENTS = new Set([
   '-webkit-scrollbar',
