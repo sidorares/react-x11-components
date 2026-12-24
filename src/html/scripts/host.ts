@@ -20675,9 +20675,13 @@ export class DomHost {
     // and by its first one too, which still shows its `about:blank` and
     // tells its `load` (HTML 4.8.5, "process the iframe attributes": a
     // `javascript:` URL is navigated to whether or not it is the first)
+    // — but for an `<iframe srcdoc>`, whose `src` is not navigated to while
+    // it has one (HTML 4.8.5): run, its script ran before the srcdoc
+    // document came in (WPT's iframe_javascript_url_remove_srcdoc)
     if (
       !navigated &&
       frame.name !== 'object' &&
+      !(frame.name === 'iframe' && 'srcdoc' in frame.attribs) &&
       raw !== null &&
       /^javascript:/i.test(raw.trim()) &&
       this._frames.has(frame)
