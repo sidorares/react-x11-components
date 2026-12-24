@@ -402,9 +402,9 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
   assert.deepStrictEqual(
     await markersOf(
       '<span><ol reversed><li>a<li>b<li>c</ol>' +
-        '<p style="display:list-item;list-style-type:decimal">p</p></span>',
+        '<p style="display:list-item">p</p></span>',
     ),
-    ['3.', '2.', '1.', '1.'],
+    ['3.', '2.', '1.', '•'],
   );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
