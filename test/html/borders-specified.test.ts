@@ -393,3 +393,54 @@ test("a colour property's value is kept as the colour it is, as Chromium keeps i
     'rgb(from red r g b)',
   );
 });
+
+test('a mix, a relative colour and a colour with a calculation only the cascade works out are kept in their canonical forms', () => {
+  for (const [value, want] of [
+    // the default method left out, each colour's percentage after it and
+    // the one missing the rest of 100%, a legacy colour's bytes unrounded
+    [
+      'color-mix(in oklab, 25% oklab(0.1 0.2 0.3), oklab(0.5 0.6 0.7))',
+      'color-mix(oklab(0.1 0.2 0.3) 25%, oklab(0.5 0.6 0.7) 75%)',
+    ],
+    ['color-mix(in hsl, red 50%, blue)', 'color-mix(in hsl, red, blue)'],
+    [
+      'color-mix(in lch shorter hue, hsl(120, 100%, 50%), red)',
+      'color-mix(in lch, rgb(0, 255, 0), red)',
+    ],
+    [
+      'color-mix(in srgb, red, green 25%, blue 25%)',
+      'color-mix(in srgb, red 50%, green 25%, blue 25%)',
+    ],
+    ['color-mix(in srgb, red 100%)', 'color-mix(in srgb, red)'],
+    // `rgba()` as `rgb()`, its origin kept as a colour is, a channel's
+    // calculation in its canonical order, `calc()` of a keyword kept
+    [
+      'rgba(from rgb(20%, 40%, 60%, 80%) r calc(g * 2) b / 25%)',
+      'rgb(from rgba(51, 102, 153, 0.8) r calc(2 * g) b / 25%)',
+    ],
+    [
+      'oklch(from red calc(l) c calc(1 / h))',
+      'oklch(from red calc(l) c calc(1 / h))',
+    ],
+    [
+      'color(from color(xyz 7 -20.5 100) xyz x y z)',
+      'color(from color(xyz-d65 7 -20.5 100) xyz-d65 x y z)',
+    ],
+    // a calculation only the cascade works out, the rest as kept
+    [
+      'rgba(calc(50% + (sign(1em - 10px) * 10%)), 400%, -400%, 50%)',
+      'rgb(calc(50% + (10% * sign(1em - 10px))) 255 0 / 0.5)',
+    ],
+    [
+      'hsla(calc(50deg + (sign(1em - 10px) * 10deg)) -100% 300% / 0.5)',
+      'hsl(calc(50deg + (10deg * sign(1em - 10px))) 0 300 / 0.5)',
+    ],
+    [
+      'lch(calc(50 + (sign(1em - 10px) * 10)) 30 50deg / 50%)',
+      'lch(calc(50 + (10 * sign(1em - 10px))) 30 50 / 0.5)',
+    ],
+    ['color(xyz 20% 0 10/50%)', 'color(xyz-d65 0.2 0 10 / 0.5)'],
+  ]) {
+    assert.equal(specifiedValue('color', value) ?? value, want, value);
+  }
+});

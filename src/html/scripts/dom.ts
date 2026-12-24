@@ -18155,6 +18155,15 @@ export function installDom(
     'reset',
     'submit',
   ]);
+  /** The input types whose activation shows a picker (HTML 6.5.5). */
+  const PICKER_TYPES = new Set([
+    'color',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+  ]);
   /**
    * `showPicker()` (HTML 4.10.5.4, and 4.10.7 for a `<select>`): a control
    * that is not mutable is refused, so is a call no press or key of the
@@ -18178,6 +18187,18 @@ export function installDom(
       throw refused(
         `${iface}::showPicker() cannot be used on immutable controls.`,
         'InvalidStateError',
+      );
+    }
+    // in a frame of another origin than the top-level document's, none but
+    // a file's and a colour's (HTML 4.10.5.4, 4.10.7), before the gesture
+    // is asked about
+    if (
+      !(el._name === 'input' && (el.type === 'file' || el.type === 'color')) &&
+      call('sameOriginTop') !== true
+    ) {
+      throw refused(
+        `${iface}::showPicker() called from cross-origin iframe.`,
+        'SecurityError',
       );
     }
     if (!hasTransientActivation()) {
@@ -19566,7 +19587,11 @@ export function installDom(
         return;
       }
       if (!popoverValid(el, false, raise, doc)) return;
-      const restore = topPopover() === null;
+      // only an auto or a hint popover gives the focus back as it hides
+      // (HTML 6.12.4, "show popover", shouldRestoreFocus): a manual one
+      // leaves it where it is
+      const restore =
+        (original === 'auto' || original === 'hint') && topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
       // is hidden
@@ -34697,9 +34722,21 @@ export function installDom(
       // calls `click()` for
       if (input?.type === 'file') {
         if (!isDisabled(input) && hasTransientActivation()) {
+          consumeActivation();
           call('pickFiles', input._id);
         }
         return true;
+      }
+      // and the others with a picker spend the activation as theirs shows
+      // (HTML 6.5.5, "show the picker, if applicable", step 3)
+      if (
+        input &&
+        PICKER_TYPES.has(input.type) &&
+        !isDisabled(input) &&
+        !input.hasAttribute('readonly') &&
+        hasTransientActivation()
+      ) {
+        consumeActivation();
       }
       // a submit button submits its form and a reset button resets it
       // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
@@ -36821,12 +36858,18 @@ export function installDom(
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
-  const inputImageSize = (el: Any, side: string): number =>
-    el.type === 'image' && el.isConnected
-      ? side === 'width'
-        ? el.offsetWidth
-        : el.offsetHeight
-      : 0;
+  /** An image button's width or height (HTML 4.10.5.1.20, as an `<img>`'s,
+   *  4.8.4.3.15): as it is drawn, where it is rendered; elsewhere its
+   *  attribute, read as a non-negative integer, else its image's own size,
+   *  0 where it has none. It was 0 wherever it was not drawn. */
+  const inputImageSize = (el: Any, side: 'width' | 'height'): number => {
+    if (el.type !== 'image') return 0;
+    if (el.isConnected && el.getClientRects().length > 0) {
+      return side === 'width' ? el.offsetWidth : el.offsetHeight;
+    }
+    const given = nonNegativeInteger(el.getAttribute(side));
+    return given ?? (Number(call('image', el._id, side)) || 0);
+  };
   const DIR = keyword(['ltr', 'rtl', 'auto']);
   const ALIGNED = { align: TEXT };
   /** A table part's alignment, as HTML 16.3 keeps it. */
@@ -45858,6 +45901,15 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
+      // a callback whose realm's document is no longer fully active is not
+      // called, and the call throws (Web IDL 3.11, "call a user object's
+      // operation": its settings cannot run script)
+      if (!callbackRuns(filter)) {
+        throw new DOMException(
+          "The filter's document is not fully active.",
+          'NotSupportedError',
+        );
+      }
       this._active = true;
       try {
         const answer =
@@ -64174,6 +64226,10 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+      }
+      // a frame's document the page runs is drawn by a view of its own,
+      // which answers for its selection as the page's answers for the page's
+      {
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
@@ -64182,8 +64238,8 @@ export function installDom(
         // tree, and a range in one keeps its own text
         if (
           r &&
-          r.startContainer.getRootNode() === document &&
-          r.endContainer.getRootNode() === document
+          r.startContainer.getRootNode() === this._doc &&
+          r.endContainer.getRootNode() === this._doc
         ) {
           const drawn = call(
             'selectionText',

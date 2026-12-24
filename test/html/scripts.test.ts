@@ -1408,6 +1408,31 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame's document with no script loads only once its own frames have", async () => {
+  // HTML 13.2.7, "the end": a frame's navigation delays its parent
+  // document's load event (WPT's beforeunload-on-navigation-of-parent)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe src="f.html" onload="r.push(\'frame\');' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    {
+      'f.html': '<iframe src="g.html"></iframe>',
+      // told straight into the page, which a message, a task of its own,
+      // would not be in order with the frame's `load`
+      'g.html':
+        "<script>onload = function () { top.r.push('inner'); };</script>",
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'inner|frame',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe
@@ -14901,6 +14926,29 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
+});
+
 test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
   // HTML's interest invokers (WPT's interestfor-css-shorthands.tentative):
   // `normal` or a time, the end the start where it says one. It was a
@@ -15533,6 +15581,25 @@ test('a popover shown with another popover as its source is that one’s child, 
       '</script>',
   );
   assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
+test('a manual popover gives no focus back as it hides, where an auto one does', async () => {
+  // HTML 6.12.4, "show popover", shouldRestoreFocus (WPT's popover-focus):
+  // a manual popover sent the focus back to what had it before it showed
+  const doc = await hosted(
+    '<button id="o">o</button>' +
+      '<div id="m" popover="manual"><button id="mi">mi</button></div>' +
+      '<div id="a" popover><button id="ai">ai</button></div><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'for (const id of ["m", "a"]) {' +
+      '  o.focus(); const p = document.getElementById(id); p.showPopover();' +
+      '  document.getElementById(id + "i").focus(); p.hidePopover();' +
+      '  r.push(document.activeElement.id);' +
+      '}' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'mi|o');
 });
 
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
