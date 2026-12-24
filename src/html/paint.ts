@@ -608,7 +608,7 @@ export interface PaintOptions {
    *  drawing's element, whose styles are worked out as it is first drawn —
    *  for `box`, which its arrival paints again. Never from inside the paint:
    *  the ask is made a microtask later. */
-  askImage?(url: string, box: Box): void;
+  askImage?(url: string, box: Box, markup?: boolean): void;
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
@@ -20911,7 +20911,8 @@ function externalSprites(
         news = true;
       }
     } else if (!loaded && !options.imageFailed?.(url)) {
-      options.askImage?.(url, box);
+      // a document an element is named in, whatever type its markup has
+      options.askImage?.(url, box, true);
     }
   }
   return news;
