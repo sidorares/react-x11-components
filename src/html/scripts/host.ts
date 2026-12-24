@@ -127,6 +127,7 @@ import {
   applyPatchesIn,
   shadowRootOf,
   streamingFragment,
+  notePreferredSet,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -1187,6 +1188,9 @@ export interface HandleInternals {
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
+  /** What a script took out of the document with the focus has it no more,
+   *  with nothing told (`DocumentInteraction.forgetFocus`). */
+  forgetFocus?(element: Element): void;
   /** What the page has focused that nothing mounted holds yet
    *  (`DocumentInteraction.focusOwed`). */
   focusOwed?(): Element | null;
@@ -3608,6 +3612,24 @@ function declarationNames(block: string | null | undefined): string {
   return declarationsIn(block)
     .map((d) => d.prop)
     .join(',');
+}
+
+/** Whether a selector names a namespace prefix, `p|div` or `[p|a]`, that
+ *  no `@namespace` rule of the sheet declares. */
+function undeclaredPrefix(selector: string, rules: readonly string[]): boolean {
+  // what strings and escapes hold names nothing
+  const bare = selector.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\\./g, '');
+  const prefixes: string[] = [];
+  for (const m of bare.matchAll(/(^|[^\w|-])(-?[A-Za-z_][\w-]*)\|(?![=|])/g)) {
+    prefixes.push(m[2]);
+  }
+  if (!prefixes.length) return false;
+  const declared = new Set<string>();
+  for (const rule of rules) {
+    const m = /^@namespace\s+(-?[A-Za-z_][\w-]*)\s/i.exec(rule);
+    if (m) declared.add(m[1]);
+  }
+  return prefixes.some((p) => !declared.has(p));
 }
 
 /** A block as CSSOM serializes it (`serializeDeclarations`). */
@@ -12000,7 +12022,11 @@ export class DomHost {
               (highlights === null &&
                 transitionSelectorValid(prelude) === null &&
                 !selectorList(prelude)) ||
-              !anPlusBValid(prelude)))
+              !anPlusBValid(prelude) ||
+              // a namespace prefix the sheet declares none of (CSS
+              // Namespaces 3, 5; WPT's css/cssom/at-namespace), which a
+              // sheet's parse drops the rule for
+              undeclaredPrefix(prelude, state.rules)))
         ) {
           throw new DomError(
             'SyntaxError',
@@ -15702,6 +15728,10 @@ export class DomHost {
         // back to that as it closes. Not one that can take no focus at
         // all, which a page focuses to find out whether it can.
         this._focusing = null;
+        // what a script took out with the focus has it no more (HTML's
+        // removing steps), which `<Html>` still holds until its next render:
+        // let go of quietly, so that a focus given back to it is told
+        if (this._focusFixedUp) this._handle.forgetFocus?.(this._focusFixedUp);
         this._focusFixedUp = null;
         // whether the page asked for the focus to show, or not (FocusOptions'
         // `focusVisible`), or left it to the document
@@ -22244,6 +22274,7 @@ export class DomHost {
     const root = parser.source.document;
     // its mode is its parser's, once a doctype or the lack of one said it
     setQuirksDocument(doc, isQuirksDocument(root));
+    keepQuirks(root, doc);
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);
@@ -22813,6 +22844,11 @@ export class DomHost {
       this._renderBlocking.connected(
         atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
       );
+    }
+    // a titled sheet added names the preferred set where none is yet, in
+    // the order sheets are added and not the tree's (CSSOM 6.1)
+    for (const el of found) {
+      if (el.name === 'style' || el.name === 'link') notePreferredSet(el);
     }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
@@ -24006,9 +24042,11 @@ export class DomHost {
     // view's that draws the document, where one does (CSSOM 9, resolved
     // values; WPT's quirks/percentage-height-calculation reads a written
     // frame's): the rest is the cascade's, current as soon as it is set
-    let top: AnyNode = el;
-    while (top.parent) top = top.parent;
-    const view = this._s.drawn.get(top as Document);
+    // or the view that stands in for it before its own is mounted
+    // (`_drawing`): a page that wrote a frame's document and read its
+    // `width: 100%` in the same task found the cascade's percentage (WPT's
+    // cssom/computed-style-002)
+    const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
     if (used) {
       for (const key of Object.keys(read)) {

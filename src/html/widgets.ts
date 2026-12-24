@@ -219,6 +219,10 @@ export interface Forms {
    *  the document's, as a modal dialog with nothing to focus gives it to
    *  the document, and a focus given back in the same task is news. */
   letGo(): void;
+  /** `el`, taken out of its document with the focus, has it no more, and
+   *  no event says so (HTML's removing steps): what still holds it lets go
+   *  quietly, so a focus given to it again is a focus. */
+  forget(el: Element): void;
   /** The page has been told `el` has the focus, and nothing of the
    *  document's is there yet to take it: what `owed` answers until something
    *  does, or the focus goes elsewhere. */
@@ -1515,6 +1519,11 @@ export function useForms(options: FormsOptions): Forms {
     setFiles,
     focused,
     letGo,
+    forget: (el) => {
+      if (holder.current === el) holder.current = null;
+      if (blurred.current === el) blurred.current = null;
+      if (owedTo.current === el) owedTo.current = null;
+    },
     owe: (el) => {
       owedTo.current = el;
       lostTo.current = null;

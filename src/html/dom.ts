@@ -334,17 +334,30 @@ export function isQuirksDocument(doc: Document): boolean {
   return QUIRKS_DOCUMENTS.has(doc);
 }
 
+/** The documents the parser put in limited-quirks mode (HTML 13.2.6.4.1):
+ *  a transitional or frameset doctype, whose line height calculation quirk
+ *  is quirks mode's (Quirks Mode Standard 3.3) and whose `compatMode` is
+ *  no-quirks mode's. */
+const LIMITED_QUIRKS_DOCUMENTS = new WeakSet<Document>();
+
+/** Whether a document is in limited-quirks mode. */
+export function isLimitedQuirksDocument(doc: Document): boolean {
+  return LIMITED_QUIRKS_DOCUMENTS.has(doc);
+}
+
 /** A document's mode set where nothing parsed it: an initial `about:blank`
  *  is in quirks mode, and one `document.open()` empties in no-quirks mode
  *  (HTML 7.3.1.2, 8.4.2). */
 export function setQuirksDocument(doc: Document, quirks: boolean): void {
   if (quirks) QUIRKS_DOCUMENTS.add(doc);
   else QUIRKS_DOCUMENTS.delete(doc);
+  LIMITED_QUIRKS_DOCUMENTS.delete(doc);
 }
 
 /** A document made of what a parser read into another takes its mode. */
 export function keepQuirks(from: Document, to: Document): void {
   if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
+  if (LIMITED_QUIRKS_DOCUMENTS.has(from)) LIMITED_QUIRKS_DOCUMENTS.add(to);
 }
 
 /** The document whose parser made a script, while it is that parser's. */
@@ -3481,6 +3494,51 @@ export function enableLink(el: Element): void {
   ENABLED_LINKS.add(el);
 }
 
+/** Each document's preferred CSS style sheet set name (CSSOM 6.1), the
+ *  title of the first sheet with one *added* to it, whatever its place in
+ *  the tree: a script that puts a titled `<style>` before one it put in
+ *  first leaves the first one's set preferred. Unset where no script has
+ *  added a titled sheet, which leaves the parse's tree order to say. */
+const PREFERRED_TITLES = new WeakMap<object, string>();
+
+/** The title of a sheet's element a preferred set is named by: a `<style>`
+ *  or a `<link rel=stylesheet>` that is not an alternate, with a title. */
+function sheetSetTitle(el: Element): string {
+  const title = attr(el, 'title') ?? '';
+  if (!title || isForeign(el)) return '';
+  const tag = tagOf(el);
+  if (tag === 'style') return title;
+  if (tag !== 'link') return '';
+  const rel = relTokens(attr(el, 'rel'));
+  return rel.includes('stylesheet') && !rel.includes('alternate') ? title : '';
+}
+
+/** A sheet's element added to its document (CSSOM 6.1, "add a CSS style
+ *  sheet"): where no set is preferred yet, its title names it, or that of
+ *  the first titled sheet already there, which was added before it. */
+export function notePreferredSet(el: Element): void {
+  const title = sheetSetTitle(el);
+  if (!title) return;
+  let root: AnyNode = el;
+  while (root.parent) root = root.parent;
+  if (!(root instanceof DomDocument) || PREFERRED_TITLES.has(root)) return;
+  // in tree order, with a stack, since a document may be deep
+  let before = '';
+  const stack: AnyNode[] = [...childrenOf(root)].reverse();
+  while (stack.length && !before) {
+    const node = stack.pop()!;
+    if (node instanceof Element && node !== el) before = sheetSetTitle(node);
+    const kids = childrenOf(node);
+    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+  }
+  PREFERRED_TITLES.set(root, before || title);
+}
+
+/** A document's preferred set name, where a script's addition named it. */
+export function preferredSetOf(root: object): string | undefined {
+  return PREFERRED_TITLES.get(root);
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
@@ -5458,6 +5516,29 @@ function quirksDoctype(value: string): boolean {
 }
 
 /**
+ * Whether a doctype that does not put the document in quirks mode puts it
+ * in limited-quirks mode (13.2.6.4.1): XHTML 1.0's frameset and
+ * transitional ones, and HTML 4.01's with a system identifier.
+ */
+function limitedQuirksDoctype(value: string): boolean {
+  const m =
+    /^!doctype(?:\s+([^\s>]+))?(?:\s+public\s*(?:"([^"]*)"?|'([^']*)'?))?(?:\s+(?:system\s*)?(?:"([^"]*)"?|'([^']*)'?))?/i.exec(
+      value,
+    );
+  if (!m) return false;
+  const pub = (m[2] ?? m[3])?.toLowerCase();
+  if (pub === undefined) return false;
+  const sys = m[4] ?? m[5];
+  return (
+    pub.startsWith('-//w3c//dtd xhtml 1.0 frameset//') ||
+    pub.startsWith('-//w3c//dtd xhtml 1.0 transitional//') ||
+    (!!sys &&
+      (pub.startsWith('-//w3c//dtd html 4.01 frameset//') ||
+        pub.startsWith('-//w3c//dtd html 4.01 transitional//')))
+  );
+}
+
+/**
  * What an SVG or MathML element made in `around`, under `holder`, holds
  * (13.2.6.5): a name is an integration point in its own language only, so
  * in SVG an `<mi>` and a `<math>` are SVG's, and in MathML a `<title>` and
@@ -6195,8 +6276,10 @@ class DocumentParser extends Parser {
       self.startIndex = endIndex + 1;
       return;
     }
+    const doctype = '!' + self.getSlice(start, endIndex);
     this._setQuirks(
-      this._quirksAtEnd || quirksDoctype('!' + self.getSlice(start, endIndex)),
+      this._quirksAtEnd || quirksDoctype(doctype),
+      limitedQuirksDoctype(doctype),
     );
     super.ondeclaration(start, endIndex);
     this._mode = BEFORE_HTML;
@@ -7098,12 +7181,14 @@ class DocumentParser extends Parser {
   }
 
   /** The document's mode, kept where a page's `compatMode` reads it. */
-  private _setQuirks(quirks: boolean): void {
+  private _setQuirks(quirks: boolean, limited = false): void {
     this._quirks = quirks;
     const root = (this as unknown as ParserInternals).cbs?.root;
     if (!root) return;
     if (quirks) QUIRKS_DOCUMENTS.add(root);
     else QUIRKS_DOCUMENTS.delete(root);
+    if (limited && !quirks) LIMITED_QUIRKS_DOCUMENTS.add(root);
+    else LIMITED_QUIRKS_DOCUMENTS.delete(root);
   }
 
   /** "Anything else" in "initial": a document with no doctype is in quirks
