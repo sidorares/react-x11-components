@@ -137,6 +137,9 @@ export interface FormsOptions {
   onPickFiles?: HtmlPickFiles;
   /** What happened, before what it does: `onDomEvent` (`dom-events.ts`). */
   onDomEvent?: DomEventHandler;
+  /** Hold core's focus for the document while the page is told something
+   *  has it that nothing mounted holds (`FocusStops.hold`). */
+  hold?: () => void;
   /** Restyle and lay out again: a change a selector can see, told as
    *  what it did to the document where that is known. */
   touch: (changes?: readonly HtmlChange[]) => void;
@@ -314,6 +317,14 @@ export interface Forms {
  *  rule, so a link and a button in one document agree about it. */
 const CLICK_SLOP = 4;
 
+/** Whether core's window has a node focused, where the element is in one:
+ *  its event manager is on its `root`, which core's declarations leave out. */
+function coreFocused(view: HtmlViewNode | null): boolean {
+  const root = (view as unknown as { root?: unknown } | null)?.root as
+    { events?: { focused?: unknown } } | null | undefined;
+  return !!root?.events?.focused;
+}
+
 /** How long a validation message stays, as a browser's bubble does. */
 const MESSAGE_MS = 5000;
 
@@ -386,7 +397,20 @@ export function useForms(options: FormsOptions): Forms {
             swapping.add(el);
             void Promise.resolve().then(() => {
               if (swapping.delete(el) && view.current?.focusedElement === el) {
-                view.current.setFocus(null);
+                // where a page hears of it, its focus is owed to the element
+                // until the rendering update's fixup blurs it (HTML 8.1.7.3),
+                // `:focus` and all: a field a `:focus` rule made `display:
+                // none` heard no `blur`, and let go of at once, its `:focus`
+                // showed it again before the fixup could find it hidden
+                // (WPT's focus-shadowhost-display-none). Only where core's
+                // focus went with the widget: one a script moved on to
+                // another control, whose `blur` swapped this one's widget,
+                // is that control's (WPT's no-autofocus-on-changing-input-type)
+                if (options.onDomEvent && !coreFocused(view.current)) {
+                  owedTo.current = el;
+                  lostTo.current = el;
+                  options.hold?.();
+                } else view.current.setFocus(null);
               }
             });
           } else if (node?.focusedElement === el) node.setFocus(null);

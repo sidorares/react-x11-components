@@ -1187,6 +1187,9 @@ export interface HandleInternals {
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
+  /** What the page has focused that nothing mounted holds yet
+   *  (`DocumentInteraction.focusOwed`). */
+  focusOwed?(): Element | null;
   /** The element whose stop has the focus (`DocumentInteraction.focusHeld`),
    *  which the fixup asks about whether or not its stop is still there. */
   focusHeld?(): Element | null;
@@ -8390,7 +8393,11 @@ export class DomHost {
   }
 
   private _waitingFocus(): Element | null {
-    const el = this._focusing;
+    // the host's own for its first 16 ms, and the document's debt after,
+    // which a widget or a stop still to come pays: a field focused inside a
+    // shadow host its own `:focus` made `display: none` has neither coming,
+    // and waited for good (WPT's focus-shadowhost-display-none)
+    const el = this._focusing ?? this._handle.focusOwed?.() ?? null;
     return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
   }
 

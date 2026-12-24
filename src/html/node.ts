@@ -1197,6 +1197,10 @@ export interface DocumentInteraction {
   /** What had the focus and lost what took it for it, which the page has
    *  focused until the rendering update's fixup (`Forms.lost`). */
   focusLost(): Element | null;
+  /** What the page has focused that nothing mounted holds yet (`Forms.owed`):
+   *  a control whose widget is still to come, a dialog that took the focus
+   *  itself, a field whose widget went with the focus in it. */
+  focusOwed(): Element | null;
   /** The element whose stop has core's focus, where the page's focus is
    *  that stop's and owes nothing: what the fixup asks about at each
    *  rendering update, whatever the stop report has said since. */
