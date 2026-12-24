@@ -321,6 +321,33 @@ test('a ::slotted() takes one compound selector and no pseudo-class after it, in
   ]);
 });
 
+test('insertRule refuses a selector whose namespace prefix the sheet declares none of, and CSS says it is CSS', async () => {
+  // CSS Namespaces 3, 4, and WPT's cssom/at-namespace; Web IDL 3.13's class
+  // string of a namespace object, and WPT's CSS-namespace-object-class-string
+  const out = await inPage(
+    '<style id="s">@namespace svg url("http://www.w3.org/2000/svg"); div { color: green }</style>',
+    `var sheet = document.getElementById('s').sheet;
+     function ins(s) {
+       try { sheet.insertRule(s + ' { color: red }', sheet.cssRules.length); }
+       catch (e) { return e.name; }
+       return sheet.cssRules[sheet.cssRules.length - 1].selectorText;
+     }
+     var d = Object.getOwnPropertyDescriptor(CSS, Symbol.toStringTag);
+     return [ins('myhtml|div'), ins('svg|rect'), ins('[lang|=en]'),
+       ins('a, b > Svg|c'), String(CSS), d.writable, d.enumerable, d.configurable];`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'svg|rect',
+    '[lang|="en"]',
+    'SyntaxError',
+    '[object CSS]',
+    false,
+    false,
+    true,
+  ]);
+});
+
 test("an escape at a sheet's end is U+FFFD, and nothing in a string", async () => {
   // CSS Syntax 3, 4.3.7: WPT's escaped-eof. The rule was closed after the
   // backslash, which escaped the brace that closed it

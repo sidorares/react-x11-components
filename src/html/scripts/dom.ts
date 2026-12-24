@@ -21375,7 +21375,12 @@ export function installDom(
     // a window's own `CSS` namespace (CSS Highlight API 1, 3.2), whose
     // highlights are its document's and drawn there
     Object.defineProperty(win, 'CSS', {
-      value: { ...cssNamespace, highlights: registryFor(() => current) },
+      // a spread copies no `Symbol.toStringTag`, which is not enumerable
+      value: Object.defineProperty(
+        { ...cssNamespace, highlights: registryFor(() => current) },
+        Symbol.toStringTag,
+        { value: 'CSS', configurable: true },
+      ),
       writable: true,
       configurable: true,
       enumerable: false,
@@ -68436,6 +68441,12 @@ export function installDom(
       );
     },
   };
+  // a namespace object's class string is its name (Web IDL 3.13): own,
+  // not writable, not enumerable and configurable
+  Object.defineProperty(cssNamespace, Symbol.toStringTag, {
+    value: 'CSS',
+    configurable: true,
+  });
   define('CSS', cssNamespace);
   define('customElements', customElements);
   // the host's clock's origin, which `now()` counts from, so that what the

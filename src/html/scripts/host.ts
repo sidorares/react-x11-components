@@ -4488,6 +4488,29 @@ function inTemplate(node: AnyNode): boolean {
   return false;
 }
 
+/** Whether a selector names a namespace prefix that none of a sheet's
+ *  `@namespace` rules declares (CSS Namespaces 3, 4), where an undeclared
+ *  prefix makes the selector invalid. `*|` and `|` name none, and a prefix
+ *  is matched with its case, as it is declared. */
+function undeclaredPrefix(selector: string, rules: readonly string[]): boolean {
+  const bare = selector.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+  const used = bare.match(
+    /(?:^|[\s>+~,(\[])-?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff-]*\|(?![=|])/g,
+  );
+  if (!used) return false;
+  const declared = new Set<string>();
+  for (const rule of rules) {
+    const m =
+      /^@namespace\s+(?!url\()(-?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff-]*)\s/i.exec(
+        rule,
+      );
+    if (m) declared.add(m[1]);
+  }
+  return used.some(
+    (u) => !declared.has(u.replace(/^[\s>+~,(\[]/, '').slice(0, -1)),
+  );
+}
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -11560,7 +11583,10 @@ export class DomHost {
               (highlights === null &&
                 transitionSelectorValid(prelude) === null &&
                 !selectorList(prelude)) ||
-              !anPlusBValid(prelude)))
+              !anPlusBValid(prelude) ||
+              // a prefix no `@namespace` of the sheet declares (CSS
+              // Namespaces 3, 4: the selector is invalid)
+              undeclaredPrefix(prelude, state.rules)))
         ) {
           throw new DomError(
             'SyntaxError',
