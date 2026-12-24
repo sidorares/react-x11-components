@@ -56087,6 +56087,19 @@ export function installDom(
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
       }
+      // in lexicographical order, a vendor's after the standard ones, as
+      // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
+      names.sort((a, b) =>
+        (a[0] === '-') !== (b[0] === '-')
+          ? a[0] === '-'
+            ? 1
+            : -1
+          : a < b
+            ? -1
+            : a > b
+              ? 1
+              : 0,
+      );
       // and its custom properties after them, as Chrome lists them, asked
       // for here alone (CSSOM 6.7.2)
       if (json) {
