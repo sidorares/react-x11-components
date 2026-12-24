@@ -177,6 +177,25 @@ test("a button told to be a table's part is an atomic inline, in no table and no
   );
 });
 
+test('a -webkit-box fieldset is laid out as a block, and reads back -webkit-box', async () => {
+  // only `flex` and `grid` reach a fieldset's content box; Blink lays a
+  // `-webkit-box` one out as a block (WPT's compat/webkit-box-fieldset)
+  const { node } = await render(
+    '<fieldset id="f" style="display: -webkit-box"><div id="c" style="height: 10px"></div></fieldset>' +
+      '<fieldset id="g" style="display: -webkit-inline-box">x</fieldset>',
+  );
+  const el = view(node);
+  const fieldset = el.elementRect(findById(el.document, 'f')!)!;
+  const child = el.elementRect(findById(el.document, 'c')!)!;
+  assert.ok(
+    child.width > fieldset.width - 40,
+    `child ${child.width} of ${fieldset.width}`,
+  );
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('f').display, '-webkit-box');
+  assert.strictEqual(style('g').display, '-webkit-inline-box');
+});
+
 test("a fieldset's first baseline is its content's, past its legend", async () => {
   // HTML's rendering section, the fieldset and legend elements: the
   // rendered legend is no part of the fieldset's content, and the
