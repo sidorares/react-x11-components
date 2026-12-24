@@ -476,7 +476,12 @@ import {
   redirectOf,
   redirectTainted,
 } from './fetch-hops.js';
-import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  embedderReportingOf,
+  type EmbedderPolicy,
+  type EmbedderReporting,
+} from './coop.js';
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
@@ -5529,6 +5534,9 @@ export class DomHost {
    *  page's `no-cors` responses of another origin are its to refuse
    *  (`corpBlocked`), and under `credentialless` sent with no credentials. */
   embedderPolicy: EmbedderPolicy = 'unsafe-none';
+  /** What the document's own response's embedder policies report to
+   *  (`_coepReport`), or null for a document of no response of its own. */
+  embedderReporting: EmbedderReporting | null = null;
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -21020,21 +21028,100 @@ export class DomHost {
   ): boolean {
     const doc = this._ownerOf(frame);
     const parent = this._embedderPolicyOfDoc(doc);
-    if (parent === 'unsafe-none') return false;
     // a document of no response of its own takes the parent's
     if (!/^https?:/i.test(url)) return false;
-    if (
-      embedderPolicyOf(response.headers, trustworthy(url)) === 'unsafe-none'
-    ) {
-      return true;
-    }
     const origin = doc ? this._docOrigin(doc) : this._origin();
-    return corpBlocked(
-      origin,
-      url,
-      response.headers,
-      registrableSite,
-      'require-corp',
+    // what it violates of each policy, the response's CORP first, as Fetch
+    // checks it before the navigation response is seen (HTML 7.1.4)
+    const violated = (policy: EmbedderPolicy): 'corp' | 'navigation' | null =>
+      policy === 'unsafe-none'
+        ? null
+        : corpBlocked(
+              origin,
+              url,
+              response.headers,
+              registrableSite,
+              'require-corp',
+            )
+          ? 'corp'
+          : embedderPolicyOf(response.headers, trustworthy(url)) ===
+              'unsafe-none'
+            ? 'navigation'
+            : null;
+    const reporting = this._embedderReportingOfDoc(doc);
+    if (reporting) {
+      const enforced = violated(parent);
+      if (enforced) {
+        this._coepReport(doc, reporting.reportTo, enforced, url, 'enforce');
+      }
+      const reported = violated(reporting.reportOnly);
+      if (reported) {
+        this._coepReport(
+          doc,
+          reporting.reportOnlyTo,
+          reported,
+          url,
+          'reporting',
+        );
+      }
+    }
+    return violated(parent) !== null;
+  }
+
+  /** The embedder policies a document's own response sent, with what they
+   *  report to, or null for a document of no response of its own. */
+  private _embedderReportingOfDoc(
+    doc: Document | undefined,
+  ): EmbedderReporting | null {
+    if (!doc || doc === this.document) {
+      return this.embedderReporting;
+    }
+    const holder = this._frameOf.get(doc);
+    const address = holder ? this._frameAt.get(holder) : undefined;
+    if (!address || !/^https?:/i.test(address)) return null;
+    return embedderReportingOf(
+      this.responseHeadersOf(doc),
+      trustworthy(address),
+    );
+  }
+
+  /** A frame's response the embedder policy of the document it is in
+   *  refused, or would have, reported to the group the policy names
+   *  (HTML 7.1.4, "queue a cross-origin embedder policy CORP violation
+   *  report" and its navigation twin). */
+  private _coepReport(
+    doc: Document | undefined,
+    group: string | null,
+    type: 'corp' | 'navigation',
+    blocked: string,
+    disposition: 'enforce' | 'reporting',
+    destination = 'iframe',
+  ): void {
+    if (group === null) return;
+    const own = !doc || doc === this.document;
+    const holder = own ? undefined : this._frameOf.get(doc);
+    const docUrl = own ? this.url : (holder && this._frameAt.get(holder)) || '';
+    const endpoints = own
+      ? this.reportEndpoints
+      : reportEndpointsOf(this.responseHeadersOf(doc));
+    const endpoint = endpointUrl(endpoints.get(group), docUrl);
+    if (!endpoint) return;
+    const body =
+      type === 'corp'
+        ? { type, blockedURL: blocked, destination, disposition }
+        : { type, blockedURL: blocked, disposition };
+    this._sendReport(
+      endpoint,
+      JSON.stringify([
+        {
+          type: 'coep',
+          age: 0,
+          url: reportedUrl(docUrl),
+          user_agent: '',
+          body,
+        },
+      ]),
+      'application/reports+json',
     );
   }
 
@@ -27191,6 +27278,45 @@ export class DomHost {
       }
       // a `no-cors` response another origin keeps from this one, at any
       // hop (Fetch 4.3, "HTTP fetch", step 4.2)
+      // what the document's embedder policies keep or would keep from it is
+      // reported to the groups they name (HTML 7.1.4, "queue a
+      // cross-origin embedder policy CORP violation report")
+      const corpOf = (policy: EmbedderPolicy): boolean =>
+        request.mode === 'no-cors' &&
+        policy !== 'unsafe-none' &&
+        corpBlocked(
+          page,
+          response.url || hop.url,
+          response.headers,
+          registrableSite,
+          policy,
+          include,
+        );
+      if (this.embedderReporting && request.mode === 'no-cors') {
+        const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+        const blocked = response.url || hop.url;
+        const destination = request.destination ?? '';
+        if (corpOf(this.embedderPolicy)) {
+          this._coepReport(
+            undefined,
+            reportTo,
+            'corp',
+            blocked,
+            'enforce',
+            destination,
+          );
+        }
+        if (corpOf(reportOnly)) {
+          this._coepReport(
+            undefined,
+            reportOnlyTo,
+            'corp',
+            blocked,
+            'reporting',
+            destination,
+          );
+        }
+      }
       if (
         request.mode === 'no-cors' &&
         corpBlocked(

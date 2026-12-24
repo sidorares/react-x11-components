@@ -102,6 +102,7 @@ import type { HtmlNavigationSource } from '../popups.js';
 import { documentPolicyAsks } from '../speculate.js';
 import {
   embedderPolicyOf,
+  embedderReportingOf,
   openerPolicyOf,
   openerReportingOf,
   type DocumentHop,
@@ -683,6 +684,10 @@ export class ScriptRunner {
       this.host.embedderPolicy = popup.creatorEmbedder;
     } else {
       this.host.embedderPolicy = embedderPolicyOf(headers, trustworthy(url));
+      this.host.embedderReporting = embedderReportingOf(
+        headers,
+        trustworthy(url),
+      );
     }
     // and a frame's document upgrades insecure requests where the one it is
     // in does (Upgrade Insecure Requests, 3.3)
