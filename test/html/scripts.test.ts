@@ -6566,6 +6566,28 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   );
 });
 
+test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
+  // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = async function () {' +
+      '  var key = navigation.currentEntry.key, went;' +
+      '  var navigated = new Promise(function (go) { went = go; });' +
+      '  navigation.updateCurrentEntry({ state: { get nav() { navigation.navigate("#elsewhere").finished.then(went); return "nav"; } } });' +
+      '  await navigated;' +
+      '  var there = navigation.currentEntry.getState();' +
+      '  await navigation.traverseTo(key).finished;' +
+      '  document.getElementById("out").textContent = [there === undefined, navigation.currentEntry.getState().nav].join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|nav',
+    doc.logs.join('\n'),
+  );
+});
+
 test('queueMicrotask is a TypeError for what is no function, where it failed later, as an uncaught error in the task after', async () => {
   // and a service worker whose script did that at evaluation was no worker
   const doc = await hosted(
