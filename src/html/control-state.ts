@@ -14,6 +14,7 @@ import {
   isIndeterminate,
   isInvalid,
   isOutOfRange,
+  optionChecked,
   isReadOnly,
   isReadWrite,
   isUserInvalid,
@@ -49,6 +50,11 @@ export const CONTROL_PSEUDOS = {
   '-rx-read-write': (el: Element) => isReadWrite(el),
   // a link is an `<a>` or an `<area>` with an `href`, and no `<link>`
   // (HTML 16.1, `:link`, `:any-link`)
+  // a checkbox's or a radio's `checked`, as css-select has it, and an
+  // option's selectedness, as it has not (`optionChecked`)
+  checked:
+    ':is(:is(input[type=radio], input[type=checkbox])[checked], option:-rx-option-checked)',
+  '-rx-option-checked': (el: Element) => optionChecked(el),
   'any-link': ':is(a, area)[href]',
   link: ':is(a, area)[href]:not(:visited)',
   // a control is required only where `required` applies to its type: no

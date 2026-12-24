@@ -378,6 +378,21 @@ async function hosted(
         request: ResourceRequest,
       ): ResourceResult | Promise<ResourceResult> | null => {
         asked.push(request);
+        // an image named `held-gone` held until the test lets it go, then a
+        // redirect with no `Location`, which comes to nothing
+        if (request.kind === 'image' && request.url.endsWith('held-gone.png')) {
+          const sent = performance.now();
+          return options.held.source(request.url).then(() => {
+            request.timing?.hops.push({
+              url: request.url,
+              sent,
+              answered: performance.now(),
+              status: 307,
+              headers: [],
+            });
+            return null as unknown as ResourceResult;
+          });
+        }
         // an image and a sheet as they are, which the store keeps
         if (request.kind === 'image') return { kind: 'image', bytes: RED_PNG };
         // a sheet named `gone` as a 404, stamped as `HtmlNetwork` stamps it
@@ -598,6 +613,31 @@ test('a sheet read ahead that came to nothing is asked for again by its element,
   assert.deepEqual(asked, ['gone.css']);
   // one entry each (WPT's resource-timing-failed-fetch)
   assert.equal(doc.log(), 'gone.css,s.css');
+});
+
+test("an image read ahead that its element took on its way, and that came to nothing, is that element's entry, where it was none", async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<img src=held-gone.png>' +
+      `<script>${NOTE}` +
+      "window.onload = function () { note('entries:' + performance.getEntriesByType('resource').filter(function (e) { return /png$/.test(e.name) }).length) }" +
+      '</script>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated(), ['image held-gone.png']);
+  // the parse goes on, and the `<img>` asks for what is on its way
+  await held.release(SLOW);
+  await settle(100);
+  await held.release(`${PAGE.replace(/[^/]*$/, '')}held-gone.png`);
+  await settle(200);
+  // asked for once: the element took the speculative fetch, and its
+  // failure, as WPT's status-codes-create-entry has a 307's
+  assert.equal(
+    doc.asked.filter((r) => r.url.endsWith('held-gone.png')).length,
+    1,
+  );
+  assert.equal(doc.log(), 'entries:1');
 });
 
 test('what the parse itself makes asks for what a preload preloads', async () => {
