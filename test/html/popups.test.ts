@@ -1860,6 +1860,23 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test("a popup's window is an instance of its own Window to its opener, as a frame's is", async () => {
+  // Web IDL 3.7.1: an interface object answers `instanceof` by the
+  // prototype chain, which the opener's proxy over the popup has, where
+  // only this realm's global and frames were Windows (WPT's
+  // document.open-02)
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}x');
+      console.log('kind', w instanceof w.Window, window instanceof w.Window, {} instanceof w.Window);
+    `),
+    { [`${APP}x`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('kind'), 'true false false');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`
