@@ -39710,25 +39710,37 @@ export function installDom(
     'webkitAnimationStart',
     'webkitTransitionEnd',
   ]) {
-    const property = {
-      get(this: Any): Any {
-        return handlerOf(this, type) ?? null;
-      },
-      set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
-      },
-      configurable: true,
-      enumerable: true,
-    };
     // `onwebkitanimationend` runs for `webkitAnimationEnd` (HTML 8.1.8.2)
     const name = `on${type.toLowerCase()}`;
-    // named as WebIDL names an attribute's accessors
-    Object.defineProperty(property.get, 'name', { value: `get ${name}` });
-    Object.defineProperty(property.set, 'name', { value: `set ${name}` });
-    Object.defineProperty(HTMLElement.prototype, name, property);
-    Object.defineProperty(SVGElement.prototype, name, property);
-    Object.defineProperty(MathMLElement.prototype, name, property);
-    Object.defineProperty(Document.prototype, name, property);
+    // each interface's own accessors, as a mixin's members are (Web IDL
+    // 3.7.6), named as Web IDL names them and checking what they are called
+    // on, the interface's own prototype among them
+    for (const Interface of [
+      HTMLElement,
+      SVGElement,
+      MathMLElement,
+      Document,
+    ] as Any[]) {
+      const property = {
+        get(this: Any): Any {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return handlerOf(this, type) ?? null;
+        },
+        set(this: Any, fn: Any) {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          setHandler(this, type, typeof fn === 'function' ? fn : null);
+        },
+        configurable: true,
+        enumerable: true,
+      };
+      Object.defineProperty(property.get, 'name', { value: `get ${name}` });
+      Object.defineProperty(property.set, 'name', { value: `set ${name}` });
+      Object.defineProperty(Interface.prototype, name, property);
+    }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
