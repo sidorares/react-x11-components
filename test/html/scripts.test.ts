@@ -25126,6 +25126,28 @@ test("a text directive scrolls the document as it loads only behind a user's act
   );
 });
 
+test('a text directive whose text is hidden until found reveals it, its beforematch told first, and scrolls to it', async () => {
+  // HTML 6.1's ancestor revealing algorithm, which a text directive's
+  // scroll runs (WPT's hidden-until-found-text-fragment)
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 0">' +
+      '<div style="height: 1000px"></div>' +
+      '<div id="t" hidden="until-found">Target</div><div hidden="until-found">Other</div>' +
+      '<div style="height: 1000px"></div><p id="out"></p><script>' +
+      'var log = [];' +
+      'document.getElementById("t").addEventListener("beforematch", function (e) { log.push("beforematch " + e.target.hasAttribute("hidden")); });' +
+      'addEventListener("load", function () { requestAnimationFrame(function () {' +
+      ' document.getElementById("out").textContent = log.join(",") + "|" + document.getElementById("t").hasAttribute("hidden") + "|" + (scrollY > 0); }); });' +
+      '</script></body>',
+    { url: `${PAGE}#:~:text=Target`, pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'beforematch true|false|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a navigation to a text directive scrolls the text it names into view, centred, over where an initial target put the page', async () => {
   // URL Fragment Text Directives 3.5.1 (WPT
   // scroll-initial-target-with-text-fragment-navigation): the text was lit

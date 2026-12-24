@@ -1486,6 +1486,9 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** The element hidden until found that holds what a text directive not
+   *  found yet names (`HtmlViewNode.textFragmentHidden`). */
+  textFragmentHidden?(): Element | null;
   /** `window.find()`'s search (`HtmlViewNode.findText`). */
   findText?(
     query: string,
@@ -13927,11 +13930,22 @@ export class DomHost {
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
         if (this.textDirective.atTop) return -1;
-        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
-        // first laid out and snapped, where nothing names text
+        // first laid out and snapped, where nothing names text. But after
+        // the page revealed what was hidden until found, which the view has
+        // to see before it searches again (`a`), and which an ask the
+        // directive was allowed to scroll by came to: whether it may is
+        // asked once, since the asking spends the activation it goes by
+        if (a === true) this.flush();
+        else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
-        return el && documentHolding(el) === this.document ? this.idOf(el) : 0;
+        if (el && documentHolding(el) === this.document) return this.idOf(el);
+        // where what it names is hidden until found, that element, for the
+        // page to reveal and ask again: `r` and its id
+        const hidden = this._handle.textFragmentHidden?.() ?? null;
+        return hidden && documentHolding(hidden) === this.document
+          ? `r${this.idOf(hidden)}`
+          : 0;
       },
     ],
     [
