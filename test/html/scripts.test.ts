@@ -15706,6 +15706,33 @@ test("a select's selectedcontent is updated at the post-connection steps of what
   assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
 });
 
+test("a focused list box's checked option is drawn in the selection's colours over a page's own option colours", async () => {
+  // as Chromium forces them (crbug.com/415953695; WPT's
+  // list-box-important-colors): the page's green and blue won
+  const doc = await hosted(
+    `<style>option{background-color:green;color:blue}#ref{background-color:SelectedItem;color:SelectedItemText}</style>
+     <select multiple size="4"><option>a</option><option id="t" selected>b</option></select>
+     <div id="ref"></div><p id="out"></p>
+     <script>
+       document.querySelector('select').focus();
+       const t = getComputedStyle(document.getElementById('t'));
+       const ref = getComputedStyle(document.getElementById('ref'));
+       const other = getComputedStyle(document.querySelector('option'));
+       document.getElementById('out').textContent = [
+         t.backgroundColor === ref.backgroundColor,
+         t.color === ref.color,
+         other.backgroundColor,
+       ].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'true true rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
