@@ -2712,8 +2712,16 @@ export function layoutColumns(
   const main = placing(tops);
   // a box whose room a break took some of: what it holds stands where the
   // column's top was before what follows it was moved up
+  // — the first time it was taken in each column: a box's room under its
+  // content and the room after it may each take some of one break's
+  // slack, and what the box holds stands where the column's top was before
+  // either (WPT's css-break/flexbox/single-line-column-flex-
+  // fragmentation-037)
+  const heldAt = new Map<Box, number[]>();
   for (const t of done.taken) {
-    const at = tops.slice();
+    let at = heldAt.get(t.box);
+    if (!at) heldAt.set(t.box, (at = tops.slice()));
+    else if (at[t.column] !== tops[t.column]) continue;
     at[t.column] = t.top;
     const own = placing(at);
     own.holds = main.holds ??= new Map();

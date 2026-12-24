@@ -1807,6 +1807,26 @@ const piecesAt = (el: ReturnType<typeof view>, id: string, from: string) => {
   );
 };
 
+test('what a column flex item of a height of its own holds after a forced break in it goes on at the top of the next column', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-037: an
+  // item 100px tall whose second child a break is forced before. The break
+  // takes the rest of the first column out of the item, and the child
+  // goes on at the second column's top, the item after it below it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;' +
+      'column-gap:0"><div style="display:flex;flex-flow:column">' +
+      '<div style="height:100px;width:50px"><div style="height:50px"></div>' +
+      '<div id="c" style="height:10px;break-before:column"></div></div>' +
+      '<div id="n" style="height:50px;width:50px;margin-top:10px"></div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const c = boxOf(el, 'c');
+  const n = boxOf(el, 'n');
+  assert.deepStrictEqual([c.x, c.y, n.x, n.y], [50, 0, 50, 10]);
+});
+
 test('a column flex box breaks between its items, and inside one', async () => {
   // single-line-column-flex-fragmentation-001
   const { node } = await render(
