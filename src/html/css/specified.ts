@@ -88,7 +88,12 @@ import {
   triggerSpecified,
 } from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
-import { SYSTEM_COLOR, specifiedColorText } from './color.js';
+import {
+  SYSTEM_COLOR,
+  colorSchemeKeywords,
+  specifiedColorText,
+  usedColorScheme,
+} from './color.js';
 import { parseObjectViewBox } from './object-view-box.js';
 import {
   basicShapeSpecified,
@@ -515,6 +520,12 @@ export function specifiedValue(
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;
+  // `color-scheme` by its grammar, with `only` last and `light` and `dark`
+  // lower-cased, as Chrome keeps it (WPT's color-scheme-valid): `only
+  // light` is `light only`, and `light normal` no value
+  if (name === 'color-scheme' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return usedColorScheme(value) ? colorSchemeKeywords(value) : null;
+  }
   // `container` by its grammar, as its longhands come to and with its type
   // left out where it is `normal` (CSS Conditional 5, 3.3; WPT's
   // container-parsing): `foo / normal` is `foo`, `FOO/size` `FOO / size`

@@ -726,6 +726,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'auto',
       keyword('auto', 'none', 'preserve-parent-color'),
     ),
+    // nothing prints here, so nothing economizes: read and inherited
+    // alone (CSS Color Adjustment 1, 4)
+    'print-color-adjust': inherited('economy', keyword('economy', 'exact')),
     'hyphenate-character': inherited('auto', (v) => {
       const t = v.trim();
       if (t.toLowerCase() === 'auto') return 'auto';

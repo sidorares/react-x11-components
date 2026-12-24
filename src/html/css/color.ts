@@ -1926,9 +1926,13 @@ export function usedColorScheme(
     words.splice(only, 1);
     if (!words.length) return null;
   }
-  let first: 'light' | 'dark' | null = null;
+  // every word is read before any is taken: `light normal` is no value,
+  // where the preferred scheme first had it taken as `light`
   for (const word of words) {
     if (!SCHEME_IDENT.test(word) || NOT_SCHEMES.has(word)) return null;
+  }
+  let first: 'light' | 'dark' | null = null;
+  for (const word of words) {
     if (word === preferred) return preferred;
     if (!first && (word === 'light' || word === 'dark')) first = word;
   }
