@@ -8134,6 +8134,9 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+- **A URL a frame's `Location` is sent to resolves against the document
+  whose script sends it** (`frameLocationOf`'s `go`, HTML 7.2.4), never the
+  frame's own address.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
