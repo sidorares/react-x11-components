@@ -14788,6 +14788,17 @@ export function installDom(
         ),
       );
     }
+    /** WebKit's, which Chrome and Firefox have and pages call: nothing
+     *  where the element shows in each container around it already, and
+     *  else brought into its middle, or as little as shows it where
+     *  `centerIfNeeded` is false (CSSOM View's proposal, csswg-drafts#9542) */
+    scrollIntoViewIfNeeded(centerIfNeeded?: Any): void {
+      const how =
+        centerIfNeeded === undefined || !!centerIfNeeded
+          ? 'center-if-needed'
+          : 'nearest';
+      this._intoView(how, how, true);
+    }
     /** `scrollIntoView` as the focusing steps run it, and as it is
      *  asked: where `quiet`, a container the element shows in already is
      *  not scrolled at all, nor snapped again, so that a focus moved

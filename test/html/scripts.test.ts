@@ -13063,6 +13063,23 @@ test("scrollIntoView lines an element up by its scroller's direction: start is t
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '-200|-150');
 });
 
+test('scrollIntoViewIfNeeded scrolls nothing for what shows already, and centres what does not, or shows as little where it is told false', async () => {
+  const doc = await hosted(
+    '<div id="s" style="overflow:hidden;width:100px;height:100px">' +
+      '<div style="height:1000px;position:relative">' +
+      '<b id="t" style="position:absolute;top:500px;width:10px;height:20px"></b>' +
+      '<b id="u" style="position:absolute;top:50px;width:10px;height:20px"></b>' +
+      '</div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'document.getElementById("u").scrollIntoViewIfNeeded(); r.push(s.scrollTop);' +
+      'document.getElementById("t").scrollIntoViewIfNeeded(); r.push(s.scrollTop);' +
+      's.scrollTop = 0; document.getElementById("t").scrollIntoViewIfNeeded(false); r.push(s.scrollTop);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '0|460|420');
+});
+
 test("a field's selection a script changes tells selectionchange at the field, once a task", async () => {
   const doc = await hosted(
     '<input id="i" value="abcdef"><p id="out"></p><script>' +
