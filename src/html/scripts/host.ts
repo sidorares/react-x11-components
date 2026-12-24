@@ -22064,6 +22064,7 @@ export class DomHost {
     const root = parser.source.document;
     // its mode is its parser's, once a doctype or the lack of one said it
     setQuirksDocument(doc, isQuirksDocument(root));
+    keepQuirks(root, doc);
     for (const kid of root.children.slice()) {
       DomUtils.removeElement(kid);
       DomUtils.appendChild(doc, kid);

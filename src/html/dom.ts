@@ -334,17 +334,30 @@ export function isQuirksDocument(doc: Document): boolean {
   return QUIRKS_DOCUMENTS.has(doc);
 }
 
+/** The documents the parser put in limited-quirks mode (HTML 13.2.6.4.1):
+ *  a transitional or frameset doctype, whose line height calculation quirk
+ *  is quirks mode's (Quirks Mode Standard 3.3) and whose `compatMode` is
+ *  no-quirks mode's. */
+const LIMITED_QUIRKS_DOCUMENTS = new WeakSet<Document>();
+
+/** Whether a document is in limited-quirks mode. */
+export function isLimitedQuirksDocument(doc: Document): boolean {
+  return LIMITED_QUIRKS_DOCUMENTS.has(doc);
+}
+
 /** A document's mode set where nothing parsed it: an initial `about:blank`
  *  is in quirks mode, and one `document.open()` empties in no-quirks mode
  *  (HTML 7.3.1.2, 8.4.2). */
 export function setQuirksDocument(doc: Document, quirks: boolean): void {
   if (quirks) QUIRKS_DOCUMENTS.add(doc);
   else QUIRKS_DOCUMENTS.delete(doc);
+  LIMITED_QUIRKS_DOCUMENTS.delete(doc);
 }
 
 /** A document made of what a parser read into another takes its mode. */
 export function keepQuirks(from: Document, to: Document): void {
   if (QUIRKS_DOCUMENTS.has(from)) QUIRKS_DOCUMENTS.add(to);
+  if (LIMITED_QUIRKS_DOCUMENTS.has(from)) LIMITED_QUIRKS_DOCUMENTS.add(to);
 }
 
 /** The document whose parser made a script, while it is that parser's. */
@@ -5451,6 +5464,29 @@ function quirksDoctype(value: string): boolean {
 }
 
 /**
+ * Whether a doctype that does not put the document in quirks mode puts it
+ * in limited-quirks mode (13.2.6.4.1): XHTML 1.0's frameset and
+ * transitional ones, and HTML 4.01's with a system identifier.
+ */
+function limitedQuirksDoctype(value: string): boolean {
+  const m =
+    /^!doctype(?:\s+([^\s>]+))?(?:\s+public\s*(?:"([^"]*)"?|'([^']*)'?))?(?:\s+(?:system\s*)?(?:"([^"]*)"?|'([^']*)'?))?/i.exec(
+      value,
+    );
+  if (!m) return false;
+  const pub = (m[2] ?? m[3])?.toLowerCase();
+  if (pub === undefined) return false;
+  const sys = m[4] ?? m[5];
+  return (
+    pub.startsWith('-//w3c//dtd xhtml 1.0 frameset//') ||
+    pub.startsWith('-//w3c//dtd xhtml 1.0 transitional//') ||
+    (!!sys &&
+      (pub.startsWith('-//w3c//dtd html 4.01 frameset//') ||
+        pub.startsWith('-//w3c//dtd html 4.01 transitional//')))
+  );
+}
+
+/**
  * What an SVG or MathML element made in `around`, under `holder`, holds
  * (13.2.6.5): a name is an integration point in its own language only, so
  * in SVG an `<mi>` and a `<math>` are SVG's, and in MathML a `<title>` and
@@ -6188,8 +6224,10 @@ class DocumentParser extends Parser {
       self.startIndex = endIndex + 1;
       return;
     }
+    const doctype = '!' + self.getSlice(start, endIndex);
     this._setQuirks(
-      this._quirksAtEnd || quirksDoctype('!' + self.getSlice(start, endIndex)),
+      this._quirksAtEnd || quirksDoctype(doctype),
+      limitedQuirksDoctype(doctype),
     );
     super.ondeclaration(start, endIndex);
     this._mode = BEFORE_HTML;
@@ -7091,12 +7129,14 @@ class DocumentParser extends Parser {
   }
 
   /** The document's mode, kept where a page's `compatMode` reads it. */
-  private _setQuirks(quirks: boolean): void {
+  private _setQuirks(quirks: boolean, limited = false): void {
     this._quirks = quirks;
     const root = (this as unknown as ParserInternals).cbs?.root;
     if (!root) return;
     if (quirks) QUIRKS_DOCUMENTS.add(root);
     else QUIRKS_DOCUMENTS.delete(root);
+    if (limited && !quirks) LIMITED_QUIRKS_DOCUMENTS.add(root);
+    else LIMITED_QUIRKS_DOCUMENTS.delete(root);
   }
 
   /** "Anything else" in "initial": a document with no doctype is in quirks
