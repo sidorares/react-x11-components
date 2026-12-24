@@ -18961,7 +18961,15 @@ export function installDom(
     }
     set files(v: Any) {
       if (this.type !== 'file' || v === null) return;
-      if (!(v instanceof FileList)) {
+      // a same-origin frame's realm's list is of no class here, and Web IDL
+      // asks a platform object's brand, not its realm: it is asked by what
+      // it holds, as `requestIn` asks a `Request`
+      const other =
+        typeof v === 'object' &&
+        Object.prototype.toString.call(v) === '[object FileList]' &&
+        typeof v.item === 'function' &&
+        typeof v.length === 'number';
+      if (!(v instanceof FileList) && !other) {
         throw new TypeError(
           "Failed to set the 'files' property on 'HTMLInputElement': The provided value is not of type 'FileList'.",
         );
