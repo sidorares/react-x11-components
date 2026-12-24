@@ -1001,12 +1001,22 @@ export function installDom(
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
-  const errorInit = (error: Any, prefix = '', made = false): Any => {
+  const errorInit = (
+    error: Any,
+    prefix = '',
+    made = false,
+    /** Reported from the engine's entry, as a script's uncaught exception
+     *  is, where the stack as it stands now is the host's and no script's. */
+    uncaught = false,
+  ): Any => {
     const { message } = describe(error);
     const stack = stackOf(error);
     const own = frameOf(stack);
-    // no frame of its own: the script running now, `reportError(1)`'s
-    const at = own ?? frameNow();
+    // no frame of its own: the script running now, `reportError(1)`'s; but
+    // for an exception a script left uncaught, which was thrown where no
+    // stack now says, the document's address (`whereNow`), never a frame of
+    // the host's entry
+    const at = own ?? (uncaught ? null : frameNow());
     // a script made of a string, whose frames are `<anonymous>`, is at the
     // document's address, and so is one that did not parse (`made`)
     const madeOfString = made || at?.[1] === '<anonymous>';
@@ -1071,8 +1081,9 @@ export function installDom(
     error: Any,
     madeOfString = false,
     at: Any = windowTarget,
+    uncaught = false,
   ): void => {
-    const init = errorInit(error, 'Uncaught ', madeOfString);
+    const init = errorInit(error, 'Uncaught ', madeOfString, uncaught);
     if (!reporting) {
       reporting = true;
       let handled = false;
@@ -76684,7 +76695,7 @@ export function installDom(
     ) {
       return 'timeout';
     }
-    report(error);
+    report(error, false, windowTarget, true);
     return true;
   });
 
