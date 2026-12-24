@@ -2207,9 +2207,9 @@ test('a head the runtime refused is read leniently, and refused still where a br
   const refused: [string, string][] = [
     ['a NUL in a value', 'HTTP/1.1 200 OK\r\nX: a\0b\r\n\r\n'],
     ['a NUL in the reason', 'HTTP/1.1 200 O\0K\r\n\r\n'],
-    ['a CR that ends no line', 'HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n'],
+    ['a CR that ends no line in the status line', 'HTTP/1.1 200\rOK\r\n\r\n'],
+    ['a CR in a name', 'HTTP/1.1 200 OK\r\nX\r: a\r\n\r\n'],
     ['a CR at the end', 'HTTP/1.1 200 OK\nX: a\n\r'],
-    ['a CRLF after an LF', 'HTTP/1.1 200 OK\nX: a\r\n\n'],
     ['a CR alone after CRLFs', 'HTTP/1.1 200 OK\r\nX: a\n\rY: b\r\n\r\n'],
     ['a tab after the version', 'HTTP/1.1\t200 OK\r\n\r\n'],
     ['two spaces before the code', 'HTTP/1.1  200 OK\r\n\r\n'],
@@ -2231,6 +2231,19 @@ test('a head the runtime refused is read leniently, and refused still where a br
     assert.ok(parsed, JSON.stringify(head));
     return [parsed.status, parsed.statusText, [...parsed.headers.entries()]];
   };
+  // a CR that ends no line in a value is a space (RFC 9110, 5.5), as
+  // Chrome and Firefox read it: WPT's trusted-types tests serve a CSP
+  // header with one
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\nX: a\r b\r\n\r\n'), [
+    200,
+    'OK',
+    [['x', 'a  b']],
+  ]);
+  assert.deepEqual(read('HTTP/1.1 200 OK\nX: a\r\n\n'), [
+    200,
+    'OK',
+    [['x', 'a']],
+  ]);
   // every line ending in LF, and the connection's end for its blank line,
   // as WPT's status-code.py answers
   assert.deepEqual(read('HTTP/1.1 077 77\nheader-parsing: is sad\n'), [

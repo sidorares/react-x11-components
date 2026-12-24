@@ -2367,7 +2367,7 @@ test("a font-relative length in a weight or a width is the parent's font's, as o
   const el = view(node);
   const style = el.computedStyle(findById(el.document, 't')!)!;
   assert.strictEqual(Math.round(Number(style['font-weight'])), 30);
-  assert.strictEqual(style['font-stretch'], '30%');
+  assert.strictEqual(style['font-width'], '30%');
 });
 
 test("a font-relative length in what names a palette or an alternate is the parent's font's too", async () => {
