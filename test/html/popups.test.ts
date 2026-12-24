@@ -811,6 +811,29 @@ test('a link names a window, and a form posts into one', async () => {
   assert.equal(await s.until('name'), 'side true');
 });
 
+test('a link whose target holds a newline and a < opens a tab with no name, as _blank', async () => {
+  // HTML 4.6.5, "get an element's target", step 3 (WPT's
+  // dangling-markup-window-name): it is markup left open, which a name would
+  // read on to, so it is `_blank`
+  const s = await scene(
+    page(`
+      addEventListener('mousedown', () => {
+        const a = document.createElement('a');
+        a.href = '${APP}a';
+        a.target = '\\n<side';
+        document.body.append(a);
+        a.click();
+      });
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.when(() => s.tabs.length > 0, 'no tab opened');
+  assert.deepEqual(s.tabs, [`${APP}a`]);
+  assert.equal(s.popups.length, 0);
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`

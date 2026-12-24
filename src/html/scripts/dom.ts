@@ -60578,13 +60578,17 @@ export function installDom(
    *  `target` is none, as all three engines read it, where the text has
    *  it the link's own (WPT's base_multiple). */
   const linkTargetOf = (anchor: Any): string => {
+    // one that holds an ASCII tab or newline and a `<` is `_blank` (step 3,
+    // `targetChecked` in form.ts)
+    const checked = (t: string): string =>
+      /[\t\n\r]/.test(t) && t.includes('<') ? '_blank' : t;
     const own = str(anchor.getAttribute('target') ?? '');
-    if (own) return own;
+    if (own) return checked(own);
     const doc = anchor.ownerDocument;
     if (!doc) return '';
     for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
       if ((base as Any).namespaceURI === HTML_NS) {
-        return str((base as Any).getAttribute('target') ?? '');
+        return checked(str((base as Any).getAttribute('target') ?? ''));
       }
     }
     return '';

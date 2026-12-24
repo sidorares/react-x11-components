@@ -7,6 +7,7 @@ import * as DomUtils from 'domutils';
 import type { Document, Element } from 'domhandler';
 
 import { isForeign } from '../dom.js';
+import { targetChecked } from '../form.js';
 
 /** Where a target sends a navigation: the page's own tab, a new tab, or
  *  the frame element whose navigable it is. */
@@ -76,7 +77,7 @@ export function linkTarget(
   document: Document | null,
 ): string {
   const own = link?.attribs.target;
-  if (own) return own;
+  if (own) return targetChecked(own);
   const base =
     document &&
     DomUtils.findOne(
@@ -85,5 +86,5 @@ export function linkTarget(
       document.children,
       true,
     );
-  return base?.attribs.target ?? '';
+  return targetChecked(base?.attribs.target ?? '');
 }
