@@ -242,6 +242,10 @@ export function parseFailed(error: unknown): boolean {
   const cause = (error as { cause?: { name?: string; code?: unknown } })?.cause;
   return (
     cause?.name === 'HTTPParserError' ||
+    // a 101 to a request that asked for no upgrade, which undici's client
+    // asserts it never meets (`assert(upgrade)`), and a browser reads
+    (cause?.code === 'ERR_ASSERTION' &&
+      /\bupgrade\b/.test(String((cause as { message?: unknown }).message))) ||
     cause?.code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' ||
     (typeof cause?.code === 'string' && cause.code.startsWith('HPE_'))
   );
@@ -497,6 +501,10 @@ async function exchange(
       }
       const noBody =
         init.method === 'HEAD' ||
+        // a 101 to a request that asked for no upgrade is the response,
+        // with its body taken away, as Chrome has it (whatwg/fetch#1397,
+        // WPT's fetch/security/1xx-response)
+        status === 101 ||
         status === 204 ||
         status === 304 ||
         length === 0;

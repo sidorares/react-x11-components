@@ -619,6 +619,15 @@ export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
  *  own value is then `''` and names no id. */
 export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
 
+/** The elements a custom element's `ElementInternals` were given as its
+ *  ARIA references (HTML 4.13.7.6), by the attribute each stands for: its
+ *  default semantics, which an attribute of the element's own, or the
+ *  elements set on it (`ARIA_ELEMENTS`), go over. */
+export const ARIA_DEFAULT_ELEMENTS = new WeakMap<
+  Element,
+  Map<string, Element[]>
+>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
@@ -4343,9 +4352,42 @@ export function isXmlDocument(document: AnyNode | null): boolean {
  *  the one styled before it, and in a restyle in place of the last there is. */
 export function isRootElement(el: Element): boolean {
   const parent = el.parent;
-  if (el.name !== 'html')
-    return parent?.type === 'root' && isXmlDocument(parent);
+  if (el.name !== 'html') {
+    return (
+      parent?.type === 'root' &&
+      (isXmlDocument(parent) || isDocumentElementOf(el, parent))
+    );
+  }
   return !parent || (parent.type === 'root' && !(parent instanceof ShadowRoot));
+}
+
+/**
+ * Whether an element at the top of a tree is its document's element though
+ * it is no `<html>`: a doctype before it says the tree is a document, whose
+ * element a script made a `<div>` (WPT's color-scheme-should-apply-to-root),
+ * where a fragment's top elements stand in a body and are no root. Asked up
+ * to the first element, which is a fragment's first child as a rule.
+ */
+export function isDocumentElementOf(el: Element, parent: AnyNode): boolean {
+  if (parent instanceof ShadowRoot) return false;
+  let doctype = false;
+  for (const child of (parent as ParentNode).children) {
+    if (child === el) return doctype;
+    if (
+      child.type === 'tag' ||
+      child.type === 'script' ||
+      child.type === 'style'
+    ) {
+      return false;
+    }
+    if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return false;
 }
 
 /** The `<link>` a style sheet's processing instruction stands for, by the
