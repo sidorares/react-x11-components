@@ -35189,6 +35189,24 @@ test('a document’s activeElement is the frame the focus is in, however deep, a
   );
 });
 
+test('what had the focus hears its blur with the body as the activeElement', async () => {
+  // HTML 6.6.3, the focus update steps (WPT's focus-management/focus-events)
+  const doc = await hosted(
+    '<p id=out></p><input id=a><input id=b><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), seen = [];' +
+      'a.onblur = function () { seen.push(document.activeElement === document.body); };' +
+      'b.onfocus = function () { seen.push(document.activeElement === b);' +
+      ' document.getElementById("out").textContent = seen.join(); };' +
+      'a.focus(); b.focus();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a window hears blur as the focus leaves its frame and focus as it comes, before the element that takes it, and the frame it leaves lets its element go first', async () => {
   const { text, logs } = await hostedFrames(
     '<input id="top"><iframe id="own" src="own.html"></iframe><iframe id="blank" srcdoc="<p>b</p>"></iframe>' +

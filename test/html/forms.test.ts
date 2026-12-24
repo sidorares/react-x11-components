@@ -271,6 +271,24 @@ metric(
   },
 );
 
+test('a block-level list box is as wide as its own size, at any display', async () => {
+  // A <select> that shows rows is as wide as its options, block-level or
+  // not, as Chromium sizes it; at display: block or grid-lanes it filled
+  // its line (WPT's grid-lanes-contain-intrinsic-size-009)
+  const widths: number[] = [];
+  for (const display of ['inline-block', 'block', 'grid-lanes']) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><select id="s" multiple style="' +
+        `display:${display};contain:size;contain-intrinsic-size:55px 66px;` +
+        'padding:0"></select>',
+      400,
+    );
+    widths.push(boxOf(view(node), 's').width);
+  }
+  assert.strictEqual(widths[0], 57);
+  assert.deepStrictEqual(widths, [57, 57, 57]);
+});
+
 test('an empty editing host is a line tall', async () => {
   // Blink and Gecko give an editing host a line for its caret where it
   // holds nothing (WPT's css-ui/caret-shape-underscore-empty-001)

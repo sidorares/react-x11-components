@@ -5196,6 +5196,54 @@ export class DomHost {
 
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
+  /** `__event` for `dispatch`, its event as the realm reads it. */
+  private _dispatchEvent(
+    event: HtmlDomEvent,
+    activated: number[] | null,
+  ): unknown {
+    return this.entries?.call('__event', {
+      type: event.type,
+      target: this.idOf(event.target),
+      activated,
+      x: event.x,
+      y: event.y,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      samples: event.samples,
+      pointerType: event.pointerType,
+      width: event.width,
+      height: event.height,
+      pressure: event.pressure,
+      locks: event.locks,
+      button: event.button,
+      buttons: event.buttons,
+      deltaX: event.deltaX,
+      deltaY: event.deltaY,
+      detail: event.detail,
+      key: event.key,
+      code: event.code,
+      repeat: event.repeat,
+      data: event.data,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      submitter: event.submitter ? this.idOf(event.submitter) : 0,
+      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
+      pseudo: event.pseudo,
+      oldState: event.oldState,
+      newState: event.newState,
+      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
+      drag: event.drag && {
+        entries: event.drag.entries,
+        hasFiles: event.drag.hasFiles,
+        files: event.drag.files?.map((file) => this._toldFile(file)),
+        effectAllowed: event.drag.effectAllowed,
+        dropEffect: event.drag.dropEffect,
+      },
+    });
+  }
+
   dispatch(event: HtmlDomEvent): boolean {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
@@ -5267,47 +5315,22 @@ export class DomHost {
       this._activatedAt = Date.now();
       activated = this._notifyActivation(this._ownerOf(event.target));
     }
-    const answer = this.entries?.call('__event', {
-      type: event.type,
-      target: this.idOf(event.target),
-      activated,
-      x: event.x,
-      y: event.y,
-      screenX: event.screenX,
-      screenY: event.screenY,
-      samples: event.samples,
-      pointerType: event.pointerType,
-      width: event.width,
-      height: event.height,
-      pressure: event.pressure,
-      locks: event.locks,
-      button: event.button,
-      buttons: event.buttons,
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
-      detail: event.detail,
-      key: event.key,
-      code: event.code,
-      repeat: event.repeat,
-      data: event.data,
-      shiftKey: event.shiftKey,
-      ctrlKey: event.ctrlKey,
-      altKey: event.altKey,
-      metaKey: event.metaKey,
-      submitter: event.submitter ? this.idOf(event.submitter) : 0,
-      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
-      pseudo: event.pseudo,
-      oldState: event.oldState,
-      newState: event.newState,
-      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
-      drag: event.drag && {
-        entries: event.drag.entries,
-        hasFiles: event.drag.hasFiles,
-        files: event.drag.files?.map((file) => this._toldFile(file)),
-        effectAllowed: event.drag.effectAllowed,
-        dropEffect: event.drag.dropEffect,
-      },
-    });
+    // what had the focus hears `blur` and `focusout` with the viewport its
+    // document's focused area (HTML 6.6.3, the focus update steps), though
+    // core moved its focus on before it tells of it: `activeElement` is the
+    // body while they run
+    const unfocusing =
+      event.type === 'focusout' && event.target instanceof Element
+        ? this._ownerOf(event.target)
+        : null;
+    const wasUnfocusing = this._unfocusing;
+    if (unfocusing) this._unfocusing = unfocusing;
+    let answer: unknown;
+    try {
+      answer = this._dispatchEvent(event, activated);
+    } finally {
+      if (unfocusing) this._unfocusing = wasUnfocusing;
+    }
     // a press the page let go on takes the focus to the document it is in,
     // whatever it lands on, as the frame a press is in is focused in every
     // engine: a frame's editor loses it to a press on the page around it
@@ -15582,6 +15605,7 @@ export class DomHost {
         // container where the focus is in the navigable)
         const frame = this._frameToFocus(doc);
         if (frame) return this.idOf(frame);
+        if (this._unfocusing === doc) return 0;
         const waiting = this._focusing;
         const active =
           waiting?.parent && this._ownerOf(waiting) === doc
@@ -20507,6 +20531,10 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The document whose focused element is hearing its `focusout` and
+   *  `blur` as the focus moves on (`dispatch`), which `active` answers the
+   *  body for. */
+  private _unfocusing: Document | null = null;
   /** The initial `about:blank` documents a `document.open()` made no
    *  longer so (`frameInitialBlank`), which keep the rest of what being
    *  one says: the encoding they take, among others. */
