@@ -2207,9 +2207,9 @@ test('a head the runtime refused is read leniently, and refused still where a br
   const refused: [string, string][] = [
     ['a NUL in a value', 'HTTP/1.1 200 OK\r\nX: a\0b\r\n\r\n'],
     ['a NUL in the reason', 'HTTP/1.1 200 O\0K\r\n\r\n'],
-    ['a CR that ends no line', 'HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n'],
+    ['a CR that ends no line in the status line', 'HTTP/1.1 200\rOK\r\n\r\n'],
+    ['a CR in a name', 'HTTP/1.1 200 OK\r\nX\r: a\r\n\r\n'],
     ['a CR at the end', 'HTTP/1.1 200 OK\nX: a\n\r'],
-    ['a CRLF after an LF', 'HTTP/1.1 200 OK\nX: a\r\n\n'],
     ['a CR alone after CRLFs', 'HTTP/1.1 200 OK\r\nX: a\n\rY: b\r\n\r\n'],
     ['a tab after the version', 'HTTP/1.1\t200 OK\r\n\r\n'],
     ['two spaces before the code', 'HTTP/1.1  200 OK\r\n\r\n'],
@@ -2231,6 +2231,19 @@ test('a head the runtime refused is read leniently, and refused still where a br
     assert.ok(parsed, JSON.stringify(head));
     return [parsed.status, parsed.statusText, [...parsed.headers.entries()]];
   };
+  // a CR that ends no line in a value is a space (RFC 9110, 5.5), as
+  // Chrome and Firefox read it: WPT's trusted-types tests serve a CSP
+  // header with one
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\nX: a\r b\r\n\r\n'), [
+    200,
+    'OK',
+    [['x', 'a  b']],
+  ]);
+  assert.deepEqual(read('HTTP/1.1 200 OK\nX: a\r\n\n'), [
+    200,
+    'OK',
+    [['x', 'a']],
+  ]);
   // every line ending in LF, and the connection's end for its blank line,
   // as WPT's status-code.py answers
   assert.deepEqual(read('HTTP/1.1 077 77\nheader-parsing: is sad\n'), [
@@ -2536,6 +2549,44 @@ test("a document's no-cors load of another origin's resource is refused where it
   assert.equal(await got(`${mine}/c?p=cross-origin`), true, 'cross-origin');
   assert.equal(await got(`${mine}/d`), true, 'none said');
   assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
+});
+
+test("under a require-corp embedder policy a document's no-cors load of another origin's resource that names no Cross-Origin-Resource-Policy is refused", async (t) => {
+  // Fetch 3.7, step 4: the document's embedder policy stands in for the
+  // response's own (WPT's require-corp-cached-images)
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, requireCorp: boolean) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      undefined,
+      undefined,
+      requireCorp ? { requireCorp: true } : {},
+    ));
+  assert.equal(await got(`${mine}/a`, false), true, 'none said, no policy');
+  assert.equal(await got(`${mine}/b`, true), false, 'none said, require-corp');
+  assert.equal(
+    await got(`${mine}/c?p=cross-origin`, true),
+    true,
+    'cross-origin said',
+  );
+  assert.equal(await got(`${other}/d`, true), true, 'its own');
 });
 
 test("a subresource's URL credentials go as Basic where a 401 asks for them, and what got past it is sent for that directory from then on", async (t) => {

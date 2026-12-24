@@ -306,12 +306,6 @@ const UNENDED_SCRIPTS = new WeakSet<Element>();
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
 }
-/** A script `createContextualFragment` parsed, which is started by none of
- *  that (DOM's Range, "unmark all scripts in fragment as already
- *  started"). */
-export function forgetUnended(el: Element): void {
-  UNENDED_SCRIPTS.delete(el);
-}
 
 /** Whether a classic script's `for` and `event` say it is for something
  *  other than the window's `load`, which it then is not run for (HTML
@@ -619,6 +613,12 @@ export const MADE_AS_HTML = new WeakSet<Element>();
  *  `aria-label` — which an attribute of the element's own goes over. */
 export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
 
+/** The elements a page's script set as an element's ARIA references
+ *  (`ariaLabelledByElements` and its kin, HTML 2.6.1, "reflecting content
+ *  attributes in IDL attributes"), by the attribute each stands for, whose
+ *  own value is then `''` and names no id. */
+export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
@@ -811,6 +811,100 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
       ? ADJUSTED_PREFIXES.get(prefix)!
       : null)
   );
+}
+
+/**
+ * An attribute an element has that `attribs` cannot hold beside the others
+ * (DOM 4.9 keeps an ordered list, where two attributes may share a qualified
+ * name in two namespaces): one in a namespace but XLink's, XML's and
+ * XMLNS's with no prefix — `setAttributeNS(ns, 'slot')` — and any second of
+ * a qualified name `attribs` holds. Only the DOM's attribute API, its
+ * serialization and a clone read these: HTML's attributes are in no
+ * namespace, and every reader of `attribs` reads them as HTML's, so a
+ * namespaced `style`, `id` or `slot` does nothing there. `after` is the
+ * `attribs` key it was set after, which places it in the list.
+ */
+export interface ExtraAttribute {
+  name: string;
+  ns: string;
+  value: string;
+  after: string | null;
+}
+export const EXTRA_ATTRIBUTES = new WeakMap<Element, ExtraAttribute[]>();
+/** Whether the process has made one, which a clone asks before it walks a
+ *  tree for them (`copyExtraAttributes`). */
+export const EXTRAS_MADE = { any: false };
+
+/** Whether an attribute set in `ns` under the qualified name `name` is one
+ *  `attribs` keeps, or one `EXTRA_ATTRIBUTES` does. */
+export function attributeIsExtra(
+  el: Element,
+  ns: string | null,
+  name: string,
+): boolean {
+  if (name in el.attribs) return attributeNamespaceOf(el, name) !== ns;
+  return (
+    ns !== null &&
+    ns !== XLINK_NS &&
+    ns !== XML_NS &&
+    ns !== XMLNS_NS &&
+    !name.includes(':')
+  );
+}
+
+/** A copy's attributes `attribs` could not hold, its original's (DOM 4.4,
+ *  "clone a node": the attributes copied), and its descendants' where the
+ *  copy is deep: the two trees are alike, element for element. */
+export function copyExtraAttributes(
+  from: AnyNode,
+  to: AnyNode,
+  deep: boolean,
+): void {
+  if (!EXTRAS_MADE.any) return;
+  const stack: [AnyNode, AnyNode][] = [[from, to]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const extras = a instanceof Element ? EXTRA_ATTRIBUTES.get(a) : undefined;
+    if (extras?.length && b instanceof Element) {
+      EXTRA_ATTRIBUTES.set(
+        b,
+        extras.map((x) => ({ ...x })),
+      );
+    }
+    if (!deep) continue;
+    const kidsA = (a as { children?: AnyNode[] }).children ?? [];
+    const kidsB = (b as { children?: AnyNode[] }).children ?? [];
+    for (let i = 0; i < kidsA.length && i < kidsB.length; i += 1) {
+      stack.push([kidsA[i], kidsB[i]]);
+    }
+  }
+}
+
+/** An element's attributes in DOM order: each its qualified name, its
+ *  namespace, its value, and whether `EXTRA_ATTRIBUTES` holds it. */
+export function attributeEntries(
+  el: Element,
+): [string, string | null, string, boolean][] {
+  const extras = EXTRA_ATTRIBUTES.get(el) ?? [];
+  const out: [string, string | null, string, boolean][] = [];
+  const place = (after: string | null) => {
+    for (const x of extras) {
+      if (x.after === after) out.push([x.name, x.ns, x.value, true]);
+    }
+  };
+  place(null);
+  const keys = Object.keys(el.attribs);
+  for (const key of keys) {
+    out.push([key, attributeNamespaceOf(el, key), el.attribs[key], false]);
+    place(key);
+  }
+  // one set after an attribute since taken away goes at the end
+  for (const x of extras) {
+    if (x.after !== null && !(x.after in el.attribs)) {
+      out.push([x.name, x.ns, x.value, true]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1579,9 +1673,11 @@ const RESERVED_NAMES = new Set([
 ]);
 
 /** Whether an element can host a shadow root: one of `SHADOW_HOSTS`, or an
- *  autonomous custom element's. */
-export function canHostShadow(el: Element): boolean {
-  return SHADOW_HOSTS.has(el.name) || isCustomElementName(el.name);
+ *  autonomous custom element's, by its local name, which is its name with
+ *  no prefix: an `xhtml:div` an XML document wrote hosts one (DOM 4.9,
+ *  "valid shadow host name"). */
+export function canHostShadow(el: Element, local = el.name): boolean {
+  return SHADOW_HOSTS.has(local) || isCustomElementName(local);
 }
 
 /** Whether a name is a valid custom element name — a lower-case ASCII
@@ -2202,9 +2298,13 @@ export function attachShadow(
     clonable?: boolean;
     serializable?: boolean;
     slotAssignment?: 'named' | 'manual';
+    /** Its local name, where a prefix may be in its name. */
+    localName?: string;
   },
 ): ShadowRoot | null {
-  if (SHADOW_ROOTS.has(host) || !canHostShadow(host)) return null;
+  if (SHADOW_ROOTS.has(host) || !canHostShadow(host, init.localName)) {
+    return null;
+  }
   const root = new ShadowRoot(host, init.mode, init.delegatesFocus ?? false);
   root.slotAssignment = init.slotAssignment ?? 'named';
   root.clonable = !!init.clonable;
@@ -4177,6 +4277,45 @@ class Handler extends TreeHandler {
 export const XML_DOCUMENTS = new WeakMap<Document, string>();
 
 /** Whether any has been made in this process, which most never see. */
+/** A document made to show what is no markup — an image, a media file —
+ *  by the type it was served as (HTML 7.5.5, 7.5.6, "read-media"), which
+ *  `document.contentType` reads. */
+export const MEDIA_DOCUMENTS = new WeakMap<Document, string>();
+
+/** The types a document shows an image or a media file for, rather than its
+ *  bytes as text: an image that is no XML, and audio and video. */
+export function showsMedia(type: string): boolean {
+  const t = type.split(';')[0].trim().toLowerCase();
+  return (
+    (t.startsWith('image/') && !isXmlType(t)) ||
+    /^(?:audio|video)\/./.test(t) ||
+    t === 'application/ogg'
+  );
+}
+
+/**
+ * The markup of a document that shows an image or a media file (HTML 7.5.5
+ * and 7.5.6): one `<img>` in the body for an image, and one `<video>` that
+ * plays a media file, as Chromium's are.
+ */
+export function mediaDocumentHtml(url: string, type: string): string {
+  const attr = (v: string): string =>
+    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const t = type.split(';')[0].trim().toLowerCase();
+  if (t.startsWith('image/')) {
+    return `<!doctype html><html><head></head><body><img src="${attr(url)}"></body></html>`;
+  }
+  return (
+    '<!doctype html><html><head><meta name="viewport" ' +
+    'content="width=device-width"></head>' +
+    '<body style="margin: 0px; background: black;">' +
+    '<video controls autoplay name="media" style="position: absolute; ' +
+    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
+    `<source src="${attr(url)}" type="${attr(t)}">` +
+    '</video></body></html>'
+  );
+}
+
 let xmlDocumentsMade = false;
 export function anyXmlDocuments(): boolean {
   return xmlDocumentsMade;
@@ -5357,9 +5496,55 @@ export const BREAKS_OUT = new Set([
  * no `<html>`, no `<head>`, and a `<body>` written in it takes in what came
  * before it.
  */
+/** How far before a slice it reads `DocumentParser` keeps the input it was
+ *  handed: past the character before a comment, which is read again. */
+const SLICE_LOOKBACK = 64;
+
 class DocumentParser extends Parser {
   constructor(...args: ConstructorParameters<typeof Parser>) {
     super(...args);
+    // htmlparser2's `getSlice` lets go of every buffer before the one it
+    // reads from, so a range read again, or one starting a character before
+    // it — a doctype read for its quirks and then by the parser itself, `<?`
+    // and `<![CDATA[` looked for before a comment is read — comes back cut
+    // where the input came a character at a time (`html5lib_write_single`).
+    // Read here without moving on, and let go only of what ends well before
+    const reader = this as unknown as {
+      getSlice(start: number, end: number): string;
+      buffers: string[];
+      bufferOffset: number;
+      writeIndex: number;
+    };
+    reader.getSlice = (start: number, end: number): string => {
+      if (start === end) return '';
+      const buffers = reader.buffers;
+      while (
+        buffers.length > 1 &&
+        reader.bufferOffset + buffers[0].length <= start - SLICE_LOOKBACK
+      ) {
+        reader.bufferOffset += buffers[0].length;
+        reader.writeIndex -= 1;
+        buffers.shift();
+      }
+      let text = '';
+      let at = reader.bufferOffset;
+      for (const buffer of buffers) {
+        if (at >= end) break;
+        const from = Math.max(start - at, 0);
+        const to = Math.min(end - at, buffer.length);
+        if (to > from) text += buffer.slice(from, to);
+        at += buffer.length;
+      }
+      return text;
+    };
+    const slice = reader.getSlice;
+    let last: { start: number; end: number; text: string } | null = null;
+    reader.getSlice = (start: number, end: number): string => {
+      if (last && last.start === start && last.end === end) return last.text;
+      const text = slice.call(this, start, end);
+      last = { start, end, text };
+      return text;
+    };
     // a doctype the input ends in is emitted, in quirks mode (HTML
     // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
     // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none

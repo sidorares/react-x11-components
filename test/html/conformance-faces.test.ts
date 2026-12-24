@@ -71,3 +71,51 @@ test("the runner installs the server's Ahem as a system font, as wptrunner does"
     ['ahem.html PASS'],
   );
 });
+
+test("the runner has /fonts/ahem.css's face loaded before the first test that declares it", async () => {
+  // a browser that ran WPT's tests has Ahem in its memory cache, and a test
+  // that measures as its page parses is set in it: here a document loads a
+  // web font a resource at a time, which landed after such a script, and
+  // the first test of a process that loads /fonts/ahem.css measured in the
+  // fallback (WPT's atomic-inline-intrinsic-size-001 read half its widths)
+  const mono = [
+    '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf',
+    '/System/Library/Fonts/Supplemental/Courier New.ttf',
+  ].find((file) => existsSync(file))!;
+  const pages = {
+    'fonts/Ahem.ttf': readFileSync(mono),
+    'fonts/ahem.css':
+      "@font-face { font-family: 'Ahem'; src: url('/fonts/Ahem.ttf'); }",
+    'resources/testharness.js': `
+      var told = [];
+      function setup() {}
+      function add_result_callback() {}
+      function add_completion_callback(tell) { told.push(tell); }
+      function end(name) {
+        told.forEach(function (tell) {
+          tell([{ name: name, status: 0, message: null }], { status: 0, message: null });
+        });
+      }`,
+    'measure.html': `<!doctype html>
+      <script src="/resources/testharness.js"></script>
+      <script src="/resources/testharnessreport.js"></script>
+      <link rel="stylesheet" href="/fonts/ahem.css">
+      <p style="font: 40px Ahem">x</p>
+      <script>end(document.fonts.status + ' ' + document.fonts.check('40px Ahem'));</script>`,
+  };
+  // the font as far from the page as a real server's is, which the page's
+  // script does not wait for
+  const outcomes = await runTests(
+    ['measure.html'],
+    pages,
+    120000,
+    {},
+    {
+      'fonts/Ahem.ttf': 300,
+    },
+  );
+  assert.deepEqual(
+    outcomes.flatMap((o) => (o.subtests ?? []).map((s) => s.name)),
+    ['loaded true'],
+  );
+});

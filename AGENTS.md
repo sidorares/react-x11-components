@@ -1318,13 +1318,19 @@ over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
 it. Its names go as `casedHeaders` writes them. **And it reads no more than
 a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
-ends no line, a CR anywhere after a status line ended in a bare LF, white
-space in the status line but one space either side of the code, white space
-before the first field and a field line with no colon or no token for a name
-are each a network error, as they were when llhttp refused them, and WPT's
-h1-parsing tests hold a browser to them. A bare LF after a status line ended
-in CRLF ends a line, as in every browser: WPT's CORS tests serve one. Anything
-new it reads leniently is checked against those tests and wpt.fyi first.
+ends no line in the status line or in a field's name, white space in the
+status line but one space either side of the code, white space before the
+first field and a field line with no colon or no token for a name are each a
+network error, as they were when llhttp refused them, and WPT's h1-parsing
+tests hold a browser to them. A bare LF after a status line ended in CRLF ends
+a line, as in every browser: WPT's CORS tests serve one. **A CR that ends no
+line in a field's value is a space** (RFC 9110, 5.5, which lets a recipient
+reject the message or put SP for it): Chrome and Firefox read it so, and on
+wpt.fyi pass the trusted-types tests that serve a CSP header with `%0D` in it,
+where each was a network error here and timed out. That gives up
+h1-parsing's lone-cr cases of a CR in a value, which those two browsers fail
+as well (0 and 1 of 10). Anything new it reads leniently is checked against
+those tests and wpt.fyi first.
 
 ## Running someone else's program
 
@@ -2015,6 +2021,26 @@ and nor has any attribute it reads itself through (`attrCycles`, kept while
 the outermost `attr()` is worked out): only an `attr()` outside the cycle
 takes its fallback, where the cycle had failed only where it closed and come
 to the fallback of the last `attr()` in it.
+
+**An attribute in a namespace is no HTML attribute, and two may share a
+qualified name** (DOM 4.9, `EXTRA_ATTRIBUTES` in `dom.ts`). `attribs` is
+what every reader of HTML's semantics reads, the cascade's and a widget's
+among them, so it holds attributes in no namespace, those with a prefix,
+and XLink's, XML's and XMLNS's. An attribute of any other namespace with no
+prefix — `setAttributeNS(ns, 'style')` — and a second one of a qualified
+name `attribs` holds in another namespace go into `EXTRA_ATTRIBUTES`
+instead, kept in their place in the list. Only the DOM's attribute API
+(`entriesOf` in the facade), the HTML serializer, a clone and a selector in
+a namespace or of any (`namespacedAttribute`) read them, so a namespaced
+`style`, `id`, `slot`, `src` or `onclick` does nothing, as in every engine,
+and `getAttribute(name)` still answers the first of the name, which may be
+one of them. Three things are load-bearing. **Anything new that lists an
+element's attributes for the page reads `entriesOf`**, or it lists one
+fewer than there are. **A change to one is told to the view under its local
+name, and never through `_changed`** (`extraSet`, `extraDelete`), whose
+every effect is an HTML attribute's. And **nothing that reads `attribs` for
+what an attribute does goes looking for them**: what it would find is what
+it must not act on.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
@@ -2961,6 +2987,14 @@ Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
+
+**A fieldset is laid out as a block container whatever `display` it is
+given, and reads back the one it was given** (`settleFieldset`,
+`displayAsWritten`): the used value is the block container's and the
+computed value what was written, a table's part, `inline` or `ruby` among
+them. **Anything new that rewrites a `display` for layout alone keeps what
+was written for `getComputedStyle` the same way**, or a page reads the
+display it is laid out as.
 
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
@@ -5335,6 +5369,14 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+**What a relative colour's origin and a mix read is the conversion's, not
+what is drawn** (`exactOf`, `Rgba.exact`): a Lab or Oklab lightness at an
+end of its range is white or black to draw, and its channels past sRGB's
+gamut to the colour made from it, as `hsl()` and `hwb()` keep theirs
+unclamped there. So **anything new that reads an `Rgba`'s channels for a
+computed value reads `exactOf`**, and a `none` a colour holds goes on into
+an analogous component of the space it is read in (`ANALOGOUS`), or a mix
+in `hwb` gives a missing hue a value.
 What `el.style` keeps of a relative colour is what was written, whichever
 function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
@@ -7823,7 +7865,11 @@ closes a way out a DOM binding opens by accident:
   filter objects come to `<filter>` markup the host runs
   (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
   what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas).
+  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  space, the transform there was as it opened (`layer.matrix`), and **a
+  filter primitive's offset goes through the whole matrix** (`offsetOf`),
+  never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
+  the left, as Chromium draws it and as a turned SVG element's does.
   **A `float16` canvas keeps what `putImageData` put past its gamut**
   (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
   floats beside it are what `getImageData` reads back there, unclamped and
@@ -8126,6 +8172,11 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+- **What scripts reach of a frame's document goes by origin-domain, and what
+  navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
+  `document.domain` reaches no frame of its origin that did not, which
+  `frameDocument` and `frameLocation` answer by `_scriptable`. **Anything new
+  that hands a script a frame's document asks `_scriptable`.**
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -8561,6 +8612,11 @@ scroll and before the `hashchange` a task on, which only a changed fragment
 tells. A navigation a handler intercepted is no fragment navigation and
 tells neither. Anything new that commits a fragment navigation keeps that
 order.
+Its scroll runs the focusing steps for what it scrolled to (HTML 7.4.6.4,
+`focusFragment`), at once, before `location.hash` returns: the element where
+it is a focusable area, with no scroll of its own, and else what had the
+focus lets it go to the viewport. Only a fragment navigation does, and the
+scroll at a document's load does not yet.
 
 - **A refresh pragma runs as its document finishes loading, or as it is put
   in after that** (`declarativeRefresh`, HTML 4.2.5.3): one there at the
@@ -8582,7 +8638,10 @@ order.
   stands, after a `pushState`, which the page's tree does not have, and its
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
-  is its referrer.
+  is its referrer. Where nothing sent it, a frame is referred by the document
+  its element is in (`_frameReferral`, `documentHolding`), which for a frame
+  in a frame's document with no realm of its own is that document, never the
+  page.
   **`about:srcdoc` is no address**: a navigation that reaches
   `navigateFrame` with it — the one the attribute starts, a step back to an
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
@@ -10751,6 +10810,14 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run.
+
+**An image or a media file served at the top is a document that shows it**
+(`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the
+body for an image that is no XML, and one `<video>` for audio and video,
+whatever the bytes read as text, its type in `MEDIA_DOCUMENTS`, which
+`document.contentType` reads, and in no-quirks mode. A frame's is the same
+markup (`_frameLoaded`), so **anything new a media document holds goes in
+`mediaDocumentHtml`**, for both.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,

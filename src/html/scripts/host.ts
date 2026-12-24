@@ -192,12 +192,20 @@ import {
   namespaceFor,
   namespaceOf,
   attributeNamespaceOf,
+  attributeEntries,
+  attributeIsExtra,
+  copyExtraAttributes,
+  EXTRA_ATTRIBUTES,
+  EXTRAS_MADE,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
+  ARIA_ELEMENTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
   anyXmlDocuments,
   instructionSheet,
   instructionSheets,
@@ -230,9 +238,9 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
-  forgetUnended,
   choosesSource,
   imageUrlOf,
+  unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
@@ -2604,24 +2612,6 @@ async function checkedIntegrity(
 /** The types a frame shows a media document for, rather than the text of. */
 const MEDIA_DOCUMENT = /^(?:(?:audio|video)\/.|application\/ogg$)/;
 
-/**
- * The document a frame shows for a media file (HTML 7.5.6, "read-media"): one
- * element that plays it, where it is, as Chromium's is. Read as text, a clip
- * of 97 KB was a paragraph of every character there is, which took a minute
- * to lay out, with the page's `load` behind it.
- */
-function mediaDocument(url: string, type: string): string {
-  return (
-    '<!doctype html><html><head><meta name="viewport" ' +
-    'content="width=device-width"></head>' +
-    '<body style="margin: 0px; background: black;">' +
-    '<video controls autoplay name="media" style="position: absolute; ' +
-    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
-    `<source src="${escapeAttribute(url)}" type="${escapeAttribute(type)}">` +
-    '</video></body></html>'
-  );
-}
-
 /** The types an HLS playlist is served as (RFC 8216, 4, and the two older
  *  names players still meet). */
 const HLS_TYPE =
@@ -3078,10 +3068,16 @@ const CSS_WIDE_VALUE =
 
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
- *  keeps as `appearance` and reads back under both. */
+ *  keeps as `appearance` and reads back under both, and `word-wrap`
+ *  likewise. */
 const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
   Object.create(null),
-  { '-webkit-appearance': 'appearance' },
+  {
+    '-webkit-appearance': 'appearance',
+    // and CSS Text 3, 5.5's: `word-wrap`, which every engine reads
+    // `overflow-wrap` under
+    'word-wrap': 'overflow-wrap',
+  },
 );
 
 /** A property's standard name for a legacy one, or undefined. */
@@ -3092,8 +3088,8 @@ function legacyAlias(name: string): string | undefined {
 }
 
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`) its
- *  standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`,
+ *  `word-wrap`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
   const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
@@ -3913,10 +3909,11 @@ function withShadowTemplates(
     const attribs: Record<string, string> = { shadowrootmode: root.mode };
     if (root.delegatesFocus) attribs.shadowrootdelegatesfocus = '';
     if (root.serializable) attribs.shadowrootserializable = '';
-    if (root.clonable) attribs.shadowrootclonable = '';
+    // between serializable and clonable, as HTML 13.3 writes them
     if (root.slotAssignment === 'manual') {
       attribs.shadowrootslotassignment = 'manual';
     }
+    if (root.clonable) attribs.shadowrootclonable = '';
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -3978,6 +3975,11 @@ interface ObserveOptions {
 interface Observer {
   on: Map<AnyNode, ObserveOptions>;
   queue: Mutation[];
+  /** Its transient registered observers (DOM 4.3): a node removed from a
+   *  subtree it observes is observed with the same options until the
+   *  observers are next notified, `source` the node of the registration
+   *  it came of. */
+  transient: { node: AnyNode; options: ObserveOptions; source: AnyNode }[];
 }
 
 /** How many changes a task may make before `<Html>` is told to restyle
@@ -4608,6 +4610,9 @@ export class DomHost {
   /** The page's `MutationObserver`s, by id in the order they were made: the
    *  nodes each watches and how, and the records queued for it. */
   private _observers = new Map<number, Observer>();
+  /** Whether the realm was told a record or a transient observer was
+   *  queued since the observers were last notified (`__moQueued`). */
+  private _moSignalled = false;
   /** The names the page's custom elements were defined under, and what has
    *  happened since the facade last asked to the elements that may be
    *  theirs (`_custom…`): null until the first definition, so a page that
@@ -5650,7 +5655,15 @@ export class DomHost {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
     } else {
-      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+      // and refers it as any navigation, but where the page said not to
+      const source = this.tabSource(user, url);
+      this._seams.navigate(
+        url,
+        'tab',
+        null,
+        name,
+        noreferrer ? { ...source, referrer: null } : source,
+      );
     }
   }
 
@@ -8330,6 +8343,7 @@ export class DomHost {
     this._cloneShadows(node, clone, deep);
     this._copiedScripts(node, clone, deep);
     this._copiedNonces(node, clone, deep);
+    copyExtraAttributes(node, clone, deep);
     const owner = this._ownerOf(node);
     if (owner !== this.document) this._owners.set(clone, owner);
     this._imagesMade([clone]);
@@ -9399,6 +9413,29 @@ export class DomHost {
     // what a custom element's internals say of its ARIA semantics, by the
     // attribute it stands for, which the accessibility tree reads where
     // the element has no attribute of its own (`ARIA_DEFAULTS`)
+    // the elements a page's script set as an element's ARIA references,
+    // which its name is worked out from (`ARIA_ELEMENTS`): `c` their ids,
+    // joined by commas, or null where the page took them away
+    [
+      'ariaElements',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        let held = ARIA_ELEMENTS.get(el);
+        if (c === null || c === undefined) {
+          held?.delete(text(b));
+        } else {
+          if (!held) ARIA_ELEMENTS.set(el, (held = new Map()));
+          held.set(
+            text(b),
+            text(c)
+              .split(',')
+              .filter(Boolean)
+              .map((id) => this._element(Number(id))),
+          );
+        }
+        return null;
+      },
+    ],
     [
       'ariaDefault',
       function (op, a, b, c, d) {
@@ -10038,15 +10075,7 @@ export class DomHost {
       'scriptsUnstarted',
       function (op, a, b, c, d) {
         const at = this._node(a);
-        const kids = 'children' in at ? at.children : [];
-        for (const el of DomUtils.findAll(
-          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
-          kids as AnyNode[],
-        )) {
-          this.inert.delete(el);
-          forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
-        }
+        this._unstart(('children' in at ? at.children : []) as ChildNode[]);
         return null;
       },
     ],
@@ -10055,6 +10084,124 @@ export class DomHost {
       'attrNamespace',
       function (op, a, b, c, d) {
         return attributeNamespaceOf(this._element(a), text(b)) ?? '';
+      },
+    ],
+    [
+      // the realm's microtasks run now, from inside an op of a host's entry
+      // whose page code has returned: `__drain` called from inside an op is
+      // run as a script, and every script run in the context ends in a
+      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
+      // falls between two dispatches of one host task (`takeCapture`)
+      'microtaskCheckpoint',
+      function (op, a, b, c, d) {
+        this.entries?.call('__drain', []);
+        return null;
+      },
+    ],
+    [
+      // an element's attributes in DOM order, where it has any `attribs`
+      // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
+      'attrEntries',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        return EXTRA_ATTRIBUTES.get(el)?.length
+          ? JSON.stringify(attributeEntries(el))
+          : '';
+      },
+    ],
+    [
+      // whether an attribute of a namespace and a qualified name goes in
+      // `EXTRA_ATTRIBUTES` rather than `attribs` (`attributeIsExtra`)
+      'attrIsExtra',
+      function (op, a, b, c, d) {
+        const ns = text(b);
+        return attributeIsExtra(this._element(a), ns || null, text(c));
+      },
+    ],
+    [
+      // one of those set, by its namespace and local name: its value where
+      // it is there, and a new one at the end of the list where it is not
+      'extraSet',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const name = text(c);
+        const local = name.slice(name.indexOf(':') + 1);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        const held = extras.find(
+          (x) => x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+        );
+        const oldValue = held ? held.value : null;
+        if (held) held.value = text(d);
+        else {
+          const keys = Object.keys(el.attribs);
+          extras.push({
+            name,
+            ns,
+            value: text(d),
+            after: keys.length ? keys[keys.length - 1] : null,
+          });
+        }
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: oldValue,
+        });
+        return null;
+      },
+    ],
+    [
+      'extraDelete',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const local = text(c);
+        const extras = EXTRA_ATTRIBUTES.get(el);
+        const at =
+          extras?.findIndex(
+            (x) =>
+              x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+          ) ?? -1;
+        if (!extras || at < 0) return null;
+        const [gone] = extras.splice(at, 1);
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue: gone.value,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: gone.value,
+        });
+        return null;
       },
     ],
     [
@@ -10393,13 +10540,14 @@ export class DomHost {
             "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
           );
         }
-        const [clonable, serializable, manual] = text(d).split(',');
+        const [clonable, serializable, manual, ...local] = text(d).split(',');
         const root = attachShadow(host, {
           mode,
           delegatesFocus: c === true,
           clonable: clonable === '1',
           serializable: serializable === '1',
           slotAssignment: manual === '1' ? 'manual' : 'named',
+          localName: local.length ? local.join(',') : undefined,
         });
         if (!root) {
           throw new DomError(
@@ -10620,6 +10768,19 @@ export class DomHost {
           }
           if (local === name || isValueOf(el) === name)
             found.push(this.idOf(el));
+        });
+        return found.join(',');
+      },
+    ],
+    // the elements of a document with an `accesskey`, in shadow-including
+    // tree order, open and closed shadow trees alike, whose access keys
+    // are assigned as the document's are (HTML 6.7.3)
+    [
+      'accessKeys',
+      function (op, a, b, c, d) {
+        const found: number[] = [];
+        this._customWalk(this._node(a), (el) => {
+          if (el.attribs.accesskey !== undefined) found.push(this.idOf(el));
         });
         return found.join(',');
       },
@@ -10941,10 +11102,14 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true || c === 2);
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        // and with `runScripts`, its scripts unmarked, to run as they go
+        // in: but one the parse left with no end tag, which stays started
+        // (HTML 13.2.6.4.8)
+        if (c === 2) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -11199,7 +11364,12 @@ export class DomHost {
       'byTag',
       function (op, a, b, c, d) {
         const root = this._node(a) as ParentNode;
-        const xml = this._xml.has(this._ownerOf(root) as Document);
+        // the list's document's, as it was made (`c`, DOM 4.2.6.2): it
+        // stays one as its root is adopted into another kind
+        const fixed = text(c);
+        const xml = fixed
+          ? fixed === '1'
+          : this._xml.has(this._ownerOf(root) as Document);
         // in an HTML document, an HTML element by the name in ASCII lower
         // case and any other by the name as given (DOM 4.2.6.2), so
         // `FONT` finds no SVG `<font>` and `altGlyph` finds SVG's
@@ -11214,6 +11384,13 @@ export class DomHost {
           return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
         };
         return this._handOut(elementsIn(root, matches));
+      },
+    ],
+    [
+      // whether a node's document is an XML one, which no HTML-ness is
+      'xmlDocument',
+      function (op, a, b, c, d) {
+        return this._xml.has(this._ownerOf(this._node(a)) as Document);
       },
     ],
     [
@@ -12004,12 +12181,19 @@ export class DomHost {
     [
       'canvasFilterRun',
       function (op, a, b, c, d) {
-        const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
+        const [width, height, em, canvasId, lx, ly, cw, ch, ...m] = text(b)
           .split(',')
           .map(Number);
         // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
         if (text(a).startsWith('<filter')) {
-          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+          return this._canvasMarkupFilter(
+            text(a),
+            text(c),
+            width,
+            height,
+            em,
+            m.length === 6 && m.every(Number.isFinite) ? m : null,
+          );
         }
         const list = parseFilter(text(a), {
           em,
@@ -12672,7 +12856,7 @@ export class DomHost {
         const frame = this._element(a);
         this._frameDocument(frame);
         const at = this._frameAt.get(frame) ?? 'about:blank';
-        if (!this._reaches(frame)) {
+        if (!this._scriptable(frame)) {
           throw new DomError(
             'SecurityError',
             "A frame of another origin's address is none of this document's.",
@@ -15438,7 +15622,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // and an XML document's own type, which a parse or an API made it
         const doc = this._node(a) as Document;
-        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
+        return (
+          this._s.mediaTypes.get(doc) ??
+          MEDIA_DOCUMENTS.get(doc) ??
+          XML_DOCUMENTS.get(doc) ??
+          ''
+        );
       },
     ],
     [
@@ -15447,7 +15636,11 @@ export class DomHost {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
-        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+        return (
+          !this._s.mediaTypes.has(doc) &&
+          !MEDIA_DOCUMENTS.has(doc) &&
+          isQuirksDocument(doc)
+        );
       },
     ],
     [
@@ -15654,6 +15847,18 @@ export class DomHost {
           }
         }
         return id;
+      },
+    ],
+    // whether this document's origin is the top-level document's
+    // (`showPicker()`'s cross-origin check, HTML 4.10.5.4): an opaque one is
+    // no other's
+    [
+      'sameOriginTop',
+      function (op, a, b, c, d) {
+        // the top-level document is itself, a `file:` page's too
+        if (!this.frameParent) return true;
+        const own = this._origin();
+        return own !== 'null' && own === originOf(this.top);
       },
     ],
     [
@@ -16274,11 +16479,19 @@ export class DomHost {
       function (op, a, b, c, d) {
         let observer = this._observers.get(Number(a));
         if (!observer) {
-          observer = { on: new Map(), queue: [] };
+          observer = { on: new Map(), queue: [], transient: [] };
           this._observers.set(Number(a), observer);
         }
         const raw = JSON.parse(text(c)) as Partial<ObserveOptions>;
-        observer.on.set(this._node(b), {
+        const node = this._node(b);
+        // observed again, its registration's transient observers go (DOM
+        // 4.3.1, `observe()`, step 7.1)
+        if (observer.on.has(node) && observer.transient.length) {
+          observer.transient = observer.transient.filter(
+            (t) => t.source !== node,
+          );
+        }
+        observer.on.set(node, {
           childList: !!raw.childList,
           attributes: !!raw.attributes,
           characterData: !!raw.characterData,
@@ -16302,6 +16515,12 @@ export class DomHost {
     [
       'observed',
       function (op, a, b, c, d) {
+        // the observers are being notified: each one's transient observers
+        // go, records or none (DOM 4.3, "notify mutation observers", 5.3)
+        this._moSignalled = false;
+        for (const observer of this._observers.values()) {
+          observer.transient = [];
+        }
         // the observers with records, in the order they were made
         return [...this._observers]
           .filter(([, o]) => o.queue.length)
@@ -19046,28 +19265,96 @@ export class DomHost {
    *  target, or an ancestor with `subtree`, for what it asked to see — with
    *  the old value only where it asked for that (DOM 4.3.2). */
   private _queue(target: AnyNode, record: Mutation): void {
+    if (record.type === 'childList' && record.removed.length) {
+      this._observeRemoved(target, record.removed);
+    }
     const interested = new Map<Observer, string | null>();
     for (let at: AnyNode | null = target; at; at = at.parent) {
       for (const observer of this._observers.values()) {
-        const options = observer.on.get(at);
-        if (!options || (at !== target && !options.subtree)) continue;
-        if (record.type === 'attributes') {
-          if (!options.attributes) continue;
-          const filter = options.attributeFilter;
-          if (filter && !filter.includes(record.attributeName!)) continue;
-        } else if (record.type === 'characterData') {
-          if (!options.characterData) continue;
-        } else if (!options.childList) continue;
-        const old =
-          (record.type === 'attributes' && options.attributeOldValue) ||
-          (record.type === 'characterData' && options.characterDataOldValue);
-        if (old) interested.set(observer, record.oldValue);
-        else if (!interested.has(observer)) interested.set(observer, null);
+        const given = observer.on.get(at);
+        const regs = observer.transient.length
+          ? [
+              ...(given ? [given] : []),
+              ...observer.transient
+                .filter((t) => t.node === at)
+                .map((t) => t.options),
+            ]
+          : given
+            ? [given]
+            : [];
+        for (const options of regs)
+          this._interest(observer, options, at, target, record, interested);
       }
     }
     for (const [observer, oldValue] of interested) {
       observer.queue.push({ ...record, oldValue });
     }
+    if (interested.size) this._moQueued();
+  }
+
+  /** Tell the realm, once until the observers are next notified, that a
+   *  record or a transient observer was queued: its mutation observer
+   *  microtask, queued then and not before (DOM 4.3, "queue a mutation
+   *  observer microtask"). */
+  private _moQueued(): void {
+    if (this._moSignalled || this._disposed) return;
+    this._moSignalled = true;
+    this.entries?.call('__moQueued', []);
+  }
+
+  /** Nodes removed from `parent`: each observed, until the observers are
+   *  next notified, by every observer of a subtree they were in (DOM 4.2.3,
+   *  "remove", step 15). */
+  private _observeRemoved(parent: AnyNode, removed: readonly AnyNode[]): void {
+    let added = false;
+    for (const observer of this._observers.values()) {
+      const made: Observer['transient'] = [];
+      for (let at: AnyNode | null = parent; at; at = at.parent) {
+        const given = observer.on.get(at);
+        if (given?.subtree) {
+          for (const node of removed) {
+            made.push({ node, options: given, source: at });
+          }
+        }
+        for (const t of observer.transient) {
+          if (t.node !== at) continue;
+          for (const node of removed) {
+            made.push({ node, options: t.options, source: t.source });
+          }
+        }
+      }
+      if (made.length) {
+        observer.transient.push(...made);
+        added = true;
+      }
+    }
+    if (added) this._moQueued();
+  }
+
+  /** Whether `observer`, registered at `at` with `options`, is interested
+   *  in `record` at `target`, noted in `interested` with the old value
+   *  where it asked for that. */
+  private _interest(
+    observer: Observer,
+    options: ObserveOptions,
+    at: AnyNode,
+    target: AnyNode,
+    record: Mutation,
+    interested: Map<Observer, string | null>,
+  ): void {
+    if (at !== target && !options.subtree) return;
+    if (record.type === 'attributes') {
+      if (!options.attributes) return;
+      const filter = options.attributeFilter;
+      if (filter && !filter.includes(record.attributeName!)) return;
+    } else if (record.type === 'characterData') {
+      if (!options.characterData) return;
+    } else if (!options.childList) return;
+    const old =
+      (record.type === 'attributes' && options.attributeOldValue) ||
+      (record.type === 'characterData' && options.characterDataOldValue);
+    if (old) interested.set(observer, record.oldValue);
+    else if (!interested.has(observer)) interested.set(observer, null);
   }
 
   /** A `<style>`'s rules as CSSOM has them: read from its text the first
@@ -19624,7 +19911,19 @@ export class DomHost {
       this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
       this._loadFrame(frame, false, null, inserted);
     }
-    return this._reaches(frame) ? doc : null;
+    return this._scriptable(frame) ? doc : null;
+  }
+
+  /** Whether this document's scripts reach a frame's document (HTML 7.2.3.1,
+   *  IsPlatformObjectSameOrigin): one of its origin (`_reaches`) that is
+   *  of one origin-domain with it, so a page that set `document.domain`
+   *  reaches no frame of its origin that did not set it the same. A blank
+   *  another document navigated to answers this already, by its root. */
+  private _scriptable(frame: Element): boolean {
+    if (!this._reaches(frame)) return false;
+    const doc = this._frames.get(frame);
+    if (!doc || this._originWalk(doc).initiated) return true;
+    return this._domainOf(this.document) === this._domainOf(doc);
   }
 
   /** A frame's navigable's name: what its windows set, else its element's
@@ -20429,7 +20728,7 @@ export class DomHost {
         if (media) {
           release(response);
           doc = this._documentOf(
-            mediaDocument(response.url || src!, type),
+            mediaDocumentHtml(response.url || src!, type),
             true,
           );
           shownAs = type;
@@ -23122,6 +23421,32 @@ export class DomHost {
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
+  /** What a fragment parsed holds, its scripts unmarked as already started
+   *  (DOM's Range, "unmark all scripts in fragment as already started";
+   *  `setHTMLUnsafe`'s `runScripts`): all but one the parse popped with no
+   *  end tag of its own, which is started for good, and never runs (HTML
+   *  13.2.6.4.8; WPT's unclosed-script-already-started). */
+  private _unstart(kids: ChildNode[]): void {
+    const scripts = DomUtils.findAll(
+      (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+      kids as AnyNode[],
+    );
+    for (const kid of kids) {
+      if (
+        kid instanceof Element &&
+        isStyleOrScript(kid) &&
+        tagOf(kid) === 'script'
+      ) {
+        scripts.push(kid);
+      }
+    }
+    for (const el of scripts) {
+      if (unendedScript(el)) continue;
+      this.inert.delete(el);
+      if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
+    }
+  }
+
   private _insertable(
     kids: ChildNode[],
     sanitizer: string | null,
@@ -23202,6 +23527,10 @@ export class DomHost {
    * `SyntaxError` where that is not well-formed. Its scripts never run.
    */
   private _parseXml(context: AnyNode, markup: string): ChildNode[] {
+    // a shadow root's fragment is parsed in its host's context, the
+    // namespaces in scope there and its own (DOM's fragment parsing
+    // algorithm, whose context element a shadow root's is its host)
+    if (context instanceof ShadowRoot) context = context.host;
     const scope = new Map<string, string>();
     for (let at: AnyNode | null = context; at; at = at.parent) {
       if (!(at instanceof Element)) continue;
@@ -23278,8 +23607,13 @@ export class DomHost {
       }
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
-      // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
+      // a query is in the document's encoding (URL's "encoding-parse"): the
+      // node's own document's, one no frame shows among them, a `new
+      // Document()`'s UTF-8 in a page of another encoding
+      const owner = doc ?? (node ? this._ownerOf(node) : null);
+      const encoding = outputEncoding(
+        this._encodingOf(owner instanceof Document ? owner : this.document),
+      );
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -23926,15 +24260,29 @@ export class DomHost {
   ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
-    // made from the frame's own document where that is what sent it there,
-    // and else from this one (HTML 7.4.2.2, "navigate": the source
-    // document's)
-    const from = this._frameSources.get(frame);
+    // made from the frame's own document where that is what sent it there
+    // (HTML 7.4.2.2, "navigate": the source document's), and where nothing
+    // did, from the document the frame is in, which may
+    // be a frame's document this realm runs and not this one: a frame's
+    // own frame is its parent's to refer (HTML 4.8.5, "process the iframe
+    // attributes", the element's node document)
+    const sentBy = this._frameSources.get(frame);
     this._frameSources.delete(frame);
+    let from = sentBy;
+    const holder = documentHolding(frame);
+    if (!from && holder && holder !== this.document) {
+      from = {
+        url:
+          this._originOfDocument(holder) === 'null'
+            ? null
+            : this._documentUrl(holder) || null,
+        policy: this.referrerPolicyOfDocument(holder),
+      };
+    }
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
-      (frame.name === 'iframe' && !from
+      (frame.name === 'iframe' && !sentBy
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
@@ -26113,6 +26461,7 @@ export class DomHost {
     width: number,
     height: number,
     em: number,
+    matrix: readonly number[] | null = null,
   ): string | null {
     const filter = elementsIn(
       {
@@ -26129,12 +26478,41 @@ export class DomHost {
       bytes.length,
     );
     if (data.length !== width * height * 4) return null;
+    // the layer's user space, which its filter objects' lengths are in, and
+    // the canvas's box in it, which the region is a share of
+    const m = matrix ?? [1, 0, 0, 1, 0, 0];
+    const det = m[0] * m[3] - m[1] * m[2];
+    let bbox = { x: 0, y: 0, width, height };
+    if (matrix && det !== 0 && Number.isFinite(det)) {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const [px, py] of [
+        [0, 0],
+        [width, 0],
+        [0, height],
+        [width, height],
+      ]) {
+        const dx = px - m[4];
+        const dy = py - m[5];
+        xs.push((m[3] * dx - m[2] * dy) / det);
+        ys.push((m[0] * dy - m[1] * dx) / det);
+      }
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      bbox = {
+        x,
+        y,
+        width: Math.max(...xs) - x,
+        height: Math.max(...ys) - y,
+      };
+    }
     const made = compileFilter(
       filter,
       {
-        matrix: [1, 0, 0, 1, 0, 0],
-        bbox: { x: 0, y: 0, width, height },
-        viewport: [width, height],
+        matrix:
+          matrix && det !== 0 && Number.isFinite(det) ? m : [1, 0, 0, 1, 0, 0],
+        bbox,
+        viewport: [bbox.width, bbox.height],
         color: 'black',
         em,
       },

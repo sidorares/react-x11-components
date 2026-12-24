@@ -146,6 +146,10 @@ import {
   isRootElement,
   isXmlDocument,
   isXmlType,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
+  showsMedia,
+  setQuirksDocument,
   namespaceOf,
   SVG_NS,
   scriptTypeOf,
@@ -403,6 +407,7 @@ import type {
   AtomicPlacement,
   LineBox,
   LineText,
+  Marker,
   ReplacedKind,
   TextLayoutLike,
   TransitionTree,
@@ -709,6 +714,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -3483,11 +3489,27 @@ export class HtmlViewNode extends Node {
     const released = this._source.setYields(!!props.onParserBlocked);
     this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
+    // an image or a media file served at the top is a document that shows
+    // it (HTML 7.5.5, 7.5.6), whatever its bytes read as text
+    const media =
+      !props.document && !!props.contentType && showsMedia(props.contentType);
     const changed = props.document
       ? this._source.adopt(props.document)
-      : props.contentType && isXmlType(props.contentType)
-        ? this._source.setXml(props.source ?? '', props.contentType, complete)
-        : this._source.setSource(props.source ?? '', complete);
+      : media
+        ? this._source.setSource(
+            mediaDocumentHtml(props.baseUrl ?? '', props.contentType!),
+            true,
+          )
+        : props.contentType && isXmlType(props.contentType)
+          ? this._source.setXml(props.source ?? '', props.contentType, complete)
+          : this._source.setSource(props.source ?? '', complete);
+    if (media && changed) {
+      MEDIA_DOCUMENTS.set(
+        this._source.document,
+        props.contentType!.split(';')[0].trim().toLowerCase(),
+      );
+      setQuirksDocument(this._source.document, false);
+    }
     if (changed) setResponseLanguage(this._source.document, props.headers);
     if (changed) {
       // A stream's chunk restyles and builds what it reaches, as a change
@@ -11596,6 +11618,30 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
+  }
+
+  /**
    * Where the text between two DOM boundary points is drawn, in
    * `elementRect`'s coordinates: a rectangle a line, across the letters,
    * as `Range.getClientRects` has the text of a range (CSSOM View 6.2).
@@ -17412,7 +17458,10 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(root, scrolledTowards(dx, dy));
+    this._scrolledLast.set(
+      root,
+      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+    );
     return true;
   }
 
@@ -25573,7 +25622,10 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(el, scrolledTowards(to.x - was.x, to.y - was.y));
+    this._scrolledLast.set(
+      el,
+      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+    );
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -28962,14 +29014,15 @@ function focusCandidates(
 }
 
 /** The edges a scroll by `dx` and `dy` went towards: a scroll down is
- *  towards the bottom (`scrolled: bottom`). */
-function scrolledTowards(dx: number, dy: number): number {
-  return (
-    (dy < 0 ? TOP_EDGE : 0) |
-    (dy > 0 ? BOTTOM_EDGE : 0) |
-    (dx < 0 ? LEFT_EDGE : 0) |
-    (dx > 0 ? RIGHT_EDGE : 0)
-  );
+ *  towards the bottom (`scrolled: bottom`). An axis it did not move on
+ *  keeps the way it went last, `was`'s (CSS Conditional 5, 3.2.6: the
+ *  state is per axis; WPT's scroll-state-scrolled-hv). */
+function scrolledTowards(dx: number, dy: number, was = 0): number {
+  const y =
+    dy < 0 ? TOP_EDGE : dy > 0 ? BOTTOM_EDGE : was & (TOP_EDGE | BOTTOM_EDGE);
+  const x =
+    dx < 0 ? LEFT_EDGE : dx > 0 ? RIGHT_EDGE : was & (LEFT_EDGE | RIGHT_EDGE);
+  return x | y;
 }
 
 /** An element that defines timeline triggers: its first box, and each
@@ -29668,6 +29721,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
+      p.textTransform !== q.textTransform ||
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
@@ -30795,6 +30849,21 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** Whether a point is on an outside marker: its image, or its text's
+ *  layout, where it was set. */
+function onMarker(marker: Marker, x: number, y: number): boolean {
+  const width = marker.image?.width ?? marker.layout?.width ?? 0;
+  const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  return (
+    width > 0 &&
+    height > 0 &&
+    x >= marker.x &&
+    x < marker.x + width &&
+    y >= marker.y &&
+    y < marker.y + height
+  );
+}
+
 /** The deepest element box containing a document-space point. */
 function deepestAt(
   tree: BoxTree,
@@ -31184,6 +31253,17 @@ function deepestAt(
     // lost the hover in the frame it left the pointer and slid back.
     const named = child.el ?? GENERATED_FROM.get(child) ?? null;
     if (own && named && clipped.length === 0) {
+      const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
+      take(named, style, key, false, null, child);
+    } else if (
+      named &&
+      clipped.length === 0 &&
+      child.marker &&
+      onMarker(child.marker, x, y)
+    ) {
+      // an outside marker is drawn past its item's box, and is its item's
+      // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
+      // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
     }

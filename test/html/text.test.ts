@@ -3,7 +3,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
+import { act, cleanup, fireEvent, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
 import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
@@ -775,7 +775,12 @@ metric(
         '<p id="a"><u>sixteen</u></p>' +
         '<p id="b" style="font-size:40px"><u>forty ' +
         '<small style="font-size:10px">ten</small></u></p>' +
-        '<p id="c" style="font-size:9px"><u>nine</u></p>',
+        '<p id="c" style="font-size:9px"><u>nine</u></p>' +
+        // a block's line is drawn on the anonymous inline box around each
+        // block's own text, of that block's font, a span in it among it
+        // (WPT's text-decoration-subelements-004)
+        '<div style="font-size:40px;text-decoration:underline #ff0000">' +
+        '<p id="d" style="font-size:20px"><span>twenty</span> twenty</p></div>',
       600,
     );
     const el = view(node);
@@ -793,6 +798,15 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+    const twenty = rules('d');
+    assert.ok(twenty.length >= 1, 'the block underline is drawn');
+    for (const rule of twenty) {
+      assert.deepStrictEqual(
+        rule,
+        [1, 2],
+        'the paragraph’s, not the 40px box’s',
+      );
+    }
   },
 );
 
@@ -1173,9 +1187,10 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after
+    // the space the element ends on is its block's to break after, at the
+    // space of no advance that stands for the one after it
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.trim()),
+      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
       ['AA', 'BB'],
     );
   },
@@ -1228,11 +1243,78 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
+    // the space of no advance a line may break at, where a space after
+    // the element's own collapsed, is none a line shows
+    const lines = lineTextsOf(view(node), 'a').map((line) =>
+      line.replace(/\u200b/g, '').trim(),
+    );
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
     }
+  },
+);
+
+metric(
+  'a space that collapses after a nowrap element’s own space is a break where it wraps',
+  async () => {
+    // the space after a `nowrap` element's `12345 ` goes, and a line may
+    // still break where it was, as the white space of the element it is in
+    // says (CSS Text 3, 4.1.1 and 5.1): it was dropped, and `12345 67890`
+    // in ten characters' room ran on as one word (WPT's
+    // white-space-wrap-after-nowrap-001)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}' +
+        '.normal{white-space:normal}.nowrap{white-space:nowrap}</style>' +
+        '<div id="a" class="nowrap"><span class="normal">' +
+        '<span class="nowrap">12345 </span> </span>67890</div>' +
+        // and where the space is in nowrap text too, none
+        '<div id="b" class="nowrap"><span class="nowrap">12345 </span> ' +
+        '67890</div>' +
+        // and a space after it collapses still
+        '<div id="c" style="width:20ch"><span class="nowrap">12345 </span> ' +
+        '<span> </span>67890</div>',
+    );
+    const el = view(node);
+    const lines = (id: string) =>
+      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+    assert.deepStrictEqual(lines('a'), ['12345', '67890']);
+    assert.deepStrictEqual(lines('b'), ['12345 67890']);
+    // the space of no advance that stands for it is no space a line shows
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
+      ['12345 67890'],
+    );
+  },
+);
+
+metric(
+  'a copy across a collapsed space after nowrap text takes the space alone',
+  async () => {
+    // the space of no advance a line breaks at, where the space after a
+    // `nowrap` element's own collapsed, is the engine's: what the document
+    // holds, and a copy of all of it, is the text as written, with no
+    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
+        '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
+        '<span style="white-space:nowrap">12345 </span> </span>67890</div>',
+    );
+    const el = view(node);
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      ['12345', '67890'],
+      'still a break',
+    );
+    assert.strictEqual(el.textContent(), '12345 67890');
+    await act(async () => {
+      fireEvent.mouseDown(node, {});
+      fireEvent.mouseUp(node, {});
+    });
+    await act(async () => {
+      fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+    });
+    assert.strictEqual(node.selectedText(), '12345 67890', 'a copy');
   },
 );
 
@@ -1357,6 +1439,23 @@ metric(
     );
   },
 );
+
+metric('tabs a pre-wrap line ends on hang past it', async () => {
+  // each kept tab is a space spaced out to its stop, in a run of its own,
+  // and the engine hung only the last run's white space: the first of two
+  // tabs took room, and `X<wbr>X` broke at the `<wbr>` though `XX` fits
+  // (WPT's pre-wrap-tab-005 and -006, over ntk 8.30.6)
+  const { node } = await render(
+    '<style>body{margin:0}div{margin:0;font:10px monospace;width:12.5px;' +
+      'white-space:pre-wrap}</style>' +
+      '<div id="a">X<wbr>X\t\tXX</div><div id="b">X<wbr>X\t  \t\t XX</div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const lines = lineTextsOf(el, id).map((line) => line.replace(/[\s​]/g, ''));
+    assert.deepStrictEqual(lines, ['XX', 'XX'], id);
+  }
+});
 
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:
@@ -1526,6 +1625,42 @@ metric('text casts its shadows under it, the last first', async () => {
     `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
   );
 });
+
+metric(
+  "each stretch of a text's runs casts its shadow where it falls alone",
+  async () => {
+    // a shadow in each run's colour is cast a stretch at a time, clipped
+    // to where that stretch's shadow falls: the stretch moved by the
+    // offset. Clipped to the stretch and its shadow together, the second
+    // run's clip took in the shadow the first run's last glyph casts
+    // across it, drawn red (WPT's decorations-multiple-zorder)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
+        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
+        '<span style="color:red">red</span></p>',
+    );
+    const el = view(node);
+    const ops: PaintOp[] = [];
+    await fillsOf(el, ops);
+    const clips = ops.filter(
+      (op, i) =>
+        op.op === 'clip' &&
+        ops[i + 1]?.op === 'text' &&
+        (ops[i + 1] as { shadow?: unknown }).shadow,
+    ) as Extract<PaintOp, { op: 'clip' }>[];
+    const text = el.textContent();
+    const from = el.textCaretRect(text.indexOf('red'))!.x;
+    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
+    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
+    assert.ok(
+      red,
+      `the red stretch clipped from its shadow on: ${JSON.stringify(
+        clips.map((c) => [c.x, c.w]),
+      )}, ${from}..${to}`,
+    );
+    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+  },
+);
 
 metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',

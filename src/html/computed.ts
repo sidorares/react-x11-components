@@ -1023,6 +1023,12 @@ function listStyleTypeText(type: string): string {
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
 function display(style: ComputedStyle): string {
+  // a fieldset laid out as a block container whatever it was given
+  if (style.displayAsWritten) {
+    return style.flowRoot && style.displayAsWritten === 'list-item'
+      ? 'flow-root list-item'
+      : style.displayAsWritten;
+  }
   if (style.math) return style.display === 'block' ? 'block math' : 'math';
   if (style.grid) {
     const kind = style.gridLanes ? 'grid-lanes' : 'grid';
@@ -1665,7 +1671,9 @@ function cssomAt(
       typeof style.verticalAlign === 'string'
         ? style.verticalAlign
         : len(style.verticalAlign, scale),
-    'font-stretch': `${num(style.fontStretch)}%`,
+    // the longhand, which `font-stretch` is a legacy name of (CSS Fonts 4,
+    // 3.3): the alias reads it and is no item of the list
+    'font-width': `${num(style.fontStretch)}%`,
     'view-transition-name': style.viewTransitionName,
     'view-transition-class': style.viewTransitionClass,
     'view-transition-scope': style.viewTransitionScope,
@@ -3223,8 +3231,6 @@ const SHORTHANDS: Record<string, Composer> = {
   'font-variant-position': (_, style) => fontVariantPartText(style, 'position'),
   // the longhands `font` sets that no text is set by here, at what they
   // computed to (`unsaidText`) or their initial values
-  // CSS Fonts 4's name for `font-stretch`
-  'font-width': (_, style) => `${num(style.fontStretch)}%`,
   'font-variant-east-asian': (_, style) =>
     style.fontUnsaidText['font-variant-east-asian'] ?? 'normal',
   'font-variant-alternates': (_, style) =>
