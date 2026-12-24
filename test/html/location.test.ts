@@ -127,7 +127,21 @@ test('a scheme that comes to no HTTP(S) one navigates nowhere, and one that does
      });
      return set.concat(went);`,
   );
-  assert.deepEqual(out, ['set', 'set', 'set', 'set', 'set', 'set', 'http']);
+  // a scheme the URL parser refuses to set (`x`, `data`, `http+x`) leaves
+  // the URL as it was, an HTTP(S) one, which navigates; `file` and `ftp`
+  // are set, and stop it
+  assert.deepEqual(out, [
+    'set',
+    'set',
+    'set',
+    'set',
+    'set',
+    'set',
+    'https',
+    'https',
+    'https',
+    'http',
+  ]);
 });
 
 test('a scheme the URL parser would refuse is a SyntaxError, and the address stays', async () => {
