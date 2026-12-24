@@ -14209,8 +14209,7 @@ export function installDom(
           'NoModificationAllowedError',
         );
       }
-      call('adjacent', this._id, 'beforebegin', markup);
-      call('remove', this._id);
+      call('adjacent', this._id, 'outer', markup);
     }
     // HTML 8.5: the position first, and nothing beside an element with no
     // parent or a document's
