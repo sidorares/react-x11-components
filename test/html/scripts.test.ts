@@ -8521,6 +8521,24 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("document.open() ends a frame's initial about:blank, so the next document it shows has a window of its own", async () => {
+  // HTML 8.4.2, step 10 (WPT's remove-initial-about-blankness)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.contentWindow.kept = "kept";' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'f.onload = function () { document.getElementById("out").textContent = String(f.contentWindow.kept); };' +
+      'f.srcdoc = "<p>next</p>";' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
