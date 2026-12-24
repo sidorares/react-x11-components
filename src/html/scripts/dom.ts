@@ -15128,6 +15128,14 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // a root is the internals' only where its host was custom, or being
+      // made so, as it was attached (DOM 4.9, "attach a shadow root": its
+      // available to element internals), and a closed one attached before
+      // stays hidden from them after
+      const state = customOf.get(this)?.state;
+      if (state !== 'custom' && state !== 'precustomized') {
+        internalsUnavailable.add(root);
+      } else internalsUnavailable.delete(root);
       // what its slots are assigned is watched from now on, whether or not
       // a `slotchange` listener comes: one a constructor adds after it
       // gives the root its slots hears that change
@@ -21224,6 +21232,34 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `eval` of its own, as an indirect eval in a realm of the
+    // window's would be (ECMA-262, 19.2.1): its code reaches this window's
+    // names before the page's — `window`, `location`, `open` — as the
+    // window's handlers do, where the page's `eval` sent the page itself
+    // somewhere at a frame's `contentWindow.eval("location.replace(…)")`
+    Object.defineProperty(win, 'eval', {
+      value: {
+        eval(code: Any): Any {
+          if (typeof code !== 'string') return code;
+          // the window's own `eval` under `with` would be this one again:
+          // the realm's is bound inside it, which keeps the call direct
+          return new NativeFunction(
+            '\u0275eval',
+            '\u0275window',
+            `with (\u0275window) with ({ eval: \u0275eval }) return eval(arguments[2]);`,
+          )(NativeEval, proxy, code);
+        },
+      }.eval,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // and out of reach of a `with` over the window, as a handler's scope
+    // is: what compiles a handler there calls the realm's `eval` by name
+    Object.defineProperty(win, Symbol.unscopables, {
+      value: Object.assign(Object.create(null), { eval: true }),
+      configurable: true,
+    });
     // and an `Object` and a `Proxy` of their own the same way, whose
     // objects as a callback interface (an `EventListener`'s `handleEvent`)
     // are this window's (WPT's EventListener-handleEvent-cross-realm)
@@ -40113,6 +40149,10 @@ export function installDom(
     Object.defineProperty(SVGElement.prototype, name, property);
     Object.defineProperty(MathMLElement.prototype, name, property);
     Object.defineProperty(Document.prototype, name, property);
+    // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
+    if (type === 'slotchange') {
+      Object.defineProperty(ShadowRoot.prototype, name, property);
+    }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
@@ -43612,8 +43652,14 @@ export function installDom(
           'blob',
           kind,
           false,
-          (bytes: Uint8Array) =>
-            new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
+          // its type is the MIME type its headers come to (Fetch 5, "package
+          // data", "get the MIME type"), serialized, where it took the
+          // header's values as they were joined: `, text/plain` for an empty
+          // one and `text/plain` (WPT's fetch/content-type/response)
+          (bytes: Uint8Array) => {
+            const mime = extractMime(this.headers.get('content-type') ?? null);
+            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+          },
         );
       },
       bytes(this: Any) {
@@ -45419,12 +45465,22 @@ export function installDom(
           if (attempt !== this._attempt || this.readyState !== 2) {
             return undefined;
           }
-          // the body's length is what its header says, as it came, so a
-          // compressed body counts its compressed bytes (step 11.8)
+          // the body's length is what its header says, as it came (step
+          // 11.8). A compressed body is handed over decoded, so its bytes
+          // as they arrive cannot be counted against that length: such a
+          // body says no total, and counts what it decodes to, as XHR's
+          // progress tests allow a browser that cannot count the bytes on
+          // the wire to
           const said = /^\s*(\d+)\s*$/.exec(
             response.headers.get('content-length') ?? '',
           );
-          const total = said ? Number(said[1]) : 0;
+          const coding = str(response.headers.get('content-encoding') ?? '')
+            .trim()
+            .toLowerCase();
+          const total =
+            said && (coding === '' || coding === 'identity')
+              ? Number(said[1])
+              : 0;
           const reader = response.body?.getReader?.();
           const ended = () => this._receivedAll(attempt, total);
           if (!reader) {
@@ -63584,7 +63640,8 @@ export function installDom(
     }
     // the element's own, closed or open (HTML 4.13.7.4)
     get shadowRoot(): Any {
-      return wrap(Number(call('shadowRoot', this._el._id, true)));
+      const root = wrap(Number(call('shadowRoot', this._el._id, true)));
+      return root && internalsUnavailable.has(root) ? null : root;
     }
     get states(): Any {
       return this._states;
@@ -63735,6 +63792,9 @@ export function installDom(
   // default semantics, which no content attribute holds, each null until
   // a page sets it
   const internalsAria = new WeakMap<object, Map<string, Any>>();
+  /** The shadow roots `attachShadow` attached while their host was neither
+   *  custom nor being made so, which its internals do not reveal. */
+  const internalsUnavailable = new WeakSet<object>();
   const internalsAriaOf = (self: Any): Map<string, Any> => {
     if (!(self instanceof ElementInternals)) {
       throw new TypeError('Illegal invocation');
