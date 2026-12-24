@@ -15195,6 +15195,11 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
        const o = document.getElementById('o'), d = document.getElementById('d'), r = [];
        o.focus(); d.show(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
        o.focus(); d.showModal(); r.push(document.activeElement.id || document.activeElement.localName); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
@@ -15217,14 +15222,10 @@ test('a link that cannot navigate is not followed: an <area> in no document, and
        const ns = 'http://www.w3.org/1999/xhtml';
        go(other.createElementNS(ns, 'a'), 'otherA');
        go(other.createElementNS(ns, 'area'), 'otherArea');
->>>>>>> .merge_file_3ka6SE
        document.getElementById('out').textContent = r.join(' ');
      </script>`,
   );
   await settled(doc, 'out', (t) => t !== '');
-<<<<<<< .merge_file_DGs1qo
-  assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
-=======
   assert.equal(doc.text('out'), '#a - - -', doc.logs.join('\n'));
 });
 
