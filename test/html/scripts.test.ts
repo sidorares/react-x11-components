@@ -8767,24 +8767,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
-test('a lone surrogate is no character of XML, and innerHTML in an XML document refuses it', async () => {
-  // XML 1.0, 2.2 (WPT's xml-innerHTML-unpaired-surrogate)
-  const doc = await hosted(
-    '<p id=out></p><script>' +
-      'var x = new DOMParser().parseFromString("<html xmlns=\'http://www.w3.org/1999/xhtml\'></html>", "application/xhtml+xml");' +
-      'var out = [];' +
-      'try { x.documentElement.innerHTML = "\\uD800"; out.push("no"); } catch (e) { out.push(e.name); }' +
-      'x.documentElement.innerHTML = "\\uD83D\\uDD25"; out.push(x.documentElement.textContent === "\\uD83D\\uDD25");' +
-      'document.getElementById("out").textContent = out.join("|");' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'SyntaxError|true',
-    doc.logs.join('\n'),
-  );
-});
-
 test("a child of a template's content takes markup beside it, in the template's context", async () => {
   // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
   const doc = await hosted(
@@ -12556,6 +12538,24 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'application/xhtml+xml|||true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a lone surrogate is no character of XML, and innerHTML in an XML document refuses it', async () => {
+  // XML 1.0, 2.2 (WPT's xml-innerHTML-unpaired-surrogate)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var x = new DOMParser().parseFromString("<html xmlns=\'http://www.w3.org/1999/xhtml\'></html>", "application/xhtml+xml");' +
+      'var out = [];' +
+      'try { x.documentElement.innerHTML = "\\uD800"; out.push("no"); } catch (e) { out.push(e.name); }' +
+      'x.documentElement.innerHTML = "\\uD83D\\uDD25"; out.push(x.documentElement.textContent === "\\uD83D\\uDD25");' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'SyntaxError|true',
     doc.logs.join('\n'),
   );
 });
