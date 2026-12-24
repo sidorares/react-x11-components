@@ -25579,6 +25579,23 @@ test('a key typed in an editing host the page focused is an edit of it at the se
   );
 });
 
+test('a text field focused collapses the selection to just before it, a button leaves it, and an editing host takes the caret in its first text', async () => {
+  const doc = await hosted(
+    '<div id="box"><button id="b">b</button><input id="t"><div id="ed" contenteditable>foo</div></div><p id="out"></p>',
+  );
+  doc.run(
+    'var box = document.getElementById("box"), s = getSelection(), r = [];' +
+      's.collapse(box, 0);' +
+      'document.getElementById("b").focus(); r.push((s.anchorNode === box) + ":" + s.anchorOffset);' +
+      'document.getElementById("t").focus(); r.push((s.anchorNode === box) + ":" + s.anchorOffset);' +
+      'var ed = document.getElementById("ed"); ed.focus(); r.push((s.anchorNode === ed.firstChild) + ":" + s.anchorOffset);' +
+      'document.getElementById("out").textContent = r.join("|");',
+  );
+  await settle();
+  // before the field: its index among the div's children, past the button
+  assert.equal(doc.text('out'), 'true:0|true:1|true:0');
+});
+
 test('a host the page took every range from edits nothing on a key, and a focus puts the caret back in it', async () => {
   const doc = await hosted(
     '<div id="ed" contenteditable>ab</div><p id="out"></p><script>' +
