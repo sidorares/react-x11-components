@@ -2016,6 +2016,26 @@ the outermost `attr()` is worked out): only an `attr()` outside the cycle
 takes its fallback, where the cycle had failed only where it closed and come
 to the fallback of the last `attr()` in it.
 
+**An attribute in a namespace is no HTML attribute, and two may share a
+qualified name** (DOM 4.9, `EXTRA_ATTRIBUTES` in `dom.ts`). `attribs` is
+what every reader of HTML's semantics reads, the cascade's and a widget's
+among them, so it holds attributes in no namespace, those with a prefix,
+and XLink's, XML's and XMLNS's. An attribute of any other namespace with no
+prefix — `setAttributeNS(ns, 'style')` — and a second one of a qualified
+name `attribs` holds in another namespace go into `EXTRA_ATTRIBUTES`
+instead, kept in their place in the list. Only the DOM's attribute API
+(`entriesOf` in the facade), the HTML serializer, a clone and a selector in
+a namespace or of any (`namespacedAttribute`) read them, so a namespaced
+`style`, `id`, `slot`, `src` or `onclick` does nothing, as in every engine,
+and `getAttribute(name)` still answers the first of the name, which may be
+one of them. Three things are load-bearing. **Anything new that lists an
+element's attributes for the page reads `entriesOf`**, or it lists one
+fewer than there are. **A change to one is told to the view under its local
+name, and never through `_changed`** (`extraSet`, `extraDelete`), whose
+every effect is an HTML attribute's. And **nothing that reads `attribs` for
+what an attribute does goes looking for them**: what it would find is what
+it must not act on.
+
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
 applied (`Cascade._apply`), in case that is no value, and

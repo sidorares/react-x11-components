@@ -192,6 +192,11 @@ import {
   namespaceFor,
   namespaceOf,
   attributeNamespaceOf,
+  attributeEntries,
+  attributeIsExtra,
+  copyExtraAttributes,
+  EXTRA_ATTRIBUTES,
+  EXTRAS_MADE,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
@@ -8331,6 +8336,7 @@ export class DomHost {
     this._cloneShadows(node, clone, deep);
     this._copiedScripts(node, clone, deep);
     this._copiedNonces(node, clone, deep);
+    copyExtraAttributes(node, clone, deep);
     const owner = this._ownerOf(node);
     if (owner !== this.document) this._owners.set(clone, owner);
     this._imagesMade([clone]);
@@ -10071,6 +10077,112 @@ export class DomHost {
       'attrNamespace',
       function (op, a, b, c, d) {
         return attributeNamespaceOf(this._element(a), text(b)) ?? '';
+      },
+    ],
+    [
+      // an element's attributes in DOM order, where it has any `attribs`
+      // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
+      'attrEntries',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        return EXTRA_ATTRIBUTES.get(el)?.length
+          ? JSON.stringify(attributeEntries(el))
+          : '';
+      },
+    ],
+    [
+      // whether an attribute of a namespace and a qualified name goes in
+      // `EXTRA_ATTRIBUTES` rather than `attribs` (`attributeIsExtra`)
+      'attrIsExtra',
+      function (op, a, b, c, d) {
+        const ns = text(b);
+        return attributeIsExtra(this._element(a), ns || null, text(c));
+      },
+    ],
+    [
+      // one of those set, by its namespace and local name: its value where
+      // it is there, and a new one at the end of the list where it is not
+      'extraSet',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const name = text(c);
+        const local = name.slice(name.indexOf(':') + 1);
+        let extras = EXTRA_ATTRIBUTES.get(el);
+        if (!extras) EXTRA_ATTRIBUTES.set(el, (extras = []));
+        EXTRAS_MADE.any = true;
+        const held = extras.find(
+          (x) => x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+        );
+        const oldValue = held ? held.value : null;
+        if (held) held.value = text(d);
+        else {
+          const keys = Object.keys(el.attribs);
+          extras.push({
+            name,
+            ns,
+            value: text(d),
+            after: keys.length ? keys[keys.length - 1] : null,
+          });
+        }
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: oldValue,
+        });
+        return null;
+      },
+    ],
+    [
+      'extraDelete',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const ns = text(b);
+        const local = text(c);
+        const extras = EXTRA_ATTRIBUTES.get(el);
+        const at =
+          extras?.findIndex(
+            (x) =>
+              x.ns === ns && x.name.slice(x.name.indexOf(':') + 1) === local,
+          ) ?? -1;
+        if (!extras || at < 0) return null;
+        const [gone] = extras.splice(at, 1);
+        if (this._observers.size) {
+          this._queue(el, {
+            type: 'attributes',
+            target: el,
+            added: [],
+            removed: [],
+            previous: null,
+            next: null,
+            attributeName: local,
+            oldValue: gone.value,
+          });
+        }
+        // what a selector in a namespace reads of it, under its local name;
+        // nothing of HTML's reads it, so `_changed` is not asked
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: local,
+          oldValue: gone.value,
+        });
+        return null;
       },
     ],
     [

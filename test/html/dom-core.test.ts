@@ -1492,6 +1492,52 @@ test('an element named for a property of Object.prototype is an element like any
   ]);
 });
 
+test('an attribute in a namespace is no HTML attribute, and two may share a name, in the order they were set', async () => {
+  const out = await inPage(
+    `var ns = 'https://example.com/attributes';
+     var d = document.createElement('div');
+     d.setAttributeNS(ns, 'style', 'before');
+     d.setAttributeNS(null, 'style', 'color: green');
+     d.setAttributeNS(ns, 'style', 'after');
+     var f = document.createElement('form');
+     f.id = 'owner';
+     f.setAttributeNS(ns, 'id', 'unrelated');
+     document.body.append(f);
+     var p = document.createElement('p');
+     p.setAttributeNS('foo', 'x', 'first');
+     p.setAttributeNS('foo2', 'x', 'second');
+     p.setAttribute('x', 'changed');
+     var copy = d.cloneNode(false);
+     var q = document.createElement('p');
+     q.setAttribute('x', 'first');
+     q.setAttributeNS('foo', 'x', 'second');
+     q.removeAttribute('x');
+     return [
+       d.style.color, d.getAttribute('style'), d.getAttributeNS(ns, 'style'),
+       d.attributes.length, d.outerHTML,
+       document.getElementById('owner') === f, document.getElementById('unrelated'),
+       p.getAttributeNS('foo', 'x'), p.getAttributeNS('foo2', 'x'),
+       copy.getAttributeNS(ns, 'style'),
+       q.attributes.length, q.getAttribute('x'), q.getAttributeNS(null, 'x'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'green',
+    'after',
+    'after',
+    2,
+    '<div style="after" style="color: green"></div>',
+    true,
+    null,
+    'changed',
+    'second',
+    'after',
+    1,
+    'second',
+    null,
+  ]);
+});
+
 test('names are DOM’s: ASCII white space alone excluded, setAttributeNS validated and extracted, and an XML document’s createElement keeps a colon in its local name', async () => {
   const out = await inPage(
     `var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
