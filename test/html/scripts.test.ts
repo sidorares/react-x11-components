@@ -17152,7 +17152,8 @@ test('a precommit handler runs before the commit, may redirect it or add a handl
       '  navigation.onnavigate = null; await navigation.navigate("#d").finished;' +
       '  var order = []; onpopstate = function () { order.push("popstate"); };' +
       '  navigation.onnavigate = function (e) { e.intercept({ handler: function () { order.push("handler"); } }); };' +
-      '  await navigation.back().finished; r.push(order.join(" "));' +
+      // popstate is in a task of its own, after `finished` has settled
+      '  await navigation.back().finished; await new Promise(function (go) { setTimeout(go, 0); }); r.push(order.join(" "));' +
       // a commit is no place to redirect from
       '  var later = null; navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) { later = c; } }); };' +
       '  await navigation.navigate("#e").finished;' +
