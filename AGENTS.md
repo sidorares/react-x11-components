@@ -8194,6 +8194,13 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+  A name a frame's realm finds in none of its own documents is looked for
+  in its parent's (`__openInFrame`), up each linked realm, as HTML looks a
+  target name up across the whole tree: a frame's `window.open()` aimed
+  at a sibling's name had opened a tab. **Anything new that finds a frame by name
+  goes on up the same way.** And a window a frame's realm finds by name is
+  linked to it there, as `topOpener` links its top's opener (`find`), or a
+  window of its own origin reads as one of another.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which

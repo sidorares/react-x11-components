@@ -1860,6 +1860,34 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test("a frame's window.open finds a window of its origin by name and is handed that window, its global reachable", async () => {
+  // a frame's realm is no window of the group, so it was never linked to
+  // the window it found: a window of its own origin read as one of another
+  // (WPT's duplicate-name-order)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}named', 'C');
+      const f = document.createElement('iframe');
+      f.src = '${APP}finder';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}named`]: page(`window.marker = 'popup C';`),
+      [`${APP}finder`]: page(`
+        setTimeout(() => {
+          const w = window.open('', 'C');
+          let read;
+          try { read = w.marker; } catch (e) { read = e.name; }
+          console.log('found', read);
+        }, 100);
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${APP}finder] found`), 'popup C');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`
