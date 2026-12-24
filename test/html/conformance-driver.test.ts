@@ -65,6 +65,17 @@ const PAGES = {
   'target.html': `<!doctype html><script>
     new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
   </script>`,
+  'fails.html': `${LOAD}<script>
+    var w = window.open();
+    w.location = 'about:srcdoc';
+    var tries = 0;
+    var look = setInterval(function () {
+      try {
+        w.origin;
+        if (++tries > 100) { clearInterval(look); end('still reachable'); }
+      } catch (e) { clearInterval(look); end(e.name); }
+    }, 20);
+  </script>`,
 };
 
 const named = async (page: string) =>
@@ -91,4 +102,10 @@ test('New Window answers a handle of its own each time, and Navigate To loads an
   assert.deepEqual(await named('windows.html'), [
     'string,true,loaded at /target.html',
   ]);
+});
+
+test('a window a navigation fails in shows an error page, of an origin of its own', async () => {
+  // as a browser shows one: a window sent to about:srcdoc kept its
+  // about:blank, of its opener's origin (WPT's sandbox-window-open-srcdoc)
+  assert.deepEqual(await named('fails.html'), ['SecurityError']);
 });

@@ -1860,6 +1860,34 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test("a frame's window.open finds a window of its origin by name and is handed that window, its global reachable", async () => {
+  // a frame's realm is no window of the group, so it was never linked to
+  // the window it found: a window of its own origin read as one of another
+  // (WPT's duplicate-name-order)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}named', 'C');
+      const f = document.createElement('iframe');
+      f.src = '${APP}finder';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}named`]: page(`window.marker = 'popup C';`),
+      [`${APP}finder`]: page(`
+        setTimeout(() => {
+          const w = window.open('', 'C');
+          let read;
+          try { read = w.marker; } catch (e) { read = e.name; }
+          console.log('found', read);
+        }, 100);
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${APP}finder] found`), 'popup C');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`
@@ -3319,6 +3347,30 @@ for (const [how, open] of NO_OPENER) {
     assert.equal(s.popups.length, 1);
   });
 }
+
+test("a sandbox's window of no origin of its own is another opaque origin than the sandbox's, out of its reach", async () => {
+  // HTML 7.3.1.2, "creating a new browsing context": a sandbox with no
+  // allow-same-origin makes a new opaque origin, where the window took the
+  // frame's, and its document was the frame's to read (WPT's
+  // sandbox-window-open-srcdoc)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('reached', e.data));
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-popups allow-scripts';
+      frame.srcdoc = \`<script>
+        const w = window.open();
+        let read = 'read';
+        try { w.document; } catch (e) { read = e.name; }
+        parent.postMessage(read, '*');
+      <\\/script>\`;
+      document.body.append(frame);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('reached'), 'SecurityError');
+});
 
 test("a sandbox's window with no allow-scripts keeps them through two documents", async () => {
   const s = await scene(

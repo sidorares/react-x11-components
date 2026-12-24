@@ -1892,6 +1892,18 @@ export function expandShorthand(
   }
   if (name === 'background') return backgroundLonghands(value);
   if (name === 'mask') return maskLonghands(value);
+  if (name === 'text-box') {
+    // its trim and its edge as each computes (CSS Inline 3, 5.3)
+    const v = value.trim();
+    const wide = v.toLowerCase();
+    const box = CSS_WIDE.test(wide)
+      ? { trim: wide, edge: wide }
+      : (parseTextBox(v) ?? { trim: value, edge: value });
+    return [
+      ['text-box-trim', box.trim],
+      ['text-box-edge', box.edge],
+    ];
+  }
   if (name === 'text-decoration') {
     // its lines, thickness, style and colour, each as it is written back
     // (CSS Text Decoration 4, 2.6)
@@ -2066,6 +2078,16 @@ export function composeShorthand(
   }
   if (name === 'background') return backgroundComposed(longhand);
   if (name === 'mask') return maskComposed(longhand);
+  if (name === 'text-box') {
+    const t = longhand('text-box-trim');
+    const e = longhand('text-box-edge');
+    if (t === null || e === null) return '';
+    if (/var\(/i.test(t) || /var\(/i.test(e)) return '';
+    if (CSS_WIDE.test(t) || CSS_WIDE.test(e)) return t === e ? t : '';
+    const trim = parseTextBoxTrim(t);
+    const edge = parseTextBoxEdge(e);
+    return trim && edge ? textBoxText(trim, edge) : '';
+  }
   if (name === 'text-decoration') {
     const values = TEXT_DECORATION_LONGHANDS.map(longhand);
     if (values.some((v) => v === null)) return '';
