@@ -2242,7 +2242,11 @@ function isSelector(s: string, supports = false): boolean {
               // a `::marker` of a `::before` or an `::after`, which a rule
               // styles too (`splitPseudoElement`)
               ((supports || endedBy === 'before' || endedBy === 'after') &&
-                followsElement(endedBy, readIdent(s, i + 2).value)))
+                followsElement(endedBy, readIdent(s, i + 2).value)) ||
+              // what is in a customizable select's picker, and a picker's
+              // own (CSS Forms 1, the ::picker() pseudo-element)
+              (endedBy === 'picker' &&
+                AFTER_PICKER.test(readIdent(s, i + 2).value)))
         )
       ) {
         return false;
@@ -2253,9 +2257,11 @@ function isSelector(s: string, supports = false): boolean {
       } else if (d === '.' || d === '#') {
         if (!startsIdent(s, i + 1)) return false;
         i = identEnd(s, i + 1);
-        // a class prefix, `.foo-*`, which `selector()` reads as written
-        // (CSS Selectors 5, tentative)
-        if (supports && d === '.' && s[i - 1] === '-' && s[i] === '*') i += 1;
+        // a class prefix, `.foo-*` (CSS Selectors 5, tentative), wherever a
+        // selector is read: a `:has()`'s argument is judged as a sheet's
+        // selector, and took it for none (WPT's
+        // parse-has-class-prefix.tentative)
+        if (d === '.' && s[i - 1] === '-' && s[i] === '*') i += 1;
       } else if (d === '[') {
         let j = i + 1;
         while (j < n && isSpace(s[j])) j += 1;
@@ -2296,7 +2302,7 @@ function isSelector(s: string, supports = false): boolean {
           return false;
         }
         if (element || LEGACY_PSEUDO_ELEMENTS.test(lower)) {
-          endedBy = ended ? endedBy : lower;
+          endedBy = ended && endedBy !== 'picker' ? endedBy : lower;
           // a pseudo-element of a part or a slotted element is the last
           shadowed =
             element && !ended && (lower === 'part' || lower === 'slotted')
@@ -2354,11 +2360,14 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // `::picker()` and `::scroll-button()` name what they are of
+          // `::picker()` and `::scroll-button()` name what they are of, and
+          // a picker is a select's alone (CSS Forms 1)
           if (
             element &&
             ELEMENT_ARGUMENT.has(lower) &&
-            !/\S/.test(s.slice(i + 1, end - 1))
+            (!/\S/.test(s.slice(i + 1, end - 1)) ||
+              (lower === 'picker' &&
+                asciiLower(s.slice(i + 1, end - 1).trim()) !== 'select'))
           ) {
             return false;
           }
@@ -2807,7 +2816,11 @@ const TREE_ABIDING =
 /** The pseudo-elements beside the tree-abiding ones and the highlights
  *  that may follow `::part()` (WPT's pseudo-elements-after-part). */
 const AFTER_PART =
-  /^(?:cue|details-content|search-text|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+  /^(?:cue|details-content|search-text|picker|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+
+/** The pseudo-elements that may follow `::picker(select)`: those of the
+ *  picker's own box, and another picker's (CSS Forms 1). */
+const AFTER_PICKER = /^(?:picker|before|after|marker|placeholder)$/i;
 
 /** The pseudo-elements that may follow `::slotted()`: those of an element's
  *  box, and its `::backdrop` in the top layer, and not the ones of its
@@ -4585,7 +4598,7 @@ function parseFontFace(
       continue;
     }
     if (d.prop === 'font-family') {
-      family = faceFamily(d.value) ?? family;
+      family = faceRuleFamily(d.value) ?? family;
     } else if (d.prop === 'src') {
       src = d.value;
     } else if (d.prop === 'font-weight') {
@@ -4877,6 +4890,49 @@ const FACE_METRICS: Record<
   'line-gap-override': 'lineGapOverride',
 };
 
+/**
+ * The mark a generic family's name carries where a string gave it: a family
+ * name of that spelling and no generic (CSS Fonts 4, 2.1), so
+ * `@font-face { font-family: "serif" }` is the face of `font-family:
+ * "serif"` and not of `font-family: serif` (WPT's
+ * generic-family-keywords-001). A face's family and a style's list both
+ * carry it, which keeps the two keyed apart from the generic, and the font
+ * manager is handed none of it (`WebFonts.map`).
+ */
+export const QUOTED_GENERIC = '\u0002';
+
+/** A list with the generic families' names a string gave taken out, for
+ *  a font manager no face of the document's answers them in. */
+export function withoutQuotedGenerics(list: string): string {
+  if (!list.includes(QUOTED_GENERIC)) return list;
+  return list
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name && !name.startsWith(QUOTED_GENERIC))
+    .join(', ');
+}
+
+/** A family name as a face or a list keys it: marked where a string gave
+ *  a generic family's name (`QUOTED_GENERIC`). */
+function keyedFamily(family: FamilyName): string {
+  return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
+    ? QUOTED_GENERIC + family.name
+    : family.name;
+}
+
+/** A `@font-face` rule's `font-family`: one name, not a list, and no
+ *  generic family, which a string gives as a name (`QUOTED_GENERIC`). */
+function faceRuleFamily(value: string): string | null {
+  const family = readFamilyName(trimValue(value));
+  const name = family?.name.trim();
+  if (!family || !name || name.includes(',')) return null;
+  return family.quoted
+    ? keyedFamily({ name, quoted: true })
+    : GENERIC_FAMILIES.has(name.toLowerCase())
+      ? null
+      : name;
+}
+
 /** A `@font-face`'s one family name, not a list, and no generic family's. */
 function faceFamily(value: string): string | null {
   const name = readFamilyName(trimValue(value))?.name.trim();
@@ -4986,8 +5042,8 @@ export function readFamilies(value: string): FamilyName[] | null {
  */
 export function joinFamilies(names: FamilyName[]): string {
   return names
-    .map((family) => family.name)
-    .filter((name) => name && !name.includes(','))
+    .filter(({ name }) => name && !name.includes(','))
+    .map(keyedFamily)
     .join(', ');
 }
 
