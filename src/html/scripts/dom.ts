@@ -17912,6 +17912,18 @@ export function installDom(
         'InvalidStateError',
       );
     }
+    // in a frame of another origin than the top-level document's, none but
+    // a file's and a colour's (HTML 4.10.5.4, 4.10.7), before the gesture
+    // is asked about
+    if (
+      !(el._name === 'input' && (el.type === 'file' || el.type === 'color')) &&
+      call('sameOriginTop') !== true
+    ) {
+      throw refused(
+        `${iface}::showPicker() called from cross-origin iframe.`,
+        'SecurityError',
+      );
+    }
     if (!hasTransientActivation()) {
       throw refused(
         `${iface}::showPicker() requires a user gesture.`,
