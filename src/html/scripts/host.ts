@@ -198,6 +198,8 @@ import {
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
   anyXmlDocuments,
   instructionSheet,
   instructionSheets,
@@ -230,9 +232,9 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
-  forgetUnended,
   choosesSource,
   imageUrlOf,
+  unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
@@ -2604,24 +2606,6 @@ async function checkedIntegrity(
 /** The types a frame shows a media document for, rather than the text of. */
 const MEDIA_DOCUMENT = /^(?:(?:audio|video)\/.|application\/ogg$)/;
 
-/**
- * The document a frame shows for a media file (HTML 7.5.6, "read-media"): one
- * element that plays it, where it is, as Chromium's is. Read as text, a clip
- * of 97 KB was a paragraph of every character there is, which took a minute
- * to lay out, with the page's `load` behind it.
- */
-function mediaDocument(url: string, type: string): string {
-  return (
-    '<!doctype html><html><head><meta name="viewport" ' +
-    'content="width=device-width"></head>' +
-    '<body style="margin: 0px; background: black;">' +
-    '<video controls autoplay name="media" style="position: absolute; ' +
-    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
-    `<source src="${escapeAttribute(url)}" type="${escapeAttribute(type)}">` +
-    '</video></body></html>'
-  );
-}
-
 /** The types an HLS playlist is served as (RFC 8216, 4, and the two older
  *  names players still meet). */
 const HLS_TYPE =
@@ -3978,6 +3962,11 @@ interface ObserveOptions {
 interface Observer {
   on: Map<AnyNode, ObserveOptions>;
   queue: Mutation[];
+  /** Its transient registered observers (DOM 4.3): a node removed from a
+   *  subtree it observes is observed with the same options until the
+   *  observers are next notified, `source` the node of the registration
+   *  it came of. */
+  transient: { node: AnyNode; options: ObserveOptions; source: AnyNode }[];
 }
 
 /** How many changes a task may make before `<Html>` is told to restyle
@@ -4608,6 +4597,9 @@ export class DomHost {
   /** The page's `MutationObserver`s, by id in the order they were made: the
    *  nodes each watches and how, and the records queued for it. */
   private _observers = new Map<number, Observer>();
+  /** Whether the realm was told a record or a transient observer was
+   *  queued since the observers were last notified (`__moQueued`). */
+  private _moSignalled = false;
   /** The names the page's custom elements were defined under, and what has
    *  happened since the facade last asked to the elements that may be
    *  theirs (`_custom…`): null until the first definition, so a page that
@@ -10038,15 +10030,7 @@ export class DomHost {
       'scriptsUnstarted',
       function (op, a, b, c, d) {
         const at = this._node(a);
-        const kids = 'children' in at ? at.children : [];
-        for (const el of DomUtils.findAll(
-          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
-          kids as AnyNode[],
-        )) {
-          this.inert.delete(el);
-          forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
-        }
+        this._unstart(('children' in at ? at.children : []) as ChildNode[]);
         return null;
       },
     ],
@@ -10941,10 +10925,14 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true || c === 2);
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        // and with `runScripts`, its scripts unmarked, to run as they go
+        // in: but one the parse left with no end tag, which stays started
+        // (HTML 13.2.6.4.8)
+        if (c === 2) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -12004,12 +11992,19 @@ export class DomHost {
     [
       'canvasFilterRun',
       function (op, a, b, c, d) {
-        const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
+        const [width, height, em, canvasId, lx, ly, cw, ch, ...m] = text(b)
           .split(',')
           .map(Number);
         // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
         if (text(a).startsWith('<filter')) {
-          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+          return this._canvasMarkupFilter(
+            text(a),
+            text(c),
+            width,
+            height,
+            em,
+            m.length === 6 && m.every(Number.isFinite) ? m : null,
+          );
         }
         const list = parseFilter(text(a), {
           em,
@@ -15438,7 +15433,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // and an XML document's own type, which a parse or an API made it
         const doc = this._node(a) as Document;
-        return this._s.mediaTypes.get(doc) ?? XML_DOCUMENTS.get(doc) ?? '';
+        return (
+          this._s.mediaTypes.get(doc) ??
+          MEDIA_DOCUMENTS.get(doc) ??
+          XML_DOCUMENTS.get(doc) ??
+          ''
+        );
       },
     ],
     [
@@ -15447,7 +15447,11 @@ export class DomHost {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
-        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+        return (
+          !this._s.mediaTypes.has(doc) &&
+          !MEDIA_DOCUMENTS.has(doc) &&
+          isQuirksDocument(doc)
+        );
       },
     ],
     [
@@ -16274,11 +16278,19 @@ export class DomHost {
       function (op, a, b, c, d) {
         let observer = this._observers.get(Number(a));
         if (!observer) {
-          observer = { on: new Map(), queue: [] };
+          observer = { on: new Map(), queue: [], transient: [] };
           this._observers.set(Number(a), observer);
         }
         const raw = JSON.parse(text(c)) as Partial<ObserveOptions>;
-        observer.on.set(this._node(b), {
+        const node = this._node(b);
+        // observed again, its registration's transient observers go (DOM
+        // 4.3.1, `observe()`, step 7.1)
+        if (observer.on.has(node) && observer.transient.length) {
+          observer.transient = observer.transient.filter(
+            (t) => t.source !== node,
+          );
+        }
+        observer.on.set(node, {
           childList: !!raw.childList,
           attributes: !!raw.attributes,
           characterData: !!raw.characterData,
@@ -16302,6 +16314,12 @@ export class DomHost {
     [
       'observed',
       function (op, a, b, c, d) {
+        // the observers are being notified: each one's transient observers
+        // go, records or none (DOM 4.3, "notify mutation observers", 5.3)
+        this._moSignalled = false;
+        for (const observer of this._observers.values()) {
+          observer.transient = [];
+        }
         // the observers with records, in the order they were made
         return [...this._observers]
           .filter(([, o]) => o.queue.length)
@@ -19046,28 +19064,96 @@ export class DomHost {
    *  target, or an ancestor with `subtree`, for what it asked to see — with
    *  the old value only where it asked for that (DOM 4.3.2). */
   private _queue(target: AnyNode, record: Mutation): void {
+    if (record.type === 'childList' && record.removed.length) {
+      this._observeRemoved(target, record.removed);
+    }
     const interested = new Map<Observer, string | null>();
     for (let at: AnyNode | null = target; at; at = at.parent) {
       for (const observer of this._observers.values()) {
-        const options = observer.on.get(at);
-        if (!options || (at !== target && !options.subtree)) continue;
-        if (record.type === 'attributes') {
-          if (!options.attributes) continue;
-          const filter = options.attributeFilter;
-          if (filter && !filter.includes(record.attributeName!)) continue;
-        } else if (record.type === 'characterData') {
-          if (!options.characterData) continue;
-        } else if (!options.childList) continue;
-        const old =
-          (record.type === 'attributes' && options.attributeOldValue) ||
-          (record.type === 'characterData' && options.characterDataOldValue);
-        if (old) interested.set(observer, record.oldValue);
-        else if (!interested.has(observer)) interested.set(observer, null);
+        const given = observer.on.get(at);
+        const regs = observer.transient.length
+          ? [
+              ...(given ? [given] : []),
+              ...observer.transient
+                .filter((t) => t.node === at)
+                .map((t) => t.options),
+            ]
+          : given
+            ? [given]
+            : [];
+        for (const options of regs)
+          this._interest(observer, options, at, target, record, interested);
       }
     }
     for (const [observer, oldValue] of interested) {
       observer.queue.push({ ...record, oldValue });
     }
+    if (interested.size) this._moQueued();
+  }
+
+  /** Tell the realm, once until the observers are next notified, that a
+   *  record or a transient observer was queued: its mutation observer
+   *  microtask, queued then and not before (DOM 4.3, "queue a mutation
+   *  observer microtask"). */
+  private _moQueued(): void {
+    if (this._moSignalled || this._disposed) return;
+    this._moSignalled = true;
+    this.entries?.call('__moQueued', []);
+  }
+
+  /** Nodes removed from `parent`: each observed, until the observers are
+   *  next notified, by every observer of a subtree they were in (DOM 4.2.3,
+   *  "remove", step 15). */
+  private _observeRemoved(parent: AnyNode, removed: readonly AnyNode[]): void {
+    let added = false;
+    for (const observer of this._observers.values()) {
+      const made: Observer['transient'] = [];
+      for (let at: AnyNode | null = parent; at; at = at.parent) {
+        const given = observer.on.get(at);
+        if (given?.subtree) {
+          for (const node of removed) {
+            made.push({ node, options: given, source: at });
+          }
+        }
+        for (const t of observer.transient) {
+          if (t.node !== at) continue;
+          for (const node of removed) {
+            made.push({ node, options: t.options, source: t.source });
+          }
+        }
+      }
+      if (made.length) {
+        observer.transient.push(...made);
+        added = true;
+      }
+    }
+    if (added) this._moQueued();
+  }
+
+  /** Whether `observer`, registered at `at` with `options`, is interested
+   *  in `record` at `target`, noted in `interested` with the old value
+   *  where it asked for that. */
+  private _interest(
+    observer: Observer,
+    options: ObserveOptions,
+    at: AnyNode,
+    target: AnyNode,
+    record: Mutation,
+    interested: Map<Observer, string | null>,
+  ): void {
+    if (at !== target && !options.subtree) return;
+    if (record.type === 'attributes') {
+      if (!options.attributes) return;
+      const filter = options.attributeFilter;
+      if (filter && !filter.includes(record.attributeName!)) return;
+    } else if (record.type === 'characterData') {
+      if (!options.characterData) return;
+    } else if (!options.childList) return;
+    const old =
+      (record.type === 'attributes' && options.attributeOldValue) ||
+      (record.type === 'characterData' && options.characterDataOldValue);
+    if (old) interested.set(observer, record.oldValue);
+    else if (!interested.has(observer)) interested.set(observer, null);
   }
 
   /** A `<style>`'s rules as CSSOM has them: read from its text the first
@@ -20429,7 +20515,7 @@ export class DomHost {
         if (media) {
           release(response);
           doc = this._documentOf(
-            mediaDocument(response.url || src!, type),
+            mediaDocumentHtml(response.url || src!, type),
             true,
           );
           shownAs = type;
@@ -23122,6 +23208,32 @@ export class DomHost {
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
+  /** What a fragment parsed holds, its scripts unmarked as already started
+   *  (DOM's Range, "unmark all scripts in fragment as already started";
+   *  `setHTMLUnsafe`'s `runScripts`): all but one the parse popped with no
+   *  end tag of its own, which is started for good, and never runs (HTML
+   *  13.2.6.4.8; WPT's unclosed-script-already-started). */
+  private _unstart(kids: ChildNode[]): void {
+    const scripts = DomUtils.findAll(
+      (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+      kids as AnyNode[],
+    );
+    for (const kid of kids) {
+      if (
+        kid instanceof Element &&
+        isStyleOrScript(kid) &&
+        tagOf(kid) === 'script'
+      ) {
+        scripts.push(kid);
+      }
+    }
+    for (const el of scripts) {
+      if (unendedScript(el)) continue;
+      this.inert.delete(el);
+      if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
+    }
+  }
+
   private _insertable(
     kids: ChildNode[],
     sanitizer: string | null,
@@ -23278,8 +23390,13 @@ export class DomHost {
       }
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
-      // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
+      // a query is in the document's encoding (URL's "encoding-parse"): the
+      // node's own document's, one no frame shows among them, a `new
+      // Document()`'s UTF-8 in a page of another encoding
+      const owner = doc ?? (node ? this._ownerOf(node) : null);
+      const encoding = outputEncoding(
+        this._encodingOf(owner instanceof Document ? owner : this.document),
+      );
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -23926,15 +24043,29 @@ export class DomHost {
   ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
-    // made from the frame's own document where that is what sent it there,
-    // and else from this one (HTML 7.4.2.2, "navigate": the source
-    // document's)
-    const from = this._frameSources.get(frame);
+    // made from the frame's own document where that is what sent it there
+    // (HTML 7.4.2.2, "navigate": the source document's), and where nothing
+    // did, from the document the frame is in, which may
+    // be a frame's document this realm runs and not this one: a frame's
+    // own frame is its parent's to refer (HTML 4.8.5, "process the iframe
+    // attributes", the element's node document)
+    const sentBy = this._frameSources.get(frame);
     this._frameSources.delete(frame);
+    let from = sentBy;
+    const holder = documentHolding(frame);
+    if (!from && holder && holder !== this.document) {
+      from = {
+        url:
+          this._originOfDocument(holder) === 'null'
+            ? null
+            : this._documentUrl(holder) || null,
+        policy: this.referrerPolicyOfDocument(holder),
+      };
+    }
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
-      (frame.name === 'iframe' && !from
+      (frame.name === 'iframe' && !sentBy
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
@@ -26113,6 +26244,7 @@ export class DomHost {
     width: number,
     height: number,
     em: number,
+    matrix: readonly number[] | null = null,
   ): string | null {
     const filter = elementsIn(
       {
@@ -26129,12 +26261,41 @@ export class DomHost {
       bytes.length,
     );
     if (data.length !== width * height * 4) return null;
+    // the layer's user space, which its filter objects' lengths are in, and
+    // the canvas's box in it, which the region is a share of
+    const m = matrix ?? [1, 0, 0, 1, 0, 0];
+    const det = m[0] * m[3] - m[1] * m[2];
+    let bbox = { x: 0, y: 0, width, height };
+    if (matrix && det !== 0 && Number.isFinite(det)) {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const [px, py] of [
+        [0, 0],
+        [width, 0],
+        [0, height],
+        [width, height],
+      ]) {
+        const dx = px - m[4];
+        const dy = py - m[5];
+        xs.push((m[3] * dx - m[2] * dy) / det);
+        ys.push((m[0] * dy - m[1] * dx) / det);
+      }
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      bbox = {
+        x,
+        y,
+        width: Math.max(...xs) - x,
+        height: Math.max(...ys) - y,
+      };
+    }
     const made = compileFilter(
       filter,
       {
-        matrix: [1, 0, 0, 1, 0, 0],
-        bbox: { x: 0, y: 0, width, height },
-        viewport: [width, height],
+        matrix:
+          matrix && det !== 0 && Number.isFinite(det) ? m : [1, 0, 0, 1, 0, 0],
+        bbox,
+        viewport: [bbox.width, bbox.height],
         color: 'black',
         em,
       },

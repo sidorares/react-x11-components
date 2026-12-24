@@ -115,6 +115,11 @@ export interface ResourceRequest {
    *  credentialless`, from its response: a host sends a `no-cors` request
    *  of another origin with no cookies (HTML 7.1.4). */
   credentialless?: boolean;
+  /** The document that asked is under `Cross-Origin-Embedder-Policy:
+   *  require-corp`: a `no-cors` response of another origin that names no
+   *  `Cross-Origin-Resource-Policy` is `same-origin`'s, and refused
+   *  (Fetch 3.7). */
+  requireCorp?: boolean;
   /** Its destination where its kind does not say it (Fetch, "request
    *  destination"): a worklet's module's, `audioworklet` or `paintworklet`,
    *  where a script's is `script`. What `Sec-Fetch-Dest` says. */
@@ -165,6 +170,7 @@ export type ResourceAsker = Pick<
   | 'referrer'
   | 'opaqueOrigin'
   | 'credentialless'
+  | 'requireCorp'
   | 'referrerPolicy'
   | 'nextHop'
   | 'timing'

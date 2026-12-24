@@ -2968,6 +2968,14 @@ past it.
 **Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
 the legend is laid out twice, in the border and among them.
 
+**A fieldset is laid out as a block container whatever `display` it is
+given, and reads back the one it was given** (`settleFieldset`,
+`displayAsWritten`): the used value is the block container's and the
+computed value what was written, a table's part, `inline` or `ruby` among
+them. **Anything new that rewrites a `display` for layout alone keeps what
+was written for `getComputedStyle` the same way**, or a page reads the
+display it is laid out as.
+
 **A button's content is centred in whatever height the button comes to.**
 HTML's button layout (15.5.5) puts it in a box of its own, centred down the
 button, and `centreButton` (`layout/block.ts`) moves it there when the
@@ -7829,7 +7837,11 @@ closes a way out a DOM binding opens by accident:
   filter objects come to `<filter>` markup the host runs
   (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
   what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas).
+  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  space, the transform there was as it opened (`layer.matrix`), and **a
+  filter primitive's offset goes through the whole matrix** (`offsetOf`),
+  never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
+  the left, as Chromium draws it and as a turned SVG element's does.
   **A `float16` canvas keeps what `putImageData` put past its gamut**
   (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
   floats beside it are what `getImageData` reads back there, unclamped and
@@ -8593,7 +8605,10 @@ scroll at a document's load does not yet.
   stands, after a `pushState`, which the page's tree does not have, and its
   policy (`FrameSource`). **Anything new that sends a frame on from its own
   document passes `initiator`, or a `source` to `navigateFrame`**, or the page
-  is its referrer.
+  is its referrer. Where nothing sent it, a frame is referred by the document
+  its element is in (`_frameReferral`, `documentHolding`), which for a frame
+  in a frame's document with no realm of its own is that document, never the
+  page.
   **`about:srcdoc` is no address**: a navigation that reaches
   `navigateFrame` with it — the one the attribute starts, a step back to an
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
@@ -10762,6 +10777,14 @@ attribute names in their case (`viewBox`), which are lower-cased; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run.
+
+**An image or a media file served at the top is a document that shows it**
+(`showsMedia`, `mediaDocumentHtml`, HTML 7.5.5 and 7.5.6): one `<img>` in the
+body for an image that is no XML, and one `<video>` for audio and video,
+whatever the bytes read as text, its type in `MEDIA_DOCUMENTS`, which
+`document.contentType` reads, and in no-quirks mode. A frame's is the same
+markup (`_frameLoaded`), so **anything new a media document holds goes in
+`mediaDocumentHtml`**, for both.
 
 **A document served as XML is read by XML's rules, and being one is a fact
 about the document** (`contentType`, `HtmlSource.setXml`, `XML_DOCUMENTS`,
