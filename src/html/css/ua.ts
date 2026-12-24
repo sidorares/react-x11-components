@@ -102,12 +102,16 @@ function uaText(look: RootLook): string {
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
-summary, dir, menu, center, marquee, dialog, search {
+summary, dir, menu, center, dialog, search {
   display: block;
 }
-/* HTML's rendering of a marquee: what it holds goes by inside it, and is
-   cut to it whatever the page says */
+/* HTML's rendering of a marquee: an inline block as wide as its line,
+   whose content goes by inside it, cut to it whatever the page says
+   (HTML 15.5.10), as Blink and WebKit draw it */
 marquee {
+  display: inline-block;
+  width: stretch;
+  text-align: initial;
   overflow: hidden !important;
 }
 /* HTML 15.3.1's hidden elements. <map> is inline, so an <area> in it the
@@ -233,7 +237,9 @@ code, kbd, listing, plaintext, pre, samp, textarea, tt, xmp {
   text-autospace: no-autospace;
 }
 
-b, strong { font-weight: bold; }
+/* bolder than what holds it (HTML 15.3.4): a \`<b>\` in a \`<b>\` is bolder
+   again, and one in thin text is normal weight */
+b, strong { font-weight: bolder; }
 i, em, cite, var, dfn, address { font-style: italic; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }

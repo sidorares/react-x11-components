@@ -1016,7 +1016,24 @@ function fontText(
 function listStyleTypeText(type: string): string {
   return type.startsWith('"')
     ? `"${type.slice(1).replace(/[\\"]/g, '\\$&')}"`
-    : type;
+    : counterStyleText(type);
+}
+
+/** A counter style's name as it computes: a `symbols()` as its type and
+ *  strings, written as CSS writes them, its default `symbolic` left out
+ *  (CSS Counter Styles 3, 6.1), where its name keeps them as JSON
+ *  (`symbolsFunction`). */
+function counterStyleText(name: string): string {
+  const m = /^symbols\((\w+) (\[.*\])\)$/.exec(name);
+  if (!m) return name;
+  let strings: string[];
+  try {
+    strings = JSON.parse(m[2]) as string[];
+  } catch {
+    return name;
+  }
+  const type = m[1] === 'symbolic' ? '' : `${m[1]} `;
+  return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
 /** `display` as the author wrote it, where the box tree reads it as
@@ -2293,10 +2310,10 @@ function contentItemsText(content: ContentItem[]): string {
         case 'counter':
           return item.style === 'decimal'
             ? `counter(${item.name})`
-            : `counter(${item.name}, ${item.style})`;
+            : `counter(${item.name}, ${counterStyleText(item.style)})`;
         case 'counters':
           return `counters(${item.name}, ${stringText(item.separator)}${
-            item.style === 'decimal' ? '' : `, ${item.style}`
+            item.style === 'decimal' ? '' : `, ${counterStyleText(item.style)}`
           })`;
         default:
           return item.kind;
@@ -2898,6 +2915,10 @@ function radiusText(style: ComputedStyle, scale: number): string {
   const across = style.borderRadius.map((r) => len(r, scale));
   if (!style.borderRadiusY) return shortest(across);
   const down = style.borderRadiusY.map((r) => len(r, scale));
+  // radii down that are the radii across say nothing (CSSOM 6.7.2), as an
+  // animation from `20px` makes them where it runs them as numbers (WPT's
+  // group-children-animations)
+  if (down.every((d, i) => d === across[i])) return shortest(across);
   return `${shortest(across)} / ${shortest(down)}`;
 }
 

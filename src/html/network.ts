@@ -1413,8 +1413,16 @@ export class HtmlNetwork {
       nextHop,
       authenticate,
     );
+    // a download is no resource to share, and is read as it is cancelled
+    // or not: read whole, a sandbox's refusal came after the server had
+    // sent all of it (WPT's iframe_sandbox_navigation_download_block_downloads)
     const held = made.then(
-      (response) => holdObject(response, own),
+      (response) =>
+        /^\s*attachment/i.test(
+          response.headers.get('content-disposition') ?? '',
+        )
+          ? null
+          : holdObject(response, own),
       () => null,
     );
     const timer = setTimeout(() => {
@@ -3480,6 +3488,7 @@ export class HtmlNetwork {
           kind,
           request.quirks ? page : null,
           sniffed,
+          !!request.markup,
         );
       });
     };
@@ -4323,6 +4332,9 @@ export function resourceResult(
    *  `<img>`'s and a style's are (HTML 4.8.4.3: an image is sniffed), where
    *  only an `<object>` or an `<embed>` holds a document. */
   sniffed = false,
+  /** Whether markup is read as a document whatever its type says, as the
+   *  one a `<use>` names an element of is (`ResourceRequest.markup`). */
+  markup = false,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
     if (!sheetTypeAllowed(fetched, quirksPage)) return null;
@@ -4360,6 +4372,7 @@ export function resourceResult(
   // drawing's own type: markup served as anything else is a broken image
   if (
     sniffed &&
+    !markup &&
     fetched.type !== 'image/svg+xml' &&
     startsAsMarkup(fetched.bytes)
   ) {

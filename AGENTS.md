@@ -2521,8 +2521,9 @@ popover shown with an invoker are focus navigation scopes. In each, what has a
 positive `tabindex` goes first, by its value, then the rest in the flat tree's
 order; an owner stands among its parent scope's items by its own `tabindex`, a
 host or a slot with none at 0, and what it holds follows straight after it. A
-popover goes straight after its invoker and what that holds, wherever it is in
-the document. What a host with a negative `tabindex` holds, and a host that
+popover goes straight after its invoker, before what the invoker holds or
+its shadow tree (whatwg/html#12871), wherever it is in the document; after
+an invoker that is no stop, after what that holds. What a host with a negative `tabindex` holds, and a host that
 delegates its focus, are in the order and passed over. The stops stay in the
 document's order, which the binary search for a place that is no stop stands
 on, and `stepFrom` reorders them as it is asked; so **anything new that walks
@@ -2997,6 +2998,12 @@ Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
+
+**A flex or grid fieldset places its rendered legend as a block one does**
+(`legendToPlace`, `placeLegend`), and its items are what else it holds:
+`layoutFlex` and `layoutGrid` leave the legend out (`legendPlacedIn`).
+**Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
+the legend is laid out twice, in the border and among them.
 
 **A fieldset is laid out as a block container whatever `display` it is
 given, and reads back the one it was given** (`settleFieldset`,
@@ -3527,7 +3534,10 @@ The host's `nav` check asks the running realm's policies first
 (`incumbentEntries`), where its violation is told, then the window's own,
 and the window's realm asks it whatever policies it has itself. **Anything
 new that checks a navigation's CSP from the realm of the window navigated
-asks whose code is running.**
+asks whose code is running.** And whether it runs at all is same
+origin-domain, not same origin (`_javascriptSent`): a frame of another
+origin whose document set the `document.domain` the page set is one the
+page's `javascript:` URL runs in.
 
 **A frame's first `javascript:` URL holds its `about:blank`'s `load` until
 it has run** (`_javascriptLoads`, `javascriptRan`, HTML 4.8.5), and runs in
@@ -5186,6 +5196,13 @@ origin. An inside one is in the line, and takes them there.
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
 
+**What a style keeps beside a value, in a `WeakMap` by it, is compared
+with it** (`sameValue`): a `content`'s alternative text is kept by its
+items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two
+values only where `sameValue` asks the map too, and a restyle that found
+them the same kept the style without the alternative. **Anything new kept
+beside a style's value, and not in it, is asked in `sameValue`.**
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
@@ -6339,6 +6356,10 @@ each styled all of the page again. Six things are load-bearing:
   comes in** (`dropDocumentTasks`): WPT's dispatcher polls from a loop of
   both, and the old document's loop took the new one's messages. Anything
   new that a window keeps waiting for a document is let go of there too.
+  But **a form submission the URL's own script planned for the navigable
+  makes the string no document at all** (`ranJavascriptUrl`): the plan is a
+  timer, and replacing the document would let it go (WPT's
+  jsurl-form-submit).
   What holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
@@ -6355,7 +6376,11 @@ each styled all of the page again. Six things are load-bearing:
   each of its frames, a test at a time, and every second document of a frame
   whose first had a script never loaded. **Anything new a runner tells once
   for a document is reset there too**, or a document written a second time
-  waits for it.
+  waits for it. And so **its `open()` erases its window's listeners and
+  handlers** (`eraseListeners`, the realm's `windowTarget`), as HTML 8.4.2
+  has it for every document's window: the `load` told again reached the
+  `onload` the page set for the document it replaced, which wrote it again
+  (WPT's reload_document_open_write).
 
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
@@ -7884,9 +7909,16 @@ closes a way out a DOM binding opens by accident:
   while a layer is open (`refuseLayeredSource`, `_refuseLayered`), as
   `getImageData`, `toDataURL` and a canvas as an image source do. A layer's
   filter objects come to `<filter>` markup the host runs
-  (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
-  what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  (`layerFilterOf`, `_canvasMarkupFilter`), and a lone blur is SVG's
+  `feGaussianBlur`, as an SVG image's is, since the CSS blur rounds apart
+  from it. The outermost layer has room round the canvas for as far as its
+  filters reach (`layerReach`, `CanvasState.room`): `width` and `height`
+  are the layer's while it is open, and every draw is moved in by the
+  room through the transform, so a blur brings in what is drawn past the
+  canvas's edge. **What reads the canvas's own bitmap while a layer is
+  open reads it at the canvas's size**, as `flushCanvases` does, and
+  what a page reads of the transform or hit tests (`getTransform`,
+  `isPointInPath`) has the room taken off. The markup is compiled in the layer's user
   space, the transform there was as it opened (`layer.matrix`), and **a
   filter primitive's offset goes through the whole matrix** (`offsetOf`),
   never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
@@ -8405,7 +8437,13 @@ closes a way out a DOM binding opens by accident:
   window of this realm inherits too, past a named object of its own above
   `Window.prototype`: so the page's answers nothing while a frame's is asked
   (`pageNamesQuiet`), and an index is a frame only on a read whose receiver is
-  the window, as `has` cannot tell the window from `Window.prototype`. A page's request is made a hop at a time in `_fetchFor`, so **anything
+  the window, as `has` cannot tell the window from `Window.prototype`. A
+  frame is a name by its navigable's target name before any element's
+  (`childTargetNames`), which its own document's script may have set in a
+  realm of its own, so the first frame of a name decides, and one of another
+  origin-domain its container does not name so answers nothing; what it
+  answers is kept for the task, since another realm's `window.name` moves no
+  count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
@@ -8477,7 +8515,12 @@ closes a way out a DOM binding opens by accident:
   Both come out null, a load that failed, never `{ kind: 'document' }`,
   which an `<img>` takes for no failure and keeps no broken image's room
   for. **Anything new that answers an image request from `HtmlNetwork`
-  passes through both**, or a page sees what CORB keeps from it.
+  passes through both**, or a page sees what CORB keeps from it. The
+  document a `<use>` names an element of is no image, and is read whatever
+  type its markup is served as (`ResourceRequest.markup`, which
+  `externalSprites` asks with): a sprite in an HTML page draws. A frame
+  sent to markup under an image type but a drawing's shows nothing, since
+  an image document's `<img>` would be a broken image.
 - **An opaque origin a page holds is a key the host made, wherever it came
   from** (`Origin`, HTML 7.1.1.3; `DomHost.opaqueKey`). An `Origin` keeps a tuple
   origin by its serialization and an opaque one by a key: the host's for a
@@ -8809,8 +8852,11 @@ scroll at a document's load does not yet.
   test again (pushState-inside-popstate). **A step back is asked for as
   from the document that first sent the window there**: a new entry keeps
   its document's `sentBy` (`HtmlSessionEntry.source`, by the document
-  beside `initiators`, `user` false), and a host's `go` and `reload` hand
-  it to the navigation, or a traversal says `Sec-Fetch-Site: none`.
+  beside `initiators`, `user` false), and a host's `go` hands it to the
+  navigation, or a traversal says `Sec-Fetch-Site: none`. **A host's
+  `reload` does not**: a reload is the document's own, and asked for as
+  from the cross-site document that first sent the window there it took
+  the document's strict cookies off (WPT's cookies/samesite/*-reload).
 - **What a document had under way as it went into the back-forward cache is
   settled at the freeze** (`__freeze`): the navigation that took it away is
   left pending, never to settle, as `__unload` leaves it, so a `pushState`
@@ -10120,7 +10166,11 @@ not before. Three things are load-bearing:
   fetches it once. So **anything new that asks for an `<object>`'s or an
   `<embed>`'s URL says its destination**, `object` or `embed`, or the server
   hears it a third time, and one that records what it heard, as WPT's
-  `record-header.py` does, answers the repeat with a 500.
+  `record-header.py` does, answers the repeat with a 500. **But a download
+  is never read whole for it** (`Content-Disposition: attachment`): it goes
+  as it comes, so the host can cancel it, where read whole a download a
+  sandbox refused had been sent to its end (WPT's
+  iframe_sandbox_navigation_download_block_downloads).
 - **An `<embed>` loads only while it is rendered, which is a style's to say
   and not a box's** (`embedRendered`, `_embedLoads`, HTML 4.8.6). What
   `content-visibility: hidden` holds has no box here and is rendered in a

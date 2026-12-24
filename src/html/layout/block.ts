@@ -3342,7 +3342,11 @@ function layoutChildren(
    *  its margins do not collapse through, whatever adjoins the content's
    *  top edge — the first child's margin, the margins collapsed up into
    *  it, and those of empty blocks before it — is none. */
-  const trim = marginTrimOf(box.style.passive);
+  // a frame lays out what its root holds, so its root's trim is the
+  // frame's (an orthogonal flow's root, `writing.ts`)
+  const trim = marginTrimOf(
+    ((framed.any && FRAME_ROOTS.get(box)) || box).style.passive,
+  );
   let trimStart = (trim & 1) !== 0;
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
@@ -5297,7 +5301,7 @@ function scrollerUntil(
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
-    box.kind === 'block' &&
+    (box.kind === 'block' || box.kind === 'flex') &&
     // laid out horizontally: in the page's writing mode, or in a vertical
     // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
     // fieldset's block start and its bottom a `vertical-lr` one's
@@ -5450,6 +5454,8 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    // a flex or grid fieldset's legend, above the items the rest make
+    if (legend) placeLegend(box, legend, ctx, contentWidth);
     if (heldByItsContent(box)) {
       layoutFlexHeld(box, ctx, contentWidth);
       return;
@@ -7950,8 +7956,20 @@ export function itemsTakeHeight(
 function handsHeightOn(box: Box): boolean {
   let found = TAKES_HEIGHT.get(box);
   if (found === undefined) {
-    found = false;
-    if (box.kind !== 'replaced') {
+    // the root of an orthogonal flow is as wide as its frame comes to at
+    // the inline size its height gives it, which a shorter one wraps into
+    // more lines across: its width turns on its height (CSS Writing Modes
+    // 4, 7.3; WPT's css-flexbox/dynamic-orthogonal-flex-item)
+    // Only along a flex box's row: a grid sizes such an item's tracks its
+    // own way, and taken as a height's at each level, a dozen grids around
+    // one laid it out three times as often
+    found =
+      framed.any &&
+      FRAMES.has(box) &&
+      !!box.parent &&
+      flexItems(box.parent) &&
+      !box.parent.style.grid;
+    if (!found && box.kind !== 'replaced') {
       const handsOn =
         box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
@@ -7972,17 +7990,30 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
-/** Whether something in a box takes a percentage of its height and a width
- *  from that (`handsHeightOn`'s `percentOwn` half), which a height of the
- *  box's own that moves changes the content's width by. */
+/** Whether something in a box takes a percentage of its height, or is an
+ *  orthogonal flow stretched down it, and a width from that, which a height
+ *  of the box's own that moves changes the content's width by. */
 function handsPercentOn(box: Box): boolean {
   let found = HANDS_PERCENT.get(box);
   if (found === undefined) {
     found = false;
     if (box.kind !== 'replaced') {
+      // or an orthogonal item a row of it stretches down its height, which
+      // moves with it as a percentage of it does, and whose lines wrap in it
+      // (WPT's css-flexbox/dynamic-orthogonal-flex-item). Not an item with a
+      // ratio: what it is stretched to is worked out with the row, and taken
+      // as a measure moved a generated row's widths off Chromium's
+      const handsOn =
+        box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
         if (child.kind === 'text' || child.kind === 'break') continue;
-        if (percentOwn(child) && takesHeight(child)) {
+        const down =
+          percentOwn(child) ||
+          (handsOn &&
+            framed.any &&
+            FRAMES.has(child) &&
+            stretchedDown(child, true));
+        if (down && takesHeight(child)) {
           found = true;
           break;
         }

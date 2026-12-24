@@ -4202,6 +4202,32 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * The `hidden="until-found"` element whose text holds where a text
+   * directive not found yet starts, which the page's realm reveals (HTML's
+   * ancestor revealing algorithm, `beforematch` and all) before the search
+   * is asked again: what it holds has no boxes until then, and the search
+   * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
+   * content hidden until found). Null where there is none.
+   */
+  textFragmentHidden(): Element | null {
+    const t = this._targetText;
+    if (!t?.directives.length || t.ranges.every(Boolean)) return null;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .map((d) => foldQuery(d.start).trim())
+      .filter(Boolean);
+    if (!wanted.length) return null;
+    const found = findOne(
+      (el) =>
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
+        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+      this._source.document.children,
+      true,
+    );
+    return found ?? null;
+  }
+
+  /**
    * Hand the document's own declarations to the host: every `<script>` once,
    * and every resource that has not been asked for.
    *
@@ -27857,7 +27883,7 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
-      askImage: (url, box) => {
+      askImage: (url, box, markup) => {
         const element = box.el ?? GENERATED_FROM.get(box);
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
@@ -27870,7 +27896,11 @@ export class HtmlViewNode extends Node {
             this._imagePainted(new Set([element]));
             return;
           }
-          this._resources.request({ url, kind: 'image', element }, true, true);
+          this._resources.request(
+            { url, kind: 'image', element, ...(markup && { markup: true }) },
+            true,
+            true,
+          );
         };
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
