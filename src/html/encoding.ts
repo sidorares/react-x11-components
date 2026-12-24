@@ -273,7 +273,7 @@ export function metaEncoding(bytes: Uint8Array): string | null {
 }
 
 /** The encoding a `<meta>`'s attributes name, or null: its first `charset`,
- *  or a `content`'s with `http-equiv="content-type"`, of what the
+ *  or else a `content`'s with `http-equiv="content-type"`, of what the
  *  attributes say first of each name (HTML's "prescan", the `<meta>` part). */
 function metaOf(attributes: [string, string][]): string | null {
   const seen = new Set<string>();
@@ -291,7 +291,8 @@ function metaOf(attributes: [string, string][]): string | null {
         charset = encodingOf(found);
         need = true;
       }
-    } else if (name === 'charset' && charset === null) {
+    } else if (name === 'charset') {
+      // a `charset` names the encoding whatever a `content` before it said
       charset = encodingOf(value);
       need = false;
     }
