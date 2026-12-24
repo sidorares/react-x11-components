@@ -41,7 +41,7 @@ import { XK_DOWN, XK_END, XK_ESCAPE, XK_HOME, XK_UP } from 'react-x11/keysyms';
 import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
-import { connected } from './layout/boxes.js';
+import { connected, transformText } from './layout/boxes.js';
 import { hx } from './hx.js';
 import {
   attr,
@@ -2018,7 +2018,13 @@ function renderControl(
     case 'select': {
       const options = optionsOf(el);
       widget = h(Select, {
-        options: options.map((o) => ({ value: o.value, label: o.label })),
+        // in the select's `text-transform`, as Blink shows them
+        options: options.map((o) => ({
+          value: o.value,
+          label: rect.textTransform
+            ? transformText(o.label, rect.textTransform)
+            : o.label,
+        })),
         value: selectedOption(el) ?? undefined,
         // a `<select>` with nothing selected has no options, and shows
         // none: core's "Select…" is an application's prompt, not a page's
