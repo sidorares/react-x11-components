@@ -4448,7 +4448,10 @@ class Builder {
       root as unknown as Parameters<typeof isQuirksDocument>[0],
     );
     const body = xml || hasBody(root);
-    const html = xml || hasHtml(root);
+    // and a document's, with a doctype, is whatever element it holds: a
+    // script may replace its `<html>` with a `<div>`, which has nothing
+    // implied around it (WPT's color-scheme-should-apply-to-root)
+    const html = xml || hasHtml(root) || holdsDocumentElement(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
       body,
       html,
@@ -7867,6 +7870,25 @@ function hasHtml(root: Element | { children: unknown }): boolean {
     if (isElement(child) && tagOf(child) === 'html') return true;
   }
   return false;
+}
+
+/** Whether a root is a document's, with a doctype, and holds an element:
+ *  its document element, whatever its name. A source with no doctype and
+ *  no `<html>` is a fragment, which the root stands in a body for
+ *  (`HtmlSource.setDocument`). */
+function holdsDocumentElement(root: Element | { children: unknown }): boolean {
+  let doctype = false;
+  let element = false;
+  for (const child of childrenOf(root as Element)) {
+    if (isElement(child)) element = true;
+    else if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return doctype && element;
 }
 
 function hasBody(root: Element | { children: unknown }): boolean {
