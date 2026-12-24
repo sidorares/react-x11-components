@@ -5707,6 +5707,26 @@ class DocumentParser extends Parser {
   private _lineStarts: number[] = [0];
   private _read = 0;
 
+  /** Whether the fragment's context element is itself not HTML's
+   *  (`readIn`), which is the adjusted current node while nothing is open. */
+  private _contextForeign = false;
+
+  /**
+   * Whether a CDATA section is one, and not a bogus comment: where the
+   * adjusted current node is an element not in HTML's namespace (13.2.5.42,
+   * "markup declaration open state"), whatever its content is. An
+   * integration point's content is HTML, and it is SVG's or MathML's.
+   */
+  private _cdataAllowed(): boolean {
+    const self = this as unknown as ParserInternals;
+    const T = self.cbs.openNodes;
+    if (T.length <= 1) return this._contextual && this._contextForeign;
+    const current = T[T.length - 1];
+    return (
+      current instanceof Element && namespaceOf(current) !== HTML_NAMESPACE
+    );
+  }
+
   override isInForeignContext(): boolean {
     return (
       (this as unknown as ParserInternals).foreignContext[0] !== NOT_FOREIGN
@@ -5733,8 +5753,12 @@ class DocumentParser extends Parser {
     namespace: string | undefined,
     holder: string,
     form: Element | null,
+    /** Whether the context element is itself SVG's or MathML's, an
+     *  integration point among them, whose content is HTML. */
+    foreign = false,
   ): void {
     const self = this as unknown as ParserInternals;
+    this._contextForeign = foreign;
     this._context =
       namespace === SVG_NS
         ? IN_SVG
@@ -5983,10 +6007,10 @@ class DocumentParser extends Parser {
     // not `<!--`
     if (
       offset === 0 &&
-      this.isInForeignContext() &&
+      this._cdataAllowed() &&
       this._cdataAtEnd(start, endIndex)
     ) {
-      super.oncdata(start + CDATA_OPEN.length, endIndex, 0);
+      this.oncdata(start + CDATA_OPEN.length, endIndex, 0);
       return;
     }
     if (offset === 0 && this._markerAt(start, endIndex)) return;
@@ -6037,8 +6061,18 @@ class DocumentParser extends Parser {
   }
 
   override oncdata(start: number, endIndex: number, offset: number): void {
-    // in HTML it is a comment, and in SVG or MathML text
-    if (this.isInForeignContext()) super.oncdata(start, endIndex, offset);
+    // in HTML it is a comment, and in SVG or MathML text; and where the
+    // adjusted current node is an integration point, whose content is HTML,
+    // text as well, which the tree builder takes as its characters
+    if (this._cdataAllowed() && !this.isInForeignContext()) {
+      const self = this as unknown as ParserInternals & {
+        getSlice(start: number, end: number): string;
+      };
+      const data = self.getSlice(start, endIndex - offset);
+      self.endIndex = endIndex;
+      if (data) this._characters(data);
+      self.startIndex = endIndex + 1;
+    } else if (this._cdataAllowed()) super.oncdata(start, endIndex, offset);
     else this._comment(() => super.oncdata(start, endIndex, offset));
   }
 
@@ -8121,6 +8155,7 @@ export function parseFragment(
       namespace,
       namespace === undefined ? context.name : '',
       formAround(context),
+      namespaceOf(context) !== HTML_NAMESPACE,
     );
   } else {
     // nothing says what it is the content of, so it is a `<template>`'s
@@ -8316,6 +8351,7 @@ export function streamingFragment(
       namespace,
       namespace === undefined ? context.name : '',
       formAround(context),
+      namespaceOf(context) !== HTML_NAMESPACE,
     );
   } else {
     parser.readIn(undefined, 'template', null);

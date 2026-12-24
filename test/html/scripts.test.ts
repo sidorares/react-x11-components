@@ -1892,6 +1892,39 @@ test('a doctype with no name is named the empty string', async () => {
   assert.equal(doc.text('out'), '""');
 });
 
+test("a parser script's load, and the error of a fetch that failed, write where the script is", async () => {
+  const report =
+    "var t = document.documentElement.textContent; var p = document.createElement('p'); p.id = 'out'; p.textContent = t; document.documentElement.appendChild(p)";
+  for (const [markup, expected] of [
+    [
+      `Some <script src="te.js" onload="document.write('xt'); ${report}"></script>\n`,
+      'Some text',
+    ],
+    [
+      `Some <script src="none.js" onerror="document.write('text'); ${report}"></script>\n`,
+      'Some text',
+    ],
+  ]) {
+    const doc = await hosted(markup, {
+      scripts: { 'https://example.test/dir/te.js': 'document.write("te");' },
+    });
+    const end = Date.now() + 3000;
+    while (!doc.byId('out') && Date.now() < end) await settle(20);
+    assert.equal(doc.text('out'), expected, markup);
+  }
+});
+
+test('a script whose src is no URL is fetched from nowhere, and is told its error', async () => {
+  const doc = await hosted(
+    '<p id="out">-</p><script src="http://this is not parseable:-80/"' +
+      " onerror=\"document.getElementById('out').textContent = 'error'\"></script>",
+  );
+  const end = Date.now() + 3000;
+  while (doc.text('out') !== 'error' && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), 'error');
+  assert.deepEqual(doc.loads, []);
+});
+
 /** Whether the runtime's modules say what each of their imports is
  *  (`moduleRequests`), which the engine fetches a graph whole by: Node 20's
  *  name their specifiers alone, and link a graph as they fetch it. */
@@ -8759,6 +8792,22 @@ test('document.open() on a navigating frame document aborts its fetches', async 
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'then,idle AbortError,AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a child of a template's content takes markup beside it, in the template's context", async () => {
+  // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var t = document.createElement("template"), ref = document.createElement("span");' +
+      't.content.append(ref); ref.beforeHTML("<td>x</td>"); ref.afterHTML("<b>y</b>");' +
+      'document.getElementById("out").textContent = Array.prototype.map.call(t.content.childNodes, function (n) { return n.nodeName; }).join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TD,SPAN,B',
     doc.logs.join('\n'),
   );
 });
