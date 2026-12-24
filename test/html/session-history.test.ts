@@ -352,6 +352,25 @@ test('a step the host takes by itself keeps what the controls of the document it
   assert.equal((await logged(doc, 'field ', 4))[3], '/b.html typed in b');
 });
 
+test("a reload puts back what the document's controls held, whether the page or the host reloads it", async () => {
+  // HTML 7.4.1, "persisted user state", as Chrome and Firefox put a
+  // reloaded page's fields back: the field came back empty
+  const page =
+    '<input id="t"><script>' +
+    'addEventListener("load", function () { setTimeout(function () {' +
+    '  console.log("field " + document.getElementById("t").value);' +
+    '}, 0); });</script>';
+  const doc = await tab({ 'a.html': page }, `${SITE}a.html`);
+  await logged(doc, 'field ', 1);
+  doc.run('document.getElementById("t").value = "typed"; location.reload();');
+  assert.equal((await logged(doc, 'field ', 2))[1], 'typed');
+  // and by the host's own Reload, which asks the page nothing
+  doc.run('document.getElementById("t").value = "again";');
+  doc.session.reload();
+  await doc.show(doc.url());
+  assert.equal((await logged(doc, 'field ', 3))[2], 'again');
+});
+
 test('the Navigation API shows the entries of its own origin, history.length all of them, and a step to another origin hears no navigate', async () => {
   const doc = await tab(
     {

@@ -481,7 +481,11 @@ export class HtmlSessionHistory {
   /** The next document shown with this session is the current entry's
    *  again, as a reload's: its key and its states are kept. */
   reload(): void {
-    stateOf(this).plan = { type: 'reload' };
+    const state = stateOf(this);
+    // the document shown keeps what its controls hold, for the one made
+    // again in its place (`leaving`)
+    state.live?.leaving?.();
+    state.plan = { type: 'reload' };
   }
 
   /** The next document shown with this session takes the current entry's

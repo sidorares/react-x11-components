@@ -8927,13 +8927,14 @@ scroll at a document's load does not yet.
   entries' too (`SessionEntry.form`, HTML 7.4.1's persisted user state),
   written to every entry of the document as it leaves for another
   (`keepFormState`, from `planAway` and the page's `go`, and from the
-  session's `leaving` as the host's own step goes) and put back by a
-  document a traversal made again as it first turns `interactive`
+  session's `leaving` as the host's own step or reload goes) and put back
+  by a document a traversal or a reload made again as it first turns
+  `interactive`
   (`restoreFormState`), through the controls' setters, which tell no
   `input` and no `change`. So **anything new that sends the page's
   document away calls `keepFormState` first**, and **anything that makes
-  a session record keeps `form`** as it keeps `manual`, and **a step the
-  session takes to another document tells the shown one `leaving` before
+  a session record keeps `form`** as it keeps `manual`, and **a step or a
+  reload the session takes tells the shown document `leaving` before
   anything else**, while its writes are still taken.
   A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`

@@ -3219,15 +3219,17 @@ timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
 whose request would have to outlive the document, and a page in a tab the
 host puts behind another, which stays `visible`.
 
-**A step back to a document made again puts back what its controls
-held** (HTML 7.4.1, "persisted user state").
+**A step back to a document made again, or a reload of it, puts back
+what its controls held** (HTML 7.4.1, "persisted user state").
 As the page's document leaves for another, what each control holds that
 its markup does not goes with its entries: a field's text, a range's
 value, a box's or a radio button's check, a select's choice.
-A document a traversal makes again takes it back as its parse ends, and
-no `input` or `change` is told of it.
-A step the host takes itself, by `session.go`, keeps them as well: the
-session tells the document shown before it goes.
+A document a traversal or a reload makes again takes it back as its parse
+ends, as Chrome and Firefox put a reloaded page's fields back, and no
+`input` or `change` is told of it.
+A step or a reload the host takes itself, by `session.go` or
+`session.reload`, keeps them as well: the session tells the document shown
+before it goes.
 A password, a file, a hidden input, a button and a control whose
 `autocomplete` is `off` are not kept.
 
