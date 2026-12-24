@@ -30897,6 +30897,8 @@ export function installDom(
     v = v.replace(/::[\w-]+/g, (name) =>
       name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
     );
+    // and a picker's argument, which is `select` in any case
+    v = v.replace(/::picker\(\s*select\s*\)/gi, '::picker(select)');
     // the four pseudo-elements CSS 2 wrote with one colon serialize with
     // two (CSSOM 6.7.2, "serialize a simple selector")
     v = v.replace(
