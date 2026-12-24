@@ -322,6 +322,21 @@ test("a handler in a frame's document of no realm has the frame's window for its
   assert.equal(await until(s, 'heard'), 'false true');
 });
 
+test("a data: frame whose only script is an element's onerror runs it in a realm of its own, which posts from the frame", async () => {
+  // WPT's dangling-markup-mitigation-data-url: a document of another origin
+  // with no <script> took no realm, and the page's would not run its
+  // handlers, so the image's onerror told its parent nothing
+  const s = await scene(
+    `<iframe id=f src="data:text/html,<img src='data:,nope' onerror='parent.postMessage(origin, &quot;*&quot;)'>"></iframe>${script(`
+      const f = document.getElementById('f');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data, e.source === f.contentWindow);
+      });
+    `)}`,
+  );
+  assert.equal(await until(s, 'heard'), 'null true');
+});
+
 test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
   // HTML 8.4.3: the parser a write feeds runs what it closes there and
   // then. The realm was made as the writing ended, and its scripts ran a

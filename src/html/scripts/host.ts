@@ -2546,7 +2546,12 @@ function hasScripts(doc: Document): boolean {
       (isClassicScriptType(scriptTypeOf(el)) ||
         scriptTypeOf(el) === 'module')) ||
     ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
-      Object.keys(el.attribs).some((name) => name.startsWith('on')));
+      Object.keys(el.attribs).some((name) => name.startsWith('on'))) ||
+    // and an element's `onload` or `onerror`, which its own resource fires:
+    // a `data:` page of `<img onerror>` alone told its parent nothing
+    // (WPT's dangling-markup-mitigation-data-url)
+    el.attribs.onload !== undefined ||
+    el.attribs.onerror !== undefined;
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
