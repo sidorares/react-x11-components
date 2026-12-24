@@ -19566,7 +19566,11 @@ export function installDom(
         return;
       }
       if (!popoverValid(el, false, raise, doc)) return;
-      const restore = topPopover() === null;
+      // only an auto or a hint popover gives the focus back as it hides
+      // (HTML 6.12.4, "show popover", shouldRestoreFocus): a manual one
+      // leaves it where it is
+      const restore =
+        (original === 'auto' || original === 'hint') && topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
       // is hidden
@@ -45864,6 +45868,15 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
+      // a callback whose realm's document is no longer fully active is not
+      // called, and the call throws (Web IDL 3.11, "call a user object's
+      // operation": its settings cannot run script)
+      if (!callbackRuns(filter)) {
+        throw new DOMException(
+          "The filter's document is not fully active.",
+          'NotSupportedError',
+        );
+      }
       this._active = true;
       try {
         const answer =
