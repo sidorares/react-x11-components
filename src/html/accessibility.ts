@@ -545,7 +545,13 @@ function drawnByParent(el: Element): boolean {
 /** The style an element is rendered with: its own, or for one something
  *  around it draws, that one's. Null where it is not rendered. */
 function styleIn(el: Element, seams: AccessibilitySeams): ComputedStyle | null {
-  for (let at: Element | null = el; at;) {
+  // an `<area>` is drawn by the image its map serves, whatever `display`
+  // the sheet gives it (`none`, HTML 15.3.1), so it is rendered as its map
+  // is (HTML-AAM's `area`, WPT's html-aam/area-role)
+  const up = el.parent;
+  const start =
+    tagOf(el) === 'area' && isElement(up) && tagOf(up) === 'map' ? up : el;
+  for (let at: Element | null = start; at;) {
     const style = seams.styleOf(at);
     if (style) return style;
     if (!drawnByParent(at)) return null;
