@@ -1535,6 +1535,40 @@ test('a relative colour computes to its function, and rgb(), hsl() and hwb() to 
   }
 });
 
+test("a relative colour's origin and a mix read a colour past sRGB unclipped, carry its none, and take one colour alone", () => {
+  const cases: [string, string][] = [
+    // Lab at the top of its lightness is white to draw, and its channels
+    // to a relative colour or a mix (WPT's relative-color-out-of-gamut)
+    [
+      'rgb(from lab(100 104.3 -50.9) r g b)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from lab(100 104.3 -50.9) h s l)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from color(display-p3 0 1 0) h s l / alpha)',
+      'color(srgb -0.511605 1.01827 -0.310675)',
+    ],
+    [
+      'color-mix(in hwb, lab(100 104.3 -50.9) 100%, rgb(0, 0, 0) 0%)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    // a grey a hair off white has no hue to lend a mix
+    ['color-mix(in hsl, lch(100% 0 0), blue)', 'color(srgb 0.625 0.625 0.875)'],
+    // an origin's `none` is the keyword's, in its own space and an analogous one
+    ['hsl(from hsl(none 50% 50%) h s l)', 'hsl(none 50% 50%)'],
+    ['hsl(from hwb(none 25% 25%) h s l)', 'hsl(none 50% 50%)'],
+    // one colour alone, taken into the space
+    ['color-mix(in hwb, hsl(none 50% 50%))', 'hwb(none 25% 25%)'],
+    ['color-mix(in lch, lab(none 10 none))', 'lch(none 10 0)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.strictEqual(colorFormText(value), want, value);
+  }
+});
+
 test('getComputedStyle reads each colour in the space its computed value keeps, through shorthands, inheritance and currentColor', async () => {
   const { node } = await render(
     '<style>' +
