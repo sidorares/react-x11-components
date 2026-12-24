@@ -4128,3 +4128,22 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test('a float the columns cut after a spanner is set in the row the spanner ends', async () => {
+  // what the columns cut of a float is placed in its row of columns, under
+  // the spanner before it, and not where the first row is
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article style="column-count:2;width:300px">' +
+      '<div style="float:left;width:60px;height:20px"></div>' +
+      '<div id="s" style="column-span:all;height:20px"></div>' +
+      '<div id="c" style="float:left;width:60px;height:20px"></div>' +
+      '</article>',
+  );
+  const el = view(node);
+  const s = boxOf(el, 's');
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'c') as never)?.map((p) => p.y),
+    [s.y + s.height, s.y + s.height],
+  );
+});

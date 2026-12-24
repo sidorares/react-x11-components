@@ -4150,6 +4150,10 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
  */
 function cutFloat(float: Box, to: Placing): void {
   const { tops, height } = to;
+  // where the columns are set: in a row a spanner ends, as far down as the
+  // spanner and the rows before it put the row (WPT's css-multicol/
+  // multicol-span-float-*)
+  const head = tops[0] + to.dy(0);
   let c = 0;
   while (c + 1 < tops.length && tops[c + 1] <= float.y + EPS) c += 1;
   // past the foot of its column, in the margin a break dropped: at the
@@ -4185,7 +4189,7 @@ function cutFloat(float: Box, to: Placing): void {
   };
   const room = (k: number): number => height - cloned(k + 1, 'end');
   if (at + lifted(c) + was.height <= room(c) + EPS || !(height >= 1)) {
-    moveTo(float, was.x + to.dx(c), tops[0] + at + lifted(c));
+    moveTo(float, was.x + to.dx(c), head + at + lifted(c));
     return;
   }
   const pieces: ColumnPiece[] = [];
@@ -4193,7 +4197,6 @@ function cutFloat(float: Box, to: Placing): void {
   let x1 = Infinity;
   let x2 = -Infinity;
   let y2 = -Infinity;
-  const head = tops[0];
   for (let k = c; taken < was.height - EPS; k += 1) {
     // where the column's room for it starts, from the column's top: where
     // the strip has it, moved down with the column's content, and in a
