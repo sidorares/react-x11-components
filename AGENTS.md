@@ -5377,20 +5377,31 @@ unclamped there. So **anything new that reads an `Rgba`'s channels for a
 computed value reads `exactOf`**, and a `none` a colour holds goes on into
 an analogous component of the space it is read in (`ANALOGOUS`), or a mix
 in `hwb` gives a missing hue a value.
-What `el.style` keeps of a relative colour is what was written, whichever
-function names it (`colorSpecified`): read as the legacy colour an `rgb()`
+What `el.style` keeps of a relative colour is a relative colour, whichever
+function names it (`relativeSpecified`, through `colorSpecified`): read as
+the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
-from `currentcolor` was refused.
+from `currentcolor` was refused. Its name, its origin and each channel's
+calculation are canonical (`rgba()` as `rgb()`, `calc(g * 2)` as `calc(2 *
+g)`), and so is a mix (`mixSpecified`: its default method left out, each
+colour's percentage after it) and a legacy colour with a calculation only
+the cascade works out (`legacyMath`).
+**What the cascade computes from is this text**, so a colour inside another
+— an origin, a mix's colour — is written with nothing rounded
+(`nestedColor`): a legacy colour's channels as unrounded `rgb()` numbers, a
+function's to twelve digits. Rounded, `oklch(from hsl(180 0% 50%) l c h)`
+computed from 128 grey, not 127.5. **Anything new that rewrites a colour
+nested in another goes through `nestedColor`**, never `colorSpecified`.
 Every other colour a colour property is set to is kept in its canonical form
 (`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
 it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
 lower case, an absolute function's plain components as the numbers they come
 to and its calculations simplified, a legacy colour with a `none` in it in
 its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
-canonical form of stays as written** (undefined from `colorLonghand`): a
-mix, a relative colour, `light-dark()`, a calculation only the cascade works
-out (`sign(1em - 10px)`).
+canonical form of stays as written** (undefined from `colorLonghand`):
+`light-dark()`, and a mix or a relative colour it cannot read (a `var()` in
+it).
 A declaration block a page reads is held to the same (`declarationsIn`): a
 rule's colours and a `style` attribute's read back in that form, as a CSS
 module's `cssText` does in Chrome, where they were kept as written.
