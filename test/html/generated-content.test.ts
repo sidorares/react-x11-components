@@ -1662,7 +1662,8 @@ test('an element whose content is one image is replaced by it, and what it holds
     '<div id="a" class="r">text<span id="in">x</span></div>' +
     '<img id="b" class="r" src="large.png" alt="Alt">' +
     '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
-    '<input id="d" class="r">';
+    '<input id="d" class="r">' +
+    '<input id="e" class="r" type="image">';
   const { asked, el } = await renderAsking(source, {
     'small.png': SMALL,
     'large.png': LARGE,
@@ -1685,6 +1686,11 @@ test('an element whose content is one image is replaced by it, and what it holds
     (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
     'image',
   );
+  // but for an image button, which Blink lays out as the image it shows
+  // (WPT's html/rendering/replaced-elements/images/input-image-content)
+  const e = boxOf(el, 'e') as LaidBox & { replaced: string };
+  assert.strictEqual(e.replaced, 'image');
+  assert.deepStrictEqual([e.width, e.height], [20, 10]);
 });
 
 metric(
@@ -3395,4 +3401,18 @@ test('a light-dark() branch of none is an image of transparency where an image g
     ).style.listStyleImage;
   assert.strictEqual(image('a')?.text, 'image(transparent)');
   assert.strictEqual(image('b'), null);
+});
+
+test('a content with counter(c, none) in it is no value, and generates nothing', async () => {
+  // `none` is no counter style's name (CSS Lists 3, 4.1), so the cascade
+  // drops the declaration as el.style does (WPT's CSS2 content-counter-001)
+  const { node } = await render(
+    '<style>#t{counter-reset:c} #t span{counter-increment:c}' +
+      '#t span::before{content:counter(c, none) "z"}' +
+      '#t span::after{content:counter(c, lower-roman) "y"}</style>' +
+      '<div id="t"><span></span><span></span></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(!text.includes('z'), text);
+  assert.ok(text.includes('iy'), text);
 });

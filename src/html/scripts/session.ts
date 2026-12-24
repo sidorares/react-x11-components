@@ -103,6 +103,11 @@ export interface SessionRecord {
   scroll: [number, number] | null;
   /** Its scroll restoration mode is `manual` (HTML 7.4.1). */
   manual?: boolean;
+  /** What its document's controls held that their markup did not as the
+   *  document left it, serialized (HTML 7.4.1, "persisted user state"): a
+   *  traversal back to the entry, which makes the document again, puts it
+   *  back. Absent where they held nothing of their own. */
+  form?: string;
   /** Whether the documents after its own read no URL of it (HTML 7.2.6.5,
    *  the `url` getter): its document's referrer policy was `no-referrer`
    *  or `origin` as the document was left (`leave`). */
@@ -203,6 +208,11 @@ export interface LiveHandlers {
    *  the session would keep it to show again. Answers whether it was kept
    *  — frozen, where it may be — or went. */
   swap(to: SessionSwap, keep: boolean): boolean | void;
+  /** A step the host takes is about to take the window to another
+   *  document, while this one is still the one shown: it writes what it
+   *  keeps of itself into its entries, its controls' state (HTML 7.4.1,
+   *  "persisted user state"), which a step back to it puts back. */
+  leaving?(): void;
   /** Shown again from the cache: the session as it is now
    *  (`sessionView`), as JSON. */
   reactivate?(view: string): void;
@@ -456,6 +466,9 @@ export class HtmlSessionHistory {
       state.live.traverse(target.key);
       return null;
     }
+    // another document: the one shown keeps what it holds first, while its
+    // writes are still taken
+    state.live?.leaving?.();
     if (state.kept.has(target.doc)) {
       state.plan = null;
       queueMicrotask(() => reactivate(this, target.key));
@@ -872,6 +885,7 @@ export function writeSession(
       navState: typeof e.navState === 'string' ? e.navState : null,
       scroll,
       ...(e.manual === true ? { manual: true } : {}),
+      ...(typeof e.form === 'string' ? { form: e.form } : {}),
     });
   }
   if (!next.length) return;
