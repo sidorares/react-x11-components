@@ -326,8 +326,10 @@ function contentFunction(
     const named = ident(0);
     return named && CSS_WIDE.test(named) ? null : named;
   };
-  // a counter style: a name, as `list-style-type` takes one, `symbols()`,
-  // or `none`
+  // a counter style: a name, as `list-style-type` takes one, or
+  // `symbols()`; `none` is no counter style's name (CSS Lists 3, 4.1), and
+  // a `content` with one is no value, as `el.style` has it (WPT's
+  // css-lists/parsing/content-invalid, CSS2 content-counter-001)
   const styleOf = (i: number): string | null => {
     const arg = args[i];
     if (arg?.length !== 1) return null;
@@ -335,7 +337,7 @@ function contentFunction(
     if (token.kind === 'function') return symbolsFunction(token);
     if (token.kind !== 'ident') return null;
     return token.name.toLowerCase() === 'none'
-      ? 'none'
+      ? null
       : counterStyleName(token.name);
   };
   if (name === 'attr') {

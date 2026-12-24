@@ -3361,3 +3361,17 @@ test('a light-dark() branch of none is an image of transparency where an image g
   assert.strictEqual(image('a')?.text, 'image(transparent)');
   assert.strictEqual(image('b'), null);
 });
+
+test('a content with counter(c, none) in it is no value, and generates nothing', async () => {
+  // `none` is no counter style's name (CSS Lists 3, 4.1), so the cascade
+  // drops the declaration as el.style does (WPT's CSS2 content-counter-001)
+  const { node } = await render(
+    '<style>#t{counter-reset:c} #t span{counter-increment:c}' +
+      '#t span::before{content:counter(c, none) "z"}' +
+      '#t span::after{content:counter(c, lower-roman) "y"}</style>' +
+      '<div id="t"><span></span><span></span></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(!text.includes('z'), text);
+  assert.ok(text.includes('iy'), text);
+});
