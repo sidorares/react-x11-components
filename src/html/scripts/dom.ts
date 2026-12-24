@@ -17356,6 +17356,18 @@ export function installDom(
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
    *  given back, and `close` told in a task of its own; `source` is the
    *  button that closed it, for its toggle events. */
+  /** Whether `inner` is `outer` or in it in the flat tree: through a
+   *  shadow root to its host, and from a slotted node to its slot. */
+  const flatHolds = (outer: Any, inner: Any): boolean => {
+    for (let at = inner; at;) {
+      if (at === outer) return true;
+      at =
+        at.assignedSlot ??
+        at.parentNode ??
+        (at instanceof ShadowRoot ? at.host : null);
+    }
+    return false;
+  };
   const closeDialog = (
     el: Any,
     result: string | null,
@@ -17382,7 +17394,9 @@ export function installDom(
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
       const active = focusedIn(document);
-      if (wasModal || (active && el.contains(active))) previous.focus();
+      // in the dialog in the flat tree: in a shadow tree in it, or slotted
+      // into it from outside (whatwg/html#8904)
+      if (wasModal || (active && flatHolds(el, active))) previous.focus();
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)

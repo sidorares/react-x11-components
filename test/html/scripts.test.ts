@@ -14773,6 +14773,34 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("a dialog closed gives the focus back where the focus is in it in the flat tree, a shadow tree's or slotted", async () => {
+  // whatwg/html#8904 (WPT's dialog-focus-previous-outside): a button in a
+  // shadow tree in the dialog, or slotted into a dialog in a shadow tree.
+  // The focus stayed where it was
+  const doc = await hosted(
+    `<p id="out"></p><button id="b2">b2</button>
+     <dialog id="d"><div id="dh"><template shadowrootmode="open"><button>in</button></template></div></dialog>
+     <div id="h2"><template shadowrootmode="open"><dialog><slot></slot></dialog></template><button id="hb">hb</button></div>
+     <script>
+       const b2 = document.getElementById('b2');
+       const d = document.getElementById('d');
+       const r = [];
+       b2.focus(); d.show();
+       document.getElementById('dh').shadowRoot.querySelector('button').focus();
+       d.close();
+       r.push(document.activeElement.id);
+       const d2 = document.getElementById('h2').shadowRoot.querySelector('dialog');
+       b2.focus(); d2.show();
+       document.getElementById('hb').focus();
+       d2.close();
+       r.push(document.activeElement.id);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'b2|b2', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
