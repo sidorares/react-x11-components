@@ -5093,10 +5093,16 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // a list box's rows are its options and its optgroups' labels: text
+    // it holds, or an optgroup holds, outside an option is no row (HTML
+    // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
+    // but in a customizable select, which shows what it holds
+    const rowsOnly = owner !== null && listBoxPart(owner);
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
+      if (rowsOnly && !isElement(child)) continue;
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -8545,6 +8551,18 @@ function isImageButton(el: Element, tag: string): boolean {
   return (
     tag === 'input' && (attr(el, 'type') ?? '').trim().toLowerCase() === 'image'
   );
+}
+
+/** Whether an element is a list box, a `<select>` no drop-down, or an
+ *  optgroup in one, and not a customizable select's. */
+function listBoxPart(el: Element): boolean {
+  let select: Element | null = el;
+  const tag = tagOf(el);
+  if (tag === 'optgroup') {
+    const up = el.parent;
+    select = up && isElement(up) && tagOf(up) === 'select' ? up : null;
+  } else if (tag !== 'select') return false;
+  return !!select && !isDropDown(select) && !BASE_SELECTS.has(select);
 }
 
 /** Whether an option is one of a `<select>`'s, in it or in an optgroup in
