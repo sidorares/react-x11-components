@@ -8256,6 +8256,13 @@ closes a way out a DOM binding opens by accident:
   goes on up the same way.** And a window a frame's realm finds by name is
   linked to it there, as `topOpener` links its top's opener (`find`), or a
   window of its own origin reads as one of another.
+- **A URL a frame's `Location` is sent to resolves against the document
+  whose script sends it** (`frameLocationOf`'s `go`, HTML 7.2.4), never the
+  frame's own address. That is `entryDocument()`, which is the frame's
+  document where a frame's script runs in this realm (`__frameScript`,
+  `runInFrame`, a handler of one of its elements): **anything new that runs
+  a frame's script here sets `entryFrameDocument` around it**, or a
+  `location.href = '#a'` in it goes to the page's address.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
@@ -8829,7 +8836,11 @@ scroll at a document's load does not yet.
   traversal, where it is not the one it shows: the page keeps no session for
   it, and skipped, a step back left the frame where it was. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
-  `history.length` above it does not count it. And **a document that goes to
+  `history.length` above it does not count it. A step in its document reaches
+  the realm above a task later, so a realm linked to it is told at once that
+  one is coming (`__frameStepComing`), which its `history.length` counts for
+  that task: a page that set its frame's hash read the length before the step.
+  And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
@@ -13706,6 +13717,14 @@ content goes on to its template through `CONTENT_HOSTS`**, as the
 pre-insert check does (DOM's host-including inclusive ancestor): stopping at
 the content, it let a page put a template's ancestor in its content, and
 every walk down that tree went round for good.
+The content's node document is its template's document's inert template
+document (`_inertDocumentOf`, HTML 4.12.3), which has no registry, and a
+template adopted into another document takes its content to that one's
+(`_adopt`). So **a shadow root's registry that is null for want of a
+document's is not kept** (`shadowRegistryOf`, a copy's in `pinCopies`): one a
+declarative root in a template's content was made with takes the global one
+of the document it is adopted into, where one its template or `attachShadow`
+said null of stays null.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
@@ -15002,6 +15021,10 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  A box in the top layer, and what it holds, is not turned, wherever in the
+  frame its element is (`makeFrame`'s walk): it is laid out against the
+  viewport and drawn in the page's axes, and turned, a modal dialog's width
+  was its height.
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten

@@ -27,6 +27,7 @@ import {
   render2x,
   renderScrolled,
   renderWithBytes,
+  scriptedPage,
   snapshot,
   bytesApart,
   treeOf,
@@ -3087,3 +3088,21 @@ metric(
     assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );
+
+test("a modal dialog in a vertical root element's frame keeps the page's axes, centred in the viewport at the size its style gives", async () => {
+  // a box in the top layer is laid out against the viewport and drawn in
+  // the page's axes (WPT's dialog centering): its style was turned into
+  // the frame's, a 20 by 10 dialog came out 10 by 20, and in vertical-rl
+  // it was mirrored about the frame
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const p = await scriptedPage(
+      `<style>html{writing-mode:${mode}}dialog{border:none;padding:0;max-width:initial;max-height:initial;width:20px;height:10px}</style>` +
+        '<div><dialog>X</dialog></div><script>' +
+        'const d = document.querySelector("dialog"); d.showModal();' +
+        'requestAnimationFrame(() => { const r = d.getBoundingClientRect();' +
+        '  console.log("R " + [r.left - (innerWidth - 20) / 2, r.width, r.height].join(" ")); });' +
+        '</script>',
+    );
+    assert.strictEqual(await p.until('R'), '0 20 10', mode);
+  }
+});

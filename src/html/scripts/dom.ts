@@ -380,6 +380,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
@@ -599,6 +600,7 @@ export function installDom(
     'holdsDocument',
     'framePending',
     'scriptsSandboxed',
+    'refreshSandboxed',
     'docNames',
     'lastModified',
     'byId',
@@ -1116,6 +1118,11 @@ export function installDom(
    *  `Function` made a function (`frameWindowOf`): where what it throws as a
    *  callback is reported, as it would be in its realm (`reportFor`). */
   const FUNCTION_WINDOWS = new WeakMap<object, Any>();
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Promise` made a promise: where its rejection with no handler is told
+   *  (HTML 8.1.6.3, the promise's relevant global), as it would be in its
+   *  realm (`__rejected`). */
+  const PROMISE_WINDOWS = new WeakMap<object, Any>();
   /** The window of a frame's document, of no realm of its own, that an
    *  `on…` attribute of one of its elements was compiled for, which is the
    *  incumbent while it runs (`runHandler`). */
@@ -1123,6 +1130,14 @@ export function installDom(
   /** The window a message posted now is from: this realm's, but where a
    *  frame's handler runs (`HANDLER_WINDOWS`). */
   let incumbentWindow: Any = null;
+  /** The frame's document, of no realm of its own, whose script runs here
+   *  now (`__frameScript`, `runInFrame`): the entry settings object's
+   *  document, which a URL a script hands a `Location` resolves against. */
+  let entryFrameDocument: Any = null;
+  /** The document of the entry settings object (HTML 8.1.3.4): this
+   *  realm's, but where a frame's script or handler runs here. */
+  const entryDocument = (): Any =>
+    entryFrameDocument ?? incumbentWindow?.document ?? document;
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -12695,10 +12710,16 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRootRegistry(
-        shadowRegistryOf(this),
-        this.host.ownerDocument,
-      );
+      const doc = this.host.ownerDocument;
+      const registry = shadowRegistryOf(this);
+      // one of none that its template did not keep so — made in a
+      // template's contents, whose inert document has no registry — takes
+      // the global one of the document it is adopted into (DOM 4.5, "adopt")
+      if (registry === null && !shadowRegistries.has(this)) {
+        const now = documentRegistryOf(doc);
+        return isGlobalRegistry(now) ? now : null;
+      }
+      return adoptedRootRegistry(registry, doc);
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -18960,6 +18981,11 @@ export function installDom(
         );
       }
       call('setFiles', this._id, JSON.stringify(given));
+      // its selected files are the File objects it was given, which the
+      // getter and the entry list hand back (HTML 4.10.5.4): made again
+      // from what the host holds, `formData.get()` answered another File
+      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
       if (!selectsAll(this)) return;
@@ -19482,6 +19508,15 @@ export function installDom(
     }
     if (el instanceof HTMLDialogElement && isModalDialog(el)) {
       return fail('Invalid on popover elements that are modal dialogs.');
+    }
+    // nor one that is fullscreen (step 7, its fullscreen flag), which is in
+    // the top layer as that
+    if (
+      !expectShowing &&
+      fullscreenStack.includes(el) &&
+      call('fullscreen', el._id) === true
+    ) {
+      return fail('Invalid on popover elements that are fullscreen.');
     }
     return true;
   };
@@ -20917,6 +20952,8 @@ export function installDom(
   const runInFrame = (doc: Any, code: string): Any => {
     const win = windowOfDocument(doc);
     if (!win) return undefined;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       return new NativeFunction(
         'window',
@@ -20945,6 +20982,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return undefined;
+    } finally {
+      entryFrameDocument = was;
     }
   };
   /** The window that sent each frame where it is, by the frame's name. */
@@ -21330,6 +21369,42 @@ export function installDom(
       Object.defineProperty(OwnObject, 'length', { value: 1 });
       Object.defineProperty(win, 'Object', {
         value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    // and a `Promise` of its own, whose promises are this window's: one it
+    // made that is rejected with no handler is told here (WPT's
+    // promise-rejection-events-iframe)
+    const PagePromise = win.Promise;
+    if (typeof PagePromise === 'function') {
+      const OwnPromise = function Promise(this: Any, executor: Any): Any {
+        if (!new.target) {
+          throw new TypeError(
+            "Promise constructor cannot be invoked without 'new'",
+          );
+        }
+        const made: Any = Reflect.construct(
+          PagePromise,
+          [executor],
+          new.target === OwnPromise ? PagePromise : new.target,
+        );
+        PROMISE_WINDOWS.set(made, target);
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PagePromise)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PagePromise, key);
+        if (d) Object.defineProperty(OwnPromise, key, d);
+      }
+      Object.defineProperty(OwnPromise, 'prototype', {
+        value: PagePromise.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnPromise, 'length', { value: 1 });
+      Object.defineProperty(win, 'Promise', {
+        value: OwnPromise,
         writable: true,
         configurable: true,
         enumerable: false,
@@ -22454,13 +22529,15 @@ export function installDom(
       if (typeof url === 'symbol') {
         throw new TypeError('Cannot convert a Symbol value to a string');
       }
-      // against the frame's address, not the page's: `?1` on a blank
-      // frame is that blank's query, as a browser resolves a frame's
-      // `location` — and encoding-parsed, in the encoding of the document
-      // whose script sets it, the entry settings object's (HTML 7.2.4)
+      // relative to the entry settings object, the document whose script
+      // sets it, and encoding-parsed in its encoding (HTML 7.2.4): against
+      // the frame's own address, `resources/redirect.py` from a frame at
+      // `/common/blank.html` went to `/common/resources/` (WPT's
+      // redirect-to-about, multiple-globals/context-for-location)
       let href: string;
       try {
-        href = encodingParse(str(url), at(), document);
+        const entry = entryDocument();
+        href = encodingParse(str(url), str(entry.baseURI), entry);
       } catch {
         href = String(call('resolve', str(url)));
       }
@@ -58975,6 +59052,14 @@ export function installDom(
    *  navigation"): it takes the step after the current one, and what every
    *  other navigable had past that is cleared; what answers tells their
    *  `dispose`, once the push itself is told. */
+  /** The steps a frame's realm linked to this one has taken in its
+   *  document and told of (`__frameStepComing`), which come here a task
+   *  later (`__frameStepped`): counted by `history.length` until they do,
+   *  for the task that took them alone. */
+  let comingSteps = 0;
+  let comingTask = -1;
+  const stepsComing = (): number =>
+    comingTask === taskEpoch ? comingSteps : 0;
   const jointPush = (
     s: Session | null,
     entry: SessionEntry | null,
@@ -58985,6 +59070,9 @@ export function installDom(
     // (`__frameStepped`)
     if (!jointOn) {
       if (s === pageSession.session && entry) {
+        // which the realm above, where it is linked to this one, counts at
+        // once, as the page reads `history.length` straight after
+        parentLink?.global?.__frameStepComing?.();
         call('frameStepped', 'state', entry.url);
       }
       return () => {};
@@ -60276,6 +60364,10 @@ export function installDom(
   let refreshing: Any = null;
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
+    // nothing refreshes a document whose sandbox takes away what happens
+    // by itself (the sandboxed automatic features flag): `allow-scripts`
+    // gives it back
+    if (call('refreshSandboxed', doc._id)) return;
     const refresh = (found: { seconds: number; url: string }): void => {
       doc._refreshing = true;
       if (JAVASCRIPT_URL.test(found.url)) return;
@@ -61812,7 +61904,8 @@ export function installDom(
      *  any window of the tree: every navigable's entries, each step once. */
     get length(): number {
       const s = historyOf(this);
-      return jointOn ? jointSteps().length : s.entries.length;
+      if (!jointOn) return s.entries.length;
+      return jointSteps().length + stepsComing();
     }
     get state(): Any {
       return historyStateOf(currentOf(historyOf(this)));
@@ -62837,11 +62930,10 @@ export function installDom(
    *  `shadowrootcustomelementregistry`, its host document's otherwise. */
   const shadowRegistryOf = (root: Any): Any => {
     if (shadowRegistries.has(root)) return shadowRegistries.get(root);
-    const registry =
-      call('shadowRegistryNull', root._id) === true
-        ? null
-        : documentRegistryOf(root.host.ownerDocument);
-    shadowRegistries.set(root, registry);
+    const kept = call('shadowRegistryNull', root._id) === true;
+    const registry = kept ? null : documentRegistryOf(root.host.ownerDocument);
+    // none for want of a document's is not kept: adopted, it takes one
+    if (kept || registry !== null) shadowRegistries.set(root, registry);
     return registry;
   };
   /** Whether a page has made registries other than the window's matter
@@ -62883,7 +62975,10 @@ export function installDom(
         if (rootA && rootB) {
           let shadow = rootA.customElementRegistry;
           if (isGlobalRegistry(shadow)) shadow = globalOfDoc();
-          setShadowRegistry(rootB, shadow);
+          // none for want of a document's is none the copy keeps either
+          if (shadow !== null || shadowRegistries.has(rootA)) {
+            setShadowRegistry(rootB, shadow);
+          }
           walk(rootA, rootB, null);
         }
       }
@@ -74971,6 +75066,22 @@ export function installDom(
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
   // clears; where this realm is a frame's too, a step of the history above
+  // a frame's realm linked to this one took a step in its document, which
+  // it tells this realm of through the host a task later: counted until then
+  Object.defineProperty(G, '__frameStepComing', {
+    value: () => {
+      if (!jointOn) {
+        parentLink?.global?.__frameStepComing?.();
+        return;
+      }
+      if (comingTask !== taskEpoch) comingSteps = 0;
+      comingTask = taskEpoch;
+      comingSteps += 1;
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   entry('__frameStepped', () => {
     const [id, kind, url, from] = input();
     const frame = wrap(id);
@@ -75097,6 +75208,8 @@ export function installDom(
     const win = windowOfDocument(doc);
     if (!win) return false;
     const own = FRAME_OWN;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       new NativeFunction(
         'window',
@@ -75121,6 +75234,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return false;
+    } finally {
+      entryFrameDocument = was;
     }
   });
 
@@ -76252,7 +76367,12 @@ export function installDom(
       cancelable: true,
     });
     ev.isTrusted = true;
-    if (!dispatch(windowTarget, ev)) return true;
+    const at =
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+      windowTarget;
+    if (!dispatch(at, ev)) return true;
     bridge('log', 'error', `Uncaught (in promise) ${describe(reason).text}`);
     return true;
   });
@@ -76269,7 +76389,13 @@ export function installDom(
       reason,
     });
     ev.isTrusted = true;
-    dispatch(windowTarget, ev);
+    dispatch(
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+        windowTarget,
+      ev,
+    );
     return true;
   });
 

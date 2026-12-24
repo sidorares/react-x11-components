@@ -1372,7 +1372,9 @@ test("a frame's window and location members refuse what is not theirs, and the p
       ' name(function () { return Object.create(w.location).href; }),' +
       " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
       ' name(function () { w.location.href = Symbol(); }));' +
-      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      // resolved against the page, the setting script's document, so it
+      // names the frame's own document to be a fragment navigation of it
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, 'f.html#b');" +
       'r.push(w.location.hash, location.hash);' +
       "document.getElementById('out').textContent = r.join('|')\"></iframe>",
     { 'f.html': '<p>f</p>' },
@@ -15313,6 +15315,31 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
   assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
+test("a control the parser makes in an open element a script moved out of its form is the form's, and none's where the element left the document", async () => {
+  // HTML 13.2.6.1, "create an element for the token", step 12 (WPT's
+  // parser-reparented-open-element): the form element pointer's form, where
+  // the intended parent is in its tree. The moved one had no form
+  const doc = await hosted(
+    `<form id="f1"><div id="moved"><script>document.body.appendChild(document.getElementById("moved"));</script>` +
+      `<input id="i1" name="i1"></div></form>` +
+      `<form id="f2"><div id="gone"><script>document.getElementById("gone").remove();</script>` +
+      `<input id="i2"></div></form>` +
+      `<p id="out"></p><script>
+         const f1 = document.getElementById('f1');
+         const i1 = document.getElementById('i1');
+         document.getElementById('out').textContent = [
+           f1.contains(i1),
+           i1.form === f1,
+           f1.elements.length,
+           f1.elements.namedItem('i1') === i1,
+           document.getElementById('f2').elements.length,
+         ].join(' ');
+       </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -15535,6 +15562,27 @@ test("a window's document is referred by what sent the window there, and a tab o
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
   );
+});
+
+test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
+  // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
+  // files were made again from what the host held, and another File came
+  // back
+  const doc = await hosted(
+    `<form id="f"><input name="file" type="file"></form><p id="out"></p>
+     <script>
+       const input = document.querySelector('input');
+       const file = new File(['x'], 'name.txt');
+       const dt = new DataTransfer();
+       dt.items.add(file);
+       input.files = dt.files;
+       const got = new FormData(document.getElementById('f')).get('file');
+       document.getElementById('out').textContent =
+         [input.files[0] === file, got === file, input.files === input.files].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
@@ -20397,6 +20445,25 @@ test('a script in a shadow tree, inline or from a file, is no document.currentSc
   );
   await settle(80);
   assert.equal(doc.text('out'), 'null null taken-out');
+});
+
+test("a promise a frame window's Promise made is told unhandled at that window", async () => {
+  // HTML 8.1.6.3, the promise's relevant global (WPT's
+  // promise-rejection-events-iframe)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow, seen = [];' +
+      'window.onunhandledrejection = function (e) { e.preventDefault(); seen.push("page"); };' +
+      'w.onunhandledrejection = function (e) { e.preventDefault(); seen.push("frame", e.promise instanceof Promise); };' +
+      'w.Promise.reject(new Error("x"));' +
+      'setTimeout(function () { document.getElementById("out").textContent = seen.join(); }, 50);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame,true',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a promise nothing catches is told as unhandledrejection and reported with its reason', async () => {
@@ -32071,6 +32138,32 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
+  // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
+  // traversable's as the frame takes it, where the page read the length
+  // before it a task later (WPT's the-history-interface/001 and 002)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { setTimeout(function () {' +
+      '  var a = history.length; f.contentWindow.location.hash = "t"; var b = history.length;' +
+      '  f.contentWindow.history.pushState("", ""); var c = history.length;' +
+      '  setTimeout(function () { document.getElementById("out").textContent = [a, b, c, history.length].join(","); }, 50);' +
+      '}, 100); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,2,3,3',
+    logs.join('\n'),
+  );
+});
+
 test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
   // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
   // is aborted, and tells no `load` at its window or at its frame
@@ -32586,6 +32679,41 @@ test("a frame's document that declares a refresh is sent where it says once its 
       6000,
     ),
     'load a.html|replace b.html|load b.html|reload b.html',
+    logs.join('\n'),
+  );
+});
+
+test('a refresh is blocked by a sandbox that takes away what happens by itself, as the pragma goes in, wherever it was made', async () => {
+  // HTML 4.2.5.3, the shared declarative refresh steps (WPT's
+  // allow-scripts-flag-changing-1): the sandboxed frame refreshed, which
+  // its flags keep it from
+  const { text, logs } = await hostedFrames(
+    '<iframe id="s" sandbox="allow-same-origin" src="a.html"></iframe>' +
+      '<iframe id="d" src="c.html"></iframe><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), d = document.getElementById("d"), loads = 0;' +
+      'var at = function (f) { return f.contentWindow.location.href.replace(/^.*\\//, ""); };' +
+      'var both = function () {' +
+      '  if (++loads === 2) d.contentDocument.body.appendChild(s.contentDocument.querySelector("meta"));' +
+      '  if (loads === 3) setTimeout(function () {' +
+      '    document.getElementById("out").textContent = at(s) + " " + at(d);' +
+      '  }, 300);' +
+      '};' +
+      's.onload = both; d.onload = both;' +
+      '</script>',
+    {
+      'a.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'a.html b.html',
     logs.join('\n'),
   );
 });
