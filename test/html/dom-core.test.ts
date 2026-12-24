@@ -1399,6 +1399,39 @@ test('a <base> whose URL is data: or javascript: is none, and the document’s o
   assert.deepEqual(out, [page, page, 'https://example.com/blah']);
 });
 
+test('a document’s clone is at its URL, with its base URL where it has no <base>, and only an HTML <base> counts', async () => {
+  const out = await inPage(
+    `var B = 'http://example.com/foo/bar';
+     var d = new DOMParser().parseFromString('<!DOCTYPE html><base href="' + B + '">', 'text/html');
+     var shallow = d.cloneNode(false);
+     d.querySelector('base').remove();
+     var rel = new DOMParser().parseFromString('<!DOCTYPE html><base href="sub/">', 'text/html');
+     var sub = new URL('sub/', rel.URL).href;
+     var xml = new DOMParser().parseFromString('<root><base href="' + B + '"/></root>', 'application/xml');
+     var blank = document.implementation.createHTMLDocument('');
+     var inserted = shallow.cloneNode(false);
+     var base = inserted.createElement('base');
+     base.setAttribute('href', 'http://example.org/other/');
+     inserted.appendChild(base);
+     return [
+       shallow.URL === d.URL, shallow.baseURI === B,
+       rel.cloneNode(true).baseURI === sub, rel.cloneNode(false).baseURI === sub,
+       xml.baseURI === xml.URL, xml.cloneNode(true).baseURI === xml.URL,
+       blank.cloneNode(false).baseURI, inserted.baseURI,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    'about:blank',
+    'http://example.org/other/',
+  ]);
+});
+
 test('an element named for a property of Object.prototype is an element like any', async () => {
   // WPT html/syntax/parsing/Object-prototype-names
   const out = await inPage(
