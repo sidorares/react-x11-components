@@ -1318,13 +1318,19 @@ over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
 it. Its names go as `casedHeaders` writes them. **And it reads no more than
 a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
-ends no line, a CR anywhere after a status line ended in a bare LF, white
-space in the status line but one space either side of the code, white space
-before the first field and a field line with no colon or no token for a name
-are each a network error, as they were when llhttp refused them, and WPT's
-h1-parsing tests hold a browser to them. A bare LF after a status line ended
-in CRLF ends a line, as in every browser: WPT's CORS tests serve one. Anything
-new it reads leniently is checked against those tests and wpt.fyi first.
+ends no line in the status line or in a field's name, white space in the
+status line but one space either side of the code, white space before the
+first field and a field line with no colon or no token for a name are each a
+network error, as they were when llhttp refused them, and WPT's h1-parsing
+tests hold a browser to them. A bare LF after a status line ended in CRLF ends
+a line, as in every browser: WPT's CORS tests serve one. **A CR that ends no
+line in a field's value is a space** (RFC 9110, 5.5, which lets a recipient
+reject the message or put SP for it): Chrome and Firefox read it so, and on
+wpt.fyi pass the trusted-types tests that serve a CSP header with `%0D` in it,
+where each was a network error here and timed out. That gives up
+h1-parsing's lone-cr cases of a CR in a value, which those two browsers fail
+as well (0 and 1 of 10). Anything new it reads leniently is checked against
+those tests and wpt.fyi first.
 
 ## Running someone else's program
 
@@ -2015,6 +2021,26 @@ and nor has any attribute it reads itself through (`attrCycles`, kept while
 the outermost `attr()` is worked out): only an `attr()` outside the cycle
 takes its fallback, where the cycle had failed only where it closed and come
 to the fallback of the last `attr()` in it.
+
+**An attribute in a namespace is no HTML attribute, and two may share a
+qualified name** (DOM 4.9, `EXTRA_ATTRIBUTES` in `dom.ts`). `attribs` is
+what every reader of HTML's semantics reads, the cascade's and a widget's
+among them, so it holds attributes in no namespace, those with a prefix,
+and XLink's, XML's and XMLNS's. An attribute of any other namespace with no
+prefix — `setAttributeNS(ns, 'style')` — and a second one of a qualified
+name `attribs` holds in another namespace go into `EXTRA_ATTRIBUTES`
+instead, kept in their place in the list. Only the DOM's attribute API
+(`entriesOf` in the facade), the HTML serializer, a clone and a selector in
+a namespace or of any (`namespacedAttribute`) read them, so a namespaced
+`style`, `id`, `slot`, `src` or `onclick` does nothing, as in every engine,
+and `getAttribute(name)` still answers the first of the name, which may be
+one of them. Three things are load-bearing. **Anything new that lists an
+element's attributes for the page reads `entriesOf`**, or it lists one
+fewer than there are. **A change to one is told to the view under its local
+name, and never through `_changed`** (`extraSet`, `extraDelete`), whose
+every effect is an HTML attribute's. And **nothing that reads `attribs` for
+what an attribute does goes looking for them**: what it would find is what
+it must not act on.
 
 **A longhand goes back alone, whatever it shares a field with.** A
 declaration with a `var()` goes back as `unset` before what it substitutes is
@@ -8146,6 +8172,11 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+- **What scripts reach of a frame's document goes by origin-domain, and what
+  navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
+  `document.domain` reaches no frame of its origin that did not, which
+  `frameDocument` and `frameLocation` answer by `_scriptable`. **Anything new
+  that hands a script a frame's document asks `_scriptable`.**
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
