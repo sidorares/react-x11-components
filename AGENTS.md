@@ -15021,6 +15021,10 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  A box in the top layer, and what it holds, is not turned, wherever in the
+  frame its element is (`makeFrame`'s walk): it is laid out against the
+  viewport and drawn in the page's axes, and turned, a modal dialog's width
+  was its height.
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten
