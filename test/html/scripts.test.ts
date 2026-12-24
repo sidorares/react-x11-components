@@ -2182,6 +2182,29 @@ test('document.open does nothing while its document, or a document around a fram
   );
 });
 
+test('createContextualFragment in an XML document takes out an html, a head and a body for what they hold', async () => {
+  // the XML fragment parser keeps them, where the HTML one never returns
+  // them (WPT's createContextualFragment-xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var x = new DOMParser().parseFromString(' +
+      '  \'<html xmlns="http://www.w3.org/1999/xhtml"><body></body></html>\', "application/xhtml+xml");' +
+      'var r = x.createRange(); r.setStart(x.documentElement, 0);' +
+      'var NS = "http://www.w3.org/1999/xhtml";' +
+      "var a = r.createContextualFragment('<html xmlns=\"' + NS + '\"><html><head><title>t</title></head><body><p>p</p></body></html></html>');" +
+      'var b = r.createContextualFragment(\'<html xmlns="urn:x"><head/></html>\');' +
+      'var thrown = ""; try { r.createContextualFragment(); } catch (e) { thrown = e.name; }' +
+      'document.getElementById("out").textContent = [' +
+      '  Array.from(a.childNodes).map(function (n) { return n.localName; }).join(","),' +
+      '  b.firstChild.localName, thrown].join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'title,p|html|TypeError',
+  );
+});
+
 test('a script createContextualFragment parsed runs as it is put in the document, and one innerHTML parsed never does', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
