@@ -14949,6 +14949,38 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("an option in a wrapper is a select's placeholder label option, and one in a disabled optgroup's wrapper is passed over", async () => {
+  // whatwg/html#12892 (WPT's placeholder-label-option-wrapper): the first
+  // option in no optgroup, wrapped or not, with no value, is the
+  // placeholder; and the selectedness setting algorithm passes over a
+  // disabled option, which one in a disabled optgroup is through a wrapper
+  // (option-disabled-optgroup-wrapper). The first was valid, and the
+  // second chose the disabled option
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="w" required><div><option value="">p</option><option value="a">a</option></div></select>
+     <select id="g" required><div><optgroup><option value="">n</option></optgroup></div></select>
+     <script>
+       const s = document.createElement('select');
+       const og = document.createElement('optgroup');
+       og.disabled = true;
+       const div = document.createElement('div');
+       div.appendChild(new Option('x', 'disabled-wrapped'));
+       og.appendChild(div);
+       s.appendChild(og);
+       s.appendChild(new Option('y', 'enabled'));
+       document.body.appendChild(s);
+       const w = document.getElementById('w');
+       const r = [w.checkValidity(), document.getElementById('g').checkValidity()];
+       w.value = 'a';
+       r.push(w.checkValidity(), s.value);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|true|true|enabled', doc.logs.join('\n'));
+});
+
 test("an image button's width and height are its attributes where it is not rendered", async () => {
   // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
   // non-negative integer, else the image's own size. It was 0 wherever it
