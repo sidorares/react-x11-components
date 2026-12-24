@@ -20616,6 +20616,15 @@ export function installDom(
   /** The page's `CSS` namespace, which a frame's window copies with its
    *  own `highlights` (`frameWindowOf`). Made where `CSS` is defined. */
   let cssNamespace: Any = null;
+  /** A namespace object's class string (Web IDL 3.13): `[object CSS]`,
+   *  its own `@@toStringTag`, not writable, enumerable or not configurable. */
+  const namespaceTag = <T extends object>(ns: T, name: string): T =>
+    Object.defineProperty(ns, Symbol.toStringTag, {
+      value: name,
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
   const OWN_PER_WINDOW = new Set([
     'window',
     'self',
@@ -21638,7 +21647,10 @@ export function installDom(
     // a window's own `CSS` namespace (CSS Highlight API 1, 3.2), whose
     // highlights are its document's and drawn there
     Object.defineProperty(win, 'CSS', {
-      value: { ...cssNamespace, highlights: registryFor(() => current) },
+      value: namespaceTag(
+        { ...cssNamespace, highlights: registryFor(() => current) },
+        'CSS',
+      ),
       writable: true,
       configurable: true,
       enumerable: false,
@@ -56087,6 +56099,19 @@ export function installDom(
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
       }
+      // in lexicographical order, a vendor's after the standard ones, as
+      // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
+      names.sort((a, b) =>
+        (a[0] === '-') !== (b[0] === '-')
+          ? a[0] === '-'
+            ? 1
+            : -1
+          : a < b
+            ? -1
+            : a > b
+              ? 1
+              : 0,
+      );
       // and its custom properties after them, as Chrome lists them, asked
       // for here alone (CSSOM 6.7.2)
       if (json) {
@@ -69593,6 +69618,7 @@ export function installDom(
       );
     },
   };
+  namespaceTag(cssNamespace, 'CSS');
   define('CSS', cssNamespace);
   define('customElements', customElements);
   // the host's clock's origin, which `now()` counts from, so that what the
