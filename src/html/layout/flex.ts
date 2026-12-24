@@ -4746,11 +4746,17 @@ function alignedBaseline(
       ? null
       : firstAlignedBaselineIn(box, fonts);
   if (found === null) {
-    return last
+    const made = last
       ? central
         ? box.height / 2
         : box.height
       : itemBaseline(box, fonts, central);
+    // one made up at an edge of the item, which a box that runs left to
+    // right moves the item across once aligned, whole (`reflectFrame`):
+    // it is where the other edge has it then (WPT's baseline-synthesis-003)
+    return fonts !== null && sidewaysLeftToRight(style)
+      ? box.height - made
+      : made;
   }
   if (fonts !== null && stacksAgainst(style, box.style)) {
     return 2 * (box.contentY - box.y) + box.contentHeight - (found - box.y);
@@ -4780,6 +4786,14 @@ function baselineGroup(
 
 /** Whether an item's lines stack the other way across a vertical flex box
  *  from the box's own: the one left to right, the other right to left. */
+/** Whether a vertical box runs left to right, and puts its items back
+ *  across it once it has aligned them (`reflectFrame`). */
+function sidewaysLeftToRight(style: ComputedStyle): boolean {
+  return (
+    style.writingMode === 'vertical-lr' || style.writingMode === 'sideways-lr'
+  );
+}
+
 function stacksAgainst(container: ComputedStyle, item: ComputedStyle): boolean {
   const c = container.writingMode;
   const i = item.writingMode;

@@ -2958,6 +2958,23 @@ test("a vertical flex column's item whose lines run along it makes its baseline 
   assert.strictEqual(v.y + v.height / 2, baseline);
 });
 
+test("a vertical-lr flex box's items with no baseline, set sideways, line up by their block-start edges", async () => {
+  // CSS Writing Modes 4: a vertical-lr item's line-under edge is its block
+  // start, the left, where its baseline is made up with its text sideways;
+  // the box puts its items back across it after aligning them, so the
+  // baseline is read from the other edge (WPT's
+  // baseline-synthesis-vert-lr-line-under)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;writing-mode:vertical-lr;text-orientation:sideways;' +
+      'align-items:baseline"><div id="w" style="width:100px;height:50px"></div>' +
+      '<div id="n" style="width:50px;height:50px"></div></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.deepStrictEqual([x('w'), x('n')], [0, 0]);
+});
+
 test("a vertical flex box's item whose lines stack the other way is aligned by its lines as they are put back", async () => {
   // a vertical-lr item in a vertical-rl box has its lines put back across
   // itself once the row is laid out (`reflectFrame`), its first line at its
