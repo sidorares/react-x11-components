@@ -8521,6 +8521,24 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("a frame document's body reflects its window's handlers, which run as a global's onerror does", async () => {
+  // HTML 8.1.8.1 (WPT's frameset-element-synthetic-errorevent)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow; var body = w.document.body;' +
+      'var args = 0; body.onerror = function () { args = arguments.length; return true; };' +
+      'var e = new w.ErrorEvent("error", { bubbles: true, cancelable: true });' +
+      'body.dispatchEvent(e);' +
+      'document.getElementById("out").textContent = [w.onerror === body.onerror, args, e.defaultPrevented].join(",");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,5,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
