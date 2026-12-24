@@ -330,6 +330,27 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a processing instruction’s target is an XML Name, and its data has no ?>', async () => {
+  const out = await inPage(
+    `var made = function (t, d) {
+       try { document.createProcessingInstruction(t, d); return 'made'; }
+       catch (e) { return e.name; }
+     };
+     return [made('-A', 'x'), made('0A', 'x'), made('A B', 'x'), made('\\u00b7A', 'x'),
+       made('A', '?>'), made('xml:fail', 'x'), made('A\\u00b7A', 'x'), made('_0', 'x')];`,
+  );
+  assert.deepEqual(out, [
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'made',
+    'made',
+    'made',
+  ]);
+});
+
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
   // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
   const out = await inPage(
