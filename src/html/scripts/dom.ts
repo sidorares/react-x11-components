@@ -65613,6 +65613,14 @@ export function installDom(
     const typed = fieldEditOf(field, e);
     if (!typed) return true;
     if (!fieldShown(field, since)) return false;
+    // a read-only field takes no edit, and hears of none (HTML 4.10.5.2.1;
+    // WPT's selection-readonly-keyboard): the caret stays where it was
+    if (
+      field.hasAttribute('readonly') &&
+      /^(?:insert|delete|history)/.test(typed.inputType)
+    ) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,

@@ -792,3 +792,18 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test('a key that would edit a read-only field leaves its caret where it was', async () => {
+  // HTML 4.10.5.2.1 (WPT's selection-readonly-keyboard.tentative): no edit
+  // and no beforeinput. The value stayed and the caret moved on
+  const p = await page(
+    '<input id="r" readonly value="abcdef"><script>' +
+      'const r = document.getElementById("r"); r.focus(); r.setSelectionRange(2, 2);' +
+      'r.addEventListener("beforeinput", () => console.log("beforeinput"));' +
+      'r.addEventListener("keyup", () => console.log(r.value + "|" + r.selectionStart));' +
+      '</script>',
+  );
+  await p.key(0x78); // x
+  await p.key(0xff08); // BackSpace
+  assert.deepEqual(p.log, ['abcdef|2', 'abcdef|2']);
+});
