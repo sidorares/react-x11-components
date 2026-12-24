@@ -465,6 +465,9 @@ export function useForms(options: FormsOptions): Forms {
   const pickerChanged = (el: Element, open: boolean) => {
     const was = picker.current;
     if (open ? was === el : was !== el) return;
+    // a disabled control's picker never opens, a press on a customizable
+    // drop-down's own button included (WPT's select-disabled)
+    if (open && isDisabled(el)) return;
     // where the focus is in the picker that goes: back to its select
     const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;

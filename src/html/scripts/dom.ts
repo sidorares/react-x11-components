@@ -47896,12 +47896,21 @@ export function installDom(
    *  global, and a frame's window. */
   class Window extends EventTarget {
     static override [Symbol.hasInstance](value: Any): boolean {
-      return (
-        value === G ||
-        (value !== null &&
-          typeof value === 'object' &&
-          proxiedFrames.has(value))
-      );
+      if (value === G) return true;
+      if (value === null || typeof value !== 'object') return false;
+      if (proxiedFrames.has(value)) return true;
+      // and what has this realm's `Window.prototype` on its chain, as an
+      // interface object answers (Web IDL 3.7.1): another realm's proxy over
+      // this window, an opener's over its popup among them (WPT's
+      // document.open-02), whose prototype is this window's
+      for (
+        let at = Object.getPrototypeOf(value), depth = 0;
+        at && depth < 64;
+        at = Object.getPrototypeOf(at), depth++
+      ) {
+        if (at === Window.prototype) return true;
+      }
+      return false;
     }
   }
   // what the global inherits is a window's (HTML 7.2.2.1): `EventTarget`'s
