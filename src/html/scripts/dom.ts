@@ -21475,12 +21475,18 @@ export function installDom(
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
+    // a frame taken out of the document discards its navigable, and the
+    // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
+    // with no document was given a new `about:blank`, whose window the
+    // proxy then was (WPT's document-attribute.window)
+    let last: Any = null;
     const current = (): Any => {
-      if (crossLinked.has(frame._id)) return null;
+      if (!frame.isConnected) return last;
+      if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return linked;
+      if (linked) return (last = linked);
       const doc = frameDocumentOf(frame);
-      return doc ? frameWindowOf(doc, frame) : null;
+      return (last = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({

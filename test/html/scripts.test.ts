@@ -1398,6 +1398,31 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test("a window held across its frame's removal is still the window of the document it had", async () => {
+  // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
+  // window it was (WPT's the-window-object/document-attribute.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () {' +
+      '  var w = f.contentWindow, d = f.contentDocument, r = [w.document === d];' +
+      '  f.remove(); r.push(w.document === d, f.contentWindow);' +
+      "  setTimeout(function () { r.push(w.document === d); document.getElementById('out').textContent = r.join('|'); }, 20);" +
+      '};' +
+      'f.src = "b.html"; document.body.append(f);' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'true|true|null|true',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran
