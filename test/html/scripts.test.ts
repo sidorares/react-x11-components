@@ -15138,6 +15138,34 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("an option's form is its select's through what wraps it, and none past an hr, a datalist or a second optgroup", async () => {
+  // whatwg/html#11708 (WPT's option-form-ancestor-select): the select whose
+  // list of options it is in. It was the nearest select's whatever was
+  // between
+  const doc = await hosted(
+    `<p id="out"></p>
+     <form id="f"><select id="s"><optgroup id="g"></optgroup></select></form>
+     <script>
+       const s = document.getElementById('s');
+       const g = document.getElementById('g');
+       const at = (parent, name) => {
+         const holder = name ? document.createElement(name) : parent;
+         if (name) parent.appendChild(holder);
+         const option = document.createElement('option');
+         holder.appendChild(option);
+         return option.form ? option.form.id : 'none';
+       };
+       const div = document.createElement('div');
+       s.appendChild(div);
+       document.getElementById('out').textContent = [
+         at(div), at(g, 'hr'), at(g, 'datalist'), at(g, 'optgroup'), at(g),
+       ].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'f|none|none|none|f', doc.logs.join('\n'));
+});
+
 test("a dialog closed gives the focus back where the focus is in it in the flat tree, a shadow tree's or slotted", async () => {
   // whatwg/html#8904 (WPT's dialog-focus-previous-outside): a button in a
   // shadow tree in the dialog, or slotted into a dialog in a shadow tree.

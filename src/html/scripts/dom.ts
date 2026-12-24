@@ -19137,7 +19137,23 @@ export function installDom(
       return select ? Array.from(select.options).indexOf(this) : 0;
     }
     get form(): Any {
-      return this.closest('select')?.form ?? null;
+      // the form of the select whose list of options it is in (HTML
+      // 4.10.10, whatwg/html#11708): through what wraps it and one
+      // optgroup, and none past an `<hr>`, a `<datalist>`, an option or a
+      // second optgroup
+      let grouped = false;
+      for (let at = this.parentElement; at; at = at.parentElement) {
+        const name = at.localName;
+        if (name === 'select' && at instanceof HTMLSelectElement) {
+          return at.form ?? null;
+        }
+        if (name === 'hr' || name === 'datalist' || name === 'option') break;
+        if (name === 'optgroup') {
+          if (grouped) break;
+          grouped = true;
+        }
+      }
+      return null;
     }
   }
 
