@@ -82,6 +82,7 @@ import { ThemeProvider, loadFont } from 'react-x11';
 import { act, fakeVideoCodecs, renderX11 } from 'react-x11/test';
 import type { RenderX11Options, RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
+import { Element as DomElement } from 'domhandler';
 
 import {
   CookieJar,
@@ -104,6 +105,8 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { WebFonts } from '../../src/html/fonts.js';
+import { parseStylesheet } from '../../src/html/css/parse.js';
 import {
   VirtualAuthenticator,
   base64url,
@@ -1343,12 +1346,32 @@ async function installAhem(app: Parameters<typeof loadFont>[0]): Promise<void> {
   try {
     const response = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
     if (!response.ok) return;
-    loadFont(app, new Uint8Array(await response.arrayBuffer()), {
-      family: 'Ahem',
-    });
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    loadFont(app, bytes, { family: 'Ahem' });
+    await warmAhemSheet(app, bytes);
   } catch {
     // no server, or no font there: the run goes on without it
   }
+}
+
+async function warmAhemSheet(
+  app: Parameters<typeof loadFont>[0],
+  bytes: Uint8Array,
+): Promise<void> {
+  const url = `http://${HOST}:${HTTP_PORT}/fonts/ahem.css`;
+  const response = await fetch(url);
+  if (!response.ok) return;
+  const sheet = parseStylesheet(await response.text(), 0, new Map(), url);
+  const fonts = new WebFonts(
+    app,
+    (request) =>
+      request.kind === 'font' ? { kind: 'font' as const, bytes } : null,
+    () => {},
+    'sans-serif',
+  );
+  const element = new DomElement('style', {});
+  fonts.setFaces(sheet.fontFaces.map((rule) => ({ rule, element })));
+  await fonts.load(fonts.faces().map((face) => face.key));
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
