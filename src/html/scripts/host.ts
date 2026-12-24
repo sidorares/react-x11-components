@@ -23826,9 +23826,11 @@ export class DomHost {
     // view's that draws the document, where one does (CSSOM 9, resolved
     // values; WPT's quirks/percentage-height-calculation reads a written
     // frame's): the rest is the cascade's, current as soon as it is set
-    let top: AnyNode = el;
-    while (top.parent) top = top.parent;
-    const view = this._s.drawn.get(top as Document);
+    // or the view that stands in for it before its own is mounted
+    // (`_drawing`): a page that wrote a frame's document and read its
+    // `width: 100%` in the same task found the cascade's percentage (WPT's
+    // cssom/computed-style-002)
+    const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
     if (used) {
       for (const key of Object.keys(read)) {

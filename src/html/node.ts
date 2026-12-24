@@ -3164,7 +3164,7 @@ export class HtmlViewNode extends Node {
       this._measureOwed = true;
       if (this._stale < Stale.Layout) this._stale = Stale.Layout;
     }
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
   }
 
   /** Everything owed run, for a host's read of what is laid out. */
@@ -3254,7 +3254,7 @@ export class HtmlViewNode extends Node {
     const from = frameClock.now();
     this._owedAsk = this._owedChunk;
     this._stale = Stale.Layout;
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const took = frameClock.now() - from;
     // A slice costs what it sets and a layout of all that is kept, which a
     // page of boxes no layout keeps pays whatever is in the slice: as many
@@ -3718,7 +3718,7 @@ export class HtmlViewNode extends Node {
         ? this._images.speculate(
             el,
             this._sourceEnv(
-              this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
+              this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
               this._viewportHeight(),
             ),
           )
@@ -4121,12 +4121,12 @@ export class HtmlViewNode extends Node {
   textFragmentElement(): Element | null {
     // nothing to lay out for where the URL has no text directive
     if (!this._targetText?.directives.length) return null;
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._seekTargetText();
     // and again where that revealed what a `content-visibility: auto`
     // element skipped (`_revealForDirectives`), which a layout builds
     if (this._targetText && !this._targetText.sought) {
-      this._prepare(this.abs.width || 1);
+      this._prepare(this._width);
       this._seekTargetText();
     }
     const range = this._targetText?.ranges.find(Boolean);
@@ -4671,7 +4671,7 @@ export class HtmlViewNode extends Node {
         this._images.choose(
           [el],
           this._sourceEnv(
-            this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
+            this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
             this._viewportHeight(),
           ),
         );
@@ -6804,6 +6804,32 @@ export class HtmlViewNode extends Node {
   /** The height of the box a frame's document is mounted in at or above
    *  `node`, where it is the next viewport up, as its style writes it:
    *  what a frame's viewport is before core has laid it out. 0 for none. */
+  /** The width the document is laid out at for a read: the element's, or
+   *  where core has not laid it out yet, the frame's it is mounted in
+   *  (`_frameWidthAbove`), and a pixel where it is in none. Laid out a
+   *  pixel wide, a frame's document a script wrote and read in the same
+   *  task had its `width: 100%` read as 1px (WPT's cssom/computed-style-002,
+   *  -003 and -004). */
+  private get _width(): number {
+    const width = this.abs.width;
+    if (width) return width;
+    const frame = this.parent ? this._frameWidthAbove(this.parent) : 0;
+    return frame > 0 ? frame : 1;
+  }
+
+  /** The width of the frame the element is mounted in, as its mount is
+   *  written (`FRAME_VIEWPORTS`), through the frame's own scroll pane: the
+   *  nearest such mount above is the frame's. */
+  private _frameWidthAbove(node: Node): number {
+    for (let at: Node | null = node; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) {
+        const width = at.style.width;
+        return typeof width === 'number' ? width * at.scale : 0;
+      }
+    }
+    return 0;
+  }
+
   private _frameViewportAbove(node: Node): number {
     for (let at: Node | null = node; at; at = at.parent) {
       if (FRAME_VIEWPORTS.has(at)) {
@@ -6912,7 +6938,7 @@ export class HtmlViewNode extends Node {
       this._facesOwed ||
       this._owedAsk ||
       this._styledWith !== this._cascade ||
-      this._styledWidth !== Math.max(1, Math.floor(this.abs.width || 1)) ||
+      this._styledWidth !== Math.max(1, Math.floor(this._width)) ||
       !tree.styles.has(element)
     ) {
       return false;
@@ -6941,7 +6967,7 @@ export class HtmlViewNode extends Node {
     this._unlaidAsked = true;
     const go = (): void => {
       this._unlaidAsked = false;
-      if (this._unlaid && !this.destroyed) this._prepare(this.abs.width || 1);
+      if (this._unlaid && !this.destroyed) this._prepare(this._width);
     };
     if (timers.queueMicrotask) timers.queueMicrotask(go);
     else void Promise.resolve().then(go);
@@ -9194,7 +9220,7 @@ export class HtmlViewNode extends Node {
    */
   paintTiming(): PaintTimingState | null {
     if (this._renderBlocked()) return 0;
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return null;
@@ -9277,7 +9303,7 @@ export class HtmlViewNode extends Node {
    */
   contentCandidates(): { el: Element; url: string; size: number }[] {
     if (this._renderBlocked()) return [];
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return [];
@@ -9365,7 +9391,7 @@ export class HtmlViewNode extends Node {
     return (
       this._compared !== null ||
       this._staleness !== Stale.Nothing ||
-      this._laidOutWidth !== Math.max(1, Math.floor(this.abs.width || 1))
+      this._laidOutWidth !== Math.max(1, Math.floor(this._width))
     );
   }
 
@@ -10781,7 +10807,7 @@ export class HtmlViewNode extends Node {
     id: number,
     properties: readonly string[],
   ): string | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const scripts = this._scripts;
     scripts.until = id;
     let style: ComputedStyle | null;
@@ -11826,7 +11852,7 @@ export class HtmlViewNode extends Node {
   ): void {
     // what a point is in the document's text is the boxes', and where they
     // are is the frame's: ProseMirror sets the selection at every edit
-    this._prepareBoxes(this.abs.width || 1);
+    this._prepareBoxes(this._width);
     const tree = this._tree;
     // the selection is the surface's around the document, `<Html>`'s
     // selectable box, which this is a part of
@@ -11938,7 +11964,7 @@ export class HtmlViewNode extends Node {
     direction: MoveDirection,
     within: AnyNode | null = null,
   ): { node: AnyNode; offset: number } | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
     const text = tree.text;
@@ -12662,7 +12688,7 @@ export class HtmlViewNode extends Node {
     x: number,
     y: number,
   ): { element: Element; which: string } | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._suppressed()) return null;
     const origin = this._scrolledOrigin();
@@ -12776,7 +12802,7 @@ export class HtmlViewNode extends Node {
     root: Element | null,
     margin: readonly MarginLength[] | null = null,
   ): ElementIntersections | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return null;
@@ -12857,7 +12883,7 @@ export class HtmlViewNode extends Node {
    * at neither — no fragment, or one that names nothing here.
    */
   indicatedPart(): IndicatedPart | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const range = this._targetText?.ranges.find((r) => r !== null);
     const rects =
       range && this.textRects(range.sc, range.so, range.ec, range.eo);
@@ -12893,7 +12919,7 @@ export class HtmlViewNode extends Node {
    * one. False for an element with no box.
    */
   atViewport(element: Element): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     const box = tree ? this._boxOf(tree, element) : null;
     return !!box && drawnAtViewport(box);
@@ -12909,7 +12935,7 @@ export class HtmlViewNode extends Node {
    * on for it.
    */
   viewportMoves(element: Element): string {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     const box = tree ? this._boxOf(tree, element) : null;
     return tree && box ? paneMoves(tree, box) : 'xy';
@@ -12932,7 +12958,7 @@ export class HtmlViewNode extends Node {
    * script has just put in has its faces in the set.
    */
   fontFaces(): DocumentFontFace[] {
-    if (!this._onlyFaces) this._prepare(this.abs.width || 1);
+    if (!this._onlyFaces) this._prepare(this._width);
     return this._webFonts.faces();
   }
 
@@ -12940,7 +12966,7 @@ export class HtmlViewNode extends Node {
    *  `check()` find them (`WebFonts.match`), styled first as `fontFaces`
    *  is. */
   matchFonts(query: FontQuery, text: string): FontMatch {
-    if (!this._onlyFaces) this._prepare(this.abs.width || 1);
+    if (!this._onlyFaces) this._prepare(this._width);
     return this._webFonts.match(
       query.families,
       query.weight,
@@ -12960,13 +12986,13 @@ export class HtmlViewNode extends Node {
     // a face a script added is read with the sheets, and a page that waited
     // for its `load()` draws in it at once
     if (!this._cascade || this._sheetsRead === null) {
-      this._prepare(this.abs.width || 1);
+      this._prepare(this._width);
     }
     this._canvasText ??= new CanvasText({
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
-      styled: () => this._prepareBoxes(this.abs.width || 1),
+      styled: () => this._prepareBoxes(this._width),
       webFonts: this._webFonts,
     });
     return this._canvasText;
@@ -12999,7 +13025,7 @@ export class HtmlViewNode extends Node {
   /** The document's `medium` font size, in CSS pixels: the palette's,
    *  which its keyword sizes are worked out from. */
   fontMedium(): number {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const initial = this._cascade?.initial;
     return initial ? initial.fontSize / this._scale : 16;
   }
@@ -13205,7 +13231,7 @@ export class HtmlViewNode extends Node {
   /** What `svg-geometry.ts` asks of the document: an element's text and
    *  where a drawing was laid out, in CSS pixels. */
   svgMeasure(): SvgMeasure {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._svgMeasureNow();
   }
 
@@ -13382,27 +13408,27 @@ export class HtmlViewNode extends Node {
   /** The rules that match `element`, in the order they win
    *  (`Cascade.matchedRules`). */
   matchedRules(element: Element): MatchedRule[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._cascade?.matchedRules(element) ?? [];
   }
 
   /** The syntax a custom property is registered with in the document,
    *  its sheets as they stand (`Cascade.registeredSyntax`). */
   registeredSyntax(name: string): string | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._cascade?.registeredSyntax(name) ?? null;
   }
 
   /** The sheets the document is styled by (`Cascade.sheetSources`). */
   styleSheets(): SheetSource[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._cascade?.sheetSources() ?? [];
   }
 
   /** The classes or ids some rule of the document's would style `element`
    *  with, were it to carry them (`Cascade.namesThatStyle`). */
   namesThatStyle(element: Element, attribute: 'class' | 'id'): string[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._cascade?.namesThatStyle(element, attribute) ?? [];
   }
 
@@ -13421,7 +13447,7 @@ export class HtmlViewNode extends Node {
     waits = false,
     computed = false,
   ): Record<string, string> | null {
-    if (waits) this._prepare(this.abs.width || 1);
+    if (waits) this._prepare(this._width);
     else this._settle();
     this._settleSoughtAround(element);
     const tree = this._tree;
@@ -13909,7 +13935,7 @@ export class HtmlViewNode extends Node {
   embedRendered(element: Element): boolean | null {
     // what the parser made since the last build has no style of its own
     // yet, as a `getComputedStyle` that may wait has none (`computedStyle`)
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return null;
     const style = this._styleOf(element);
@@ -14178,7 +14204,7 @@ export class HtmlViewNode extends Node {
     name: string,
     pseudo: string | null = null,
   ): string | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     // at this moment, a page's seek of an animation of its own or of what
     // it inherits from among them (`_settleSoughtAround`)
     this._settleSoughtAround(element);
@@ -14212,7 +14238,7 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string | null = null,
   ): string[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._settleSoughtAround(element);
     const style = this._styledNow(element);
     const own =
@@ -14931,7 +14957,7 @@ export class HtmlViewNode extends Node {
    * its `scrollTo`.
    */
   elementAtPoint(x: number, y: number): Element | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     return this._drawnAt(x, y, this._scrolledOrigin());
   }
 
@@ -14943,7 +14969,7 @@ export class HtmlViewNode extends Node {
    * Empty where the point hits nothing.
    */
   elementsAtPoint(x: number, y: number): Element[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const origin = this._scrolledOrigin();
     const top = this._drawnAt(x, y, origin);
     const tree = this._tree;
@@ -15447,7 +15473,7 @@ export class HtmlViewNode extends Node {
    */
   skippedContent(element: Element): boolean {
     if (!this._unaffectedByOwed(element)) {
-      this._prepareBoxes(this.abs.width || 1);
+      this._prepareBoxes(this._width);
     }
     const tree = this._tree;
     if (!tree || this._ownBoxOf(tree, element)) return false;
@@ -17313,7 +17339,7 @@ export class HtmlViewNode extends Node {
    * it (`_skippedBoxOf`), and nothing the user sees.
    */
   hiddenFromUser(element: Element): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._ownBoxOf(tree, element)) return false;
     const holder = this._skipperOf(tree, element);
@@ -17358,7 +17384,7 @@ export class HtmlViewNode extends Node {
    * nothing styles.
    */
   frameSchemeOf(element: Element): 'light' | 'dark' | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const style = this._styleOf(element);
     return style ? this._frameScheme(style) : null;
   }
@@ -19049,7 +19075,7 @@ export class HtmlViewNode extends Node {
     element: Element,
     axis: string,
   ): { source: Element | null; axis: 'x' | 'y' } | undefined {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     // a shape's is its drawing's (`_shapeInDrawing`)
     const box =
@@ -19068,7 +19094,7 @@ export class HtmlViewNode extends Node {
    *  that scrolls or the pane's for any other (`_timelineAxis`): `x` or
    *  `y`, and `r` after it where the scroll origin is at its end. */
   timelineAxisOf(element: Element, axis: string): string {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     const box = tree && this._firstBoxesOf(tree).get(element);
     const scroller = box && isScroller(box) ? box : null;
@@ -19107,7 +19133,7 @@ export class HtmlViewNode extends Node {
     vertical: boolean,
     insets: [number | null, number | null] = [null, null],
   ): { enters: number; leaves: number; start: number; end: number } | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return null;
     // a shape is seen where it is drawn in its drawing (`_shapeInDrawing`)
@@ -19614,7 +19640,7 @@ export class HtmlViewNode extends Node {
     }
     // this frame paints after the presenter: a build it owes is built now,
     // so that the boxes offered are the ones it paints
-    if (this._stale !== Stale.Nothing) this._prepare(this.abs.width || 1);
+    if (this._stale !== Stale.Nothing) this._prepare(this._width);
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
@@ -23072,7 +23098,7 @@ export class HtmlViewNode extends Node {
    *  at, for a reader of where the viewport is scrolled
    *  (`HandleInternals.layoutNow`). */
   layoutNow(): void {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
   }
 
   /** The focusable areas as the document stands now, where what was last
@@ -23145,7 +23171,7 @@ export class HtmlViewNode extends Node {
     if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return;
     for (const el of REMEMBERING) if (!elementConnected(el)) forget(el);
     if (!this._tree) return;
-    if (layOut) this._prepare(this.abs.width || 1);
+    if (layOut) this._prepare(this._width);
     else if (this._stale !== Stale.Nothing) return;
     const tree = this._tree;
     if (!tree) return;
@@ -23201,7 +23227,7 @@ export class HtmlViewNode extends Node {
    * the arrow keys of those axes are its own, which a focusgroup leaves it.
    */
   userScrollAxes(element: Element): { x: boolean; y: boolean } | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const box = this._scrollerOf(element);
     if (!box) return null;
     const user = (axis: 'x' | 'y') => {
@@ -23232,7 +23258,7 @@ export class HtmlViewNode extends Node {
    * nor Tab does. `hidden` and `clip` make none.
    */
   scrollableRegion(element: Element): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const box = this._scrollerOf(element);
     if (!box) return false;
     const user = (axis: 'x' | 'y') => {
@@ -23243,7 +23269,7 @@ export class HtmlViewNode extends Node {
   }
 
   scrollStateOf(element: Element): ElementScroll | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
     if (!box) return null;
     // how far what it holds reaches, where what it holds waits: a handler
@@ -23419,7 +23445,7 @@ export class HtmlViewNode extends Node {
     // there are: jQuery's TodoMVC fills its list and focuses its field at
     // every render, and each focus built the list for a field outside it
     if (!this._unaffectedByOwed(element)) {
-      this._prepareBoxes(this.abs.width || 1);
+      this._prepareBoxes(this._width);
     }
     const tree = this._tree;
     const style = this._styledNow(element);
@@ -23463,7 +23489,7 @@ export class HtmlViewNode extends Node {
    * null — inset by its `scroll-padding`, `auto` being none, in CSS pixels.
    */
   scrollInsets(element: Element, scroller: Element | null): number[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const s = this._scale;
     const tree = this._tree;
     const box = tree ? this._boxOf(tree, element) : null;
@@ -23524,7 +23550,7 @@ export class HtmlViewNode extends Node {
    * it.
    */
   activateScrollControlAt(x: number, y: number): boolean | Element {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._suppressed()) return false;
     const origin = this._scrolledOrigin();
@@ -23585,7 +23611,7 @@ export class HtmlViewNode extends Node {
    * the scroll container its group is of (CSS Overflow 5, 3.1.5).
    */
   activateMarker(el: Element, scroller: Element): void {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._scrollToMarker(el, scroller);
   }
 
@@ -23611,7 +23637,7 @@ export class HtmlViewNode extends Node {
   }
 
   scrollMoves(scroller: Element, element: Element): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     const port = this._scrollerOf(scroller);
     const box = tree ? this._boxOf(tree, element) : null;
@@ -23936,7 +23962,7 @@ export class HtmlViewNode extends Node {
         values: Record<string, string>;
       }[]
     | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const cascade = this._cascade;
     const rule = cascade?.keyframes(name) ?? null;
     if (!rule) return null;
@@ -24202,7 +24228,7 @@ export class HtmlViewNode extends Node {
     element: Element | null,
     subtree: boolean,
   ): CssAnimationInfo[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !this._animating()) return [];
     // one a build does not style, which `content-visibility` skips, is
@@ -24439,7 +24465,7 @@ export class HtmlViewNode extends Node {
     element: Element | null,
     subtree: boolean,
   ): CssTransitionInfo[] {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return [];
     const order = new Map<object, number>();
@@ -24603,7 +24629,7 @@ export class HtmlViewNode extends Node {
     /** Whether the page named the alignment `target` comes in with. */
     named = false,
   ): { x: number; y: number } {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     this._scrolledBy.add(this._source.document);
     const s = this._scale;
     const pane = relative && !from ? this._pane() : null;
@@ -25620,7 +25646,7 @@ export class HtmlViewNode extends Node {
     sign: 1 | -1,
     from: Element | null,
   ): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const s = this._scale;
     const step = (at: number, max: number, client: number): number => {
       const by =
@@ -26396,7 +26422,7 @@ export class HtmlViewNode extends Node {
       this._waitingForPaint = false;
       this._scheduleFrame();
     }
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return;
     // the sticky boxes the viewport keeps, where the pane has scrolled the
@@ -26507,7 +26533,7 @@ export class HtmlViewNode extends Node {
   }
 
   override opaqueRect(): Rect | null {
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !opaqueCanvas(tree, this._props().embedderScheme)) return null;
     this._promisedOpaque = true;
@@ -26677,7 +26703,7 @@ export class HtmlViewNode extends Node {
 
   transitionCaptureOld(scope: Element | null = null): string {
     this.transitionEnd(scope);
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
@@ -26806,7 +26832,7 @@ export class HtmlViewNode extends Node {
   transitionCaptureNew(scope: Element | null = null): string {
     const run = this._runOf(scope);
     if (!run || run.phase !== 'old') return '';
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
@@ -26947,7 +26973,7 @@ export class HtmlViewNode extends Node {
     const run = this._runOf(scope);
     if (!run || run.phase !== 'live') return 0;
     // its tree as it is styled now: a page may have changed its rules
-    this._prepare(this.abs.width || 1);
+    this._prepare(this._width);
     const tree = this._tree;
     if (tree) {
       const boxes = this._firstBoxesOf(tree);
