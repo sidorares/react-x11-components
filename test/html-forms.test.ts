@@ -354,6 +354,7 @@ test('typed text wins over the markup, sanitized as its type says', () => {
       '<input id="t" name="t" value="markup">' +
       '<input id="e" type="email" name="e">' +
       '<input id="n" type="number" name="n">' +
+      '<input id="m" type="number" name="m">' +
       '<input type="hidden" name="h" value=" keep\n ">' +
       '<input type="hidden" name="_charset_">' +
       '<textarea id="a" name="a">markup</textarea>' +
@@ -362,7 +363,10 @@ test('typed text wins over the markup, sanitized as its type says', () => {
   const typed = new Map<Element, string>([
     [byId('t'), 'line\none'],
     [byId('e'), '  me@example.test '],
+    // a trailing dot is the number, as Chromium reads it (WPT's
+    // number-constraint-validation), and what is no number is nothing
     [byId('n'), '1.'],
+    [byId('m'), '1e'],
     [byId('a'), 'x\ny'],
   ]);
   const s = formSubmission(byId('f'), null, {
@@ -372,7 +376,8 @@ test('typed text wins over the markup, sanitized as its type says', () => {
   assert.deepStrictEqual(s.entries, [
     ['t', 'lineone'],
     ['e', 'me@example.test'],
-    ['n', ''],
+    ['n', '1'],
+    ['m', ''],
     ['h', ' keep\n '],
     ['_charset_', 'UTF-8'],
     ['a', 'x\ny'],
@@ -381,7 +386,7 @@ test('typed text wins over the markup, sanitized as its type says', () => {
   ]);
   assert.strictEqual(
     s.body,
-    't=lineone&e=me%40example.test&n=&h=+keep%0D%0A+&_charset_=UTF-8' +
+    't=lineone&e=me%40example.test&n=1&m=&h=+keep%0D%0A+&_charset_=UTF-8' +
       '&a=x%0D%0Ay&d=&d.dir=ltr',
   );
 });

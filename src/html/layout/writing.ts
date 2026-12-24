@@ -213,6 +213,17 @@ export function makeFrame(
     for (const field of fields) to[field] = from[field];
     style.display = 'flex';
     if (own.width !== 'auto' && !own.widthKeyword) style.height = { pct: 100 };
+    // and no taller than the root's greatest width, where that is a length
+    // of its content box: a column's lines wrap at it, as a horizontal one's
+    // wrap at a `max-height` (CSS Flexbox 1, 9.3; WPT's
+    // flexbox-flex-wrap-flexing-003)
+    else if (
+      typeof own.maxWidth === 'number' &&
+      own.boxSizing === 'content-box' &&
+      !own.maxWidthKeyword
+    ) {
+      style.maxHeight = own.maxWidth;
+    }
     const root = copyStyle(own);
     root.display = own.display === 'inline-flex' ? 'inline-block' : 'block';
     root.grid = false;
@@ -257,6 +268,11 @@ export function makeFrame(
   const stack: Box[] = [...intoFrame];
   while (stack.length) {
     const at = stack.pop()!;
+    // a box in the top layer is laid out against the viewport and drawn in
+    // the page's axes, wherever in the frame its element is, so it and what
+    // it holds keep the page's styles (WPT's dialog centering): turned, a
+    // dialog's width was its height
+    if (at.topLayer) continue;
     let own = turned.get(at.style);
     if (!own) {
       own = framedStyle(at.style, mode);

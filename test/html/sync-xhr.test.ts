@@ -515,3 +515,20 @@ test('a frame whose allow takes sync-xhr from it has a network error for a synch
   assert.equal(await p.until('got off|'), 'off NetworkError');
   assert.equal(await p.until('got on|'), 'on ok a');
 });
+
+test('a response that came on a real socket while a long task held the thread is heard before its timeout', async (t) => {
+  // XHR's xhr-timeout-longtask: the answer came at 100ms, the timeout was
+  // 150ms, and the thread was busy until 200ms, so the socket's bytes were
+  // read only after the timeout's timer had come due
+  const url = await server(t);
+  const p = await page(
+    LOG +
+      `var x = new XMLHttpRequest(); x.open("GET", "${url}/slow?ms=100"); x.timeout = 150;` +
+      'x.ontimeout = function () { log("end", "timeout") };' +
+      'x.onload = function () { log("end", "load", x.responseText) };' +
+      'x.send();' +
+      'var start = performance.now(); while (performance.now() - start < 200) {}',
+    { url: `${url}/page.html`, sync: false },
+  );
+  assert.equal(await p.until('end'), '|load|late');
+});
