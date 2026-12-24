@@ -8458,6 +8458,9 @@ closes a way out a DOM binding opens by accident:
   goes by a document's origin holds. Six things are load-bearing. **`'null'` is
   never another `'null'`**: anything new that compares two origins treats an
   opaque one as no other (`_sameOrigin`, `sameOrigin` in `popups.ts`, `takeNode`),
+  and a document a sandbox takes the origin from has an opaque origin of its
+  own whatever made it (`opaqueOrigin`), or a sandbox's popup is the sandbox's
+  to read,
   and **anything keyed by an origin asks `originless` first**, and refuses, as
   storage, locks, a permission and a device do, or keys it apart, as
   `BroadcastChannel` does: every sandbox and `data:` document serializes to the

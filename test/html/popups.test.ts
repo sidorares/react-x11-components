@@ -3320,6 +3320,30 @@ for (const [how, open] of NO_OPENER) {
   });
 }
 
+test("a sandbox's window of no origin of its own is another opaque origin than the sandbox's, out of its reach", async () => {
+  // HTML 7.3.1.2, "creating a new browsing context": a sandbox with no
+  // allow-same-origin makes a new opaque origin, where the window took the
+  // frame's, and its document was the frame's to read (WPT's
+  // sandbox-window-open-srcdoc)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('reached', e.data));
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-popups allow-scripts';
+      frame.srcdoc = \`<script>
+        const w = window.open();
+        let read = 'read';
+        try { w.document; } catch (e) { read = e.name; }
+        parent.postMessage(read, '*');
+      <\\/script>\`;
+      document.body.append(frame);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('reached'), 'SecurityError');
+});
+
 test("a sandbox's window with no allow-scripts keeps them through two documents", async () => {
   const s = await scene(
     sandboxed(

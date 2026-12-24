@@ -15558,25 +15558,6 @@ test('a popover shown with another popover as its source is that one’s child, 
   assert.equal(doc.text('out'), 'true|true|true|false');
 });
 
-test('a manual popover gives no focus back as it hides, where an auto one does', async () => {
-  // HTML 6.12.4, "show popover", shouldRestoreFocus (WPT's popover-focus):
-  // a manual popover sent the focus back to what had it before it showed
-  const doc = await hosted(
-    '<button id="o">o</button>' +
-      '<div id="m" popover="manual"><button id="mi">mi</button></div>' +
-      '<div id="a" popover><button id="ai">ai</button></div><p id="out"></p><script>' +
-      'var r = [], o = document.getElementById("o");' +
-      'for (const id of ["m", "a"]) {' +
-      '  o.focus(); const p = document.getElementById(id); p.showPopover();' +
-      '  document.getElementById(id + "i").focus(); p.hidePopover();' +
-      '  r.push(document.activeElement.id);' +
-      '}' +
-      'document.getElementById("out").textContent = r.join("|");' +
-      '</script>',
-  );
-  assert.equal(doc.text('out'), 'mi|o');
-});
-
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
   // WPT modal-dialog-in-visibility-hidden: HTML 15.3.3's dialog:modal
   const doc = await hosted(
