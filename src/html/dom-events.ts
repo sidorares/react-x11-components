@@ -92,6 +92,8 @@ export type HtmlDomEventType =
   | 'dragend'
   // a text field's text selected, by a key, a press or a release in it
   | 'select'
+  // a text field's selection or caret moved by the user (Selection API 4.1)
+  | 'selectionchange'
   // a press that is about to start a selection of what the document draws
   | 'selectstart'
   // told after the fact: a `<link rel=stylesheet>`'s sheet applied, or not

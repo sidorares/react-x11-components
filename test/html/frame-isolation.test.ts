@@ -322,6 +322,21 @@ test("a handler in a frame's document of no realm has the frame's window for its
   assert.equal(await until(s, 'heard'), 'false true');
 });
 
+test("a data: frame whose only script is an element's onerror runs it in a realm of its own, which posts from the frame", async () => {
+  // WPT's dangling-markup-mitigation-data-url: a document of another origin
+  // with no <script> took no realm, and the page's would not run its
+  // handlers, so the image's onerror told its parent nothing
+  const s = await scene(
+    `<iframe id=f src="data:text/html,<img src='data:,nope' onerror='parent.postMessage(origin, &quot;*&quot;)'>"></iframe>${script(`
+      const f = document.getElementById('f');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data, e.source === f.contentWindow);
+      });
+    `)}`,
+  );
+  assert.equal(await until(s, 'heard'), 'null true');
+});
+
 test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
   // HTML 8.4.3: the parser a write feeds runs what it closes there and
   // then. The realm was made as the writing ended, and its scripts ran a
@@ -370,6 +385,21 @@ test("a frame's about:blank a script wrote a script into keeps the page's polici
     },
   );
   assert.equal(await until(s, 'frame eval'), 'EvalError');
+});
+
+test('a sandbox set as the frame goes in is none of the document its navigation brings', async () => {
+  // HTML 7.4.2.2, "navigate": the container's sandboxing flags as the
+  // navigation begins (WPT's sandbox-navigation-timing)
+  const s = await scene(
+    `${script(`
+      const f = document.createElement('iframe');
+      f.src = '${FRAME}';
+      document.body.append(f);
+      f.sandbox = 'allow-scripts';
+    `)}`,
+    { [FRAME]: script(`console.log('own origin', self.origin);`) },
+  );
+  assert.equal(await until(s, 'own origin'), new URL(FRAME).origin);
 });
 
 test('a sandbox with no allow-scripts runs nothing, and its noscript is what it shows', async () => {
@@ -2639,6 +2669,40 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   assert.equal(await until(s, 'recorded'), '7');
 });
 
+test("a frame's document a script writes constructs its custom elements as its parser meets them, and refuses open() and write() meanwhile", async () => {
+  // WPT's throw-on-dynamic-markup-insertion-counter-construct: the parser
+  // of a frame's document a script opened made each element of its own and
+  // upgraded it after, so no constructor ran inside `write`, and the
+  // document's throw-on-dynamic-markup-insertion counter was the page's
+  // document's alone
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const w = document.getElementById('f').contentWindow;
+      const d = w.document;
+      d.open();
+      const seen = [];
+      class C extends w.HTMLElement {
+        constructor() {
+          super();
+          for (const [name, go] of [['open', () => d.open()], ['write', () => d.write('x')], ['page', () => document.createElement('p')]]) {
+            try { go(); seen.push(name + ' ok'); } catch (e) { seen.push(name + ' ' + e.name); }
+          }
+        }
+      }
+      w.customElements.define('some-element', C);
+      d.write('<!DOCTYPE html><html><body><some-element></some-element></body></html>');
+      console.log('in-write', seen.join(', '));
+      d.close();
+      console.log('upgraded', d.querySelector('some-element') instanceof C);
+    `)}`,
+  );
+  assert.equal(
+    await until(s, 'in-write'),
+    'open InvalidStateError, write InvalidStateError, page ok',
+  );
+  assert.equal(await until(s, 'upgraded'), 'true');
+});
+
 test("a frame's document written with a script whose source is slow runs it, though its view mounted while it waited", async () => {
   // WPT's security-features harness writes into a frame's about:blank a
   // page whose scripts have a source: a view of the frame mounted while the
@@ -2762,6 +2826,26 @@ test("a frame's document written and never closed goes where its window's locati
   assert.equal(await until(s, 'loaded', 3000), 'yes');
   assert.equal(await until(s, 'timer', 3000), 'ran');
   assert.deepEqual(s.navigated, [], 'the page went nowhere');
+});
+
+test("a frame sent elsewhere while a script writes its document goes there, whatever the document's close() says after", async () => {
+  // WPT's throw-on-dynamic-markup-insertion-counter-construct opens its
+  // frame's window to another page from inside the writing: the written
+  // document's `load` took the count a navigation on its way checks, and
+  // `close()` dropped the navigation
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      onmessage = (e) => console.log('heard', e.data);
+      const w = document.getElementById('f').contentWindow;
+      const d = w.document;
+      d.open();
+      d.write('<p>written');
+      w.open('${FRAME}', '_self', '');
+      d.close();
+    `)}`,
+    { [FRAME]: script(`parent.postMessage('arrived', '*')`) },
+  );
+  assert.equal(await until(s, 'heard'), 'arrived');
 });
 
 test("a document's locks and broadcast channels are kept by its storage key, so a third party's are not its first-party pages'", () => {

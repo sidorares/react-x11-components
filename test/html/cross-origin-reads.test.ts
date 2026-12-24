@@ -85,6 +85,8 @@ async function scene(
     head?: string;
     /** The document's own response's headers (`HtmlScripts.headers`). */
     headers?: [string, string][];
+    /** The document's address, where it is not `APP`. */
+    base?: string;
   } = {},
 ): Promise<{ logs: string[]; asked: FetchRequest[] }> {
   const logs: string[] = [];
@@ -131,7 +133,7 @@ async function scene(
     h(Html, {
       source: `<!doctype html><html><head>${options.head ?? ''}</head><body><script>${code}</script></body></html>`,
       partial: false,
-      baseUrl: APP,
+      baseUrl: options.base ?? APP,
       scripts,
       onResource: async (r: ResourceRequest) => {
         const found = options.sources?.[r.url];
@@ -516,6 +518,86 @@ test("a document's embedder policy refuses another origin's no-cors response tha
     );
     cleanup();
   }
+});
+
+test("what a document's embedder policies keep, or would keep, from it is a coep report to the group each names", async () => {
+  // WPT's reporting-to-document-reporting-endpoint: no report was sent
+  // for a no-cors response a policy refused, enforced or report-only
+  const { logs, asked } = await scene(
+    `
+    fetch('${OTHER}none', { mode: 'no-cors' }).then(
+      () => console.log('got answered'),
+      (e) => console.log('got', e.name),
+    );
+    `,
+    {
+      headers: [
+        ['cross-origin-embedder-policy', 'require-corp;report-to="e"'],
+        [
+          'cross-origin-embedder-policy-report-only',
+          'require-corp;report-to="r"',
+        ],
+        ['reporting-endpoints', 'e="/rep-e", r="/rep-r"'],
+      ],
+      pages: { [`${OTHER}none`]: { body: 'x' } },
+    },
+  );
+  assert.equal(await seen(logs, 'got'), 'TypeError');
+  const sent = async (to: string) => {
+    for (let i = 0; i < 100; i++) {
+      const report = asked.find((r) => r.url === `${APP}${to}`);
+      if (report) return JSON.parse(String(report.body))[0];
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return null;
+  };
+  const shape = (
+    report: { type: string; body: Record<string, string> } | null,
+  ) =>
+    report &&
+    [
+      report.type,
+      report.body.type,
+      report.body.blockedURL,
+      report.body.destination,
+      report.body.disposition,
+    ].join(' ');
+  assert.equal(shape(await sent('rep-e')), `coep corp ${OTHER}none  enforce`);
+  assert.equal(shape(await sent('rep-r')), `coep corp ${OTHER}none  reporting`);
+});
+
+test("a credentialless iframe loads under its document's embedder policy, and credentialless reflects its attribute", async () => {
+  // WPT's anonymous-iframe/embedding: the frame was refused for naming no
+  // policy and no CORP, credentialless or not, and `credentialless` set as
+  // a property set nothing
+  const { logs } = await scene(
+    `
+    addEventListener('message', (e) => console.log('heard', e.data));
+    const cred = document.createElement('iframe');
+    cred.credentialless = true;
+    console.log('reflected', cred.credentialless, cred.hasAttribute('credentialless'));
+    cred.src = '${OTHER}cred';
+    document.body.append(cred);
+    const plain = document.createElement('iframe');
+    plain.src = '${OTHER}plain';
+    document.body.append(plain);
+    `,
+    {
+      headers: [['cross-origin-embedder-policy', 'require-corp']],
+      pages: {
+        [`${OTHER}cred`]: {
+          body: '<script>parent.postMessage("cred", "*")</script>',
+        },
+        [`${OTHER}plain`]: {
+          body: '<script>parent.postMessage("plain", "*")</script>',
+        },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'reflected'), 'true true');
+  assert.equal(await seen(logs, 'heard'), 'cred');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!logs.includes('log: heard plain'), logs.join('\n'));
 });
 
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
@@ -1269,6 +1351,40 @@ test("a worker's embedder policy is its own script's response's, its owner's for
   assert.equal(await seen(logs, 'none'), 'error');
   assert.equal(await seen(logs, 'corp'), 'TypeError');
   assert.equal(await seen(logs, 'blob'), 'TypeError');
+});
+
+test('a worker of a document that is no secure context has no embedder policy, whatever its own URL', async () => {
+  // WPT's no-secure-context-https-iframe: an https frame's worker in an
+  // http page took its script's require-corp, and refused a no-cors fetch
+  const fetchFrom = `fetch('${OTHER}none', { mode: 'no-cors' }).then(() => postMessage('answered'), (e) => postMessage(e.name));`;
+  const { logs } = await scene(
+    `
+    addEventListener('message', (e) => console.log('worker', e.data));
+    const f = document.createElement('iframe');
+    f.src = '${APP}frame';
+    document.body.append(f);
+    `,
+    {
+      base: 'http://insecure.test/',
+      pages: {
+        [`${APP}frame`]: {
+          body:
+            "<script>console.log('frame', isSecureContext);" +
+            `new Worker('${APP}corp.js').onmessage = (e) => parent.postMessage(e.data, '*');</script>`,
+        },
+        [`${APP}corp.js`]: {
+          headers: [...JS, ['cross-origin-embedder-policy', 'require-corp']],
+          body: fetchFrom,
+        },
+        [`${OTHER}none`]: { body: 'x' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'worker'), 'answered');
+  assert.ok(
+    logs.includes('log: [frame https://app.test/frame] frame false'),
+    logs.join('\n'),
+  );
 });
 
 const IMAGE =
