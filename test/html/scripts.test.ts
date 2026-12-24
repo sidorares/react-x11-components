@@ -8734,6 +8734,25 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test('a cloned error and DOMException keep their stack, whatever kind of property it is', async () => {
+  // HTML 2.7.3 (WPT's structured-cloning-error-stack-optional)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var dom = new DOMException("m", "InvalidStateError");' +
+      'var err = new Error("e");' +
+      'var a = structuredClone(dom), b = structuredClone(err);' +
+      'var c = new MessageChannel(); c.port2.onmessage = function (e) {' +
+      ' document.getElementById("out").textContent = [a.stack === dom.stack, b.stack === err.stack, e.data.stack === dom.stack, typeof dom.stack].join(","); };' +
+      'c.port1.postMessage(dom);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,true,true,string',
+    doc.logs.join('\n'),
+  );
+});
+
 test("innerHTML in an XML document takes the default namespace in scope, an ancestor's where the context element has a prefix", async () => {
   const doc = await hosted(
     `<p id=out></p>
