@@ -35951,7 +35951,9 @@ export function installDom(
         'Document parseHTMLUnsafe',
       );
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
-      const doc = wrap(Number(call('parseDocument', text, json)));
+      const doc = wrap(
+        Number(call('parseDocument', text, json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -35960,7 +35962,9 @@ export function installDom(
      *  with the default where no sanitizer is named. */
     static parseHTML(html: Any, options: Any = undefined): Any {
       const json = sanitizerJson(options, true, 'parseHTML');
-      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      const doc = wrap(
+        Number(call('parseDocument', str(html), json, undefined, true)),
+      );
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
