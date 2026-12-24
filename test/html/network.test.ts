@@ -2516,6 +2516,29 @@ test("an <img>'s image the server says is a page is an image, and an <object>'s 
   assert.equal(await as('object'), 'document');
 });
 
+test("a document a <use> names an element of is read whatever type its markup is served as, where an <img>'s is a broken image", async (t) => {
+  // WPT's use-external-html-resource: a sprite in an HTML page
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<html><svg xmlns="http://www.w3.org/2000/svg"></svg></html>');
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const as = async (markup: boolean) =>
+    (
+      await network.resources(`${origin}/`)({
+        url: `${origin}/sprite.html`,
+        kind: 'image',
+        element: new Element('svg', {}),
+        ...(markup && { markup: true as const }),
+      })
+    )?.kind ?? null;
+  assert.equal(await as(true), 'image');
+  assert.equal(await as(false), null);
+});
+
 test("another origin's image it labels a page or JSON under nosniff is blocked, as CORB has it", async (t) => {
   const server = createServer((req, res) => {
     const type = new URL(req.url!, 'http://x').searchParams.get('type')!;

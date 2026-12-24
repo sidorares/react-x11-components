@@ -1703,8 +1703,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     topLayer,
     // owed until its stop is mounted, which an option of a picker just
     // opened has none of yet
-    focus: (el) => {
-      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    focus: (el, visible) => {
+      if (!interactive.focus(el, visible) && focusableElement(el)) {
+        interactive.told(el);
+      }
     },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
@@ -2183,6 +2185,7 @@ export function makeHtmlHandle(
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
+    textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,

@@ -2257,9 +2257,11 @@ function isSelector(s: string, supports = false): boolean {
       } else if (d === '.' || d === '#') {
         if (!startsIdent(s, i + 1)) return false;
         i = identEnd(s, i + 1);
-        // a class prefix, `.foo-*`, which `selector()` reads as written
-        // (CSS Selectors 5, tentative)
-        if (supports && d === '.' && s[i - 1] === '-' && s[i] === '*') i += 1;
+        // a class prefix, `.foo-*` (CSS Selectors 5, tentative), wherever a
+        // selector is read: a `:has()`'s argument is judged as a sheet's
+        // selector, and took it for none (WPT's
+        // parse-has-class-prefix.tentative)
+        if (d === '.' && s[i - 1] === '-' && s[i] === '*') i += 1;
       } else if (d === '[') {
         let j = i + 1;
         while (j < n && isSpace(s[j])) j += 1;

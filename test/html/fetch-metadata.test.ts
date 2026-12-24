@@ -464,6 +464,52 @@ test("the second asker of an <object>'s shared request is timed through the redi
   assert.deepEqual(told, ['https://b.example/end']);
 });
 
+test("an <object>'s navigation to a download is not read whole to share it, so cancelling it leaves the rest unsent", async () => {
+  // WPT's iframe_sandbox_navigation_download_block_downloads: the server
+  // marks a download done once it has sent all of it, and read whole for a
+  // second asker, a download the sandbox refused was sent to its end
+  let finished = false;
+  const network = new HtmlNetwork({
+    fetch: async () => {
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((r) => setTimeout(r, 20));
+          controller.enqueue(new Uint8Array([10]));
+          if (++sent === 10) {
+            finished = true;
+            controller.close();
+          }
+        },
+      });
+      return new Response(body, {
+        headers: {
+          'content-type': 'text/html',
+          'content-disposition': 'attachment',
+        },
+      });
+    },
+  });
+  const answer = await network.request(
+    {
+      url: 'https://b.example/download',
+      method: 'GET',
+      headers: [],
+      body: null,
+      stream: true,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  // the host refuses the download at its first chunk
+  for await (const _ of answer.chunks ?? []) break;
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(finished, false);
+});
+
 test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Access: none, and nothing else does', async () => {
   // WPT's fetch/metadata/generated: an image of another site's, a fetch of
   // one with credentials included, a frame's document

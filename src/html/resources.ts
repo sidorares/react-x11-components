@@ -124,6 +124,11 @@ export interface ResourceRequest {
    *  destination"): a worklet's module's, `audioworklet` or `paintworklet`,
    *  where a script's is `script`. What `Sec-Fetch-Dest` says. */
   destination?: string;
+  /** Whether its markup is read as a document whatever its type says: the
+   *  one a `<use>` names an element of (SVG 2, 5.6; WPT's
+   *  use-external-html-resource), where an `<img>`'s markup is an image
+   *  only as `image/svg+xml`. */
+  markup?: true;
   /** The policy its `Referer` is made under (Referrer Policy): its
    *  element's `referrerpolicy`, else its document's, from its response's
    *  `Referrer-Policy` and its `<meta name="referrer">`. Absent, the

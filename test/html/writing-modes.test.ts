@@ -2709,6 +2709,33 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
   );
 });
 
+test('an orthogonal flex item stretched down a row wraps again at a shorter height a change gives it', async () => {
+  // CSS Writing Modes 4, 7.3: its width is what its lines come to at the
+  // inline size its height gives it, so it moves with that height, and the
+  // flex box around it with it (WPT's
+  // css-flexbox/dynamic-orthogonal-flex-item)
+  const { node } = await render(
+    '<style>body{margin:0}span{display:inline-block;inline-size:100px;block-size:50px}</style>' +
+      '<div id="t" style="width:100px;height:200px;line-height:0">' +
+      '<div id="f" style="display:inline-flex;height:100%"><div id="v" style="writing-mode:vertical-rl">' +
+      '<span></span><span></span></div></div></div>',
+  );
+  const el = view(node);
+  await act();
+  const width = (id: string) =>
+    el.elementRect(findById(el.document, id)!)!.width;
+  assert.deepStrictEqual([width('f'), width('v')], [50, 50]);
+  const t = findById(el.document, 't')!;
+  const was = t.attribs.style;
+  t.attribs.style = 'width:100px;height:100px;line-height:0';
+  el.touchDocument([
+    { type: 'attributes', target: t, attributeName: 'style', oldValue: was },
+  ]);
+  await act();
+  await act();
+  assert.deepStrictEqual([width('f'), width('v')], [100, 100]);
+});
+
 test("a vertical column's lines wrap at its greatest width, its block size, as a horizontal one's wrap at its greatest height", async () => {
   // CSS Flexbox 1, 9.3: lines break at the main size, or at the greatest
   // one where it is indefinite (WPT's flexbox-flex-wrap-flexing-003)

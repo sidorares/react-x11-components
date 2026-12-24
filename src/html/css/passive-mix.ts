@@ -25,7 +25,48 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
  *  that inherits (`passiveInherited`). */
 export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   'hyphenate-limit-chars',
+  // each keyword's share, run as a sum of the two ends' shares (CSS Color
+  // HDR 1, 5.1)
+  'dynamic-range-limit',
 ]);
+
+/** `dynamic-range-limit`'s keywords, in the order its computed mix names
+ *  them. */
+const RANGE_LIMITS = ['standard', 'constrained', 'no-limit'];
+
+/** A computed `dynamic-range-limit`'s shares of its keywords, or null where
+ *  it is none: a keyword alone, or a mix of keywords at percentages. */
+function rangeShares(text: string): number[] | null {
+  const t = text.trim().toLowerCase();
+  const word = RANGE_LIMITS.indexOf(t);
+  if (word >= 0) return RANGE_LIMITS.map((_, i) => (i === word ? 1 : 0));
+  const m = /^dynamic-range-limit-mix\(([^()]*)\)$/.exec(t);
+  if (!m) return null;
+  const shares = [0, 0, 0];
+  let total = 0;
+  for (const part of m[1].split(',')) {
+    const [name, pct] = part.trim().split(/\s+/);
+    const i = RANGE_LIMITS.indexOf(name);
+    const p = pct?.endsWith('%') ? Number(pct.slice(0, -1)) : NaN;
+    if (i < 0 || !Number.isFinite(p)) return null;
+    shares[i] += p;
+    total += p;
+  }
+  return total > 0 ? shares.map((x) => x / total) : null;
+}
+
+/** Shares as a computed `dynamic-range-limit` writes them: a keyword that
+ *  has all of it, else a mix of those with any. */
+function rangeSharesText(shares: number[]): string {
+  const kept = RANGE_LIMITS.map((name, i) => ({
+    name,
+    share: Math.round(shares[i] * 1e6) / 1e4,
+  })).filter((k) => k.share > 0);
+  if (kept.length === 1) return kept[0].name;
+  return `dynamic-range-limit-mix(${kept
+    .map((k) => `${k.name} ${num(k.share)}%`)
+    .join(', ')})`;
+}
 
 /** `hyphenate-limit-chars` as its three counts, `auto` or a whole number:
  *  a second left out is `auto`, and a third the second (CSS Text 4, 6.3). */
@@ -195,6 +236,14 @@ function mixEntry(
     // past the ends unclamped, as Chrome reads them back
     case 'hyphenate-limit-chars':
       return limitCountsWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
+    case 'dynamic-range-limit': {
+      const x = rangeShares(a);
+      const y = rangeShares(b);
+      if (!x || !y) return undefined;
+      // at the ends each is itself, past them held there
+      const t = Math.min(1, Math.max(0, q));
+      return rangeSharesText(x.map((v, i) => v + (y[i] - v) * t));
+    }
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
     case 'offset-distance':
