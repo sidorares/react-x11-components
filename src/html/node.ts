@@ -137,6 +137,7 @@ import {
   preloadKind,
   preloadsFromSet,
   relTokens,
+  preferredSetOf,
   NON_RENDERED,
   ShadowRoot,
   shadowRootAround,
@@ -31575,13 +31576,22 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
 /**
  * A document's sheets that style it (CSSOM 6.1, "preferred CSS style sheet
  * set name"): a sheet with no title always, and of those with one, those of
- * the first title a sheet has, the preferred set; any other title's is an
+ * the first title a sheet added has (`preferredSetOf`, which a script's
+ * addition sets), the preferred set; any other title's is an
  * alternate set, which nothing chooses here. A `<link rel=alternate>` that
  * styles the document is one a script enabled (`linkApplies`), whatever its
  * title, and a constructed sheet has none.
  */
 function inPreferredSet(read: SheetText[]): SheetText[] {
+  // the set a script's first titled sheet named, where one did, else the
+  // first title in tree order, which is the order the parse added them in
   let preferred: string | null = null;
+  const first = read.find((sheet) => sheet.element && !sheet.constructed);
+  if (first) {
+    let root: AnyNode = first.element!;
+    while (root.parent) root = root.parent;
+    preferred = preferredSetOf(root) ?? null;
+  }
   let left = false;
   const kept = read.filter((sheet) => {
     const el = sheet.element;

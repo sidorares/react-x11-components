@@ -125,6 +125,7 @@ import {
   applyPatchesIn,
   shadowRootOf,
   streamingFragment,
+  notePreferredSet,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -21900,6 +21901,11 @@ export class DomHost {
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) this._renderBlocking.connected(found);
+    // a titled sheet added names the preferred set where none is yet, in
+    // the order sheets are added and not the tree's (CSSOM 6.1)
+    for (const el of found) {
+      if (el.name === 'style' || el.name === 'link') notePreferredSet(el);
+    }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
     // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;

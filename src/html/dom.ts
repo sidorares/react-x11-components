@@ -3420,6 +3420,51 @@ export function enableLink(el: Element): void {
   ENABLED_LINKS.add(el);
 }
 
+/** Each document's preferred CSS style sheet set name (CSSOM 6.1), the
+ *  title of the first sheet with one *added* to it, whatever its place in
+ *  the tree: a script that puts a titled `<style>` before one it put in
+ *  first leaves the first one's set preferred. Unset where no script has
+ *  added a titled sheet, which leaves the parse's tree order to say. */
+const PREFERRED_TITLES = new WeakMap<object, string>();
+
+/** The title of a sheet's element a preferred set is named by: a `<style>`
+ *  or a `<link rel=stylesheet>` that is not an alternate, with a title. */
+function sheetSetTitle(el: Element): string {
+  const title = attr(el, 'title') ?? '';
+  if (!title || isForeign(el)) return '';
+  const tag = tagOf(el);
+  if (tag === 'style') return title;
+  if (tag !== 'link') return '';
+  const rel = relTokens(attr(el, 'rel'));
+  return rel.includes('stylesheet') && !rel.includes('alternate') ? title : '';
+}
+
+/** A sheet's element added to its document (CSSOM 6.1, "add a CSS style
+ *  sheet"): where no set is preferred yet, its title names it, or that of
+ *  the first titled sheet already there, which was added before it. */
+export function notePreferredSet(el: Element): void {
+  const title = sheetSetTitle(el);
+  if (!title) return;
+  let root: AnyNode = el;
+  while (root.parent) root = root.parent;
+  if (!(root instanceof DomDocument) || PREFERRED_TITLES.has(root)) return;
+  // in tree order, with a stack, since a document may be deep
+  let before = '';
+  const stack: AnyNode[] = [...childrenOf(root)].reverse();
+  while (stack.length && !before) {
+    const node = stack.pop()!;
+    if (node instanceof Element && node !== el) before = sheetSetTitle(node);
+    const kids = childrenOf(node);
+    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+  }
+  PREFERRED_TITLES.set(root, before || title);
+}
+
+/** A document's preferred set name, where a script's addition named it. */
+export function preferredSetOf(root: object): string | undefined {
+  return PREFERRED_TITLES.get(root);
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
