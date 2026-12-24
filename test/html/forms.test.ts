@@ -4251,8 +4251,13 @@ metric("a drop-down's label is set in its own text-transform", async () => {
       '<select style="text-transform:uppercase"><option>shout</option></select></div>',
   );
   await act();
-  assert.ok(screen.queryByText('plain') !== null, 'as written');
-  assert.ok(screen.queryByText('SHOUT') !== null, 'in capitals');
+  // the label as drawn: the query matches either case
+  const shown = screen
+    .queryAllByText(/plain|shout/i)
+    .map((n) =>
+      String((n as { props?: { children?: unknown } }).props?.children),
+    );
+  assert.deepStrictEqual(shown, ['plain', 'SHOUT']);
 });
 
 test("a control's text is the palette's size, not its parent's", async () => {
