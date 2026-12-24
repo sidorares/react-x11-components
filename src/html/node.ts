@@ -335,6 +335,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -877,6 +878,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -5969,6 +5973,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -33335,6 +33344,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and

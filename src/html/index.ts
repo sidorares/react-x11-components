@@ -753,6 +753,17 @@ export interface HtmlProps {
    */
   earlyHints?: [string, string][];
   /**
+   * Which links the user has visited: asked of each `<a>` and `<area>` with
+   * an `href`, given its URL resolved against the document's base, and true
+   * where it is in the user's history. A visited link, and what is inside
+   * one, is drawn in the colours its `:visited` rules give it, and in those
+   * alone (Selectors 4, 8.2). Nothing a page can read differs:
+   * `getComputedStyle`, `matches(':visited')` and every other answer to a
+   * script are those of an unvisited link, as in every browser. Default:
+   * none is visited, since this component keeps no history of its own.
+   */
+  visitedLinks?: (url: string) => boolean;
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1826,6 +1837,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     charset,
     headers: props.headers,
     earlyHints: props.earlyHints,
+    ...(props.visitedLinks && { visitedLinks: props.visitedLinks }),
     baseUrl,
     look,
     selectionColor,
