@@ -508,6 +508,29 @@ scriptTest(
   },
 );
 
+scriptTest(
+  "a customizable drop-down's picker shuts when its appearance makes it a native one",
+  async () => {
+    // HTML 4.10.7: what drew the picker is gone, so it is no longer open
+    // (WPT's switch-picker-appearance). It stayed `:open`
+    const page = await scriptedPage(
+      '<style>select, ::picker(select) { appearance: base-select }</style>' +
+        '<select id="s"><option>one</option><option>two</option></select>' +
+        '<input id="b" type="button" value="open">' +
+        '<script>var s = document.getElementById("s");' +
+        'document.getElementById("b").onclick = function () {' +
+        '  s.showPicker(); var was = s.matches(":open");' +
+        '  s.style.appearance = "auto";' +
+        '  requestAnimationFrame(function () { setTimeout(function () {' +
+        '    console.log("seen " + was + " " + s.matches(":open")); }, 100); }); };' +
+        'console.log("ready");</script>',
+    );
+    await page.until('ready');
+    await userEvent.click(screen.getByText('open', { exact: true }));
+    assert.strictEqual(await page.until('seen'), 'true false');
+  },
+);
+
 test('a picker dropped before its field is mounted drops as the field comes', async () => {
   const { node } = await render(
     '<input id="d" type="date" value="2026-11-18" style="display:none">',

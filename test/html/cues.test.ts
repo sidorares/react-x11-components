@@ -109,6 +109,25 @@ metric(
   },
 );
 
+metric(
+  "a ::cue() rule's container query is its video's, as ::cue's is",
+  async () => {
+    // the stand-in a cue's object is matched as is in no tree, and its
+    // rule's `@container` is asked of the video (WPT's container-for-cue)
+    const { cues } = await shown(
+      [cue({ nodes: [{ t: 'a ' }, { n: 'b', k: [{ t: 'b' }] }] })],
+      'video { container-type: size } @container (width = 320px) {' +
+        ' ::cue { color: rgb(0, 128, 0) } ::cue(b) { color: rgb(0, 0, 255) } }',
+    );
+    const root = cues[0].inner;
+    assert.equal(root.style.color, '#008000');
+    const bold = root.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(bold.style.color, '#0000ff');
+  },
+);
+
 metric("::cue's outline is round the cue box, and not its text", async () => {
   // as Chromium draws it, WPT's selectors/cue/outline_properties and
   // cue_function/outline_properties: round the cue, the video's width
