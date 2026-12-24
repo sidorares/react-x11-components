@@ -117,7 +117,12 @@ import {
   svgIntrinsics,
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
-import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
+import type {
+  BoxShadow,
+  ComputedStyle,
+  Gradient,
+  GradientImage,
+} from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -784,6 +789,12 @@ export type SelectionStyler = (box: Box | null) => SelectionStyle | null;
 /** The url of an image generated content put in a pseudo-element: it has
  *  no element of its own to name it (`imageUrlOf`). */
 export const CONTENT_IMAGES = new WeakMap<Box, string>();
+
+/** The gradient a replaced box's `content` replaces its element with
+ *  (`replacingImage`), which the paint draws in its content box: an image
+ *  of no size of its own, so the box is the default object size where its
+ *  style gives it none. */
+export const CONTENT_GRADIENTS = new WeakMap<Box, GradientImage>();
 
 /** How far `position: relative` moved an inline box (`offsetInline`), how
  *  far each text on a line moved with the boxes it is in, and the lines
@@ -5815,7 +5826,10 @@ class Builder {
     into: Box,
     /** The image its `content` replaces it with (`replacingImage`), which
      *  it shows in place of any of its own. */
-    content: { url: string; density: number } | null = null,
+    content:
+      | { url: string; density: number }
+      | { gradient: GradientImage }
+      | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5840,6 +5854,19 @@ class Builder {
       if (cues) this._cues(el, box, style, cues);
     }
 
+    if (content && 'gradient' in content) {
+      // a gradient has no size of its own: the default object size on both
+      // axes, which its style's sizes take over (CSS Images 3, 4.3)
+      CONTENT_GRADIENTS.set(box, content.gradient);
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 150 * scale,
+        missing: 3,
+        ratio: 0,
+      };
+      return;
+    }
     if (content) {
       // asked for, and built again as it arrives, as generated content's
       // image is (`contentImages`); one that never comes takes no room, as
@@ -8591,9 +8618,10 @@ function inSelect(option: Element): boolean {
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
   content: ContentItem[],
-): { url: string; density: number } | null {
+): { url: string; density: number } | { gradient: GradientImage } | null {
   if (content.length !== 1) return null;
   const only = content[0];
+  if (only.kind === 'gradient') return { gradient: only.image };
   return only.kind === 'url'
     ? { url: only.url, density: only.density ?? 1 }
     : null;
