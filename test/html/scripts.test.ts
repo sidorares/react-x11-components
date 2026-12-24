@@ -31593,6 +31593,41 @@ test("a frame's document that declares a refresh is sent where it says once its 
   );
 });
 
+test('a refresh is blocked by a sandbox that takes away what happens by itself, as the pragma goes in, wherever it was made', async () => {
+  // HTML 4.2.5.3, the shared declarative refresh steps (WPT's
+  // allow-scripts-flag-changing-1): the sandboxed frame refreshed, which
+  // its flags keep it from
+  const { text, logs } = await hostedFrames(
+    '<iframe id="s" sandbox="allow-same-origin" src="a.html"></iframe>' +
+      '<iframe id="d" src="c.html"></iframe><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), d = document.getElementById("d"), loads = 0;' +
+      'var at = function (f) { return f.contentWindow.location.href.replace(/^.*\\//, ""); };' +
+      'var both = function () {' +
+      '  if (++loads === 2) d.contentDocument.body.appendChild(s.contentDocument.querySelector("meta"));' +
+      '  if (loads === 3) setTimeout(function () {' +
+      '    document.getElementById("out").textContent = at(s) + " " + at(d);' +
+      '  }, 300);' +
+      '};' +
+      's.onload = both; d.onload = both;' +
+      '</script>',
+    {
+      'a.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'a.html b.html',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document answered with a Refresh header is sent where it says, and each document says what referred it", async () => {
   // HTML 7.4.6.1: a `Refresh` header is a declarative refresh as a
   // `<meta http-equiv=refresh>` is, ahead of any the document has, and one

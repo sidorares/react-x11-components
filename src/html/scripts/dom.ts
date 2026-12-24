@@ -380,6 +380,7 @@ export function installDom(
       op !== 'holdsDocument' &&
       op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
+      op !== 'refreshSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
@@ -599,6 +600,7 @@ export function installDom(
     'holdsDocument',
     'framePending',
     'scriptsSandboxed',
+    'refreshSandboxed',
     'docNames',
     'lastModified',
     'byId',
@@ -59393,6 +59395,10 @@ export function installDom(
   let refreshing: Any = null;
   const declarativeRefresh = (doc: Any, s: Session, nav: Any): void => {
     if (doc._refreshing) return;
+    // nothing refreshes a document whose sandbox takes away what happens
+    // by itself (the sandboxed automatic features flag): `allow-scripts`
+    // gives it back
+    if (call('refreshSandboxed', doc._id)) return;
     const refresh = (found: { seconds: number; url: string }): void => {
       doc._refreshing = true;
       if (JAVASCRIPT_URL.test(found.url)) return;
