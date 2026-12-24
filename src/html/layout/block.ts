@@ -2316,6 +2316,7 @@ function layoutDocumentPass(
         strip.geometry,
         (b, dx, dy) => translate(b, dx, dy, () => false),
         clipDownStrip(containing, strip.geometry.container),
+        overflowAt(containing),
       );
       intoOuterColumns(box, strip.geometry);
     } else if (spanned) {
@@ -4318,6 +4319,16 @@ function escapingClamp(hidden: Box): Box[] | null {
     for (const child of at.children) stack.push(child);
   }
   return out;
+}
+
+/** Where down a multicol container's strip a positioned box's containing
+ *  block ends, where it is in the columns: what the positioned box holds
+ *  past that is overflow (`cutIntoColumns`), as Blink fragments it (WPT's
+ *  css-break/tall-content-inside-constrained-block-004). Infinity for one
+ *  in none of them. */
+function overflowAt(containing: Box): number {
+  const strip = stripOf(containing);
+  return strip ? strip.y + strip.height : Infinity;
 }
 
 /** Where down a multicol container's strip the nearest box from a
@@ -6402,7 +6413,11 @@ function layoutRows(
         // (`setStripPlace`): here, before the columns move it
         for (const [b, piece] of broken) {
           if (r < piece.first || r > piece.last) continue;
-          piece.consumed += b.height;
+          // its content's: the edges this row gave it are no part of the
+          // height of its own the rows share (WPT's css-multicol/
+          // multicol-span-all-children-height-006: a top border counted
+          // here took its bottom border off the last row)
+          piece.consumed += Math.max(0, b.height - b.verticalExtra);
           for (const child of b.children) {
             if (child.outOfFlow && child.staticPosition?.from === b) {
               rowStatics.push([child, b, b.y]);
