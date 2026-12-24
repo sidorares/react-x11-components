@@ -4782,11 +4782,16 @@ function alignedBaseline(
       ? null
       : firstAlignedBaselineIn(box, fonts);
   if (found === null) {
-    return last
+    const made = last
       ? central
         ? box.height / 2
         : box.height
       : itemBaseline(box, fonts, central);
+    // one made up at an edge of the item, which a box that runs left to
+    // right moves the item across once aligned, whole (`reflectFrame`):
+    // it is where the other edge has it then (WPT's
+    // baseline-synthesis-vert-lr-line-under)
+    return fonts !== null && leftToRight(style) ? box.height - made : made;
   }
   // a box that runs left to right puts its items back across it after it
   // aligns them, each whole (`reflectFrame`), and an item that runs left

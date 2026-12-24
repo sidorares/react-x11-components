@@ -167,9 +167,12 @@ bdi { unicode-bidi: isolate; }
 bdo { unicode-bidi: isolate-override; }
 
 /* the theme's colour and font are the root's (\`initialStyle\`), and the
-   body inherits them, from an author's \`html\` rule too */
+   body inherits them, from an author's \`html\` rule too. The root
+   element's, whatever its name: a script may make a \`<div>\` the root,
+   which is in the scheme its \`color-scheme\` says (WPT's
+   color-scheme-should-apply-to-root) */
 body { margin: 8px; }
-html { color: ${inScheme(look.color, 'text')}; }
+:root { color: ${inScheme(look.color, 'text')}; }
 
 /* the margins and paddings of HTML's rendering section, which are logical
    (15.3.3, 15.3.7, 15.3.8): along the lines' blocks and before their
