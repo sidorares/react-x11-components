@@ -15115,6 +15115,35 @@ test('a focused element that is disabled or hidden keeps the focus until the ren
   );
 });
 
+test('a focused field its own `:focus` hides keeps the focus until the rendering update blurs it, and is shown again (HTML 8.1.7.3)', async () => {
+  // its widget goes as the rule hides it, which had let the focus go with
+  // nothing told, its `:focus` with it, so the field showed again with the
+  // page believing it focused: WPT's focus-shadowhost-display-none, its
+  // shadow host the one the rule hides
+  const doc = await hosted(
+    `<style>#h:focus { display: none }</style>
+     <div id="h"></div><p id="out"></p><script>
+       var root = h.attachShadow({ mode: 'open', delegatesFocus: true });
+       var i = root.appendChild(document.createElement('input'));
+       var during = '';
+       i.addEventListener('blur', function () {
+         out.textContent = during + '|' + getComputedStyle(h).display + ' ' +
+           document.activeElement.localName + ' ' + root.activeElement;
+       });
+     </script>`,
+  );
+  await settle();
+  await act(() =>
+    doc.run(
+      'i.focus(); during = getComputedStyle(h).display + " " + (root.activeElement === i);',
+    ),
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'none true|block body null',
+  );
+});
+
 test('the focus fixup blurs what an animation frame callback hid in that same rendering update, without waiting for the document to be drawn again (HTML 8.1.7.3)', async () => {
   // the stop that has the focus goes with a render of the document, which a
   // frame does not wait for: the fixup asks the element itself, so the blur

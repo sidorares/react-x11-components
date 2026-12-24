@@ -1722,6 +1722,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       if (changes) viewNode.current?.touchDocument(changes);
       else setDomRevision((n) => n + 1);
     },
+    hold: () => live.current?.stops.hold(),
   });
 
   // The keyboard's way through what the document draws: a box that takes
@@ -2497,6 +2498,7 @@ export function makeHtmlHandle(
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
     scriptsBlocked: () => nodeRef.current?.scriptsBlocked() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
+    focusOwed: () => nodeRef.current?.interactive?.focusOwed() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
     get activeElement() {
@@ -2766,6 +2768,7 @@ function documentInteraction(
     activeElement: () =>
       live.current?.forms.owed() ?? owner(focusedNode(view.current)),
     focusLost: () => live.current?.forms.lost() ?? null,
+    focusOwed: () => live.current?.forms.owed() ?? null,
     // a stop's element, where the page's focus is the stop's: not the
     // stand-in's, whose element is a focus owed, nor a widget's
     focusHeld: () => {
