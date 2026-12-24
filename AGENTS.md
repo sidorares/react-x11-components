@@ -7835,7 +7835,11 @@ closes a way out a DOM binding opens by accident:
   filter objects come to `<filter>` markup the host runs
   (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
   what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas).
+  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  space, the transform there was as it opened (`layer.matrix`), and **a
+  filter primitive's offset goes through the whole matrix** (`offsetOf`),
+  never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
+  the left, as Chromium draws it and as a turned SVG element's does.
   **A `float16` canvas keeps what `putImageData` put past its gamut**
   (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
   floats beside it are what `getImageData` reads back there, unclamped and
