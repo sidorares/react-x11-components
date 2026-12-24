@@ -15077,7 +15077,9 @@ export function installDom(
             this._id,
             mode,
             !!init?.delegatesFocus,
-            `${init?.clonable ? 1 : 0},${init?.serializable ? 1 : 0},${assignment === 'manual' ? 1 : 0}`,
+            // its local name last, which only this side tells from a
+            // prefix (`UNPREFIXED`), and which may hold a comma
+            `${init?.clonable ? 1 : 0},${init?.serializable ? 1 : 0},${assignment === 'manual' ? 1 : 0},${this.localName}`,
           ),
         ),
       );

@@ -10528,13 +10528,14 @@ export class DomHost {
             "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.",
           );
         }
-        const [clonable, serializable, manual] = text(d).split(',');
+        const [clonable, serializable, manual, ...local] = text(d).split(',');
         const root = attachShadow(host, {
           mode,
           delegatesFocus: c === true,
           clonable: clonable === '1',
           serializable: serializable === '1',
           slotAssignment: manual === '1' ? 'manual' : 'named',
+          localName: local.length ? local.join(',') : undefined,
         });
         if (!root) {
           throw new DomError(

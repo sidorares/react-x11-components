@@ -366,13 +366,25 @@ test('a link’s rel is split on ASCII white space, which a vertical tab is not'
   assert.deepEqual(out, [0, 1, 1]);
 });
 
-test('only an HTML element hosts a shadow root', async () => {
+test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {
+  // DOM 4.9, "valid shadow host name": an `xhtml:div` an XML document wrote
+  // is a `div` (WPT's shadow-dom/host-with-namespace)
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
+     var html = 'http://www.w3.org/1999/xhtml';
      return [${name("svg.attachShadow({ mode: 'open' })")},
-       ${name("document.createElement('div').attachShadow({ mode: 'open' })")}];`,
+       ${name("document.createElement('div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:my-el').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:img').attachShadow({ mode: 'open' })")}];`,
   );
-  assert.deepEqual(out, ['NotSupportedError', 'none']);
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'none',
+    'none',
+    'none',
+    'NotSupportedError',
+  ]);
 });
 
 test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
