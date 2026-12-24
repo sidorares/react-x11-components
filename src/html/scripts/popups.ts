@@ -1301,7 +1301,21 @@ export function windowOps(
       const popups = runner.seams.popups;
       if (!popups || allowed(popups, ask.url)) apart(ask);
     },
-    find: (name) => find(name)?.id ?? 0,
+    find: (name) => {
+      const slot = find(name);
+      if (!slot) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the window it finds by name, as `topOpener` links its top's opener:
+      // handed its global where the two are of one origin-domain (WPT's
+      // duplicate-name-order)
+      const there = slot.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(slot.id, there.engine);
+        } else runner.engine.unlinkWindow(slot.id, false);
+      }
+      return slot.id;
+    },
     close(id) {
       const slot = slotById(id);
       if (!slot || slot.closing) return;
