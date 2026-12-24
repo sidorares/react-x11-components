@@ -8554,6 +8554,10 @@ function fitsContent(box: Box): boolean {
   if (blockJustify(box) !== null) return true;
   if (box.el === null) return false;
   const n = box.el.name.length;
+  // and a list box, a `<select>` that shows rows, which is as wide as its
+  // options at any display, as a drop-down, a replaced box, is (WPT's
+  // grid-lanes-contain-intrinsic-size-009)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
   return (n === 6 || n === 5) && isButton(box);
 }
 
