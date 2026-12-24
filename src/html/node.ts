@@ -10808,7 +10808,7 @@ export class HtmlViewNode extends Node {
     return this._atNow(element, () =>
       cascade.styleFor(
         element,
-        parentStyle,
+        slotStyleAbove(cascade, element, parentStyle),
         tree.styles.get(element)?.inFlex ?? false,
       ),
     );
@@ -14327,7 +14327,11 @@ export class HtmlViewNode extends Node {
     cascade.unrendered = true;
     try {
       for (let i = chain.length - 1; i >= 0; i -= 1) {
-        style = cascade.styleFor(chain[i], style, false);
+        style = cascade.styleFor(
+          chain[i],
+          slotStyleAbove(cascade, chain[i], style),
+          false,
+        );
         unboxed.set(chain[i], style);
       }
     } finally {
@@ -14367,7 +14371,11 @@ export class HtmlViewNode extends Node {
     if (!style) return null;
     for (let i = owed - 1; i >= 0; i -= 1) {
       const inFlex = tree.styles.get(chain[i])?.inFlex ?? false;
-      style = cascade.styleFor(chain[i], style, inFlex);
+      style = cascade.styleFor(
+        chain[i],
+        slotStyleAbove(cascade, chain[i], style),
+        inFlex,
+      );
     }
     return style;
   }
@@ -16135,7 +16143,11 @@ export class HtmlViewNode extends Node {
           !cascade.readsAContainer(el)
         );
       if (parentMoved || flipped(el)) {
-        const made = cascade.styleFor(el, parentStyle, kept.inFlex);
+        const made = cascade.styleFor(
+          el,
+          slotStyleAbove(cascade, el, parentStyle),
+          kept.inFlex,
+        );
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
         // draws nothing: Node's API pages hold a hidden picker
@@ -22200,7 +22212,11 @@ export class HtmlViewNode extends Node {
         ? tree.styles.get(parent)?.style
         : tree.root.style;
       if (!parentStyle) return true;
-      const made = cascade.styleFor(el, parentStyle, had.inFlex);
+      const made = cascade.styleFor(
+        el,
+        slotStyleAbove(cascade, el, parentStyle),
+        had.inFlex,
+      );
       if (hoverChange(had.style, made) !== null) return true;
       if (pseudoRules !== HOVER_PSEUDO_NONE && generates(el, made)) return true;
       same.add(el);
@@ -35640,4 +35656,35 @@ function svgInterpolates(
     colorText,
   );
   return mid !== from && mid !== to;
+}
+
+/**
+ * The style an element with no box inherits from its parent's: the slot of
+ * the user agent's shadow tree it is in, where its parent is an HTML
+ * `<select>` or `<details>` (HTML 15.5.15 and 15.3.13, whatwg/html#3748).
+ * A select's slot is `display: contents`, inheriting from the select, and
+ * a details' content slot is its `::details-content`, for all it holds but
+ * its first summary. So what such a child takes with `inherit` is the
+ * slot's, as WPT's rendering/widgets/shadow-dom asks of `all: inherit`.
+ * The box builder gives a details' children the same parent style
+ * (`_detailsContent`); a select's children have no boxes but a
+ * customizable select's.
+ */
+function slotStyleAbove(
+  cascade: Cascade,
+  element: Element,
+  parentStyle: ComputedStyle,
+): ComputedStyle {
+  const parent = flatParentOf(element);
+  if (!parent || isForeign(parent)) return parentStyle;
+  const tag = tagOf(parent);
+  if (tag === 'select') return cascade.selectSlotStyle(parentStyle);
+  if (tag !== 'details') return parentStyle;
+  for (const child of parent.children) {
+    if (isElement(child) && tagOf(child) === 'summary') {
+      if (child === element) return parentStyle;
+      break;
+    }
+  }
+  return cascade.detailsContentStyleFor(parent, parentStyle);
 }

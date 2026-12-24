@@ -6313,6 +6313,30 @@ test("new FormData takes a form of a same-origin frame's own realm", async () =>
   assert.strictEqual(await page.until('R'), 'a=1&b=two');
 });
 
+test("a select's and a details' children inherit from the slot they are in, as `all: inherit` reads it", async () => {
+  // HTML 15.5.15 and 15.3.13 (WPT's rendering/widgets/shadow-dom): a
+  // select's slot is `display: contents`, and a shut details' content slot
+  // is a block whose content is hidden. They read the select's inline-block
+  // and the details' visible, its own
+  const page = await scriptedPage(
+    '<select id="s"></select><select id="m" multiple></select>' +
+      '<details id="d"></details><details id="o" open></details><script>' +
+      'const read = (id) => {' +
+      '  const c = document.getElementById(id).appendChild(document.createElement("span"));' +
+      '  c.style.all = "inherit";' +
+      '  const cs = getComputedStyle(c);' +
+      '  return id + " " + cs.display + " " + cs.contentVisibility;' +
+      '};' +
+      'console.log("R " + ["s", "m", "d", "o"].map(read).join(", "));' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await page.until('R'),
+    's contents visible, m contents visible, d block hidden, o block visible',
+  );
+  page.result.unmount();
+});
+
 test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
   // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
   // the gesture is asked about. Every one of them asked for the gesture
