@@ -2153,6 +2153,27 @@ test('an absolute grid between two offsets places its content in the height they
   assert.deepStrictEqual(at('f1'), [7, 7, 20], 'centred');
 });
 
+test("a grid's repeat() fills a min-width that is a percentage of its containing block, as that block's width moves", async () => {
+  // CSS Grid 1, 7.2.3.2: with no size of its own a repeat() is counted to
+  // fill the grid's least width, a percentage of its containing block's.
+  // A percentage counted as none, and what the grid kept of its widths for
+  // its life was of the width its block had before (WPT's
+  // grid-auto-repeat-dynamic-001)
+  const { result, node } = await render(
+    '<style>body{margin:0}</style><div id="t" style="width:0px;height:100px">' +
+      '<div id="g" style="display:inline-grid;height:100px;min-width:60%;' +
+      'grid-template-columns:repeat(auto-fill,50px)"></div></div>',
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  assert.strictEqual(boxOf(el, 'g').width, 50);
+  const target = findById(el.document, 't')!;
+  target.attribs.style = 'width:100px;height:100px';
+  el.touchDocument([{ type: 'attributes', target, attributeName: 'style' }]);
+  await snapshot(result, el);
+  assert.strictEqual(boxOf(el, 'g').width, 100);
+});
+
 test('auto-fit tracks no item is in collapse, gaps and all', async () => {
   // `repeat(auto-fit, …)` was `auto-fill`: every repetition stayed, empty,
   // and took its share of the space `justify-content` distributes
