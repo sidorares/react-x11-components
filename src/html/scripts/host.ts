@@ -2326,6 +2326,10 @@ const CONTENT_FRAGMENTS = new WeakSet<AnyNode>();
  *  inclusive ancestor" goes on through it, so nothing holding a template is
  *  put in its content, however many boundaries apart). */
 const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
+/** Each document's inert template document, and the documents that are
+ *  one (`_inertDocumentOf`). By the node, as the templates are. */
+const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
+const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -8293,6 +8297,24 @@ export class DomHost {
     );
   }
 
+  /** A template's document's inert template document (HTML 4.12.3,
+   *  "appropriate template contents owner document"): one a document, made
+   *  as its first template's content is asked for, of no browsing context,
+   *  and its own where it is one. */
+  private _inertDocumentOf(owner: Document): Document {
+    if (INERT_TEMPLATE_DOCUMENTS.has(owner)) return owner;
+    let inert = TEMPLATE_DOCUMENTS.get(owner);
+    if (!inert) {
+      inert = new Document([]);
+      this._documents.add(inert);
+      INERT_TEMPLATE_DOCUMENTS.add(inert);
+      TEMPLATE_DOCUMENTS.set(owner, inert);
+      // an HTML document's is HTML, and an XML document's XML
+      if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
+    }
+    return inert;
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -8314,8 +8336,15 @@ export class DomHost {
     if (this._custom && old !== doc) {
       this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
-    // what it holds follows it, shadow trees and all (shadow-including)
+    // what it holds follows it, shadow trees and all (shadow-including),
+    // and a template's content goes to the new document's inert template
+    // document (HTML 4.12.3, the template's adopting steps)
     const forget = (at: AnyNode): void => {
+      const content =
+        old !== doc && at instanceof Element
+          ? TEMPLATE_CONTENTS.get(at)
+          : undefined;
+      if (content) this._owners.set(content, this._inertDocumentOf(doc));
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
         forget(kid);
@@ -11231,7 +11260,19 @@ export class DomHost {
     [
       'content',
       function (op, a, b, c, d) {
-        return this.idOf(templateContent(this._element(a)));
+        const template = this._element(a);
+        const made = !TEMPLATE_CONTENTS.has(template);
+        const content = templateContent(template);
+        // its node document is its template's document's inert one (HTML
+        // 4.12.3, "appropriate template contents owner document"), which a
+        // page may then adopt it out of
+        if (made) {
+          this._owners.set(
+            content,
+            this._inertDocumentOf(this._ownerOf(template)),
+          );
+        }
+        return this.idOf(content);
       },
     ],
 
