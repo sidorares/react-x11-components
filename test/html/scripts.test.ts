@@ -2949,6 +2949,27 @@ test('a box a script reads before the page is rendered is placed afresh after: w
   assert.equal(after, top + 50, 'then the base style, under the anchor');
 });
 
+test("a @font-face rule's style is a CSSFontFaceDescriptors, whose descriptors are attributes by name and in camel case", async () => {
+  // CSS Fonts 5, 4.12 (WPT's css-fonts/idlharness): an interface of its
+  // own over CSSStyleDeclaration, which no page constructs
+  const doc = await hosted(
+    '<style>@font-face { font-family: Foo; src: local(Foo) }</style>' +
+      '<p id="out">-</p><script>' +
+      'var style = document.styleSheets[0].cssRules[0].style, r = [];' +
+      'r.push(typeof CSSFontFaceDescriptors, style instanceof CSSFontFaceDescriptors,' +
+      '  style instanceof CSSStyleDeclaration, style.fontFamily, style["font-family"],' +
+      '  "fontDisplay" in CSSFontFaceDescriptors.prototype);' +
+      'style.fontDisplay = "swap"; r.push(style.getPropertyValue("font-display"));' +
+      'try { new CSSFontFaceDescriptors(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '-'),
+    'function|true|true|Foo|Foo|true|swap|TypeError',
+  );
+});
+
 test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the properties it takes, which a page sets and the box is placed by', async () => {
   // WPT at-position-try-cssom: the name as written, the declarations in
   // order with what the rule takes no part of them, an attribute for each
@@ -12201,6 +12222,37 @@ test('setHTMLUnsafe and setHTML parse HTML in an XML document, where innerHTML p
   );
 });
 
+test("a shadow root's innerHTML in an XML document is parsed in its host's namespaces", async () => {
+  // DOM's fragment parsing algorithm: a shadow root's context element is its
+  // host, so its default namespace and the prefixes in scope there are the
+  // fragment's (WPT's shadow-dom/innerHTML-setter.xhtml)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe");' +
+      'f.onload = function () { var d = f.contentDocument;' +
+      '  var root = d.getElementById("h").attachShadow({ mode: "open" });' +
+      '  root.innerHTML = "<span/><bar:i/>";' +
+      '  document.getElementById("out").textContent = [root.firstChild.namespaceURI, root.lastChild.namespaceURI].join("|"); };' +
+      'f.src = "x.xhtml"; document.body.append(f);' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'application/xhtml+xml']],
+        body: '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:bar="bar"><body><div id="h"/></body></html>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml|bar',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getComputedStyle answers a positioned box's used insets, and clientWidth a box's padding box", async () => {
   // CSSOM 9's resolved value of an inset is the used one where the box is
   // positioned: an absolute box's from where it was placed, an anchor()
@@ -14781,6 +14833,30 @@ test('an access key focuses its element as a key does, ringed, and clicks what h
   assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
 });
 
+test('an access key reaches a button in a shadow tree, closed or open', async () => {
+  // HTML 6.7.3: the document's elements are found in shadow-including tree
+  // order, as Chromium assigns them (WPT's shadow-dom/accesskey.tentative)
+  const doc = await hosted(
+    `<input id="c"><div id="h"></div>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('c').focus();
+       const root = document.getElementById('h').attachShadow({ mode: 'closed' });
+       root.innerHTML = '<button accesskey="g">b</button>';
+       root.firstChild.onclick = () => r.push('click');
+       window.show = () => {
+         document.getElementById('out').textContent = r.join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x67 /* g */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
@@ -14823,6 +14899,29 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
     'focus:c blur:c focus:b blur:b focus:d d',
     doc.logs.join('\n'),
   );
+});
+
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
 });
 
 test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
@@ -15457,6 +15556,25 @@ test('a popover shown with another popover as its source is that one’s child, 
       '</script>',
   );
   assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
+test('a manual popover gives no focus back as it hides, where an auto one does', async () => {
+  // HTML 6.12.4, "show popover", shouldRestoreFocus (WPT's popover-focus):
+  // a manual popover sent the focus back to what had it before it showed
+  const doc = await hosted(
+    '<button id="o">o</button>' +
+      '<div id="m" popover="manual"><button id="mi">mi</button></div>' +
+      '<div id="a" popover><button id="ai">ai</button></div><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'for (const id of ["m", "a"]) {' +
+      '  o.focus(); const p = document.getElementById(id); p.showPopover();' +
+      '  document.getElementById(id + "i").focus(); p.hidePopover();' +
+      '  r.push(document.activeElement.id);' +
+      '}' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'mi|o');
 });
 
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
@@ -25553,6 +25671,12 @@ metric(
         'var sy = sbox.top + sbox.height / 2, sx = sbox.left + 3 * w;' +
         'r.push(CSS.highlights.highlightsFromPoint(sx, sy).length,' +
         ' CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length);' +
+        // and a range of the light tree that spans the host paints nothing
+        // of what the host's tree holds (WPT's
+        // shadow-dom/HighlightRegistry-highlightsFromPoint)
+        'var around = new Range(); around.setStart(t, 0); around.setEnd(document.getElementById("out"), 0);' +
+        'CSS.highlights.set("around", new Highlight(around));' +
+        'r.push(CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length, label(at(5)).split(",").length);' +
         'document.getElementById("out").textContent = r.join("|");' +
         '</script>',
     );
@@ -25571,6 +25695,8 @@ metric(
         '2',
         '0',
         '1',
+        '1',
+        '3',
       ].join('|'),
       doc.logs.join('\n'),
     );
@@ -27799,6 +27925,11 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
       'var root = host.attachShadow({ mode: "closed" }); root.innerHTML = "<u>c</u>";' +
       'var r = [div.getHTML(), div.getHTML({ serializableShadowRoots: true }),' +
       '  div.getHTML({ shadowRoots: [root] }), div.innerHTML];' +
+      // each of a root's flags in HTML 13.3's order, a manual slot
+      // assignment between serializable and clonable
+      'var all = document.createElement("div");' +
+      'all.attachShadow({ mode: "open", delegatesFocus: true, serializable: true, clonable: true, slotAssignment: "manual" });' +
+      'r.push(all.getHTML({ serializableShadowRoots: true }));' +
       "document.getElementById('out').textContent = JSON.stringify(r);</script>",
   );
   assert.deepEqual(JSON.parse(doc.text('out')), [
@@ -27806,6 +27937,7 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
     '<span><template shadowrootmode="open" shadowrootserializable=""><b>s</b></template></span><input disabled=""><section></section>',
     '<span></span><input disabled=""><section><template shadowrootmode="closed"><u>c</u></template></section>',
     '<span></span><input disabled=""><section></section>',
+    '<template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""></template>',
   ]);
 });
 

@@ -13248,11 +13248,17 @@ export function installDom(
    * wrapped — `style.color = …` is no `setProperty` call in a browser
    * either.
    */
-  const writableStyle = (block: DeclarationBlock, properties = true): Any => {
+  const writableStyle = (
+    block: DeclarationBlock,
+    properties = true,
+    /** The interface the style is, where it is no `CSSStyleProperties`: a
+     *  `@font-face` rule's `CSSFontFaceDescriptors`. */
+    proto: object = CSSStyleProperties.prototype,
+  ): Any => {
     if (properties) propertyBlocks.add(block);
     const expando = (key: string): boolean =>
       properties && unknownProperty(key);
-    const target = Object.create(CSSStyleProperties.prototype);
+    const target = Object.create(proto);
     const index = (key: Any): number =>
       typeof key === 'string' && /^(?:0|[1-9]\d*)$/.test(key) ? +key : -1;
     const style = new Proxy(target, {
@@ -15077,7 +15083,9 @@ export function installDom(
             this._id,
             mode,
             !!init?.delegatesFocus,
-            `${init?.clonable ? 1 : 0},${init?.serializable ? 1 : 0},${assignment === 'manual' ? 1 : 0}`,
+            // its local name last, which only this side tells from a
+            // prefix (`UNPREFIXED`), and which may hold a comma
+            `${init?.clonable ? 1 : 0},${init?.serializable ? 1 : 0},${assignment === 'manual' ? 1 : 0},${this.localName}`,
           ),
         ),
       );
@@ -17338,7 +17346,9 @@ export function installDom(
     const want = typed.toLowerCase();
     const doc = target.nodeType === 9 ? target : target.ownerDocument;
     if (!doc) return false;
-    const all = doc.querySelectorAll('[accesskey]');
+    // what a shadow tree holds too, in shadow-including tree order (the
+    // host's walk), so a button in one is reached by its key
+    const all = idList(call('accessKeys', doc._id)).map(wrap);
     for (let i = 0; i < all.length; i += 1) {
       const el = all[i];
       const token = String(el.getAttribute('accesskey'))
@@ -19556,7 +19566,11 @@ export function installDom(
         return;
       }
       if (!popoverValid(el, false, raise, doc)) return;
-      const restore = topPopover() === null;
+      // only an auto or a hint popover gives the focus back as it hides
+      // (HTML 6.12.4, "show popover", shouldRestoreFocus): a manual one
+      // leaves it where it is
+      const restore =
+        (original === 'auto' || original === 'hint') && topPopover() === null;
       const focused = focusedIn(document);
       // what showed it is its implicit anchor element, from now until it
       // is hidden
@@ -30827,6 +30841,9 @@ export function installDom(
         rule,
       },
       properties,
+      kind === 'font-face'
+        ? CSSFontFaceDescriptors.prototype
+        : CSSStyleProperties.prototype,
     );
   };
 
@@ -32066,6 +32083,63 @@ export function installDom(
     }
   }
   idlAttributes(CSSPositionTryDescriptors);
+
+  /**
+   * A `@font-face` rule's style (CSS Fonts 5, 4.12): a `CSSStyleDeclaration`
+   * of its descriptors, each an attribute by its name and in camel case.
+   * A sheet makes it, never a page (Web IDL: no constructor).
+   */
+  class CSSFontFaceDescriptors extends CSSStyleDeclaration {
+    constructor() {
+      super();
+    }
+  }
+  for (const name of [
+    'src',
+    'font-family',
+    'font-style',
+    'font-weight',
+    'font-stretch',
+    'font-width',
+    'font-size',
+    'size-adjust',
+    'unicode-range',
+    'font-feature-settings',
+    'font-variation-settings',
+    'font-named-instance',
+    'font-display',
+    'font-language-override',
+    'ascent-override',
+    'descent-override',
+    'line-gap-override',
+    'superscript-position-override',
+    'subscript-position-override',
+    'superscript-size-override',
+    'subscript-size-override',
+  ]) {
+    const descriptor = {
+      get(this: Any): string {
+        return this.getPropertyValue(name);
+      },
+      set(this: Any, v: Any): void {
+        // `[LegacyNullToEmptyString]`
+        this.setProperty(name, v === null ? '' : v);
+      },
+      configurable: true,
+      enumerable: true,
+    };
+    Object.defineProperty(
+      CSSFontFaceDescriptors.prototype,
+      name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()),
+      descriptor,
+    );
+    if (name.includes('-')) {
+      Object.defineProperty(CSSFontFaceDescriptors.prototype, name, {
+        ...descriptor,
+      });
+    }
+  }
+  idlAttributes(CSSFontFaceDescriptors);
   /** A `@position-try` rule's style: its declarations as the block of a
    *  `CSSPositionTryDescriptors`, read from the rule's text each time. */
   const positionTryStyle = (rule: Any): Any => {
@@ -36751,12 +36825,18 @@ export function installDom(
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
-  const inputImageSize = (el: Any, side: string): number =>
-    el.type === 'image' && el.isConnected
-      ? side === 'width'
-        ? el.offsetWidth
-        : el.offsetHeight
-      : 0;
+  /** An image button's width or height (HTML 4.10.5.1.20, as an `<img>`'s,
+   *  4.8.4.3.15): as it is drawn, where it is rendered; elsewhere its
+   *  attribute, read as a non-negative integer, else its image's own size,
+   *  0 where it has none. It was 0 wherever it was not drawn. */
+  const inputImageSize = (el: Any, side: 'width' | 'height'): number => {
+    if (el.type !== 'image') return 0;
+    if (el.isConnected && el.getClientRects().length > 0) {
+      return side === 'width' ? el.offsetWidth : el.offsetHeight;
+    }
+    const given = nonNegativeInteger(el.getAttribute(side));
+    return given ?? (Number(call('image', el._id, side)) || 0);
+  };
   const DIR = keyword(['ltr', 'rtl', 'auto']);
   const ALIGNED = { align: TEXT };
   /** A table part's alignment, as HTML 16.3 keeps it. */
@@ -38312,6 +38392,11 @@ export function installDom(
       const map = this._map;
       if (!mapSize.call(map) || px < 0 || py < 0) return [];
       const doc = this._doc();
+      // the tree what is hit is in, which a highlight's range paints only
+      // where it is the range's own: one in the light tree that spans a
+      // host paints nothing in its shadow tree, and one in a shadow tree
+      // nothing a slot takes from the light tree
+      let hitTree: Any = null;
       if (doc === document) {
         const root = document.documentElement;
         if (!root || px > root.clientWidth || py > root.clientHeight) {
@@ -38321,6 +38406,7 @@ export function installDom(
         const top = hitAt(px, py);
         const tree = top?.getRootNode();
         if (tree instanceof ShadowRoot && !roots.includes(tree)) return [];
+        hitTree = tree ?? null;
       } else {
         // a frame's document, which a frame with no box shows nowhere
         const frame = wrap(Number(call('frameElement', doc._id)));
@@ -38336,11 +38422,25 @@ export function installDom(
         order += 1;
         const ranges: Any[] = [];
         for (const range of setValues.call(highlight._ranges)) {
+          let start: Any = null;
+          let end: Any = null;
           if (range instanceof StaticRange) {
             const [sc, so, ec, eo] = range._points();
             if (!staticValid(sc, so, ec, eo)) continue;
+            start = sc;
+            end = ec;
+          } else if (!(range instanceof OpaqueRange)) {
+            start = range.startContainer;
+            end = range.endContainer;
           }
           if (range.collapsed) continue;
+          if (start) {
+            // a range from one tree into another paints nothing (CSS
+            // Highlight API 1, 4.3)
+            const tree = start.getRootNode();
+            if (tree !== end.getRootNode()) continue;
+            if (hitTree && tree !== hitTree) continue;
+          }
           let rects: Any[];
           try {
             rects = Array.from(
@@ -45768,6 +45868,15 @@ export function installDom(
       if (!((1 << (node.nodeType - 1)) & this.whatToShow)) return 3;
       const filter = this.filter;
       if (!filter) return 1;
+      // a callback whose realm's document is no longer fully active is not
+      // called, and the call throws (Web IDL 3.11, "call a user object's
+      // operation": its settings cannot run script)
+      if (!callbackRuns(filter)) {
+        throw new DOMException(
+          "The filter's document is not fully active.",
+          'NotSupportedError',
+        );
+      }
       this._active = true;
       try {
         const answer =
@@ -54843,6 +54952,7 @@ export function installDom(
     Object.create(null),
     {
       '-webkit-appearance': 'appearance',
+      'font-stretch': 'font-width',
       '-webkit-columns': 'columns',
       '-webkit-column-count': 'column-count',
       '-webkit-column-width': 'column-width',
@@ -62468,11 +62578,17 @@ export function installDom(
       if (!custom) continue;
       while (custom.queue.length) {
         const reaction = custom.queue.shift()!;
+        // reported for the realm of what threw: an upgrade's definition's
+        // constructor, a callback's function (HTML 4.13.6, "invoke custom
+        // element reactions"), a frame's window where one made it
         try {
           if ('upgrade' in reaction) upgrade(el, reaction.upgrade);
           else reaction.fn.apply(el, reaction.args);
         } catch (error) {
-          report(error);
+          reportFor(
+            'upgrade' in reaction ? reaction.upgrade.ctor : reaction.fn,
+            error,
+          );
         }
       }
     }
@@ -62843,7 +62959,7 @@ export function installDom(
       } catch (error) {
         thrown = { error };
       }
-      return constructedElement(made, thrown, local, registry, doc);
+      return constructedElement(def, made, thrown, local, registry, doc);
     }
     return builtInElement(def, local, is, registry, doc);
   };
@@ -62852,6 +62968,7 @@ export function installDom(
    *  reported, and an `HTMLUnknownElement` made in its place (DOM 4.9,
    *  "create an element", step 6.1). */
   const constructedElement = (
+    def: CustomDefinition,
     made: Any,
     thrown: { error: Any } | null,
     local: string,
@@ -62885,7 +63002,8 @@ export function installDom(
         }
         return made;
       } catch (error) {
-        report(error);
+        // for its definition's constructor's realm (DOM 4.9, step 6.1.3)
+        reportFor(def.ctor, error);
         const el = wrap(Number(call('create', 'element', local, doc._id, '')));
         Object.setPrototypeOf(el, HTMLUnknownElement.prototype);
         pinRegistry(el, registry);
@@ -62909,16 +63027,19 @@ export function installDom(
     try {
       upgrade(el, def);
     } catch (error) {
-      report(error);
+      reportFor(def.ctor, error);
     }
     return el;
   };
 
-  /** Whether a value is a constructor, asked without calling it. */
+  /** Whether a value is a constructor, asked without calling it and
+   *  without reading its `prototype`, which `define()` reads once, after
+   *  the name is checked (HTML 4.13.4): a proxy's `construct` trap is had
+   *  only where its target constructs. */
   const isConstructor = (value: Any): boolean => {
     if (typeof value !== 'function') return false;
     try {
-      Reflect.construct(String, [], value);
+      new new Proxy(value, { construct: () => ({}) })();
       return true;
     } catch {
       return false;
@@ -62938,8 +63059,21 @@ export function installDom(
     }
     return out;
   };
-  const stringsOf = (value: Any): string[] =>
-    value === undefined || value === null ? [] : Array.from(value, str);
+  /** A `sequence<DOMString>`, as Web IDL converts one, or none for
+   *  `undefined`: what is no object, or has no iterator, is a TypeError. */
+  const stringsOf = (value: Any, what: string): string[] => {
+    if (value === undefined) return [];
+    if (
+      (typeof value !== 'object' && typeof value !== 'function') ||
+      value === null ||
+      typeof value[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError(
+        `Failed to execute 'define' on 'CustomElementRegistry': The '${what}' property is not iterable.`,
+      );
+    }
+    return Array.from(value, str);
+  };
 
   class CustomElementRegistry {
     /** A scoped registry (HTML 4.13.4): its definitions are its own, for
@@ -63033,10 +63167,12 @@ export function installDom(
         ]);
         const observed = new Set(
           callbacks.attributeChangedCallback
-            ? stringsOf(ctor.observedAttributes)
+            ? stringsOf(ctor.observedAttributes, 'observedAttributes')
             : [],
         );
-        const disabled = new Set(stringsOf(ctor.disabledFeatures));
+        const disabled = new Set(
+          stringsOf(ctor.disabledFeatures, 'disabledFeatures'),
+        );
         const formAssociated = !!ctor.formAssociated;
         if (formAssociated) {
           Object.assign(
@@ -67461,6 +67597,7 @@ export function installDom(
     CSSFontFeatureValuesMap,
     CSSFontPaletteValuesRule,
     CSSPositionTryDescriptors,
+    CSSFontFaceDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
     CSSNamespaceRule,
@@ -71644,6 +71781,7 @@ export function installDom(
         el =
           pending.def.localName === pending.def.name
             ? constructedElement(
+                pending.def,
                 pending.made,
                 pending.thrown,
                 pending.name,
