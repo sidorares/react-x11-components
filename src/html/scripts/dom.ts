@@ -603,6 +603,7 @@ export function installDom(
     'lastModified',
     'byId',
     'byTag',
+    'xmlDocument',
     'byTagNS',
     'byClass',
     'lookupNamespace',
@@ -12181,7 +12182,10 @@ export function installDom(
     }
     getElementsByTagName(tag: Any): Any {
       const name = str(tag);
-      return liveCollection(() => wrapAll(call('byTag', this._id, name)));
+      // whether the name is matched without case is the document's as the
+      // list is made, adopted elsewhere or not (DOM 4.2.6.2)
+      const xml = call('xmlDocument', this._id) ? '1' : '0';
+      return liveCollection(() => wrapAll(call('byTag', this._id, name, xml)));
     }
     getElementsByClassName(names: Any): Any {
       const classes = str(names);
@@ -13762,8 +13766,10 @@ export function installDom(
     /** Its qualified name, upper-cased where it is HTML's in an HTML
      *  document (DOM 4.9). */
     get tagName(): string {
-      if (this._ns === undefined) return this._name.toUpperCase();
-      return this._ns === HTML_NS && !this.ownerDocument?._type
+      // upper case for an HTML element in an HTML document, whichever made
+      // it: one adopted into an XML document is as it is written (DOM 4.9)
+      return (this._ns === undefined || this._ns === HTML_NS) &&
+        !this.ownerDocument?._type
         ? this._name.toUpperCase()
         : this._name;
     }
