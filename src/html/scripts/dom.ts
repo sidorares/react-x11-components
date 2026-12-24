@@ -36833,12 +36833,18 @@ export function installDom(
   };
   /** An image button's `width` and `height` (HTML 4.10.5.1.20): as it is
    *  drawn, and 0 for any other input, which shows no image. */
-  const inputImageSize = (el: Any, side: string): number =>
-    el.type === 'image' && el.isConnected
-      ? side === 'width'
-        ? el.offsetWidth
-        : el.offsetHeight
-      : 0;
+  /** An image button's width or height (HTML 4.10.5.1.20, as an `<img>`'s,
+   *  4.8.4.3.15): as it is drawn, where it is rendered; elsewhere its
+   *  attribute, read as a non-negative integer, else its image's own size,
+   *  0 where it has none. It was 0 wherever it was not drawn. */
+  const inputImageSize = (el: Any, side: 'width' | 'height'): number => {
+    if (el.type !== 'image') return 0;
+    if (el.isConnected && el.getClientRects().length > 0) {
+      return side === 'width' ? el.offsetWidth : el.offsetHeight;
+    }
+    const given = nonNegativeInteger(el.getAttribute(side));
+    return given ?? (Number(call('image', el._id, side)) || 0);
+  };
   const DIR = keyword(['ltr', 'rtl', 'auto']);
   const ALIGNED = { align: TEXT };
   /** A table part's alignment, as HTML 16.3 keeps it. */
