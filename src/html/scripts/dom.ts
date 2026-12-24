@@ -21015,7 +21015,7 @@ export function installDom(
             "Promise constructor cannot be invoked without 'new'",
           );
         }
-        const made = Reflect.construct(
+        const made: Any = Reflect.construct(
           PagePromise,
           [executor],
           new.target === OwnPromise ? PagePromise : new.target,
