@@ -5483,7 +5483,15 @@ class Builder {
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
-    const box = new Box(kind, el, style);
+    // an image that renders its alt text is no replaced box, and its `width`
+    // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
+    // img-aspect-ratio-alt-text): its box is its text's
+    let own = style;
+    if (brokenAlt !== null && style.aspectRatio) {
+      own = copyStyle(style);
+      own.aspectRatio = null;
+    }
+    const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
