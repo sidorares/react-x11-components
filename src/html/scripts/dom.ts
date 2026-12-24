@@ -65553,7 +65553,7 @@ export function installDom(
     if (!(field instanceof HTMLElement)) return null;
     const tag = field.localName;
     if (tag !== 'input' && tag !== 'textarea') return null;
-    if ((field as Any).readOnly || (field as Any).disabled) return null;
+    if ((field as Any).disabled) return null;
     if (tag === 'input' && !TYPED_INPUTS.has((field as Any).type)) return null;
     const key = String(e.key ?? '');
     const start = (field as Any).selectionStart;
@@ -65614,13 +65614,9 @@ export function installDom(
     if (!typed) return true;
     if (!fieldShown(field, since)) return false;
     // a read-only field takes no edit, and hears of none (HTML 4.10.5.2.1;
-    // WPT's selection-readonly-keyboard): the caret stays where it was
-    if (
-      field.hasAttribute('readonly') &&
-      /^(?:insert|delete|history)/.test(typed.inputType)
-    ) {
-      return false;
-    }
+    // WPT's selection-readonly-keyboard): core's widget has no read-only
+    // state of its own, so the key is kept from it, and the caret stays
+    if ((field as Any).readOnly) return false;
     const init = {
       bubbles: true,
       cancelable: true,
