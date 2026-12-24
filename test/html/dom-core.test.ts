@@ -366,13 +366,25 @@ test('a link’s rel is split on ASCII white space, which a vertical tab is not'
   assert.deepEqual(out, [0, 1, 1]);
 });
 
-test('only an HTML element hosts a shadow root', async () => {
+test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {
+  // DOM 4.9, "valid shadow host name": an `xhtml:div` an XML document wrote
+  // is a `div` (WPT's shadow-dom/host-with-namespace)
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
+     var html = 'http://www.w3.org/1999/xhtml';
      return [${name("svg.attachShadow({ mode: 'open' })")},
-       ${name("document.createElement('div').attachShadow({ mode: 'open' })")}];`,
+       ${name("document.createElement('div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:my-el').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:img').attachShadow({ mode: 'open' })")}];`,
   );
-  assert.deepEqual(out, ['NotSupportedError', 'none']);
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'none',
+    'none',
+    'none',
+    'NotSupportedError',
+  ]);
 });
 
 test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
@@ -1032,6 +1044,114 @@ test('what a script writes into a frame’s document is in it as write returns, 
     ],
   ]);
   page.result.unmount();
+});
+
+test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
+  // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
+  // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
+  // custom-elements/registries/define-customized-builtins)
+  const out = await inPage(
+    `var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     return ['bgsound', 'blink', 'spacer', 'nosuchelement', 'div', 'marquee'].map(function (name) {
+       return thrown(function () {
+         customElements.define('x-' + name, class {}, { extends: name });
+       });
+     });`,
+  );
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'none',
+    'none',
+  ]);
+});
+
+test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
+  // HTML 4.13.6: an attribute in a namespace with no prefix, which
+  // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
+  // (WPT's custom-elements/attribute-changed-callback)
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     customElements.define('x-n', class extends HTMLElement {
+       static observedAttributes = ['title'];
+       attributeChangedCallback(n, was, now, ns) { log.push([n, was, now, ns].join(',')); }
+     });
+     var el = document.createElement('x-n');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'one');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'two');
+     el.removeAttributeNS('http://www.w3.org/2000/svg', 'title');
+     console.log('out ' + JSON.stringify(log));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'title,,one,http://www.w3.org/2000/svg',
+    'title,one,two,http://www.w3.org/2000/svg',
+    'title,two,,http://www.w3.org/2000/svg',
+  ]);
+  page.result.unmount();
+});
+
+test('getName() refuses what is no function, and names the definition of one', async () => {
+  // HTML 4.13.4: its argument is a CustomElementConstructor, which Web IDL
+  // refuses where it is not callable, a name it returned among them (WPT's
+  // custom-elements/CustomElementRegistry-getName)
+  const out = await inPage(
+    `var thrown = function (f) { try { return f(); } catch (e) { return e.name; } };
+     class Named extends HTMLElement {}
+     customElements.define('n-d', Named);
+     return [
+       thrown(function () { return customElements.getName(undefined); }),
+       thrown(function () { return customElements.getName('n-d'); }),
+       thrown(function () { return customElements.getName(Named); }),
+       thrown(function () { return customElements.getName(class extends HTMLElement {}); }),
+     ];`,
+  );
+  assert.deepEqual(out, ['TypeError', 'TypeError', 'n-d', null]);
+});
+
+test('define() checks the name before it reads the prototype, reads it once, and converts what lists attributes as a sequence', async () => {
+  // HTML 4.13.4, define(): IsConstructor reads nothing of the constructor,
+  // so a proxy that logs what is read sees the prototype once, after a bad
+  // name is refused, and a number for observedAttributes is no sequence
+  // (WPT's custom-elements/CustomElementRegistry)
+  const out = await inPage(
+    `var read = [];
+     var logging = function (extra) {
+       return new Proxy(function () {}, {
+         get: function (target, name) {
+           if (typeof name === 'string') read.push(name);
+           if (name === 'prototype') {
+             return { attributeChangedCallback: function () {} };
+           }
+           return extra[name];
+         },
+       });
+     };
+     var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     var bad = thrown(function () { customElements.define('Bad', logging({})); });
+     var steps = [bad, read.splice(0)];
+     var throwing = new Proxy(function () {}, {
+       get: function (t, name) { if (name === 'prototype') throw new RangeError(); },
+     });
+     steps.push(thrown(function () { customElements.define('t-p', throwing); }));
+     steps.push(thrown(function () {
+       customElements.define('o-a', logging({ observedAttributes: 1 }));
+     }), read.splice(0));
+     customElements.define('o-b', logging({ observedAttributes: ['x'] }));
+     steps.push(read.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    [],
+    'RangeError',
+    'TypeError',
+    ['prototype', 'observedAttributes'],
+    ['prototype', 'observedAttributes', 'disabledFeatures', 'formAssociated'],
+  ]);
 });
 
 test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
@@ -1829,4 +1949,24 @@ test('a query finds nothing a <template> holds, from around it or from the templ
      ];`,
   );
   assert.deepEqual(out, ['in,out', 'out', 'out', '', null, 'deep', '', null]);
+});
+
+test("replaceWith() replaces the document's element in one step, and the element it is replaced with is the root", async () => {
+  // the new element went in before the old came out, which a document
+  // refuses: two elements (DOM 4.2.8; WPT's color-scheme-should-apply-to-root)
+  const out = await inPage(`
+    var style = document.createElement('style');
+    style.textContent = ':root { color-scheme: dark }';
+    document.head.append(style);
+    var root = document.createElement('div');
+    root.append(...document.documentElement.childNodes);
+    document.documentElement.replaceWith(root);
+    return [
+      document.documentElement === root,
+      document.documentElement.matches(':root'),
+      getComputedStyle(root).colorScheme,
+      root.getBoundingClientRect().left,
+    ];
+  `);
+  assert.deepEqual(out, [true, true, 'dark', 0]);
 });

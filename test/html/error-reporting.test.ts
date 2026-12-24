@@ -197,6 +197,28 @@ test("what a canvas's toBlob callback throws is reported at the callback's windo
   assert.deepEqual(logs, ['frame0']);
 });
 
+test("a custom element's constructor and reactions a frame's window made report what they throw in that window", async () => {
+  // HTML 4.13.6, "invoke custom element reactions", and DOM 4.9, "create an
+  // element": what a callback throws is reported for its function's realm,
+  // and what a constructor or an upgrade throws for the definition's
+  // constructor's, which a frame's own `Function` makes that frame's (WPT's
+  // custom-elements/cross-realm-callback-report-exception)
+  const logs = await errors(
+    '<iframe></iframe><iframe></iframe><script>' +
+      'onerror = function () { console.log("top"); return true; };' +
+      'frames[1].onerror = function () { console.log("frame1"); return true; };' +
+      'frames[0].customElements.define("x-made", new frames[1].Function("throw 1"));' +
+      'frames[0].document.createElement("x-made");' +
+      'var X = class extends frames[0].HTMLElement {};' +
+      'X.prototype.connectedCallback = new frames[1].Function("throw 2");' +
+      'frames[0].customElements.define("x-connected", X);' +
+      'frames[0].document.body.append(frames[0].document.createElement("x-connected"));' +
+      '</script>',
+    2,
+  );
+  assert.deepEqual(logs, ['frame1', 'frame1']);
+});
+
 test("an observer's callback a frame's window made reports what it throws in that window", async () => {
   // Web IDL 3.11, "invoke a callback function": a `MutationObserver`'s and
   // a `ResizeObserver`'s callback, made by a frame's own `Function`, throws
