@@ -12580,6 +12580,41 @@ export function isLogicalProperty(name: string): boolean {
   return Object.hasOwn(LOGICAL, name);
 }
 
+/** Each longhand of a logical property group (CSS Logical Properties 1,
+ *  1.1), logical or physical, by the group it is in: named for the
+ *  group's physical longhand of the top side, of its two axes the first,
+ *  or of the top-left corner. */
+let LOGICAL_GROUPS: Map<string, string> | null = null;
+/** The logical property group a longhand is in, or null for one in none:
+ *  what CSSOM's "set a CSS declaration" asks of the declarations after the
+ *  one it would update in place. */
+export function logicalGroupOf(name: string): string | null {
+  if (!LOGICAL_GROUPS) {
+    const groups = new Map<string, string>();
+    for (const [logical, of] of Object.entries(LOGICAL)) {
+      if (of.kind === 'axis') continue;
+      const group =
+        of.kind === 'side'
+          ? of.physical('top')
+          : of.kind === 'size'
+            ? [of.physical, of.vertical].sort()[0]
+            : of.physical('top-left');
+      groups.set(logical, group);
+      const physical =
+        of.kind === 'side'
+          ? ['top', 'right', 'bottom', 'left'].map(of.physical)
+          : of.kind === 'size'
+            ? [of.physical, of.vertical]
+            : ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(
+                of.physical,
+              );
+      for (const name of physical) groups.set(name, group);
+    }
+    LOGICAL_GROUPS = groups;
+  }
+  return LOGICAL_GROUPS.get(name) ?? null;
+}
+
 /**
  * The physical properties a logical property stands for in a writing mode
  * and a direction (CSS Logical Properties 1): `margin-block` is

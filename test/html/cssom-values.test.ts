@@ -965,6 +965,28 @@ test("an element's client box and its scroll are read and set in its own CSS pix
   assert.deepEqual(out, [50, 50, 100, 120, 30, 40, 120, 240, 16, 8, 1]);
 });
 
+test('a declaration set behind one of the other kind in its logical property group goes to the end, and no shorthand folds across one', async () => {
+  // CSSOM 6.7, "set a CSS declaration", and 6.7.2's serialization (WPT's
+  // css/cssom/cssstyledeclaration-setter-logical): set where it stood,
+  // `padding-top` would come before `padding-block-start`, which the block
+  // has after it, where the cascade has it after
+  const out = await inPage(
+    '<div id="d"></div>',
+    `var d = document.getElementById('d'), s = d.style;
+     d.setAttribute('style', 'padding-top: 0px; padding-right: 1px; padding-bottom: 2px; padding-left: 3px; padding-block-start: 4px; padding-block-end: 5px');
+     s.setProperty('padding-top', '0px');
+     var r = [Array.from(s).join(), d.getAttribute('style')];
+     s.setProperty('padding-right', '9px');
+     r.push(Array.from(s).join());
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'padding-right,padding-bottom,padding-left,padding-block-start,padding-block-end,padding-top',
+    'padding-right: 1px; padding-bottom: 2px; padding-left: 3px; padding-block: 4px 5px; padding-top: 0px;',
+    'padding-bottom,padding-left,padding-block-start,padding-block-end,padding-top,padding-right',
+  ]);
+});
+
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
   const out = await inPage(
     '<div id="e"></div>',

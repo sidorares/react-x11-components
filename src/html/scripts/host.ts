@@ -305,6 +305,8 @@ import {
   declaredProperties,
   fieldsOfProperty,
   fontQuery,
+  isLogicalProperty,
+  logicalGroupOf,
   probedStyle,
 } from '../css/style.js';
 import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
@@ -3232,6 +3234,27 @@ function withAlignShorthands(
       const names = ALIGN_SHORTHANDS[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
+      // nor where a declaration of another kind in the logical property
+      // group of one of its longhands, logical or physical, stands between
+      // its first longhand and its last (CSSOM 6.7.2): the shorthand at the
+      // first's place would put the longhand after it before it
+      const at = parts.map((p) => decls.indexOf(p!));
+      const last = Math.max(...at);
+      for (let j = Math.min(...at) + 1; j < last; j += 1) {
+        const between = decls[j].prop;
+        if (names.includes(between)) continue;
+        const group = logicalGroupOf(between);
+        if (
+          group !== null &&
+          names.some(
+            (n) =>
+              logicalGroupOf(n) === group &&
+              isLogicalProperty(n) !== isLogicalProperty(between),
+          )
+        ) {
+          return false;
+        }
+      }
       const value = composeShorthand(
         shorthand,
         (n) => decls.find((e) => e.prop === n)?.value ?? null,
@@ -3652,15 +3675,54 @@ function withDeclaration(
   // what it sets goes after what stays (CSSOM 6.7.2)
   const takes = (prop: string): boolean =>
     names.has(prop) || (name === 'all' && coveredByAll(prop));
-  const at = name === 'all' ? -1 : decls.findIndex((x) => takes(x.prop));
-  const kept = decls.filter((x) => !takes(x.prop));
   const important = priority === 'important';
   const set = longhands
     ? longhands.map(([prop, v]) => ({ prop, value: v, important }))
     : raw
       ? [{ prop: name, value: specified || raw, important }]
       : [];
-  kept.splice(at < 0 ? kept.length : at, 0, ...set);
+  if (name === 'all') {
+    const kept = decls.filter((x) => !takes(x.prop));
+    kept.push(...set);
+    return serializeDeclarations(kept);
+  }
+  // each longhand where its declaration stood, but behind one of the other
+  // kind in its logical property group, logical or physical, which it
+  // would take the place of where it stood: then at the end (CSSOM 6.7,
+  // "set a CSS declaration"; WPT's cssstyledeclaration-setter-logical)
+  const out = decls.slice();
+  const stood = new Map<string, number>();
+  out.forEach((x, i) => {
+    if (takes(x.prop) && !stood.has(x.prop)) stood.set(x.prop, i);
+  });
+  const behind = (prop: string, from: number): boolean => {
+    const group = logicalGroupOf(prop);
+    if (group === null) return false;
+    const logical = isLogicalProperty(prop);
+    for (let j = from + 1; j < out.length; j += 1) {
+      const other = out[j];
+      if (
+        other &&
+        logicalGroupOf(other.prop) === group &&
+        isLogicalProperty(other.prop) !== logical
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const placed = new Set<number>();
+  const appended: typeof set = [];
+  for (const d of set) {
+    const i = stood.get(d.prop);
+    if (i !== undefined && !behind(d.prop, i)) {
+      out[i] = { ...out[i], ...d };
+      placed.add(i);
+    } else appended.push(d);
+  }
+  // what it set elsewhere, or did not set, goes from where it stood
+  const kept = out.filter((x, i) => placed.has(i) || !takes(x.prop));
+  kept.push(...appended);
   return serializeDeclarations(kept);
 }
 
