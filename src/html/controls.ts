@@ -1271,8 +1271,8 @@ export function measureControl(
           : caretWidth(style, scale);
         if (styledField(kind, style)) {
           const line = Math.max(
-            fieldLine(style, fonts),
-            set === style ? 0 : fieldLine(set, fonts),
+            entryLine(style, fonts),
+            set === style ? 0 : entryLine(set, fonts),
           );
           return { width: inner, height: Math.round(line) };
         }
@@ -1289,7 +1289,7 @@ export function measureControl(
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * size),
-          height: Math.round(fieldLine(style, fonts)),
+          height: Math.round(entryLine(style, fonts)),
         };
       }
       return {
@@ -1445,6 +1445,22 @@ function fieldLine(style: ComputedStyle, fonts: FontsLike | null): number {
   return style.lineHeightIsLength
     ? style.lineHeight
     : style.lineHeight * style.fontSize;
+}
+
+/**
+ * A single-line text field's line: its `line-height`, but no less than
+ * `normal` (HTML 15.5.x, the text entry widgets' rendering: a smaller
+ * `line-height` is used as `normal`; WPT's input-line-height), as every
+ * engine draws it.
+ */
+function entryLine(style: ComputedStyle, fonts: FontsLike | null): number {
+  const own = fieldLine(style, fonts);
+  if (style.lineHeight === 'normal') return own;
+  const normal = fieldLine(
+    { ...style, lineHeight: 'normal', lineHeightIsLength: false },
+    fonts,
+  );
+  return Math.max(own, normal);
 }
 
 /** The text fields `field-sizing: content` sizes by what they hold: those
