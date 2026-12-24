@@ -13309,6 +13309,31 @@ fixed after it is a layer over it, and both go up. And **a few at most,
 none larger than the viewport** (`MAX_FIXED_PARTS`): each is a raster, and
 a fixed backdrop the size of the window is better drawn as it was.
 
+**`:visited` is painted, and nothing a page can read knows of it**
+(`css/visited.ts`, Selectors 4, 8.2), as every browser keeps a reader's
+history from the page.
+Five things are load-bearing.
+**Which links are visited is the host's to say** (`visitedLinks`), and with
+no answer none is: nothing is stored by construction, and the conformance
+runner counts the page's own address alone, as a browser has it in history
+once it shows the page.
+**A visited link and what it holds have a second style** (`_withVisited`),
+worked out with `:visited` matching the nearest link at or around the
+element, where that link is visited, and no link around that one. **Only its
+colours are taken** (`VISITED_FIELDS`), each with the unvisited colour's
+alpha, and none where that is transparent, so a visited rule recolours
+nothing an unvisited one did not paint and changes no size.
+**Paint alone reads them**: a box is made with the element's style with
+those colours over it (`VISITED_PAINT`, in `Box`'s constructor), and a
+highlight of one is styled from its visited style. `getComputedStyle`, a
+page's selector query (whose adapter has no `isVisited`) and geometry read
+the element's style, which is the unvisited one. **Anything new that answers
+a page from a style reads the element's style, never a box's**, or it reads
+a visited colour.
+**And a visited style is in no field**, so `sameStyle` and `hoverChange` ask
+`sameVisited`: a change only a `:visited` rule reads restyles nothing by its
+fields, and has to build the boxes for paint to see it.
+
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
 cascade for an element's `::highlight()` when a paint first lights it, so

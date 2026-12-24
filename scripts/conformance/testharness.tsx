@@ -1168,6 +1168,7 @@ function Tab(props: {
       ...(main && display && { foldingScreen: display }),
       ...(main && orientation && { screenOrientation: orientation }),
       baseUrl: at,
+      visitedLinks: ownPageVisited(at),
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
@@ -2634,3 +2635,13 @@ for (const test of tests) {
 }
 await show(null);
 process.exit(0);
+
+/**
+ * The links a page in a browser finds visited: its own address, which the
+ * browser has in its history from the moment it shows the page, and
+ * nothing else. WPT's `:visited` tests link to `""` for that reason.
+ */
+function ownPageVisited(page: string): (url: string) => boolean {
+  const own = page.split('#')[0];
+  return (url) => url.split('#')[0] === own;
+}
