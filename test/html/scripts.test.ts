@@ -15210,6 +15210,33 @@ test("a control the parser makes in an open element a script moved out of its fo
   assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
 });
 
+test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
+  // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
+  // activation-behavior.window): an <a> in no document still goes. Every
+  // one of them went
+  const doc = await hosted(
+    `<p id="out"></p>
+     <script>
+       const r = [];
+       const go = (link, hash) => {
+         history.replaceState(null, '', location.pathname);
+         link.href = '#' + hash;
+         link.click();
+         r.push(location.hash || '-');
+       };
+       go(document.createElement('a'), 'a');
+       go(document.createElement('area'), 'area');
+       const other = document.implementation.createDocument('', '');
+       const ns = 'http://www.w3.org/1999/xhtml';
+       go(other.createElementNS(ns, 'a'), 'otherA');
+       go(other.createElementNS(ns, 'area'), 'otherArea');
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '#a - - -', doc.logs.join('\n'));
+});
+
 test('a control in a link that handles nothing leaves the click to the link', async () => {
   // as every engine has it (whatwg/html#10032; WPT's
   // controls-inside-link-activation.tentative): a button with no form, or
@@ -31707,6 +31734,30 @@ test("a frame's first javascript: URL runs with the frame for its frameElement, 
       8000,
     ),
     'ran iframe iframe|ran frame frame|ran kept iframe|kept load|1',
+    logs.join('\n'),
+  );
+});
+
+test("an iframe's javascript: src waits while it has a srcdoc, and runs in a task once the srcdoc is taken away", async () => {
+  // HTML 4.8.5: the srcdoc is what an iframe with one shows, and its `src`
+  // is not navigated to (WPT's iframe_javascript_url_remove_srcdoc)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>window.ran = false;</script>' +
+      '<iframe srcdoc="srcdoc" src="javascript:void (parent.ran = true)"></iframe><script>' +
+      'onload = function () {' +
+      '  var r = [String(ran)];' +
+      '  document.querySelector("iframe").removeAttribute("srcdoc");' +
+      '  r.push(String(ran));' +
+      '  setTimeout(function () { r.push(String(ran)); document.getElementById("out").textContent = r.join("|"); }, 200);' +
+      '};</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false|false|true',
     logs.join('\n'),
   );
 });

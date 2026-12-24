@@ -3553,6 +3553,10 @@ sends its target frame to a `javascript:` URL goes to the link's `href`,
 and **anything new that starts a navigation of a session to another
 document counts in `leftFor`**, as `navigateTo` does. Another `javascript:`
 URL takes no place: a form's and a link's, one after the other, both run.
+**An `<iframe srcdoc>` has no first `javascript:` URL**: its srcdoc is what
+it shows, and its `src` waits until the attribute goes (HTML 4.8.5). Sent
+at insertion, the URL's script ran before the srcdoc document came in
+(WPT's iframe_javascript_url_remove_srcdoc).
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in
@@ -8260,7 +8264,13 @@ closes a way out a DOM binding opens by accident:
   since what another origin is told of is configurable and a proxy may say so
   only of what its target holds; and **anything new that decides whether the
   frame is of this origin-domain asks what its window asks** (`crossLinked`),
-  or the location reaches a frame whose window does not. Its `replace()` is
+  or the location reaches a frame whose window does not. A frame in a realm of
+  its own linked to this one hands out its own location, which is wrapped the
+  same way as it is read through the frame's window (`linkedLocationOf`), so a
+  location taken while linked is out of reach once the frame sets
+  `document.domain`; the frame's realm takes the proxy as its location for
+  its members' brand check (`__aliasLocation`), since a proxy cannot stand a
+  wrapper in for a method its target holds non-configurable. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
   `frameNavigate`, `siblingNavigate`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
@@ -10175,7 +10185,10 @@ not before. Three things are load-bearing:
   is, which `length` and an index count in tree order (`childFrameList`):
   **anything that lists a document's child navigables goes through
   `childFrameList`**, and reaches each window by `childWindowOfFrame`, since
-  an `<embed>` has no `contentWindow`.
+  an `<embed>` has no `contentWindow`. One whose `data` or `src` is
+  `about:blank` holds that document (`_loadFrame` takes it out of
+  `_initialBlank`), or `window[name]` was the element and not its window
+  (WPT's frameElement.sub).
   **What the two ask for is one request** (`_objectFetches`): the store's
   image and the host's frame both ask, and the first's response is read
   whole and handed to the second, once, within a few seconds, as a browser
