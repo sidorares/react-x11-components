@@ -3792,6 +3792,10 @@ export function cutIntoColumns(
    *  that box ends in, clipped there, and goes into none after (WPT's
    *  css-break/overflow-clip-014). */
   clip = Infinity,
+  /** Where down the strip what the box holds is overflow, which no break
+   *  falls inside of where it cannot break: the end of the box, or of its
+   *  containing block where that is sooner (`overflowAt`). */
+  overflow = Infinity,
 ): void {
   const { tops, height, ends } = geometry;
   if (!(height >= 1)) return;
@@ -3835,30 +3839,39 @@ export function cutIntoColumns(
   let y1 = Infinity;
   let x2 = -Infinity;
   let y2 = -Infinity;
-  // a box of no height keeps a piece in its own column, whatever runs on
-  // out of it: with none it has no rect (WPT's css-break/overflowing-block-003)
-  for (
-    let k = c;
-    k === c || topOf(k) < Math.min(was.y + was.height, clip) - EPS;
-    k += 1
-  ) {
-    const from = Math.max(was.y, topOf(k));
-    const until = Math.min(was.y + was.height, endOf(k));
-    const piece: ColumnPiece = {
-      x: was.x + geometry.dx(k),
-      y: from + geometry.dy(k),
-      width: was.width,
-      height: Math.max(0, until - from),
-      wholeY: was.y + geometry.dy(k),
-      wholeHeight: was.height,
-    };
-    pieces.push(piece);
-    x1 = Math.min(x1, piece.x);
-    y1 = Math.min(y1, piece.y);
-    x2 = Math.max(x2, piece.x + piece.width);
-    y2 = Math.max(y2, piece.y + piece.height);
-    if (pieces.length >= MOST_COLUMNS) break;
-  }
+  /** Cut the box at its columns' feet, as tall as `tall`. */
+  const cutAt = (tall: number): void => {
+    pieces.length = 0;
+    x1 = Infinity;
+    y1 = Infinity;
+    x2 = -Infinity;
+    y2 = -Infinity;
+    // a box of no height keeps a piece in its own column, whatever runs on
+    // out of it: with none it has no rect (WPT's css-break/overflowing-block-003)
+    for (
+      let k = c;
+      k === c || topOf(k) < Math.min(was.y + tall, clip) - EPS;
+      k += 1
+    ) {
+      const from = Math.max(was.y, topOf(k));
+      const until = Math.min(was.y + tall, endOf(k));
+      const piece: ColumnPiece = {
+        x: was.x + geometry.dx(k),
+        y: from + geometry.dy(k),
+        width: was.width,
+        height: Math.max(0, until - from),
+        wholeY: was.y + geometry.dy(k),
+        wholeHeight: tall,
+      };
+      pieces.push(piece);
+      x1 = Math.min(x1, piece.x);
+      y1 = Math.min(y1, piece.y);
+      x2 = Math.max(x2, piece.x + piece.width);
+      y2 = Math.max(y2, piece.y + piece.height);
+      if (pieces.length >= MOST_COLUMNS) break;
+    }
+  };
+  cutAt(was.height);
   if (box.outOfFlow) holdColumns(geometry.container, c + pieces.length - 1);
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
@@ -3881,11 +3894,53 @@ export function cutIntoColumns(
     COLUMN_LINES.add(lines);
     rowsIn(lines, (line) => columnOf.get(line));
   }
+  // what of it is past the box's own height, or its containing block's, is
+  // overflow, which no break falls inside of where it cannot break: a box
+  // that cannot break and
+  // starts in a column stays in it whole, hanging out of it, and what
+  // comes after it starts at the next column's top, as Blink fragments the
+  // overflow of a box whose block size it is in (WPT's css-break/
+  // tall-content-inside-constrained-block-003 to -007)
+  const ownEnd = Math.min(was.y + was.height, overflow);
+  let lift = 0;
   for (const child of box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
       continue;
     }
+    if (lift > EPS) move(child, 0, -lift);
+    if (
+      whole(child) &&
+      child.height > 0 &&
+      child.y + child.height > ownEnd + EPS
+    ) {
+      let k = 0;
+      while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
+        k += 1;
+      }
+      const end = endOf(k);
+      if (child.y + child.height > end + EPS && child.y < end - EPS) {
+        if (columned.any) forgetPieces(child);
+        const dx = geometry.dx(k);
+        const dy = geometry.dy(k);
+        STRIP.set(child, {
+          geometry,
+          dx,
+          dy,
+          width: child.width,
+          height: child.height,
+        });
+        lift += child.y + child.height - end;
+        if (dx || dy) move(child, dx, dy);
+        continue;
+      }
+    }
     cutIntoColumns(child, geometry, move, clip);
+  }
+  // and a box whose content sets its height ends where its content does,
+  // which what hung out of its columns lifted (WPT's css-break/
+  // tall-content-inside-constrained-block-004)
+  if (lift > EPS && box.style.height === AUTO && !box.style.heightSize) {
+    cutAt(Math.max(0, was.height - lift));
   }
   COLUMN_PIECES.set(box, pieces);
   columned.any = true;
@@ -4609,6 +4664,51 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       y1 = Math.min(y1, piece.y);
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
+    }
+    // what runs on past the foot of the last column the flow came to goes
+    // on at the top of the columns after it, as a browser makes columns
+    // for an item's overflow (WPT's css-break/flexbox/multi-line-row-flex-
+    // fragmentation-093): the flow's own columns stop where its content
+    // does, which what overflows a box in it may not
+    // — past where what cannot break in it hangs out of that column, which
+    // the box goes on as far as
+    const tail = pieces[pieces.length - 1];
+    const hung = to.hang?.[last];
+    const foot =
+      hung !== undefined && hung > to.room(last) ? hung : to.room(last);
+    if (
+      tail &&
+      last === to.tops.length - 1 &&
+      !own &&
+      !toRowEnd &&
+      !clone &&
+      !to.breaks &&
+      end > foot + EPS
+    ) {
+      const geometry = to.geometry;
+      const n = geometry.tops.length;
+      const stripTop = (k: number): number =>
+        k < n
+          ? geometry.tops[k]
+          : geometry.tops[n - 1] + (k - n + 1) * geometry.height;
+      let left = end - foot;
+      tail.height = Math.max(0, tail.height - left);
+      for (let k = last + 1; left > EPS && pieces.length < MOST_COLUMNS; k++) {
+        const height = Math.min(left, geometry.height);
+        const piece: ColumnPiece = {
+          x: was.x + geometry.dx(k),
+          y: stripTop(k) + geometry.dy(k),
+          width: was.width,
+          height,
+          wholeY: tail.wholeY,
+          wholeHeight: tail.wholeHeight,
+        };
+        pieces.push(piece);
+        x2 = Math.max(x2, piece.x + piece.width);
+        y2 = Math.max(y2, piece.y + piece.height);
+        left -= height;
+      }
+      y2 = Math.max(...pieces.map((p) => p.y + p.height));
     }
     COLUMN_PIECES.set(box, pieces);
     columned.any = true;
