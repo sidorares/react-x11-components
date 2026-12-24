@@ -41934,7 +41934,7 @@ export function installDom(
    * `resize` at a window whose viewport is another size than these steps
    * last saw, and at its `visualViewport`; the document's `scroll` the pane
    * owes; and a `change` at each media query list a listener hears whose
-   * answer moved, oldest first. What they are measured from is the host's,
+   * answer moved, the one made first first. What they are measured from is the host's,
    * read once a frame (`rendering`). Answers the viewports, for the
    * frame's animation frame callbacks.
    */
@@ -41991,6 +41991,7 @@ export function installDom(
 
   /** Made by `matchMedia` and by nothing else. */
   let makingList = false;
+  let listsMade = 0;
   /**
    * A media query list (CSSOM View 4.2): its query, answered as `matches`
    * is read, in the viewport of the document whose window made it, and a
@@ -42003,6 +42004,10 @@ export function installDom(
     /** What it answered as its listeners last heard, or as the first was
      *  added. */
     _matched = false;
+    /** When it was made, of every list: its viewport keeps those a
+     *  listener hears in this order, which their changes are fired in
+     *  (HTML 8.1.7.3, "evaluate media queries and report changes"). */
+    _made = ++listsMade;
     constructor() {
       super();
       if (!makingList) throw new TypeError('Illegal constructor');
@@ -42047,7 +42052,9 @@ export function installDom(
       }
       if (at >= 0) return;
       this._matched = this.matches;
-      v.lists.push(this);
+      let i = v.lists.length;
+      while (i > 0 && v.lists[i - 1]._made > this._made) i -= 1;
+      v.lists.splice(i, 0, this);
       watchViewport(v);
     }
   }
