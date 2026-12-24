@@ -21372,10 +21372,21 @@ export function installDom(
     defineBased();
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
-    // they upgrade, and are made, in the document it shows
-    const registry = globalRegistry(() => current);
+    // they upgrade, and are made, in the document it shows. One a document,
+    // since a registry is its document's: the window a frame's initial
+    // about:blank is navigated away from in place keeps none of it (WPT's
+    // custom-elements/registries/per-document)
+    const registries = new WeakMap<object, Any>();
     Object.defineProperty(win, 'customElements', {
-      get: () => registry,
+      get: () => {
+        const doc = current;
+        let registry = registries.get(doc);
+        if (!registry) {
+          registry = globalRegistry(() => doc);
+          registries.set(doc, registry);
+        }
+        return registry;
+      },
       configurable: true,
       enumerable: true,
     });
