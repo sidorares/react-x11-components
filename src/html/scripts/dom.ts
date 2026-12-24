@@ -9833,6 +9833,14 @@ export function installDom(
         0,
         [],
         false,
+        false,
+        null,
+        // ahead of a timer due, as the rest of the update that queued it is
+        // (Web Animations 1, 4.4.18: told in the update, before its
+        // animation frame callbacks): behind the frames a page's loop asks
+        // for, a finish 1ms on was told none of the next two (WPT's
+        // content-visibility-web-animation-in-auto-subtree)
+        true,
       );
     }
   }

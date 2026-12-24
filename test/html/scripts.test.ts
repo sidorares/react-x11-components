@@ -18946,6 +18946,28 @@ test("an animation frame callback a frame's event asks for runs in that frame, b
   );
 });
 
+test("an animation's finish event is told before the next frame's callbacks, whatever timers came due", async () => {
+  // Web Animations 1, 4.4.18: an update's events come before its animation
+  // frame callbacks, which run ahead of a timer due; told on a timer of its
+  // own, a finish 1ms on was told after two frames had gone (WPT's
+  // content-visibility-web-animation-in-auto-subtree)
+  const doc = await hosted(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var a = document.getElementById("d").animate([{ opacity: 1 }, { opacity: 0 }], 2000), f = false;' +
+      'a.addEventListener("finish", function () { f = true; });' +
+      'a.currentTime = 1999;' +
+      'a.ready.then(function () {' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = String(f); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('what the page selected is drawn again where text is written into an element its range holds whole', async () => {
   // a range round an element keeps its points as the element's text is
   // replaced, and the document draws a selection by places in its text:
