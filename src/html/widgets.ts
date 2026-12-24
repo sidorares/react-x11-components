@@ -150,8 +150,9 @@ export interface FormsOptions {
   topLayer?: TopLayer | null;
   /** Move the focus to an element, as a script's `focus()` does, owed
    *  where nothing is mounted to take it yet: an option of a picker just
-   *  opened. */
-  focus?: (el: Element) => void;
+   *  opened. `visible` is whether its focus shows, as FocusOptions'
+   *  `focusVisible` says it. */
+  focus?: (el: Element, visible?: boolean) => void;
 }
 
 /** Where a text field's widget draws a range of what it holds, and where
@@ -478,7 +479,10 @@ export function useForms(options: FormsOptions): Forms {
       const choices = pickable(el);
       const to =
         choices.find((o) => attr(o, 'selected') !== undefined) ?? choices[0];
-      if (to) options.focus?.(to);
+      // and shows it only where the keyboard opened it: one a press or a
+      // script's showPicker() opened is drawn with no ring, as Chrome
+      // draws it (WPT's select-appearance-fallback-*)
+      if (to) options.focus?.(to, lastInput.current === 'keyboard');
     } else if (focused && tagOf(focused) === 'option') {
       if (baseSelectOf(focused) === el) options.focus?.(el);
     }
@@ -1427,7 +1431,7 @@ export function useForms(options: FormsOptions): Forms {
                 ? list[list.length - 1]
                 : null;
       if (to === null) return false;
-      if (to && to !== el) options.focus?.(to);
+      if (to && to !== el) options.focus?.(to, true);
       return true;
     },
     selectPicker: (el, to) => {

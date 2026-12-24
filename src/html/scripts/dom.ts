@@ -60290,8 +60290,19 @@ export function installDom(
     const ranJavascriptUrl = (): void => {
       if (!s.ctx.active() || s.ctx.owner() !== owner) return;
       if ((s.leftFor ?? 0) !== left) return;
+      const planned = plannedNavigations.get(s);
       const value = s.ctx.evaluate?.(javascriptSource(url));
-      if (typeof value === 'string' && s.ctx.active() && s.ctx.replaceWith) {
+      // a form submission the script planned for this navigable goes ahead,
+      // and its result is no document (WPT's jsurl-form-submit): replacing
+      // the document lets go of the window's timers, the plan's among them
+      const submits =
+        plannedNavigations.has(s) && plannedNavigations.get(s) !== planned;
+      if (
+        typeof value === 'string' &&
+        !submits &&
+        s.ctx.active() &&
+        s.ctx.replaceWith
+      ) {
         // the documents it unloads are not asked first: no `beforeunload`
         for (const [d] of documentTree(owner, s.ctx.target)) {
           d._leaveChecked = true;

@@ -6811,6 +6811,25 @@ test("an ident() a custom property's substitution brings together computes to th
   );
 });
 
+test('a border-radius an animation runs reads its radii down only where they are not its radii across', async () => {
+  // CSSOM 6.7.2: an animation runs a corner of one radius as numbers down
+  // as well as across, which say nothing where they are the same (WPT's
+  // group-children-animations)
+  const { node } = await render(
+    '<!doctype html><style>' +
+      '@keyframes k { to { border-radius: 40px } }' +
+      '@keyframes e { to { border-radius: 10px / 30px } }' +
+      '#a, #b { width: 20px; height: 20px; border-radius: 20px }' +
+      '#a { animation: k 100s paused } #b { animation: e 100s -50s linear paused }' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const radius = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['border-radius'];
+  assert.strictEqual(radius('a'), '20px');
+  assert.strictEqual(radius('b'), '15px / 25px');
+});
+
 test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
   // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
   // down, kept as null where they are those across, did not run

@@ -2915,6 +2915,10 @@ function radiusText(style: ComputedStyle, scale: number): string {
   const across = style.borderRadius.map((r) => len(r, scale));
   if (!style.borderRadiusY) return shortest(across);
   const down = style.borderRadiusY.map((r) => len(r, scale));
+  // radii down that are the radii across say nothing (CSSOM 6.7.2), as an
+  // animation from `20px` makes them where it runs them as numbers (WPT's
+  // group-children-animations)
+  if (down.every((d, i) => d === across[i])) return shortest(across);
   return `${shortest(across)} / ${shortest(down)}`;
 }
 
