@@ -48,6 +48,21 @@ test('break-all keeps a mark with what it marks', () => {
     // between grapheme clusters only: हिं and दी
     [3, 5],
   );
+  // and a conjunct, a consonant, its virama and the consonant after, is
+  // one cluster, as Hangul jamo are one syllable (WPT's
+  // word-break-break-all-008 and -032)
+  const conjunct = 'हिन्दी';
+  assert.deepEqual(
+    places(conjunct, [rule(conjunct, { wordBreak: 'break-all' })]),
+    [2, 6],
+    'हि and न्दी',
+  );
+  const jamo = '\u110B\u1162\u1100\u1175\u1111\u1161\u11AB\u1103\u1161';
+  assert.deepEqual(
+    places(jamo, [rule(jamo, { wordBreak: 'break-all' })]),
+    [2, 4, 7, 9],
+    'a syllable at a time',
+  );
 });
 
 test('break-all reads its own letters as ideographs, and nowrap text none', () => {
