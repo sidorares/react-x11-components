@@ -1418,15 +1418,14 @@ test('a window with no opener that goes to another origin has no name there, and
     {
       [`${APP}alone`]: page(`
         window.name = 'mine'; window.opener = null;
-        location.href = '${PROVIDER}said?alone';
+        location.href = '${PROVIDER}alone';
       `),
       [`${APP}kept`]: page(`
         window.name = 'mine';
-        location.href = '${PROVIDER}said?kept';
+        location.href = '${PROVIDER}kept';
       `),
-      [`${PROVIDER}said`]: page(
-        `console.log(location.search.slice(1), JSON.stringify(name));`,
-      ),
+      [`${PROVIDER}alone`]: page(`console.log('alone', JSON.stringify(name));`),
+      [`${PROVIDER}kept`]: page(`console.log('kept', JSON.stringify(name));`),
     },
     { popups: { unblocked: true } },
   );
