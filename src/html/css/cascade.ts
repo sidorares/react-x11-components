@@ -13247,11 +13247,20 @@ export class Cascade {
     // the tree whose rule named the animations, where it is a shadow tree
     let animationTree: ShadowRoot | null = null;
     const scoped = this._scoped;
+    // the colour scheme the first pass settled, which every `light-dark()`
+    // and system colour in the declarations is read by, wherever its own
+    // declaration stands among them: applied again in its place, a `*`
+    // rule's `color-scheme: initial` held a `color: CanvasText` before an
+    // id's `color-scheme: dark` to the light scheme (WPT's color-scheme-
+    // table-border-currentcolor-responsive)
+    const schemeAhead = style.colorScheme;
+    const schemeWords = style.colorSchemeKeywords;
     for (const c of candidates) {
       if (roll) roll.at = c;
       authored = !fromUserAgent(c.origin);
       for (const d of pick(c)) {
         if (d.prop === 'font-size' || d.custom) continue;
+        if (d.prop === 'color-scheme') continue;
         // the one that wins is in force already, the writing mode as much
         // as the direction: applied again in its place, an author's
         // `writing-mode` held the element's logical properties to itself
@@ -13270,6 +13279,10 @@ export class Cascade {
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
+        }
+        if (d.prop === 'all') {
+          style.colorScheme = schemeAhead;
+          style.colorSchemeKeywords = schemeWords;
         }
         if (scoped && ANIMATION_NAMES.has(d.prop)) animationTree = c.tree;
         if (scoped && TREE_SCOPED.has(d.prop)) noteTree(style, d, c.tree);
