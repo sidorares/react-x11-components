@@ -85,6 +85,8 @@ async function scene(
     head?: string;
     /** The document's own response's headers (`HtmlScripts.headers`). */
     headers?: [string, string][];
+    /** The document's address, where it is not `APP`. */
+    base?: string;
   } = {},
 ): Promise<{ logs: string[]; asked: FetchRequest[] }> {
   const logs: string[] = [];
@@ -131,7 +133,7 @@ async function scene(
     h(Html, {
       source: `<!doctype html><html><head>${options.head ?? ''}</head><body><script>${code}</script></body></html>`,
       partial: false,
-      baseUrl: APP,
+      baseUrl: options.base ?? APP,
       scripts,
       onResource: async (r: ResourceRequest) => {
         const found = options.sources?.[r.url];
@@ -1349,6 +1351,40 @@ test("a worker's embedder policy is its own script's response's, its owner's for
   assert.equal(await seen(logs, 'none'), 'error');
   assert.equal(await seen(logs, 'corp'), 'TypeError');
   assert.equal(await seen(logs, 'blob'), 'TypeError');
+});
+
+test('a worker of a document that is no secure context has no embedder policy, whatever its own URL', async () => {
+  // WPT's no-secure-context-https-iframe: an https frame's worker in an
+  // http page took its script's require-corp, and refused a no-cors fetch
+  const fetchFrom = `fetch('${OTHER}none', { mode: 'no-cors' }).then(() => postMessage('answered'), (e) => postMessage(e.name));`;
+  const { logs } = await scene(
+    `
+    addEventListener('message', (e) => console.log('worker', e.data));
+    const f = document.createElement('iframe');
+    f.src = '${APP}frame';
+    document.body.append(f);
+    `,
+    {
+      base: 'http://insecure.test/',
+      pages: {
+        [`${APP}frame`]: {
+          body:
+            "<script>console.log('frame', isSecureContext);" +
+            `new Worker('${APP}corp.js').onmessage = (e) => parent.postMessage(e.data, '*');</script>`,
+        },
+        [`${APP}corp.js`]: {
+          headers: [...JS, ['cross-origin-embedder-policy', 'require-corp']],
+          body: fetchFrom,
+        },
+        [`${OTHER}none`]: { body: 'x' },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'worker'), 'answered');
+  assert.ok(
+    logs.includes('log: [frame https://app.test/frame] frame false'),
+    logs.join('\n'),
+  );
 });
 
 const IMAGE =
