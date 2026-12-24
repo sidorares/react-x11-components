@@ -5117,10 +5117,16 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // a list box's rows are its options and its optgroups' labels: text
+    // it holds, or an optgroup holds, outside an option is no row (HTML
+    // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
+    // but in a customizable select, which shows what it holds
+    const rowsOnly = owner !== null && listBoxPart(owner);
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
+      if (rowsOnly && !isElement(child)) continue;
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5477,10 +5483,11 @@ class Builder {
     // An element whose `content` is one image is replaced by it (CSS
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
-    // a frame and a drawing keep what they are, as Blink's do.
+    // a frame and a drawing keep what they are, as Blink's do, but for an
+    // image button, which Blink lays out as the image it shows
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img') &&
+      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -8620,6 +8627,18 @@ function isImageButton(el: Element, tag: string): boolean {
   return (
     tag === 'input' && (attr(el, 'type') ?? '').trim().toLowerCase() === 'image'
   );
+}
+
+/** Whether an element is a list box, a `<select>` no drop-down, or an
+ *  optgroup in one, and not a customizable select's. */
+function listBoxPart(el: Element): boolean {
+  let select: Element | null = el;
+  const tag = tagOf(el);
+  if (tag === 'optgroup') {
+    const up = el.parent;
+    select = up && isElement(up) && tagOf(up) === 'select' ? up : null;
+  } else if (tag !== 'select') return false;
+  return !!select && !isDropDown(select) && !BASE_SELECTS.has(select);
 }
 
 /** Whether an option is one of a `<select>`'s, in it or in an optgroup in

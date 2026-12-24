@@ -29,7 +29,15 @@ import type {
 } from '../../src/html/index.js';
 import { formSubmission } from '../../src/html/form.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, findById, h, metric, render, view } from './harness.js';
+import {
+  FONTS,
+  findById,
+  h,
+  metric,
+  render,
+  scriptedPage,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -376,6 +384,27 @@ test('a reset empties it, and files takes another input’s list with no event',
   assert.equal(await shown.until('list'), 'TypeError');
   assert.equal(await shown.until('reset'), '0 "" 1');
   assert.ok(!shown.logs.includes('log: told'));
+});
+
+test("files takes a FileList of a same-origin frame's realm, which is of no class there", async () => {
+  // Web IDL asks a platform object's brand, not its realm (WPT's
+  // html/rendering/widgets/file-type-label-update-crash): a frame whose
+  // document has a script runs in a realm of its own, and its setter took
+  // the page's list for no FileList
+  const page = await scriptedPage(
+    '<iframe id="f" srcdoc="<input id=i type=file><script>0</script>"></iframe>' +
+      '<script>f.onload = () => {' +
+      '  const input = f.contentDocument.getElementById("i");' +
+      '  const dt = new DataTransfer();' +
+      '  dt.items.add(new File(["test"], "a.txt"));' +
+      '  let r = String(dt.files instanceof f.contentWindow.FileList);' +
+      '  try { input.files = dt.files; r += " " + input.files.length + " " + input.files[0].name; }' +
+      '  catch (e) { r += " " + e.name; }' +
+      '  try { input.files = { length: 0 }; } catch (e) { r += " " + e.name; }' +
+      '  console.log("R " + r);' +
+      '};</script>',
+  );
+  assert.equal(await page.until('R'), 'false 1 a.txt TypeError');
 });
 
 const decode = (body: FormSubmission['body']) =>

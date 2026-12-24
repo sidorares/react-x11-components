@@ -1100,6 +1100,35 @@ test('a script the parser meets runs there, and sees the document only as far as
   );
 });
 
+test('document.open() on a navigating frame document aborts its fetches', async () => {
+  // HTML 8.4.2, step 11 (WPT's abort-while-navigating)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f"), out = [];' +
+      'var w = f.contentWindow;' +
+      // with no navigation under way, nothing is aborted
+      'var idle = w.fetch("held.txt");' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'idle.then(null, function (e) { out.push("idle " + e.name); });' +
+      'setTimeout(function () {' +
+      ' out.push("then");' +
+      ' var made = w.fetch("held.txt");' +
+      ' w.location.href = "next.html"; f.contentDocument.open();' +
+      ' made.then(function () { out.push("loaded"); }, function (e) { out.push(e.name); })' +
+      '  .then(function () { document.getElementById("out").textContent = out.join(); });' +
+      '}, 20);' +
+      '</script>',
+    // the network holds every request: the frame's next document, and
+    // what its window fetched, are both still under way
+    { answer: () => new Promise<null>(() => {}) },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'then,idle AbortError,AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
@@ -1372,7 +1401,9 @@ test("a frame's window and location members refuse what is not theirs, and the p
       ' name(function () { return Object.create(w.location).href; }),' +
       " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
       ' name(function () { w.location.href = Symbol(); }));' +
-      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      // resolved against the page, the setting script's document, so it
+      // names the frame's own document to be a fragment navigation of it
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, 'f.html#b');" +
       'r.push(w.location.hash, location.hash);' +
       "document.getElementById('out').textContent = r.join('|')\"></iframe>",
     { 'f.html': '<p>f</p>' },
@@ -1450,6 +1481,30 @@ test("a frame in a frame's document with no script is referred by that document,
     (t) => t !== '',
   );
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
+});
+
+test('a frame may be sent to the address of the document it is in once, and no deeper', async () => {
+  // HTML 4.8.5, "shared attribute processing steps": the URLs of the
+  // navigables above the frame's own document stop it, not that document's
+  // (WPT's location-ancestor-origins, a frame at its parent's address)
+  const { text, logs } = await hostedFrames(
+    // read once the second level has loaded, and a while after, so a third
+    // would have been counted: a fixed wait was too short on a slow runner
+    '<p id="out"></p><script>var r = 0, at = Date.now();' +
+      'var look = setInterval(function () { if (r < 2 && Date.now() - at < 10000) return; clearInterval(look);' +
+      "  setTimeout(function () { document.getElementById('out').textContent = String(r); }, 600); }, 20);" +
+      '</script><iframe src="f.html"></iframe>',
+    { 'f.html': '<script>top.r++;</script><iframe src="f.html"></iframe>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      15000,
+    ),
+    '2',
+    logs.join('\n'),
+  );
 });
 
 test("a window held across its frame's removal is still the window of the document it had", async () => {
@@ -2304,6 +2359,22 @@ test("a body's window handlers are its window's only in the window's document, a
   );
 });
 
+test("document.open() sets a frame document's URL to the entry document's, its fragment null", async () => {
+  // HTML 8.4.2, step 12 (WPT's url-fragment.window)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'location.hash = "heya";' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'document.getElementById("out").textContent = d.URL;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    PAGE,
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open erases the listeners and handlers of what the document holds', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -2325,6 +2396,24 @@ test('document.open erases the listeners and handlers of what the document holds
       '</script></body></html>',
   );
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
+});
+
+test("document.open() ends a frame's initial about:blank, so the next document it shows has a window of its own", async () => {
+  // HTML 8.4.2, step 10 (WPT's remove-initial-about-blankness)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.contentWindow.kept = "kept";' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'f.onload = function () { document.getElementById("out").textContent = String(f.contentWindow.kept); };' +
+      'f.srcdoc = "<p>next</p>";' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined',
+    doc.logs.join('\n'),
+  );
 });
 
 test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
@@ -8845,6 +8934,25 @@ test('a table a written script puts straight in the document fosters no text and
   assert.equal(doc.text('out'), 'TABLE|false', doc.logs.join('\n'));
 });
 
+test("XMLSerializer declares each namespace once, generates a prefix for an attribute's that none binds, and keeps an element's prefix where the default would do", async () => {
+  // DOM Parsing 3.2.1.1 (WPT's XMLSerializer-serializeToString)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var s = new XMLSerializer(); var out = [];' +
+      'var p = function (t) { return new DOMParser().parseFromString(t, "application/xml").documentElement; };' +
+      'out.push(s.serializeToString(p(\'<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>\')));' +
+      'var r = p("<root/>"); r.firstChild; r.setAttributeNS("uri1", "attr1", "v1"); out.push(s.serializeToString(r));' +
+      'var x = p(\'<root xmlns:p1="u1"><child xmlns:p2="u1"/></root>\'); x.firstChild.appendChild(document.implementation.createDocument(null, null).createElementNS("u1", "child2")); out.push(s.serializeToString(x));' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>|<root xmlns:ns1="uri1" ns1:attr1="v1"/>|<root xmlns:p1="u1"><child xmlns:p2="u1"><p2:child2/></child></root>',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
@@ -15297,6 +15405,31 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
   assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
+test("a control the parser makes in an open element a script moved out of its form is the form's, and none's where the element left the document", async () => {
+  // HTML 13.2.6.1, "create an element for the token", step 12 (WPT's
+  // parser-reparented-open-element): the form element pointer's form, where
+  // the intended parent is in its tree. The moved one had no form
+  const doc = await hosted(
+    `<form id="f1"><div id="moved"><script>document.body.appendChild(document.getElementById("moved"));</script>` +
+      `<input id="i1" name="i1"></div></form>` +
+      `<form id="f2"><div id="gone"><script>document.getElementById("gone").remove();</script>` +
+      `<input id="i2"></div></form>` +
+      `<p id="out"></p><script>
+         const f1 = document.getElementById('f1');
+         const i1 = document.getElementById('i1');
+         document.getElementById('out').textContent = [
+           f1.contains(i1),
+           i1.form === f1,
+           f1.elements.length,
+           f1.elements.namedItem('i1') === i1,
+           document.getElementById('f2').elements.length,
+         ].join(' ');
+       </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -15519,6 +15652,115 @@ test("a window's document is referred by what sent the window there, and a tab o
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
   );
+});
+
+test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
+  // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
+  // files were made again from what the host held, and another File came
+  // back
+  const doc = await hosted(
+    `<form id="f"><input name="file" type="file"></form><p id="out"></p>
+     <script>
+       const input = document.querySelector('input');
+       const file = new File(['x'], 'name.txt');
+       const dt = new DataTransfer();
+       dt.items.add(file);
+       input.files = dt.files;
+       const got = new FormData(document.getElementById('f')).get('file');
+       document.getElementById('out').textContent =
+         [input.files[0] === file, got === file, input.files === input.files].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
+});
+
+test("a select's selectedcontent is updated at the post-connection steps of what an insert brought, in tree order with a script's", async () => {
+  // HTML 4.10.17 and 4.10.10, whatwg/html#12096 (WPT's
+  // selectedcontent-insertion-removal): a script put in before the
+  // selectedcontent, or the option, reads it as it was, and one after reads
+  // it updated. Both read it updated
+  const doc = await hosted(
+    `<select id="s1"><option>one</option><option>two</option></select>
+     <select id="s2"><button><selectedcontent></selectedcontent></button><option>one</option></select>
+     <p id="out"></p>
+     <script>
+       const r = [];
+       const read = (id) => 'r.push(document.getElementById("' + id + '").querySelector("selectedcontent").innerHTML || "-")';
+       const script = (code) => { const el = document.createElement('script'); el.textContent = code; return el; };
+       const s1 = document.getElementById('s1');
+       const button = document.createElement('button');
+       button.append(script(read('s1')), document.createElement('selectedcontent'), script(read('s1')));
+       s1.insertBefore(button, s1.querySelector('option'));
+       const s2 = document.getElementById('s2');
+       const div = document.createElement('div');
+       const option = document.createElement('option');
+       option.selected = true;
+       option.textContent = 'two';
+       div.append(script(read('s2')), option, script(read('s2')));
+       s2.appendChild(div);
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
+});
+
+test("a focused list box's checked option is drawn in the selection's colours over a page's own option colours", async () => {
+  // as Chromium forces them (crbug.com/415953695; WPT's
+  // list-box-important-colors): the page's green and blue won
+  const doc = await hosted(
+    `<style>option{background-color:green;color:blue}#ref{background-color:SelectedItem;color:SelectedItemText}</style>
+     <select multiple size="4"><option>a</option><option id="t" selected>b</option></select>
+     <div id="ref"></div><p id="out"></p>
+     <script>
+       document.querySelector('select').focus();
+       const t = getComputedStyle(document.getElementById('t'));
+       const ref = getComputedStyle(document.getElementById('ref'));
+       const other = getComputedStyle(document.querySelector('option'));
+       document.getElementById('out').textContent = [
+         t.backgroundColor === ref.backgroundColor,
+         t.color === ref.color,
+         other.backgroundColor,
+       ].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'true true rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a form that opens a window of no opener hands its host its document as the sender, and by noreferrer none of its address', async () => {
+  // HTML 7.4.2.2 (WPT's form-submission-target/rel-*-target): a tab a link
+  // opens was referred by its page, and one a form opened by nothing
+  const submitted: FormSubmission[] = [];
+  const logs: string[] = [];
+  await renderX11(
+    h(Html, {
+      source:
+        `<form id="a" action="/a" target="_blank"></form>` +
+        `<form id="b" action="/b" target="_blank" rel="noreferrer"></form>` +
+        `<form id="c" action="/c"></form>` +
+        `<script>a.submit(); b.submit(); c.submit();</script>`,
+      partial: false,
+      baseUrl: PAGE,
+      onSubmit: (s: FormSubmission) => void submitted.push(s),
+      scripts: { log: (level: string, text: string) => void logs.push(text) },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 50 && submitted.length < 3; i += 1) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const by = (path: string) =>
+    submitted.find((s) => new URL(s.url).pathname === path);
+  assert.equal(by('/a')?.source?.referrer, PAGE, logs.join('\n'));
+  assert.ok(by('/b'), 'the noreferrer form is submitted');
+  assert.equal(by('/b')?.source?.referrer ?? null, null);
+  assert.equal(by('/c')?.source, undefined, 'its own window is no tab');
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
@@ -20381,6 +20623,25 @@ test('a script in a shadow tree, inline or from a file, is no document.currentSc
   );
   await settle(80);
   assert.equal(doc.text('out'), 'null null taken-out');
+});
+
+test("a promise a frame window's Promise made is told unhandled at that window", async () => {
+  // HTML 8.1.6.3, the promise's relevant global (WPT's
+  // promise-rejection-events-iframe)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow, seen = [];' +
+      'window.onunhandledrejection = function (e) { e.preventDefault(); seen.push("page"); };' +
+      'w.onunhandledrejection = function (e) { e.preventDefault(); seen.push("frame", e.promise instanceof Promise); };' +
+      'w.Promise.reject(new Error("x"));' +
+      'setTimeout(function () { document.getElementById("out").textContent = seen.join(); }, 50);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame,true',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a promise nothing catches is told as unhandledrejection and reported with its reason', async () => {
@@ -32055,6 +32316,32 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
+  // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
+  // traversable's as the frame takes it, where the page read the length
+  // before it a task later (WPT's the-history-interface/001 and 002)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () { setTimeout(function () {' +
+      '  var a = history.length; f.contentWindow.location.hash = "t"; var b = history.length;' +
+      '  f.contentWindow.history.pushState("", ""); var c = history.length;' +
+      '  setTimeout(function () { document.getElementById("out").textContent = [a, b, c, history.length].join(","); }, 50);' +
+      '}, 100); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><body><script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,2,3,3',
+    logs.join('\n'),
+  );
+});
+
 test('a frame that goes to another document before it has loaded is aborted: the frame hears only the next one load, and a replace counts no step', async () => {
   // HTML 7.4.2.2, "navigate": the document left, not yet completely loaded,
   // is aborted, and tells no `load` at its window or at its frame
@@ -32570,6 +32857,41 @@ test("a frame's document that declares a refresh is sent where it says once its 
       6000,
     ),
     'load a.html|replace b.html|load b.html|reload b.html',
+    logs.join('\n'),
+  );
+});
+
+test('a refresh is blocked by a sandbox that takes away what happens by itself, as the pragma goes in, wherever it was made', async () => {
+  // HTML 4.2.5.3, the shared declarative refresh steps (WPT's
+  // allow-scripts-flag-changing-1): the sandboxed frame refreshed, which
+  // its flags keep it from
+  const { text, logs } = await hostedFrames(
+    '<iframe id="s" sandbox="allow-same-origin" src="a.html"></iframe>' +
+      '<iframe id="d" src="c.html"></iframe><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), d = document.getElementById("d"), loads = 0;' +
+      'var at = function (f) { return f.contentWindow.location.href.replace(/^.*\\//, ""); };' +
+      'var both = function () {' +
+      '  if (++loads === 2) d.contentDocument.body.appendChild(s.contentDocument.querySelector("meta"));' +
+      '  if (loads === 3) setTimeout(function () {' +
+      '    document.getElementById("out").textContent = at(s) + " " + at(d);' +
+      '  }, 300);' +
+      '};' +
+      's.onload = both; d.onload = both;' +
+      '</script>',
+    {
+      'a.html':
+        '<!doctype html><meta http-equiv="refresh" content="0; url=b.html"><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'a.html b.html',
     logs.join('\n'),
   );
 });
@@ -34894,6 +35216,24 @@ test('a document’s activeElement is the frame the focus is in, however deep, a
       'false',
     ].join('|'),
     logs.join('\n'),
+  );
+});
+
+test('what had the focus hears its blur with the body as the activeElement', async () => {
+  // HTML 6.6.3, the focus update steps (WPT's focus-management/focus-events)
+  const doc = await hosted(
+    '<p id=out></p><input id=a><input id=b><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), seen = [];' +
+      'a.onblur = function () { seen.push(document.activeElement === document.body); };' +
+      'b.onfocus = function () { seen.push(document.activeElement === b);' +
+      ' document.getElementById("out").textContent = seen.join(); };' +
+      'a.focus(); b.focus();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,true',
+    doc.logs.join('\n'),
   );
 });
 

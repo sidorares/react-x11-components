@@ -4044,7 +4044,8 @@ class Handler extends TreeHandler {
       this.form &&
       (FORM_CONTROLS.has(name) || name === 'img') &&
       !isForeign(opened) &&
-      !this.tagStack.includes(this.form)
+      (!this.tagStack.includes(this.form) ||
+        outsideButBeside(opened, this.form))
     ) {
       PARSED_FORMS.set(opened, this.form);
       parsedFormsMade = true;
@@ -5244,6 +5245,24 @@ const FORM_CONTROLS = new Set([
   'select',
   'textarea',
 ]);
+
+/**
+ * Whether a control the parser made is out of the form element pointer's
+ * form and in the same tree as it (HTML 13.2.6.1, "create an element for
+ * the token", step 12): a script moved an element still open around it out
+ * of the form. Such a control is the form's all the same, and one in a
+ * tree of its own, taken out of the document, is none's.
+ */
+const outsideButBeside = (el: Element, form: Element): boolean => {
+  let top: AnyNode = el;
+  for (let at = el.parent; at; at = at.parent) {
+    if (at === form) return false;
+    top = at;
+  }
+  let formTop: AnyNode = form;
+  for (let at = form.parent; at; at = at.parent) formTop = at;
+  return top === formTop;
+};
 
 /** The controls HTML's parser gave the `<form>` it met last, which they are
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */

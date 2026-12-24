@@ -5701,7 +5701,12 @@ export function contentAlignment(
  */
 function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   const mode = frameTurn(frame);
-  const inline = frameInlineSize(box, frame, ctx);
+  const inline = limitedByFrame(
+    box,
+    frame,
+    ctx,
+    frameInlineSize(box, frame, ctx),
+  );
   const across = box.contentWidth;
   // laid out already, at this inline size, for its root's width to be
   // found from (`framedWidth`), and by nothing since
@@ -5957,6 +5962,47 @@ function frameGiven(box: Box): number | null {
     }
   }
   return null;
+}
+
+/**
+ * A frame's inline size within its root's `min-height` and `max-height`
+ * where either is a size of its content (`limitedByContent`): its content
+ * down the page is what the frame holds along its lines, at its narrowest
+ * for `min-content` and at its widest for the rest, which `clampHeight`
+ * has no way to know (WPT's fieldset min-inline-size: a fieldset's UA
+ * `min-inline-size: min-content` is a `min-height` in a vertical one, and
+ * a vertical fieldset `height: 0` came out 0 tall).
+ */
+function limitedByFrame(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  inline: number,
+): number {
+  const style = box.style;
+  if (!limitedByContent(style)) return inline;
+  const of = (keyword: ContentSize): number => {
+    if (keyword === 'min-content') {
+      if (frame.intrinsicMinContent < 0) {
+        frame.intrinsicMinContent = measureIntrinsicWidth(
+          frame,
+          ctx,
+          MIN_CONTENT_PROBE,
+        );
+      }
+      return frame.intrinsicMinContent;
+    }
+    if (frame.intrinsicMaxContent < 0) {
+      frame.intrinsicMaxContent = measureIntrinsicWidth(frame, ctx, Infinity);
+    }
+    return frame.intrinsicMaxContent;
+  };
+  let out = inline;
+  const most = style.maxHeightKeyword;
+  if (most !== null && most !== 'stretch') out = Math.min(out, of(most));
+  const least = style.minHeightKeyword;
+  if (least !== null && least !== 'stretch') out = Math.max(out, of(least));
+  return out;
 }
 
 /** How wide a frame is laid out, which is how tall its root's content box
@@ -8554,6 +8600,10 @@ function fitsContent(box: Box): boolean {
   if (blockJustify(box) !== null) return true;
   if (box.el === null) return false;
   const n = box.el.name.length;
+  // and a list box, a `<select>` that shows rows, which is as wide as its
+  // options at any display, as a drop-down, a replaced box, is (WPT's
+  // grid-lanes-contain-intrinsic-size-009)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
   return (n === 6 || n === 5) && isButton(box);
 }
 
@@ -9094,7 +9144,23 @@ export function forgetSizes(box: Box): void {
   for (let at: Box | null = box; at; at = at.parent) forgetOne(at);
 }
 
+/** The boxes whose sizes for their life read their containing block's
+ *  width (`leastWidthInside`): a grid's `repeat()` counted to fill a
+ *  percentage `min-width`. They are forgotten with the box they are in. */
+export const READS_CONTAINING_WIDTH = new WeakSet<Box>();
+let readsContainingAny = false;
+
+export function noteReadsContainingWidth(box: Box): void {
+  readsContainingAny = true;
+  READS_CONTAINING_WIDTH.add(box);
+}
+
 function forgetOne(at: Box): void {
+  if (readsContainingAny) {
+    for (const child of at.children) {
+      if (READS_CONTAINING_WIDTH.has(child)) forgetOne(child);
+    }
+  }
   at.intrinsicMinContent = -1;
   at.intrinsicMaxContent = -1;
   PREFERRED.delete(at);
@@ -16722,7 +16788,7 @@ export function relativeOffset(box: Box): [number, number] {
  * `left: 5%` on an item of a 200px column of a 600px grid moved it 30px,
  * where it moves 10.
  */
-function relativeWidthBase(box: Box): number {
+export function relativeWidthBase(box: Box): number {
   const parent = box.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {

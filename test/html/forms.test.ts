@@ -271,6 +271,24 @@ metric(
   },
 );
 
+test('a block-level list box is as wide as its own size, at any display', async () => {
+  // A <select> that shows rows is as wide as its options, block-level or
+  // not, as Chromium sizes it; at display: block or grid-lanes it filled
+  // its line (WPT's grid-lanes-contain-intrinsic-size-009)
+  const widths: number[] = [];
+  for (const display of ['inline-block', 'block', 'grid-lanes']) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><select id="s" multiple style="' +
+        `display:${display};contain:size;contain-intrinsic-size:55px 66px;` +
+        'padding:0"></select>',
+      400,
+    );
+    widths.push(boxOf(view(node), 's').width);
+  }
+  assert.strictEqual(widths[0], 57);
+  assert.deepStrictEqual(widths, [57, 57, 57]);
+});
+
 test('an empty editing host is a line tall', async () => {
   // Blink and Gecko give an editing host a line for its caret where it
   // holds nothing (WPT's css-ui/caret-shape-underscore-empty-001)
@@ -4783,6 +4801,53 @@ test('a range holds what Chromium makes of its attributes', async () => {
 });
 
 metric(
+  "a range with a list draws a tick at each of its suggestions, where the thumb's centre is for that value",
+  async () => {
+    // html/semantics/forms/the-input-element/range-tick-marks-0*: each
+    // enabled option of the datalist `list` names whose value is a number
+    // between min and max, and nothing for a range with no list
+    await rangesIn(
+      '<input id="a" type="range" min="-100" max="100" list="p">' +
+        '<input id="b" type="range" min="-40" max="40" list="p">' +
+        '<input id="c" type="range">' +
+        '<datalist id="p"><option value="0"><option value="-30">' +
+        '<option value="30"><option value="50"><option value="x">' +
+        '<option value="20" disabled></datalist>',
+    );
+    const ticks = (slider: DrawnNode) => {
+      const box = slider.getClientRects()[0];
+      return slider
+        .parent!.children.filter((n) => n !== slider)
+        .map((n) => (n as DrawnNode).getClientRects()[0])
+        .map((r) => {
+          assert.strictEqual(r.width, 1);
+          assert.ok(r.y >= box.y + box.height / 2, 'under the track');
+          return r.x + 0.5 - box.x;
+        })
+        .sort((x, y) => x - y);
+    };
+    /** Where the thumb's centre is at each share of the way, within the
+     *  half pixel the layout's grid takes. */
+    const at = (slider: DrawnNode, ...shares: number[]) => {
+      const width = slider.getClientRects()[0].width;
+      const got = ticks(slider);
+      assert.strictEqual(got.length, shares.length, `ticks at ${got}`);
+      shares.forEach((share, i) => {
+        const want = 8 + share * (width - 16);
+        assert.ok(Math.abs(got[i] - want) <= 0.5, `${got[i]} for ${want}`);
+      });
+    };
+    const [a, b, c] = sliders();
+    at(a, 0.35, 0.5, 0.65, 0.75);
+    at(b, 0.125, 0.5, 0.875); // 50 is past max
+    assert.ok(
+      !c.parent!.children.some((n) => n !== c && !n.children.length),
+      'a range with no list is the slider alone',
+    );
+  },
+);
+
+metric(
   'a drag moves a range as a browser does, an input as it goes and a change where it ended somewhere else',
   async () => {
     const r = await rangesIn(
@@ -5956,6 +6021,33 @@ metric(
   },
 );
 
+test("a customizable select's ::checkmark and ::picker-icon read as their own styles, a script's animation of them in it", async () => {
+  // WPT's customizable-select/checkmark-animation: getComputedStyle with
+  // either answered the element's own style, and an effect of either was
+  // handed to nothing
+  const page = await scriptedPage(
+    '<style>select,::picker(select){appearance:base-select}</style>' +
+      '<select id="s"><option id="o" selected>option</option></select>' +
+      '<script>' +
+      'const k = [{color: "rgb(0, 100, 200)"}, {color: "rgb(200, 0, 100)"}];' +
+      'const cs = (e, p) => getComputedStyle(e, p);' +
+      'const r = [cs(o, "::checkmark").content, cs(s, "::picker-icon").display];' +
+      'o.animate(k, {pseudoElement: "::checkmark", duration: 2, delay: -1});' +
+      's.animate(k, {pseudoElement: "::picker-icon", duration: 2, delay: -1});' +
+      'r.push(cs(o, "::checkmark").color, cs(s, "::picker-icon").color, cs(o).color);' +
+      'console.log("R " + r.join(" | "));' +
+      '</script>',
+  );
+  const [content, display, mark, icon, own] = (await page.until('R')).split(
+    ' | ',
+  );
+  assert.strictEqual(content, '"\u2713" / ""');
+  assert.strictEqual(display, 'block');
+  assert.strictEqual(mark, 'rgb(100, 50, 150)');
+  assert.strictEqual(icon, 'rgb(100, 50, 150)');
+  assert.notStrictEqual(own, 'rgb(100, 50, 150)', 'the option is not animated');
+});
+
 metric(
   'a drop-down at appearance: base-select is its button and its picker, which a press opens, an option picks and a press elsewhere shuts',
   async () => {
@@ -6215,4 +6307,30 @@ metric("a select's text-transform sizes it and is what it shows", async () => {
   )._controls;
   const cap = rects.find((r) => r.element.attribs.id === 'cap')!;
   assert.strictEqual(cap.textTransform, 'capitalize');
+});
+
+test("a list box's rows are its options, and text it or an optgroup holds outside one is no row", async () => {
+  // HTML 15.5.15 (WPT's css-display/select-4-option-optgroup-display-none)
+  const { node } = await render(
+    '<select size="4">loose<optgroup label="g">stray<option>kept</option></optgroup></select>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(text.includes('kept'), text);
+  assert.ok(!text.includes('loose'), text);
+  assert.ok(!text.includes('stray'), text);
+});
+
+test("a text field's line-height below normal is used as normal", async () => {
+  // HTML's text entry widgets (WPT's input-line-height): a field the page
+  // drew set its text in a line 40px tall under a 60px font
+  const { node } = await render(
+    '<style>input{font-size:60px;width:240px;appearance:none}</style>' +
+      '<input id="small" value="text" style="line-height:40px">' +
+      '<input id="normal" value="text">' +
+      '<input id="large" value="text" style="line-height:120px">',
+  );
+  const el = view(node);
+  const h = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(h('small'), h('normal'), 'no shorter than normal');
+  assert.ok(h('large') > h('normal'), 'and a larger one is its own');
 });

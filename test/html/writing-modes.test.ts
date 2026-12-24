@@ -27,6 +27,7 @@ import {
   render2x,
   renderScrolled,
   renderWithBytes,
+  scriptedPage,
   snapshot,
   bytesApart,
   treeOf,
@@ -3087,3 +3088,36 @@ metric(
     assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );
+
+test("a modal dialog in a vertical root element's frame keeps the page's axes, centred in the viewport at the size its style gives", async () => {
+  // a box in the top layer is laid out against the viewport and drawn in
+  // the page's axes (WPT's dialog centering): its style was turned into
+  // the frame's, a 20 by 10 dialog came out 10 by 20, and in vertical-rl
+  // it was mirrored about the frame
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const p = await scriptedPage(
+      `<style>html{writing-mode:${mode}}dialog{border:none;padding:0;max-width:initial;max-height:initial;width:20px;height:10px}</style>` +
+        '<div><dialog>X</dialog></div><script>' +
+        'const d = document.querySelector("dialog"); d.showModal();' +
+        'requestAnimationFrame(() => { const r = d.getBoundingClientRect();' +
+        '  console.log("R " + [r.left - (innerWidth - 20) / 2, r.width, r.height].join(" ")); });' +
+        '</script>',
+    );
+    assert.strictEqual(await p.until('R'), '0 20 10', mode);
+  }
+});
+
+test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {
+  // its content down the page is what its frame holds along its lines
+  // (WPT's fieldset min-inline-size): a vertical box `height: 0` came out
+  // 0 tall whatever its `min-height` said
+  const p = await scriptedPage(
+    '<style>fieldset,.d{width:0;height:0;writing-mode:vertical-lr;margin:0;padding:0;border:0}' +
+      '.d{min-inline-size:min-content}.in{width:100px;height:100px}</style>' +
+      '<fieldset id="f"><div class="in"></div></fieldset>' +
+      '<div class="d" id="d"><div class="in"></div></div>' +
+      '<script>const h = (id) => getComputedStyle(document.getElementById(id)).height;' +
+      'console.log("R " + h("f") + " " + h("d"));</script>',
+  );
+  assert.strictEqual(await p.until('R'), '100px 100px');
+});
