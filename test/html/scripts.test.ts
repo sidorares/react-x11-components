@@ -1398,6 +1398,29 @@ test("a frame in a frame's document with no script is referred by that document,
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
 });
 
+test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
+  // a document's URL is its own (WPT's the-window-object/Window-document)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var first = f.contentDocument, before = first.URL;' +
+      'f.onload = function () {' +
+      "  document.getElementById('out').textContent = [before, first.URL, f.contentDocument.URL.split('/').pop(), first !== f.contentDocument].join('|');" +
+      '};' +
+      'f.src = "b.html";' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank|about:blank|b.html|true',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
   // HTML 13.2.7 and 8.1.8.1: WPT's multiple-globals/context-for-* start from
   // a frame's `<body onload="top.go()">`, which nothing ever ran

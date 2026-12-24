@@ -35271,6 +35271,9 @@ export function installDom(
 
   // --- the document --------------------------------------------------------------
 
+  /** The URL each frame's document this realm runs was last read at while
+   *  it was its frame's (`Document.URL`). */
+  const DOCUMENT_URLS = new WeakMap<object, string>();
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
@@ -35440,10 +35443,20 @@ export function installDom(
       if (this._blank) return 'about:blank';
       if (this._ownUrl !== undefined) return this._ownUrl;
       // a frame's document this realm runs is at the frame's address: its
-      // first `about:blank`, or what it loaded
+      // first `about:blank`, or what it loaded — while it is the frame's
+      // document, and where it was after that, as a document's URL is its
+      // own (WPT's Window-document: the initial `about:blank` read the
+      // address the frame went on to)
       if (this !== document) {
         const frame = Number(call('frameElement', this._id));
-        if (frame) return String(call('frameLocation', frame));
+        if (frame) {
+          if (Number(call('frameDocument', frame)) !== this._id) {
+            return DOCUMENT_URLS.get(this) ?? 'about:blank';
+          }
+          const url = String(call('frameLocation', frame));
+          DOCUMENT_URLS.set(this, url);
+          return url;
+        }
       }
       return String(call('location'));
     }
