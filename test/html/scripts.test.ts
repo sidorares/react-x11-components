@@ -22080,22 +22080,24 @@ test('what content-visibility: auto skips is visible to checkVisibility but wher
 test('a CSS animation in what content-visibility skips tells no event and holds its finish till it is shown', async () => {
   // CSS Containment 2, 4.1, as Chromium has it (WPT's animation-display-
   // lock): what animates there is not updated, so its events wait and its
-  // finished does not resolve with the passage of time, where they ran on
+  // finished does not resolve with the passage of time, where they ran on.
+  // Written once the end and the finish have both come, not 300ms after
+  // it is shown, which a slow runner did not tell them in
   const doc = await hosted(
     '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
       '#t { animation: f 100ms linear }</style>' +
       '<div id="c" style="contain: style layout paint"><div id="t">t</div></div>' +
       '<p id="out"></p><script>' +
       'var said = [], t = document.getElementById("t"), c = document.getElementById("c");' +
-      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility) });' +
+      'var out = function () { if (said.length === 3) document.getElementById("out").textContent = said.join("|") };' +
+      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility); out() });' +
       'var a = t.getAnimations()[0];' +
-      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility) });' +
+      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility); out() });' +
       'a.ready.then(function () {' +
       '  c.style.contentVisibility = "hidden";' +
       '  setTimeout(function () {' +
       '    said.push("hidden");' +
       '    c.style.contentVisibility = "visible";' +
-      '    setTimeout(function () { document.getElementById("out").textContent = said.join("|") }, 300);' +
       '  }, 300);' +
       '});' +
       '</script>',
