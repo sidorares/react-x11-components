@@ -30,6 +30,7 @@ import {
   flatParentOf,
   imageUrlOf,
   isElement,
+  isForeign,
   isCheckable,
   isDropDown,
   baseSelectOf,
@@ -5117,6 +5118,12 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // what a list box holds is in the slot of its user agent's shadow tree,
+    // whose style is what an element in it inherits (`selectSlotStyle`)
+    const slotted =
+      owner === node && owner.name === 'select' && !isForeign(owner)
+        ? this._options.cascade.selectSlotStyle(parentStyle)
+        : null;
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
@@ -5138,7 +5145,14 @@ class Builder {
         continue;
       }
       if (!isElement(child)) continue;
-      this._element(child, into, parentStyle, inFlex, parentKey, onlyColumns);
+      this._element(
+        child,
+        into,
+        slotted ?? parentStyle,
+        inFlex,
+        parentKey,
+        onlyColumns,
+      );
     }
     if (held?.length) {
       this._detailsContent(owner!, held, into, parentStyle, inFlex);

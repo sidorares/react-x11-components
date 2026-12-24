@@ -5137,6 +5137,17 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
 
+**What a `<select>` or a `<details>` holds inherits from the slot of its
+user agent's shadow tree** (`slotStyleAbove`, whatwg/html#3748): a select's
+is `display: contents` over the select's inherited half
+(`Cascade.selectSlotStyle`), and a details' is its `::details-content` for
+all but its first summary, as the box builder has it (`_detailsContent`).
+Only `inherit` shows the difference, which WPT's rendering/widgets/
+shadow-dom asks of with `all: inherit`. So **anything new that works an
+element's style out from its parent's goes through `slotStyleAbove`**, as
+the build, a restyle in place, a style owed and one an element with no box
+has do, or `inherit` there reads the select's own.
+
 **A slot's fallback while the slot is assigned something has no computed
 style** (`inUsedFallback`, in the host's `computed` op): it is no part of the
 flat tree, so `getComputedStyle` answers nothing for it, as CSSOM has it, and

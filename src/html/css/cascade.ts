@@ -11005,6 +11005,24 @@ export class Cascade {
    * fade in as the dialog opens, run on no clock here.
    */
   /**
+   * The style of the slot a `<select>`'s children are in, in the user
+   * agent's shadow tree (HTML 15.5.15, whatwg/html#3748): `display:
+   * contents`, the select's inherited properties and the rest initial,
+   * which is what a child takes with `inherit`. One for each style of the
+   * select, so what is kept by a parent's style finds it again.
+   */
+  selectSlotStyle(selectStyle: ComputedStyle): ComputedStyle {
+    let slot = this._selectSlots.get(selectStyle);
+    if (!slot) {
+      slot = inherit(selectStyle, this.initial);
+      slot.display = 'contents';
+      this._selectSlots.set(selectStyle, slot);
+    }
+    return slot;
+  }
+  private _selectSlots = new WeakMap<ComputedStyle, ComputedStyle>();
+
+  /**
    * The style of a `<details>`'s `::details-content` (CSS Pseudo 4, 3.4):
    * the box all it holds but its summary is in, which inherits from it —
    * the UA sheet's `display: block`, and `content-visibility: hidden` while
