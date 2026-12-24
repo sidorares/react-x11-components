@@ -74053,9 +74053,45 @@ export function installDom(
     // behind a parent of another's reach each other (WPT's
     // document_domain_access_details)
     const stub = made;
+    // what crosses origins of it as own properties, which the proxy reads
+    // (`windowProxy`'s `across`), as `crossOriginWindow`'s are
+    const crossing: Any = Object.create(null);
+    const value = (v: Any) => ({
+      value: v,
+      enumerable: true,
+      configurable: true,
+    });
+    Object.defineProperties(crossing, {
+      location: {
+        get: () => place,
+        set: (v: Any) => go(v),
+        enumerable: true,
+        configurable: true,
+      },
+      window: { get: () => proxy, enumerable: true, configurable: true },
+      self: { get: () => proxy, enumerable: true, configurable: true },
+      frames: { get: () => proxy, enumerable: true, configurable: true },
+      parent: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      top: {
+        get: () => parentLink?.window,
+        enumerable: true,
+        configurable: true,
+      },
+      postMessage: value(allowed.postMessage),
+      closed: value(false),
+      length: value(0),
+      opener: value(null),
+      close: value(allowed.close),
+      focus: value(allowed.focus),
+      blur: value(allowed.blur),
+    });
     const proxy: Any = windowProxy({
       current: () => (call('siblingGlobal', id) === true ? handed() : null),
-      across: () => stub,
+      across: () => crossing,
       post: () => postAcross(SIBLING + id),
       closed: () => false,
       seen: (key, value, win) =>
