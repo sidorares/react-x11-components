@@ -6274,3 +6274,18 @@ test("a list box's rows are its options, and text it or an optgroup holds outsid
   assert.ok(!text.includes('loose'), text);
   assert.ok(!text.includes('stray'), text);
 });
+
+test("a text field's line-height below normal is used as normal", async () => {
+  // HTML's text entry widgets (WPT's input-line-height): a field the page
+  // drew set its text in a line 40px tall under a 60px font
+  const { node } = await render(
+    '<style>input{font-size:60px;width:240px;appearance:none}</style>' +
+      '<input id="small" value="text" style="line-height:40px">' +
+      '<input id="normal" value="text">' +
+      '<input id="large" value="text" style="line-height:120px">',
+  );
+  const el = view(node);
+  const h = (id: string) => boxOf(el, id).height;
+  assert.strictEqual(h('small'), h('normal'), 'no shorter than normal');
+  assert.ok(h('large') > h('normal'), 'and a larger one is its own');
+});
