@@ -63,6 +63,7 @@ import {
   columned,
 } from './boxes.js';
 import type { Box, ColumnPiece, LineBox, LineText } from './boxes.js';
+import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 
 /** A multicol container's columns: how many, how wide, and the gap. */
 export interface Columns {
@@ -724,9 +725,12 @@ function gather(
   };
   // where each item of a grid ends its area, down the strip
   const areas = gridAreaBottoms(box);
+  // a fieldset's rendered legend, which is in its border (`placeLegend`)
+  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   for (const child of emptyGrid
     ? children.slice().sort((a, b) => a.y - b.y)
     : children) {
+    if (child === legend) continue;
     if (laning) itemsAt.push([child, into.units.length]);
     if (emptyGrid && flows(child)) {
       gridRoom(child.y - Math.max(0, child.marginTop));

@@ -5289,7 +5289,10 @@ function scrollerUntil(
 }
 
 /** A fieldset's rendered legend this layout places (`placeLegend`): one in
- *  a block container across the page, set in no columns. */
+ *  a block container across the page. In a multicol fieldset it is in the
+ *  border and in none of the columns, as Blink sets it in the fieldset and
+ *  its columns in the box inside (WPT's css-multicol/multicol-span-all-
+ *  fieldset-*). */
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
@@ -5298,8 +5301,7 @@ function legendToPlace(box: Box): Box | null {
     // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
     // fieldset's block start and its bottom a `vertical-lr` one's
     // (`legendFlipped`)
-    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box))) &&
-    !style.columns
+    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box)))
       ? renderedLegend(box)
       : null;
   // one whose legend a layout placed before, and none now: its border is

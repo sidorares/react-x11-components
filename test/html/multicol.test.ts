@@ -4128,3 +4128,22 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test("a multicol fieldset's legend is in its border, and in none of its columns", async () => {
+  // WPT's css-multicol/multicol-span-all-fieldset-001: the columns are of
+  // what the fieldset holds under its legend, as Blink sets them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<fieldset style="column-count:3;width:400px">' +
+      '<legend id="l">Legend</legend>' +
+      '<div id="a">block1</div><div>block2</div>' +
+      '<h3 style="column-span:all">spanner</h3><div>block3</div></fieldset>',
+  );
+  const el = view(node);
+  const l = boxOf(el, 'l');
+  const a = boxOf(el, 'a');
+  assert.strictEqual(l.y, 0, 'the legend on the border');
+  assert.ok(l.width < a.width, 'as wide as its text');
+  assert.strictEqual(a.x, l.x, 'block1 in the first column');
+  assert.ok(a.y >= l.y + l.height, 'under the legend');
+});
