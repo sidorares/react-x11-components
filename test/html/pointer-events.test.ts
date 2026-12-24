@@ -792,3 +792,32 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test('a number field refuses a sign it could not hold where it goes', async () => {
+  // as Chromium (WPT's number-invalid-scientific-key-events): a `-` at its
+  // start, and a sign straight after an `e` with none after it, and no
+  // other. A second sign after the `e` made the field invalid
+  const p = await page(
+    '<input id="n" type="number"><script>' +
+      'const n = document.getElementById("n"); n.focus();' +
+      'n.oninput = () => console.log(n.value + "|" + n.validity.valid);' +
+      '</script>',
+  );
+  const LEFT = 0xff51;
+  for (const sym of [0x31, 0x65, 0x2d, 0x31]) await p.key(sym);
+  // after the `e`, where a sign is already: refused
+  await p.key(LEFT);
+  await p.key(LEFT);
+  await p.key(0x2d);
+  // at the start: taken
+  await p.key(LEFT);
+  await p.key(LEFT);
+  await p.key(0x2d);
+  assert.deepEqual(p.log, [
+    '1|true',
+    '|false',
+    '1e-|false',
+    '1e-1|true',
+    '-1e-1|true',
+  ]);
+});
