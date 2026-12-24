@@ -22,6 +22,7 @@ import { encodingOf, loadedEncodings, outputEncoding } from './encoding.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import type { HtmlFile } from './files.js';
+import type { HtmlNavigationSource } from './popups.js';
 import {
   ATTRIBUTE_SPACES,
   HTML_NAMESPACE,
@@ -80,6 +81,15 @@ export interface FormSubmission {
    * one the document is in.
    */
   target: string;
+  /**
+   * The document that sent it, where it opens a window of no opener and a
+   * page's scripts run: its address and referrer policy, which the new
+   * window is referred by (HTML 7.4.2.2), with no `referrer` where the
+   * form said `noreferrer`. A host that opens a tab for it hands it to its
+   * navigation as `navigate`'s `source` is handed, or the window has no
+   * referrer.
+   */
+  source?: HtmlNavigationSource;
 }
 
 /** Where a submission's relative URLs resolve, and the document it leaves. */
