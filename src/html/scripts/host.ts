@@ -16478,6 +16478,20 @@ export class DomHost {
         return this.sandbox !== 0;
       },
     ],
+    // whether a document's sandbox takes away what happens by itself, a
+    // refresh among it (HTML 4.2.5.3, the shared declarative refresh steps:
+    // the sandboxed automatic features flag), of the document the pragma
+    // is in now, wherever it was made
+    [
+      'refreshSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) !== 0
+        );
+      },
+    ],
     // whether a document's sandbox takes its scripts away, which disables
     // scripting for what is in it (HTML 8.1.3, "scripting is disabled")
     [
