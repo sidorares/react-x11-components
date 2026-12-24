@@ -1068,6 +1068,32 @@ test('a customized built-in extends no element whose interface is HTMLUnknownEle
   ]);
 });
 
+test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
+  // HTML 4.13.6: an attribute in a namespace with no prefix, which
+  // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
+  // (WPT's custom-elements/attribute-changed-callback)
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     customElements.define('x-n', class extends HTMLElement {
+       static observedAttributes = ['title'];
+       attributeChangedCallback(n, was, now, ns) { log.push([n, was, now, ns].join(',')); }
+     });
+     var el = document.createElement('x-n');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'one');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'two');
+     el.removeAttributeNS('http://www.w3.org/2000/svg', 'title');
+     console.log('out ' + JSON.stringify(log));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'title,,one,http://www.w3.org/2000/svg',
+    'title,one,two,http://www.w3.org/2000/svg',
+    'title,two,,http://www.w3.org/2000/svg',
+  ]);
+  page.result.unmount();
+});
+
 test('getName() refuses what is no function, and names the definition of one', async () => {
   // HTML 4.13.4: its argument is a CustomElementConstructor, which Web IDL
   // refuses where it is not callable, a name it returned among them (WPT's

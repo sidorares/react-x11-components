@@ -1597,6 +1597,16 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** A view of a frame's document that no window draws, laid out at its
+   *  content box, `width` by `height` CSS pixels, in this view's look: what
+   *  a read of the document is answered from before the frame's own view
+   *  is mounted (`HtmlViewNode.viewlessOf`, `DomHost._viewless`). */
+  viewless(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -8338,6 +8348,10 @@ export class DomHost {
   }
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
+  /** The node each adoption moved into a document, the root of what went
+   *  with it (`_adopt`). */
+  private _adoptedAlone = new WeakMap<AnyNode, Document>();
+
   private _adopt(node: AnyNode, doc: Document): void {
     const old = this._ownerOf(node);
     if (this._custom && old !== doc) {
@@ -8347,6 +8361,7 @@ export class DomHost {
     const forget = (at: AnyNode): void => {
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
+        this._adoptedAlone.delete(kid);
         forget(kid);
       }
       const root = at instanceof Element ? shadowRootOf(at) : null;
@@ -8356,6 +8371,10 @@ export class DomHost {
       }
     };
     forget(node);
+    // the node adopted is out of its parent as it is (DOM 4.5, "adopt"), and
+    // what it holds is adopted with it: which one it was, for the registry
+    // an element takes, its parent's or the document's (`adoptedAlone`)
+    if (old !== doc) this._adoptedAlone.set(node, doc);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
@@ -9375,16 +9394,18 @@ export class DomHost {
         if (node instanceof Text || node instanceof Comment) return node.data;
         if (node instanceof ProcessingInstruction) return node.data;
         if (node === this.document) return null;
-        // `innerText`: what the document draws of it, where it is drawn
-        if (
-          b === 'rendered' &&
-          node instanceof Element &&
-          this._inDocument(node)
-        ) {
-          this.flush();
-          const handle = this._seams.handle as Partial<HandleInternals>;
-          const shown = handle.innerText?.(node);
-          if (typeof shown === 'string') return shown;
+        // `innerText`: what the document draws of it, where it is drawn, by
+        // the view that draws it — a frame's for a frame's document of this
+        // realm's, whose elements read their text content otherwise
+        if (b === 'rendered' && node instanceof Element) {
+          const view = this._inDocument(node)
+            ? this._seams.handle
+            : this._drawing(node);
+          if (view) {
+            this.flush();
+            const shown = (view as Partial<HandleInternals>).innerText?.(node);
+            if (typeof shown === 'string') return shown;
+          }
         }
         return DomUtils.textContent(node);
       },
@@ -10193,6 +10214,7 @@ export class DomHost {
           attributeName: local,
           oldValue: oldValue,
         });
+        this._customExtra(el, local, oldValue, text(d), ns);
         return null;
       },
     ],
@@ -10230,6 +10252,7 @@ export class DomHost {
           attributeName: local,
           oldValue: gone.value,
         });
+        this._customExtra(el, local, gone.value, null, ns);
         return null;
       },
     ],
@@ -10749,6 +10772,15 @@ export class DomHost {
       'shadowRegistryNull',
       function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).registryNull;
+      },
+    ],
+    // whether a node was moved into the document it is in on its own, and
+    // not with what held it (`_adopt`)
+    [
+      'adoptedAlone',
+      function (op, a, b, c, d) {
+        const node = this._node(a);
+        return this._adoptedAlone.get(node) === this._ownerOf(node);
       },
     ],
     // whether the parser has made an element or a root of no registry
@@ -13261,7 +13293,17 @@ export class DomHost {
     [
       'parseDocument',
       function (op, a, b, c, d) {
-        const doc = this._documentOf(text(a));
+        // `Document.parseHTMLUnsafe` and `parseHTML` attach the shadow roots
+        // a template declares, where `DOMParser` and a response attach none
+        // (HTML 8.5.1, "parse HTML from a string")
+        const doc = this._documentOf(
+          text(a),
+          false,
+          false,
+          false,
+          true,
+          d === true,
+        );
         // a document response's bytes were in this (XHR 3.6.9)
         if (typeof c === 'string') this._s.encodings.set(doc, c);
         if (typeof b === 'string') {
@@ -16186,6 +16228,23 @@ export class DomHost {
         return this.frameParent === null;
       },
     ],
+    // what the document's `location` and `URL` show: its address, but for a
+    // `srcdoc` document, which is shown at its parent's address for its base
+    // and its origin (`frames()`) and is at `about:srcdoc` (HTML 4.8.5), with
+    // the fragment it went to
+    [
+      'shownLocation',
+      function () {
+        const frame = this._frameOf.get(this.document);
+        if (!frame || this._frameAt.get(frame) !== 'about:srcdoc') {
+          return this.url;
+        }
+        const hash = this.url.indexOf('#');
+        return hash < 0
+          ? 'about:srcdoc'
+          : `about:srcdoc${this.url.slice(hash)}`;
+      },
+    ],
     [
       'opaqueSrcdoc',
       function (op, a, b, c, d) {
@@ -18245,6 +18304,21 @@ export class DomHost {
 
   /** What happened to each element in `node` that may be a custom
    *  element, noted for the facade, as `kind` and its id and `more`. */
+  /** An attribute `EXTRA_ATTRIBUTES` holds set or taken away, which a
+   *  custom element hears of as of any (HTML 4.13.6): `_changed`, which
+   *  tells the rest, is not asked of one. */
+  private _customExtra(
+    el: Element,
+    local: string,
+    oldValue: string | null,
+    value: string | null,
+    ns: string,
+  ): void {
+    if (this._custom && this._customCandidate(el)) {
+      this._custom.log.push(['t', this.idOf(el), local, oldValue, value, ns]);
+    }
+  }
+
   private _customLog(
     kind: 'c' | 'd' | 'a' | 'u' | 'm',
     node: AnyNode,
@@ -18822,7 +18896,61 @@ export class DomHost {
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
-    return this._s.drawn.get(at as Document) ?? null;
+    return this._s.drawn.get(at as Document) ?? this._viewless(at);
+  }
+
+  /** The views no window draws, by the frame's document each is of, and
+   *  the content box each was laid out at (`_viewless`). */
+  private _viewlessViews = new Map<
+    Document,
+    { view: HtmlHandle; width: number; height: number }
+  >();
+
+  /**
+   * What a read of a frame's document of this realm's is answered from
+   * where no view draws it yet: a page that makes a frame and measures in
+   * its `about:blank`, or writes into it, in the same task finds it laid out
+   * and not unrendered, as a browser lays it out for the read (WPT's
+   * shadow-dom/untriaged/styles, which make a frame and read `offsetTop` in
+   * it at once). A view of the document laid out at the frame's content box
+   * in the page's look (`HtmlViewNode.viewlessOf`), made at the first read
+   * and kept until the document changes, the frame's size moves or the
+   * frame's own view mounts, so a frame that has a view, and one nothing
+   * reads, costs nothing. Null for anything but a frame's document of this
+   * realm's that is shown, in a frame that has a box.
+   */
+  private _viewless(at: AnyNode): HtmlHandle | null {
+    if (!(at instanceof Document) || at instanceof ShadowRoot) return null;
+    if (at === this.document || this._s.realms.has(at)) return null;
+    const frame = this._frameOf.get(at);
+    if (!frame || this._s.frames.get(frame) !== at) return null;
+    if (!this._inShownDocument(frame)) return null;
+    // a frame with no box lays nothing out, in a browser as here: its
+    // document is unrendered, as a `display: none` frame's is
+    this.flush();
+    const around = this._drawing(frame) ?? this._seams.handle;
+    if (!around.elementRect(frame)) return null;
+    const size = this._frameSize(at);
+    const kept = this._viewlessViews.get(at);
+    if (kept && kept.width === size.width && kept.height === size.height) {
+      return kept.view;
+    }
+    const view =
+      this._seams.handle.viewless?.(
+        at,
+        size,
+        this._documentBase(at),
+        this.encodingOfDocument(at),
+      ) ?? null;
+    if (view) this._viewlessViews.set(at, { view, ...size });
+    else this._viewlessViews.delete(at);
+    return view;
+  }
+
+  /** A frame's document's view mounted, or the document changed: the view
+   *  no window draws that stood in for it goes (`_viewless`). */
+  dropViewless(doc: Document): void {
+    this._viewlessViews.delete(doc);
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -19285,6 +19413,9 @@ export class DomHost {
       return;
     }
     this._s.foreignChanges += 1;
+    // what stood in for a view, which no change reaches, is made again at
+    // the next read (`_viewless`)
+    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -23305,13 +23436,14 @@ export class DomHost {
     live = false,
     srcdoc = false,
     scripting = true,
+    declarative = document,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
     const tree = this._htmlTree(
       markup,
       document && live,
-      document,
+      declarative,
       document && scripting,
     );
     const doc = new Document([]);

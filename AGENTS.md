@@ -2886,6 +2886,11 @@ one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
 
+**A picker shuts when its select comes to be the other kind**, a
+customizable drop-down for a native one or the other way round, by a
+change of its own `appearance` or its `::picker(select)`'s
+(`pickerBase`): what drew it is gone.
+
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
 them, and HTML's range differs from an application's in every one: a press
@@ -8665,6 +8670,10 @@ scroll at a document's load does not yet.
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
   was kept as the address to load and fetched, and the frame showed an
   error page of no origin the page could read.
+  A srcdoc document's realm is at its parent's address, which is its base
+  and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
+  as its location or `URL` asks `shownLocation`, and what resolves or
+  checks an origin asks `location`**.
 - **A frame's document in a realm of its own is shown before the page's
   `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
   frame's `load` in the page, then its `pageshow`, as every browser orders
@@ -10170,6 +10179,23 @@ not before. Three things are load-bearing:
   told with all it holds. Told, the records of a webmail page building
   thirty messages apart passed what a change is told as (`CHANGES_TOLD`),
   and every page of messages styled the whole document again.
+- **A read of a frame's document before its view mounts is answered by a
+  view no window draws** (`_viewless`, `HtmlViewNode.viewlessOf`). A frame's
+  view is React's, a render after the frame went in, so a page that makes a
+  frame and measures in its `about:blank` in the same task read it as
+  unrendered: `offsetTop` 0 and `innerText` its text content (WPT's
+  shadow-dom/untriaged/styles). `_drawing` falls back, for a frame's
+  document of this realm's in a frame that has a box, to a detached
+  `HtmlViewNode` of the document at the frame's content box, in the page's
+  look and through its resources, with none of its callbacks. It is made at
+  the first read, so a page of frames nothing reads makes none, and goes
+  once the document changes, the frame's size moves or the frame's view
+  mounts (`dropViewless`). So **anything new that reads a frame's document
+  asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
+  unrendered, and **anything new a frame's view is handed that changes what
+  it lays out is handed in `viewlessOf` too**, or the two come apart:
+  `test/html/frame-viewless.test.ts` holds a read before the view to one
+  after it, over generated documents.
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by
