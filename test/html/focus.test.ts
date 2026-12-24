@@ -1473,6 +1473,39 @@ metric(
   },
 );
 
+metric(
+  'the option a customizable drop-down’s picker focuses as it opens is ringed where the keyboard opened it and not where a script did',
+  async () => {
+    // WPT's select-appearance-fallback-*: a script's showPicker() after a
+    // press opens the picker with its selected option focused and no ring
+    // round it, as Chrome draws it; Enter on the select rings it
+    const { el, focused } = await renderBetween(
+      '<style>.b,.b::picker(select){appearance:base-select}</style>' +
+        '<select class="b" id="d"><option id="oa" selected>Apple</option>' +
+        '<option id="ob">Banana</option></select>',
+    );
+    const settle = async () => {
+      for (let i = 0; i < 5; i++) await act();
+    };
+    const select = [...elementsIn(el.document as unknown as DocElement)].find(
+      (e) => e.attribs.id === 'd',
+    )!;
+    await act(async () => {
+      assert.ok(el.interactive!.showPicker(select), 'a script opens it');
+    });
+    await settle();
+    assert.strictEqual(focused(), 'oa', 'the selected option has the focus');
+    assert.strictEqual(outlineOf(el, 'oa')[0], 'none', 'and no ring');
+    await userEvent.key(XK_ESCAPE);
+    await settle();
+    assert.strictEqual(focused(), 'd');
+    await userEvent.key(XK_RETURN);
+    await settle();
+    assert.strictEqual(focused(), 'oa', 'Enter opens it, the option focused');
+    assert.strictEqual(outlineOf(el, 'oa')[0], 'auto', 'and ringed');
+  },
+);
+
 /** A carousel of three slides between two links, its markers in a group
  *  after it, or before it, in a mode. */
 function markerCarousel(group: string): string {
