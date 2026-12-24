@@ -1220,6 +1220,27 @@ test('all in a declaration block sets every property it covers, and reads as its
   ]);
 });
 
+test('insertRule refuses a selector whose namespace prefix the sheet does not declare', async () => {
+  // CSS Namespaces 3, 5: such a rule is invalid, and a sheet's parse drops
+  // it (WPT's css/cssom/at-namespace); `*|`, `|`, `|=` and a declared
+  // prefix stand
+  const out = await inPage(
+    '<style id="a">@namespace svg url(http://www.w3.org/2000/svg); div {}</style>',
+    `var a = document.getElementById('a').sheet;
+     function name(text) { try { a.insertRule(text, a.cssRules.length); return 'ok'; } catch (e) { return e.name; } }
+     return ['myhtml|div {}', '[x|a] {}', 'svg|rect {}', '*|div {}', '|div {}', '[a|=b] {}', '[title="a|b"] {}'].map(name);`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'SyntaxError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+  ]);
+});
+
 test('an @import and a @namespace are rules only where CSS lets them stand, and insertRule keeps them there', async () => {
   // CSSOM 6.4.2 and 6.4.3: WPT's at-namespace, insertRule-import-no-index,
   // delete-namespace-rule-when-child-rule-exists, nested-import-namespace-
