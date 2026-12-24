@@ -2354,6 +2354,39 @@ test('a 101 to a request that asked for no upgrade is the response, with no body
   await assert.rejects(get('/103'), 'a 103 and then no response');
 });
 
+test("an assertion undici's parser fails on a 101 it did not ask for is a parse failure, whatever its message says", async () => {
+  // Node 24's undici asserts with no message, so the error says only
+  // `false == true`, and its stack names the parser's `onUpgrade`: taken
+  // for no parse failure, the 101 test above failed on Node 24 alone
+  const { parseFailed } = await import('../../src/html/lenient-http.js');
+  const failure = (message: string, stack: string) => {
+    const cause = Object.assign(new Error(message), {
+      code: 'ERR_ASSERTION',
+      stack,
+    });
+    return Object.assign(new TypeError('fetch failed'), { cause });
+  };
+  assert.ok(
+    parseFailed(
+      failure(
+        'false == true',
+        'AssertionError: false == true\n    at Parser.onUpgrade (node:internal/deps/undici/undici:7616:9)',
+      ),
+    ),
+    "Node 24's",
+  );
+  assert.ok(
+    parseFailed(failure('assert(upgrade)', 'AssertionError')),
+    'one that names the upgrade',
+  );
+  assert.ok(
+    !parseFailed(
+      failure('false == true', 'AssertionError\n    at Parser.onBody'),
+    ),
+    'and another assertion is not',
+  );
+});
+
 test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
   // whatwg/fetch#883, as every browser does it: WPT's
   // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
