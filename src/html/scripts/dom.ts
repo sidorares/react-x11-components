@@ -42823,6 +42823,33 @@ export function installDom(
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null ? 'Object' : tag;
   };
+  /** An error's own `stack`, where it is a string: a data property, or the
+   *  accessor V8 gives an error (HTML 2.7.3, StructuredSerialize, which
+   *  keeps it as an implementation-defined property). */
+  const errorStackOf = (value: Any): string | undefined => {
+    const d = Object.getOwnPropertyDescriptor(value, 'stack');
+    if (!d) return undefined;
+    let stack: unknown;
+    if ('value' in d) stack = d.value;
+    else if (d.get) {
+      try {
+        stack = Reflect.apply(d.get, value, []);
+      } catch {
+        return undefined;
+      }
+    }
+    return typeof stack === 'string' ? stack : undefined;
+  };
+  /** `stack` on what a clone made, as an error's own is. */
+  const setStack = (out: Any, stack: string | undefined): void => {
+    if (stack === undefined) return;
+    Object.defineProperty(out, 'stack', {
+      value: stack,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  };
   const sharedBody = (init: Any): boolean =>
     typeof init === 'object' &&
     init !== null &&
@@ -47094,9 +47121,12 @@ export function installDom(
       seen.set(value, out);
       return out;
     }
-    // and a `DOMException`, by its name and message (WebIDL 3.14.1)
-    if (value instanceof DOMException) {
-      out = new DOMException(value.message, value.name);
+    // and a `DOMException`, by its name and message (WebIDL 3.14.1), and
+    // its stack; another realm's of the page's, a same-origin frame's, by
+    // its tag
+    if (value instanceof DOMException || tag === 'DOMException') {
+      out = new DOMException(str(value.message), str(value.name));
+      setStack(out, errorStackOf(value));
       seen.set(value, out);
       return out;
     }
@@ -47279,9 +47309,7 @@ export function installDom(
           enumerable: false,
         });
       }
-      const stack = Object.prototype.hasOwnProperty.call(value, 'stack')
-        ? value.stack
-        : undefined;
+      const stack = errorStackOf(value);
       if (typeof stack === 'string') {
         Object.defineProperty(out, 'stack', {
           value: stack,
@@ -48169,12 +48197,13 @@ export function installDom(
           e: [...Set.prototype.values.call(v)].map((x) => walk(x)),
         };
       }
-      if (v instanceof DOMException) {
+      if (v instanceof DOMException || tag === 'DOMException') {
         return {
           i: index,
           t: 'DE',
           en: str(v.name),
           m: str(v.message),
+          k: errorStackOf(v),
           qq: v instanceof QuotaExceededError ? v.quota : null,
           qr: v instanceof QuotaExceededError ? v.requested : null,
         };
@@ -48189,14 +48218,14 @@ export function installDom(
         };
         const name = v.name;
         const message = own('message');
-        const stack = own('stack');
+        const stack = errorStackOf(v);
         const cause = own('cause');
         return {
           i: index,
           t: 'E',
           en: NATIVE_ERRORS.has(name) ? name : 'Error',
           m: message ? str(message.value) : undefined,
-          k: typeof stack?.value === 'string' ? stack.value : undefined,
+          k: stack,
           c: cause ? walk(cause.value) : undefined,
           hc: !!cause,
         };
@@ -48589,6 +48618,7 @@ export function installDom(
                   ...(v.qr !== null && { requested: v.qr }),
                 })
               : new DOMException(str(v.m), str(v.en));
+          if (typeof v.k === 'string') setStack(out, v.k);
           break;
         case 'P':
           out = Object(make(v.v));
