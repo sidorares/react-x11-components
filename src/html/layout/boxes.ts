@@ -4995,7 +4995,23 @@ class Builder {
     const cascade = this._options.cascade;
     const anonymous = anonymousStyles(cascade.initial);
     fixUp(rootBox, anonymous);
-    for (const box of this._transposed) transposeSubgrid(box);
+    for (const box of this._transposed) {
+      transposeSubgrid(box);
+      // what the fix-up wrapped of its text is an item in its writing mode,
+      // which is orthogonal to the axes it is laid out in, as its own
+      // items are
+      for (const child of box.children) {
+        if (
+          !child.el &&
+          !child.pseudo &&
+          child.kind === 'block' &&
+          child.style.writingMode !== 'horizontal-tb' &&
+          !this._orthogonal.includes(child)
+        ) {
+          this._orthogonal.push(child);
+        }
+      }
+    }
     const later = this._turnBack.size ? new Set(this._turnBack.keys()) : null;
     for (const box of this._orthogonal) {
       makeFrame(

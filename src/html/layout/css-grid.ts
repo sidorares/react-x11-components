@@ -2107,12 +2107,7 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
   const n = across ? item.cols : item.rows;
   const at = across ? item.col : item.row;
   // across, its start is its right in a grid that runs right to left
-  const [edgeBefore, edgeAfter] = across
-    ? inlineEdges(box)
-    : [
-        box.marginTop + box.borderTop + box.padTop,
-        box.marginBottom + box.borderBottom + box.padBottom,
-      ];
+  const [edgeBefore, edgeAfter] = across ? inlineEdges(box) : blockEdges(box);
   const style = box.style;
   const gap = across
     ? style.columnGapNormal
@@ -2174,11 +2169,16 @@ function subgridRowEdges(
 ): [before: number, after: number, half: number] {
   const style = box.style;
   const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
-  return [
-    box.marginTop + box.borderTop + box.padTop,
-    box.marginBottom + box.borderBottom + box.padBottom,
-    (gap - sub.gap) / 2,
-  ];
+  return [...blockEdges(box), (gap - sub.gap) / 2];
+}
+
+/** A subgrid's margin, border and padding at the start and at the end of
+ *  its own rows: its top and its bottom, or its bottom and its top where
+ *  its rows run up (`ROWS_UP`). */
+function blockEdges(box: Box): [number, number] {
+  const top = box.marginTop + box.borderTop + box.padTop;
+  const bottom = box.marginBottom + box.borderBottom + box.padBottom;
+  return ROWS_UP.has(box) ? [bottom, top] : [top, bottom];
 }
 
 /**
@@ -2301,13 +2301,7 @@ export function fromParent(
   if (!placed?.sizes.length) return null;
   const { sizes, at } = placed;
   const n = sizes.length;
-  const [before, after] =
-    dir === 'x'
-      ? inlineEdges(box)
-      : [
-          box.marginTop + box.borderTop + box.padTop,
-          box.marginBottom + box.borderBottom + box.padBottom,
-        ];
+  const [before, after] = dir === 'x' ? inlineEdges(box) : blockEdges(box);
   const size = Math.max(0, at[n - 1] + sizes[n - 1] - before - after);
   const half = (gap - axis.gap) / 2;
   const out = { sizes: [] as number[], at: [] as number[], size };
