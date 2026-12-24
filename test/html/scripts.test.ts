@@ -15299,6 +15299,31 @@ test('an inert dialog takes no focus as it shows, and a modal one takes it from 
   assert.equal(doc.text('out'), 'o body', doc.logs.join('\n'));
 });
 
+test("a control the parser makes in an open element a script moved out of its form is the form's, and none's where the element left the document", async () => {
+  // HTML 13.2.6.1, "create an element for the token", step 12 (WPT's
+  // parser-reparented-open-element): the form element pointer's form, where
+  // the intended parent is in its tree. The moved one had no form
+  const doc = await hosted(
+    `<form id="f1"><div id="moved"><script>document.body.appendChild(document.getElementById("moved"));</script>` +
+      `<input id="i1" name="i1"></div></form>` +
+      `<form id="f2"><div id="gone"><script>document.getElementById("gone").remove();</script>` +
+      `<input id="i2"></div></form>` +
+      `<p id="out"></p><script>
+         const f1 = document.getElementById('f1');
+         const i1 = document.getElementById('i1');
+         document.getElementById('out').textContent = [
+           f1.contains(i1),
+           i1.form === f1,
+           f1.elements.length,
+           f1.elements.namedItem('i1') === i1,
+           document.getElementById('f2').elements.length,
+         ].join(' ');
+       </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
