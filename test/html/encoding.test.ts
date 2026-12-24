@@ -718,6 +718,25 @@ scripted('a document a host says nothing of is UTF-8', async () => {
 });
 
 scripted(
+  "a link in a document of the page's but none it shows resolves its query in that document's encoding",
+  async () => {
+    const p = await page(
+      LOG +
+        'var d = new Document();' +
+        'var a = d.createElementNS("http://www.w3.org/1999/xhtml", "a");' +
+        'a.href = "http://example.org/?\\u00e4";' +
+        'var b = document.createElement("a"); b.href = "http://example.org/?\\u00e4";' +
+        'log("href", a.href, b.href);',
+      { charset: 'windows-1252' },
+    );
+    assert.equal(
+      await p.until('href|'),
+      'http://example.org/?%C3%A4|http://example.org/?%E4',
+    );
+  },
+);
+
+scripted(
   'a TextDecoder takes every label, and answers with the name in lower case',
   async () => {
     const p = await page(
