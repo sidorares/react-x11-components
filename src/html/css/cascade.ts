@@ -9513,6 +9513,11 @@ export class Cascade {
     return key;
   }
 
+  /** An element that stands for another while it is matched, and that
+   *  other, which its rules' container queries are asked of: a cue's
+   *  object for its video (`cueNodeStyleFor`). */
+  private _containerStand: [Element, Element] | null = null;
+
   /** Whether a rule's `@container` blocks all hold for `el`: one query of
    *  each block's list. */
   private _containersHold(
@@ -9520,6 +9525,8 @@ export class Cascade {
     el: Element,
     self: boolean,
   ): boolean {
+    const stand = this._containerStand;
+    if (stand && stand[0] === el) el = stand[1];
     for (const queries of blocks) {
       let any = false;
       for (const query of queries) {
@@ -11291,7 +11298,15 @@ export class Cascade {
     try {
       const index = this._pseudo['cue-node'];
       const candidates: Candidate[] = [];
-      if (index.size > 0) this._matchInto(index, node, candidates);
+      // the stand-in for the cue's object is in no tree, and its rule's
+      // container queries are the video's, as `::cue`'s are (WPT's
+      // container-for-cue)
+      this._containerStand = [node, el];
+      try {
+        if (index.size > 0) this._matchInto(index, node, candidates);
+      } finally {
+        this._containerStand = null;
+      }
       if (styles.length) this._embeddedInto(styles, node, false, candidates);
       candidates.sort(byCascade);
       return this._computeStyle(
