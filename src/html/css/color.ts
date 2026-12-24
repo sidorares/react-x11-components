@@ -2057,6 +2057,8 @@ export interface PaletteColors {
   borderColor: string;
   mutedColor: string;
   colorScheme: 'light' | 'dark';
+  /** What the selection is lit in, which `Highlight` is (`RootLook`). */
+  selection?: string;
 }
 
 /** Which of the palette's colours each system colour is: the window's
@@ -2072,6 +2074,8 @@ const FROM_PALETTE: Record<string, keyof PaletteColors> = {
   fieldtext: 'color',
   graytext: 'mutedColor',
   linktext: 'linkColor',
+  // the selection's own, as a browser lights it in `Highlight`
+  highlight: 'selection',
 };
 
 /**
@@ -2089,7 +2093,7 @@ export function systemColorTable(
   const pairOf = (name: string): string => {
     const pair = [...SYSTEM_COLORS[name]];
     const token = palette && FROM_PALETTE[name];
-    if (token) pair[own] = palette[token] as string;
+    if (token && palette[token]) pair[own] = palette[token] as string;
     return `light-dark(${pair[0]}, ${pair[1]})`;
   };
   for (const name of Object.keys(SYSTEM_COLORS)) table.set(name, pairOf(name));

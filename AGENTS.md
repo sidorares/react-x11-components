@@ -2341,6 +2341,11 @@ widget draws in reads its colours from the theme in force, or from
 `fieldChrome`'s scheme**, never from `look` directly, and the UA sheet's
 control rules name system colours rather than the look's values, so a
 control the page styles builds on its scheme's colours as well.
+**`Highlight` is the colour the selection is lit in** (`RootLook.selection`,
+`FROM_PALETTE`), in the palette's scheme: a browser lights a selection in
+`Highlight`, and a page that paints its own in it matches (WPT's
+system-color-hightlights-vs-getSelection). So anything new that lights the
+default selection reads `look.selection`, never a colour of its own.
 An element's `accent-color` is its widget's accent the same way
 (`ControlRect.accent`, `accented`): a theme over the palette in force, a
 translucent one made opaque over its scheme's `Canvas` as Chrome draws it
