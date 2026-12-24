@@ -1387,7 +1387,7 @@ test('a block with a height of its own that spanners break takes in each row onl
 
 test('a spanner comes up by the negative bottom margin of the spanner before it', async () => {
   // WPT's css-multicol/spanner-fragmentation-007: a spanner 100px tall
-  // with \`margin-bottom: -30px\`, then one 130px tall, which starts at 70px.
+  // with `margin-bottom: -30px`, then one 130px tall, which starts at 70px.
   // The two margins came to the larger, 0, and the second started at 100px
   const { node } = await render(
     '<style>body{margin:0}</style>' +
