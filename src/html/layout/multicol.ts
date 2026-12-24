@@ -3680,15 +3680,6 @@ export function cutIntoColumns(
   // overflow of a box whose block size it is in (WPT's css-break/
   // tall-content-inside-constrained-block-003 to -007)
   const ownEnd = Math.min(was.y + was.height, overflow);
-  if (process.env.DBG)
-    console.log(
-      'DBG cut',
-      box.el?.attribs?.id,
-      was.y,
-      was.height,
-      overflow,
-      box.children.map((c) => [c.el?.attribs?.id, c.y, c.height, whole(c)]),
-    );
   let lift = 0;
   for (const child of box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
