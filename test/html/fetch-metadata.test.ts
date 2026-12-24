@@ -10,6 +10,7 @@ import {
   plainSite,
   trustworthy,
 } from '../../src/html/fetch-metadata.js';
+import type { ResourceClock } from '../../src/html/resource-timing.js';
 import { HtmlNetwork } from '../../src/html/network.js';
 import type { HtmlTransport } from '../../src/html/network.js';
 import { keepingFetchMode } from '../../src/html/undici.js';
@@ -413,6 +414,54 @@ test("an <object>'s request is made once, for the image the store asks for and t
     new AbortController().signal,
   );
   assert.equal(sent.length, 2);
+});
+
+test("the second asker of an <object>'s shared request is timed through the redirects it went through, where it saw the final hop alone", async () => {
+  // WPT's resource-timing response-status-code.cross-origin-redirect: the
+  // frame's entry said the final status where a redirect through another
+  // origin makes it 0
+  const network = new HtmlNetwork({
+    fetch: async (url) =>
+      url.endsWith('/start')
+        ? new Response(null, {
+            status: 302,
+            headers: { location: 'https://b.example/end' },
+          })
+        : new Response('<p>hi', { headers: { 'content-type': 'text/html' } }),
+  });
+  const clock: ResourceClock = { start: 0, hops: [] };
+  await network.resource(
+    'https://a.example/start',
+    'image',
+    PAGE,
+    undefined,
+    undefined,
+    undefined,
+    { element: new Element('object', {}), timing: clock },
+  );
+  const told: string[] = [];
+  await network.request(
+    {
+      url: 'https://a.example/start',
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'object',
+      credentials: 'include',
+      nextHop: (to: string) => {
+        told.push(to);
+        return to;
+      },
+    },
+    PAGE,
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    clock.hops.map((hop) => hop.url),
+    ['https://a.example/start', 'https://b.example/end'],
+  );
+  assert.deepEqual(told, ['https://b.example/end']);
 });
 
 test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Access: none, and nothing else does', async () => {
