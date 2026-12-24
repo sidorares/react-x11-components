@@ -8836,7 +8836,11 @@ scroll at a document's load does not yet.
   traversal, where it is not the one it shows: the page keeps no session for
   it, and skipped, a step back left the frame where it was. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
-  `history.length` above it does not count it. And **a document that goes to
+  `history.length` above it does not count it. A step in its document reaches
+  the realm above a task later, so a realm linked to it is told at once that
+  one is coming (`__frameStepComing`), which its `history.length` counts for
+  that task: a page that set its frame's hash read the length before the step.
+  And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
@@ -13713,6 +13717,14 @@ content goes on to its template through `CONTENT_HOSTS`**, as the
 pre-insert check does (DOM's host-including inclusive ancestor): stopping at
 the content, it let a page put a template's ancestor in its content, and
 every walk down that tree went round for good.
+The content's node document is its template's document's inert template
+document (`_inertDocumentOf`, HTML 4.12.3), which has no registry, and a
+template adopted into another document takes its content to that one's
+(`_adopt`). So **a shadow root's registry that is null for want of a
+document's is not kept** (`shadowRegistryOf`, a copy's in `pinCopies`): one a
+declarative root in a template's content was made with takes the global one
+of the document it is adopted into, where one its template or `attachShadow`
+said null of stays null.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
