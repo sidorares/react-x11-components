@@ -30,6 +30,21 @@ async function inPage(code: string): Promise<unknown> {
   return out;
 }
 
+/** What an async function of the page's comes to, through JSON. */
+async function laterInPage(code: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `<div id="box"></div><script>
+     var task = function () { return new Promise(function (r) { setTimeout(r); }); };
+     (async function () {${code}})().then(
+       function (out) { console.log('out ' + JSON.stringify(out)); },
+       function (e) { console.log('out ' + JSON.stringify('threw ' + e)); });
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  return out;
+}
+
 const name = (f: string): string =>
   `(function () { try { ${f}; return 'none'; } catch (e) { return e.name; } })()`;
 
@@ -206,6 +221,71 @@ test('replaceChild and a fragment each make the records a browser makes', async 
   ]);
 });
 
+test('a subtree removed from an observed one is observed until the observers are notified, takeRecords or not', async () => {
+  const out = await laterInPage(
+    `var box = document.getElementById('box');
+     var child = document.createElement('i'), grand = document.createElement('b');
+     child.append(grand); box.append(child);
+     var said = function (records) {
+       return records.map(function (r) {
+         return r.type + ' ' + r.target.localName + ' +' + r.addedNodes.length +
+           ' -' + r.removedNodes.length + (r.attributeName ? ' ' + r.attributeName : '');
+       });
+     };
+     var mo = new MutationObserver(function () {});
+     mo.observe(box, { childList: true, attributes: true, subtree: true });
+     child.remove();
+     child.append(document.createElement('u'));
+     var first = said(mo.takeRecords());
+     grand.setAttribute('data-x', '');
+     var taken = said(mo.takeRecords());
+     await task();
+     child.append(document.createElement('s'));
+     var after = said(mo.takeRecords());
+     // observed again, the registration's transient observers go with it
+     var p = document.createElement('p'), q = document.createElement('q');
+     p.append(q); box.append(p); await task();
+     q.remove();
+     mo.observe(box, { childList: true, subtree: true });
+     q.append(document.createElement('a'));
+     var again = said(mo.takeRecords());
+     return [first, taken, after, again];`,
+  );
+  assert.deepEqual(out, [
+    ['childList div +0 -1', 'childList i +1 -0'],
+    ['attributes b +0 -0 data-x'],
+    [],
+    ['childList p +0 -1'],
+  ]);
+});
+
+test('the observers’ microtask is queued as a record is, or a removed node is observed, and not before', async () => {
+  const out = await laterInPage(
+    `var order = [];
+     var t = document.createElement('div');
+     var mo = new MutationObserver(function () { order.push('observer'); });
+     mo.observe(t, { attributes: true });
+     document.createElement('div').append('text');
+     Promise.resolve().then(function () { order.push('promise'); });
+     t.setAttribute('data-x', '');
+     await task();
+     var first = order.splice(0);
+     var p = document.createElement('p'), c = document.createElement('i');
+     p.append(c);
+     var mo2 = new MutationObserver(function () { order.push('observer'); });
+     mo2.observe(p, { attributes: true, subtree: true });
+     c.remove();
+     Promise.resolve().then(function () { order.push('promise'); });
+     c.setAttribute('data-y', '');
+     await task();
+     return [first, order];`,
+  );
+  assert.deepEqual(out, [
+    ['promise', 'observer'],
+    ['observer', 'promise'],
+  ]);
+});
+
 test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
   // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
   const out = await inPage(
@@ -248,6 +328,27 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
      return [range.startOffset, bad, surround];`,
   );
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
+});
+
+test('a processing instruction’s target is an XML Name, and its data has no ?>', async () => {
+  const out = await inPage(
+    `var made = function (t, d) {
+       try { document.createProcessingInstruction(t, d); return 'made'; }
+       catch (e) { return e.name; }
+     };
+     return [made('-A', 'x'), made('0A', 'x'), made('A B', 'x'), made('\\u00b7A', 'x'),
+       made('A', '?>'), made('xml:fail', 'x'), made('A\\u00b7A', 'x'), made('_0', 'x')];`,
+  );
+  assert.deepEqual(out, [
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'made',
+    'made',
+    'made',
+  ]);
 });
 
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
@@ -326,6 +427,16 @@ test('an element’s HTML-ness is its document’s: tagName and a new tag list f
      return [before, t.tagName, first, at(live), at(p.getElementsByTagName('A'))];`,
   );
   assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
+});
+
+test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
+  const out = await inPage(
+    `var d = new Document();
+     return [d instanceof XMLDocument, Object.getPrototypeOf(d) === Document.prototype,
+       d.contentType, d.createElement('DIV').localName,
+       document.implementation.createDocument(null, 'x') instanceof XMLDocument];`,
+  );
+  assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
 });
 
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
@@ -1327,6 +1438,39 @@ test('a <base> whose URL is data: or javascript: is none, and the document’s o
   );
   const page = 'https://example.test/blah';
   assert.deepEqual(out, [page, page, 'https://example.com/blah']);
+});
+
+test('a document’s clone is at its URL, with its base URL where it has no <base>, and only an HTML <base> counts', async () => {
+  const out = await inPage(
+    `var B = 'http://example.com/foo/bar';
+     var d = new DOMParser().parseFromString('<!DOCTYPE html><base href="' + B + '">', 'text/html');
+     var shallow = d.cloneNode(false);
+     d.querySelector('base').remove();
+     var rel = new DOMParser().parseFromString('<!DOCTYPE html><base href="sub/">', 'text/html');
+     var sub = new URL('sub/', rel.URL).href;
+     var xml = new DOMParser().parseFromString('<root><base href="' + B + '"/></root>', 'application/xml');
+     var blank = document.implementation.createHTMLDocument('');
+     var inserted = shallow.cloneNode(false);
+     var base = inserted.createElement('base');
+     base.setAttribute('href', 'http://example.org/other/');
+     inserted.appendChild(base);
+     return [
+       shallow.URL === d.URL, shallow.baseURI === B,
+       rel.cloneNode(true).baseURI === sub, rel.cloneNode(false).baseURI === sub,
+       xml.baseURI === xml.URL, xml.cloneNode(true).baseURI === xml.URL,
+       blank.cloneNode(false).baseURI, inserted.baseURI,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    'about:blank',
+    'http://example.org/other/',
+  ]);
 });
 
 test('an element named for a property of Object.prototype is an element like any', async () => {
