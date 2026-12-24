@@ -67683,13 +67683,16 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            const text = trustedString(
-              html,
-              'TrustedHTML',
-              `${owner} ${unsafe}`,
-            );
-            const run = runScriptsOf(options);
-            const json = sanitizerJson(options, false, unsafe);
+            // options vetted first, before the markup or the place (the
+            // parser options of Trusted Types), and markup vetted with them
+            const vetting = ttOf
+              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
+              : { options, vetted: false };
+            const text = vetting.vetted
+              ? ttOf.htmlString(html)
+              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
+            const run = runScriptsOf(vetting.options);
+            const json = sanitizerJson(vetting.options, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
