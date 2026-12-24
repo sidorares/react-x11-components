@@ -66399,6 +66399,23 @@ export function installDom(
    *  no op ran. */
   const fieldShown = (field: Any, since: number): boolean =>
     since === opEpoch || !!call('visible', field._id, false, false, false);
+  /** Whether a number field refuses a sign typed at its caret, as Chromium
+   *  does (crbug.com/428657806): a `-` at its start, before no sign, and
+   *  either sign straight after an `e` with none after it, and no other. A
+   *  `+1e+1` or a `1e-+1` is no number, so a valid field stays one. */
+  const numberRefuses = (field: Any, data: Any): boolean => {
+    if (data !== '+' && data !== '-') return false;
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const text = str(call('fieldText', field._id) ?? '');
+    const { start, end } = fieldSelectionOf(field);
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    if (/^[+-]/.test(after)) return true;
+    if (before === '') return data !== '-';
+    return !/[eE]$/.test(before);
+  };
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
    *  told with what it did. Whether the default goes on. `since` is the
@@ -66412,6 +66429,10 @@ export function installDom(
     // WPT's selection-readonly-keyboard): core's widget has no read-only
     // state of its own, so the key is kept from it, and the caret stays
     if ((field as Any).readOnly) return false;
+    // a sign a number field could not hold where it goes is not typed
+    if (typed.inputType === 'insertText' && numberRefuses(field, typed.data)) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,
