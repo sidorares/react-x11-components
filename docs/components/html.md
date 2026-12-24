@@ -50,6 +50,7 @@ a document's scripts on. See [The seams](#the-seams) and
 | `onParsed`             | `() => void`                                     | The parse has ended and core has laid the element out. Once a document.                                                                                                                                                                                                                                        |
 | `onLoaded`             | `() => void`                                     | Everything the document asked for has arrived or failed, counted from its first complete layout, but for a [lazy image](#lazy-images). Once a document.                                                                                                                                                        |
 | `onLink`               | `(href, ev) => void`                             | A link was activated — clicked, or Enter on it — see [Focus and the keyboard](#focus-and-the-keyboard). Absent, nothing follows it: this never navigates by itself.                                                                                                                                            |
+| `visitedLinks`         | `(url) => boolean`                               | Which links the user has visited, asked of each link's resolved URL. A visited link is drawn in the colours its `:visited` rules give it and in no others, and nothing a script reads differs from an unvisited link's, as in every browser. Absent, no link is visited: this keeps no history.                |
 | `onDocument`           | `(document: Document) => void`                   | The parsed DOM, each time it is re-parsed.                                                                                                                                                                                                                                                                     |
 | `onControlChange`      | `(element, value) => void`                       | A form control changed, or a `<button>` was pressed, with its `value`. The element is the one in the DOM.                                                                                                                                                                                                      |
 | `onSubmit`             | `(submission: FormSubmission) => void`           | A form was submitted, handed over as the request it makes — see [Forms](#forms). Absent, submitting does nothing.                                                                                                                                                                                              |
@@ -3094,7 +3095,9 @@ one of the document shown now, which goes there itself, as `history.go`
 would. The entry's `source` is the document that sent the window to the
 entry's document, as `navigate` was handed it (`sentBy`), with no press
 behind it: a host loads a step back as from that document again, so its
-`Sec-Fetch-Site` is what the first request's was, not `none`. `session.reload()` and `session.replace()` say the next document is
+`Sec-Fetch-Site` is what the first request's was, not `none`.
+A reload is no step back, and goes without it: it is the document's own, and from another site it would carry none of its strict cookies.
+`session.reload()` and `session.replace()` say the next document is
 a reload of the current entry, or takes its place, and `session.push()`
 that it is a new entry whatever the page planned and did not go through
 with — an address typed. `entries`, `index` and `current` are the history
@@ -3215,6 +3218,18 @@ checked, as a detached frame's are. Its scripts stop with its engine, so a
 timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
 whose request would have to outlive the document, and a page in a tab the
 host puts behind another, which stays `visible`.
+
+**A step back to a document made again puts back what its controls
+held** (HTML 7.4.1, "persisted user state").
+As the page's document leaves for another, what each control holds that
+its markup does not goes with its entries: a field's text, a range's
+value, a box's or a radio button's check, a select's choice.
+A document a traversal makes again takes it back as its parse ends, and
+no `input` or `change` is told of it.
+A step the host takes itself, by `session.go`, keeps them as well: the
+session tells the document shown before it goes.
+A password, a file, a hidden input, a button and a control whose
+`autocomplete` is `off` are not kept.
 
 **A session with a back-forward cache keeps the documents a tab left, and
 a step back shows one again as it was** (HTML 7.4.1, "bfcache"). Made with
@@ -5834,6 +5849,12 @@ takes a press on all of its box and a thumb that stands out of it, and a
 `mousedown` or a `keydown` a page cancels moves nothing. Page Up and Page Down
 go a tenth of the way, and `step=any` makes a hundredth of it an arrow's step. A
 press focuses it with no ring, and Tab with the element's own `outline`.
+
+**A range with a `list` draws a tick at each suggestion**: under the track, at
+the point its thumb's centre takes for the value, for each enabled option of the
+`<datalist>` it names whose value is a number between `min` and `max`.
+The ticks are read as the widget renders, so a script's change to the list
+shows at the range's next render.
 
 **It runs as the writing mode runs.** In a vertical writing mode its box is 16 by
 129 and its value grows down the page, or up it at `direction: rtl` and in

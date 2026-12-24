@@ -102,12 +102,16 @@ function uaText(look: RootLook): string {
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
-summary, dir, menu, center, marquee, dialog, search {
+summary, dir, menu, center, dialog, search {
   display: block;
 }
-/* HTML's rendering of a marquee: what it holds goes by inside it, and is
-   cut to it whatever the page says */
+/* HTML's rendering of a marquee: an inline block as wide as its line,
+   whose content goes by inside it, cut to it whatever the page says
+   (HTML 15.5.10), as Blink and WebKit draw it */
 marquee {
+  display: inline-block;
+  width: stretch;
+  text-align: initial;
   overflow: hidden !important;
 }
 /* HTML 15.3.1's hidden elements. <map> is inline, so an <area> in it the
@@ -167,9 +171,12 @@ bdi { unicode-bidi: isolate; }
 bdo { unicode-bidi: isolate-override; }
 
 /* the theme's colour and font are the root's (\`initialStyle\`), and the
-   body inherits them, from an author's \`html\` rule too */
+   body inherits them, from an author's \`html\` rule too. The root
+   element's, whatever its name: a script may make a \`<div>\` the root,
+   which is in the scheme its \`color-scheme\` says (WPT's
+   color-scheme-should-apply-to-root) */
 body { margin: 8px; }
-html { color: ${inScheme(look.color, 'text')}; }
+:root { color: ${inScheme(look.color, 'text')}; }
 
 /* the margins and paddings of HTML's rendering section, which are logical
    (15.3.3, 15.3.7, 15.3.8): along the lines' blocks and before their
@@ -230,7 +237,9 @@ code, kbd, listing, plaintext, pre, samp, textarea, tt, xmp {
   text-autospace: no-autospace;
 }
 
-b, strong { font-weight: bold; }
+/* bolder than what holds it (HTML 15.3.4): a \`<b>\` in a \`<b>\` is bolder
+   again, and one in thin text is normal weight */
+b, strong { font-weight: bolder; }
 i, em, cite, var, dfn, address { font-style: italic; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }
@@ -467,8 +476,15 @@ select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
 option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
-option:checked { background-color: light-dark(#c8c8c8, #545454); }
-select:focus option:checked { background-color: SelectedItem; color: SelectedItemText; }
+/* a list box's selection colours are the user agent's over a page's own
+   option colours, as Chromium forces them (crbug.com/415953695); a
+   customizable select's options are the page's to colour */
+select:not(:-rx-base-select) option:checked {
+  background-color: light-dark(#c8c8c8, #545454) !important;
+}
+select:not(:-rx-base-select):focus option:checked {
+  background-color: SelectedItem !important; color: SelectedItemText !important;
+}
 /* A customizable select's options (CSS UI 4, \`appearance: base-select\`),
    as Chromium's base values have them: a flex row each, at least 24px
    tall, a checkmark before what it holds, shown on the checked ones; the
