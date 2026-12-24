@@ -2357,6 +2357,39 @@ test("an attr()'s fallback in a {} block is what the block holds, and a block be
   assert.strictEqual(style('three')['font-family'], 'Arial, sans-serif');
 });
 
+test('an attr() on an HTML element reads its name lowercased, and no attribute a script kept in capitals', async () => {
+  // CSS Values 5, 7.7: in an HTML document an HTML element's attribute
+  // names are lowercase, so `attr(RESULT)` reads `result` alone, and an
+  // attribute `setAttributeNS` kept as `RESULT` is none (WPT's
+  // attr-case-sensitivity-002)
+  const { node } = await render(
+    `<style>p { color: attr(RESULT type(<color>), rgb(0, 128, 0)) }</style>` +
+      '<p id="caps">1</p><p id="lower">2</p>',
+  );
+  const el = view(node);
+  const caps = findById(el.document, 'caps')!;
+  const lower = findById(el.document, 'lower')!;
+  caps.attribs.RESULT = 'rgb(255, 0, 0)';
+  lower.attribs.result = 'rgb(0, 0, 255)';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: caps,
+      attributeName: 'RESULT',
+      oldValue: null,
+    },
+    {
+      type: 'attributes',
+      target: lower,
+      attributeName: 'result',
+      oldValue: null,
+    },
+  ] as never);
+  await act();
+  assert.strictEqual(el.computedStyle(caps)!.color, 'rgb(0, 128, 0)');
+  assert.strictEqual(el.computedStyle(lower)!.color, 'rgb(0, 0, 255)');
+});
+
 test("a font-relative length in a weight or a width is the parent's font's, as one in a font-size is", async () => {
   // CSS Properties and Values 1, 6.1 and w3c/csswg-drafts#8169: read as
   // the element's own, the face would be measured in itself (WPT's

@@ -16223,8 +16223,13 @@ function attributeIn(
   // one `setAttributeNS` gave a namespace and no prefix is kept under its
   // bare name (`ATTRIBUTE_SPACES`)
   if (!namespace) {
+    // an HTML element's is lowercased whatever the tree keeps, so
+    // `attr(RESULT)` is no attribute `setAttributeNS` kept as `RESULT`
+    // (WPT's attr-case-sensitivity-002); a drawing's keeps its case, its
+    // `viewBox` among it
     const key =
-      inXmlDocument(el!) || attribs[name] !== undefined
+      inXmlDocument(el!) ||
+      (attribs[name] !== undefined && namespaceOf(el!) !== HTML_NAMESPACE)
         ? name
         : asciiLower(name);
     const value = attribs[key];
