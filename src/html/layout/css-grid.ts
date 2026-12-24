@@ -78,7 +78,9 @@ import {
   measureIntrinsicWidth,
   moveTo,
   ownLeastWidth,
+  noteReadsContainingWidth,
   percentBaseInside,
+  relativeWidthBase,
   takesPercentHeights,
   percentInset,
   percentOwn,
@@ -122,6 +124,7 @@ import { gridLines, placement, subgridLines, withLead } from './grid-lines.js';
 import type { GridLines } from './grid-lines.js';
 import { sizeTracks } from './tracks.js';
 import type { SizingTrack, TrackItem, TrackMax, TrackMin } from './tracks.js';
+import { legendPlacedIn } from './fieldset.js';
 
 export interface Item {
   box: Box;
@@ -596,6 +599,7 @@ export function layoutGrid(
   const style = box.style;
   const boxes: Box[] = [];
   // what this pass set aside of it, laid out again from the whole list
+  const legend = legendPlacedIn(box);
   for (const child of wholeAgain(box, ctx)) {
     if (child.kind === 'text' && isBlank(child.text)) continue;
     if (child.outOfFlow) {
@@ -604,6 +608,8 @@ export function layoutGrid(
       positionOutOfFlow(child, box, ctx, false);
       continue;
     }
+    // a fieldset's legend, which its layout placed above the grid
+    if (child === legend) continue;
     boxes.push(child);
   }
   // the axes it takes from the grid it is an item of, where it is a
@@ -1941,9 +1947,12 @@ export function laneSubgridPlaced(
 
 /** A grid's children that are its items: what is in its flow. */
 function inFlow(box: Box): Box[] {
+  const legend = legendPlacedIn(box);
   return box.children.filter(
     (child) =>
-      !child.outOfFlow && !(child.kind === 'text' && isBlank(child.text)),
+      !child.outOfFlow &&
+      child !== legend &&
+      !(child.kind === 'text' && isBlank(child.text)),
   );
 }
 
@@ -3368,9 +3377,17 @@ export function orthogonalRange(box: Box): {
  *  where they are as narrow as they come. */
 export function leastWidthInside(box: Box): number {
   const { minWidth, boxSizing } = box.style;
-  if (typeof minWidth !== 'number') return 0;
+  // a percentage is of its containing block's width, a grid area's where
+  // it is a grid item (WPT's grid-auto-repeat-dynamic-001)
+  let base = 0;
+  if (minWidth !== AUTO && isPct(minWidth)) {
+    base = relativeWidthBase(box);
+    noteReadsContainingWidth(box);
+  }
+  const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
+  if (least === null || !Number.isFinite(least)) return 0;
   const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
-  return Math.max(0, minWidth - edges);
+  return Math.max(0, least - edges);
 }
 
 /**

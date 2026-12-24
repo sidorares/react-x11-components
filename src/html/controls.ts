@@ -23,6 +23,7 @@
 import type { Element } from 'domhandler';
 
 import { attr, blockedByModal, tagOf } from './dom.js';
+import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
   inputType,
@@ -1282,8 +1283,8 @@ export function measureControl(
           : caretWidth(style, scale);
         if (styledField(kind, style)) {
           const line = Math.max(
-            fieldLine(style, fonts),
-            set === style ? 0 : fieldLine(set, fonts),
+            entryLine(style, fonts),
+            set === style ? 0 : entryLine(set, fonts),
           );
           return { width: inner, height: Math.round(line) };
         }
@@ -1300,7 +1301,7 @@ export function measureControl(
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * size),
-          height: Math.round(fieldLine(style, fonts)),
+          height: Math.round(entryLine(style, fonts)),
         };
       }
       return {
@@ -1404,6 +1405,72 @@ export function textAreaContent(
 }
 
 /**
+ * Where a press at a point would put a text area's caret, as an offset in
+ * UTF-16 units into what it holds: its lines laid out as its widget sets
+ * them, wrapped at `at`, its content width, and spaced by its line. `x` and
+ * `y` are device pixels from its content box's corner. A page's script asks
+ * this of a text area it has just put in, before any widget is mounted over
+ * it to answer (`caretPositionFromPoint`, WPT's
+ * shadow-dom/Document-caretPositionFromPoint). Null where there are no fonts
+ * to lay it out with.
+ */
+export function textAreaIndexAt(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  look: ControlChrome,
+  x: number,
+  y: number,
+  at: number,
+): number | null {
+  if (!fonts) return null;
+  const em = style.fontSize;
+  const styled = styledField('textarea', style);
+  const padding = Math.round(em * 0.5);
+  const chrome = look.controlPadY * 2 + look.controlBorder * 2;
+  // the palette's widget sets its text inside its padding and its frame,
+  // which a text area the page styled draws itself
+  const insetX = styled ? 0 : padding + chrome / 2;
+  const insetY = styled ? 0 : chrome / 2;
+  const line = styled ? fieldLine(style, fonts) : Math.round(em * 1.35);
+  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
+  const room = wraps ? Math.max(0, at - insetX * 2) : Infinity;
+  const held = controlValue(el, typedText);
+  const value = typeof held === 'string' ? held : '';
+  const run = runOf(style);
+  let row = Math.max(0, Math.floor((y - insetY) / Math.max(line, 1)));
+  let base = 0;
+  for (const text of value.split('\n')) {
+    if (!text) {
+      if (row === 0) return base;
+      row--;
+      base += 1;
+      continue;
+    }
+    let layout;
+    try {
+      layout = fonts.layout(
+        [{ text, ...run }],
+        run,
+        room === Infinity ? {} : { maxWidth: room, overflowWrap: 'break-word' },
+      );
+    } catch {
+      return null;
+    }
+    const lines = layout.lines;
+    if (row < lines.length) {
+      const hit = lines[row];
+      const point = layout.indexAt(x - insetX, hit.y + hit.height / 2);
+      const offsets = codeUnitOffsets(text);
+      return base + offsets[Math.max(0, Math.min(point, offsets.length - 1))];
+    }
+    row -= Math.max(1, lines.length);
+    base += text.length + 1;
+  }
+  return value.length;
+}
+
+/**
  * How thick the page's rules make a range, in device pixels, or null where
  * they leave it the widget's. Blink's box holds its track and the track its
  * thumb, so it is as thick as the track says, and else, at `appearance: none`,
@@ -1456,6 +1523,22 @@ function fieldLine(style: ComputedStyle, fonts: FontsLike | null): number {
   return style.lineHeightIsLength
     ? style.lineHeight
     : style.lineHeight * style.fontSize;
+}
+
+/**
+ * A single-line text field's line: its `line-height`, but no less than
+ * `normal` (HTML 15.5.x, the text entry widgets' rendering: a smaller
+ * `line-height` is used as `normal`; WPT's input-line-height), as every
+ * engine draws it.
+ */
+function entryLine(style: ComputedStyle, fonts: FontsLike | null): number {
+  const own = fieldLine(style, fonts);
+  if (style.lineHeight === 'normal') return own;
+  const normal = fieldLine(
+    { ...style, lineHeight: 'normal', lineHeightIsLength: false },
+    fonts,
+  );
+  return Math.max(own, normal);
 }
 
 /** The text fields `field-sizing: content` sizes by what they hold: those

@@ -20,6 +20,23 @@ import type { LaidBox, PaintOp } from './harness.js';
 
 afterEach(cleanup);
 
+test('a table whose height and ratio make a width has that width', async () => {
+  // CSS Sizing 4, 5.1: an aspect ratio applies to a table as to any box,
+  // so `height: 100%` and `aspect-ratio: 1/2` make its width half its
+  // height. A table with `width: auto` was as wide as its columns, none
+  // (WPT's grid-item-aspect-ratio-justify-self-002)
+  const widths: number[] = [];
+  for (const around of ['display:block', 'display:inline-grid;width:24px']) {
+    const { node } = await render(
+      `<style>body{margin:0}</style><div style="height:32px;${around}">` +
+        '<div id="t" style="display:table;height:100%;aspect-ratio:1/2;' +
+        'justify-self:start"></div></div>',
+    );
+    widths.push(boxOf(view(node), 't').width);
+  }
+  assert.deepStrictEqual(widths, [16, 16]);
+});
+
 test("a row group's height is a least height its rows share, as a table's is", async () => {
   // WPT's css-tables/tentative/tbody-height-redistribution, as Blink and
   // Gecko share it: to the rows nothing sets in proportion to their
