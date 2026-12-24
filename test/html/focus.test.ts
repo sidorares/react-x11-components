@@ -335,6 +335,31 @@ test('Tab passes over a host that delegates its focus, and over all a host with 
   assert.strictEqual(id(stepFrom(stops, byId.get('hidden')!, false)), 'after');
 });
 
+test('Tab from inside a host with a negative tabindex goes through what it holds, then to what follows it in tree order, a positive tabindex or not', () => {
+  // Chromium: what is out of the order goes on by tree order to the next
+  // that is in it, so a host of -1 among positive tabindexes is left for
+  // what comes after it and not for its scope's end (WPT's
+  // shadow-dom/focus-navigation/focus-with-negative-index)
+  const { byId, stops, id } = flatStopsIn(
+    '<div id="outer"><template shadowrootmode="open">' +
+      '<div id="first" tabindex="2"></div>' +
+      '<div id="neg" tabindex="-1">' +
+      '<template shadowrootmode="open">' +
+      '<div id="hidden2" tabindex="2"></div>' +
+      '<div id="hidden" tabindex="1"></div></template></div>' +
+      '<div id="next" tabindex="2"></div>' +
+      '<div id="last" tabindex="1"></div>' +
+      '</template></div>' +
+      '<div id="after" tabindex="0"></div>',
+  );
+  // through what the host holds first, by its own order
+  assert.strictEqual(
+    id(stepFrom(stops, byId.get('hidden')!, false)),
+    'hidden2',
+  );
+  assert.strictEqual(id(stepFrom(stops, byId.get('hidden2')!, false)), 'next');
+});
+
 test('a radio button group is one stop: its checked button, else its first, whichever way Tab goes', () => {
   // WPT radio-focus-navigation-*: Chromium's and Gecko's order
   const { byId, stops, id } = stopsIn(
