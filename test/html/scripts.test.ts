@@ -15548,6 +15548,27 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test('a file input set to a FileList holds the File objects it was given, which its entry list hands back', async () => {
+  // HTML 4.10.5.4 and 4.10.21.4 (WPT's constructing-form-data-set): the
+  // files were made again from what the host held, and another File came
+  // back
+  const doc = await hosted(
+    `<form id="f"><input name="file" type="file"></form><p id="out"></p>
+     <script>
+       const input = document.querySelector('input');
+       const file = new File(['x'], 'name.txt');
+       const dt = new DataTransfer();
+       dt.items.add(file);
+       input.files = dt.files;
+       const got = new FormData(document.getElementById('f')).get('file');
+       document.getElementById('out').textContent =
+         [input.files[0] === file, got === file, input.files === input.files].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'true true true', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
