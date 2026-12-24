@@ -1613,6 +1613,42 @@ metric('text casts its shadows under it, the last first', async () => {
 });
 
 metric(
+  "each stretch of a text's runs casts its shadow where it falls alone",
+  async () => {
+    // a shadow in each run's colour is cast a stretch at a time, clipped
+    // to where that stretch's shadow falls: the stretch moved by the
+    // offset. Clipped to the stretch and its shadow together, the second
+    // run's clip took in the shadow the first run's last glyph casts
+    // across it, drawn red (WPT's decorations-multiple-zorder)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
+        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
+        '<span style="color:red">red</span></p>',
+    );
+    const el = view(node);
+    const ops: PaintOp[] = [];
+    await fillsOf(el, ops);
+    const clips = ops.filter(
+      (op, i) =>
+        op.op === 'clip' &&
+        ops[i + 1]?.op === 'text' &&
+        (ops[i + 1] as { shadow?: unknown }).shadow,
+    ) as Extract<PaintOp, { op: 'clip' }>[];
+    const text = el.textContent();
+    const from = el.textCaretRect(text.indexOf('red'))!.x;
+    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
+    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
+    assert.ok(
+      red,
+      `the red stretch clipped from its shadow on: ${JSON.stringify(
+        clips.map((c) => [c.x, c.w]),
+      )}, ${from}..${to}`,
+    );
+    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+  },
+);
+
+metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',
   async () => {
     // A text's shadow is ink past the text, as a box's is past the box: a
