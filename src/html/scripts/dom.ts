@@ -23935,6 +23935,9 @@ export function installDom(
         data: state.data,
         how,
         filter,
+        // the user space its filter objects are in, as Chromium runs them:
+        // a shadow under a turn falls the way the drawing is turned
+        matrix: [...this._matrix],
         ctxFilter,
         em: this._state[FONT_SIZE],
         // a layer opened under a transform with no inverse draws nothing,
@@ -23979,7 +23982,14 @@ export function installDom(
       if (!(width > 0 && height > 0) || !layer.drawn) return;
       for (const text of [layer.filter, layer.ctxFilter]) {
         if (!text || text === 'none') continue;
-        pixels = this._runFilter(state, pixels, text, layer.em) ?? pixels;
+        pixels =
+          this._runFilter(
+            state,
+            pixels,
+            text,
+            layer.em,
+            text === layer.filter ? layer.matrix : undefined,
+          ) ?? pixels;
       }
       const changed = RASTER.image(
         state,
@@ -24008,6 +24018,7 @@ export function installDom(
       pixels: Uint8ClampedArray,
       filter: string,
       em: number,
+      matrix?: readonly number[],
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
@@ -24040,7 +24051,9 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}`,
+        },${-pad},${-pad},${width},${height}${
+          matrix ? `,${matrix.join(',')}` : ''
+        }`,
         base64OfBytes(
           new Uint8Array(input.buffer, input.byteOffset, input.length),
         ),
