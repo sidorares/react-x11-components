@@ -458,6 +458,24 @@ test('CSS.supports() is false for a property a style has not got, a value that i
   ]);
 });
 
+test('the CSS namespace object is `[object CSS]`, by an @@toStringTag of its own a page can change or delete', async () => {
+  // Web IDL 3.13: a namespace object's class string, configurable and not
+  // writable or enumerable (WPT's css/cssom/CSS-namespace-object-class-string)
+  const out = await inPage(
+    '<div></div>',
+    `const d = Object.getOwnPropertyDescriptor(CSS, Symbol.toStringTag);
+     const r = [d && [d.value, d.writable, d.enumerable, d.configurable], String(CSS)];
+     delete CSS[Symbol.toStringTag];
+     r.push(Object.prototype.toString.call(CSS));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['CSS', false, false, true],
+    '[object CSS]',
+    '[object Object]',
+  ]);
+});
+
 test('CSS.supports() takes every property a browser knows and every colour a colour property takes', async () => {
   // a property nothing here draws is still one a page sets, and a WPT
   // interpolation test asks before anything else; a colour is held to a
