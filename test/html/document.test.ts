@@ -71,6 +71,28 @@ test('a document that arrives a character at a time is the tree it would be whol
   assert.match(shape(chunked), /x\.dtd/);
 });
 
+test("what HTML's parser makes in an element of no namespace, or of one not SVG's or MathML's, is HTML's", () => {
+  // WPT's setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`
+  const root = createElement('root');
+  (root as Element & { namespace?: string }).namespace = '';
+  const [p] = parseFragment('<p><foo>x</foo></p>', false, root) as Element[];
+  appendChild(root, p);
+  assert.equal(namespaceOf(p), 'http://www.w3.org/1999/xhtml');
+  assert.equal(
+    namespaceOf(p.children[0] as Element),
+    'http://www.w3.org/1999/xhtml',
+  );
+  // and an `<html>` of another namespace is no `<html>` to the parser
+  const html = createElement('html');
+  (html as Element & { namespace?: string }).namespace =
+    'http://fake-namespace';
+  const kids = parseFragment('<body><p>', false, html) as Element[];
+  assert.deepEqual(
+    kids.map((kid) => kid.name),
+    ['p'],
+  );
+});
+
 test('a source that is not an extension re-parses', () => {
   const source = new HtmlSource();
   source.setSource('<p>one</p>', false);
