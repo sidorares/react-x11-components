@@ -177,6 +177,32 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test('what a box the columns cut holds past its last piece is clipped in each column it runs on into, as its pieces clip it', async () => {
+  // WPT's css-break/overflow-clip-008: an `overflow-x: clip` box 200px
+  // tall, cut into two of four columns of 25px, around a box 100px wide
+  // whose child, 25px wide and 400px tall, runs on into all four. The clip
+  // was the box's own rectangle, its first two columns, and what ran on
+  // into the other two was cut away, where the box clips it in each
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:4;width:100px;column-gap:0;column-fill:auto;' +
+      'height:100px"><div style="overflow-x:clip;height:200px">' +
+      '<div style="width:100px;background:#ff0000">' +
+      '<div style="width:25px;height:400px;background:#00ff00"></div>' +
+      '</div></div></div>',
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  for (const x of [5, 30, 55, 80]) {
+    const [r, g, b] = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + 50,
+      width: 1,
+      height: 1,
+    });
+    assert.deepStrictEqual([r, g, b], [0, 255, 0], `green at ${x}`);
+  }
+});
+
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
   // two columns of 80px, 40px apart: the rule on the gap's middle, 300,
   // as tall as the columns

@@ -3074,6 +3074,45 @@ export function cutRowsNested(
 }
 
 /**
+ * The left of each column a box the columns cut clips in, across, where it
+ * clips only across: its own pieces' columns, and the columns after its
+ * last that what it holds runs on into, where it is a fragment of no
+ * height that clips as its pieces do (WPT's css-break/overflow-clip-008:
+ * an `overflow-x: clip` box 200px tall around a box 400px tall, in four
+ * columns of 100px). Each is where the box's first piece would be in that
+ * column. Null where what it holds reaches no column past its own.
+ */
+export function cutClipColumns(clipper: Box): number[] | null {
+  if (!columned.any) return null;
+  const own = COLUMN_PIECES.get(clipper);
+  if (!own?.length) return null;
+  const lefts = own.map((p) => p.x);
+  const first = own[0].x;
+  // the pieces of what it holds, each moved back to where it would be in
+  // the box's first column, by how far its first piece is from the box's
+  const stack = [...clipper.children];
+  let more = false;
+  for (let n = 0; stack.length && n < 4096; n += 1) {
+    const at = stack.pop()!;
+    if (at.outOfFlow) continue;
+    const pieces = COLUMN_PIECES.get(at);
+    if (!pieces) {
+      for (const child of at.children) stack.push(child);
+      continue;
+    }
+    const offset = pieces[0].x - first;
+    for (const piece of pieces) {
+      const left = piece.x - offset;
+      if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
+        lefts.push(left);
+        more = true;
+      }
+    }
+  }
+  return more ? lefts.sort((a, b) => a - b) : null;
+}
+
+/**
  * How far the clip of a box in the columns that clips a box positioned in
  * it is moved for each column the positioned box was cut into: its clip
  * stands where it is in its own column, and what it cuts goes on in later
