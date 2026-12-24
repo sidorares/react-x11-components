@@ -87,6 +87,32 @@ test("a frame's document read in the task that wrote it reads as it does once th
   page.result.unmount();
 });
 
+test("a frame's document a script wrote reads its percentage width as the frame's content box gives it, in the task that wrote it", async () => {
+  // what a box decides is the view's that draws the document, and the one
+  // that stands in for it where none is mounted yet; a view mounted that
+  // core has not laid out was laid out a pixel wide for the read (WPT's
+  // cssom/computed-style-002 to -004)
+  const page = await scriptedPage(
+    '<iframe id="kept" width="100" style="border:0"></iframe><script>' +
+      'const write = (f) => { const d = f.contentWindow.document;' +
+      '  d.open(); d.write(\'<body style="margin:0"><div style="width:100%"></div>\'); d.close();' +
+      '  const div = d.querySelector("div");' +
+      '  return [f.contentWindow.getComputedStyle(div).width, div.offsetWidth]; };' +
+      'onload = () => {' +
+      '  const made = document.createElement("iframe");' +
+      '  made.style.cssText = "border:0; width:80px";' +
+      '  document.body.append(made);' +
+      '  console.log("widths " + JSON.stringify([write(document.getElementById("kept")), write(made)]));' +
+      '};' +
+      '</script>',
+  );
+  assert.deepStrictEqual(JSON.parse(await page.until('widths')), [
+    ['100px', 100],
+    ['80px', 80],
+  ]);
+  page.result.unmount();
+});
+
 test('a page that makes frames and reads nothing of them makes no view for them, and two reads of one make one', async () => {
   let was = HtmlViewNode.viewlessMade;
   const quiet = await scriptedPage(
