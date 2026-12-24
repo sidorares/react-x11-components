@@ -3077,6 +3077,9 @@ const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
     // and CSS Text 3, 5.5's: `word-wrap`, which every engine reads
     // `overflow-wrap` under
     'word-wrap': 'overflow-wrap',
+    // and the Compatibility Standard's `-webkit-filter`, an alias of
+    // `filter` in every engine, which a block keeps as `filter`
+    '-webkit-filter': 'filter',
   },
 );
 
@@ -3089,7 +3092,7 @@ function legacyAlias(name: string): string | undefined {
 
 /** A declaration under the name a block keeps it by, a legacy name's
  *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`,
- *  `word-wrap`) its standard one's. */
+ *  `word-wrap`, `-webkit-filter`) its standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
   const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
