@@ -460,6 +460,39 @@ test('a multicol container is as wide as its columns where its content sets its 
   assert.strictEqual(boxOf(view(node), 'm').width, 180, 'two columns, a gap');
 });
 
+test('what is positioned in a flex box the columns cut is aligned in all of it, at its static position', async () => {
+  // CSS Flexbox 4.1, a lone flex item's static position, in the box the
+  // strip had; WPT's css-break/flexbox/single-line-row-flex-fragmentation-028
+  const { node } = await render(
+    '<style>body{margin:0} #flex{display:flex;height:200px;position:relative;align-items:flex-end}' +
+      ' #flex>div{width:100px;height:100px;flex:none}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;column-gap:0">' +
+      '<div id="flex"><div id="a" style="position:absolute"></div><div></div></div></div>',
+  );
+  const el = view(node);
+  const a = boxOf(el, 'a');
+  assert.deepStrictEqual([a.x, a.y], [50, 0], "the second column's top");
+});
+
+test('what is positioned at the end of a flex box the columns cut stands at the end of its last piece', async () => {
+  // WPT's css-break/flexbox/single-line-row-flex-fragmentation-033: the
+  // box is laid out in the strip, from where the strip had the flex box,
+  // and is cut with it into the column the flex box ends in
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-fill:auto;column-gap:0">' +
+      '<div style="height:40px"></div>' +
+      '<div style="display:flex;position:relative;align-items:flex-end;width:50px">' +
+      '<div id="a" style="position:absolute;width:50px;height:100px"></div>' +
+      '<div style="width:50px;flex:none">' +
+      '<div style="contain:size;height:40px"></div>' +
+      '<div style="contain:size;height:100px"></div>' +
+      '</div></div></div>',
+  );
+  const a = boxOf(view(node), 'a');
+  assert.deepStrictEqual([a.x, a.y, a.height], [50, 0, 100]);
+});
+
 test('what is out of the flow in columns stands where it would have, in its column', async () => {
   // an absolute box after the first column's last block: under it, where
   // the flow left off, and not at the head of the next column
