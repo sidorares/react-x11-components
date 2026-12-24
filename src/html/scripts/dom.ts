@@ -21246,6 +21246,34 @@ export function installDom(
         enumerable: false,
       });
     }
+    // and an `eval` of its own, as an indirect eval in a realm of the
+    // window's would be (ECMA-262, 19.2.1): its code reaches this window's
+    // names before the page's — `window`, `location`, `open` — as the
+    // window's handlers do, where the page's `eval` sent the page itself
+    // somewhere at a frame's `contentWindow.eval("location.replace(…)")`
+    Object.defineProperty(win, 'eval', {
+      value: {
+        eval(code: Any): Any {
+          if (typeof code !== 'string') return code;
+          // the window's own `eval` under `with` would be this one again:
+          // the realm's is bound inside it, which keeps the call direct
+          return new NativeFunction(
+            '\u0275eval',
+            '\u0275window',
+            `with (\u0275window) with ({ eval: \u0275eval }) return eval(arguments[2]);`,
+          )(NativeEval, proxy, code);
+        },
+      }.eval,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+    // and out of reach of a `with` over the window, as a handler's scope
+    // is: what compiles a handler there calls the realm's `eval` by name
+    Object.defineProperty(win, Symbol.unscopables, {
+      value: Object.assign(Object.create(null), { eval: true }),
+      configurable: true,
+    });
     // and an `Object` and a `Proxy` of their own the same way, whose
     // objects as a callback interface (an `EventListener`'s `handleEvent`)
     // are this window's (WPT's EventListener-handleEvent-cross-realm)
