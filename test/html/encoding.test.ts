@@ -84,6 +84,14 @@ test('a prescan finds a <meta> in the first kilobyte, past comments and other ta
     meta("<meta content='text/html;charset=koi8-r' http-equiv='content-type'>"),
     'KOI8-R',
   );
+  // a `charset` wins over a `content` before it (WPT's
+  // meta-inhead-insertion-mode)
+  assert.equal(
+    meta(
+      '<meta http-equiv="Content-Type" content="text/html; charset=koi8-r" charset="iso-8859-15">',
+    ),
+    'ISO-8859-15',
+  );
   // `content` needs its `http-equiv`, and a comment holds no tag
   assert.equal(meta('<meta name=x content="charset=big5">'), null);
   assert.equal(meta('<!-- <meta charset=big5> --><p>'), null);
@@ -132,12 +140,13 @@ test('a prescan reads tokens, as the browsers do, and goes on through a long hea
   const to = (n: number) => `<head></head>${' '.repeat(n - 13)}`;
   assert.equal(meta(`${to(1023)}<meta charset=big5>`), 'Big5');
   assert.equal(meta(`${to(1024)}<meta charset=big5>`), null);
-  // the first charset of a <meta> is the one it names
+  // a <meta>'s `charset` names its encoding wherever it stands, as the
+  // prescan has it, over a `content` before it
   assert.equal(
     meta(
       '<meta content="text/html; charset=big5" http-equiv=content-type charset=gbk>',
     ),
-    'Big5',
+    'GBK',
   );
 });
 
@@ -868,6 +877,39 @@ test("a form sends the entry list a page's script made, its formdata listeners' 
   assert.equal(
     formSubmission(form, null, { base: 'https://example.test/' })?.body,
     'q=a',
+  );
+});
+
+test("a file the page made goes in the entry list's multipart body with its own type and bytes", () => {
+  // a custom element's `setFormValue(file)` (HTML 4.10.21.4, step 5.12),
+  // which no control chose: WPT's ElementInternals-setFormValue
+  const doc = parseDocument(
+    '<form method=post enctype="multipart/form-data" action="/go"></form>',
+  );
+  const form = (doc.children[0] as Element) ?? null;
+  const sent = formSubmission(form, null, {
+    base: 'https://example.test/',
+    entries: [
+      {
+        name: 'a',
+        value: 'b\nc',
+        file: true,
+        made: {
+          name: 'b\nc',
+          type: 'text/plain',
+          lastModified: 0,
+          bytes: new TextEncoder().encode('xy'),
+        },
+      },
+    ],
+  });
+  const body =
+    typeof sent?.body === 'string'
+      ? sent.body
+      : new TextDecoder().decode(sent?.body as Uint8Array);
+  assert.match(
+    body,
+    /name="a"; filename="b%0Ac"\r\nContent-Type: text\/plain\r\n\r\nxy\r\n/,
   );
 });
 

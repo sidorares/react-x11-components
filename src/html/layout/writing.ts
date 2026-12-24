@@ -27,6 +27,7 @@
 // each moved and none mirrored, so that its glyphs stay the right way up.
 import type { Box, LineBox, TextLayoutLike } from './boxes.js';
 import { COLUMN_PIECES, columned } from './boxes.js';
+import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
 import { AUTO } from '../css/values.js';
@@ -212,6 +213,17 @@ export function makeFrame(
     for (const field of fields) to[field] = from[field];
     style.display = 'flex';
     if (own.width !== 'auto' && !own.widthKeyword) style.height = { pct: 100 };
+    // and no taller than the root's greatest width, where that is a length
+    // of its content box: a column's lines wrap at it, as a horizontal one's
+    // wrap at a `max-height` (CSS Flexbox 1, 9.3; WPT's
+    // flexbox-flex-wrap-flexing-003)
+    else if (
+      typeof own.maxWidth === 'number' &&
+      own.boxSizing === 'content-box' &&
+      !own.maxWidthKeyword
+    ) {
+      style.maxHeight = own.maxWidth;
+    }
     const root = copyStyle(own);
     root.display = own.display === 'inline-flex' ? 'inline-block' : 'block';
     root.grid = false;
@@ -977,7 +989,16 @@ export function reflectFrame(
           moveLine(line, top + bottom - 2 * line.y - line.height);
         }
       } else {
+        // a fieldset's legend, in its border at the frame's top, goes to
+        // its border at the bottom, its block start once put back
+        // (`LegendPlace.flipped`)
+        const place = legendsPlaced.any ? LEGEND_PLACE.get(box) : undefined;
+        const legend = place?.flipped ? place.legend : null;
         for (const child of box.children) {
+          if (child === legend) {
+            move(child, 0, 2 * box.y + box.height - 2 * child.y - child.height);
+            continue;
+          }
           if (child.outOfFlow || child.isFloat) continue;
           // a turn-back root's own frame is placed in it, turned, and its
           // box is not where it draws: the root is moved, and it with it
