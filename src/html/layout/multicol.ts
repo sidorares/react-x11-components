@@ -54,6 +54,7 @@ import { rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_BOXES,
   GRID_TRACKS,
   COLUMN_LINES,
@@ -88,7 +89,9 @@ const REACH = 2048;
  */
 export function columnsOf(box: Box, available: number): Columns | null {
   const style = box.style;
-  if (!style.columns || box.kind !== 'block') return null;
+  if (!style.columns || (box.kind !== 'block' && box.kind !== 'table-cell')) {
+    return null;
+  }
   if (!Number.isFinite(available)) return null;
   // `normal` is an em between columns (4.1)
   const gap = style.columnGapNormal
@@ -511,12 +514,16 @@ function reachOf(box: Box): number {
 function floatUnit(float: Box, from: Box, into: Gathered): void {
   if (columned.any) COLUMN_PIECES.delete(float);
   into.loose.add(from);
-  if (sliceable(float)) return;
+  // one `break-inside: avoid` cannot keep whole, taller than a column, is
+  // cut where it stands (WPT's css-break/float-007 and -008)
+  const tall = into.tall?.has(float) ?? false;
+  const cut = sliceable(float, !tall);
+  if (cut && !tall) return;
   const unit: Unit = {
     top: float.y - Math.max(0, float.marginTop),
     bottom: float.y + float.height + Math.max(0, float.marginBottom),
     block: null,
-    sliced: false,
+    sliced: cut,
     size: 0,
     end: 0,
     group: NO_GROUP,
@@ -737,6 +744,19 @@ function gather(
       under = Math.max(under, child.y + child.height);
     }
     if (child.isFloat && !child.outOfFlow) {
+      // the room a float pushed to the next column left above it, which
+      // the box it is in starts with, and not with the float
+      const pushedFrom = PUSHED_FROM.get(child);
+      if (pushedFrom !== undefined) {
+        const top = child.y - Math.max(0, child.marginTop);
+        if (top - pushedFrom > EPS) {
+          const room = space(pushedFrom, top, null, into);
+          if (!parallel) {
+            first ??= room;
+            last ??= room;
+          }
+        }
+      }
       if (!floatBreaks(box, child)) {
         floatUnit(child, box, into);
         continue;

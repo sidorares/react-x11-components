@@ -377,6 +377,16 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     return false;
   };
 
+  /** Whether conditional processing turns an animation off: its own
+   *  attributes, or those of an element it is in, which is not rendered and
+   *  runs none of what it holds (WPT's conditional-processing-01). */
+  const turnedOff = (el: Any): boolean => {
+    for (let at = el; at && at.nodeType === 1; at = at.parentNode) {
+      if (conditionsFail(at)) return true;
+    }
+    return false;
+  };
+
   /** Up to when intervals are worked out, past the time asked about. */
   const AHEAD = 100;
   const MOST_INTERVALS = 1000;
@@ -410,7 +420,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       if (this.timings.has(el)) return this.timings.get(el)!;
       if (this.making.has(el)) return null;
       this.making.add(el);
-      const t = conditionsFail(el) ? null : this.make(el);
+      const t = turnedOff(el) ? null : this.make(el);
       this.making.delete(el);
       this.timings.set(el, t);
       return t;
@@ -1475,9 +1485,9 @@ export function installSmil(deps: SmilDeps): SmilInstall {
       n === 2
     ) {
       // what does not interpolate goes from one end to the other at the
-      // middle, or is the end at once for a to animation (Blink's
-      // `AnimateDiscreteType`)
-      return toAnimation || f > 0.5 || f === 1 ? vals[1] : vals[0];
+      // middle, a to animation from what is under it as much as any (WPT's
+      // animate-display-to-none-001)
+      return f > 0.5 || f === 1 ? vals[1] : vals[0];
     }
     if (!canInterpolate) mode = 'discrete';
     if (mode === 'paced' && n > 1 && vals[0].kind === 'text') mode = 'discrete';

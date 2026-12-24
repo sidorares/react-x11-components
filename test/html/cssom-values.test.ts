@@ -381,6 +381,27 @@ test('a sheet the document adopts styles it in the task that adopted it', async 
   assert.deepEqual(out, ['rgb(0, 128, 0)', 'rgb(255, 0, 0)', true]);
 });
 
+test('adoptedStyleSheets refuses what is no sheet with a TypeError, and hands no setter on Array.prototype its list', async () => {
+  // Web IDL 3.2.30 and CSSOM; WPT's cssom/adoptedstylesheets-observablearray
+  const out = await inPage(
+    '<style id="o"></style>',
+    `var r = [];
+     try { document.adoptedStyleSheets.push('foo'); } catch (e) { r.push(e.name); }
+     try { document.adoptedStyleSheets.push(document.getElementById('o').sheet); }
+     catch (e) { r.push(e.name); }
+     try { document.adoptedStyleSheets = [1]; } catch (e) { r.push(e.name); }
+     var backing = null;
+     Object.defineProperty(Array.prototype, '1', {
+       configurable: true, set: function () { backing = this; },
+     });
+     document.adoptedStyleSheets = [new CSSStyleSheet(), new CSSStyleSheet()];
+     delete Array.prototype['1'];
+     r.push(backing === null, document.adoptedStyleSheets.length);
+     return r;`,
+  );
+  assert.deepEqual(out, ['TypeError', 'NotAllowedError', 'TypeError', true, 2]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
@@ -997,6 +1018,31 @@ test('setProperty takes its priority in any case and refuses any other, and read
     'white',
     '',
     'TypeError',
+  ]);
+});
+
+test('setProperty puts a property after the declarations of its logical group of the other mapping logic, and leaves it where it is among its own', async () => {
+  // CSSOM 6.7.2, "set a CSS declaration"; WPT's cssom/cssstyledeclaration-setter-logical
+  const out = await inPage(
+    '<div id="t" style="padding-top: 1px; margin-left: 2px; padding-block-start: 3px; color: red"></div>',
+    `var s = document.getElementById('t').style, r = [];
+     s.setProperty('margin-left', '4px'); r.push(Array.from(s).join());
+     s.setProperty('padding-top', '5px'); r.push(Array.from(s).join());
+     s.setProperty('padding-block-start', '6px'); r.push(Array.from(s).join());
+     // a shorthand's longhands with one of the other logic between them
+     // stay apart, or setting one as it was would undo its move
+     var u = document.createElement('div').style;
+     u.cssText = 'padding: 1px 2px 3px 4px; padding-inline-start: 5px';
+     u.setProperty('padding-top', '1px');
+     r.push(Array.from(u).join(), u.getPropertyValue('padding'));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'padding-top,margin-left,padding-block-start,color',
+    'margin-left,padding-block-start,color,padding-top',
+    'margin-left,color,padding-top,padding-block-start',
+    'padding-right,padding-bottom,padding-left,padding-inline-start,padding-top',
+    '1px 2px 3px 4px',
   ]);
 });
 

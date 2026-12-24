@@ -166,6 +166,27 @@ test('Node’s constants are fixed, and two trees have an order', async () => {
   assert.deepEqual(out, [32, false, false, true, 1, 12, true, 1, 32]);
 });
 
+test('isEqualNode compares what DOM compares: namespaces, attributes in any order, a target, and no document’s properties', async () => {
+  const out = await inPage(
+    `var p = document.createElement('div');
+     var q = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+     var r = document.createElementNS('x', 'div');
+     var a = document.createElement('p'), b = document.createElement('p');
+     a.setAttributeNS('n1', 'x', '1'); b.setAttributeNS('n2', 'x', '1');
+     var c = document.createElement('p'), d = document.createElement('p');
+     c.setAttribute('a', '1'); c.setAttribute('b', '2');
+     d.setAttribute('b', '2'); d.setAttribute('a', '1');
+     var x = document.implementation.createDocument(null, 'r');
+     var h1 = document.implementation.createHTMLDocument('t');
+     var h2 = new DOMParser().parseFromString(
+       '<!DOCTYPE html><html><head><title>t</title></head><body></body></html>', 'text/html');
+     return [p.isEqualNode(q), p.isEqualNode(r), a.isEqualNode(b), c.isEqualNode(d),
+       x.createProcessingInstruction('a', 'd').isEqualNode(x.createProcessingInstruction('b', 'd')),
+       h1.isEqualNode(h2)];`,
+  );
+  assert.deepEqual(out, [true, false, false, true, false, true]);
+});
+
 test('a <style> is CSS only where its type is none, empty or text/css in any case, exactly', async () => {
   // HTML 4.2.6, "update a style block"; WPT the-style-element/style_type_html
   const out = await inPage(
@@ -441,6 +462,31 @@ test('an element’s HTML-ness is its document’s: tagName and a new tag list f
   assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
 });
 
+test('what append() and its kin are handed several of is gathered in a fragment of the node document of where it goes, and adopted no further', async () => {
+  // DOM 4.2.6, "convert nodes into a node", given this's node document: the
+  // fragment was made in the page's document, so an element appended beside
+  // a string in the document it was in already was adopted into the page's
+  // and back, and heard both
+  const out = await inPage(
+    `var r = [];
+     customElements.define('x-adopted', class extends HTMLElement {
+       adoptedCallback(from, to) { r.push(to === d ? 'in' : 'out'); }
+     });
+     var d = document.implementation.createHTMLDocument();
+     var el = document.createElement('x-adopted');
+     d.body.append(el);
+     d.body.append(el, 'a');
+     d.body.prepend('b', el);
+     el.before(d.createElement('i'), 'c');
+     el.after('e', 'f');
+     el.replaceWith(el, 'g');
+     d.body.replaceChildren(el, 'h');
+     r.push(d.body.lastChild.ownerDocument === d, d.body.textContent);
+     return r;`,
+  );
+  assert.deepEqual(out, ['in', true, 'h']);
+});
+
 test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
   const out = await inPage(
     `var d = new Document();
@@ -449,6 +495,18 @@ test('new Document() is an XML document whose interface is Document, and no XMLD
        document.implementation.createDocument(null, 'x') instanceof XMLDocument];`,
   );
   assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
+});
+
+test('document.implementation is one DOMImplementation, which no page constructs', async () => {
+  const out = await inPage(
+    `var i = document.implementation;
+     var made;
+     try { new DOMImplementation(); made = 'made'; } catch (e) { made = e.name; }
+     return [i === document.implementation, i instanceof DOMImplementation, made,
+       DOMImplementation.prototype.createDocument.length,
+       i.createHTMLDocument('x').title];`,
+  );
+  assert.deepEqual(out, [true, true, 'TypeError', 2, 'x']);
 });
 
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
@@ -506,6 +564,32 @@ test('a copy of an input keeps the checkedness a script set on it, and that it i
        box.cloneNode(true).firstChild.checked];`,
   );
   assert.deepEqual(out, [true, false, true]);
+});
+
+test('a detached checkbox or radio a click ticks tells no input and no change', async () => {
+  const out = await inPage(
+    `var told = [];
+     ['checkbox', 'radio'].forEach(function (type) {
+       var i = document.createElement('input');
+       i.type = type;
+       var n = 0;
+       i.oninput = function () { n++; };
+       i.onchange = function () { n++; };
+       i.click();
+       told.push(type + ' ' + n + ' ' + i.checked);
+       document.body.append(i);
+       i.checked = false;
+       i.click();
+       told.push(type + ' ' + n);
+     });
+     return told;`,
+  );
+  assert.deepEqual(out, [
+    'checkbox 0 true',
+    'checkbox 2',
+    'radio 0 true',
+    'radio 2',
+  ]);
 });
 
 test('an is value given before its definition is kept, written and upgraded by', async () => {
@@ -1044,6 +1128,72 @@ test('what a script writes into a frame’s document is in it as write returns, 
     ],
   ]);
   page.result.unmount();
+});
+
+test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
+  // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
+  // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
+  // custom-elements/registries/define-customized-builtins)
+  const out = await inPage(
+    `var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     return ['bgsound', 'blink', 'spacer', 'nosuchelement', 'div', 'marquee'].map(function (name) {
+       return thrown(function () {
+         customElements.define('x-' + name, class {}, { extends: name });
+       });
+     });`,
+  );
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'NotSupportedError',
+    'none',
+    'none',
+  ]);
+});
+
+test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
+  // HTML 4.13.6: an attribute in a namespace with no prefix, which
+  // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
+  // (WPT's custom-elements/attribute-changed-callback)
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     customElements.define('x-n', class extends HTMLElement {
+       static observedAttributes = ['title'];
+       attributeChangedCallback(n, was, now, ns) { log.push([n, was, now, ns].join(',')); }
+     });
+     var el = document.createElement('x-n');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'one');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'two');
+     el.removeAttributeNS('http://www.w3.org/2000/svg', 'title');
+     console.log('out ' + JSON.stringify(log));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'title,,one,http://www.w3.org/2000/svg',
+    'title,one,two,http://www.w3.org/2000/svg',
+    'title,two,,http://www.w3.org/2000/svg',
+  ]);
+  page.result.unmount();
+});
+
+test('getName() refuses what is no function, and names the definition of one', async () => {
+  // HTML 4.13.4: its argument is a CustomElementConstructor, which Web IDL
+  // refuses where it is not callable, a name it returned among them (WPT's
+  // custom-elements/CustomElementRegistry-getName)
+  const out = await inPage(
+    `var thrown = function (f) { try { return f(); } catch (e) { return e.name; } };
+     class Named extends HTMLElement {}
+     customElements.define('n-d', Named);
+     return [
+       thrown(function () { return customElements.getName(undefined); }),
+       thrown(function () { return customElements.getName('n-d'); }),
+       thrown(function () { return customElements.getName(Named); }),
+       thrown(function () { return customElements.getName(class extends HTMLElement {}); }),
+     ];`,
+  );
+  assert.deepEqual(out, ['TypeError', 'TypeError', 'n-d', null]);
 });
 
 test('define() checks the name before it reads the prototype, reads it once, and converts what lists attributes as a sequence', async () => {
@@ -1696,6 +1846,21 @@ test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fra
   ]);
 });
 
+test('outerHTML replaces its element with the fragment as one record', async () => {
+  const out = await inPage(
+    `var d = document.createElement('div');
+     d.innerHTML = '<p>old</p>';
+     document.body.append(d);
+     var mo = new MutationObserver(function () {});
+     mo.observe(d, { childList: true });
+     var old = d.firstChild;
+     old.outerHTML = '<p>next</p><i>x</i>';
+     var r = mo.takeRecords();
+     return [r.length, r[0].removedNodes[0] === old, r[0].addedNodes.length, d.innerHTML];`,
+  );
+  assert.deepEqual(out, [1, true, 2, '<p>next</p><i>x</i>']);
+});
+
 test("a navigator's productSub and vendor are its compatibility mode's, as its user agent says it, and clientInformation is it", async () => {
   // WPT the-navigator-object/navigator.any and clientinformation.window
   const out = await inPage(
@@ -1883,4 +2048,24 @@ test('a query finds nothing a <template> holds, from around it or from the templ
      ];`,
   );
   assert.deepEqual(out, ['in,out', 'out', 'out', '', null, 'deep', '', null]);
+});
+
+test("replaceWith() replaces the document's element in one step, and the element it is replaced with is the root", async () => {
+  // the new element went in before the old came out, which a document
+  // refuses: two elements (DOM 4.2.8; WPT's color-scheme-should-apply-to-root)
+  const out = await inPage(`
+    var style = document.createElement('style');
+    style.textContent = ':root { color-scheme: dark }';
+    document.head.append(style);
+    var root = document.createElement('div');
+    root.append(...document.documentElement.childNodes);
+    document.documentElement.replaceWith(root);
+    return [
+      document.documentElement === root,
+      document.documentElement.matches(':root'),
+      getComputedStyle(root).colorScheme,
+      root.getBoundingClientRect().left,
+    ];
+  `);
+  assert.deepEqual(out, [true, true, 'dark', 0]);
 });

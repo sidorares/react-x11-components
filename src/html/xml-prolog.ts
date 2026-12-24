@@ -136,9 +136,15 @@ function htmlEntity(name: string): string {
  *  in brackets, whose declarations may hold a `>` (XML 1.0, 2.8). */
 const DOCTYPE_DECL = /<!DOCTYPE\s[^[>]*(?:\[[\s\S]*?\]\s*)?>/y;
 
+/** A surrogate with no other half, which is no character of XML's (XML
+ *  1.0, 2.2, `Char`). */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 function wellFormedSyntax(text: string): boolean {
   const version = /^<\?xml\s+version\s*=\s*["']([^"']*)["']/.exec(text);
   if (version && !/^1\.\d+$/.test(version[1])) return false;
+  if (LONE_SURROGATE.test(text)) return false;
   let at = 0;
   while (at < text.length) {
     const open = text.indexOf('<', at);
