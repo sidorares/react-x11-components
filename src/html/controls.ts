@@ -50,6 +50,7 @@ import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
 import { CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
+import { languageOf } from './css/cascade.js';
 import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
@@ -146,6 +147,10 @@ export interface ControlRect {
    */
   fontFamily: string;
   fontSize: number;
+  /** A drop-down's `text-transform` and the language it is in, which its
+   *  widget's labels are set in, as the document's text is
+   *  (`transformText`). Missing at `none`. */
+  textTransform?: { transform: string; lang: string };
   /**
    * The element's used colour scheme (CSS Color Adjust 1, 2.2). A control
    * in the palette's scheme is the palette's widget; one in the other — a
@@ -426,6 +431,13 @@ export function controlRectsOf(
       height: box.height,
       fontFamily: box.style.fontFamily,
       fontSize: box.style.fontSize,
+      ...(box.replaced === 'select' &&
+        box.style.textTransform !== 'none' && {
+          textTransform: {
+            transform: box.style.textTransform,
+            lang: languageOf(box.el),
+          },
+        }),
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
       cursor: shownCursor(box.style.cursor, box.replaced),

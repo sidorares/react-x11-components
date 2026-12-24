@@ -4240,6 +4240,21 @@ metric('a <select> with no options shows nothing', async () => {
   assert.ok(screen.queryByText('Select…') === null, 'and no prompt');
 });
 
+metric("a drop-down's label is set in its own text-transform", async () => {
+  // as the document's text is: an option of a select told `uppercase` shows
+  // in capitals, and one under a page that is told it, and not itself,
+  // shows as written (WPT's form-controls/text-transform). It showed as
+  // written whatever the select was told
+  await render(
+    '<div style="text-transform:uppercase">' +
+      '<select style="text-transform:none"><option>plain</option></select>' +
+      '<select style="text-transform:uppercase"><option>shout</option></select></div>',
+  );
+  await act();
+  assert.ok(screen.queryByText('plain') !== null, 'as written');
+  assert.ok(screen.queryByText('SHOUT') !== null, 'in capitals');
+});
+
 test("a control's text is the palette's size, not its parent's", async () => {
   // Chrome gives input, select, button and textarea `font:
   // -webkit-small-control`: the default size less 2pt, 13.33px under any

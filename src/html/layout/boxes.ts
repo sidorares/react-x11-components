@@ -7876,7 +7876,7 @@ function numberAttr(el: Element, name: string): number | null {
  * the language it is in where that is one with rules of its own
  * (`tailoredLanguage`), then its width and its kana.
  */
-function transformText(
+export function transformText(
   text: string,
   transform: ComputedStyle['textTransform'],
   lettered = false,
