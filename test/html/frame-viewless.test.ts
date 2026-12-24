@@ -1,0 +1,122 @@
+// What a page reads of a frame's document before the frame's own view is
+// mounted: a view no window draws, laid out at the frame's content box
+// (`DomHost._viewless`, `HtmlViewNode.viewlessOf`). A page that makes a
+// frame and measures in its `about:blank` in the same task reads what it
+// reads once the view is there, and a page that reads nothing of its frames
+// makes none of it. WPT's shadow-dom/untriaged/styles make a frame and read
+// `offsetTop` in it at once.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanup } from 'react-x11/test';
+
+import { HtmlViewNode } from '../../src/html/node.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { scriptedPage } from './harness.js';
+import { mulberry32 } from '../mulberry32.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** A small document of blocks, inline boxes and text, from a seed. */
+function generated(seed: number): string {
+  const random = mulberry32(seed);
+  const pick = <T>(of: readonly T[]): T => of[Math.floor(random() * of.length)];
+  const words = ['a', 'frame', 'reads', 'what', 'is', 'laid', 'out', 'here'];
+  const text = (): string =>
+    Array.from({ length: 1 + Math.floor(random() * 6) }, () =>
+      pick(words),
+    ).join(' ');
+  const style = (): string =>
+    [
+      pick(['', 'margin: 4px;', 'margin: 0 10px;', 'margin-top: 12px;']),
+      pick(['', 'padding: 3px;', 'padding: 0 6px;']),
+      pick(['', 'border: 2px solid;', 'border-left: 5px solid;']),
+      pick(['', 'width: 40px;', 'width: 50%;', 'display: inline-block;']),
+      pick(['', '', 'float: left;']),
+    ].join(' ');
+  const node = (depth: number): string => {
+    if (depth > 2 || random() < 0.3) return text();
+    const tag = pick(['div', 'p', 'span', 'b']);
+    const kids = Array.from({ length: 1 + Math.floor(random() * 3) }, () =>
+      node(depth + 1),
+    ).join(' ');
+    return `<${tag} style="${style()}">${kids}</${tag}>`;
+  };
+  return Array.from({ length: 2 + Math.floor(random() * 3) }, () =>
+    node(0),
+  ).join('');
+}
+
+test("a frame's document read in the task that wrote it reads as it does once the frame's view is mounted", async () => {
+  const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+  const page = await scriptedPage(
+    '<div id="frames"></div><div style="height:300px"></div><script>' +
+      `const docs = ${JSON.stringify(seeds.map(generated))};` +
+      'const read = (doc) => [...doc.body.querySelectorAll("*")].map((el) => {' +
+      '  const r = el.getBoundingClientRect();' +
+      '  return [el.offsetTop, el.offsetLeft, el.offsetWidth, el.offsetHeight,' +
+      '    r.top, r.left, r.width, r.height].map((n) => Math.round(n * 100) / 100);' +
+      '}).concat([doc.body.innerText]);' +
+      'onload = async () => {' +
+      '  await new Promise((go) => setTimeout(go, 100));' +
+      '  const before = docs.map((markup) => {' +
+      '    const f = document.createElement("iframe");' +
+      '    f.style.cssText = "border: 0; width: 220px; height: 160px";' +
+      '    document.getElementById("frames").append(f);' +
+      '    const doc = f.contentDocument;' +
+      '    doc.body.innerHTML = markup;' +
+      '    return [doc, read(doc)];' +
+      '  });' +
+      '  await new Promise((go) => setTimeout(go, 600));' +
+      '  console.log("reads " + JSON.stringify(before.map(([doc, was]) => [was, read(doc)])));' +
+      '};' +
+      '</script>',
+    10000,
+  );
+  const pairs = JSON.parse(await page.until('reads')) as [unknown, unknown][];
+  pairs.forEach(([before, after], i) => {
+    assert.deepStrictEqual(before, after, `seed ${seeds[i]}`);
+  });
+  // and something was laid out: a document read as unrendered reads 0s
+  assert.ok(
+    pairs.some(([, after]) => JSON.stringify(after).match(/\[(?!0,0,0,0,)\d/)),
+  );
+  page.result.unmount();
+});
+
+test('a page that makes frames and reads nothing of them makes no view for them, and two reads of one make one', async () => {
+  let was = HtmlViewNode.viewlessMade;
+  const quiet = await scriptedPage(
+    '<script>' +
+      'for (let i = 0; i < 20; i++) {' +
+      '  const f = document.createElement("iframe");' +
+      '  document.body.append(f);' +
+      '  f.contentDocument.body.innerHTML = "<p>frame " + i + "</p>";' +
+      '}' +
+      'console.log("made");' +
+      '</script>',
+  );
+  await quiet.until('made');
+  assert.strictEqual(HtmlViewNode.viewlessMade - was, 0);
+  quiet.result.unmount();
+  was = HtmlViewNode.viewlessMade;
+  const read = await scriptedPage(
+    '<div style="height:300px"></div><script>' +
+      'onload = () => {' +
+      '  const f = document.createElement("iframe");' +
+      '  document.body.append(f);' +
+      '  const doc = f.contentDocument;' +
+      '  doc.body.innerHTML = "<p>frame</p>";' +
+      '  const p = doc.querySelector("p");' +
+      '  console.log("read " + p.offsetTop + " " + p.offsetHeight);' +
+      '};' +
+      '</script>',
+  );
+  const [top, height] = (await read.until('read')).split(' ').map(Number);
+  assert.ok(top > 0 && height > 0, `${top} ${height}`);
+  assert.strictEqual(HtmlViewNode.viewlessMade - was, 1);
+  read.result.unmount();
+});

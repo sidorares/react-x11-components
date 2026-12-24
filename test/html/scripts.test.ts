@@ -1408,6 +1408,31 @@ test("a frame of another origin's window and location hand out methods and acces
   );
 });
 
+test("a frame's document with no script loads only once its own frames have", async () => {
+  // HTML 13.2.7, "the end": a frame's navigation delays its parent
+  // document's load event (WPT's beforeunload-on-navigation-of-parent)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<iframe src="f.html" onload="r.push(\'frame\');' +
+      " document.getElementById('out').textContent = r.join('|')\"></iframe>",
+    {
+      'f.html': '<iframe src="g.html"></iframe>',
+      // told straight into the page, which a message, a task of its own,
+      // would not be in order with the frame's `load`
+      'g.html':
+        "<script>onload = function () { top.r.push('inner'); };</script>",
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'inner|frame',
+    logs.join('\n'),
+  );
+});
+
 test("a frame in a frame's document with no script is referred by that document, not the page", async () => {
   // HTML 4.8.5, the element's node document: WPT's
   // assign-replace-from-top-to-nested-iframe
@@ -1425,6 +1450,29 @@ test("a frame in a frame's document with no script is referred by that document,
     (t) => t !== '',
   );
   assert.ok(said.endsWith('/f.html'), `${said}\n${logs.join('\n')}`);
+});
+
+test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
+  // a document's URL is its own (WPT's the-window-object/Window-document)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var first = f.contentDocument, before = first.URL;' +
+      'f.onload = function () {' +
+      "  document.getElementById('out').textContent = [before, first.URL, f.contentDocument.URL.split('/').pop(), first !== f.contentDocument].join('|');" +
+      '};' +
+      'f.src = "b.html";' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank|about:blank|b.html|true',
+    logs.join('\n'),
+  );
 });
 
 test("a frame's document with no script hears its window's load, its <body onload> the window's handler, before its frame's", async () => {
@@ -14901,6 +14949,61 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test("an option in a wrapper is a select's placeholder label option, and one in a disabled optgroup's wrapper is passed over", async () => {
+  // whatwg/html#12892 (WPT's placeholder-label-option-wrapper): the first
+  // option in no optgroup, wrapped or not, with no value, is the
+  // placeholder; and the selectedness setting algorithm passes over a
+  // disabled option, which one in a disabled optgroup is through a wrapper
+  // (option-disabled-optgroup-wrapper). The first was valid, and the
+  // second chose the disabled option
+  const doc = await hosted(
+    `<p id="out"></p>
+     <select id="w" required><div><option value="">p</option><option value="a">a</option></div></select>
+     <select id="g" required><div><optgroup><option value="">n</option></optgroup></div></select>
+     <script>
+       const s = document.createElement('select');
+       const og = document.createElement('optgroup');
+       og.disabled = true;
+       const div = document.createElement('div');
+       div.appendChild(new Option('x', 'disabled-wrapped'));
+       og.appendChild(div);
+       s.appendChild(og);
+       s.appendChild(new Option('y', 'enabled'));
+       document.body.appendChild(s);
+       const w = document.getElementById('w');
+       const r = [w.checkValidity(), document.getElementById('g').checkValidity()];
+       w.value = 'a';
+       r.push(w.checkValidity(), s.value);
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'false|true|true|enabled', doc.logs.join('\n'));
+});
+
+test("an image button's width and height are its attributes where it is not rendered", async () => {
+  // HTML 4.10.5.1.20, as an img's (4.8.4.3.15): the attribute read as a
+  // non-negative integer, else the image's own size. It was 0 wherever it
+  // was not drawn (WPT's image-width-height)
+  const doc = await hosted(
+    `<p id="out"></p>
+     <input id="h" type="image" width="10" height="20" style="display:none">
+     <script>
+       const h = document.getElementById('h');
+       const d = document.createElement('input');
+       d.type = 'image';
+       d.setAttribute('width', ' 30px');
+       d.setAttribute('height', 'abc');
+       const t = document.createElement('input');
+       t.setAttribute('width', '5');
+       document.getElementById('out').textContent =
+         [h.width, h.height, d.width, d.height, t.width].join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '10|20|30|0|0', doc.logs.join('\n'));
+});
+
 test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
   // HTML's interest invokers (WPT's interestfor-css-shorthands.tentative):
   // `normal` or a time, the end the start where it says one. It was a
@@ -15533,6 +15636,25 @@ test('a popover shown with another popover as its source is that one’s child, 
       '</script>',
   );
   assert.equal(doc.text('out'), 'true|true|true|false');
+});
+
+test('a manual popover gives no focus back as it hides, where an auto one does', async () => {
+  // HTML 6.12.4, "show popover", shouldRestoreFocus (WPT's popover-focus):
+  // a manual popover sent the focus back to what had it before it showed
+  const doc = await hosted(
+    '<button id="o">o</button>' +
+      '<div id="m" popover="manual"><button id="mi">mi</button></div>' +
+      '<div id="a" popover><button id="ai">ai</button></div><p id="out"></p><script>' +
+      'var r = [], o = document.getElementById("o");' +
+      'for (const id of ["m", "a"]) {' +
+      '  o.focus(); const p = document.getElementById(id); p.showPopover();' +
+      '  document.getElementById(id + "i").focus(); p.hidePopover();' +
+      '  r.push(document.activeElement.id);' +
+      '}' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(doc.text('out'), 'mi|o');
 });
 
 test('a modal dialog is visible in a hidden box, as the UA sheet has it, and a page may hide it', async () => {
