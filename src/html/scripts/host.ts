@@ -12007,12 +12007,19 @@ export class DomHost {
     [
       'canvasFilterRun',
       function (op, a, b, c, d) {
-        const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
+        const [width, height, em, canvasId, lx, ly, cw, ch, ...m] = text(b)
           .split(',')
           .map(Number);
         // the `<filter>` a layer's filter objects come to (`layerFilterOf`)
         if (text(a).startsWith('<filter')) {
-          return this._canvasMarkupFilter(text(a), text(c), width, height, em);
+          return this._canvasMarkupFilter(
+            text(a),
+            text(c),
+            width,
+            height,
+            em,
+            m.length === 6 && m.every(Number.isFinite) ? m : null,
+          );
         }
         const list = parseFilter(text(a), {
           em,
@@ -23396,8 +23403,13 @@ export class DomHost {
       }
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
-      // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
+      // a query is in the document's encoding (URL's "encoding-parse"): the
+      // node's own document's, one no frame shows among them, a `new
+      // Document()`'s UTF-8 in a page of another encoding
+      const owner = doc ?? (node ? this._ownerOf(node) : null);
+      const encoding = outputEncoding(
+        this._encodingOf(owner instanceof Document ? owner : this.document),
+      );
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
@@ -26248,6 +26260,7 @@ export class DomHost {
     width: number,
     height: number,
     em: number,
+    matrix: readonly number[] | null = null,
   ): string | null {
     const filter = elementsIn(
       {
@@ -26264,12 +26277,41 @@ export class DomHost {
       bytes.length,
     );
     if (data.length !== width * height * 4) return null;
+    // the layer's user space, which its filter objects' lengths are in, and
+    // the canvas's box in it, which the region is a share of
+    const m = matrix ?? [1, 0, 0, 1, 0, 0];
+    const det = m[0] * m[3] - m[1] * m[2];
+    let bbox = { x: 0, y: 0, width, height };
+    if (matrix && det !== 0 && Number.isFinite(det)) {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const [px, py] of [
+        [0, 0],
+        [width, 0],
+        [0, height],
+        [width, height],
+      ]) {
+        const dx = px - m[4];
+        const dy = py - m[5];
+        xs.push((m[3] * dx - m[2] * dy) / det);
+        ys.push((m[0] * dy - m[1] * dx) / det);
+      }
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      bbox = {
+        x,
+        y,
+        width: Math.max(...xs) - x,
+        height: Math.max(...ys) - y,
+      };
+    }
     const made = compileFilter(
       filter,
       {
-        matrix: [1, 0, 0, 1, 0, 0],
-        bbox: { x: 0, y: 0, width, height },
-        viewport: [width, height],
+        matrix:
+          matrix && det !== 0 && Number.isFinite(det) ? m : [1, 0, 0, 1, 0, 0],
+        bbox,
+        viewport: [bbox.width, bbox.height],
         color: 'black',
         em,
       },
