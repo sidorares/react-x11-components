@@ -6216,3 +6216,14 @@ metric("a select's text-transform sizes it and is what it shows", async () => {
   const cap = rects.find((r) => r.element.attribs.id === 'cap')!;
   assert.strictEqual(cap.textTransform, 'capitalize');
 });
+
+test("a list box's rows are its options, and text it or an optgroup holds outside one is no row", async () => {
+  // HTML 15.5.15 (WPT's css-display/select-4-option-optgroup-display-none)
+  const { node } = await render(
+    '<select size="4">loose<optgroup label="g">stray<option>kept</option></optgroup></select>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(text.includes('kept'), text);
+  assert.ok(!text.includes('loose'), text);
+  assert.ok(!text.includes('stray'), text);
+});

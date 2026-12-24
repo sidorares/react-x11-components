@@ -977,6 +977,46 @@ scripted(
 );
 
 scripted(
+  "a frame's location resolves against the document whose script sets it, not the frame's own address",
+  async () => {
+    // HTML 7.2.4, relative to the entry settings object (WPT's
+    // redirect-to-about, which sends a frame at /common/blank.html to
+    // resources/redirect.py beside the test)
+    const asked: string[] = [];
+    const p = await page(
+      LOG +
+        'var f = document.createElement("iframe"), once = false; f.src = "sub/b.html";' +
+        'f.onload = function () { if (once) return; once = true;' +
+        '  f.contentWindow.location.href = "next.html"; log("set", "1"); };' +
+        'document.body.appendChild(f);',
+      {
+        fetch: async (request) => {
+          asked.push(request.url);
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: '',
+            type: 'basic',
+          };
+        },
+      },
+    );
+    await p.until('set|');
+    const end = Date.now() + 5000;
+    while (!asked.some((u) => u.includes('next.html')) && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.ok(
+      asked.includes('https://example.test/next.html'),
+      `asked for: ${asked.join(' ')}`,
+    );
+  },
+);
+
+scripted(
   'an XMLHttpRequest encoding-parses its URL in a windows-1252 document, where `fetch` parses its own as UTF-8',
   async () => {
     // XHR 3.6.1: `open()` encoding-parses. `send()` goes through `fetch`,
