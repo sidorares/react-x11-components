@@ -1034,6 +1034,24 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('getName() refuses what is no function, and names the definition of one', async () => {
+  // HTML 4.13.4: its argument is a CustomElementConstructor, which Web IDL
+  // refuses where it is not callable, a name it returned among them (WPT's
+  // custom-elements/CustomElementRegistry-getName)
+  const out = await inPage(
+    `var thrown = function (f) { try { return f(); } catch (e) { return e.name; } };
+     class Named extends HTMLElement {}
+     customElements.define('n-d', Named);
+     return [
+       thrown(function () { return customElements.getName(undefined); }),
+       thrown(function () { return customElements.getName('n-d'); }),
+       thrown(function () { return customElements.getName(Named); }),
+       thrown(function () { return customElements.getName(class extends HTMLElement {}); }),
+     ];`,
+  );
+  assert.deepEqual(out, ['TypeError', 'TypeError', 'n-d', null]);
+});
+
 test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
   // HTML 13.2.6.4.4 and DOM 4.2.14, "attach a shadow root"; WPT
   // shadow-dom/declarative/declarative-with-disabled-shadow
