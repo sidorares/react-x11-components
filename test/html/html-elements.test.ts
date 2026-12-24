@@ -1261,3 +1261,24 @@ test('an abbreviation with a title is underlined dotted, as the HTML standard se
   }
   assert.strictEqual(styleOf('n').textDecorationLine, 'none', 'no title');
 });
+
+test('a fieldset in a vertical flow has its legend in the border at its block start, and what else it holds a percentage of what is left', async () => {
+  // HTML 15.3.13 in its frame's axes (WPT's fieldset-percentage-block-size):
+  // the legend was a block of its flow, and a percentage of the fieldset's
+  // block size took all of it
+  const { node } = await render(
+    '<style>body{margin:0}fieldset{block-size:100px;margin:0;padding:0;border:10px solid}' +
+      'legend{padding:0;block-size:80%}</style>' +
+      '<div style="writing-mode:vertical-lr"><fieldset>' +
+      '<legend>l</legend><div id="lr" style="block-size:100%"></div></fieldset></div>' +
+      '<div style="writing-mode:vertical-rl"><fieldset>' +
+      '<legend>l</legend><div id="rl" style="block-size:100%"></div></fieldset></div>',
+  );
+  const el = view(node);
+  // its block size, which is its frame's height: 100px less the legend's
+  // 80px past the border's 10px
+  assert.deepStrictEqual(
+    [boxOf(el, 'lr').height, boxOf(el, 'rl').height],
+    [30, 30],
+  );
+});

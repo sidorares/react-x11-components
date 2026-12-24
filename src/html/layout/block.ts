@@ -5292,9 +5292,12 @@ function scrollerUntil(
  *  a block container across the page, set in no columns. */
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
+  // a fieldset in a vertical flow is laid out in its frame's axes, where
+  // its legend goes in the border at the block start as a horizontal one's
+  // does (WPT's fieldset-percentage-block-size)
   const legend =
     box.kind === 'block' &&
-    style.writingMode === 'horizontal-tb' &&
+    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box))) &&
     !style.columns
       ? renderedLegend(box)
       : null;
