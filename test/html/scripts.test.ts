@@ -17614,7 +17614,8 @@ test('a precommit handler runs before the commit, may redirect it or add a handl
       '  navigation.onnavigate = null; await navigation.navigate("#d").finished;' +
       '  var order = []; onpopstate = function () { order.push("popstate"); };' +
       '  navigation.onnavigate = function (e) { e.intercept({ handler: function () { order.push("handler"); } }); };' +
-      '  await navigation.back().finished; r.push(order.join(" "));' +
+      // popstate is in a task of its own, after `finished` has settled
+      '  await navigation.back().finished; await new Promise(function (go) { setTimeout(go, 0); }); r.push(order.join(" "));' +
       // a commit is no place to redirect from
       '  var later = null; navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) { later = c; } }); };' +
       '  await navigation.navigate("#e").finished;' +
@@ -17671,6 +17672,30 @@ test('an intercepted navigation scrolls where it ends, a traversal restores wher
     await settled(doc, 'out', (t) => t !== ''),
     '0|true|handler true|success true|0||0|true|InvalidStateError|manual',
   );
+});
+
+test("an intercepted traversal's popstate comes in a task of its own, after the method's finished has settled", async () => {
+  // HTML queues "update document for history step application", and its
+  // popstate, after the navigate event (WPT's intercept-popstate-no-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  history.replaceState({ state: "foo" }, "", "#replace");' +
+      '  var heard = null, came;' +
+      '  var popped = new Promise(function (ok) { came = ok; });' +
+      '  onpopstate = function (e) { heard = e.state; came(); };' +
+      '  navigation.onnavigate = function (e) { e.intercept(); };' +
+      '  await navigation.navigate("#").finished;' +
+      '  await navigation.back().finished;' +
+      '  r.push(heard === null);' +
+      '  await popped;' +
+      '  r.push(heard && heard.state);' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
 });
 
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {

@@ -59822,7 +59822,13 @@ export function installDom(
           results.push(Promise.reject(error));
         }
       }
-      after?.();
+      // an intercepted traversal's in a task of its own, after the method's
+      // `finished` has settled where no handler holds it: HTML queues
+      // "update document for history step application" after the
+      // `navigate` event (WPT's intercept-popstate-no-handler)
+      if (after && event._intercepted && params.type === 'traverse') {
+        setTimer(after, 0, [], false);
+      } else after?.();
       waitForAll(
         results,
         () => {
