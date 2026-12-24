@@ -366,13 +366,25 @@ test('a link’s rel is split on ASCII white space, which a vertical tab is not'
   assert.deepEqual(out, [0, 1, 1]);
 });
 
-test('only an HTML element hosts a shadow root', async () => {
+test('only an HTML element hosts a shadow root, by its local name whatever its prefix', async () => {
+  // DOM 4.9, "valid shadow host name": an `xhtml:div` an XML document wrote
+  // is a `div` (WPT's shadow-dom/host-with-namespace)
   const out = await inPage(
     `var svg = document.createElementNS('http://www.w3.org/2000/svg', 'div');
+     var html = 'http://www.w3.org/1999/xhtml';
      return [${name("svg.attachShadow({ mode: 'open' })")},
-       ${name("document.createElement('div').attachShadow({ mode: 'open' })")}];`,
+       ${name("document.createElement('div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:div').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:my-el').attachShadow({ mode: 'open' })")},
+       ${name("document.createElementNS(html, 'x:img').attachShadow({ mode: 'open' })")}];`,
   );
-  assert.deepEqual(out, ['NotSupportedError', 'none']);
+  assert.deepEqual(out, [
+    'NotSupportedError',
+    'none',
+    'none',
+    'none',
+    'NotSupportedError',
+  ]);
 });
 
 test('dir=auto reads a field’s value only where it is text, and a slot in a shadow tree as its host', async () => {
@@ -1032,6 +1044,48 @@ test('what a script writes into a frame’s document is in it as write returns, 
     ],
   ]);
   page.result.unmount();
+});
+
+test('define() checks the name before it reads the prototype, reads it once, and converts what lists attributes as a sequence', async () => {
+  // HTML 4.13.4, define(): IsConstructor reads nothing of the constructor,
+  // so a proxy that logs what is read sees the prototype once, after a bad
+  // name is refused, and a number for observedAttributes is no sequence
+  // (WPT's custom-elements/CustomElementRegistry)
+  const out = await inPage(
+    `var read = [];
+     var logging = function (extra) {
+       return new Proxy(function () {}, {
+         get: function (target, name) {
+           if (typeof name === 'string') read.push(name);
+           if (name === 'prototype') {
+             return { attributeChangedCallback: function () {} };
+           }
+           return extra[name];
+         },
+       });
+     };
+     var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     var bad = thrown(function () { customElements.define('Bad', logging({})); });
+     var steps = [bad, read.splice(0)];
+     var throwing = new Proxy(function () {}, {
+       get: function (t, name) { if (name === 'prototype') throw new RangeError(); },
+     });
+     steps.push(thrown(function () { customElements.define('t-p', throwing); }));
+     steps.push(thrown(function () {
+       customElements.define('o-a', logging({ observedAttributes: 1 }));
+     }), read.splice(0));
+     customElements.define('o-b', logging({ observedAttributes: ['x'] }));
+     steps.push(read.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    [],
+    'RangeError',
+    'TypeError',
+    ['prototype', 'observedAttributes'],
+    ['prototype', 'observedAttributes', 'disabledFeatures', 'formAssociated'],
+  ]);
 });
 
 test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
