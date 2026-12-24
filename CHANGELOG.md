@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.76.0](https://github.com/sidorares/react-x11-components/compare/v0.75.4...v0.76.0) (2026-12-24)
+
+
+### Features
+
+* **html:** a visited link is drawn in its :visited colours, which nothing a page reads knows of ([#4095](https://github.com/sidorares/react-x11-components/issues/4095)) ([94abdc5](https://github.com/sidorares/react-x11-components/commit/94abdc52fc848a32785c7d9993a2c2815d11cd2b))
+
+
+### Bug Fixes
+
+* **conformance:** a form a window the test opened submits to itself goes there, as its links do ([#4103](https://github.com/sidorares/react-x11-components/issues/4103)) ([ce66fd4](https://github.com/sidorares/react-x11-components/commit/ce66fd45f221916db8203512a76d17840ee0d870))
+* **html:** a 101 to a request that asked for no upgrade is the response, with no body, where the runtime's fetch failed on it ([#4085](https://github.com/sidorares/react-x11-components/issues/4085)) ([aeefa2b](https://github.com/sidorares/react-x11-components/commit/aeefa2b658323c98a5e3f8e4d589335c8eaba566))
+* **html:** a body's blob is of the MIME type its headers come to, where it took their values as joined ([#4086](https://github.com/sidorares/react-x11-components/issues/4086)) ([9b4f223](https://github.com/sidorares/react-x11-components/commit/9b4f223fef548b8df25a0d63df9be7cdc1c94f45))
+* **html:** a customized built-in extends no element whose interface is HTMLUnknownElement ([#4027](https://github.com/sidorares/react-x11-components/issues/4027)) ([59b35fa](https://github.com/sidorares/react-x11-components/commit/59b35fa0ef2f48ea6795203770d0798b47bccf45))
+* **html:** a dialog closed gives the focus back where the focus is in it in the flat tree, in a shadow tree in it or slotted into it, where it stayed ([#4097](https://github.com/sidorares/react-x11-components/issues/4097)) ([f69b359](https://github.com/sidorares/react-x11-components/commit/f69b359bcb8416c601cf2b4df6897437d288587c))
+* **html:** a dictionary a document's or a frame's response names in its Link header is fetched, as its &lt;link rel=compression-dictionary&gt; would be ([#4080](https://github.com/sidorares/react-x11-components/issues/4080)) ([383de62](https://github.com/sidorares/react-x11-components/commit/383de628c19180e70c14040ea1701dfecc8d9d97))
+* **html:** a file the page made goes in a submission's multipart body with its own type and bytes ([#4077](https://github.com/sidorares/react-x11-components/issues/4077)) ([e92268f](https://github.com/sidorares/react-x11-components/commit/e92268f0a118b540ffd986591467dd91d1762138))
+* **html:** a form submitted in a frame's document before any view draws it is sent once its view mounts, where it was sent to the page's view and went nowhere ([#4081](https://github.com/sidorares/react-x11-components/issues/4081)) ([1e66a84](https://github.com/sidorares/react-x11-components/commit/1e66a84ede52911b1af12363b4780fc47b52abf6))
+* **html:** a frame window of the page realm has an eval of its own, whose code reaches the frame's names before the page's ([#4083](https://github.com/sidorares/react-x11-components/issues/4083)) ([cfaf0e7](https://github.com/sidorares/react-x11-components/commit/cfaf0e76d7f865aa5ebf40f76955893d4aaa7485))
+* **html:** a frame's document whose only script is an element's onload or onerror takes a realm of its own, where a data: page's image told its parent nothing ([#4084](https://github.com/sidorares/react-x11-components/issues/4084)) ([2bf23b7](https://github.com/sidorares/react-x11-components/commit/2bf23b7633e0001ca50c434980b2a995e861e028))
+* **html:** a frame's window.open names a frame its parent's document holds, where it opened a tab ([#4094](https://github.com/sidorares/react-x11-components/issues/4094)) ([178eea2](https://github.com/sidorares/react-x11-components/commit/178eea245d716e6709c6fb745a9ee20e5327378b))
+* **html:** a JSON, a CSS or a text module reaches the page's service worker as its type's destination, where every module went as a script ([#4087](https://github.com/sidorares/react-x11-components/issues/4087)) ([1a08169](https://github.com/sidorares/react-x11-components/commit/1a081698028b600fb763a2868d70578081a1c6e6))
+* **html:** a key that would edit a read-only field edits nothing and tells no beforeinput, where its caret moved on ([#4090](https://github.com/sidorares/react-x11-components/issues/4090)) ([021281d](https://github.com/sidorares/react-x11-components/commit/021281deae8864061d8bdda8673098e5d83985f2))
+* **html:** a number typed with a trailing dot is the number it parses to, and a required number field typed with no number is missing as well as bad input ([#4066](https://github.com/sidorares/react-x11-components/issues/4066)) ([55c4560](https://github.com/sidorares/react-x11-components/commit/55c45601553433f783fbbb9e189c401fe80335c9))
+* **html:** a request outside CORS that says its origin is asked of the hops after a redirect through another origin as Origin: null ([#4082](https://github.com/sidorares/react-x11-components/issues/4082)) ([8fa9d56](https://github.com/sidorares/react-x11-components/commit/8fa9d56be1227928420d0bce5708fbec0db360f4))
+* **html:** a sandbox's popup with no allow-same-origin has an opaque origin of its own, and the runner shows an error page where a navigation fails ([#4096](https://github.com/sidorares/react-x11-components/issues/4096)) ([05900c2](https://github.com/sidorares/react-x11-components/commit/05900c23bfb196e775fe6720300853e0ac5f282e))
+* **html:** a shadow root has an onslotchange handler ([#4089](https://github.com/sidorares/react-x11-components/issues/4089)) ([60c6bc4](https://github.com/sidorares/react-x11-components/commit/60c6bc4e80a8ac4130a97c39e106ad10238ecf1c))
+* **html:** an element whose content is one gradient is replaced by it ([#4101](https://github.com/sidorares/react-x11-components/issues/4101)) ([c7d3d95](https://github.com/sidorares/react-x11-components/commit/c7d3d95428c4aa463cb68f6df6f69dd19d29f325))
+* **html:** an element's internals do not reveal a shadow root attached before it was custom ([#4088](https://github.com/sidorares/react-x11-components/issues/4088)) ([5b06367](https://github.com/sidorares/react-x11-components/commit/5b063679f84a0b87d200689d7d47daa8af6eeb07))
+* **html:** an XMLHttpRequest's compressed body says no total in its progress events, where it counted decoded bytes against its encoded length ([#4078](https://github.com/sidorares/react-x11-components/issues/4078)) ([fb96986](https://github.com/sidorares/react-x11-components/commit/fb96986621a6f8ca8d8f8d7a0f6f1167af2c6665))
+* **html:** what a document's embedder policies keep, or would keep, from it is a coep report to the group each names ([#4093](https://github.com/sidorares/react-x11-components/issues/4093)) ([8d85424](https://github.com/sidorares/react-x11-components/commit/8d854243191054e7749d9a752a4709d3dd1e9be9))
+
 ## [0.75.4](https://github.com/sidorares/react-x11-components/compare/v0.75.3...v0.75.4) (2026-12-24)
 
 
