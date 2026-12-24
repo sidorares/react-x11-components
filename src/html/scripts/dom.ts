@@ -40127,6 +40127,10 @@ export function installDom(
     Object.defineProperty(SVGElement.prototype, name, property);
     Object.defineProperty(MathMLElement.prototype, name, property);
     Object.defineProperty(Document.prototype, name, property);
+    // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
+    if (type === 'slotchange') {
+      Object.defineProperty(ShadowRoot.prototype, name, property);
+    }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
