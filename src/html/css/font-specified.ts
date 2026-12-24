@@ -132,6 +132,19 @@ const WIDTH_PERCENT: Record<string, string> = {
   '200': 'ultra-expanded',
 };
 
+/** A `font-width` as the keyword `font` writes it: its own, or the one a
+ *  percentage is, written or in a calculation that is only it (as every
+ *  engine has `calc(50%)`); null where it is no keyword's. */
+function widthKeyword(width: string): string | null {
+  if (WIDTHS.includes(width)) return width;
+  const pct = /^(?:calc\(\s*)?([+-]?[\d.]+(?:e[+-]?\d+)?)%(?:\s*\))?$/i.exec(
+    width,
+  );
+  if (!pct) return null;
+  if (width.startsWith('calc') !== width.endsWith(')')) return null;
+  return WIDTH_PERCENT[numberText(pct[1])] ?? null;
+}
+
 /** `font-weight`: a keyword, a number from 1 to 1000, or a calculation
  *  coming to a number, which is clamped as it computes. */
 function fontWeight(word: string): string | null | undefined {
@@ -656,12 +669,8 @@ function fontComposed(longhand: (name: string) => string | null): string {
   }
   const caps = v['font-variant-caps'];
   if (caps !== 'normal' && caps !== 'small-caps') return '';
-  let width = v['font-width'];
-  if (!WIDTHS.includes(width)) {
-    const pct = /^(.*)%$/.exec(width);
-    width = (pct && WIDTH_PERCENT[pct[1]]) ?? '';
-    if (!width) return '';
-  }
+  const width = widthKeyword(v['font-width']);
+  if (!width) return '';
   const out: string[] = [];
   if (v['font-style'] !== 'normal') out.push(v['font-style']);
   if (caps !== 'normal') out.push(caps);
@@ -766,6 +775,17 @@ export function collapseFonts<
       if (!names.includes(d.prop)) continue;
       if (names.some((n) => !last.has(n) || done.has(n))) continue;
       if (names.some((n) => last.get(n)!.important !== d.important)) continue;
+      // and a width `font` writes as a keyword only where it is one: a
+      // percentage kept in the shorthand would read back as the keyword
+      // (WPT's font-shorthand-serialization-font-stretch)
+      const width = last.get('font-width')?.value;
+      if (
+        name === 'font' &&
+        width !== undefined &&
+        !WIDTHS.includes(width.trim().toLowerCase())
+      ) {
+        continue;
+      }
       const value = fontShorthandComposed(
         name,
         (n) => last.get(n)?.value ?? null,
