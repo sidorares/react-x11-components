@@ -14127,6 +14127,9 @@ export class DomHost {
         // is no part of the flat tree, and so has no computed style (CSSOM
         // 9, getComputedStyle; WPT's dir-shadow-39)
         if (inUsedFallback(this._element(a))) return '';
+        // and what an `<audio>` or a `<video>` holds, whose shadow tree has
+        // no slot (HTML 15.5.11; WPT's html/rendering/widgets/shadow-dom)
+        if (inMediaElement(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -28901,6 +28904,18 @@ function parsesAsUrl(src: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether an element is inside an `<audio>` or a `<video>`, however deep:
+ *  their shadow trees have no slot, so nothing they hold is in the flat
+ *  tree. */
+function inMediaElement(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if ((at.name === 'video' || at.name === 'audio') && !isForeign(at)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether an element is in the fallback of a `<slot>` that has light
