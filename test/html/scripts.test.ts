@@ -25503,6 +25503,12 @@ metric(
         'var sy = sbox.top + sbox.height / 2, sx = sbox.left + 3 * w;' +
         'r.push(CSS.highlights.highlightsFromPoint(sx, sy).length,' +
         ' CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length);' +
+        // and a range of the light tree that spans the host paints nothing
+        // of what the host's tree holds (WPT's
+        // shadow-dom/HighlightRegistry-highlightsFromPoint)
+        'var around = new Range(); around.setStart(t, 0); around.setEnd(document.getElementById("out"), 0);' +
+        'CSS.highlights.set("around", new Highlight(around));' +
+        'r.push(CSS.highlights.highlightsFromPoint(sx, sy, { shadowRoots: [root] }).length, label(at(5)).split(",").length);' +
         'document.getElementById("out").textContent = r.join("|");' +
         '</script>',
     );
@@ -25521,6 +25527,8 @@ metric(
         '2',
         '0',
         '1',
+        '1',
+        '3',
       ].join('|'),
       doc.logs.join('\n'),
     );

@@ -38116,6 +38116,11 @@ export function installDom(
       const map = this._map;
       if (!mapSize.call(map) || px < 0 || py < 0) return [];
       const doc = this._doc();
+      // the tree what is hit is in, which a highlight's range paints only
+      // where it is the range's own: one in the light tree that spans a
+      // host paints nothing in its shadow tree, and one in a shadow tree
+      // nothing a slot takes from the light tree
+      let hitTree: Any = null;
       if (doc === document) {
         const root = document.documentElement;
         if (!root || px > root.clientWidth || py > root.clientHeight) {
@@ -38125,6 +38130,7 @@ export function installDom(
         const top = hitAt(px, py);
         const tree = top?.getRootNode();
         if (tree instanceof ShadowRoot && !roots.includes(tree)) return [];
+        hitTree = tree ?? null;
       } else {
         // a frame's document, which a frame with no box shows nowhere
         const frame = wrap(Number(call('frameElement', doc._id)));
@@ -38140,11 +38146,25 @@ export function installDom(
         order += 1;
         const ranges: Any[] = [];
         for (const range of setValues.call(highlight._ranges)) {
+          let start: Any = null;
+          let end: Any = null;
           if (range instanceof StaticRange) {
             const [sc, so, ec, eo] = range._points();
             if (!staticValid(sc, so, ec, eo)) continue;
+            start = sc;
+            end = ec;
+          } else if (!(range instanceof OpaqueRange)) {
+            start = range.startContainer;
+            end = range.endContainer;
           }
           if (range.collapsed) continue;
+          if (start) {
+            // a range from one tree into another paints nothing (CSS
+            // Highlight API 1, 4.3)
+            const tree = start.getRootNode();
+            if (tree !== end.getRootNode()) continue;
+            if (hitTree && tree !== hitTree) continue;
+          }
           let rects: Any[];
           try {
             rects = Array.from(
