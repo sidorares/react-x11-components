@@ -1526,6 +1526,44 @@ test('a frame may be sent to the address of the document it is in once, and no d
   );
 });
 
+test("a frame's window and its child's have no parent once the frame is taken out, and keep none once it is put back", async () => {
+  // HTML 7.3.3: the frame's navigable is destroyed, and putting it back makes
+  // a new one, with a new WindowProxy (WPT's window-parent-null)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = [], f = document.createElement("iframe"), f2;' +
+      'function nest() {' +
+      '  f.removeEventListener("load", nest);' +
+      '  f2 = f.contentDocument.createElement("iframe"); f2.src = "b.html";' +
+      '  f2.addEventListener("load", go); f.contentDocument.body.appendChild(f2);' +
+      '}' +
+      'function go() {' +
+      '  f2.removeEventListener("load", go);' +
+      '  var w = f.contentWindow, w2 = f2.contentWindow;' +
+      '  r.push(w.parent === window, w2.parent === w);' +
+      '  document.body.removeChild(f);' +
+      '  r.push(w.parent, w2.parent, w2.top);' +
+      '  f.addEventListener("load", function () {' +
+      '    r.push(f.contentWindow.parent === window, w.parent, w2.parent, w2.top);' +
+      "    document.getElementById('out').textContent = r.join('|');" +
+      '  });' +
+      '  document.body.appendChild(f);' +
+      '}' +
+      'f.addEventListener("load", nest); document.body.appendChild(f);' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    // `join` writes each `null` as nothing
+    'true|true||||true|||',
+    logs.join('\n'),
+  );
+});
+
 test("a window held across its frame's removal is still the window of the document it had", async () => {
   // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
   // window it was (WPT's the-window-object/document-attribute.window)
@@ -2412,40 +2450,29 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
-test("a frame's window and its child's have no parent once the frame is taken out, and keep none once it is put back", async () => {
-  // HTML 7.3.3: the frame's navigable is destroyed, and putting it back makes
-  // a new one, with a new WindowProxy (WPT's window-parent-null)
+test("document.open() of a frame realm's own document, called by the page's code, sets its URL to the page's", async () => {
+  // HTML 8.4.2, step 12: the entry document is the page's, whose code
+  // called the frame's function (WPT's url-entry-document-sync-call.window)
   const { text, logs } = await hostedFrames(
-    '<p id="out"></p><script>' +
-      'var r = [], f = document.createElement("iframe"), f2;' +
-      'function nest() {' +
-      '  f.removeEventListener("load", nest);' +
-      '  f2 = f.contentDocument.createElement("iframe"); f2.src = "b.html";' +
-      '  f2.addEventListener("load", go); f.contentDocument.body.appendChild(f2);' +
-      '}' +
-      'function go() {' +
-      '  f2.removeEventListener("load", go);' +
-      '  var w = f.contentWindow, w2 = f2.contentWindow;' +
-      '  r.push(w.parent === window, w2.parent === w);' +
-      '  document.body.removeChild(f);' +
-      '  r.push(w.parent, w2.parent, w2.top);' +
-      '  f.addEventListener("load", function () {' +
-      '    r.push(f.contentWindow.parent === window, w.parent, w2.parent, w2.top);' +
-      "    document.getElementById('out').textContent = r.join('|');" +
-      '  });' +
-      '  document.body.appendChild(f);' +
-      '}' +
-      'f.addEventListener("load", nest); document.body.appendChild(f);' +
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var before = f.contentDocument.URL.split("/").pop();' +
+      '  f.contentWindow.callOpen();' +
+      "  document.getElementById('out').textContent = [before, f.contentDocument.URL === document.URL, f.contentWindow.location.href === document.URL].join('|');" +
+      '};' +
       '</script>',
-    { 'b.html': '<p>b</p>' },
+    {
+      'f.html':
+        '<script>window.callOpen = function () { document.open(); document.close(); };</script>',
+    },
   );
   assert.equal(
     await until(
       () => text('page', 'out'),
       (t) => t !== '',
     ),
-    // `join` writes each `null` as nothing
-    'true|true||||true|||',
+    'f.html|true|true',
     logs.join('\n'),
   );
 });

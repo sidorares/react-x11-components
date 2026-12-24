@@ -446,8 +446,14 @@ function overrunBySibling(box: Box): boolean {
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat || child.kind === 'text') continue;
     if (child.y + child.height <= bottom + EPS) continue;
+    // a box of no height past the bottom has nothing to break between
+    // (WPT's css-break/parallel-flow-trailing-margin-001: an empty flow
+    // root with a bottom margin, after the leaf)
+    if (!(child.height > 0) && !child.children.length) continue;
     if (
-      child.y >= bottom - EPS ||
+      // one at the block's top started inside it, where the block is of
+      // no height (a `max-height: 0` around a leaf taller than a column)
+      (child.y >= bottom - EPS && child.y > box.y + EPS) ||
       child.children.length ||
       child.lines?.length ||
       (over += 1) > 1
@@ -949,9 +955,21 @@ function gather(
       child.style.boxDecorationBreak === 'clone' || sizedByItems(child)
         ? 0
         : Math.max(0, child.borderBottom + child.padBottom);
-    if (bottom - foot > span[1].bottom + EPS && !sizedByItems(child)) {
+    // and what of that is its last child's bottom margin is a margin a
+    // break truncates (CSS Fragmentation 3, 5.2), as one between two boxes
+    // is: no room a break carries on into the next column, so the box ends
+    // at the foot of the column the break is in (`MARGIN_TAILS`; WPT's
+    // css-break/trailing-child-margin-000)
+    const margin = marginTail(child, span[1].bottom);
+    if (margin > span[1].bottom + EPS) {
+      MARGIN_TAILS.set(child, { from: span[1].bottom, to: margin });
+    } else MARGIN_TAILS.delete(child);
+    if (
+      bottom - foot > Math.max(span[1].bottom, margin) + EPS &&
+      !sizedByItems(child)
+    ) {
       span[1] = clipped(
-        space(span[1].bottom, bottom - foot, null, into),
+        space(Math.max(span[1].bottom, margin), bottom - foot, null, into),
         itemClip,
         stay,
       );
@@ -1271,6 +1289,24 @@ function edgedSlices(
       : null;
   const last = foot > EPS ? unit(bottom - foot, bottom, false) : null;
   return [(first ?? middle ?? last)!, (last ?? middle ?? first)!];
+}
+
+/** The boxes the room under whose content starts with their last child's
+ *  bottom margin, by where that margin starts and ends down the strip: no break
+ *  carries that margin on into the next column (`gather`). */
+const MARGIN_TAILS = new WeakMap<Box, { from: number; to: number }>();
+
+/** Where the bottom margin of a box's last child in the flow ends down the
+ *  strip, where that child ends at `under`, what the box's content ends at
+ *  as gathered: `under` where there is none. */
+function marginTail(box: Box, under: number): number {
+  if (box.lines?.length) return under;
+  let last: Box | null = null;
+  for (const child of box.children) if (flows(child)) last = child;
+  if (!last || last.marginBottom <= EPS) return under;
+  const end = last.y + last.height;
+  if (Math.abs(end - under) > EPS) return under;
+  return Math.min(end + last.marginBottom, box.contentY + box.contentHeight);
 }
 
 /** How much taller a box's content box is than what it holds needs, its
@@ -2016,7 +2052,12 @@ function fill(
         // or, at the head of a column that can be no taller, breaks where
         // it must, with fewer
         missed(run[orphans - 1]);
-        if (a !== head) at = a;
+        // — but where a break is avoided before the block too, and nothing
+        // before it takes the break instead, `orphans` gives way rather
+        // than the avoid rule, as Blink weighs the two (WPT's css-break/
+        // grid/grid-item-fragmentation-035: a grid item of two lines after
+        // a row that `break-before: avoid` keeps it with)
+        if (a !== head && !(groups[a].avoid && shunned(a) === a)) at = a;
       } else if (k > 0 && count - k < widows) {
         // Too few would go: more go with them, as many as leave `orphans`
         // behind, which may be fewer than `widows` asks for. Of the lines
@@ -2802,8 +2843,16 @@ export function layoutColumns(
   const main = placing(tops);
   // a box whose room a break took some of: what it holds stands where the
   // column's top was before what follows it was moved up
+  // — the first time it was taken in each column: a box's room under its
+  // content and the room after it may each take some of one break's
+  // slack, and what the box holds stands where the column's top was before
+  // either (WPT's css-break/flexbox/single-line-column-flex-
+  // fragmentation-037)
+  const heldAt = new Map<Box, number[]>();
   for (const t of done.taken) {
-    const at = tops.slice();
+    let at = heldAt.get(t.box);
+    if (!at) heldAt.set(t.box, (at = tops.slice()));
+    else if (at[t.column] !== tops[t.column]) continue;
     at[t.column] = t.top;
     const own = placing(at);
     own.holds = main.holds ??= new Map();
@@ -4286,7 +4335,31 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // content runs on past its column (`cutRowsNested`)
       !(NESTED_ROWS.has(box) && flowReach(box) > to.room(first) + EPS)
     ) {
+      // one whose last child's bottom margin a break falls in is one piece,
+      // the rest of that margin truncated (`MARGIN_TAILS`)
+      const tail = MARGIN_TAILS.get(box);
+      const foot = to.room(first);
+      const end = box.y + box.height;
+      const top = box.y;
       shift(box, first, to);
+      if (
+        tail &&
+        tail.to >= end - EPS &&
+        tail.from <= foot + EPS &&
+        end > foot + EPS
+      ) {
+        COLUMN_PIECES.set(box, [
+          {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: foot - top,
+            wholeY: box.y,
+            wholeHeight: box.height,
+          },
+        ]);
+        columned.any = true;
+      }
       return;
     }
   }
@@ -4425,6 +4498,18 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
           ? hung
           : to.room(c);
       let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // a box whose last child's bottom margin a break falls in ends at the
+      // column's foot, the rest of the margin truncated (`MARGIN_TAILS`)
+      const tail = MARGIN_TAILS.get(box);
+      if (
+        c === last &&
+        tail &&
+        tail.to >= end - EPS &&
+        tail.from <= foot + EPS &&
+        end > foot + EPS
+      ) {
+        until = foot;
+      }
       // what overflows a box that ends it sooner for the breaks goes on at
       // the top of the next column with what is left of its height, as a
       // browser's fragment carries it on: the flow after the box may start
@@ -4487,6 +4572,51 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       y1 = Math.min(y1, piece.y);
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
+    }
+    // what runs on past the foot of the last column the flow came to goes
+    // on at the top of the columns after it, as a browser makes columns
+    // for an item's overflow (WPT's css-break/flexbox/multi-line-row-flex-
+    // fragmentation-093): the flow's own columns stop where its content
+    // does, which what overflows a box in it may not
+    // — past where what cannot break in it hangs out of that column, which
+    // the box goes on as far as
+    const tail = pieces[pieces.length - 1];
+    const hung = to.hang?.[last];
+    const foot =
+      hung !== undefined && hung > to.room(last) ? hung : to.room(last);
+    if (
+      tail &&
+      last === to.tops.length - 1 &&
+      !own &&
+      !toRowEnd &&
+      !clone &&
+      !to.breaks &&
+      end > foot + EPS
+    ) {
+      const geometry = to.geometry;
+      const n = geometry.tops.length;
+      const stripTop = (k: number): number =>
+        k < n
+          ? geometry.tops[k]
+          : geometry.tops[n - 1] + (k - n + 1) * geometry.height;
+      let left = end - foot;
+      tail.height = Math.max(0, tail.height - left);
+      for (let k = last + 1; left > EPS && pieces.length < MOST_COLUMNS; k++) {
+        const height = Math.min(left, geometry.height);
+        const piece: ColumnPiece = {
+          x: was.x + geometry.dx(k),
+          y: stripTop(k) + geometry.dy(k),
+          width: was.width,
+          height,
+          wholeY: tail.wholeY,
+          wholeHeight: tail.wholeHeight,
+        };
+        pieces.push(piece);
+        x2 = Math.max(x2, piece.x + piece.width);
+        y2 = Math.max(y2, piece.y + piece.height);
+        left -= height;
+      }
+      y2 = Math.max(...pieces.map((p) => p.y + p.height));
     }
     COLUMN_PIECES.set(box, pieces);
     columned.any = true;

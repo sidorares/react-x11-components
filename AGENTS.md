@@ -6449,6 +6449,12 @@ each styled all of the page again. Six things are load-bearing:
   has it for every document's window: the `load` told again reached the
   `onload` the page set for the document it replaced, which wrote it again
   (WPT's reload_document_open_write).
+  Its URL is the entry document's where another realm's code opened it
+  (`openEntryUrl`, HTML 8.4.2, step 12): the window around it, by
+  `openAllowed`'s rule. **Anything new that asks whose code reached into
+  this realm goes by that rule**; a callback of the page's that this realm's
+  timer runs is this realm's to it, which is what is left of
+  url-entry-document.window.
 
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
