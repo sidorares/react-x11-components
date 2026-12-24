@@ -2937,6 +2937,27 @@ test("a vertical flex box's item with no baseline makes one up in its middle, wh
   assert.strictEqual(edge('swn'), edge('sww'), 'by their edges, set sideways');
 });
 
+test("a vertical flex column's item whose lines run along it makes its baseline up in its middle, beside one whose lines cross it", async () => {
+  // CSS Box Alignment 3, 9.1 (WPT's flex-align-baseline-006 and -007): an
+  // item of the column's own writing mode has no baseline across it, and
+  // one made up at its edge stood it half its height off the middle
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;flex-direction:column;align-items:last baseline;' +
+      'writing-mode:vertical-rl;height:100px;width:200px;line-height:0;position:relative">' +
+      '<div id="h" style="flex:none;writing-mode:horizontal-tb;font-size:30px">' +
+      '<span style="display:inline-block;width:1em;height:1em"></span></div>' +
+      '<div id="v" style="flex:none;font-size:10px">' +
+      '<span style="display:inline-block;width:1em;height:1em"></span></div></div>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+  // the horizontal item's last baseline is its span's bottom
+  const baseline = rect('h').y + rect('h').height;
+  const v = rect('v');
+  assert.strictEqual(v.y + v.height / 2, baseline);
+});
+
 test("a vertical flex box's item whose lines stack the other way is aligned by its lines as they are put back", async () => {
   // a vertical-lr item in a vertical-rl box has its lines put back across
   // itself once the row is laid out (`reflectFrame`), its first line at its
