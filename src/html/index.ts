@@ -753,6 +753,17 @@ export interface HtmlProps {
    */
   earlyHints?: [string, string][];
   /**
+   * Which links the user has visited: asked of each `<a>` and `<area>` with
+   * an `href`, given its URL resolved against the document's base, and true
+   * where it is in the user's history. A visited link, and what is inside
+   * one, is drawn in the colours its `:visited` rules give it, and in those
+   * alone (Selectors 4, 8.2). Nothing a page can read differs:
+   * `getComputedStyle`, `matches(':visited')` and every other answer to a
+   * script are those of an unvisited link, as in every browser. Default:
+   * none is visited, since this component keeps no history of its own.
+   */
+  visitedLinks?: (url: string) => boolean;
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1692,8 +1703,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     topLayer,
     // owed until its stop is mounted, which an option of a picker just
     // opened has none of yet
-    focus: (el) => {
-      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    focus: (el, visible) => {
+      if (!interactive.focus(el, visible) && focusableElement(el)) {
+        interactive.told(el);
+      }
     },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
@@ -1828,6 +1841,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     charset,
     headers: props.headers,
     earlyHints: props.earlyHints,
+    ...(props.visitedLinks && { visitedLinks: props.visitedLinks }),
     baseUrl,
     look,
     selectionColor,
@@ -2171,6 +2185,7 @@ export function makeHtmlHandle(
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
+    textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
@@ -2225,6 +2240,12 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
+    viewless: (document, size, baseUrl, charset) => {
+      const page = nodeRef.current;
+      if (!page) return null;
+      const node = page.viewlessOf(document, size, baseUrl, charset);
+      return makeHtmlHandle({ current: node }, () => {});
+    },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
@@ -3377,13 +3398,14 @@ function useDocumentEvents(
       if (!onDomEvent || !down || !up) return true;
       const target = sharedAncestor(down, up);
       if (!target) return true;
-      // a disabled control hears no click (HTML 4.10.18.5)
-      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
-      // the others' click is a click of no default (UI Events 3.5)
+      // the others' click is a click of no default (UI Events 3.5), which
+      // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
         fire('auxclick', target, mouse(ev));
         return true;
       }
+      // a disabled control hears no click (HTML 4.10.18.5)
+      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (

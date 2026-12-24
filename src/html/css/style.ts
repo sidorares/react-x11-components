@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import {
@@ -60,6 +61,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
   readFamilies,
@@ -74,6 +76,7 @@ import type { ImageSource } from '../srcset.js';
 import { closingParen, CustomProps } from './vars.js';
 import { validName } from './containers.js';
 import {
+  CONTENT_ALT,
   parseContent,
   parseCounterList,
   parseListStyleType,
@@ -3518,6 +3521,10 @@ export function standardName(name: string): string {
 /** `-webkit-` names that are the multicol properties' own, the
  *  animation's and `user-select`'s. */
 const PREFIXED_ALIASES: Record<string, string> = {
+  // `color-adjust` is a legacy shorthand of `print-color-adjust` alone,
+  // which an alias says the same as
+  '-webkit-print-color-adjust': 'print-color-adjust',
+  'color-adjust': 'print-color-adjust',
   '-webkit-columns': 'columns',
   '-webkit-column-count': 'column-count',
   '-webkit-column-width': 'column-width',
@@ -4818,13 +4825,19 @@ export function applyDeclaration(
       const bits = parseWillChange(value);
       if (bits === null) return;
       style.willChange = bits;
-      const v = value.trim().toLowerCase();
+      // a keyword in lower case, and a property's name as it was written,
+      // which computes as specified (CSS Will Change 1, 2)
+      const v = value.trim();
       style.willChangeNames =
-        v === 'auto'
+        v.toLowerCase() === 'auto'
           ? 'auto'
           : v
               .split(',')
-              .map((name) => name.trim())
+              .map((name) => {
+                const n = name.trim();
+                const k = n.toLowerCase();
+                return k === 'scroll-position' || k === 'contents' ? k : n;
+              })
               .join(', ');
       return;
     }
@@ -5639,12 +5652,16 @@ export function applyDeclaration(
 
     // --- generated content --------------------------------------------------
     case 'content': {
-      const parsed = parseContent(value, (text) => {
-        const image = imageSetOf(text, ctx);
-        if (image === undefined) return undefined;
-        const url = urlOf(image);
-        return url === null ? null : { url, density: densityOf(image) };
-      });
+      const parsed = parseContent(
+        value,
+        (text) => {
+          const image = imageSetOf(text, ctx);
+          if (image === undefined) return undefined;
+          const url = urlOf(image);
+          return url === null ? null : { url, density: densityOf(image) };
+        },
+        (text) => listGradient(text, ctx),
+      );
       if (parsed !== null) style.content = parsed;
       return;
     }
@@ -5696,7 +5713,9 @@ export function applyDeclaration(
       const fallback = generic ? null : (ctx.fallbackFamily?.() ?? null);
       const full =
         fallback && list ? `${list}, ${fallback}` : list || fallback || '';
-      style.fontFamily = ctx.families ? ctx.families(full) : full;
+      style.fontFamily = ctx.families
+        ? ctx.families(full)
+        : withoutQuotedGenerics(full);
       style.familyWritten = full;
       // the generic `monospace` alone — a browser's IsMonospace, which a
       // quoted 'monospace' is not — or the host's code face where the UA
@@ -15035,6 +15054,13 @@ export function sameValue(x: unknown, y: unknown): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const key of keys) if (!sameValue(a[key], b[key])) return false;
+  // what a `content` keeps beside its items, its alternative text, which
+  // `open-quote` and `open-quote / "x"` differ by alone (`CONTENT_ALT`)
+  if (Array.isArray(x)) {
+    const p = CONTENT_ALT.get(x as ContentItem[]);
+    const q = CONTENT_ALT.get(y as ContentItem[]);
+    if (p !== q && (!p || !q || !sameValue(p, q))) return false;
+  }
   return true;
 }
 
@@ -15089,7 +15115,17 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return sameComputedOverflow(a, b);
+  return sameComputedOverflow(a, b) && sameVisited(a, b);
+}
+
+/** Whether two styles are drawn alike under a visited link, which is in no
+ *  field: their visited styles, where either has one (`css/visited.ts`). */
+export function sameVisited(a: ComputedStyle, b: ComputedStyle): boolean {
+  if (!visitedSeen.any) return true;
+  const va = VISITED_STYLE.get(a);
+  const vb = VISITED_STYLE.get(b);
+  if (va === vb) return true;
+  return !!va && !!vb && sameStyle(va, vb);
 }
 
 /** `scroll-snap-type`: `none`, or an axis and maybe a strictness;

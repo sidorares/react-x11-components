@@ -79,3 +79,152 @@ function readVertical(face: unknown): VerticalMetrics | null {
     return null;
   }
 }
+
+/**
+ * How far a face's MVAR table moves one of its metrics (`undo`, the
+ * underline offset, `unds`, its size, …), in its own units, at the axis
+ * values given (OpenType's MVAR, item variation store and `avar`): 0 where
+ * it has no such table or names no such metric, and at its default instance.
+ * fontkit applies no MVAR, so a variable face's `post` reads its default
+ * instance's underline at every value of its axes (WPT's
+ * css-text-decor/text-decoration-thickness-from-font-variable).
+ */
+export function metricDeltaOf(
+  face: unknown,
+  tag: string,
+  at: Readonly<Record<string, number>>,
+): number {
+  const mvar = tableBytesOf(face, 'MVAR');
+  const fvar = mvar && tableBytesOf(face, 'fvar');
+  if (!mvar || !fvar || mvar.byteLength < 12) return 0;
+  const coords = normalizedCoords(fvar, tableBytesOf(face, 'avar'), at);
+  if (!coords.some((c) => c !== 0)) return 0;
+  const m = new DataView(mvar.buffer, mvar.byteOffset, mvar.byteLength);
+  const recordSize = m.getUint16(6);
+  const count = m.getUint16(8);
+  const store = m.getUint16(10);
+  for (let i = 0; i < count; i++) {
+    const r = 12 + i * recordSize;
+    if (r + 8 > mvar.byteLength) break;
+    const name = String.fromCharCode(
+      mvar[r],
+      mvar[r + 1],
+      mvar[r + 2],
+      mvar[r + 3],
+    );
+    if (name !== tag) continue;
+    return storeDelta(m, store, m.getUint16(r + 4), m.getUint16(r + 6), coords);
+  }
+  return 0;
+}
+
+/** The axis values given, in `fvar`'s order, each normalized to -1…1 from
+ *  its default and mapped through `avar` where there is one. */
+function normalizedCoords(
+  fvar: Uint8Array,
+  avar: Uint8Array | null,
+  at: Readonly<Record<string, number>>,
+): number[] {
+  const f = new DataView(fvar.buffer, fvar.byteOffset, fvar.byteLength);
+  const offset = f.getUint16(4);
+  const axes = f.getUint16(8);
+  const size = f.getUint16(10);
+  const out: number[] = [];
+  for (let i = 0; i < axes; i++) {
+    const a = offset + i * size;
+    if (a + 16 > fvar.byteLength) break;
+    const tag = String.fromCharCode(
+      fvar[a],
+      fvar[a + 1],
+      fvar[a + 2],
+      fvar[a + 3],
+    );
+    const min = f.getInt32(a + 4) / 65536;
+    const def = f.getInt32(a + 8) / 65536;
+    const max = f.getInt32(a + 12) / 65536;
+    const v = Math.min(max, Math.max(min, at[tag] ?? def));
+    out.push(
+      v < def
+        ? def > min
+          ? (v - def) / (def - min)
+          : 0
+        : max > def
+          ? (v - def) / (max - def)
+          : 0,
+    );
+  }
+  if (!avar || avar.byteLength < 8) return out;
+  const v = new DataView(avar.buffer, avar.byteOffset, avar.byteLength);
+  let p = 8;
+  for (let i = 0; i < Math.min(v.getUint16(6), out.length); i++) {
+    const pairs = v.getUint16(p);
+    p += 2;
+    const map: [number, number][] = [];
+    for (let k = 0; k < pairs && p + 4 <= avar.byteLength; k++, p += 4) {
+      map.push([v.getInt16(p) / 16384, v.getInt16(p + 2) / 16384]);
+    }
+    const c = out[i];
+    for (let k = 1; k < map.length; k++) {
+      const [a0, b0] = map[k - 1];
+      const [a1, b1] = map[k];
+      if (c >= a0 && c <= a1) {
+        out[i] = a1 === a0 ? b0 : b0 + ((c - a0) / (a1 - a0)) * (b1 - b0);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** A delta set's value at normalized coordinates, from an item variation
+ *  store at `store` in the table `m` views. */
+function storeDelta(
+  m: DataView,
+  store: number,
+  outer: number,
+  inner: number,
+  coords: readonly number[],
+): number {
+  const regionList = store + m.getUint32(store + 2);
+  const dataCount = m.getUint16(store + 6);
+  if (outer >= dataCount) return 0;
+  const data = store + m.getUint32(store + 8 + outer * 4);
+  const items = m.getUint16(data);
+  const wordWord = m.getUint16(data + 2);
+  const long = (wordWord & 0x8000) !== 0;
+  const words = wordWord & 0x7fff;
+  const regions = m.getUint16(data + 4);
+  if (inner >= items) return 0;
+  const indexes: number[] = [];
+  for (let i = 0; i < regions; i++) indexes.push(m.getUint16(data + 6 + i * 2));
+  const rowSize = words * (long ? 4 : 2) + (regions - words) * (long ? 2 : 1);
+  let p = data + 6 + regions * 2 + inner * rowSize;
+  const axisCount = m.getUint16(regionList);
+  let sum = 0;
+  for (let i = 0; i < regions; i++) {
+    let delta: number;
+    if (i < words) {
+      delta = long ? m.getInt32(p) : m.getInt16(p);
+      p += long ? 4 : 2;
+    } else {
+      delta = long ? m.getInt16(p) : m.getInt8(p);
+      p += long ? 2 : 1;
+    }
+    let scalar = 1;
+    const region = regionList + 4 + indexes[i] * axisCount * 6;
+    for (let a = 0; a < axisCount && scalar !== 0; a++) {
+      const start = m.getInt16(region + a * 6) / 16384;
+      const peak = m.getInt16(region + a * 6 + 2) / 16384;
+      const end = m.getInt16(region + a * 6 + 4) / 16384;
+      const c = coords[a] ?? 0;
+      if (start > peak || peak > end || peak === 0) continue;
+      if (start < 0 && end > 0) continue;
+      if (c === peak) continue;
+      if (c <= start || c >= end) scalar = 0;
+      else if (c < peak) scalar *= (c - start) / (peak - start);
+      else scalar *= (end - c) / (end - peak);
+    }
+    sum += delta * scalar;
+  }
+  return sum;
+}

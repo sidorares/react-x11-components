@@ -1041,6 +1041,7 @@ function tokenText(token: Token): string {
     case 'url':
       return `url(${stringText(token.url)})`;
     case 'image-set':
+    case 'gradient':
       return token.text;
     case 'slash':
       return '/';

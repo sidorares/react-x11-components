@@ -750,6 +750,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'auto',
       keyword('auto', 'none', 'preserve-parent-color'),
     ),
+    // nothing prints here, so nothing economizes: read and inherited
+    // alone (CSS Color Adjustment 1, 4)
+    'print-color-adjust': inherited('economy', keyword('economy', 'exact')),
     'hyphenate-character': inherited('auto', (v) => {
       const t = v.trim();
       if (t.toLowerCase() === 'auto') return 'auto';
@@ -833,19 +836,23 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     },
     // which edges of a container trim the margins of what it holds (CSS
     // Box 4, 3.3): read by layout (`marginTrimOf`), which is why it is no
-    // longer only passive
+    // longer only passive. Both block edges are written `block`, as WPT's
+    // parsing tests hold. The inline values stay, though Chromium refuses
+    // them: Tailwind 4 asks `not (margin-trim: inline)` to tell Safari,
+    // and refused, a page took the fallbacks it keeps for engines with no
+    // `@property`
     'margin-trim': own('none', (v) => {
       const words = wordsOf(v);
       if (words.length === 1 && words[0] === 'none') return 'none';
-      return (
-        anyOrder(['block'], ['inline'])(v) ??
-        anyOrder(
-          ['block-start'],
-          ['inline-start'],
-          ['block-end'],
-          ['inline-end'],
-        )(v)
-      );
+      const pair = anyOrder(['block'], ['inline'])(v);
+      if (pair) return pair;
+      const edges = anyOrder(
+        ['block-start'],
+        ['inline-start'],
+        ['block-end'],
+        ['inline-end'],
+      )(v);
+      return edges === 'block-start block-end' ? 'block' : edges;
     }),
     'overflow-anchor': own('auto', keyword('auto', 'none')),
     // what a scroll that reaches the edge does past it (CSS Overscroll
