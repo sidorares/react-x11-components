@@ -904,6 +904,21 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
 });
 
+test("a computed style's items are in lexicographical order, a vendor's after the standard ones", async () => {
+  // CSSOM 9; WPT's cssom/getComputedStyle-property-order
+  const out = await inPage(
+    '',
+    `var names = Array.from(getComputedStyle(document.documentElement));
+     var sorted = names.slice().sort(function (a, b) {
+       if ((a[0] === '-') !== (b[0] === '-')) return a[0] === '-' ? 1 : -1;
+       return a < b ? -1 : 1;
+     });
+     return [names.length > 100, names.join() === sorted.join(),
+       names.indexOf('display') > names.indexOf('color')];`,
+  );
+  assert.deepEqual(out, [true, true, true]);
+});
+
 test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {
   // CSSOM View 6 over CSS Tables 3's table wrapper box, as Gecko reads it
   // (WPT's cssom-view/table-client-props, table-scroll-props and
