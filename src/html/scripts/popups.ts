@@ -603,6 +603,21 @@ export class WindowSlot {
         current = response;
       }
     }
+    // a top-level window with no opener and that opened none it is still
+    // the opener of, going from a document to one of another origin, comes
+    // to it with no name (HTML 7.4.2.3, the browsing context name cleared as
+    // a cross-origin navigation commits), but for one leaving its initial
+    // `about:blank`, whose name was given as it was opened
+    if (
+      !leaves &&
+      !this.initial &&
+      !this.opener &&
+      ![...this.group.slots].some((slot) => slot.opener === this) &&
+      !LOCAL.test(url) &&
+      last.origin !== active.origin
+    ) {
+      this.name = '';
+    }
     this.initial = false;
     this.initiator = null;
     const slot = leaves ? this._sever(key) : this;
@@ -1286,7 +1301,21 @@ export function windowOps(
       const popups = runner.seams.popups;
       if (!popups || allowed(popups, ask.url)) apart(ask);
     },
-    find: (name) => find(name)?.id ?? 0,
+    find: (name) => {
+      const slot = find(name);
+      if (!slot) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the window it finds by name, as `topOpener` links its top's opener:
+      // handed its global where the two are of one origin-domain (WPT's
+      // duplicate-name-order)
+      const there = slot.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(slot.id, there.engine);
+        } else runner.engine.unlinkWindow(slot.id, false);
+      }
+      return slot.id;
+    },
     close(id) {
       const slot = slotById(id);
       if (!slot || slot.closing) return;

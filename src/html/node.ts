@@ -124,6 +124,7 @@ import {
   feImageUrlOf,
   isSvgImage,
   indicatedElement,
+  isDropDown,
   isElement,
   isForeign,
   isClassicScriptType,
@@ -335,6 +336,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -407,6 +409,7 @@ import type {
   AtomicPlacement,
   LineBox,
   LineText,
+  Marker,
   ReplacedKind,
   TextLayoutLike,
   TransitionTree,
@@ -693,6 +696,7 @@ import {
   svgDraws,
   topLayerBoxes,
 } from './paint.js';
+import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
@@ -713,6 +717,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -876,6 +881,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -2607,6 +2615,55 @@ export class HtmlViewNode extends Node {
     return this.props as unknown as HtmlViewProps;
   }
 
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
+  }
+
   // --- units ----------------------------------------------------------------
   //
   // The whole pipeline — the cascade's lengths, the box tree, the paint, the
@@ -4144,6 +4201,32 @@ export class HtmlViewNode extends Node {
       if (first && this.revealSkipped(first)) revealed = true;
     }
     if (revealed) t.sought = null;
+  }
+
+  /**
+   * The `hidden="until-found"` element whose text holds where a text
+   * directive not found yet starts, which the page's realm reveals (HTML's
+   * ancestor revealing algorithm, `beforematch` and all) before the search
+   * is asked again: what it holds has no boxes until then, and the search
+   * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
+   * content hidden until found). Null where there is none.
+   */
+  textFragmentHidden(): Element | null {
+    const t = this._targetText;
+    if (!t?.directives.length || t.ranges.every(Boolean)) return null;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .map((d) => foldQuery(d.start).trim())
+      .filter(Boolean);
+    if (!wanted.length) return null;
+    const found = findOne(
+      (el) =>
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
+        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+      this._source.document.children,
+      true,
+    );
+    return found ?? null;
   }
 
   /**
@@ -5968,6 +6051,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -11616,6 +11704,30 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
+  }
+
+  /**
    * Where the text between two DOM boundary points is drawn, in
    * `elementRect`'s coordinates: a rectangle a line, across the letters,
    * as `Range.getClientRects` has the text of a range (CSSOM View 6.2).
@@ -13356,11 +13468,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
     }
-    // a customizable select's picker (CSS UI 4), of any select, as Chrome
-    // answers it: what its rules make of it, inheriting from the select,
-    // and never the select's own style, whose `appearance` is not its
-    if (pseudo === 'picker(select)') {
+    // a customizable select's picker (CSS UI 4), of a select drawn as a
+    // drop-down, as Chrome answers it: what its rules make of it,
+    // inheriting from the select, and never the select's own style, whose
+    // `appearance` is not its. A list box, by its `size` or `multiple`, has
+    // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
+    if (pseudo === 'picker(select)' && !isDropDown(element)) {
       if (tagOf(element) !== 'select') return null;
+    } else if (pseudo === 'picker(select)') {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -13392,7 +13507,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.backdropStyleFor(element, style);
       return cssomStyle(own, this._scale, null, computed, true);
     }
-    if (pseudo && pseudo !== 'file-selector-button') return null;
+    // a file input's button, and a list box's picker, which it has none
+    // of, read as the element itself
+    if (
+      pseudo &&
+      pseudo !== 'file-selector-button' &&
+      pseudo !== 'picker(select)'
+    )
+      return null;
     let box = this._measuredBoxOf(tree, element)?.box ?? null;
     // a box a script's animation has resized since it was laid out is laid
     // out again first: the box answers its used size, and a page that seeks
@@ -27773,7 +27895,7 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
-      askImage: (url, box) => {
+      askImage: (url, box, markup) => {
         const element = box.el ?? GENERATED_FROM.get(box);
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
@@ -27786,7 +27908,11 @@ export class HtmlViewNode extends Node {
             this._imagePainted(new Set([element]));
             return;
           }
-          this._resources.request({ url, kind: 'image', element }, true, true);
+          this._resources.request(
+            { url, kind: 'image', element, ...(markup && { markup: true }) },
+            true,
+            true,
+          );
         };
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
@@ -29695,6 +29821,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
+      p.textTransform !== q.textTransform ||
       p.noScrollbar !== q.noScrollbar ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
@@ -30822,7 +30949,48 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** Whether a point is on an outside marker: its image, or its text's
+ *  layout, where it was set. */
+function onMarker(marker: Marker, x: number, y: number): boolean {
+  const width = marker.image?.width ?? marker.layout?.width ?? 0;
+  const height = marker.image?.height ?? marker.layout?.height ?? 0;
+  return (
+    width > 0 &&
+    height > 0 &&
+    x >= marker.x &&
+    x < marker.x + width &&
+    y >= marker.y &&
+    y < marker.y + height
+  );
+}
+
 /** The deepest element box containing a document-space point. */
+/** Whether a point in a box's border box is in a corner its radii round
+ *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
+ *  hit testing asks. A corner of another shape is taken as round. */
+function outsideCorners(box: Box, x: number, y: number): boolean {
+  const corners = boxCorners(box.style, box.width, box.height);
+  if (!corners) return false;
+  const lx = x - box.x;
+  const ly = y - box.y;
+  const w = box.width;
+  const h = box.height;
+  // each corner's centre and radii, from the top left round
+  const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
+    if (rx <= 0 || ry <= 0) return false;
+    const dx = (lx - cx) / rx;
+    const dy = (ly - cy) / ry;
+    return dx * dx + dy * dy > 1;
+  };
+  const [x0, x1, x2, x3] = corners.x;
+  const [y0, y1, y2, y3] = corners.y;
+  if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
+  if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
+  if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
+  if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  return false;
+}
+
 function deepestAt(
   tree: BoxTree,
   x: number,
@@ -31149,7 +31317,9 @@ function deepestAt(
         x < child.x + child.width &&
         y >= child.y &&
         y < child.y + child.height;
-    const own = inside && hasRect(child);
+    // and not in a corner its `border-radius` rounds off, which neither
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
+    const own = inside && hasRect(child) && !outsideCorners(child, x, y);
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -31211,6 +31381,17 @@ function deepestAt(
     // lost the hover in the frame it left the pointer and slid back.
     const named = child.el ?? GENERATED_FROM.get(child) ?? null;
     if (own && named && clipped.length === 0) {
+      const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
+      take(named, style, key, false, null, child);
+    } else if (
+      named &&
+      clipped.length === 0 &&
+      child.marker &&
+      onMarker(child.marker, x, y)
+    ) {
+      // an outside marker is drawn past its item's box, and is its item's
+      // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
+      // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
     }
@@ -33307,6 +33488,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and
