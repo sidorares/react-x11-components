@@ -1203,3 +1203,17 @@ test("a float's box shape is shaped as corner-shape shapes its corners, and a ch
   const x = el.elementRect(findById(el.document, 'b')!)!.x;
   assert.ok(Math.abs(x - 130) <= 2, `beside the notch: ${x}`);
 });
+
+test('an outside marker is moved by a float placed before its item, and not by one in what the item holds', async () => {
+  // as Chrome sets it (WPT's css-lists/outside-marker-with-float-in-content)
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 monospace}ul{margin:0;padding-inline-start:60px}' +
+      '.f{float:left;width:60px;height:20px}</style>' +
+      '<ul><li id="a"><div><div class="f"></div>xx</div></li></ul>' +
+      '<ul><li id="b">xx</li></ul>',
+  );
+  const el = view(node);
+  type Marked = { marker: { x: number } | null; x: number };
+  const marker = (id: string) => (boxOf(el, id) as unknown as Marked).marker!;
+  assert.strictEqual(marker('a').x, marker('b').x);
+});
