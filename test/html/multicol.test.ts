@@ -4128,3 +4128,29 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test("a break in a box's last child's bottom margin truncates it, and the box ends at the column's foot", async () => {
+  // CSS Fragmentation 3, 5.2; WPT's css-break/trailing-child-margin-000:
+  // nothing of the margin goes on into the next column, so a forced break
+  // at its top is none
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div id="a" style="display:flow-root">' +
+      '<div style="height:70px;margin-bottom:50px"></div></div>' +
+      '<div id="b" style="break-before:column;height:100px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'a') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [[0, 0, 100]],
+    'the box',
+  );
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 0], 'what follows it');
+});
