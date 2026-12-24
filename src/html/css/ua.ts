@@ -213,11 +213,13 @@ li { display: list-item; text-align: match-parent; }
 dd { margin-inline-start: 40px; }
 dt { font-weight: bold; }
 
+/* the palette's rule beside a quotation, and its text the colour of what
+   holds it, as every browser draws it: a page that colours its text on
+   what holds a quotation colours the quotation (WPT's CSS2 c71-fwd-parsing-002) */
 blockquote {
   margin-block: 1em;
   padding-inline-start: 1em;
   border-inline-start: 3px solid ${look.borderColor};
-  color: ${look.mutedColor};
 }
 
 /* HTML's rendering section (15.3.3, 15.3.4) and nothing more: no padding,
