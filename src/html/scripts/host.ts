@@ -3909,10 +3909,11 @@ function withShadowTemplates(
     const attribs: Record<string, string> = { shadowrootmode: root.mode };
     if (root.delegatesFocus) attribs.shadowrootdelegatesfocus = '';
     if (root.serializable) attribs.shadowrootserializable = '';
-    if (root.clonable) attribs.shadowrootclonable = '';
+    // between serializable and clonable, as HTML 13.3 writes them
     if (root.slotAssignment === 'manual') {
       attribs.shadowrootslotassignment = 'manual';
     }
+    if (root.clonable) attribs.shadowrootclonable = '';
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
