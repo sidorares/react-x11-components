@@ -17669,6 +17669,17 @@ export function installDom(
    *  then the top-level document's autofocus is done with, so that an
    *  `autofocus` of the page's takes nothing from the dialog. */
   const focusDialog = (el: Any): void => {
+    // an inert dialog takes no focus (step 1), and where it is modal, what
+    // has the focus is blocked by it now, so the focus fixup takes the
+    // focus from it, at once, as Chromium has it (WPT's
+    // dialog-focusing-steps-inert)
+    if (el.closest('[inert]')) {
+      if (isModalDialog(el)) {
+        const active = focusedIn(document);
+        if (active && !el.contains(active)) active.blur();
+      }
+      return;
+    }
     const control = el.hasAttribute('autofocus')
       ? el
       : (focusDelegate(el) ?? el);
