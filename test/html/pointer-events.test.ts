@@ -798,7 +798,7 @@ test('a number field refuses a sign it could not hold where it goes', async () =
   // start, and a sign straight after an `e` with none after it, and no
   // other. A second sign after the `e` made the field invalid
   const p = await page(
-    '<input id="n" type="number"><script>' +
+    '<input id="n" type="number" step="any"><script>' +
       'const n = document.getElementById("n"); n.focus();' +
       'n.oninput = () => console.log(n.value + "|" + n.validity.valid);' +
       '</script>',
