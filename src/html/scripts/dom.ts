@@ -63124,13 +63124,13 @@ export function installDom(
    *  this realm's own window's (`constructCustom`): the last a frame's
    *  window this realm runs defined it with. */
   const globalDefinitions = new WeakMap<Any, CustomDefinition>();
-  /** The realm's document's throw-on-dynamic-markup-insertion counter
-   *  (HTML 8.4.1): up while the parser constructs a custom element and runs
-   *  its reactions (`__construct`), when `open`, `write` and `close`
-   *  throw. */
-  let markupInsertionHeld = 0;
+  /** Each document's throw-on-dynamic-markup-insertion counter (HTML
+   *  8.4.1), the realm's and a frame's its parser writes: up while the
+   *  parser constructs a custom element and runs its reactions
+   *  (`__construct`), when `open`, `write` and `close` throw. */
+  const markupInsertionHeld = new Map<Any, number>();
   const refuseMarkupInsertion = (doc: Any, method: string): void => {
-    if (doc === document && markupInsertionHeld > 0) {
+    if ((markupInsertionHeld.get(doc) ?? 0) > 0) {
       throw new DOMException(
         `Failed to execute '${method}' on 'Document': Custom Element constructor should not use ${method}().`,
         'InvalidStateError',
@@ -72489,28 +72489,33 @@ export function installDom(
     name: string;
     is: string | null;
     registry: Any;
+    doc: Any;
     attrs: [string, string][];
     made: Any;
     thrown: { error: Any } | null;
   } | null = null;
   entry('__construct', () => {
-    const [name, attrs, parentId] = input() as [
+    const [name, attrs, parentId, docId] = input() as [
       string,
       [string, string][],
       number,
+      number | undefined,
     ];
     const parent = wrap(Number(parentId));
+    // the realm's document's parser, or a frame's document's its parser
+    // writes (`_frameWrite`), whose node document the element is made in
+    const doc = docId ? wrap(Number(docId)) : document;
     const registry =
       parent instanceof ShadowRoot
         ? shadowRegistryOf(parent)
         : parent instanceof Element
           ? registryOf(parent)
-          : documentRegistryOf(document);
+          : documentRegistryOf(doc);
     const isAttr = attrs.find(([key]) => key === 'is');
     const is = isAttr ? String(isAttr[1]) : null;
     const def = registry ? lookUp(registry, name, is) : null;
     if (!def) return 0;
-    markupInsertionHeld += 1;
+    markupInsertionHeld.set(doc, (markupInsertionHeld.get(doc) ?? 0) + 1);
     // an element queue of its own, whose reactions run once the token's
     // attributes are in (`__constructed`)
     reactionStack.push([]);
@@ -72519,6 +72524,7 @@ export function installDom(
       name,
       is,
       registry,
+      doc,
       attrs,
       made: null as Any,
       thrown: null as { error: Any } | null,
@@ -72554,14 +72560,14 @@ export function installDom(
                 pending.thrown,
                 pending.name,
                 pending.registry,
-                document,
+                pending.doc,
               )
             : builtInElement(
                 pending.def,
                 pending.name,
                 pending.is,
                 pending.registry,
-                document,
+                pending.doc,
               );
         const id = nodeStateOf(el)?.id ?? 0;
         for (const [key, value] of pending.attrs) {
@@ -72580,7 +72586,9 @@ export function installDom(
         invokeReactions(reactionStack.pop()!);
       }
     } finally {
-      markupInsertionHeld -= 1;
+      const held = (markupInsertionHeld.get(pending.doc) ?? 1) - 1;
+      if (held > 0) markupInsertionHeld.set(pending.doc, held);
+      else markupInsertionHeld.delete(pending.doc);
     }
   });
 

@@ -128,7 +128,7 @@ import {
   shadowRootOf,
   streamingFragment,
 } from '../dom.js';
-import type { AdoptedSheet, ParsedReplace } from '../dom.js';
+import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
 import type { IdbPut, IdbQuery, IdbStep } from './idb-engine.js';
@@ -21808,13 +21808,15 @@ export class DomHost {
       source.setDocument(true, true);
       source.setYields(true);
       source.recordMade();
-      parser = {
+      const made: FrameParser = {
         source,
         text: '',
         running: [],
         waiting: false,
         driving: false,
       };
+      parser = made;
+      source.custom = this._frameCustom(doc, made);
       this._openParsers.set(doc, parser);
       // its own, which its runner took as parsed and loaded: what this
       // parse reaches the end of is told again, its frame's `load` too
@@ -21830,11 +21832,45 @@ export class DomHost {
       )
     ) {
       parser.text += markup;
-      parser.source.setSource(parser.text, false);
+      const { source, text } = parser;
+      source.constructing(() => source.setSource(text, false));
     }
     this._frameParsed(doc, parser);
     this._frameDrive(doc, parser);
     return true;
+  }
+
+  /**
+   * What constructs the custom elements of a frame's document a script
+   * opened and writes into, as its parser meets their start tags (HTML
+   * 13.2.6.1, "will execute script"), as the runner's `parserCustom` does
+   * for the realm's own document: what the parser made before the tag put
+   * in the document and told the page, then the constructor run in that
+   * document, whose throw-on-dynamic-markup-insertion counter is up while
+   * it runs, and once the parser put the element in, its reactions run.
+   */
+  private _frameCustom(doc: Document, parser: FrameParser): ParserCustom {
+    const told = (): void => {
+      this._frameParsed(doc, parser);
+      this.entries?.call('__parserInserted', [false, '']);
+    };
+    return {
+      defined: (name, is) => this.customDefined(name, is),
+      construct: (name, attribs, parent) => {
+        if (!this.entries || this._disposed) return null;
+        told();
+        const constructed = this.entries.call('__construct', [
+          name,
+          Object.entries(attribs),
+          this.idOf(parent === parser.source.document ? doc : parent),
+          this.idOf(doc),
+        ]);
+        if (constructed !== 1) return null;
+        const id = this.entries.call('__constructed', null);
+        return typeof id === 'number' && id ? this.elementById(id) : null;
+      },
+      inserted: told,
+    };
   }
 
   /** `document.close` of a frame's document `_frameWrite` parses: the end
@@ -21844,7 +21880,8 @@ export class DomHost {
     if (into) return into.closeOwn();
     const parser = this._openParsers.get(doc);
     if (!parser) return false;
-    parser.source.setSource(parser.text, true);
+    const { source, text } = parser;
+    source.constructing(() => source.setSource(text, true));
     this._frameParsed(doc, parser);
     this._frameDrive(doc, parser);
     return true;

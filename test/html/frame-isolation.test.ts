@@ -2669,6 +2669,40 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   assert.equal(await until(s, 'recorded'), '7');
 });
 
+test("a frame's document a script writes constructs its custom elements as its parser meets them, and refuses open() and write() meanwhile", async () => {
+  // WPT's throw-on-dynamic-markup-insertion-counter-construct: the parser
+  // of a frame's document a script opened made each element of its own and
+  // upgraded it after, so no constructor ran inside `write`, and the
+  // document's throw-on-dynamic-markup-insertion counter was the page's
+  // document's alone
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const w = document.getElementById('f').contentWindow;
+      const d = w.document;
+      d.open();
+      const seen = [];
+      class C extends w.HTMLElement {
+        constructor() {
+          super();
+          for (const [name, go] of [['open', () => d.open()], ['write', () => d.write('x')], ['page', () => document.createElement('p')]]) {
+            try { go(); seen.push(name + ' ok'); } catch (e) { seen.push(name + ' ' + e.name); }
+          }
+        }
+      }
+      w.customElements.define('some-element', C);
+      d.write('<!DOCTYPE html><html><body><some-element></some-element></body></html>');
+      console.log('in-write', seen.join(', '));
+      d.close();
+      console.log('upgraded', d.querySelector('some-element') instanceof C);
+    `)}`,
+  );
+  assert.equal(
+    await until(s, 'in-write'),
+    'open InvalidStateError, write InvalidStateError, page ok',
+  );
+  assert.equal(await until(s, 'upgraded'), 'true');
+});
+
 test("a frame's document written with a script whose source is slow runs it, though its view mounted while it waited", async () => {
   // WPT's security-features harness writes into a frame's about:blank a
   // page whose scripts have a source: a view of the frame mounted while the

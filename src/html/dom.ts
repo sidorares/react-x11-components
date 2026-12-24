@@ -2593,6 +2593,13 @@ export class HtmlSource {
   }
 
   /** `read` with the page's custom elements constructed as the parse meets
+   *  them (`custom`), for a parse that a page's op drives: a frame's
+   *  document a script opened and writes into (`DomHost._frameWrite`). */
+  constructing<T>(read: () => T): T {
+    return this._constructing(read);
+  }
+
+  /** `read` with the page's custom elements constructed as the parse meets
    *  them (`custom`). */
   private _constructing<T>(read: () => T): T {
     const handler = this._handler;
