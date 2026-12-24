@@ -271,6 +271,24 @@ export function breakOpportunities(
   for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
     out.set(bk.position, bk.required);
   }
+  // `break-all` breaks between typographic letter units, which are
+  // grapheme clusters (CSS Text 3, 5.2): read as ideographs, a consonant,
+  // its virama and the consonant after them, or a Hangul syllable's jamo,
+  // took a break inside the cluster they make (WPT's
+  // word-break-break-all-008 and -032)
+  if (rules.some((r) => r.wordBreak === 'break-all')) {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const starts = new Set<number>();
+    for (const { index } of graphemes.segment(text)) starts.add(index);
+    for (const [at, required] of out) {
+      if (required || at >= text.length || starts.has(at)) continue;
+      const a = ruleAt(at - 1);
+      const b = ruleAt(at);
+      if (a?.wordBreak === 'break-all' || b?.wordBreak === 'break-all') {
+        out.delete(at);
+      }
+    }
+  }
   // keep-all keeps a word whole where a closing bracket or quote is inside
   // it, which UAX #14 breaks after: Chromium, Firefox and WebKit set
   // `（普通席）は` and `"라고` on one line, and still break after `、`

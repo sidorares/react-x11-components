@@ -43,8 +43,10 @@ import {
   HAS_MATCHED,
   hasArgumentsDocument,
   metric,
+  PAGE,
   render,
   renderWithBytes,
+  scriptedPage,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
@@ -2355,6 +2357,39 @@ test("an attr()'s fallback in a {} block is what the block holds, and a block be
   assert.strictEqual(style('three')['font-family'], 'Arial, sans-serif');
 });
 
+test('an attr() on an HTML element reads its name lowercased, and no attribute a script kept in capitals', async () => {
+  // CSS Values 5, 7.7: in an HTML document an HTML element's attribute
+  // names are lowercase, so `attr(RESULT)` reads `result` alone, and an
+  // attribute `setAttributeNS` kept as `RESULT` is none (WPT's
+  // attr-case-sensitivity-002)
+  const { node } = await render(
+    `<style>p { color: attr(RESULT type(<color>), rgb(0, 128, 0)) }</style>` +
+      '<p id="caps">1</p><p id="lower">2</p>',
+  );
+  const el = view(node);
+  const caps = findById(el.document, 'caps')!;
+  const lower = findById(el.document, 'lower')!;
+  caps.attribs.RESULT = 'rgb(255, 0, 0)';
+  lower.attribs.result = 'rgb(0, 0, 255)';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: caps,
+      attributeName: 'RESULT',
+      oldValue: null,
+    },
+    {
+      type: 'attributes',
+      target: lower,
+      attributeName: 'result',
+      oldValue: null,
+    },
+  ] as never);
+  await act();
+  assert.strictEqual(el.computedStyle(caps)!.color, 'rgb(0, 128, 0)');
+  assert.strictEqual(el.computedStyle(lower)!.color, 'rgb(0, 0, 255)');
+});
+
 test("a font-relative length in a weight or a width is the parent's font's, as one in a font-size is", async () => {
   // CSS Properties and Values 1, 6.1 and w3c/csswg-drafts#8169: read as
   // the element's own, the face would be measured in itself (WPT's
@@ -2367,7 +2402,7 @@ test("a font-relative length in a weight or a width is the parent's font's, as o
   const el = view(node);
   const style = el.computedStyle(findById(el.document, 't')!)!;
   assert.strictEqual(Math.round(Number(style['font-weight'])), 30);
-  assert.strictEqual(style['font-stretch'], '30%');
+  assert.strictEqual(style['font-width'], '30%');
 });
 
 test("a font-relative length in what names a palette or an alternate is the parent's font's too", async () => {
@@ -4047,3 +4082,72 @@ test('named-feature() is true for what this does of the features CSS Conditional
     'rgb(0, 128, 0)',
   );
 });
+
+/** A visited link, its `:visited` rules setting its colours and a width,
+ *  beside an unvisited one: what `:visited` tests are written over. */
+const VISITED_DOCUMENT =
+  '<style>body{margin:0}a{display:block;width:60px;height:30px;' +
+  'text-decoration:none}a:link{background:#ff0000;color:#ff0000}' +
+  'a:visited{background:#00ff00;color:#00ff00;width:0}</style>' +
+  '<a id=v href="">x</a><a id=u href="elsewhere">x</a>';
+
+metric(
+  'a visited link is drawn in its :visited colours, and only its colours',
+  async () => {
+    // the host says which links are visited, and with no answer none is
+    const { result, node } = await render(VISITED_DOCUMENT, 400, {
+      baseUrl: PAGE,
+      visitedLinks: (url: string) => url === PAGE,
+    });
+    await act();
+    const abs = (node as unknown as DrawnNode).abs;
+    const [r, g] = await pixelAt(result.ctx, abs.x + 50, abs.y + 10);
+    assert.ok(g > 200 && r < 50, `visited link drawn ${r},${g}`);
+    // its width is the unvisited one's: a visited rule sets colours alone
+    const [r2, g2] = await pixelAt(result.ctx, abs.x + 50, abs.y + 40);
+    assert.ok(r2 > 200 && g2 < 50, `unvisited link drawn ${r2},${g2}`);
+    const el = view(node);
+    const visited = el.computedStyle(findById(el.document, 'v')!)!;
+    assert.strictEqual(visited['background-color'], 'rgb(255, 0, 0)');
+    assert.strictEqual(visited.color, 'rgb(255, 0, 0)');
+  },
+);
+
+metric(
+  "a page's script cannot tell a visited link from an unvisited one",
+  async () => {
+    // everything a script reads of the two links, which differ only in
+    // whether the user has been where they go
+    const page = await scriptedPage(
+      VISITED_DOCUMENT.replace('<style>body{margin:0}', '<style>') +
+        `<script>
+        const read = (a) => {
+          const s = getComputedStyle(a);
+          return [s.color, s.backgroundColor, s.width, s.textDecorationColor,
+            s.outlineColor, a.matches(':visited'), a.matches(':link'),
+            a.matches(':any-link'), a.getBoundingClientRect().width,
+            a.offsetWidth].join('|');
+        };
+        onload = () => console.log('reads', JSON.stringify({
+          v: read(document.getElementById('v')),
+          u: read(document.getElementById('u')),
+          visited: document.querySelectorAll(':visited').length,
+          link: document.querySelectorAll(':link').length,
+        }));
+      </script>`,
+      5000,
+      {},
+      1,
+      '<!doctype html>',
+      {},
+      { visitedLinks: (url: string) => url === PAGE },
+    );
+    const reads = JSON.parse(await page.until('reads'));
+    assert.strictEqual(reads.v, reads.u, 'the two links read alike');
+    assert.strictEqual(reads.visited, 0);
+    assert.strictEqual(reads.link, 2);
+    // and the visited one is drawn as visited all the same
+    const [r, g] = await pixelAt(page.result.ctx, 30, 10);
+    assert.ok(g > 200 && r < 50, `visited link drawn ${r},${g}`);
+  },
+);

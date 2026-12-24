@@ -452,3 +452,51 @@ test('a cross-site request that carries its cookies says Sec-Fetch-Storage-Acces
   });
   assert.equal(access('https://b.example/top'), undefined);
 });
+
+test("a form's POST a redirect through another origin tainted says Origin: null at the hops after, and one that never left keeps its origin", async () => {
+  const seen = new Map<string, Record<string, string>>();
+  const routes: Record<string, string> = {
+    'https://a.example/out': 'https://b.example/r',
+    'https://b.example/r': 'https://a.example/back',
+    'https://a.example/stay': 'https://a.example/stayed',
+  };
+  const fetch: HtmlTransport = async (url, init) => {
+    seen.set(url, { ...init.headers });
+    const to = routes[url];
+    if (to) {
+      return new Response(null, { status: 308, headers: { location: to } });
+    }
+    return new Response('<!doctype html>', {
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+  const network = new HtmlNetwork({ fetch });
+  const post = (url: string) =>
+    network.request(
+      {
+        url,
+        method: 'POST',
+        headers: [['content-type', 'application/x-www-form-urlencoded']],
+        body: 'a=1',
+        mode: 'navigate',
+        destination: 'iframe',
+        credentials: 'include',
+      },
+      'https://a.example/page',
+      new AbortController().signal,
+    );
+  await post('https://a.example/out');
+  assert.deepEqual(
+    [
+      'https://a.example/out',
+      'https://b.example/r',
+      'https://a.example/back',
+    ].map((u) => seen.get(u)?.origin),
+    ['https://a.example', 'https://a.example', 'null'],
+  );
+  await post('https://a.example/stay');
+  assert.equal(
+    seen.get('https://a.example/stayed')?.origin,
+    'https://a.example',
+  );
+});
