@@ -6804,7 +6804,36 @@ export class DomHost {
   private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
+    // a frame's document of this realm's whose own frames held its `load`
+    for (const [doc, loaded] of [...this._loadsAfterFrames]) {
+      if (this._framesInside(doc)) continue;
+      this._loadsAfterFrames.delete(doc);
+      loaded();
+    }
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+  /** The `load` each frame's document of this realm's owes its frame once
+   *  the frames in it have loaded (`_afterFramesIn`). */
+  private readonly _loadsAfterFrames = new Map<Document, () => void>();
+  /** Whether a frame in a document of this realm's, or in a frame's
+   *  document inside it, is still loading. */
+  private _framesInside(doc: Document): boolean {
+    for (const frame of this._framesLoading) {
+      if (!this._loadsFrame(frame)) continue;
+      for (let at = documentHolding(frame); at;) {
+        if (at === doc) return true;
+        const up = this._frameOf.get(at);
+        at = up ? documentHolding(up) : null;
+      }
+    }
+    return false;
+  }
+  /** A frame's document of this realm's is completely loaded only once its
+   *  own frames are (HTML 13.2.7, "the end": their navigations delay its
+   *  load event), its frame's `load` held until then. */
+  private _afterFramesIn(doc: Document, loaded: () => void): void {
+    if (!this._framesInside(doc)) loaded();
+    else this._loadsAfterFrames.set(doc, loaded);
   }
 
   /** What each `<object>` came to represent (HTML 4.8.7): its fallback
@@ -6927,7 +6956,7 @@ export class DomHost {
     const owed = this._loadsOwed.get(doc);
     if (!owed) return;
     this._loadsOwed.delete(doc);
-    owed();
+    this._afterFramesIn(doc, owed);
   }
 
   /**
@@ -12451,14 +12480,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const sc = this._node(a);
         const ec = this._node(c);
-        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        // of the view that draws the range's document, a frame's the page
+        // runs as much as its own
+        if (!sc || !ec || this._ownerOf(sc) !== this._ownerOf(ec)) return null;
+        const view = (
+          this._ownerOf(sc) === this.document ? this._handle : this._drawing(sc)
+        ) as typeof this._handle | null;
         return (
-          this._handle.selectionText?.(
-            sc,
-            Number(b) || 0,
-            ec,
-            Number(d) || 0,
-          ) ?? null
+          view?.selectionText?.(sc, Number(b) || 0, ec, Number(d) || 0) ?? null
         );
       },
     ],
@@ -15847,6 +15876,18 @@ export class DomHost {
           }
         }
         return id;
+      },
+    ],
+    // whether this document's origin is the top-level document's
+    // (`showPicker()`'s cross-origin check, HTML 4.10.5.4): an opaque one is
+    // no other's
+    [
+      'sameOriginTop',
+      function (op, a, b, c, d) {
+        // the top-level document is itself, a `file:` page's too
+        if (!this.frameParent) return true;
+        const own = this._origin();
+        return own !== 'null' && own === originOf(this.top);
       },
     ],
     [
@@ -20237,6 +20278,11 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
+    // container's flags as the navigation begins), which a `sandbox` set
+    // straight after the frame went in changes nothing of (WPT's
+    // sandbox-navigation-timing)
+    const sandboxed = this._frameSandbox(frame);
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -20278,7 +20324,7 @@ export class DomHost {
       this._frameWritten.delete(frame);
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20343,7 +20389,7 @@ export class DomHost {
     if (srcdoc !== undefined) {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20587,7 +20633,7 @@ export class DomHost {
               }),
             },
             new AbortController().signal,
-            this._frameSandbox(frame),
+            sandboxed,
             0,
             clock,
           );
@@ -20642,7 +20688,7 @@ export class DomHost {
         );
         if (disposition.attachment) {
           release(response);
-          if (!(this._frameSandbox(frame) & SB_DOWNLOADS)) {
+          if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
               url: response.url || src!,
               filename: disposition.filename ?? '',
@@ -20651,8 +20697,7 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        const sandbox =
-          this._frameSandbox(frame) | sandboxOfPolicy(response.headers);
+        const sandbox = sandboxed | sandboxOfPolicy(response.headers);
         const refused = this._refusedFraming(
           frame,
           response,
@@ -20727,7 +20772,7 @@ export class DomHost {
             true,
             !!this._seams.drawsFrames,
             false,
-            !(this._frameSandbox(frame) & SB_SCRIPTS),
+            !(sandboxed & SB_SCRIPTS),
           );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
@@ -21216,7 +21261,7 @@ export class DomHost {
     if (this._seams.drawsFrames && this._holdsFrames(doc)) {
       this._framesIn(doc.children);
     }
-    if (!owed) loaded();
+    if (!owed) this._afterFramesIn(doc, loaded);
   }
 
   /**
