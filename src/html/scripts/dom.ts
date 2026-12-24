@@ -21934,6 +21934,26 @@ export function installDom(
     const linked = linkedFrames.get(frame._id);
     return linked ? linked.document : frameDocumentOf(frame);
   };
+  /** A frame's `Location` that its realm, linked to this one, hands out:
+   *  answering by origin-domain at each reach as the frame's window does
+   *  (`locationAcross`), so one taken before its document set
+   *  `document.domain` is out of reach after it, the same object each time
+   *  (WPT's cross-origin-due-to-document-domain-only). The frame's realm
+   *  takes it for its own location, which its members are called on
+   *  (`__aliasLocation`). */
+  const linkedLocations = new WeakMap<object, Any>();
+  const linkedLocationOf = (frame: Any, win: Any, own: Any): Any => {
+    let loc = linkedLocations.get(own);
+    if (!loc) {
+      loc = locationAcross(
+        own,
+        () => !crossLinked.has(frame._id) && linkedFrames.has(frame._id),
+      );
+      win.__aliasLocation?.(loc);
+      linkedLocations.set(own, loc);
+    }
+    return loc;
+  };
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
@@ -21971,9 +21991,11 @@ export function installDom(
         value === win &&
         (key === 'self' || key === 'window' || key === 'frames')
           ? proxy
-          : value !== undefined || typeof key !== 'string'
-            ? value
-            : childWindowOf(frameDocumentOf(frame), key),
+          : key === 'location' && value && linkedFrames.get(frame._id) === win
+            ? linkedLocationOf(frame, win, value)
+            : value !== undefined || typeof key !== 'string'
+              ? value
+              : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -42128,10 +42150,26 @@ export function installDom(
     setPrototypeOf: (t, proto) => proto === Reflect.getPrototypeOf(t),
     preventExtensions: () => false,
   });
+  /** What a realm linked to this one holds of this realm's `location`: a
+   *  proxy that answers by origin-domain (`linkedLocationOf`), which a
+   *  member is called on as on the location itself. */
+  const locationAliases = new WeakSet<object>();
+  Object.defineProperty(G, '__aliasLocation', {
+    value: (alias: Any) => {
+      if (alias && typeof alias === 'object') locationAliases.add(alias);
+    },
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
   /** A `Location` member's brand check (WebIDL 3.7.6): called on anything
    *  but this realm's `location`, a `TypeError`. */
   function isLocation(self: Any, across = false): void {
-    if (self !== location && self !== locationOwn) {
+    if (
+      self !== location &&
+      self !== locationOwn &&
+      !locationAliases.has(self)
+    ) {
       // another window's `Location`, which is one, and which a member
       // another origin may not reach refuses for being of another origin
       // (HTML 7.2.4: a `SecurityError`, of this realm's)
