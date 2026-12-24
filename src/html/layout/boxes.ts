@@ -4267,6 +4267,119 @@ function subgridsIn(style: ComputedStyle, into: Box): boolean {
   );
 }
 
+function vertical(mode: ComputedStyle['writingMode']): boolean {
+  return mode !== 'horizontal-tb';
+}
+
+/** Which way along the page an axis of a writing mode runs: `x` or `y`,
+ *  and whether towards its far end. */
+function axisOn(
+  style: ComputedStyle,
+  inline: boolean,
+): { x: boolean; up: boolean } {
+  const mode = style.writingMode;
+  const rtl = style.direction === 'rtl';
+  if (mode === 'horizontal-tb') {
+    return inline ? { x: true, up: rtl } : { x: false, up: false };
+  }
+  if (inline) return { x: false, up: rtl !== (mode === 'sideways-lr') };
+  return { x: true, up: mode !== 'vertical-lr' && mode !== 'sideways-lr' };
+}
+
+/**
+ * A subgrid whose writing mode is orthogonal to its grid's (CSS Grid 2, 9)
+ * is laid out in its grid's axes, as any subgrid is, and has no frame of
+ * its own (`subgridsIn`). So what is logical about it is turned onto those
+ * axes, as a frame's root has its sides turned (`framedStyle`): its
+ * columns are its grid's rows and its rows its grid's columns, and with
+ * them its implicit tracks, its gaps, its areas, its flow, its alignments,
+ * and its items' places and alignments. Its own columns run whichever way
+ * its rows do along its grid's columns, which its `direction` says
+ * (`runsAgainst`); where its columns run against its grid's rows, its
+ * content is put back across after its layout (`ROWS_UP`).
+ */
+function transposeSubgrid(box: Box): void {
+  const own = box.style;
+  const grid = box.parent!;
+  const across = axisOn(own, false);
+  const down = axisOn(own, true);
+  const gridInline = axisOn(grid.style, true);
+  const gridBlock = axisOn(grid.style, false);
+  const out = swapGridAxes(copyStyle(own));
+  out.writingMode = 'horizontal-tb';
+  const against = across.up !== gridInline.up;
+  const rtl = grid.style.direction === 'rtl';
+  out.direction = against !== rtl ? 'rtl' : 'ltr';
+  if (down.up !== gridBlock.up) ROWS_UP.add(box);
+  else ROWS_UP.delete(box);
+  box.style = out;
+  for (const child of box.children) {
+    child.style = swapItemAxes(copyStyle(child.style));
+  }
+}
+
+/** The subgrids whose rows run up their grid's rows (`transposeSubgrid`). */
+export const ROWS_UP = new WeakSet<Box>();
+
+const GRID_AXIS_PAIRS = [
+  ['gridColumns', 'gridRows'],
+  ['gridAutoColumns', 'gridAutoRows'],
+  ['gridAutoColumnsWritten', 'gridAutoRowsWritten'],
+  ['columnGap', 'rowGap'],
+  ['columnGapNormal', 'rowGapNormal'],
+  ['justifyContent', 'alignContent'],
+  ['justifyContentText', 'alignContentText'],
+  ['justifyItems', 'alignItems'],
+  ['justifyItemsText', 'alignItemsText'],
+  ['columnRule', 'rowRule'],
+] as const;
+
+const ITEM_AXIS_PAIRS = [
+  ['gridColumnStart', 'gridRowStart'],
+  ['gridColumnEnd', 'gridRowEnd'],
+  ['justifySelf', 'alignSelf'],
+  ['justifySelfText', 'alignSelfText'],
+] as const;
+
+function swapPairs(
+  style: ComputedStyle,
+  pairs: readonly (readonly [string, string])[],
+): ComputedStyle {
+  const s = style as unknown as Record<string, unknown>;
+  for (const [a, b] of pairs) [s[a], s[b]] = [s[b], s[a]];
+  return style;
+}
+
+function swapGridAxes(style: ComputedStyle): ComputedStyle {
+  swapPairs(style, GRID_AXIS_PAIRS);
+  const flow = style.gridAutoFlow;
+  style.gridAutoFlow = (
+    flow.startsWith('row')
+      ? flow.replace('row', 'column')
+      : flow.replace('column', 'row')
+  ) as ComputedStyle['gridAutoFlow'];
+  const areas = style.gridAreas;
+  if (areas) {
+    const turned = new Map<
+      string,
+      { rows: [number, number]; columns: [number, number] }
+    >();
+    for (const [name, at] of areas.areas) {
+      turned.set(name, { rows: at.columns, columns: at.rows });
+    }
+    style.gridAreas = {
+      rows: areas.columns,
+      columns: areas.rows,
+      areas: turned,
+    };
+  }
+  return style;
+}
+
+function swapItemAxes(style: ComputedStyle): ComputedStyle {
+  return swapPairs(style, ITEM_AXIS_PAIRS);
+}
+
 /** What of a `<foreignObject>`'s own style is the drawing's, and none of
  *  its box's (`foreignRootStyle`): where it is, its size, and what moves,
  *  fades, cuts or filters it, which the drawing does to it as it does to
@@ -4379,6 +4492,10 @@ class Builder {
    *  horizontal one, which a frame is made in once the fix-up has run
    *  (`makeFrame`). */
   private _orthogonal: Box[] = [];
+  /** The subgrids whose writing mode is orthogonal to their parent grid's,
+   *  laid out in its axes with what is logical about them turned
+   *  (`transposeSubgrid`). */
+  private _transposed: Box[] = [];
   /** Whether the document built is in quirks mode (`BoxTree.quirks`). */
   private _quirks = false;
   /** Those of `_orthogonal` that are horizontal in a vertical flow's frame,
@@ -4672,6 +4789,8 @@ class Builder {
     }
     box.parent = null;
     fixUp(box, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     return this._subtree([box]);
   }
 
@@ -4766,6 +4885,8 @@ class Builder {
       into.children.unshift(held);
     }
     fixUp(into, anonymous);
+    this._transposeAll();
+    if (this._orthogonal.length) return null;
     if (into.children[0] !== before) return null;
     into.children.shift();
     const boxes = into.children;
@@ -4773,6 +4894,28 @@ class Builder {
     const built = this._subtree(boxes);
     built.ranFrom = ranFrom;
     return built;
+  }
+
+  /** Turn the subgrids orthogonal to their grids onto their grids' axes
+   *  (`transposeSubgrid`), once the fix-up has wrapped their text: what it
+   *  wrapped is an item in its subgrid's writing mode, orthogonal to the
+   *  axes it is laid out in, as its other items are, and has a frame. */
+  private _transposeAll(): void {
+    for (const box of this._transposed) {
+      transposeSubgrid(box);
+      for (const child of box.children) {
+        if (
+          !child.el &&
+          !child.pseudo &&
+          child.kind === 'block' &&
+          child.style.writingMode !== 'horizontal-tb' &&
+          !this._orthogonal.includes(child)
+        ) {
+          this._orthogonal.push(child);
+        }
+      }
+    }
+    this._transposed = [];
   }
 
   /** Whether what was just built can be built apart from what is around it
@@ -4877,6 +5020,7 @@ class Builder {
     const cascade = this._options.cascade;
     const anonymous = anonymousStyles(cascade.initial);
     fixUp(rootBox, anonymous);
+    this._transposeAll();
     const later = this._turnBack.size ? new Set(this._turnBack.keys()) : null;
     for (const box of this._orthogonal) {
       makeFrame(
@@ -5117,10 +5261,16 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // a list box's rows are its options and its optgroups' labels: text
+    // it holds, or an optgroup holds, outside an option is no row (HTML
+    // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
+    // but in a customizable select, which shows what it holds
+    const rowsOnly = owner !== null && listBoxPart(owner);
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
+      if (rowsOnly && !isElement(child)) continue;
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5477,10 +5627,11 @@ class Builder {
     // An element whose `content` is one image is replaced by it (CSS
     // Content 3, 1): its picture is the image's and what it holds makes no
     // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
-    // a frame and a drawing keep what they are, as Blink's do.
+    // a frame and a drawing keep what they are, as Blink's do, but for an
+    // image button, which Blink lays out as the image it shows
     const replacing =
       Array.isArray(style.content) &&
-      (replaced === 'none' || tag === 'img') &&
+      (replaced === 'none' || tag === 'img' || isImageButton(el, tag)) &&
       !isMathMLElement(el)
         ? replacingImage(style.content)
         : null;
@@ -5560,6 +5711,14 @@ class Builder {
       // `back`)
       this._turnBack.set(box, flowModeAround(into));
       this._orthogonal.push(box);
+    }
+    if (
+      kind === 'flex' &&
+      style.grid &&
+      subgridsIn(style, into) &&
+      vertical(box.style.writingMode) !== vertical(flowModeAround(into))
+    ) {
+      this._transposed.push(box);
     }
     if (
       (kind === 'block' || kind === 'table-cell' || kind === 'table-caption') &&
@@ -8620,6 +8779,18 @@ function isImageButton(el: Element, tag: string): boolean {
   return (
     tag === 'input' && (attr(el, 'type') ?? '').trim().toLowerCase() === 'image'
   );
+}
+
+/** Whether an element is a list box, a `<select>` no drop-down, or an
+ *  optgroup in one, and not a customizable select's. */
+function listBoxPart(el: Element): boolean {
+  let select: Element | null = el;
+  const tag = tagOf(el);
+  if (tag === 'optgroup') {
+    const up = el.parent;
+    select = up && isElement(up) && tagOf(up) === 'select' ? up : null;
+  } else if (tag !== 'select') return false;
+  return !!select && !isDropDown(select) && !BASE_SELECTS.has(select);
 }
 
 /** Whether an option is one of a `<select>`'s, in it or in an optgroup in

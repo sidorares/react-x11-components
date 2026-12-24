@@ -3219,6 +3219,18 @@ timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
 whose request would have to outlive the document, and a page in a tab the
 host puts behind another, which stays `visible`.
 
+**A step back to a document made again puts back what its controls
+held** (HTML 7.4.1, "persisted user state").
+As the page's document leaves for another, what each control holds that
+its markup does not goes with its entries: a field's text, a range's
+value, a box's or a radio button's check, a select's choice.
+A document a traversal makes again takes it back as its parse ends, and
+no `input` or `change` is told of it.
+A step the host takes itself, by `session.go`, keeps them as well: the
+session tells the document shown before it goes.
+A password, a file, a hidden input, a button and a control whose
+`autocomplete` is `off` are not kept.
+
 **A session with a back-forward cache keeps the documents a tab left, and
 a step back shows one again as it was** (HTML 7.4.1, "bfcache"). Made with
 `new HtmlSessionHistory(undefined, { backForwardCache: n })`, a session
@@ -5248,17 +5260,18 @@ browser would send and hands it over, sending nothing: whether a POST goes
 anywhere is the host's to decide, as whether an image loads is. Without
 `onSubmit` a form submits nothing, and is not checked either.
 
-| Member        | What it is                                                                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `form`        | The `<form>` element.                                                                                                                                                                               |
-| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                            |
-| `method`      | `'get'` or `'post'`.                                                                                                                                                                                |
-| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this. |
-| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                         |
-| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                |
-| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                              |
-| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                       |
-| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                          |
+| Member        | What it is                                                                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `form`        | The `<form>` element.                                                                                                                                                                                                   |
+| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                                                |
+| `method`      | `'get'` or `'post'`.                                                                                                                                                                                                    |
+| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this.                     |
+| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                                             |
+| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                                    |
+| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                                                  |
+| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                                           |
+| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                                              |
+| `source`      | Where a page's scripts run and the form opens a window of no opener: the document that sent it, as `navigate`'s `source` is, which the new window is referred by. No `referrer` in it where the form said `noreferrer`. |
 
 What goes in `entries` is HTML's entry list (HTML 4.10.21.4): every control
 the form owns — inside it, or anywhere with a `form` attribute naming it —
@@ -5837,6 +5850,12 @@ takes a press on all of its box and a thumb that stands out of it, and a
 `mousedown` or a `keydown` a page cancels moves nothing. Page Up and Page Down
 go a tenth of the way, and `step=any` makes a hundredth of it an arrow's step. A
 press focuses it with no ring, and Tab with the element's own `outline`.
+
+**A range with a `list` draws a tick at each suggestion**: under the track, at
+the point its thumb's centre takes for the value, for each enabled option of the
+`<datalist>` it names whose value is a number between `min` and `max`.
+The ticks are read as the widget renders, so a script's change to the list
+shows at the range's next render.
 
 **It runs as the writing mode runs.** In a vertical writing mode its box is 16 by
 129 and its value grows down the page, or up it at `direction: rtl` and in

@@ -11137,13 +11137,14 @@ export class Cascade {
     const generated = which !== 'picker';
     if (generated && !candidates.some(setsContent)) return null;
     candidates.sort(byCascade);
+    // its animations run as a `::before`'s do, a script's among them
     const style = this._computeStyle(
       el,
       elementStyle,
       generated && holdsItems(elementStyle),
       candidates,
       false,
-      null,
+      which,
     );
     if (!generated) return style;
     if (style.content === 'normal' || style.content === 'none') return null;

@@ -1587,6 +1587,8 @@ export class SvgDrawing {
   private _servers = false;
   /** Whether a path in it has an error in its data (`pathsToCut`). */
   private _badPaths = false;
+  /** Whether an element in it is `display: contents` (`unboxed`). */
+  private _contents = false;
   /** Whether an element in it names the extensions the document draws in a
    *  `<foreignObject>` (`extensionsHeld`), which the copy says hold. */
   private _extensions = false;
@@ -2524,6 +2526,7 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
+      this._contents = holdsContents(root);
       this._extensions = extensionsHeld(root) && drawsForeignObjects();
       this._hiddenObjects = hiddenObjects(root);
       this._pageSmil =
@@ -2573,6 +2576,7 @@ export class SvgDrawing {
         this._outside ||
         this._colours ||
         this._badPaths ||
+        this._contents ||
         this._extensions ||
         this._hiddenObjects ||
         this._servers ||
@@ -3807,6 +3811,94 @@ function extensionsHeld(root: Element): boolean {
   return walk(root);
 }
 
+/** Whether an element of the drawing says `display: contents` in its
+ *  `style` or its attribute, which the copy unboxes (`unboxed`). */
+function holdsContents(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    if (el !== root && displayOf(el, null) === 'contents') return true;
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const local = localName((child as Element).name);
+      if (local !== 'foreignobject' && walk(child as Element)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
+/** What `display` an element of a drawing has, lower-cased: the rules',
+ *  its `style`'s or its attribute's. */
+function displayOf(
+  el: Element,
+  styles: ReadonlyMap<Element, ShapeStyle> | null,
+): string | undefined {
+  return propertyOf(el, 'display', styles)?.trim().toLowerCase();
+}
+
+/** The SVG elements `display: contents` unboxes, leaving what they hold
+ *  in their place (CSS Display 3, 2.7): any other is not rendered. */
+const UNBOXES = new Set(['svg', 'g', 'use', 'tspan', 'textpath', 'a']);
+
+/** What an unboxed element's copy keeps: nothing that draws it as a box of
+ *  its own — its place, its viewport, its group's effects — and what it
+ *  hands on by inheritance. */
+const UNBOXED_DROPS = new Set([
+  'display',
+  'opacity',
+  'transform',
+  'filter',
+  'mask',
+  'clip-path',
+  'mix-blend-mode',
+  'isolation',
+  'x',
+  'y',
+  'dx',
+  'dy',
+  'rotate',
+  'width',
+  'height',
+  'viewbox',
+  'preserveaspectratio',
+  'overflow',
+]);
+
+/** An unboxed element's copy (`UNBOXES`): a group of what it holds, in
+ *  what it hands on, or within text the `tspan` it is, with neither its
+ *  place nor its group's effects; a `<use>` the copy left one, which draws
+ *  what it names. */
+function unboxed(copied: Element): Element {
+  const attribs: Record<string, string> = {};
+  for (const [name, value] of Object.entries(copied.attribs)) {
+    if (UNBOXED_DROPS.has(name.toLowerCase())) continue;
+    if (name === 'style') {
+      const kept = value
+        .split(';')
+        .filter((d) => {
+          const colon = d.indexOf(':');
+          return (
+            colon >= 0 &&
+            !UNBOXED_DROPS.has(d.slice(0, colon).trim().toLowerCase())
+          );
+        })
+        .join(';');
+      if (kept) attribs.style = kept;
+      continue;
+    }
+    attribs[name] = value;
+  }
+  // a `<use>` not drawn as a group of its copy stays one, which draws what
+  // it names in its place
+  const local = localName(copied.name);
+  const name =
+    local === 'tspan' || local === 'textpath'
+      ? 'tspan'
+      : local === 'use'
+        ? copied.name
+        : 'g';
+  return new Element(name, attribs, copied.children);
+}
+
 /** Whether a path in the drawing has an error in its data, which the copy
  *  cuts it at (`pathDataPrefix`): ntk's parser never sees what is past it. */
 function pathsToCut(root: Element): boolean {
@@ -4918,9 +5010,24 @@ function copyTree(
     for (const child of el.children) {
       if (child.type === 'tag') {
         if (shown(child as Element, hidden, styles)) {
-          children.push(
-            copy(child as Element, resolve, depth, hidden, styles, size),
+          const made = copy(
+            child as Element,
+            resolve,
+            depth,
+            hidden,
+            styles,
+            size,
           );
+          // `display: contents` unboxes what it holds, and is no box of any
+          // other SVG element (CSS Display 3, 2.7; WPT's css-display/
+          // display-contents-svg-elements)
+          if (displayOf(child as Element, styles) === 'contents') {
+            if (UNBOXES.has(localName((child as Element).name))) {
+              children.push(unboxed(made));
+            }
+            continue;
+          }
+          children.push(made);
         }
       } else if (child.type === 'text') children.push(new Text(child.data));
     }

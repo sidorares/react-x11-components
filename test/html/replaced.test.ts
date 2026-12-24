@@ -7644,6 +7644,31 @@ test('a select whose ratio makes its width of its height is no narrower than the
 });
 
 metric(
+  "display: contents unboxes a drawing's group and draws none of its shape",
+  async () => {
+    // a <g>, a nested <svg> and a <use> hand on what they hold, without
+    // their opacity, and a shape is not drawn (CSS Display 3, 2.7; WPT's
+    // css-display/display-contents-svg-elements)
+    const { result, node } = await render(
+      '<style>body{margin:0}</style><svg width="60" height="20">' +
+        '<defs><rect id="r" x="40" width="20" height="20" fill="#00ff00"/></defs>' +
+        '<g style="display:contents;opacity:0"><rect width="20" height="20" fill="#00ff00"/></g>' +
+        '<svg style="display:contents;opacity:0"><rect x="20" width="20" height="20" fill="#00ff00"/></svg>' +
+        '<use href="#r" style="display:contents;opacity:0"/>' +
+        '<rect width="60" height="20" fill="#ff0000" style="display:contents"/>' +
+        '</svg>',
+    );
+    const abs = (node as unknown as DrawnNode).abs;
+    await act();
+    for (const x of [10, 30, 50]) {
+      await expectPixel(result.ctx, abs.x + x, abs.y + 10, '#00ff00', {
+        message: `at ${x}`,
+      });
+    }
+  },
+);
+
+metric(
   'an element whose content is one gradient is replaced by it, and what it holds makes no boxes',
   async () => {
     // an image of no size of its own, drawn across the content box (CSS
