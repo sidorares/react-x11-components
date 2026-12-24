@@ -5957,6 +5957,54 @@ metric(
 );
 
 metric(
+  "a press on a customizable drop-down's picker, and not on an option in it, leaves it open",
+  async () => {
+    // WPT's customizable-select/select-click-picker-light-dismiss: the
+    // picker is the select's, so a press on it was a press on its button,
+    // which shut it
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:8px;min-height:300px;font-size:16px}' +
+            '.b,.b::picker(select){appearance:base-select}' +
+            '.b::picker(select){padding:30px}</style>' +
+            '<select class="b" id="d"><option id="oa">Apple</option></select>',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 360, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const target = el as unknown as DrawnNode;
+    const pressAt = async (x: number, y: number) => {
+      const dx = x - target.abs.width / 2;
+      const dy = y - target.abs.height / 2;
+      await act(async () => {
+        fireEvent.mouseDown(target, { dx, dy });
+        fireEvent.mouseUp(target, { dx, dy });
+      });
+      await act(async () => {});
+    };
+    const select = boxOf(el, 'd');
+    await pressAt(select.x + 5, select.y + 5);
+    const picker = (
+      boxOf(el, 'd').children as (LaidBox & { pseudo?: string })[]
+    ).find((b) => b.pseudo === 'picker');
+    assert.ok(picker, 'open');
+    // in its padding, beside its option
+    await pressAt(picker.x + 10, picker.y + 10);
+    assert.ok(boxOf(el, 'oa'), 'still open');
+    // and the select's own button still shuts it
+    await pressAt(select.x + 5, select.y + 5);
+    assert.throws(() => boxOf(el, 'oa'), 'shut by its button');
+  },
+);
+
+metric(
   'a drop-down at appearance: base-select is its button and its picker, which a press opens, an option picks and a press elsewhere shuts',
   async () => {
     // CSS UI 4's customizable select, the drop-down, as Chrome 158 draws
