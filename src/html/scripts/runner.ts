@@ -69,7 +69,11 @@ import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
 import type { PageCsp } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
-import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
+import {
+  determineReferrer,
+  referrerPolicyOf,
+  referrerPolicyOfHeaders,
+} from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
@@ -527,6 +531,18 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
+    // a document in a window of no opener is referred by what sent the
+    // window here, under that document's policy (HTML 7.4.2.2; Referrer
+    // Policy 3, 8.3): a tab a page opened, or the page's own window sent on.
+    // A popup's is its opener's (`WindowSlot`), and a frame's its own
+    if (!popup && !_link && _options.sentBy?.referrer) {
+      this.host.referrer =
+        determineReferrer(
+          _options.sentBy.referrer,
+          url,
+          _options.sentBy.referrerPolicy ?? '',
+        ) ?? '';
+    }
     const sent =
       arrival?.textDirective ??
       (sentBy ? { user: sentBy.user, initiator: sentBy.origin } : null);
@@ -542,6 +558,8 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.documentHeaders = headers;
+    // the compression dictionaries its response names (HTML 4.6.4)
+    this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
     this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
