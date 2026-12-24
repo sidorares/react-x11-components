@@ -33109,6 +33109,26 @@ test("an iframe's srcdoc is its document, at about:srcdoc, the page's origin and
   assert.equal(text('f', 'in'), 'from srcdoc');
 });
 
+test("a srcdoc frame that runs a script of its own reads about:srcdoc as its location and URL, with its parent's origin", async () => {
+  // HTML 4.8.5, of a realm of its own (WPT's grandparent_session_aboutsrcdoc)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>onmessage = function (e) {' +
+      "  document.getElementById('out').textContent = e.data; };</script>" +
+      '<iframe srcdoc="<script>location.hash = &quot;x&quot;;' +
+      " parent.postMessage([location.href, document.URL, location.origin === parent.origin].join('|'), '*');" +
+      '</script>"></iframe>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:srcdoc#x|about:srcdoc#x|true',
+    logs.join('\n'),
+  );
+});
+
 test('an iframe given a srcdoc by a script goes to it, and one that loses it goes to its src', async () => {
   // HTML 4.8.5: a frame's srcdoc set, changed or removed processes the
   // iframe attributes. A playground's React sets the srcdoc of an iframe

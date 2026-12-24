@@ -8670,6 +8670,10 @@ scroll at a document's load does not yet.
   entry of it — loads the frame's `srcdoc` (`_frameSent` cleared), where it
   was kept as the address to load and fetched, and the frame showed an
   error page of no origin the page could read.
+  A srcdoc document's realm is at its parent's address, which is its base
+  and its origin (`frames()`), and shows `about:srcdoc`: **what a page reads
+  as its location or `URL` asks `shownLocation`, and what resolves or
+  checks an origin asks `location`**.
 - **A frame's document in a realm of its own is shown before the page's
   `load` goes** (`frameLoaded`'s `shown`): its window's `load`, then the
   frame's `load` in the page, then its `pageshow`, as every browser orders

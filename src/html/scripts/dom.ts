@@ -35923,7 +35923,7 @@ export function installDom(
           return url;
         }
       }
-      return String(call('location'));
+      return String(call('shownLocation'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -41843,7 +41843,7 @@ export function installDom(
   const locationOwn: Any = {
     get href(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
     set href(v: Any) {
       isLocation(this, true);
@@ -41869,7 +41869,7 @@ export function installDom(
     },
     toString(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
   };
   /** `location`, over the host's address for the document: an immutable
@@ -41905,16 +41905,22 @@ export function installDom(
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(String(call('location')))?.[part] ?? '';
+        // a `srcdoc` document shows `about:srcdoc`, and has its parent's
+        // origin (`shownLocation`)
+        const at = part === 'origin' ? 'location' : 'shownLocation';
+        return urlParts(String(call(at)))?.[part] ?? '';
       },
       set(v: Any) {
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
+        // set against the address the document is at, which a `srcdoc`
+        // document's `about:srcdoc` is not
+        const at = String(call('location'));
         if (part === 'hash') {
-          const to = hashTarget(this.href, v);
+          const to = hashTarget(at, v);
           if (to !== null) navigateDocument(to, false);
         } else {
-          const url = new URL(this.href);
+          const url = new URL(at);
           (url as Any)[part] = v;
           this.href = url.href;
         }
