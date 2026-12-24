@@ -10115,7 +10115,11 @@ not before. Three things are load-bearing:
   fetches it once. So **anything new that asks for an `<object>`'s or an
   `<embed>`'s URL says its destination**, `object` or `embed`, or the server
   hears it a third time, and one that records what it heard, as WPT's
-  `record-header.py` does, answers the repeat with a 500.
+  `record-header.py` does, answers the repeat with a 500. **But a download
+  is never read whole for it** (`Content-Disposition: attachment`): it goes
+  as it comes, so the host can cancel it, where read whole a download a
+  sandbox refused had been sent to its end (WPT's
+  iframe_sandbox_navigation_download_block_downloads).
 - **An `<embed>` loads only while it is rendered, which is a style's to say
   and not a box's** (`embedRendered`, `_embedLoads`, HTML 4.8.6). What
   `content-visibility: hidden` holds has no box here and is rendered in a

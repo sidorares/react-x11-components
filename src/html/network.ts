@@ -1413,8 +1413,16 @@ export class HtmlNetwork {
       nextHop,
       authenticate,
     );
+    // a download is no resource to share, and is read as it is cancelled
+    // or not: read whole, a sandbox's refusal came after the server had
+    // sent all of it (WPT's iframe_sandbox_navigation_download_block_downloads)
     const held = made.then(
-      (response) => holdObject(response, own),
+      (response) =>
+        /^\s*attachment/i.test(
+          response.headers.get('content-disposition') ?? '',
+        )
+          ? null
+          : holdObject(response, own),
       () => null,
     );
     const timer = setTimeout(() => {
