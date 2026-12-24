@@ -5343,6 +5343,14 @@ gave it. **A source counts only while it reads to its field**
 its frames read as `rgb()` rather than as the colour it set out from. And
 **nothing that draws reads a source**: the common hex and named colour
 keep nothing, and cost two string tests.
+**What a relative colour's origin and a mix read is the conversion's, not
+what is drawn** (`exactOf`, `Rgba.exact`): a Lab or Oklab lightness at an
+end of its range is white or black to draw, and its channels past sRGB's
+gamut to the colour made from it, as `hsl()` and `hwb()` keep theirs
+unclamped there. So **anything new that reads an `Rgba`'s channels for a
+computed value reads `exactOf`**, and a `none` a colour holds goes on into
+an analogous component of the space it is read in (`ANALOGOUS`), or a mix
+in `hwb` gives a missing hue a value.
 What `el.style` keeps of a relative colour is what was written, whichever
 function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
