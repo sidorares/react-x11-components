@@ -723,6 +723,26 @@ test("::picker() is a select's, and what follows it is its own box's pseudo-elem
   }
 });
 
+test("a class prefix, .foo-*, is a selector wherever one is read, a :has()'s argument among them, and .foo* is none", async () => {
+  // CSS Selectors 5, tentative: a class ending in `-` and then `*`; a
+  // `:has()`'s argument is judged as a sheet's selector, and took it for
+  // none (WPT's parse-has-class-prefix.tentative, parse-class-prefix)
+  const { selectorList } = await import('../../src/html/css/parse.js');
+  const valid = (s: string): boolean => selectorList(s) !== null;
+  for (const s of [
+    '.foo-*',
+    ':has(.foo-*)',
+    ':has(~ .bar > .foo-*)',
+    '.a:has(.foo-*)',
+    ':not(:has(.foo-*))',
+  ]) {
+    assert.ok(valid(s), s);
+  }
+  for (const s of ['.foo*', ':has(.foo*)', ':has(.foo-*, .bar*)']) {
+    assert.ok(!valid(s), s);
+  }
+});
+
 test('a :host() takes one compound, and what follows a ::part() or a ::slotted() is what may', async () => {
   const { selectorList } = await import('../../src/html/css/parse.js');
   const valid = (s: string): boolean => selectorList(s) !== null;

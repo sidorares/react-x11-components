@@ -35,14 +35,17 @@ import { animatedWillChange, animatesInherited } from './timeline.js';
 import type { Sample } from './timeline.js';
 
 /** Which of an element's boxes an animation is of: its own, or its
- *  `::before`'s, `::after`'s, `::backdrop`'s or `::marker`'s
- *  (`KeyframeEffect.pseudoElement`). */
+ *  `::before`'s, `::after`'s, `::backdrop`'s, `::marker`'s, or a
+ *  customizable select's part's, an option's `::checkmark` and a drop-down's
+ *  `::picker-icon` (`KeyframeEffect.pseudoElement`). */
 export type ScriptPseudo =
   | ''
   | 'before'
   | 'after'
   | 'backdrop'
   | 'marker'
+  | 'checkmark'
+  | 'picker-icon'
   // one of a view transition's, by its key (`HtmlViewNode._transitionTree`)
   | `view-transition${string}`;
 
@@ -212,6 +215,8 @@ export function readEffect(
     p === 'after' ||
     p === 'backdrop' ||
     p === 'marker' ||
+    p === 'checkmark' ||
+    p === 'picker-icon' ||
     p === ''
       ? p
       : typeof p === 'string' && TRANSITION_PSEUDO.test(p)
