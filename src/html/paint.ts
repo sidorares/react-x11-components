@@ -157,7 +157,7 @@ import {
   translationOf,
   ownBackShown,
 } from './layout/block.js';
-import { containingParent, REPEATED } from './layout/multicol.js';
+import { clipShifts, containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
@@ -15485,8 +15485,28 @@ function paintStackedBox(
       // place. And a clip of no area is pushed where that may be so.
       const edge = clipEdge(clipper, options);
       const rect = edge.rect;
-      if ((rect.w <= 0 || rect.h <= 0) && !holdsAbsolute(box)) empty = true;
-      else if (pushEdgeClip(ctx, squaredFor(edge, box, options))) {
+      // a box cut into columns the box that clips it goes on in: its clip
+      // in each (`clipShifts`), where it is a rectangle
+      const shifts =
+        !edge.radii && !edge.shape ? clipShifts(clipper, box) : null;
+      if (shifts && canClip(ctx)) {
+        ctx.save();
+        ctx.beginPath!();
+        for (const [dx, dy] of shifts) {
+          ctx.rect!(
+            rect.x + dx,
+            rect.y + dy,
+            Math.max(0, rect.w),
+            Math.max(0, rect.h),
+          );
+        }
+        ctx.clip!();
+        const level: ClipLevel = { box: clipper, deferred: [] };
+        (options.clips ??= []).push(level);
+        pushed.push(level);
+      } else if ((rect.w <= 0 || rect.h <= 0) && !holdsAbsolute(box)) {
+        empty = true;
+      } else if (pushEdgeClip(ctx, squaredFor(edge, box, options))) {
         const level: ClipLevel = { box: clipper, deferred: [] };
         (options.clips ??= []).push(level);
         pushed.push(level);
