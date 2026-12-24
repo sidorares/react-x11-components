@@ -2273,6 +2273,24 @@ test('a script is prepared by its type string: its language read, a type matched
   );
 });
 
+test("a frame document's body reflects its window's handlers, which run as a global's onerror does", async () => {
+  // HTML 8.1.8.1 (WPT's frameset-element-synthetic-errorevent)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow; var body = w.document.body;' +
+      'var args = 0; body.onerror = function () { args = arguments.length; return true; };' +
+      'var e = new w.ErrorEvent("error", { bubbles: true, cancelable: true });' +
+      'body.dispatchEvent(e);' +
+      'document.getElementById("out").textContent = [w.onerror === body.onerror, args, e.defaultPrevented].join(",");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,5,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a body's window handlers are its window's only in the window's document, a frameset's too, and an attribute is a handler only where there is one", async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -8764,24 +8782,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
       'false',
       'true',
     ].join('|'),
-  );
-});
-
-test("a frame document's body reflects its window's handlers, which run as a global's onerror does", async () => {
-  // HTML 8.1.8.1 (WPT's frameset-element-synthetic-errorevent)
-  const doc = await hosted(
-    '<p id=out></p><iframe id=f></iframe><script>' +
-      'var w = document.getElementById("f").contentWindow; var body = w.document.body;' +
-      'var args = 0; body.onerror = function () { args = arguments.length; return true; };' +
-      'var e = new w.ErrorEvent("error", { bubbles: true, cancelable: true });' +
-      'body.dispatchEvent(e);' +
-      'document.getElementById("out").textContent = [w.onerror === body.onerror, args, e.defaultPrevented].join(",");' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'true,5,true',
-    doc.logs.join('\n'),
   );
 });
 
