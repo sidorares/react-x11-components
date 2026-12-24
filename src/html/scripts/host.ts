@@ -12451,14 +12451,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const sc = this._node(a);
         const ec = this._node(c);
-        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        // of the view that draws the range's document, a frame's the page
+        // runs as much as its own
+        if (!sc || !ec || this._ownerOf(sc) !== this._ownerOf(ec)) return null;
+        const view = (
+          this._ownerOf(sc) === this.document ? this._handle : this._drawing(sc)
+        ) as typeof this._handle | null;
         return (
-          this._handle.selectionText?.(
-            sc,
-            Number(b) || 0,
-            ec,
-            Number(d) || 0,
-          ) ?? null
+          view?.selectionText?.(sc, Number(b) || 0, ec, Number(d) || 0) ?? null
         );
       },
     ],
