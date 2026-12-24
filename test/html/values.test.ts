@@ -32,7 +32,8 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery } from '../../src/html/css/style.js';
+import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
 import { parseAngle } from '../../src/html/css/transform.js';
@@ -7031,6 +7032,34 @@ test('print-color-adjust is read and inherited, -webkit-print-color-adjust its a
   assert.strictEqual(style('c'), 'exact');
   assert.strictEqual(style('w'), 'exact');
   assert.strictEqual(style('n'), 'economy');
+});
+
+test('getComputedStyle reads margin-trim, will-change, a symbols() style and a content alternative as CSS writes them', async () => {
+  const { node } = await render(
+    '<div id="m" style="margin-trim: block-end block-start">x</div>' +
+      '<div id="w" style="will-change: TRANSFORM, Not-A-Property, CONTENTS">x</div>' +
+      '<ol id="l" style="list-style-type: symbols(symbolic \'a\')"><li>x</li></ol>' +
+      "<div id=\"c\" style=\"content: counter(n, symbols(cyclic 'a' 'b')) / 'alt'\">x</div>",
+  );
+  const el = view(node);
+  const at = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)?.[prop];
+  assert.strictEqual(at('m', 'margin-trim'), 'block');
+  assert.strictEqual(
+    at('w', 'will-change'),
+    'TRANSFORM, Not-A-Property, contents',
+  );
+  assert.strictEqual(at('l', 'list-style-type'), 'symbols("a")');
+  assert.strictEqual(
+    at('c', 'content'),
+    'counter(n, symbols(cyclic "a" "b")) / "alt"',
+  );
+  // a content and the same with an alternative are two values, which a
+  // restyle that compares them keeps apart
+  const plain = parseContent('open-quote');
+  const alt = parseContent('open-quote / "x"');
+  assert.strictEqual(sameValue(plain, alt), false);
+  assert.strictEqual(sameValue(alt, parseContent('open-quote / "x"')), true);
 });
 
 test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {

@@ -76,6 +76,7 @@ import type { ImageSource } from '../srcset.js';
 import { closingParen, CustomProps } from './vars.js';
 import { validName } from './containers.js';
 import {
+  CONTENT_ALT,
   parseContent,
   parseCounterList,
   parseListStyleType,
@@ -4824,13 +4825,19 @@ export function applyDeclaration(
       const bits = parseWillChange(value);
       if (bits === null) return;
       style.willChange = bits;
-      const v = value.trim().toLowerCase();
+      // a keyword in lower case, and a property's name as it was written,
+      // which computes as specified (CSS Will Change 1, 2)
+      const v = value.trim();
       style.willChangeNames =
-        v === 'auto'
+        v.toLowerCase() === 'auto'
           ? 'auto'
           : v
               .split(',')
-              .map((name) => name.trim())
+              .map((name) => {
+                const n = name.trim();
+                const k = n.toLowerCase();
+                return k === 'scroll-position' || k === 'contents' ? k : n;
+              })
               .join(', ');
       return;
     }
@@ -5645,12 +5652,16 @@ export function applyDeclaration(
 
     // --- generated content --------------------------------------------------
     case 'content': {
-      const parsed = parseContent(value, (text) => {
-        const image = imageSetOf(text, ctx);
-        if (image === undefined) return undefined;
-        const url = urlOf(image);
-        return url === null ? null : { url, density: densityOf(image) };
-      });
+      const parsed = parseContent(
+        value,
+        (text) => {
+          const image = imageSetOf(text, ctx);
+          if (image === undefined) return undefined;
+          const url = urlOf(image);
+          return url === null ? null : { url, density: densityOf(image) };
+        },
+        (text) => listGradient(text, ctx),
+      );
       if (parsed !== null) style.content = parsed;
       return;
     }
@@ -15043,6 +15054,13 @@ export function sameValue(x: unknown, y: unknown): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   for (const key of keys) if (!sameValue(a[key], b[key])) return false;
+  // what a `content` keeps beside its items, its alternative text, which
+  // `open-quote` and `open-quote / "x"` differ by alone (`CONTENT_ALT`)
+  if (Array.isArray(x)) {
+    const p = CONTENT_ALT.get(x as ContentItem[]);
+    const q = CONTENT_ALT.get(y as ContentItem[]);
+    if (p !== q && (!p || !q || !sameValue(p, q))) return false;
+  }
   return true;
 }
 

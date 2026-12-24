@@ -358,6 +358,22 @@ test('an hr with no width set is as wide as its line', async () => {
   assert.strictEqual(boxOf(el, 'b').width, 202);
 });
 
+test('a marquee is an inline block, as wide as its line where it sets no width, and what follows it is on its line', async () => {
+  // HTML 15.5.10; WPT's marquee-with-trusted-types and
+  // marquee-min-intrinsic-size
+  const { node } = await render(
+    '<style>body{margin:0}</style><marquee id="a" scrollamount="0">x</marquee>' +
+      '<div><marquee id="b" scrollamount="0" style="width:50px">x</marquee><span id="after" style="display:inline-block">y</span></div>',
+    400,
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 400);
+  const marquee = boxOf(el, 'b');
+  const after = boxOf(el, 'after');
+  assert.ok(after.x >= marquee.x + 50, `after at ${after.x}`);
+  assert.ok(after.y < marquee.y + marquee.height, 'on the same line');
+});
+
 test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
   // HTML 15.3.11: a box of no content with a 1px inset border, a shaded
   // one's `size` its height and a solid one's (`color`, `noshade`) its

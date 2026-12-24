@@ -3342,7 +3342,11 @@ function layoutChildren(
    *  its margins do not collapse through, whatever adjoins the content's
    *  top edge — the first child's margin, the margins collapsed up into
    *  it, and those of empty blocks before it — is none. */
-  const trim = marginTrimOf(box.style.passive);
+  // a frame lays out what its root holds, so its root's trim is the
+  // frame's (an orthogonal flow's root, `writing.ts`)
+  const trim = marginTrimOf(
+    ((framed.any && FRAME_ROOTS.get(box)) || box).style.passive,
+  );
   let trimStart = (trim & 1) !== 0;
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */

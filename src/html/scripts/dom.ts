@@ -17678,6 +17678,18 @@ export function installDom(
   /** HTML 4.11.4.2, "close the dialog": not drawn, not modal, the focus
    *  given back, and `close` told in a task of its own; `source` is the
    *  button that closed it, for its toggle events. */
+  /** Whether `inner` is `outer` or in it in the flat tree: through a
+   *  shadow root to its host, and from a slotted node to its slot. */
+  const flatHolds = (outer: Any, inner: Any): boolean => {
+    for (let at = inner; at;) {
+      if (at === outer) return true;
+      at =
+        at.assignedSlot ??
+        at.parentNode ??
+        (at instanceof ShadowRoot ? at.host : null);
+    }
+    return false;
+  };
   const closeDialog = (
     el: Any,
     result: string | null,
@@ -17704,7 +17716,9 @@ export function installDom(
     state.previous = null;
     if (previous?.isConnected && previous !== el) {
       const active = focusedIn(document);
-      if (wasModal || (active && el.contains(active))) previous.focus();
+      // in the dialog in the flat tree: in a shadow tree in it, or slotted
+      // into it from outside (whatwg/html#8904)
+      if (wasModal || (active && flatHolds(el, active))) previous.focus();
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
@@ -66388,6 +66402,23 @@ export function installDom(
    *  no op ran. */
   const fieldShown = (field: Any, since: number): boolean =>
     since === opEpoch || !!call('visible', field._id, false, false, false);
+  /** Whether a number field refuses a sign typed at its caret, as Chromium
+   *  does (crbug.com/428657806): a `-` at its start, before no sign, and
+   *  either sign straight after an `e` with none after it, and no other. A
+   *  `+1e+1` or a `1e-+1` is no number, so a valid field stays one. */
+  const numberRefuses = (field: Any, data: Any): boolean => {
+    if (data !== '+' && data !== '-') return false;
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const text = str(call('fieldText', field._id) ?? '');
+    const { start, end } = fieldSelectionOf(field);
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    if (/^[+-]/.test(after)) return true;
+    if (before === '') return data !== '-';
+    return !/[eE]$/.test(before);
+  };
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
    *  told with what it did. Whether the default goes on. `since` is the
@@ -66401,6 +66432,10 @@ export function installDom(
     // WPT's selection-readonly-keyboard): core's widget has no read-only
     // state of its own, so the key is kept from it, and the caret stays
     if ((field as Any).readOnly) return false;
+    // a sign a number field could not hold where it goes is not typed
+    if (typed.inputType === 'insertText' && numberRefuses(field, typed.data)) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,
@@ -69770,6 +69805,22 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** What `childTargetNames` answered, for the task it was asked in: a
+   *  name a frame's window set comes from another realm, which moves no
+   *  count of this one's. */
+  let targetNamesKept: { task: number; key: string; names: Any[] } | null =
+    null;
+  const childTargetNames = (frames: Any[]): [string, boolean][] => {
+    const key = frames.map((f: Any) => f._id).join(',');
+    if (targetNamesKept?.task !== taskEpoch || targetNamesKept.key !== key) {
+      targetNamesKept = {
+        task: taskEpoch,
+        key,
+        names: JSON.parse(String(call('childTargetNames', key))),
+      };
+    }
+    return targetNamesKept.names;
+  };
   windowNames = (
     base: Any,
     docOf: () => Any,
@@ -69797,6 +69848,23 @@ export function installDom(
       }
       const doc = docOf();
       if (!doc) return undefined;
+      // a child navigable by its target name first, which its document's
+      // own script may have set: the first of a name decides, and one of
+      // another origin-domain its container does not name so answers
+      // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
+      // child navigable target name property set")
+      const frames = framesOf();
+      if (frames.length) {
+        const names = childTargetNames(frames);
+        for (let i = 0; i < frames.length; i++) {
+          const [name, hidden] = names[i] ?? ['', false];
+          if (name !== key) continue;
+          if (hidden) return undefined;
+          const win = childWindowOfFrame(frames[i]);
+          if (win) return win;
+          break;
+        }
+      }
       const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an
