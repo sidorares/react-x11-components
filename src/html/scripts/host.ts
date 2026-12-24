@@ -195,6 +195,7 @@ import {
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   ARIA_DEFAULTS,
+  ARIA_ELEMENTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
@@ -5642,7 +5643,15 @@ export class DomHost {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
     } else {
-      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+      // and refers it as any navigation, but where the page said not to
+      const source = this.tabSource(user, url);
+      this._seams.navigate(
+        url,
+        'tab',
+        null,
+        name,
+        noreferrer ? { ...source, referrer: null } : source,
+      );
     }
   }
 
@@ -9391,6 +9400,29 @@ export class DomHost {
     // what a custom element's internals say of its ARIA semantics, by the
     // attribute it stands for, which the accessibility tree reads where
     // the element has no attribute of its own (`ARIA_DEFAULTS`)
+    // the elements a page's script set as an element's ARIA references,
+    // which its name is worked out from (`ARIA_ELEMENTS`): `c` their ids,
+    // joined by commas, or null where the page took them away
+    [
+      'ariaElements',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        let held = ARIA_ELEMENTS.get(el);
+        if (c === null || c === undefined) {
+          held?.delete(text(b));
+        } else {
+          if (!held) ARIA_ELEMENTS.set(el, (held = new Map()));
+          held.set(
+            text(b),
+            text(c)
+              .split(',')
+              .filter(Boolean)
+              .map((id) => this._element(Number(id))),
+          );
+        }
+        return null;
+      },
+    ],
     [
       'ariaDefault',
       function (op, a, b, c, d) {
