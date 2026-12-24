@@ -27,6 +27,8 @@ import {
 import {
   OVERSCROLL_KEYWORDS,
   PASSIVE,
+  interestDelayComposed,
+  interestDelayLonghands,
   offsetComposed,
   offsetLonghands,
 } from './passive-properties.js';
@@ -583,6 +585,15 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     const font = fontSpecified(name, word);
     if (font !== undefined) return font;
+  }
+  // `interest-delay`, read as its two longhands and written back from them
+  if (name === 'interest-delay') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const longhands = interestDelayLonghands(word);
+    if (!longhands) return null;
+    const of = new Map(longhands);
+    return interestDelayComposed((part) => of.get(part) ?? null);
   }
   // `offset`, read as its five longhands and written back from them
   // (`offsetLonghands`, `offsetComposed`)
@@ -1873,6 +1884,7 @@ export function expandShorthand(
   const rule = gapRuleLonghands(name, value);
   if (rule) return rule;
   if (name === 'offset') return offsetLonghands(value);
+  if (name === 'interest-delay') return interestDelayLonghands(value);
   if (name === 'animation') return animationLonghandsOf(value);
   if (name === 'animation-range') {
     // `none` is no range, and is asked here only for the longhands' names,
@@ -2026,6 +2038,7 @@ export function composeShorthand(
     return sides.every((v) => v === sides[0]) ? sides[0] : '';
   }
   if (name === 'offset') return offsetComposed(longhand);
+  if (name === 'interest-delay') return interestDelayComposed(longhand);
   if (name === 'position-try') {
     const order = longhand('position-try-order');
     const fallbacks = longhand('position-try-fallbacks');

@@ -14825,6 +14825,33 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('interest-delay is a shorthand of its start and its end, as a style keeps them', async () => {
+  // HTML's interest invokers (WPT's interestfor-css-shorthands.tentative):
+  // `normal` or a time, the end the start where it says one. It was a
+  // property of its own, and set none of them
+  const doc = await hosted(
+    `<p id="out"></p><div id="e"></div>
+     <script>
+       const s = document.getElementById('e').style;
+       const r = [];
+       for (const v of ['0.23s 450ms', '450ms', 'normal 0.23s', '0', '1s 2s 3s']) {
+         s.cssText = '';
+         s.setProperty('interest-delay', v);
+         r.push([s.getPropertyValue('interest-delay-start'),
+                 s.getPropertyValue('interest-delay-end'),
+                 s.getPropertyValue('interest-delay'), s.length].join(','));
+       }
+       document.getElementById('out').textContent = r.join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.23s,450ms,0.23s 450ms,2|450ms,450ms,450ms,2|normal,0.23s,normal 0.23s,2|,,,0|,,,0',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
   // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
   // its policy, an origin alone across origins. A tab's document read none
