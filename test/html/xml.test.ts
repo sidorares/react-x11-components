@@ -403,6 +403,26 @@ test('what starts with <! is a comment, a CDATA section or the document type dec
   assert.equal(xmlTree('<!DOCTYPE x><x/>').wellFormed, true);
 });
 
+test('white space outside the root element is no node, and an instruction keeps its data as written', () => {
+  const read = xmlTree(
+    '<?xml version="1.0"?>\n<?xml-stylesheet href="data:text/css,&#x41;&amp;" type="text/css"?>\n<r>\n<a/>\n</r>\n',
+  );
+  assert.ok(read.wellFormed);
+  assert.deepEqual(
+    read.kids.map((k) => k.type),
+    ['directive', 'tag'],
+  );
+  assert.equal(
+    (read.kids[0] as unknown as { data: string }).data,
+    'href="data:text/css,&#x41;&amp;" type="text/css"',
+  );
+  // and inside it, white space is text as ever
+  assert.equal(
+    (read.kids[1] as unknown as { children: unknown[] }).children.length,
+    3,
+  );
+});
+
 test('a document that is not well-formed is the error and nothing of it', async () => {
   const { node } = await xhtml(
     `<html xmlns="${XHTML}"><body><p id="p">kept?</b></body></html>`,

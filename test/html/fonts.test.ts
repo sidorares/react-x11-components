@@ -435,6 +435,31 @@ metric(
   },
 );
 
+test("a generic family's name a string gives is a family name, which only a face of that name answers", async () => {
+  // CSS Fonts 4, 2.1: `"serif"` is no generic family, so a face may take
+  // the name and only `font-family: "serif"` finds it, where `serif` stays
+  // the generic (WPT's generic-family-keywords-001 and -003)
+  const sheet = parseStylesheet(
+    '@font-face { font-family: serif; src: local(A) }' +
+      '@font-face { font-family: "serif"; src: local(A) }',
+  );
+  assert.deepStrictEqual(
+    sheet.fontFaces.map((f) => f.family),
+    ['\u0002serif'],
+    'the unquoted rule is none, and the quoted one is keyed apart',
+  );
+  const { node } = await render(
+    '<p id="a" style="font-family: serif">a</p>' +
+      '<p id="b" style="font-family: \'serif\'">b</p>',
+  );
+  const family = (id: string) =>
+    (boxOf(view(node), id) as unknown as { style: { fontFamily: string } })
+      .style.fontFamily;
+  // with no face of that name, a string's "serif" is a name nobody has,
+  // and the list goes on to the document's font, never to the generic
+  assert.deepStrictEqual([family('a'), family('b')], ['serif', 'sans-serif']);
+});
+
 test('a font-family with a name that is none is dropped (CSS 2.1 15.3)', async () => {
   const { node } = await render(
     '<div id="p" style="font-family: serif">' +
