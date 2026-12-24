@@ -464,7 +464,7 @@ import {
 } from './layout/block.js';
 import { containingParent, stripSize } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
-import { columnPartArea } from './layout/grid.js';
+import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
@@ -14402,6 +14402,11 @@ export class HtmlViewNode extends Node {
       // a `<col>` or a `<colgroup>` is laid out as nothing, and measures as
       // its columns across the rows (CSS Tables 3's bounding box)
       const column = hasRect(box) ? null : columnPartArea(box);
+      // and where columns cut its table, a box a piece
+      const parts = column && columned.any ? columnPartPieces(box) : null;
+      if (column && parts) {
+        return { first: parts[0], all: column, each: parts };
+      }
       const rect = column ?? {
         x: box.x,
         y: box.y,
