@@ -1407,6 +1407,33 @@ test('close is told at once and done in a task, and a name goes with it', async 
   await s.when(() => s.shown().length === 1, 'a window still showed');
 });
 
+test('a window with no opener that goes to another origin has no name there, and one with an opener keeps its own', async () => {
+  // HTML 7.4.2.3, the browsing context name cleared at a cross-origin
+  // navigation (WPT's clear-window-name and unset_context_name)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}alone', 'a');
+      window.open('${APP}kept', 'b');
+    `),
+    {
+      [`${APP}alone`]: page(`
+        window.name = 'mine'; window.opener = null;
+        location.href = '${PROVIDER}alone';
+      `),
+      [`${APP}kept`]: page(`
+        window.name = 'mine';
+        location.href = '${PROVIDER}kept';
+      `),
+      [`${PROVIDER}alone`]: page(`console.log('alone', JSON.stringify(name));`),
+      [`${PROVIDER}kept`]: page(`console.log('kept', JSON.stringify(name));`),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('alone'), '""');
+  assert.equal(await s.until('kept'), '"mine"');
+});
+
 test('a window a window opened has it for its opener, and a name finds it from anywhere', async () => {
   const s = await scene(
     pressed(`
