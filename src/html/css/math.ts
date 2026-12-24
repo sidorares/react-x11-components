@@ -665,6 +665,11 @@ function evaluate(
 }
 
 /** CSS Values 4, 10.10, as far as values that need no layout go. */
+/** Whether a percentage is a fraction of nothing, as `opacity`'s is, so
+ *  that percentages compare as numbers do (`mathAs`): of a length, one is
+ *  of a base that may be negative, which turns a comparison round. */
+let percentsCompare = false;
+
 function simplify(node: Node): Node {
   switch (node.t) {
     case 'num':
@@ -701,7 +706,8 @@ function simplify(node: Node): Node {
         // a trigonometric function of a turn, which is the same in any unit
         const angles = ['sin', 'cos', 'tan'].includes(node.name);
         // and a progress of percentages, the same whatever they are of
-        const share = node.name === 'progress' && unit === '%';
+        const share =
+          (node.name === 'progress' || percentsCompare) && unit === '%';
         if (
           (unit !== '%' || share) &&
           nums.every((a) => a.unit === unit) &&
@@ -1167,7 +1173,13 @@ function mathAs(
     (expected.orNumber && same(type, NUMBER));
   if (!fits) return null;
   // a function no comparison is, unresolved, keeps the `calc()` around it
-  const simplified = simplify(node);
+  percentsCompare = !expected.pct;
+  let simplified: Node;
+  try {
+    simplified = simplify(node);
+  } finally {
+    percentsCompare = false;
+  }
   if (
     simplified.t === 'fn' &&
     node.t === 'fn' &&
