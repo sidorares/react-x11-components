@@ -21259,21 +21259,6 @@ export function installDom(
         enumerable: true,
       });
     }
-    // and a `fetch` of its own, whose requests are its document's: a
-    // `document.open()` that stops the document loading aborts them
-    // (`stopLoading`)
-    const ownFetch = {
-      fetch(this: Any, input: Any, init: Any = undefined): Any {
-        return fetchOf(current, input, init);
-      },
-    }.fetch;
-    markNative(ownFetch);
-    Object.defineProperty(win, 'fetch', {
-      value: ownFetch,
-      writable: true,
-      configurable: true,
-      enumerable: true,
-    });
     // and a `trustedTypes` of its own, whose policies are this window's,
     // a default policy among them (Trusted Types, 3.4): the page's would
     // have its second `createPolicy('default')` refused
@@ -68851,7 +68836,23 @@ export function installDom(
   };
   getter('localStorage', area(localArea));
   getter('sessionStorage', area(sessionArea));
-  define('fetch', fetch);
+  // one `fetch` for the page and every frame's window (`realmGlobals`),
+  // whose requests are the document of the window it is called on: a
+  // `document.open()` that stops that document loading aborts them
+  // (`stopLoading`)
+  define(
+    'fetch',
+    {
+      fetch(this: Any, input: Any, init: Any = undefined): Promise<Any> {
+        const frame =
+          this && this !== G && typeof this === 'object'
+            ? proxiedFrames.get(this)
+            : undefined;
+        const doc = frame ? keptFrameWindows.get(frame)?.doc : undefined;
+        return doc ? fetchOf(doc, input, init) : fetch(input, init);
+      },
+    }.fetch,
+  );
   // WebAssembly's compile, as the page's. The runtime's asynchronous one
   // settles its promise from a task of the host's, in a context that runs
   // its microtasks only when the engine enters it, so what waited on it
