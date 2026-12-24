@@ -78,6 +78,21 @@ const PAGES = {
   </script>`,
 };
 
+const RELOADS: Record<string, string> = {
+  'resources/testharness.js': HARNESS,
+  'opens.html': `${LOAD}<script>
+    window.open('http://not-web-platform.test:' + location.port + '/strict.html');
+    setTimeout(function () { end('done'); }, 3000);
+  </script>`,
+  'strict.html': `<!doctype html><script>
+    if (!sessionStorage.reloaded) {
+      sessionStorage.reloaded = '1';
+      document.cookie = 'k=1; SameSite=Strict; Path=/';
+      location.reload();
+    }
+  </script>`,
+};
+
 const named = async (page: string) =>
   (await runTests([page], PAGES, 60000)).map((o) =>
     o.subtests?.map((s) => s.name).join(),
@@ -96,6 +111,19 @@ test("Get All Cookies answers the document's cookies as WebDriver serializes the
     d: 'Strict',
     none: null,
   });
+});
+
+test('a reload of a document another site sent the window to carries its strict cookies', async () => {
+  // a step back is asked for as from the document that first sent the window
+  // there, and a reload is not: WPT's cookies/samesite/window-open-reload
+  const seen: { host: string; path: string; cookie: string }[] = [];
+  await runTests(['opens.html'], RELOADS, 60000, {}, {}, seen);
+  const loads = seen.filter((r) => r.path === 'strict.html');
+  assert.deepEqual(
+    loads.map((r) => r.cookie),
+    ['', 'k=1'],
+    JSON.stringify(seen),
+  );
 });
 
 test('New Window answers a handle of its own each time, and Navigate To loads an address in the window a handle names', async () => {
