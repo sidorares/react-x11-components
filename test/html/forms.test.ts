@@ -4783,6 +4783,53 @@ test('a range holds what Chromium makes of its attributes', async () => {
 });
 
 metric(
+  "a range with a list draws a tick at each of its suggestions, where the thumb's centre is for that value",
+  async () => {
+    // html/semantics/forms/the-input-element/range-tick-marks-0*: each
+    // enabled option of the datalist `list` names whose value is a number
+    // between min and max, and nothing for a range with no list
+    await rangesIn(
+      '<input id="a" type="range" min="-100" max="100" list="p">' +
+        '<input id="b" type="range" min="-40" max="40" list="p">' +
+        '<input id="c" type="range">' +
+        '<datalist id="p"><option value="0"><option value="-30">' +
+        '<option value="30"><option value="50"><option value="x">' +
+        '<option value="20" disabled></datalist>',
+    );
+    const ticks = (slider: DrawnNode) => {
+      const box = slider.getClientRects()[0];
+      return slider
+        .parent!.children.filter((n) => n !== slider)
+        .map((n) => (n as DrawnNode).getClientRects()[0])
+        .map((r) => {
+          assert.strictEqual(r.width, 1);
+          assert.ok(r.y >= box.y + box.height / 2, 'under the track');
+          return r.x + 0.5 - box.x;
+        })
+        .sort((x, y) => x - y);
+    };
+    /** Where the thumb's centre is at each share of the way, within the
+     *  half pixel the layout's grid takes. */
+    const at = (slider: DrawnNode, ...shares: number[]) => {
+      const width = slider.getClientRects()[0].width;
+      const got = ticks(slider);
+      assert.strictEqual(got.length, shares.length, `ticks at ${got}`);
+      shares.forEach((share, i) => {
+        const want = 8 + share * (width - 16);
+        assert.ok(Math.abs(got[i] - want) <= 0.5, `${got[i]} for ${want}`);
+      });
+    };
+    const [a, b, c] = sliders();
+    at(a, 0.35, 0.5, 0.65, 0.75);
+    at(b, 0.125, 0.5, 0.875); // 50 is past max
+    assert.ok(
+      !c.parent!.children.some((n) => n !== c && !n.children.length),
+      'a range with no list is the slider alone',
+    );
+  },
+);
+
+metric(
   'a drag moves a range as a browser does, an input as it goes and a change where it ended somewhere else',
   async () => {
     const r = await rangesIn(

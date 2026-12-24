@@ -20635,6 +20635,7 @@ export function installDom(
   /** The constructors a frame's window has its own of (`windowConstructor`),
    *  as they were before any page code ran. Taken with `realmGlobals`. */
   const BASED_PER_WINDOW = [
+    'XMLHttpRequest',
     'WebSocket',
     'EventSource',
     'MessageChannel',
@@ -37036,13 +37037,15 @@ export function installDom(
         // step 12)
         const frame = Number(call('frameElement', this._id));
         if (this._ownUrl === undefined && frame && openedActive(this)) {
-          this._ownUrl = String(call('location'));
+          // with its fragment null (HTML 8.4.2, step 12)
+          this._ownUrl = String(call('location')).split('#')[0];
           // and its window's `location` with it, which the host keeps by the
           // frame (`frameLocation`)
           call('setFrameLocation', frame, this._ownUrl);
         }
-        // what its frame was on its way to goes no further (HTML 8.4.2)
-        call('openDocument', this._id);
+        // what its frame was on its way to goes no further (HTML 8.4.2),
+        // and a navigation under way stops the document loading (step 11)
+        if (call('openDocument', this._id) === true) stopLoading(this);
         // and it is no initial `about:blank` any more (step 10): the next
         // document its frame shows has a window of its own
         if (frame) {
@@ -44581,6 +44584,76 @@ export function installDom(
    *  (`PolicyRefusal`), which say so to no page but tell an `EventSource`
    *  that asking again would come to the same. */
   const CORS_REFUSED = new WeakSet<object>();
+  /** The fetches a frame's document of no realm of its own has under way,
+   *  by the document, which `stopLoading` aborts. */
+  const DOCUMENT_FETCHES = new WeakMap<object, Set<Any>>();
+  /** `fetch` as a frame window's: the page's, with a signal of its own the
+   *  document's loading ends, joined to the page's own signal and the
+   *  request's. */
+  const fetchOf = (doc: Any, input: Any, init: Any): Promise<Any> => {
+    const ctrl = new AbortController();
+    const join = (signal: Any): void => {
+      if (!signal || typeof signal !== 'object') return;
+      if (signal.aborted) ctrl.abort(signal.reason);
+      else {
+        signal.addEventListener('abort', () => ctrl.abort(signal.reason), {
+          once: true,
+        });
+      }
+    };
+    if (input instanceof Request) join(input.signal);
+    const options = new Proxy(init === undefined || init === null ? {} : init, {
+      get(target, key, receiver) {
+        if (key !== 'signal') return Reflect.get(target, key, receiver);
+        const own = Reflect.get(target, key, receiver);
+        if (own === null) return null;
+        join(own);
+        return ctrl.signal;
+      },
+      has(target, key) {
+        return key === 'signal' || Reflect.has(target, key);
+      },
+    });
+    let held = DOCUMENT_FETCHES.get(doc);
+    if (!held) DOCUMENT_FETCHES.set(doc, (held = new Set()));
+    held.add(ctrl);
+    const done = (): void => {
+      held.delete(ctrl);
+    };
+    const made = fetch(input, options);
+    made.then(done, done);
+    return made;
+  };
+  /** A document's loading stopped (HTML 7.4.2.4, "abort a document"): the
+   *  fetches and the requests it has under way end, a fetch rejecting as
+   *  aborted and an `XMLHttpRequest` hearing `abort` in a task of its own. */
+  const stopLoading = (doc: Any): void => {
+    const held = DOCUMENT_FETCHES.get(doc);
+    if (held) {
+      DOCUMENT_FETCHES.delete(doc);
+      for (const ctrl of held) {
+        ctrl.abort(
+          new DOMException('The operation was aborted.', 'AbortError'),
+        );
+      }
+    }
+    for (const xhr of xhrsUnderWay) {
+      if ((xhr._owner ?? document) !== doc) continue;
+      xhrsUnderWay.delete(xhr);
+      xhr._attempt += 1;
+      const attempt = xhr._attempt;
+      xhr._controller?.abort();
+      xhr._controller = null;
+      setTimer(
+        () => {
+          if (xhr._attempt === attempt && xhr._sent) xhr._fail('abort');
+        },
+        0,
+        [],
+        false,
+      );
+    }
+  };
   const fetch = (input: Any, init: Any = {}): Promise<Any> =>
     new Promise((resolve, reject) => {
       if (init === null || init === undefined) init = {};
@@ -45483,6 +45556,9 @@ export function installDom(
     _status = 0;
     _statusText = '';
     _responseURL = '';
+    /** The document of the window whose constructor made it: a frame's
+     *  with no realm of its own, or null for the realm's (`stopLoading`). */
+    _owner: Any = constructingIn;
     get readyState(): number {
       return this._readyState;
     }
@@ -68985,7 +69061,23 @@ export function installDom(
   };
   getter('localStorage', area(localArea));
   getter('sessionStorage', area(sessionArea));
-  define('fetch', fetch);
+  // one `fetch` for the page and every frame's window (`realmGlobals`),
+  // whose requests are the document of the window it is called on: a
+  // `document.open()` that stops that document loading aborts them
+  // (`stopLoading`)
+  define(
+    'fetch',
+    {
+      fetch(this: Any, input: Any, init: Any = undefined): Promise<Any> {
+        const frame =
+          this && this !== G && typeof this === 'object'
+            ? proxiedFrames.get(this)
+            : undefined;
+        const doc = frame ? keptFrameWindows.get(frame)?.doc : undefined;
+        return doc ? fetchOf(doc, input, init) : fetch(input, init);
+      },
+    }.fetch,
+  );
   // WebAssembly's compile, as the page's. The runtime's asynchronous one
   // settles its promise from a task of the host's, in a context that runs
   // its microtasks only when the engine enters it, so what waited on it

@@ -1662,7 +1662,8 @@ test('an element whose content is one image is replaced by it, and what it holds
     '<div id="a" class="r">text<span id="in">x</span></div>' +
     '<img id="b" class="r" src="large.png" alt="Alt">' +
     '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
-    '<input id="d" class="r">';
+    '<input id="d" class="r">' +
+    '<input id="e" class="r" type="image">';
   const { asked, el } = await renderAsking(source, {
     'small.png': SMALL,
     'large.png': LARGE,
@@ -1685,6 +1686,11 @@ test('an element whose content is one image is replaced by it, and what it holds
     (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
     'image',
   );
+  // but for an image button, which Blink lays out as the image it shows
+  // (WPT's html/rendering/replaced-elements/images/input-image-content)
+  const e = boxOf(el, 'e') as LaidBox & { replaced: string };
+  assert.strictEqual(e.replaced, 'image');
+  assert.deepStrictEqual([e.width, e.height], [20, 10]);
 });
 
 metric(

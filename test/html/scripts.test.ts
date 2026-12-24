@@ -1100,6 +1100,35 @@ test('a script the parser meets runs there, and sees the document only as far as
   );
 });
 
+test('document.open() on a navigating frame document aborts its fetches', async () => {
+  // HTML 8.4.2, step 11 (WPT's abort-while-navigating)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f"), out = [];' +
+      'var w = f.contentWindow;' +
+      // with no navigation under way, nothing is aborted
+      'var idle = w.fetch("held.txt");' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'idle.then(null, function (e) { out.push("idle " + e.name); });' +
+      'setTimeout(function () {' +
+      ' out.push("then");' +
+      ' var made = w.fetch("held.txt");' +
+      ' w.location.href = "next.html"; f.contentDocument.open();' +
+      ' made.then(function () { out.push("loaded"); }, function (e) { out.push(e.name); })' +
+      '  .then(function () { document.getElementById("out").textContent = out.join(); });' +
+      '}, 20);' +
+      '</script>',
+    // the network holds every request: the frame's next document, and
+    // what its window fetched, are both still under way
+    { answer: () => new Promise<null>(() => {}) },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'then,idle AbortError,AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
@@ -2327,6 +2356,22 @@ test("a body's window handlers are its window's only in the window's document, a
   assert.equal(
     await rootLog(doc, (t) => t.length > 0),
     'true,true,true,true,true,true,false',
+  );
+});
+
+test("document.open() sets a frame document's URL to the entry document's, its fragment null", async () => {
+  // HTML 8.4.2, step 12 (WPT's url-fragment.window)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'location.hash = "heya";' +
+      'var d = document.getElementById("f").contentDocument; d.open();' +
+      'document.getElementById("out").textContent = d.URL;' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    PAGE,
+    doc.logs.join('\n'),
   );
 });
 
@@ -8887,6 +8932,25 @@ test('a table a written script puts straight in the document fosters no text and
   );
   await settled(doc, 'out', (text) => text !== '');
   assert.equal(doc.text('out'), 'TABLE|false', doc.logs.join('\n'));
+});
+
+test("XMLSerializer declares each namespace once, generates a prefix for an attribute's that none binds, and keeps an element's prefix where the default would do", async () => {
+  // DOM Parsing 3.2.1.1 (WPT's XMLSerializer-serializeToString)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var s = new XMLSerializer(); var out = [];' +
+      'var p = function (t) { return new DOMParser().parseFromString(t, "application/xml").documentElement; };' +
+      'out.push(s.serializeToString(p(\'<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>\')));' +
+      'var r = p("<root/>"); r.firstChild; r.setAttributeNS("uri1", "attr1", "v1"); out.push(s.serializeToString(r));' +
+      'var x = p(\'<root xmlns:p1="u1"><child xmlns:p2="u1"/></root>\'); x.firstChild.appendChild(document.implementation.createDocument(null, null).createElementNS("u1", "child2")); out.push(s.serializeToString(x));' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>|<root xmlns:ns1="uri1" ns1:attr1="v1"/>|<root xmlns:p1="u1"><child xmlns:p2="u1"><p2:child2/></child></root>',
+    doc.logs.join('\n'),
+  );
 });
 
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
@@ -15640,6 +15704,33 @@ test("a select's selectedcontent is updated at the post-connection steps of what
   );
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(doc.text('out'), '- one one two', doc.logs.join('\n'));
+});
+
+test("a focused list box's checked option is drawn in the selection's colours over a page's own option colours", async () => {
+  // as Chromium forces them (crbug.com/415953695; WPT's
+  // list-box-important-colors): the page's green and blue won
+  const doc = await hosted(
+    `<style>option{background-color:green;color:blue}#ref{background-color:SelectedItem;color:SelectedItemText}</style>
+     <select multiple size="4"><option>a</option><option id="t" selected>b</option></select>
+     <div id="ref"></div><p id="out"></p>
+     <script>
+       document.querySelector('select').focus();
+       const t = getComputedStyle(document.getElementById('t'));
+       const ref = getComputedStyle(document.getElementById('ref'));
+       const other = getComputedStyle(document.querySelector('option'));
+       document.getElementById('out').textContent = [
+         t.backgroundColor === ref.backgroundColor,
+         t.color === ref.color,
+         other.backgroundColor,
+       ].join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'true true rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
