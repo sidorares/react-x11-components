@@ -497,6 +497,18 @@ test('new Document() is an XML document whose interface is Document, and no XMLD
   assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
 });
 
+test('document.implementation is one DOMImplementation, which no page constructs', async () => {
+  const out = await inPage(
+    `var i = document.implementation;
+     var made;
+     try { new DOMImplementation(); made = 'made'; } catch (e) { made = e.name; }
+     return [i === document.implementation, i instanceof DOMImplementation, made,
+       DOMImplementation.prototype.createDocument.length,
+       i.createHTMLDocument('x').title];`,
+  );
+  assert.deepEqual(out, [true, true, 'TypeError', 2, 'x']);
+});
+
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
   // HTML 8.1.4.4: microtasks wait for the stack to empty. Speedometer's
   // TodoMVC web components app upgrades an app whose constructor appends a

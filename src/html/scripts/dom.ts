@@ -40252,17 +40252,27 @@ export function installDom(
 
   /** A document's `implementation` (DOM 4.5.1): the documents and the
    *  doctypes a page makes, each of the document asked. */
-  const implementationOf = (doc: Any): Any => ({
-    hasFeature: () => true,
-    // a document of its own, out of the one drawn: what a sanitizer
-    // parses markup into, whose scripts nothing runs
-    createHTMLDocument: (title?: Any) =>
-      madeBlank(
+  /** DOMImplementation (DOM 4.6): a document's, one object for it
+   *  (`[SameObject]`), which no page constructs. */
+  const IMPLEMENTATION_DOCUMENTS = new WeakMap<object, Any>();
+  let makingImplementation = false;
+  class DOMImplementation {
+    constructor() {
+      if (!makingImplementation) throw new TypeError('Illegal constructor');
+    }
+    hasFeature(): boolean {
+      return true;
+    }
+    createHTMLDocument(title?: Any): Any {
+      return madeBlank(
         wrap(
           Number(call('newDocument', title === undefined ? null : str(title))),
         ),
-      ),
+      );
+    }
     createDocumentType(name: Any, publicId: Any, systemId: Any): Any {
+      const doc = IMPLEMENTATION_DOCUMENTS.get(this);
+      if (!doc) throw new TypeError('Illegal invocation');
       const n = str(name);
       if (/[\t\n\f\r \0>]/.test(n)) {
         throw new DOMException(
@@ -40273,7 +40283,7 @@ export function installDom(
       return wrap(
         Number(call('createDoctype', n, str(publicId), str(systemId), doc._id)),
       );
-    },
+    }
     createDocument(namespace: Any, qualifiedName: Any, doctype?: Any): Any {
       const ns =
         namespace === null || namespace === undefined ? '' : str(namespace);
@@ -40299,8 +40309,29 @@ export function installDom(
       if (doctype) made.appendChild(doctype);
       if (root) made.appendChild(root);
       return madeBlank(made);
-    },
+    }
+  }
+  idlOperations(DOMImplementation, {
+    createDocumentType: 3,
+    createDocument: 2,
+    createHTMLDocument: 0,
+    hasFeature: 0,
   });
+  const implementations = new WeakMap<object, Any>();
+  const implementationOf = (doc: Any): Any => {
+    let made = implementations.get(doc);
+    if (!made) {
+      makingImplementation = true;
+      try {
+        made = new DOMImplementation();
+      } finally {
+        makingImplementation = false;
+      }
+      IMPLEMENTATION_DOCUMENTS.set(made, doc);
+      implementations.set(doc, made);
+    }
+    return made;
+  };
   /** Whether a document this realm holds is fully active (HTML 7.3.1): its
    *  own, or a frame's whose frame is connected, shows it, and is in a
    *  document that is. */
@@ -68414,6 +68445,7 @@ export function installDom(
     Document: DocumentConstructor,
     HTMLDocument: Document,
     XMLDocument,
+    DOMImplementation,
     AbstractRange,
     Range,
     StaticRange,
