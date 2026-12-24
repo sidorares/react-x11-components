@@ -409,6 +409,26 @@ test('a document made by a script is at about:blank', async () => {
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
 });
 
+test('an element’s HTML-ness is its document’s: tagName and a new tag list follow an adoption, and a live list keeps its own', async () => {
+  const out = await inPage(
+    `var x = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'div', null);
+     var t = document.createElement('t');
+     var before = t.tagName;
+     x.documentElement.appendChild(t);
+     var p = document.createElement('div');
+     var c = [document.createElementNS('http://www.w3.org/1999/xhtml', 'a'),
+       document.createElementNS('http://www.w3.org/1999/xhtml', 'A'),
+       document.createElementNS('', 'a'), document.createElementNS('', 'A')];
+     c.forEach(function (e) { p.append(e); });
+     var live = p.getElementsByTagName('A');
+     var at = function (l) { return Array.from(l).map(function (e) { return c.indexOf(e); }).join(); };
+     var first = at(live);
+     x.documentElement.appendChild(p);
+     return [before, t.tagName, first, at(live), at(p.getElementsByTagName('A'))];`,
+  );
+  assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
+});
+
 test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
   const out = await inPage(
     `var d = new Document();
@@ -1515,6 +1535,36 @@ test('an attribute in a namespace is no HTML attribute, and two may share a name
     1,
     'second',
     null,
+  ]);
+});
+
+test('names are DOM’s: ASCII white space alone excluded, setAttributeNS validated and extracted, and an XML document’s createElement keeps a colon in its local name', async () => {
+  const out = await inPage(
+    `var tried = function (f) { try { f(); return 'ok'; } catch (e) { return e.name; } };
+     var el = document.createElement('p');
+     var x = document.implementation.createDocument(null, 'r');
+     var e = x.createElement('f:oo');
+     return [
+       tried(function () { document.createElement('a\\u000b'); }),
+       tried(function () { document.createElement('a b'); }),
+       tried(function () { document.createAttribute('a"b'); }),
+       tried(function () { el.setAttributeNS('a', 'b:', 'x'); }),
+       tried(function () { el.setAttributeNS('', 'aa:bb', 'x'); }),
+       tried(function () { el.setAttributeNS('a', 'xmlns', 'x'); }),
+       tried(function () { document.createAttributeNS('a', 'xml:bb'); }),
+       e.localName + '|' + e.prefix, x.createAttribute('X').localName,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    'ok',
+    'InvalidCharacterError',
+    'ok',
+    'InvalidCharacterError',
+    'NamespaceError',
+    'NamespaceError',
+    'NamespaceError',
+    'f:oo|null',
+    'X',
   ]);
 });
 
