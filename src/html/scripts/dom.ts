@@ -1001,12 +1001,22 @@ export function installDom(
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
-  const errorInit = (error: Any, prefix = '', made = false): Any => {
+  const errorInit = (
+    error: Any,
+    prefix = '',
+    made = false,
+    /** Reported from the engine's entry, as a script's uncaught exception
+     *  is, where the stack as it stands now is the host's and no script's. */
+    uncaught = false,
+  ): Any => {
     const { message } = describe(error);
     const stack = stackOf(error);
     const own = frameOf(stack);
-    // no frame of its own: the script running now, `reportError(1)`'s
-    const at = own ?? frameNow();
+    // no frame of its own: the script running now, `reportError(1)`'s; but
+    // for an exception a script left uncaught, which was thrown where no
+    // stack now says, the document's address (`whereNow`), never a frame of
+    // the host's entry
+    const at = own ?? (uncaught ? null : frameNow());
     // a script made of a string, whose frames are `<anonymous>`, is at the
     // document's address, and so is one that did not parse (`made`)
     const madeOfString = made || at?.[1] === '<anonymous>';
@@ -1071,8 +1081,9 @@ export function installDom(
     error: Any,
     madeOfString = false,
     at: Any = windowTarget,
+    uncaught = false,
   ): void => {
-    const init = errorInit(error, 'Uncaught ', madeOfString);
+    const init = errorInit(error, 'Uncaught ', madeOfString, uncaught);
     if (!reporting) {
       reporting = true;
       let handled = false;
@@ -2770,7 +2781,7 @@ export function installDom(
       if (!(this instanceof proto.constructor)) {
         throw new TypeError('Illegal invocation');
       }
-      setHandler(this, type, typeof fn === 'function' ? fn : null);
+      setHandler(this, type, handlerValue(fn));
     };
     Object.defineProperty(get, 'name', { value: `get on${type}` });
     Object.defineProperty(set, 'name', { value: `set on${type}` });
@@ -2823,6 +2834,14 @@ export function installDom(
   };
   /** A target's `on<type>` IDL attribute set to `value`: null, or what its
    *  getter answers from now on. */
+  /** What an event handler IDL attribute is set to (Web IDL 3.2.18,
+   *  `[LegacyTreatNonObjectAsNull]`): any object, a function or not, and
+   *  null for anything else. One that is not callable is kept and read back,
+   *  and running it does nothing (Web IDL 3.12, "invoke"). */
+  const handlerValue = (fn: Any): Any =>
+    fn !== null && (typeof fn === 'object' || typeof fn === 'function')
+      ? fn
+      : null;
   const setHandler = (target: Any, type: string, value: Any): void => {
     if (value !== null) activateHandler(target, type);
     else deactivateHandler(target, type);
@@ -9864,7 +9883,7 @@ export function installDom(
         return this._handlers[type] ?? null;
       },
       set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       },
       configurable: true,
     });
@@ -21759,7 +21778,7 @@ export function installDom(
         // a property's, or the `<body>` attribute's (`handlerElement`)
         get: () => handlerOf(target, type),
         set: (fn: Any) => {
-          setHandler(target, type, typeof fn === 'function' ? fn : null);
+          setHandler(target, type, handlerValue(fn));
           if (type === 'resize' && typeof fn === 'function') {
             watchViewport(view);
           }
@@ -24487,7 +24506,8 @@ export function installDom(
     _nclip: number[] = [];
     /** What it was made with (`contextSettings`). */
     _settings: Any = DEFAULT_SETTINGS;
-    constructor(canvas: Any) {
+    constructor(canvas: Any, key?: Any) {
+      if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
       this._canvas = canvas;
     }
     get canvas(): Any {
@@ -27025,6 +27045,25 @@ export function installDom(
       Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, key)!,
     );
   }
+  // their members as Web IDL has them: an attribute an accessor of its own
+  // name that checks what it is called on, its own prototype among them,
+  // and every operation enumerable (Web IDL 3.7.6). The operations are left
+  // unwrapped: a page draws with them by the thousand a frame.
+  for (const Context of [
+    CanvasRenderingContext2D,
+    OffscreenCanvasRenderingContext2D,
+  ] as Any[]) {
+    idlAttributes(Context);
+    const proto = Context.prototype;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const d = Object.getOwnPropertyDescriptor(proto, key);
+      if (d && typeof d.value === 'function' && !d.enumerable) {
+        Object.defineProperty(proto, key, { ...d, enumerable: true });
+      }
+    }
+    Object.defineProperty(Context, 'length', { value: 0 });
+  }
 
   /** What a 2d context is made with where it is told nothing. */
   const DEFAULT_SETTINGS = Object.freeze({
@@ -27095,7 +27134,7 @@ export function installDom(
       kind === '2d'
         ? canvas instanceof OffscreenCanvas
           ? new OffscreenCanvasRenderingContext2D(canvas, CANVAS_KEY)
-          : new CanvasRenderingContext2D(canvas)
+          : new CanvasRenderingContext2D(canvas, CANVAS_KEY)
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : kind === 'webgpu'
@@ -27379,7 +27418,7 @@ export function installDom(
         return this._handlers?.[type] ?? null;
       },
       set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       },
       configurable: true,
       enumerable: true,
@@ -30725,7 +30764,7 @@ export function installDom(
         set(this: Any, fn: Any) {
           const target = windowOf(this);
           if (!target) return;
-          setHandler(target, type, typeof fn === 'function' ? fn : null);
+          setHandler(target, type, handlerValue(fn));
         },
         configurable: true,
         enumerable: true,
@@ -40357,7 +40396,7 @@ export function installDom(
   const windowHandler = (type: string): PropertyDescriptor => ({
     get: () => handlerOf(windowTarget, type),
     set: (fn: Any) => {
-      setHandler(windowTarget, type, typeof fn === 'function' ? fn : null);
+      setHandler(windowTarget, type, handlerValue(fn));
     },
     configurable: true,
     enumerable: true,
@@ -40468,28 +40507,38 @@ export function installDom(
     'webkitAnimationStart',
     'webkitTransitionEnd',
   ]) {
-    const property = {
-      get(this: Any): Any {
-        return handlerOf(this, type) ?? null;
-      },
-      set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
-      },
-      configurable: true,
-      enumerable: true,
-    };
     // `onwebkitanimationend` runs for `webkitAnimationEnd` (HTML 8.1.8.2)
     const name = `on${type.toLowerCase()}`;
-    // named as WebIDL names an attribute's accessors
-    Object.defineProperty(property.get, 'name', { value: `get ${name}` });
-    Object.defineProperty(property.set, 'name', { value: `set ${name}` });
-    Object.defineProperty(HTMLElement.prototype, name, property);
-    Object.defineProperty(SVGElement.prototype, name, property);
-    Object.defineProperty(MathMLElement.prototype, name, property);
-    Object.defineProperty(Document.prototype, name, property);
+    // each interface's own accessors, as a mixin's members are (Web IDL
+    // 3.7.6), named as Web IDL names them and checking what they are called
+    // on, the interface's own prototype among them
     // and a shadow root's, whose slots tell it (DOM 4.8, ShadowRoot)
-    if (type === 'slotchange') {
-      Object.defineProperty(ShadowRoot.prototype, name, property);
+    for (const Interface of [
+      HTMLElement,
+      SVGElement,
+      MathMLElement,
+      Document,
+      ...(type === 'slotchange' ? [ShadowRoot] : []),
+    ] as Any[]) {
+      const property = {
+        get(this: Any): Any {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return handlerOf(this, type) ?? null;
+        },
+        set(this: Any, fn: Any) {
+          if (!(this instanceof Interface)) {
+            throw new TypeError('Illegal invocation');
+          }
+          setHandler(this, type, handlerValue(fn));
+        },
+        configurable: true,
+        enumerable: true,
+      };
+      Object.defineProperty(property.get, 'name', { value: `get ${name}` });
+      Object.defineProperty(property.set, 'name', { value: `set ${name}` });
+      Object.defineProperty(Interface.prototype, name, property);
     }
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
@@ -40518,7 +40567,7 @@ export function installDom(
       };
       const set = function (this: Any, fn: Any): void {
         if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       };
       Object.defineProperty(get, 'name', { value: `get on${type}` });
       Object.defineProperty(set, 'name', { value: `set on${type}` });
@@ -40537,11 +40586,7 @@ export function installDom(
       return this._handlers.visibilitychange ?? null;
     },
     set(this: Any, fn: Any) {
-      setHandler(
-        this,
-        'visibilitychange',
-        typeof fn === 'function' ? fn : null,
-      );
+      setHandler(this, 'visibilitychange', handlerValue(fn));
     },
     configurable: true,
   });
@@ -41871,7 +41916,7 @@ export function installDom(
       return this._handlers.change ?? null;
     }
     set onchange(fn: Any) {
-      setHandler(this, 'change', typeof fn === 'function' ? fn : null);
+      setHandler(this, 'change', handlerValue(fn));
       this._heard();
     }
     override addEventListener(type: string, fn: Any, options?: Any): void {
@@ -49774,7 +49819,7 @@ export function installDom(
       return this._handlers.message ?? null;
     }
     set onmessage(fn: Any) {
-      setHandler(this, 'message', typeof fn === 'function' ? fn : null);
+      setHandler(this, 'message', handlerValue(fn));
       this.start();
     }
   }
@@ -50736,7 +50781,7 @@ export function installDom(
         return this._handlers?.[type] ?? null;
       },
       set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       },
       configurable: true,
     });
@@ -50906,7 +50951,7 @@ export function installDom(
       return this._handlers?.error ?? null;
     },
     set(this: Any, fn: Any) {
-      setHandler(this, 'error', typeof fn === 'function' ? fn : null);
+      setHandler(this, 'error', handlerValue(fn));
     },
     configurable: true,
   });
@@ -51386,7 +51431,7 @@ export function installDom(
         return this._handlers[type] ?? null;
       },
       set(this: Any, fn: Any) {
-        this._handlers[type] = typeof fn === 'function' ? fn : null;
+        this._handlers[type] = handlerValue(fn);
       },
       enumerable: true,
       configurable: true,
@@ -52363,7 +52408,7 @@ export function installDom(
       };
       const set = function (this: Any, fn: Any) {
         check(this);
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       };
       Object.defineProperty(get, 'name', { value: `get on${type}` });
       Object.defineProperty(set, 'name', { value: `set on${type}` });
@@ -61946,7 +61991,7 @@ export function installDom(
         return this._handlers[type] ?? null;
       },
       set(this: Any, fn: Any) {
-        setHandler(this, type, typeof fn === 'function' ? fn : null);
+        setHandler(this, type, handlerValue(fn));
       },
       configurable: true,
     });
@@ -61956,7 +62001,7 @@ export function installDom(
       return this._handlers.dispose ?? null;
     },
     set(this: Any, fn: Any) {
-      setHandler(this, 'dispose', typeof fn === 'function' ? fn : null);
+      setHandler(this, 'dispose', handlerValue(fn));
     },
     configurable: true,
   });
@@ -74313,11 +74358,7 @@ export function installDom(
       Object.defineProperty(G, 'onconnect', {
         get: () => windowTarget._handlers?.connect ?? null,
         set: (fn: Any) => {
-          setHandler(
-            windowTarget,
-            'connect',
-            typeof fn === 'function' ? fn : null,
-          );
+          setHandler(windowTarget, 'connect', handlerValue(fn));
         },
         configurable: true,
       });
@@ -74341,11 +74382,7 @@ export function installDom(
       Object.defineProperty(G, 'onrtctransform', {
         get: () => windowTarget._handlers?.rtctransform ?? null,
         set: (fn: Any) => {
-          setHandler(
-            windowTarget,
-            'rtctransform',
-            typeof fn === 'function' ? fn : null,
-          );
+          setHandler(windowTarget, 'rtctransform', handlerValue(fn));
         },
         enumerable: true,
         configurable: true,
@@ -76684,7 +76721,7 @@ export function installDom(
     ) {
       return 'timeout';
     }
-    report(error);
+    report(error, false, windowTarget, true);
     return true;
   });
 

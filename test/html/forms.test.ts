@@ -1277,6 +1277,31 @@ test("a text area's widget keeps its lines unwrapped where its white space says,
   );
 });
 
+test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to its end is cut by no mark", async () => {
+  // WPT's text-overflow-string-in-textarea-scrolled and textarea-text-
+  // overflow-ellipsis-scroll: a text area's box scrolls nothing, so the
+  // page's scrollLeft reached no widget, and its line stayed cut in its
+  // mark at the end the page had scrolled to
+  const page = await scriptedPage(
+    '<style>textarea { width: 100px; white-space: nowrap; text-overflow: ellipsis }</style>' +
+      '<textarea id="s">0123456789012345678901234567890123456789</textarea>' +
+      '<textarea id="k">0123456789012345678901234567890123456789</textarea><script>' +
+      'requestAnimationFrame(() => {' +
+      '  const s = document.getElementById("s");' +
+      '  s.scrollLeft = s.scrollWidth;' +
+      '  console.log("done");' +
+      '});</script>',
+  );
+  await page.until('done');
+  type Area = { _scrollX: number };
+  const scrolled = () =>
+    (screen.all((n) => n.kind === 'textarea') as unknown as Area[]).map(
+      (n) => n._scrollX > 0,
+    );
+  await waitFor(() => assert.deepStrictEqual(scrolled(), [true, false]));
+  page.result.unmount();
+});
+
 metric(
   "a field the page only rounded or recoloured takes Chrome's edges",
   async () => {

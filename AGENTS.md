@@ -2412,6 +2412,15 @@ pointer is found from the root's capture** — `controlOf`, `elementOf`, or
 what the document draws at the point — or `input:hover`, and the card around
 the field, go off over it.
 
+**A text area's scroll is its widget's**: a page's `scrollLeft` and
+`scrollTop` on one reach core's `<textarea>` through the host's
+`scrollElement` (`scrollControl`, `Forms.scrollField`), since its box
+scrolls nothing, and core cuts a line in its `text-overflow` mark only as
+far as what shows of it, scroll and all. Core keeps where it is scrolled
+to itself, so a place is the start and then that far on, by `scrollBy`.
+**Anything new that scrolls an element for a page asks `scrollControl`
+first**, or a field's line stays cut where the page scrolled to its end.
+
 **A field's selection is its widget's, and `FormState` holds it only
 between widgets.** A script's `setSelectionRange()` selects in the
 `<textinput>` mounted for the field, through core's selection API, which is

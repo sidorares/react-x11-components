@@ -1169,6 +1169,9 @@ export interface DocumentInteraction {
     end: number,
   ): FieldRangeRects | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
+  /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
+   *  do (`Forms.scrollField`): false where none is mounted that scrolls. */
+  scrollControl?(el: Element, x?: number, y?: number): boolean;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
   hidePickers?(): void;
@@ -3383,8 +3386,17 @@ export class HtmlViewNode extends Node {
           if (old.parent === null && old.el === box.el) was = old;
         }
       }
-      // where a flex box or a grid aligns it, the box's own size places it
-      const at = box.parent!.kind === 'block' ? was?.staticPosition : null;
+      // where a flex box or a grid aligns it, the box's own size places it;
+      // and a static position is the old box's only where both were placed
+      // as the same kind of box, inline or block, before they were made
+      // blocks (WPT's CSS2 abspos/hypothetical-box-dynamic)
+      const at =
+        box.parent!.kind === 'block' &&
+        was &&
+        INLINE_BEFORE_ABSOLUTE.has(was.style) ===
+          INLINE_BEFORE_ABSOLUTE.has(box.style)
+          ? was.staticPosition
+          : null;
       if (at && at.from === box.parent) {
         box.staticPosition = { ...at };
       } else {

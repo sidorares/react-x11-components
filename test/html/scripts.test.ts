@@ -2685,6 +2685,28 @@ test("a module's error is told before its element's load, one that did not parse
   );
 });
 
+test("a run of characters a frame's parser flushes into a text already there is told as replace data", async () => {
+  // HTML 13.2.6.1, "insert a character" (WPT's
+  // parser-text-node-coalescing-and-mutations)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument; d.open(); d.write("<!DOCTYPE html><div id=t>");' +
+      'var t = d.getElementById("t"), recs = [];' +
+      'var o = new MutationObserver(function (l) { recs.push.apply(recs, l); });' +
+      'o.observe(t, {childList: true, characterData: true, characterDataOldValue: true, subtree: true});' +
+      // an ignored end tag flushes the run before it, as a write's end does
+      'd.write("one"); d.write(" two</span> three"); d.write(" four</div>"); d.close();' +
+      'recs.push.apply(recs, o.takeRecords());' +
+      'document.getElementById("out").textContent = recs.map(function (r) { return r.type + ":" + r.oldValue; }).join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'childList:null|characterData:one|characterData:one two|characterData:one two three',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page sees what the parser puts in the document after its first script, as mutation records', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
@@ -3836,6 +3858,19 @@ test('what an insert puts in takes its post-connection steps in tree order once 
   );
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(text, 's1|s2|out|tree|null|0|1|true|3|1|script|connected');
+});
+
+test('a value a script throws uncaught, no error and so no stack, is reported at the document, never at a file of the host', async () => {
+  // WPT's window-onerror-runtime-error-throw
+  const doc = await hosted(
+    '<p id=out></p><script>onerror = function (m, url) { document.getElementById("out").textContent = m + "|" + url; };</script>' +
+      '<script>throw "bar";</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    `Uncaught bar|${PAGE}`,
+    doc.logs.join('\n'),
+  );
 });
 
 test("a global's onerror is handed the error's message, file, line, column and error, and true cancels it", async () => {
@@ -8603,6 +8638,29 @@ const ORDER =
   '  return log.join(","); }' +
   'function push(log, s) { return function () { log.push(s); }; }';
 
+test('an on… handler set to an object that is no function keeps it and its place, and running it does nothing', async () => {
+  // WPT's event-handler-spec-example: `[LegacyTreatNonObjectAsNull]` takes
+  // any object, so `onclick = {}` is read back and places the handler among
+  // the listeners, where it was made null and placed nowhere
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      ORDER +
+      'var r = [], o = {}, n = new Number(42);' +
+      'var d = document.createElement("div"); d.onclick = o; r.push(d.onclick === o);' +
+      'd.onclick = n; r.push(d.onclick === n); d.onclick = 42; r.push(d.onclick);' +
+      'r.push(order(function (t, log) { t.onclick = {};' +
+      '  t.addEventListener("click", push(log, "a")); t.onclick = push(log, "h"); }));' +
+      'r.push(order(function (t, log) { t.addEventListener("click", push(log, "a"));' +
+      '  t.onclick = new String(); t.addEventListener("click", push(log, "b")); }));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true||h,a|a,b',
+  );
+});
+
 test('an on… handler runs where it was first set among the listeners, keeps the place when set again, and goes to the end once it was null', async () => {
   // HTML 8.1.8.1: a handler is a listener of its own, added as it is
   // first set to something, and taken out as it is set to null
@@ -10544,6 +10602,30 @@ test('a canvas takes a new size, and its frame is read only as it is painted, no
   assert.equal(pixels?.data[0], 200);
   doc.runner()?.host.canvas(doc.byId('far'));
   assert.equal(gl.presented.length, 1, 'and read once, whoever asks again');
+});
+
+test("a 2d context's members and the event handler accessors check what they are called on, as Web IDL's do", async () => {
+  // Web IDL 3.7.6 (WPT's html/dom/idlharness)
+  const doc = await hosted(
+    '<p id=out></p><canvas id=c></canvas><script>' +
+      'var out = [], C = CanvasRenderingContext2D, ctx = document.getElementById("c").getContext("2d");' +
+      'try { new C(); } catch (e) { out.push(e.name); }' +
+      'try { C.prototype.fillStyle; } catch (e) { out.push(e.name); }' +
+      'var fill = Object.getOwnPropertyDescriptor(C.prototype, "fillStyle");' +
+      'out.push(C.length, fill.get.name, Object.getOwnPropertyDescriptor(C.prototype, "save").enumerable);' +
+      'ctx.fillStyle = "#ff0000"; out.push(ctx.fillStyle);' +
+      'var set = Object.getOwnPropertyDescriptor(MathMLElement.prototype, "onclick").set;' +
+      'try { set.call({}, null); } catch (e) { out.push(e.name); }' +
+      'out.push(set === Object.getOwnPropertyDescriptor(HTMLElement.prototype, "onclick").set);' +
+      'var p = document.getElementById("out"); p.onclick = function () {}; out.push(typeof p.onclick);' +
+      'p.textContent = out.join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TypeError,TypeError,0,get fillStyle,true,#ff0000,TypeError,false,function',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a context with no alpha says its canvas lets nothing through', async () => {
@@ -12683,6 +12765,24 @@ test("customelementregistry in a frame's XHTML gives what the XML parser makes t
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'application/xhtml+xml|||true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a lone surrogate is no character of XML, and innerHTML in an XML document refuses it', async () => {
+  // XML 1.0, 2.2 (WPT's xml-innerHTML-unpaired-surrogate)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var x = new DOMParser().parseFromString("<html xmlns=\'http://www.w3.org/1999/xhtml\'></html>", "application/xhtml+xml");' +
+      'var out = [];' +
+      'try { x.documentElement.innerHTML = "\\uD800"; out.push("no"); } catch (e) { out.push(e.name); }' +
+      'x.documentElement.innerHTML = "\\uD83D\\uDD25"; out.push(x.documentElement.textContent === "\\uD83D\\uDD25");' +
+      'document.getElementById("out").textContent = out.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'SyntaxError|true',
     doc.logs.join('\n'),
   );
 });
@@ -22003,22 +22103,24 @@ test('what content-visibility: auto skips is visible to checkVisibility but wher
 test('a CSS animation in what content-visibility skips tells no event and holds its finish till it is shown', async () => {
   // CSS Containment 2, 4.1, as Chromium has it (WPT's animation-display-
   // lock): what animates there is not updated, so its events wait and its
-  // finished does not resolve with the passage of time, where they ran on
+  // finished does not resolve with the passage of time, where they ran on.
+  // Written once the end and the finish have both come, not 300ms after
+  // it is shown, which a slow runner did not tell them in
   const doc = await hosted(
     '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
       '#t { animation: f 100ms linear }</style>' +
       '<div id="c" style="contain: style layout paint"><div id="t">t</div></div>' +
       '<p id="out"></p><script>' +
       'var said = [], t = document.getElementById("t"), c = document.getElementById("c");' +
-      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility) });' +
+      'var out = function () { if (said.length === 3) document.getElementById("out").textContent = said.join("|") };' +
+      't.addEventListener("animationend", function () { said.push("end " + getComputedStyle(c).contentVisibility); out() });' +
       'var a = t.getAnimations()[0];' +
-      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility) });' +
+      'a.finished.then(function () { said.push("finished " + getComputedStyle(c).contentVisibility); out() });' +
       'a.ready.then(function () {' +
       '  c.style.contentVisibility = "hidden";' +
       '  setTimeout(function () {' +
       '    said.push("hidden");' +
       '    c.style.contentVisibility = "visible";' +
-      '    setTimeout(function () { document.getElementById("out").textContent = said.join("|") }, 300);' +
       '  }, 300);' +
       '});' +
       '</script>',

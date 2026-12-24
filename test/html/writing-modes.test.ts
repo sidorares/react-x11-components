@@ -3077,6 +3077,16 @@ metric(
   },
 );
 
+test("a blockquote's text is the colour of what holds it", async () => {
+  // the palette's rule beside it, and no colour of the sheet's (WPT's
+  // CSS2 c71-fwd-parsing-002)
+  const { node } = await render(
+    '<div style="color:rgb(0, 128, 0)"><blockquote id="q">a</blockquote></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(computed(el, 'q').color, 'rgb(0, 128, 0)');
+});
+
 test("a modal dialog in a vertical root element's frame keeps the page's axes, centred in the viewport at the size its style gives", async () => {
   // a box in the top layer is laid out against the viewport and drawn in
   // the page's axes (WPT's dialog centering): its style was turned into
