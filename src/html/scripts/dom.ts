@@ -55225,6 +55225,9 @@ export function installDom(
       '-webkit-perspective': 'perspective',
       '-webkit-perspective-origin': 'perspective-origin',
       '-webkit-backface-visibility': 'backface-visibility',
+      '-webkit-print-color-adjust': 'print-color-adjust',
+      // a legacy shorthand of it alone (CSS Color Adjustment 1, 4.1)
+      'color-adjust': 'print-color-adjust',
     },
   );
   /** The name a computed style holds what `key` reads under, kept as
