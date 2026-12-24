@@ -1046,6 +1046,32 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('a custom element hears an attribute of another namespace set and taken away, with the namespace', async () => {
+  // HTML 4.13.6: an attribute in a namespace with no prefix, which
+  // `EXTRA_ATTRIBUTES` keeps apart from HTML's, is changed as any is
+  // (WPT's custom-elements/attribute-changed-callback)
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     customElements.define('x-n', class extends HTMLElement {
+       static observedAttributes = ['title'];
+       attributeChangedCallback(n, was, now, ns) { log.push([n, was, now, ns].join(',')); }
+     });
+     var el = document.createElement('x-n');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'one');
+     el.setAttributeNS('http://www.w3.org/2000/svg', 'title', 'two');
+     el.removeAttributeNS('http://www.w3.org/2000/svg', 'title');
+     console.log('out ' + JSON.stringify(log));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'title,,one,http://www.w3.org/2000/svg',
+    'title,one,two,http://www.w3.org/2000/svg',
+    'title,two,,http://www.w3.org/2000/svg',
+  ]);
+  page.result.unmount();
+});
+
 test('define() checks the name before it reads the prototype, reads it once, and converts what lists attributes as a sequence', async () => {
   // HTML 4.13.4, define(): IsConstructor reads nothing of the constructor,
   // so a proxy that logs what is read sees the prototype once, after a bad

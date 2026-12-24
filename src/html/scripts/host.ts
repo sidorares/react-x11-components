@@ -10193,6 +10193,7 @@ export class DomHost {
           attributeName: local,
           oldValue: oldValue,
         });
+        this._customExtra(el, local, oldValue, text(d), ns);
         return null;
       },
     ],
@@ -10230,6 +10231,7 @@ export class DomHost {
           attributeName: local,
           oldValue: gone.value,
         });
+        this._customExtra(el, local, gone.value, null, ns);
         return null;
       },
     ],
@@ -18245,6 +18247,21 @@ export class DomHost {
 
   /** What happened to each element in `node` that may be a custom
    *  element, noted for the facade, as `kind` and its id and `more`. */
+  /** An attribute `EXTRA_ATTRIBUTES` holds set or taken away, which a
+   *  custom element hears of as of any (HTML 4.13.6): `_changed`, which
+   *  tells the rest, is not asked of one. */
+  private _customExtra(
+    el: Element,
+    local: string,
+    oldValue: string | null,
+    value: string | null,
+    ns: string,
+  ): void {
+    if (this._custom && this._customCandidate(el)) {
+      this._custom.log.push(['t', this.idOf(el), local, oldValue, value, ns]);
+    }
+  }
+
   private _customLog(
     kind: 'c' | 'd' | 'a' | 'u' | 'm',
     node: AnyNode,
