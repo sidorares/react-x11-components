@@ -64226,6 +64226,10 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+      }
+      // a frame's document the page runs is drawn by a view of its own,
+      // which answers for its selection as the page's answers for the page's
+      {
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
@@ -64234,8 +64238,8 @@ export function installDom(
         // tree, and a range in one keeps its own text
         if (
           r &&
-          r.startContainer.getRootNode() === document &&
-          r.endContainer.getRootNode() === document
+          r.startContainer.getRootNode() === this._doc &&
+          r.endContainer.getRootNode() === this._doc
         ) {
           const drawn = call(
             'selectionText',
