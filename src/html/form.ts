@@ -1365,6 +1365,14 @@ function enctypeOf(raw: string | undefined): FormEnctype {
     : 'application/x-www-form-urlencoded';
 }
 
+/** A target as HTML's "get an element's target" ends (4.6.5, step 3): one
+ *  that holds an ASCII tab or newline and a `<` is `_blank`, since it is
+ *  markup a page left open for a name to read on to (WPT's
+ *  dangling-markup-window-name). */
+export function targetChecked(target: string): string {
+  return /[\t\n\r]/.test(target) && target.includes('<') ? '_blank' : target;
+}
+
 /** The first `<base target>` in the document, or empty. */
 function baseTarget(root: AnyNode): string {
   for (const el of elementsIn(root, NON_RENDERED)) {
@@ -1409,7 +1417,9 @@ export function formSubmission(
       )
     : documentUrl;
   const enctype = enctypeOf(pick('formenctype', 'enctype'));
-  const target = pick('formtarget', 'target') ?? baseTarget(rootOf(form));
+  const target = targetChecked(
+    pick('formtarget', 'target') ?? baseTarget(rootOf(form)),
+  );
 
   const encoding = formEncoding(form, context.encoding);
   const own = entriesOf(form, submitter, context.live, context.point, encoding);

@@ -8750,6 +8750,25 @@ test("a child of a template's content takes markup beside it, in the template's 
   );
 });
 
+test('a cloned error and DOMException keep their stack, whatever kind of property it is', async () => {
+  // HTML 2.7.3 (WPT's structured-cloning-error-stack-optional)
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var dom = new DOMException("m", "InvalidStateError");' +
+      'var err = new Error("e");' +
+      'var a = structuredClone(dom), b = structuredClone(err);' +
+      'var c = new MessageChannel(); c.port2.onmessage = function (e) {' +
+      ' document.getElementById("out").textContent = [a.stack === dom.stack, b.stack === err.stack, e.data.stack === dom.stack, typeof dom.stack].join(","); };' +
+      'c.port1.postMessage(dom);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true,true,true,string',
+    doc.logs.join('\n'),
+  );
+});
+
 test("innerHTML in an XML document takes the default namespace in scope, an ancestor's where the context element has a prefix", async () => {
   const doc = await hosted(
     `<p id=out></p>
@@ -16867,6 +16886,26 @@ test('a fragment scrolls to the element whose id is the fragment as written befo
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'a%20b|c d');
 });
 
+test('a fragment of bytes that are no UTF-8 decodes to U+FFFD, a BOM kept, and scrolls to that id', async () => {
+  // HTML 7.4.6.3, step 2: "UTF-8 decode without BOM" of the percent-decoded
+  // fragment (WPT's fragment-and-encoding-2)
+  const doc = await hosted(
+    '<p id="out"></p><div id="\ufffd"></div><div id="\ufeff\ufffd"></div>' +
+      '<script>' +
+      'var r = [];' +
+      'Element.prototype.scrollIntoView = function () { r.push(escape(this.id)); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  location.hash = "%C2"; location.hash = "%EF%BB%BF%C2";' +
+      '  setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 20);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '%uFFFD|%uFEFF%uFFFD',
+  );
+});
+
 test('a page that changes its history in a burst is held to 200 changes in 10 seconds: the rest are ignored, and nothing throws', async () => {
   // HTML 7.4.3's "optionally return", as Chrome and Firefox take it: what
   // WPT's *_too_many_calls tests look for
@@ -17630,7 +17669,8 @@ test('a precommit handler runs before the commit, may redirect it or add a handl
       '  navigation.onnavigate = null; await navigation.navigate("#d").finished;' +
       '  var order = []; onpopstate = function () { order.push("popstate"); };' +
       '  navigation.onnavigate = function (e) { e.intercept({ handler: function () { order.push("handler"); } }); };' +
-      '  await navigation.back().finished; r.push(order.join(" "));' +
+      // popstate is in a task of its own, after `finished` has settled
+      '  await navigation.back().finished; await new Promise(function (go) { setTimeout(go, 0); }); r.push(order.join(" "));' +
       // a commit is no place to redirect from
       '  var later = null; navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) { later = c; } }); };' +
       '  await navigation.navigate("#e").finished;' +
@@ -17687,6 +17727,30 @@ test('an intercepted navigation scrolls where it ends, a traversal restores wher
     await settled(doc, 'out', (t) => t !== ''),
     '0|true|handler true|success true|0||0|true|InvalidStateError|manual',
   );
+});
+
+test("an intercepted traversal's popstate comes in a task of its own, after the method's finished has settled", async () => {
+  // HTML queues "update document for history step application", and its
+  // popstate, after the navigate event (WPT's intercept-popstate-no-handler)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  history.replaceState({ state: "foo" }, "", "#replace");' +
+      '  var heard = null, came;' +
+      '  var popped = new Promise(function (ok) { came = ok; });' +
+      '  onpopstate = function (e) { heard = e.state; came(); };' +
+      '  navigation.onnavigate = function (e) { e.intercept(); };' +
+      '  await navigation.navigate("#").finished;' +
+      '  await navigation.back().finished;' +
+      '  r.push(heard === null);' +
+      '  await popped;' +
+      '  r.push(heard && heard.state);' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
 });
 
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {

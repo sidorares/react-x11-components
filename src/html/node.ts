@@ -123,6 +123,7 @@ import {
   imageUrlOf,
   feImageUrlOf,
   isSvgImage,
+  decodeFragment,
   indicatedElement,
   isDropDown,
   isElement,
@@ -35385,12 +35386,7 @@ function targetMayMove(
   target: Element | null,
 ): boolean {
   if (!fragment) return false;
-  let decoded = fragment;
-  try {
-    decoded = decodeURIComponent(fragment);
-  } catch {
-    // and a fragment that does not decode names only itself
-  }
+  const decoded = decodeFragment(fragment);
   const names = (el: Element): boolean => {
     const id = el.attribs.id;
     if (id === fragment || id === decoded) return true;
