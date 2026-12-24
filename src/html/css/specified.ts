@@ -18,7 +18,11 @@ import {
   gapRuleSpecified,
 } from './gap-rule-specified.js';
 import { colorLayersText, colorValid } from './color-syntax.js';
-import { GRAMMARS } from './grammars.js';
+import {
+  GRAMMARS,
+  textDecorationParts,
+  textDecorationText,
+} from './grammars.js';
 import {
   fontLonghands,
   fontShorthandComposed,
@@ -1825,6 +1829,15 @@ function snapComposed(
   return shortestSides(v).join(' ');
 }
 
+/** The longhands `text-decoration` sets, in the order its parts are read
+ *  (`textDecorationParts`). */
+const TEXT_DECORATION_LONGHANDS = [
+  'text-decoration-line',
+  'text-decoration-thickness',
+  'text-decoration-style',
+  'text-decoration-color',
+];
+
 /** What `el.style` keeps for a shorthand it expands (CSSOM 6.7, "set a
  *  CSS declaration" of a shorthand): each longhand and its value, from
  *  the shorthand's canonical value; null for one this does not expand. */
@@ -1868,6 +1881,24 @@ export function expandShorthand(
   }
   if (name === 'background') return backgroundLonghands(value);
   if (name === 'mask') return maskLonghands(value);
+  if (name === 'text-decoration') {
+    // its lines, thickness, style and colour, each as it is written back
+    // (CSS Text Decoration 4, 2.6)
+    const v = value.trim();
+    const wide = v.toLowerCase();
+    const parts = CSS_WIDE.test(wide)
+      ? { line: wide, thickness: wide, style: wide, color: wide }
+      : (textDecorationParts(v) ?? {
+          line: value,
+          thickness: value,
+          style: value,
+          color: value,
+        });
+    return TEXT_DECORATION_LONGHANDS.map((longhand, i) => [
+      longhand,
+      [parts.line, parts.thickness, parts.style, parts.color][i],
+    ]);
+  }
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -2024,6 +2055,17 @@ export function composeShorthand(
   }
   if (name === 'background') return backgroundComposed(longhand);
   if (name === 'mask') return maskComposed(longhand);
+  if (name === 'text-decoration') {
+    const values = TEXT_DECORATION_LONGHANDS.map(longhand);
+    if (values.some((v) => v === null)) return '';
+    const v = values as string[];
+    if (v.some((x) => /var\(/i.test(x))) return '';
+    if (v.some((x) => CSS_WIDE.test(x))) {
+      return v.every((x) => x === v[0]) ? v[0] : '';
+    }
+    const [line, thickness, style, color] = v;
+    return textDecorationText({ line, thickness, style, color });
+  }
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
