@@ -33,3 +33,18 @@ test("a computed style's items are its longhands and then its custom properties 
   assert.equal(await page.until('custom'), '--own=c --reg=4px --up=a');
   assert.equal(await page.until('first'), 'true');
 });
+
+test('a computed style lists font-width, and reads font-stretch, its legacy name, as no item', async () => {
+  // CSS Fonts 4, 3.3: `font-stretch` is an alias of `font-width`, which a
+  // computed style holds (WPT's css-fonts/parsing/font-stretch-alias)
+  const page = await scriptedPage(
+    '<div id="d" style="font-stretch: ultra-condensed"></div>' +
+      '<script>var s = getComputedStyle(document.getElementById("d"));' +
+      'var items = Array.from(s);' +
+      'console.log("read " + [items.indexOf("font-width") >= 0,' +
+      ' items.indexOf("font-stretch") >= 0, s.fontStretch,' +
+      ' s.getPropertyValue("font-stretch"), s.fontWidth].join(" "));' +
+      '</script>',
+  );
+  assert.equal(await page.until('read'), 'true false 50% 50% 50%');
+});

@@ -87,6 +87,25 @@ test('innerText leaves out what is hidden or not rendered', async () => {
   assert.deepEqual(out, ['123', '123', 'abc', '', 'abc']);
 });
 
+test("innerText of an element in a frame's document is what the frame's view draws of it", async () => {
+  // a frame's document with no realm of its own is the page realm's, and
+  // its elements read their text content where the page's view was asked
+  // (WPT's shadow-dom/declarative/declarative-shadow-dom-write-to-iframe)
+  const page = await scriptedPage(
+    '<iframe srcdoc="<div>\n  <p>one</p>\n  <p>two</p>\n</div>' +
+      '<section>\n <template shadowrootmode=open><slot></slot></template>\n <b>slotted</b>\n</section>"></iframe>' +
+      '<script>onload = () => {' +
+      '  const doc = document.querySelector("iframe").contentDocument;' +
+      '  console.log("text " + JSON.stringify([doc.querySelector("div").innerText, doc.querySelector("section").innerText]));' +
+      '};</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('text')), [
+    'one\n\ntwo',
+    'slotted',
+  ]);
+  page.result.unmount();
+});
+
 test("innerText keeps an inline-block's edges its own and the spaces beside it", async () => {
   // its own trailing space goes with its line; the ones either side of it
   // stay, as an atom's do
