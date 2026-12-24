@@ -3171,6 +3171,29 @@ function withAlignShorthands(
       const names = ALIGN_SHORTHANDS[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
+      // nor where a declaration between its first longhand and its last is
+      // of their logical property group and the other mapping logic: the
+      // shorthand would put it before what it was set after (CSSOM 6.7.2)
+      const at = parts.map((p) => decls.indexOf(p!));
+      const groups = names.map(logicalGroupOf);
+      const between = decls.slice(Math.min(...at) + 1, Math.max(...at));
+      if (
+        between.some((e) => {
+          const there = logicalGroupOf(e.prop);
+          return (
+            there !== null &&
+            !names.includes(e.prop) &&
+            groups.some(
+              (g) =>
+                g !== null &&
+                g.group === there.group &&
+                g.logical !== there.logical,
+            )
+          );
+        })
+      ) {
+        return false;
+      }
       const value = composeShorthand(
         shorthand,
         (n) => decls.find((e) => e.prop === n)?.value ?? null,
@@ -3599,8 +3622,64 @@ function withDeclaration(
     : raw
       ? [{ prop: name, value: specified || raw, important }]
       : [];
-  kept.splice(at < 0 ? kept.length : at, 0, ...set);
+  // a property set where it is goes to the end where a declaration after
+  // it is of its logical property group and the other mapping logic
+  // (CSSOM 6.7.2, "set a CSS declaration"): `padding-top` set again after
+  // a `padding-block-start` is after it, so that it wins
+  const moves =
+    at >= 0 &&
+    kept.slice(at).some((x) => {
+      const there = logicalGroupOf(x.prop);
+      return (
+        there !== null &&
+        set.some((y) => {
+          const here = logicalGroupOf(y.prop);
+          return (
+            here !== null &&
+            here.group === there.group &&
+            here.logical !== there.logical
+          );
+        })
+      );
+    });
+  kept.splice(at < 0 || moves ? kept.length : at, 0, ...set);
   return serializeDeclarations(kept);
+}
+
+/** A longhand's logical property group, and whether it is the group's
+ *  logical member or a physical one (CSS Logical Properties 1, 3), or
+ *  null for one of no group. */
+function logicalGroupOf(
+  prop: string,
+): { group: string; logical: boolean } | null {
+  let m =
+    /^(margin|padding|scroll-margin|scroll-padding)-(?:(top|right|bottom|left)|(?:block|inline)-(?:start|end))$/.exec(
+      prop,
+    );
+  if (m) return { group: m[1], logical: !m[2] };
+  m =
+    /^border-(?:(top|right|bottom|left)|(?:block|inline)-(?:start|end))-(width|style|color)$/.exec(
+      prop,
+    );
+  if (m) return { group: `border-${m[2]}`, logical: !m[1] };
+  if (/^(?:top|right|bottom|left)$/.test(prop)) {
+    return { group: 'inset', logical: false };
+  }
+  if (/^inset-(?:block|inline)-(?:start|end)$/.test(prop)) {
+    return { group: 'inset', logical: true };
+  }
+  if (/^border-(?:top|bottom)-(?:left|right)-radius$/.test(prop)) {
+    return { group: 'radius', logical: false };
+  }
+  if (/^border-(?:start|end)-(?:start|end)-radius$/.test(prop)) {
+    return { group: 'radius', logical: true };
+  }
+  m =
+    /^((?:min-|max-|contain-intrinsic-)?)(width|height|inline-size|block-size)$/.exec(
+      prop,
+    );
+  if (m) return { group: `${m[1]}size`, logical: m[2].endsWith('size') };
+  return null;
 }
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
