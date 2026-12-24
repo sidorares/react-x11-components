@@ -176,6 +176,22 @@ test('column-rule is drawn down the gaps between the columns that hold something
   );
 });
 
+test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
+  // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
+  // its narrowest is the least of its content and its column-width, and at
+  // its widest the most of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<article id="min" style="width:min-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>' +
+      '<article id="max" style="width:max-content;column-width:80px">' +
+      '<div style="width:100px">a</div></article>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'min').width, 80, 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
+});
+
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
   const columns = async (style: string) => {
     const { node } = await render(
