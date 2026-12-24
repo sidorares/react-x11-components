@@ -7976,23 +7976,29 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
-/** Whether something in a box takes a percentage of its height, or is
- *  stretched down it, and a width from that, which a height of the box's
- *  own that moves changes the content's width by. */
+/** Whether something in a box takes a percentage of its height, or is an
+ *  orthogonal flow stretched down it, and a width from that, which a height
+ *  of the box's own that moves changes the content's width by. */
 function handsPercentOn(box: Box): boolean {
   let found = HANDS_PERCENT.get(box);
   if (found === undefined) {
     found = false;
     if (box.kind !== 'replaced') {
-      // or what a row of it stretches down its height, which moves with it
-      // as a percentage of it does: an orthogonal item, whose lines wrap in
-      // it (WPT's css-flexbox/dynamic-orthogonal-flex-item)
+      // or an orthogonal item a row of it stretches down its height, which
+      // moves with it as a percentage of it does, and whose lines wrap in it
+      // (WPT's css-flexbox/dynamic-orthogonal-flex-item). Not an item with a
+      // ratio: what it is stretched to is worked out with the row, and taken
+      // as a measure moved a generated row's widths off Chromium's
       const handsOn =
         box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
         if (child.kind === 'text' || child.kind === 'break') continue;
         const down =
-          percentOwn(child) || (handsOn && stretchedDown(child, true));
+          percentOwn(child) ||
+          (handsOn &&
+            framed.any &&
+            FRAMES.has(child) &&
+            stretchedDown(child, true));
         if (down && takesHeight(child)) {
           found = true;
           break;
