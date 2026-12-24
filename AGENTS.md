@@ -6339,6 +6339,10 @@ each styled all of the page again. Six things are load-bearing:
   comes in** (`dropDocumentTasks`): WPT's dispatcher polls from a loop of
   both, and the old document's loop took the new one's messages. Anything
   new that a window keeps waiting for a document is let go of there too.
+  But **a form submission the URL's own script planned for the navigable
+  makes the string no document at all** (`ranJavascriptUrl`): the plan is a
+  timer, and replacing the document would let it go (WPT's
+  jsurl-form-submit).
   What holds it off is HTML's
   ignore-destructive-writes counter, which the host keeps (`ignoreWrites`):
   raised by the runner around a script from a file and by the engine around
