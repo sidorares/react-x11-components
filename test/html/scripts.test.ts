@@ -27749,6 +27749,11 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
       'var root = host.attachShadow({ mode: "closed" }); root.innerHTML = "<u>c</u>";' +
       'var r = [div.getHTML(), div.getHTML({ serializableShadowRoots: true }),' +
       '  div.getHTML({ shadowRoots: [root] }), div.innerHTML];' +
+      // each of a root's flags in HTML 13.3's order, a manual slot
+      // assignment between serializable and clonable
+      'var all = document.createElement("div");' +
+      'all.attachShadow({ mode: "open", delegatesFocus: true, serializable: true, clonable: true, slotAssignment: "manual" });' +
+      'r.push(all.getHTML({ serializableShadowRoots: true }));' +
       "document.getElementById('out').textContent = JSON.stringify(r);</script>",
   );
   assert.deepEqual(JSON.parse(doc.text('out')), [
@@ -27756,6 +27761,7 @@ test('getHTML() writes the shadow trees it is asked for as declarative templates
     '<span><template shadowrootmode="open" shadowrootserializable=""><b>s</b></template></span><input disabled=""><section></section>',
     '<span></span><input disabled=""><section><template shadowrootmode="closed"><u>c</u></template></section>',
     '<span></span><input disabled=""><section></section>',
+    '<template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable="" shadowrootslotassignment="manual" shadowrootclonable=""></template>',
   ]);
 });
 
