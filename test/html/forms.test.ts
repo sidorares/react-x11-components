@@ -6154,3 +6154,21 @@ test("a field the page left its look draws no background an animation gives it, 
     );
   }
 });
+
+test("new FormData takes a form of a same-origin frame's own realm", async () => {
+  // a frame whose document runs scripts has a realm of its own, whose
+  // HTMLFormElement no class of the page's knows; the frame's realm makes
+  // the list. It threw a TypeError (WPT's form-data-set-usv)
+  const page = await scriptedPage(
+    '<iframe id="f" srcdoc="<form><input name=a value=1><input name=b value=two></form><script>window.ready = 1</script>"></iframe>' +
+      '<script>f.onload = () => {' +
+      '  let r;' +
+      '  try {' +
+      '    const data = new FormData(f.contentWindow.document.querySelector("form"));' +
+      '    r = [...data].map(([n, v]) => n + "=" + v).join("&");' +
+      '  } catch (e) { r = "threw " + e.name; }' +
+      '  console.log("R " + r);' +
+      '};</script>',
+  );
+  assert.strictEqual(await page.until('R'), 'a=1&b=two');
+});
