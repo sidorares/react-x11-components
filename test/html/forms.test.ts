@@ -5956,6 +5956,33 @@ metric(
   },
 );
 
+test("a customizable select's ::checkmark and ::picker-icon read as their own styles, a script's animation of them in it", async () => {
+  // WPT's customizable-select/checkmark-animation: getComputedStyle with
+  // either answered the element's own style, and an effect of either was
+  // handed to nothing
+  const page = await scriptedPage(
+    '<style>select,::picker(select){appearance:base-select}</style>' +
+      '<select id="s"><option id="o" selected>option</option></select>' +
+      '<script>' +
+      'const k = [{color: "rgb(0, 100, 200)"}, {color: "rgb(200, 0, 100)"}];' +
+      'const cs = (e, p) => getComputedStyle(e, p);' +
+      'const r = [cs(o, "::checkmark").content, cs(s, "::picker-icon").display];' +
+      'o.animate(k, {pseudoElement: "::checkmark", duration: 2, delay: -1});' +
+      's.animate(k, {pseudoElement: "::picker-icon", duration: 2, delay: -1});' +
+      'r.push(cs(o, "::checkmark").color, cs(s, "::picker-icon").color, cs(o).color);' +
+      'console.log("R " + r.join(" | "));' +
+      '</script>',
+  );
+  const [content, display, mark, icon, own] = (await page.until('R')).split(
+    ' | ',
+  );
+  assert.strictEqual(content, '"\u2713" / ""');
+  assert.strictEqual(display, 'block');
+  assert.strictEqual(mark, 'rgb(100, 50, 150)');
+  assert.strictEqual(icon, 'rgb(100, 50, 150)');
+  assert.notStrictEqual(own, 'rgb(100, 50, 150)', 'the option is not animated');
+});
+
 metric(
   'a drop-down at appearance: base-select is its button and its picker, which a press opens, an option picks and a press elsewhere shuts',
   async () => {

@@ -13394,6 +13394,20 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
+    // an option's `::checkmark` and a drop-down's `::picker-icon`, what
+    // their rules make of them and their animations, a script's among them,
+    // at this moment, inheriting from the element where no rule gives them
+    // a `content`
+    if (pseudo === 'checkmark' || pseudo === 'picker-icon') {
+      const own = this._atNow(element, () =>
+        cascade.selectPartStyleFor(element, pseudo, style),
+      );
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
+    }
     if (pseudo === 'backdrop') {
       // an element's in the top layer, before its box: placed by a position
       // option, it has the option's style (CSS Anchor Positioning 1, 6.2)
