@@ -85,6 +85,8 @@ export function colorSpecified(value: string): string | null {
   // its origin may be one only the cascade works out, `currentColor` or a
   // `contrast-color()`, and it is kept as written, as `color`'s is
   const relative = RELATIVE.test(v);
+  if (relative) return relativeSpecified(v) ?? v;
+  if (/^color-mix\(/i.test(v)) return mixSpecified(v) ?? v;
   // an `hwb()` is an sRGB colour of the legacy form too (CSS Color 4,
   // 15.2), and one with a `none` in it keeps it: an `rgb()`'s in the
   // `color(srgb …)` it reads as, an `hsl()`'s and an `hwb()`'s in its own
@@ -92,7 +94,13 @@ export function colorSpecified(value: string): string | null {
     const kept = v[0] !== '#' && NONE.test(v) ? specifiedColorText(v) : null;
     if (kept) return kept;
     const rgba = rgbaOf(v);
-    if (!rgba) return null;
+    // a channel a calculation only the cascade works out, `sign(1em -
+    // 10px)`, is kept in its canonical form, the rest of it as Chrome
+    // keeps a legacy colour's
+    if (!rgba) {
+      if (v[0] === '#' || !MATH_ANY.test(v)) return null;
+      return HWB.test(v) ? specifiedColorText(v) : legacyMath(v);
+    }
     return legacyText(rgba);
   }
   if (!v.endsWith(')')) return null;
@@ -103,6 +111,291 @@ export function colorSpecified(value: string): string | null {
   const fn = /^([a-z-]+)\(/i.exec(v)?.[1].toLowerCase();
   if (relative && fn && LEGACY.test(v)) return v;
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
+}
+
+const MATH_ANY = /(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+
+/** A list's parts at the top level, split at `sep`: not inside a
+ *  function's parentheses. */
+function topParts(text: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    else if (depth === 0 && (sep === ' ' ? /\s/.test(ch) : ch === sep)) {
+      out.push(text.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(text.slice(from));
+  return out.map((part) => part.trim()).filter((part) => part !== '');
+}
+
+/**
+ * A colour inside another colour's function, as `colorSpecified` keeps it,
+ * but for a legacy sRGB colour, whose bytes are not rounded: what the
+ * declaration is kept as is what the cascade computes from, and a relative
+ * colour of `hsl(180 0% 50%)` is of 127.5 grey, not 128's (WPT's
+ * color-computed-powerless), where `el.style` reads it as an `rgb()`
+ * either way.
+ */
+function nestedColor(text: string): string | null {
+  const v = text.trim();
+  const legacy =
+    v[0] === '#' ||
+    ((LEGACY.test(v) || HWB.test(v)) && !RELATIVE.test(v) && !NONE.test(v));
+  // a function's numbers to more digits than CSSOM writes, which the
+  // cascade computes from: `color(display-p3 0.18932064 …)`
+  if (!legacy) {
+    return /^[a-z]+\(/i.test(v) && !RELATIVE.test(v)
+      ? (specifiedColorText(v, 12) ?? colorSpecified(v))
+      : colorSpecified(v);
+  }
+  const rgba = rgbaOf(v);
+  if (!rgba) return colorSpecified(v);
+  const [r, g, b] = rgba.slice(0, 3).map((c) => num(c * 255));
+  const a = rgba[3];
+  return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
+}
+
+/** Whether a text's first `(` is closed by its last `)`. */
+function closesAtEnd(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')' && --depth === 0) return i === text.length - 1;
+  }
+  return false;
+}
+
+/** A channel's calculation in its canonical form, its channel keywords
+ *  standing in for values (`calc(g * 2)` as `calc(2 * g)`); as written
+ *  where it reads no form. */
+function channelMath(token: string): string {
+  const keys: string[] = [];
+  const masked = token.replace(
+    /(?<![\w.-])(alpha|[a-z])(?![\w(-])/gi,
+    (word) => {
+      keys.push(word.toLowerCase());
+      return `var(--rx-channel-${keys.length - 1})`;
+    },
+  );
+  let text = serializeMath(masked);
+  if (!text) return token;
+  // a `calc()` of a keyword alone is still one: `calc(r)`
+  if (/^calc\(/i.test(token) && !/^calc\(/i.test(text)) {
+    // and what it holds is no group of its own: `calc(1 / l)`
+    const bare = /^\(([\s\S]*)\)$/.exec(text);
+    text = `calc(${bare && closesAtEnd(text) ? bare[1] : text})`;
+  }
+  // a product or a quotient alone in its `calc()` takes no group there
+  const inner = /^calc\((\([\s\S]*\))\)$/i.exec(text);
+  if (inner && closesAtEnd(inner[1])) text = `calc(${inner[1].slice(1, -1)})`;
+  return text.replace(/var\(--rx-channel-(\d+)\)/g, (_, i) => keys[+i]);
+}
+
+/**
+ * A relative colour as `el.style` keeps it (CSS Color 5, 4; WPT's
+ * color-valid-relative-color): `rgba()` and `hsla()` as `rgb()` and
+ * `hsl()`, its origin colour in the form a colour is kept in, and each
+ * channel's calculation in its canonical form; the channels themselves as
+ * written. Null where it is no relative colour this reads.
+ */
+function relativeSpecified(v: string): string | null {
+  const m = /^([a-z]+)\(\s*from\s+([\s\S]*)\)$/i.exec(v);
+  if (!m) return null;
+  const lower = m[1].toLowerCase();
+  const name = lower === 'rgba' ? 'rgb' : lower === 'hsla' ? 'hsl' : lower;
+  const tokens = topParts(m[2], ' ');
+  if (tokens.length < 2) return null;
+  const origin = nestedColor(tokens[0]);
+  if (!origin) return null;
+  const rest: string[] = [];
+  const after = tokens.slice(1);
+  // `color()`'s space after its origin, `xyz` as the `xyz-d65` it is
+  if (name === 'color' && after.length) {
+    const space = after.shift()!.toLowerCase();
+    rest.push(space === 'xyz' ? 'xyz-d65' : space);
+  }
+  for (const token of after) {
+    if (token !== '/' && token.includes('/') && !token.includes('(')) {
+      return null;
+    }
+    rest.push(MATH_ANY.test(token) ? channelMath(token) : token);
+  }
+  return `${name}(from ${origin} ${rest.join(' ')})`;
+}
+
+/**
+ * A `color-mix()` as `el.style` keeps it (CSS Color 5, 3.2): the method
+ * left out where it is the default, `in oklab`, and a hue's where it is
+ * `shorter`; each colour in the form a colour is kept in, its percentage
+ * after it; and the percentages written where they are not both 50%, the
+ * one left out the rest of 100% (WPT's color-valid-color-mix-function).
+ * Null where it is none this reads.
+ */
+function mixSpecified(v: string): string | null {
+  const m = /^color-mix\(([\s\S]*)\)$/i.exec(v);
+  if (!m) return null;
+  const parts = topParts(m[1], ',');
+  let method = '';
+  if (parts.length && /^in\s/i.test(parts[0])) {
+    const words = parts.shift()!.toLowerCase().split(/\s+/);
+    let space = words[1];
+    if (!space) return null;
+    if (space === 'xyz') space = 'xyz-d65';
+    let hue = '';
+    if (words.length === 4 && words[3] === 'hue') {
+      if (words[2] !== 'shorter') hue = ` ${words[2]} hue`;
+    } else if (words.length !== 2) {
+      return null;
+    }
+    method = space === 'oklab' && !hue ? '' : `in ${space}${hue}`;
+  }
+  if (parts.length < 1) return null;
+  const read: { colour: string; pct: number | string | null }[] = [];
+  for (const part of parts) {
+    let pct: number | string | null = null;
+    let colour: string | null = null;
+    for (const token of topParts(part, ' ')) {
+      const lit = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/i.exec(token);
+      if (lit && pct === null) pct = Number(lit[1]);
+      else if (MATH.test(token) && pct === null && /%/.test(token)) {
+        pct = /var\(/i.test(token) ? token : (serializeMath(token) ?? token);
+      } else if (colour === null) colour = token;
+      else return null;
+    }
+    if (colour === null) return null;
+    const kept = nestedColor(colour);
+    if (!kept) return null;
+    read.push({ colour: kept, pct });
+  }
+  const pcts: (string | null)[] = read.map((r) =>
+    r.pct === null
+      ? null
+      : typeof r.pct === 'number'
+        ? `${num(r.pct)}%`
+        : r.pct,
+  );
+  if (read.length === 1) {
+    // one colour at all of it is the colour alone
+    if (read[0].pct === 100) pcts[0] = null;
+  } else if (read.length > 2) {
+    // those left out share what the rest leave of 100% (CSS Color 5, 3.1)
+    const given = read.map((r) => r.pct);
+    if (given.every((p) => p === null || typeof p === 'number')) {
+      const missing = given.filter((p) => p === null).length;
+      // none written is none to write: an even share each
+      if (missing && missing < given.length) {
+        const sum = given.reduce<number>(
+          (t, p) => t + (typeof p === 'number' ? p : 0),
+          0,
+        );
+        const share = Math.max(0, 100 - sum) / missing;
+        for (let i = 0; i < given.length; i += 1) {
+          if (given[i] === null) pcts[i] = `${num(share)}%`;
+        }
+      }
+    }
+  } else if (read.length === 2) {
+    const [a, b] = read.map((r) => r.pct);
+    if (typeof a === 'number' && b === null) {
+      pcts[1] = a === 50 ? null : `${num(100 - a)}%`;
+      if (a === 50) pcts[0] = null;
+    } else if (typeof b === 'number' && a === null) {
+      pcts[0] = b === 50 ? null : `${num(100 - b)}%`;
+      if (b === 50) pcts[1] = null;
+    } else if (a === 50 && b === 50) {
+      pcts[0] = pcts[1] = null;
+    }
+  }
+  const items = read.map((r, i) =>
+    pcts[i] === null ? r.colour : `${r.colour} ${pcts[i]}`,
+  );
+  return `color-mix(${[method, ...items].filter(Boolean).join(', ')})`;
+}
+
+/**
+ * An `rgb()` or an `hsl()` with a channel a calculation only the cascade
+ * works out, as `el.style` keeps it: in the modern syntax, `rgba()` and
+ * `hsla()` as `rgb()` and `hsl()`, the calculation in its canonical form,
+ * an `rgb()`'s other channels as numbers clamped to 0 to 255, an `hsl()`'s
+ * hue in degrees and its saturation no less than 0, and the alpha a number
+ * from 0 to 1 left out where it is 1 (WPT's color-valid-rgb, -hsl).
+ */
+function legacyMath(v: string): string | null {
+  const m = /^(rgba?|hsla?)\(([\s\S]*)\)$/i.exec(v);
+  if (!m) return null;
+  const hsl = m[1].toLowerCase().startsWith('hsl');
+  let channels: string[];
+  let alpha: string | undefined;
+  if (topParts(m[2], ',').length > 1) {
+    const parts = topParts(m[2], ',');
+    if (parts.length !== 3 && parts.length !== 4) return null;
+    channels = parts.slice(0, 3);
+    alpha = parts[3];
+  } else {
+    const slash = topParts(m[2], '/');
+    if (slash.length > 2) return null;
+    channels = topParts(slash[0], ' ');
+    alpha = slash[1];
+  }
+  if (channels.length !== 3) return null;
+  const out: string[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const t = channels[i];
+    if (MATH.test(t)) {
+      const text = serializeMath(t);
+      if (!text) return null;
+      out.push(text);
+      continue;
+    }
+    if (/^none$/i.test(t)) {
+      out.push('none');
+      continue;
+    }
+    const d = DIMENSION.exec(t);
+    if (!d) return null;
+    let n = Number(d[1]);
+    const unit = (d[2] ?? '').toLowerCase();
+    if (!hsl) {
+      if (unit === '%') n *= 2.55;
+      else if (unit) return null;
+      out.push(num(Math.min(255, Math.max(0, n))));
+    } else if (i === 0) {
+      const k: Record<string, number> = {
+        '': 1,
+        deg: 1,
+        grad: 0.9,
+        rad: 180 / Math.PI,
+        turn: 360,
+      };
+      if (!(unit in k)) return null;
+      out.push(num(n * k[unit]));
+    } else {
+      if (unit && unit !== '%') return null;
+      out.push(num(i === 1 ? Math.max(0, n) : n));
+    }
+  }
+  let a = '';
+  if (alpha !== undefined) {
+    if (MATH.test(alpha)) {
+      const text = serializeMath(alpha);
+      if (!text) return null;
+      a = ` / ${text}`;
+    } else if (/^none$/i.test(alpha)) {
+      a = ' / none';
+    } else {
+      const d = DIMENSION.exec(alpha);
+      if (!d || (d[2] && d[2] !== '%')) return null;
+      const n = Math.min(1, Math.max(0, Number(d[1]) / (d[2] ? 100 : 1)));
+      if (n !== 1) a = ` / ${num(n)}`;
+    }
+  }
+  return `${hsl ? 'hsl' : 'rgb'}(${out.join(' ')}${a})`;
 }
 
 /** A colour property's value as `el.style` keeps it (`colorSpecified`),

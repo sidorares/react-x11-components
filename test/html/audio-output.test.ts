@@ -20,13 +20,14 @@ const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 async function settles(
   sink: string,
   headers: [string, string][] = [],
+  of = 'new Audio()',
 ): Promise<string> {
   const logs: string[] = [];
   const result = await renderX11(
     h(Html, {
       source: `<!doctype html><script>
         Promise.race([
-          new Audio().setSinkId(${JSON.stringify(sink)}),
+          ${of}.setSinkId(${JSON.stringify(sink)}),
           Promise.reject(new Error('later')),
         ]).then(
           function () { console.log('out ok'); },
@@ -60,6 +61,19 @@ test('setSinkId of the output it plays on already resolves at once', async () =>
 test("setSinkId is refused at once where the document may not use 'speaker-selection'", async () => {
   assert.equal(
     await settles('', [['permissions-policy', 'speaker-selection=()']]),
+    'NotAllowedError',
+  );
+});
+
+test("an AudioContext's setSinkId is refused where the document may not use 'speaker-selection'", async () => {
+  // WPT's speaker-selection-disabled-by-permissions-policy: the context's
+  // setSinkId asked no policy, and answered NotFoundError for its device
+  assert.equal(
+    await settles(
+      'fake_device_id',
+      [['permissions-policy', 'speaker-selection=()']],
+      'new AudioContext()',
+    ),
     'NotAllowedError',
   );
 });
