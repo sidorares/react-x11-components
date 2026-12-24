@@ -4573,6 +4573,51 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       x2 = Math.max(x2, piece.x + piece.width);
       y2 = Math.max(y2, piece.y + piece.height);
     }
+    // what runs on past the foot of the last column the flow came to goes
+    // on at the top of the columns after it, as a browser makes columns
+    // for an item's overflow (WPT's css-break/flexbox/multi-line-row-flex-
+    // fragmentation-093): the flow's own columns stop where its content
+    // does, which what overflows a box in it may not
+    // — past where what cannot break in it hangs out of that column, which
+    // the box goes on as far as
+    const tail = pieces[pieces.length - 1];
+    const hung = to.hang?.[last];
+    const foot =
+      hung !== undefined && hung > to.room(last) ? hung : to.room(last);
+    if (
+      tail &&
+      last === to.tops.length - 1 &&
+      !own &&
+      !toRowEnd &&
+      !clone &&
+      !to.breaks &&
+      end > foot + EPS
+    ) {
+      const geometry = to.geometry;
+      const n = geometry.tops.length;
+      const stripTop = (k: number): number =>
+        k < n
+          ? geometry.tops[k]
+          : geometry.tops[n - 1] + (k - n + 1) * geometry.height;
+      let left = end - foot;
+      tail.height = Math.max(0, tail.height - left);
+      for (let k = last + 1; left > EPS && pieces.length < MOST_COLUMNS; k++) {
+        const height = Math.min(left, geometry.height);
+        const piece: ColumnPiece = {
+          x: was.x + geometry.dx(k),
+          y: stripTop(k) + geometry.dy(k),
+          width: was.width,
+          height,
+          wholeY: tail.wholeY,
+          wholeHeight: tail.wholeHeight,
+        };
+        pieces.push(piece);
+        x2 = Math.max(x2, piece.x + piece.width);
+        y2 = Math.max(y2, piece.y + piece.height);
+        left -= height;
+      }
+      y2 = Math.max(...pieces.map((p) => p.y + p.height));
+    }
     COLUMN_PIECES.set(box, pieces);
     columned.any = true;
     STRIP.set(box, {

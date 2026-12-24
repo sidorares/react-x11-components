@@ -404,6 +404,34 @@ metric(
   },
 );
 
+test('what overflows a box past the last column the flow came to goes on at the top of the columns after it', async () => {
+  // WPT's css-break/flexbox/multi-line-row-flex-fragmentation-093: the
+  // flow's columns stop where its content does, and an item's overflow
+  // runs on in the columns after, as a browser makes columns for it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;width:100px;height:100px;gap:0;column-fill:auto">' +
+      '<div style="display:flex;flex-wrap:wrap">' +
+      '<div style="width:25px"></div>' +
+      '<div style="width:25px;height:50px"><div id="p" style="height:210px"></div></div>' +
+      '<div style="width:25px;height:100px"></div>' +
+      '<div style="width:25px;height:50px"></div>' +
+      '</div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'p') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [25, 0, 100],
+      [75, 0, 100],
+      [125, 0, 10],
+    ],
+  );
+});
+
 metric('a box that cannot break goes to the next column whole', async () => {
   // a paragraph that says `break-inside: avoid`, and a box that clips
   for (const whole of [
