@@ -2886,6 +2886,11 @@ one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
 
+**A picker shuts when its select comes to be the other kind**, a
+customizable drop-down for a native one or the other way round, by a
+change of its own `appearance` or its `::picker(select)`'s
+(`pickerBase`): what drew it is gone.
+
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
 them, and HTML's range differs from an application's in every one: a press
