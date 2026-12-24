@@ -23221,6 +23221,18 @@ export class DomHost {
       if (stream) throw hierarchy('The node has no parent.');
       return null;
     }
+    // a child of a template's content goes beside it in the template's
+    // context, as what is appended to the template does (HTML 8.5.2, "parent
+    // for HTML insertion")
+    const host = CONTENT_HOSTS.get(parent);
+    if (host) {
+      return {
+        parent,
+        before:
+          where === 'before' ? (node as ChildNode) : (node as ChildNode).next,
+        context: host,
+      };
+    }
     // HTML 8.5.2, "parent for HTML insertion"
     if (
       (parent instanceof Element && tagOf(parent) === 'template') ||
