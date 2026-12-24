@@ -4394,6 +4394,10 @@ class Builder {
   /** Whether the space `_ws` says the content ends in is text that does not
    *  wrap, so that no line may break at it. */
   private _spaceHeld = false;
+  /** Where the last space of no advance `_textNode` put in for a collapsed
+   *  space a line may break at stands in the text, or -1: a character of
+   *  the drawn text alone, which no text node and no selection holds. */
+  private _breakMark = -1;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -4692,9 +4696,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, into, style, holder);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
           continue;
         }
         if (!isElement(child)) continue;
@@ -5108,9 +5110,7 @@ class Builder {
         this._textNode(child.data, into, parentStyle, owner);
         // where the line it ends takes back a space it ended on, `end`
         // is a unit past the text, which a lookup clamps
-        if (this._length > start) {
-          this._textNodes.push({ node: child, start, end: this._length });
-        }
+        this._textSource(child, start);
         continue;
       }
       if (!isElement(child)) continue;
@@ -5160,9 +5160,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, into, style, details);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
         } else if (isElement(child)) {
           this._element(child, into, style, inFlex, key);
         }
@@ -5205,9 +5203,7 @@ class Builder {
         if (isText(child)) {
           const start = this._length;
           this._textNode(child.data, box, style, details);
-          if (this._length > start) {
-            this._textNodes.push({ node: child, start, end: this._length });
-          }
+          this._textSource(child, start);
         } else if (isElement(child)) {
           this._element(child, box, style, inFlex, key);
         }
@@ -7194,6 +7190,7 @@ class Builder {
         const breaks =
           this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
         text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
+        if (breaks) this._breakMark = this._length;
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
@@ -7413,6 +7410,18 @@ class Builder {
     }
   }
 
+  /** Note a text node's slice of the document text, where it came to any:
+   *  past the space of no advance it starts with where a collapsed space
+   *  became one, which is no character of the node's, so `innerText`, an
+   *  accessible name and a point in the DOM read the node as they would
+   *  with the space gone (`dom-text.ts`). */
+  private _textSource(node: Text, start: number): void {
+    if (start === this._breakMark) start += 1;
+    if (this._length > start) {
+      this._textNodes.push({ node, start, end: this._length });
+    }
+  }
+
   /** Give a box its slice of the document text index. */
   private _push(text: string, box: Box): void {
     box.textStart = this._length;
@@ -7424,6 +7433,14 @@ class Builder {
       if (ranges[ranges.length - 1] === box.textStart) {
         ranges[ranges.length - 1] = box.textEnd;
       } else ranges.push(box.textStart, box.textEnd);
+    } else if (box.textStart === this._breakMark && text) {
+      // the space of no advance that stands for a collapsed space is no
+      // text a copy or `textContent()` takes: it is there for the engine
+      // to break the line at
+      const ranges = this._unselectable;
+      if (ranges[ranges.length - 1] === box.textStart) {
+        ranges[ranges.length - 1] = box.textStart + 1;
+      } else ranges.push(box.textStart, box.textStart + 1);
     }
     if (box.kind === 'text') {
       this._textBoxes.push(box);
