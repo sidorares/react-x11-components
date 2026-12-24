@@ -164,6 +164,8 @@ import {
   columnsSet,
   cutIntoColumns,
   intoOuterColumns,
+  cutFromSpanner,
+  spannerStrip,
   stripReach,
   moveColumns,
   stripOf,
@@ -2281,7 +2283,21 @@ function layoutDocumentPass(
     const found = ctx.positioned.length;
     // laid out in the strip of the columns it is inside, and cut into them
     const strip = inColumns(box, containing);
+    // or in a spanner the columns about its container cut: laid out
+    // against where its containing block stands down their strip
+    const spanned = strip ? null : spannerStrip(containing);
+    let cut: [number, number, number, number] | null = null;
+    if (spanned) {
+      cut = [containing.x, containing.y, containing.width, containing.height];
+      containing.x = spanned.x;
+      containing.y = spanned.y;
+      containing.width = spanned.width;
+      containing.height = spanned.height;
+    }
     layoutPositioned(box, containing, ctx);
+    if (spanned && cut) {
+      [containing.x, containing.y, containing.width, containing.height] = cut;
+    }
     // a frame is put back across as it is laid out (`layoutFramed`), and a
     // box positioned in one is laid out after that: what it holds is put
     // back across its own content box once it is
@@ -2302,6 +2318,8 @@ function layoutDocumentPass(
         clipDownStrip(containing, strip.geometry.container),
       );
       intoOuterColumns(box, strip.geometry);
+    } else if (spanned) {
+      cutFromSpanner(box, spanned.container);
     }
     if (finish && ctx.positioned.length > found) {
       if (found > i + 1) {
@@ -10697,7 +10715,7 @@ export function intrinsicWidth(
   }
   // and no narrower than a box that spans them
   if (isMulticol(box)) {
-    return Math.max(columnsWide(box, widest), spanned);
+    return Math.max(columnsWide(box, widest, !sideBySide), spanned);
   }
   return widest;
 }
@@ -10716,14 +10734,21 @@ export function isMulticol(box: Box): boolean {
  *  side by side, each as wide as that or as `column-width` where that is
  *  wider, and the gaps between them (as Blink measures one,
  *  `NGColumnLayoutAlgorithm::ComputeMinMaxSizes`). Any other box's content. */
-function columnsWide(box: Box, widest: number): number {
+function columnsWide(box: Box, widest: number, least = false): number {
   const style = box.style;
   if (!isMulticol(box)) return widest;
   const count = style.columnCount ?? 1;
   const gap = style.columnGapNormal
     ? style.fontSize
     : gapOf(style.columnGap, NaN);
-  return Math.max(widest, style.columnWidth ?? 0) * count + gap * (count - 1);
+  // at its narrowest a column is no wider than `column-width`, which its
+  // content may overflow (WPT's css-multicol/multicol-width-004, as
+  // Chromium has it)
+  const column =
+    least && style.columnWidth !== null
+      ? Math.min(widest, style.columnWidth)
+      : Math.max(widest, style.columnWidth ?? 0);
+  return column * count + gap * (count - 1);
 }
 
 /**
