@@ -302,8 +302,14 @@ export function stepFrom(
   const { order, skipped } = tabOrder(stops);
   let passed = radiosPassed(stops);
   if (skipped) {
-    if (passed) for (const stop of skipped) passed.add(stop);
-    else passed = skipped;
+    // from inside a host with a negative tabindex, Tab goes through what
+    // that host holds before it leaves it, as Chromium has it: only what
+    // is outside the scope the start is in is passed over
+    const inside = from && !isPlace(from) ? negativeOwnerOf(from) : null;
+    for (const stop of skipped) {
+      if (inside && holds(inside, stop.element)) continue;
+      (passed ??= new Set()).add(stop);
+    }
   }
   // a focusgroup's segments are a stop each (`focusgroup.ts`)
   const groups = focusGroupsOf(
@@ -516,7 +522,7 @@ export function tabOrder(stops: readonly FocusStop[]): {
     });
     if (scope) addOwner(scope);
   }
-  for (const list of items.values()) {
+  for (const [scope, list] of items) {
     list.sort((a, b) => {
       const ap = a.index > 0;
       const bp = b.index > 0;
@@ -524,6 +530,32 @@ export function tabOrder(stops: readonly FocusStop[]): {
       if (ap && a.index !== b.index) return a.index - b.index;
       return a.place - b.place;
     });
+    // a scope's owner out of the order, a host of a negative tabindex,
+    // goes just before the first item after it in tree order that is in
+    // it, so that Tab from inside it goes there, as Chromium has it, and
+    // not to the scope's end; a stop of a negative tabindex stays where it
+    // was, among what is not positive
+    const owned = (item: Item): boolean =>
+      item.index < 0 && (!item.stop || ownsScope(item.element));
+    if (!list.some(owned)) continue;
+    const inOrder = list.filter((item) => !owned(item));
+    const out = inOrder.slice();
+    for (const item of list) {
+      if (!owned(item)) continue;
+      let next: Item | null = null;
+      for (const other of inOrder) {
+        if (
+          other.index >= 0 &&
+          other.place > item.place &&
+          (!next || other.place < next.place)
+        ) {
+          next = other;
+        }
+      }
+      const at = next ? out.indexOf(next) : out.length;
+      out.splice(at, 0, item);
+    }
+    items.set(scope, out);
   }
 
   const out: FocusStop[] = [];
@@ -550,6 +582,15 @@ export function tabOrder(stops: readonly FocusStop[]): {
     for (const stop of stops) if (!kept.has(stop)) out.push(stop);
   }
   return { order: out, skipped };
+}
+
+/** The nearest shadow host around an element, in the flat tree, whose
+ *  negative tabindex keeps what it holds out of Tab's order. */
+function negativeOwnerOf(el: Element): Element | null {
+  for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+    if (shadowRootOf(at) && (tabIndexOf(at) ?? 0) < 0) return at;
+  }
+  return null;
 }
 
 /** Whether an element's parent in the flat tree is a reading flow
