@@ -64,6 +64,8 @@ export async function scriptedPage(
   doctype = '<!doctype html>',
   /** What its stylesheets answer with, by the URL it asks for. */
   sheets: Record<string, string> = {},
+  /** More of `<Html>`'s props. */
+  props: Record<string, unknown> = {},
 ): Promise<{
   logs: string[];
   until(prefix: string): Promise<string>;
@@ -85,6 +87,7 @@ export async function scriptedPage(
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),
       },
+      ...props,
     }),
     FONTS
       ? { width: 200, height: 120, fonts: FONTS, scale }

@@ -32,7 +32,8 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery } from '../../src/html/css/style.js';
+import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
 import { parseAngle } from '../../src/html/css/transform.js';
@@ -2656,7 +2657,7 @@ test('a family reaches the text engine as what it names, and one with a comma in
   // Chrome matches no face for `'Courier New, Arial'` and goes on to the next
   // name, which its widths say, where a list split at its commas had handed
   // the engine two families the page never wrote
-  const lists: [string, string][] = [
+  const lists: [string, string, string?][] = [
     ['Foo\\ Bar, serif', 'Foo Bar, serif'],
     ['Foo\\  Bar, serif', 'Foo  Bar, serif'],
     [`'F\\6Fo', serif`, 'Foo, serif'],
@@ -2678,7 +2679,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     // a generic family in any case is the end of a list
     ['BlinkMacSystemFont', 'BlinkMacSystemFont'],
     ['UI-Serif', 'UI-Serif'],
-    [`'serif'`, 'serif, Host Sans'],
+    // and a generic family quoted is a family's name, which no face has here,
+    // so the engine is asked for none: kept for one that comes to answer it,
+    // marked apart from the generic (CSS Fonts 4, 2.1)
+    [`'serif'`, 'Host Sans', '\u0002serif, Host Sans'],
   ];
   const { node } = await render(
     '<style>' +
@@ -2689,10 +2693,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     { fontFamily: 'Host Sans' },
   );
   const el = view(node);
-  lists.forEach(([list, want], i) => {
+  lists.forEach(([list, want, written = want], i) => {
     const box = boxOf(el, `l${i}`) as unknown as { style: ComputedStyle };
     assert.strictEqual(box.style.fontFamily, want, list);
-    assert.strictEqual(box.style.familyWritten, want, list);
+    assert.strictEqual(box.style.familyWritten, written, list);
   });
 });
 
@@ -6807,6 +6811,25 @@ test("an ident() a custom property's substitution brings together computes to th
   );
 });
 
+test('a border-radius an animation runs reads its radii down only where they are not its radii across', async () => {
+  // CSSOM 6.7.2: an animation runs a corner of one radius as numbers down
+  // as well as across, which say nothing where they are the same (WPT's
+  // group-children-animations)
+  const { node } = await render(
+    '<!doctype html><style>' +
+      '@keyframes k { to { border-radius: 40px } }' +
+      '@keyframes e { to { border-radius: 10px / 30px } }' +
+      '#a, #b { width: 20px; height: 20px; border-radius: 20px }' +
+      '#a { animation: k 100s paused } #b { animation: e 100s -50s linear paused }' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const radius = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['border-radius'];
+  assert.strictEqual(radius('a'), '20px');
+  assert.strictEqual(radius('b'), '15px / 25px');
+});
+
 test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
   // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
   // down, kept as null where they are those across, did not run
@@ -7033,4 +7056,86 @@ test('a missing component carries into another space as Chrome carries it, in a 
   for (const [value, want] of cases) {
     assert.strictEqual(colorFormText(value), want, value);
   }
+});
+
+test("a b and a strong are bolder than what holds them, as HTML's sheet has them", async () => {
+  // HTML 15.3.4: `font-weight: bolder`, so a `<b>` in thin text is normal
+  // weight and one in a `<b>` heavier again (WPT's b-strong-styles). They
+  // were 700 wherever they were
+  const { node } = await render(
+    '<div style="font-weight:100"><b id="a">x<b id="b">y</b></b></div>' +
+      '<div><strong id="c">x<strong id="d">y</strong></strong></div>',
+  );
+  const el = view(node);
+  const w = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['font-weight'];
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(w), [
+    '400',
+    '700',
+    '700',
+    '900',
+  ]);
+});
+
+test('print-color-adjust is read and inherited, -webkit-print-color-adjust its alias', async () => {
+  // nothing prints, so it adjusts nothing; a page reads it back (WPT's
+  // css-color-adjust/inheritance)
+  const { node } = await render(
+    '<div id="p" style="print-color-adjust: exact"><span id="c">x</span></div>' +
+      '<div id="w" style="-webkit-print-color-adjust: exact"></div><div id="n"></div>',
+    400,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['print-color-adjust'];
+  assert.strictEqual(style('c'), 'exact');
+  assert.strictEqual(style('w'), 'exact');
+  assert.strictEqual(style('n'), 'economy');
+});
+
+test('getComputedStyle reads margin-trim, will-change, a symbols() style and a content alternative as CSS writes them', async () => {
+  const { node } = await render(
+    '<div id="m" style="margin-trim: block-end block-start">x</div>' +
+      '<div id="w" style="will-change: TRANSFORM, Not-A-Property, CONTENTS">x</div>' +
+      '<ol id="l" style="list-style-type: symbols(symbolic \'a\')"><li>x</li></ol>' +
+      "<div id=\"c\" style=\"content: counter(n, symbols(cyclic 'a' 'b')) / 'alt'\">x</div>",
+  );
+  const el = view(node);
+  const at = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)?.[prop];
+  assert.strictEqual(at('m', 'margin-trim'), 'block');
+  assert.strictEqual(
+    at('w', 'will-change'),
+    'TRANSFORM, Not-A-Property, contents',
+  );
+  assert.strictEqual(at('l', 'list-style-type'), 'symbols("a")');
+  assert.strictEqual(
+    at('c', 'content'),
+    'counter(n, symbols(cyclic "a" "b")) / "alt"',
+  );
+  // a content and the same with an alternative are two values, which a
+  // restyle that compares them keeps apart
+  const plain = parseContent('open-quote');
+  const alt = parseContent('open-quote / "x"');
+  assert.strictEqual(sameValue(plain, alt), false);
+  assert.strictEqual(sameValue(alt, parseContent('open-quote / "x"')), true);
+});
+
+test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {
+  // a browser lights a selection in `Highlight`, and a page that paints its
+  // own in it matches (WPT's system-color-hightlights-vs-getSelection)
+  const at = async (props: Record<string, unknown>) => {
+    const { node } = await render(
+      '<div id="h" style="background-color: Highlight">x</div>',
+      400,
+      props,
+    );
+    const el = view(node);
+    return el.computedStyle(findById(el.document, 'h')!)?.['background-color'];
+  };
+  assert.strictEqual(
+    await at({ selectionColor: '#ff8800' }),
+    'rgb(255, 136, 0)',
+  );
+  assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
 });
