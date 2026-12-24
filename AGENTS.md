@@ -1318,13 +1318,19 @@ over HTTP/1.1 alone, and only where the runtime's `fetch` is the one asked
 of the pool, HTTP/2 or the dispatcher's `Sec-Fetch-Mode` is to be rebuilt in
 it. Its names go as `casedHeaders` writes them. **And it reads no more than
 a browser does** (`parseResponseHead`): a NUL anywhere in the head, a CR that
-ends no line, a CR anywhere after a status line ended in a bare LF, white
-space in the status line but one space either side of the code, white space
-before the first field and a field line with no colon or no token for a name
-are each a network error, as they were when llhttp refused them, and WPT's
-h1-parsing tests hold a browser to them. A bare LF after a status line ended
-in CRLF ends a line, as in every browser: WPT's CORS tests serve one. Anything
-new it reads leniently is checked against those tests and wpt.fyi first.
+ends no line in the status line or in a field's name, white space in the
+status line but one space either side of the code, white space before the
+first field and a field line with no colon or no token for a name are each a
+network error, as they were when llhttp refused them, and WPT's h1-parsing
+tests hold a browser to them. A bare LF after a status line ended in CRLF ends
+a line, as in every browser: WPT's CORS tests serve one. **A CR that ends no
+line in a field's value is a space** (RFC 9110, 5.5, which lets a recipient
+reject the message or put SP for it): Chrome and Firefox read it so, and on
+wpt.fyi pass the trusted-types tests that serve a CSP header with `%0D` in it,
+where each was a network error here and timed out. That gives up
+h1-parsing's lone-cr cases of a CR in a value, which those two browsers fail
+as well (0 and 1 of 10). Anything new it reads leniently is checked against
+those tests and wpt.fyi first.
 
 ## Running someone else's program
 
