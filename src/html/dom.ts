@@ -613,6 +613,12 @@ export const MADE_AS_HTML = new WeakSet<Element>();
  *  `aria-label` — which an attribute of the element's own goes over. */
 export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
 
+/** The elements a page's script set as an element's ARIA references
+ *  (`ariaLabelledByElements` and its kin, HTML 2.6.1, "reflecting content
+ *  attributes in IDL attributes"), by the attribute each stands for, whose
+ *  own value is then `''` and names no id. */
+export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
@@ -805,6 +811,100 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
       ? ADJUSTED_PREFIXES.get(prefix)!
       : null)
   );
+}
+
+/**
+ * An attribute an element has that `attribs` cannot hold beside the others
+ * (DOM 4.9 keeps an ordered list, where two attributes may share a qualified
+ * name in two namespaces): one in a namespace but XLink's, XML's and
+ * XMLNS's with no prefix — `setAttributeNS(ns, 'slot')` — and any second of
+ * a qualified name `attribs` holds. Only the DOM's attribute API, its
+ * serialization and a clone read these: HTML's attributes are in no
+ * namespace, and every reader of `attribs` reads them as HTML's, so a
+ * namespaced `style`, `id` or `slot` does nothing there. `after` is the
+ * `attribs` key it was set after, which places it in the list.
+ */
+export interface ExtraAttribute {
+  name: string;
+  ns: string;
+  value: string;
+  after: string | null;
+}
+export const EXTRA_ATTRIBUTES = new WeakMap<Element, ExtraAttribute[]>();
+/** Whether the process has made one, which a clone asks before it walks a
+ *  tree for them (`copyExtraAttributes`). */
+export const EXTRAS_MADE = { any: false };
+
+/** Whether an attribute set in `ns` under the qualified name `name` is one
+ *  `attribs` keeps, or one `EXTRA_ATTRIBUTES` does. */
+export function attributeIsExtra(
+  el: Element,
+  ns: string | null,
+  name: string,
+): boolean {
+  if (name in el.attribs) return attributeNamespaceOf(el, name) !== ns;
+  return (
+    ns !== null &&
+    ns !== XLINK_NS &&
+    ns !== XML_NS &&
+    ns !== XMLNS_NS &&
+    !name.includes(':')
+  );
+}
+
+/** A copy's attributes `attribs` could not hold, its original's (DOM 4.4,
+ *  "clone a node": the attributes copied), and its descendants' where the
+ *  copy is deep: the two trees are alike, element for element. */
+export function copyExtraAttributes(
+  from: AnyNode,
+  to: AnyNode,
+  deep: boolean,
+): void {
+  if (!EXTRAS_MADE.any) return;
+  const stack: [AnyNode, AnyNode][] = [[from, to]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const extras = a instanceof Element ? EXTRA_ATTRIBUTES.get(a) : undefined;
+    if (extras?.length && b instanceof Element) {
+      EXTRA_ATTRIBUTES.set(
+        b,
+        extras.map((x) => ({ ...x })),
+      );
+    }
+    if (!deep) continue;
+    const kidsA = (a as { children?: AnyNode[] }).children ?? [];
+    const kidsB = (b as { children?: AnyNode[] }).children ?? [];
+    for (let i = 0; i < kidsA.length && i < kidsB.length; i += 1) {
+      stack.push([kidsA[i], kidsB[i]]);
+    }
+  }
+}
+
+/** An element's attributes in DOM order: each its qualified name, its
+ *  namespace, its value, and whether `EXTRA_ATTRIBUTES` holds it. */
+export function attributeEntries(
+  el: Element,
+): [string, string | null, string, boolean][] {
+  const extras = EXTRA_ATTRIBUTES.get(el) ?? [];
+  const out: [string, string | null, string, boolean][] = [];
+  const place = (after: string | null) => {
+    for (const x of extras) {
+      if (x.after === after) out.push([x.name, x.ns, x.value, true]);
+    }
+  };
+  place(null);
+  const keys = Object.keys(el.attribs);
+  for (const key of keys) {
+    out.push([key, attributeNamespaceOf(el, key), el.attribs[key], false]);
+    place(key);
+  }
+  // one set after an attribute since taken away goes at the end
+  for (const x of extras) {
+    if (x.after !== null && !(x.after in el.attribs)) {
+      out.push([x.name, x.ns, x.value, true]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1573,9 +1673,11 @@ const RESERVED_NAMES = new Set([
 ]);
 
 /** Whether an element can host a shadow root: one of `SHADOW_HOSTS`, or an
- *  autonomous custom element's. */
-export function canHostShadow(el: Element): boolean {
-  return SHADOW_HOSTS.has(el.name) || isCustomElementName(el.name);
+ *  autonomous custom element's, by its local name, which is its name with
+ *  no prefix: an `xhtml:div` an XML document wrote hosts one (DOM 4.9,
+ *  "valid shadow host name"). */
+export function canHostShadow(el: Element, local = el.name): boolean {
+  return SHADOW_HOSTS.has(local) || isCustomElementName(local);
 }
 
 /** Whether a name is a valid custom element name — a lower-case ASCII
@@ -2196,9 +2298,13 @@ export function attachShadow(
     clonable?: boolean;
     serializable?: boolean;
     slotAssignment?: 'named' | 'manual';
+    /** Its local name, where a prefix may be in its name. */
+    localName?: string;
   },
 ): ShadowRoot | null {
-  if (SHADOW_ROOTS.has(host) || !canHostShadow(host)) return null;
+  if (SHADOW_ROOTS.has(host) || !canHostShadow(host, init.localName)) {
+    return null;
+  }
   const root = new ShadowRoot(host, init.mode, init.delegatesFocus ?? false);
   root.slotAssignment = init.slotAssignment ?? 'named';
   root.clonable = !!init.clonable;
