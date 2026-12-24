@@ -1457,8 +1457,11 @@ test('a frame may be sent to the address of the document it is in once, and no d
   // navigables above the frame's own document stop it, not that document's
   // (WPT's location-ancestor-origins, a frame at its parent's address)
   const { text, logs } = await hostedFrames(
-    '<p id="out"></p><script>var r = 0;' +
-      "setTimeout(function () { document.getElementById('out').textContent = String(r); }, 600);" +
+    // read once the second level has loaded, and a while after, so a third
+    // would have been counted: a fixed wait was too short on a slow runner
+    '<p id="out"></p><script>var r = 0, at = Date.now();' +
+      "var look = setInterval(function () { if (r < 2 && Date.now() - at < 10000) return; clearInterval(look);" +
+      "  setTimeout(function () { document.getElementById('out').textContent = String(r); }, 600); }, 20);" +
       '</script><iframe src="f.html"></iframe>',
     { 'f.html': '<script>top.r++;</script><iframe src="f.html"></iframe>' },
   );
@@ -1466,6 +1469,7 @@ test('a frame may be sent to the address of the document it is in once, and no d
     await until(
       () => text('page', 'out'),
       (t) => t !== '',
+      15000,
     ),
     '2',
     logs.join('\n'),
