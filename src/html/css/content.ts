@@ -7,6 +7,7 @@
 import { parseUrl, urlEnd } from './parse.js';
 import { closingParen } from './vars.js';
 import type { ImageSource } from '../srcset.js';
+import type { GradientImage } from './style.js';
 import {
   CounterStyles,
   counterStyleName,
@@ -19,6 +20,8 @@ import {
 export type ContentItem =
   | { kind: 'string'; text: string }
   | { kind: 'url'; url: string; density?: number }
+  /** A gradient, an image of no size of its own (`gradientOf`). */
+  | { kind: 'gradient'; image: GradientImage }
   | { kind: 'attr'; name: string }
   | { kind: 'counter'; name: string; style: string }
   | { kind: 'counters'; name: string; separator: string; style: string }
@@ -205,6 +208,8 @@ export type Token =
   | { kind: 'url'; url: string }
   /** An `image-set()`, as written, for the caller to choose from. */
   | { kind: 'image-set'; text: string }
+  /** A gradient function, as written, for the caller to read. */
+  | { kind: 'gradient'; text: string }
   | { kind: 'ident'; name: string }
   | { kind: 'function'; name: string; args: Token[][] }
   | { kind: 'number'; value: number }
@@ -234,8 +239,11 @@ export const CONTENT_ALT = new WeakMap<ContentItem[], ContentItem[]>();
 export function parseContent(
   value: string,
   imageSet?: (text: string) => ImageSource | null | undefined,
+  /** A gradient's image, or null for no gradient: with none, a gradient
+   *  drops the declaration. */
+  gradientOf?: (text: string) => GradientImage | null,
 ): ContentItem[] | 'normal' | 'none' | null {
-  const tokens = tokenize(value);
+  const tokens = tokenize(value, true);
   if (!tokens?.length) return null;
   if (tokens.length === 1 && tokens[0].kind === 'ident') {
     const name = tokens[0].name.toLowerCase();
@@ -246,13 +254,15 @@ export function parseContent(
   const slash = tokens.findIndex((t) => t.kind === 'slash');
   if (slash >= 0) {
     const shown =
-      slash > 0 ? contentItems(tokens.slice(0, slash), imageSet) : null;
+      slash > 0
+        ? contentItems(tokens.slice(0, slash), imageSet, gradientOf)
+        : null;
     const alt = altItems(tokens.slice(slash + 1));
     if (!shown || !alt) return null;
     CONTENT_ALT.set(shown, alt);
     return shown;
   }
-  return contentItems(tokens, imageSet);
+  return contentItems(tokens, imageSet, gradientOf);
 }
 
 /** A `content`'s alternative text after its `/`: strings, counters and
@@ -276,6 +286,7 @@ function altItems(tokens: Token[]): ContentItem[] | null {
 function contentItems(
   tokens: Token[],
   imageSet?: (text: string) => ImageSource | null | undefined,
+  gradientOf?: (text: string) => GradientImage | null,
 ): ContentItem[] | null {
   const items: ContentItem[] = [];
   for (const token of tokens) {
@@ -283,6 +294,12 @@ function contentItems(
       items.push({ kind: 'string', text: token.text });
     } else if (token.kind === 'url') {
       items.push(token);
+    } else if (token.kind === 'gradient') {
+      // an image of no size of its own (CSS Content 3, 1), which replaces
+      // an element it is all the content of
+      const image = gradientOf?.(token.text);
+      if (!image) return null;
+      items.push({ kind: 'gradient', image });
     } else if (token.kind === 'image-set') {
       const chosen = imageSet?.(token.text);
       if (chosen === undefined) return null;
@@ -508,7 +525,12 @@ export function counterText(n: number, style: string): string {
  * The declaration reaching here has had its comments removed by the
  * stylesheet parser.
  */
-export function tokenize(value: string): Token[] | null {
+export function tokenize(
+  value: string,
+  /** Whether a gradient is a token of its own, as `content` reads one,
+   *  where it is otherwise a function like any. */
+  gradients = false,
+): Token[] | null {
   const out: Token[] = [];
   let i = 0;
   const n = value.length;
@@ -556,6 +578,16 @@ export function tokenize(value: string): Token[] | null {
           if (url === undefined) return null;
           if (url !== null) tokens.push({ kind: 'url', url });
           i = end;
+          continue;
+        }
+        if (
+          gradients &&
+          /^(?:repeating-)?(?:linear|radial|conic)-gradient$/i.test(name)
+        ) {
+          const end = closingParen(value, i + 1);
+          if (end < 0) return null;
+          tokens.push({ kind: 'gradient', text: value.slice(start, end + 1) });
+          i = end + 1;
           continue;
         }
         if (/^(?:-webkit-)?image-set$/i.test(name)) {

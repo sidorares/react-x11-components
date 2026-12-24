@@ -811,6 +811,29 @@ test('a link names a window, and a form posts into one', async () => {
   assert.equal(await s.until('name'), 'side true');
 });
 
+test('a link whose target holds a newline and a < opens a tab with no name, as _blank', async () => {
+  // HTML 4.6.5, "get an element's target", step 3 (WPT's
+  // dangling-markup-window-name): it is markup left open, which a name would
+  // read on to, so it is `_blank`
+  const s = await scene(
+    page(`
+      addEventListener('mousedown', () => {
+        const a = document.createElement('a');
+        a.href = '${APP}a';
+        a.target = '\\n<side';
+        document.body.append(a);
+        a.click();
+      });
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.when(() => s.tabs.length > 0, 'no tab opened');
+  assert.deepEqual(s.tabs, [`${APP}a`]);
+  assert.equal(s.popups.length, 0);
+});
+
 test('the host hears focus, and closing it by hand tells the opener', async () => {
   const s = await scene(
     pressed(`
@@ -1860,6 +1883,67 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test('a frame is a name of the window by the name its own script gave it, and one of another origin by such a name shadows the frames after it', async () => {
+  // HTML 7.2.3.3, "document-tree child navigable target name property set":
+  // the first child of a name decides, and one of another origin-domain
+  // whose container does not name it so answers nothing (WPT's
+  // document-tree-child-browsing-context-name-property-set)
+  const s = await scene(
+    page(`
+      let came = 0;
+      addEventListener('message', () => {
+        if (++came < 2) return;
+        console.log('names', window.spices === undefined, window.fruits === frames[3],
+          window.mine === frames[1]);
+      });
+      for (const [src, name] of [['${PROVIDER}set', ''], ['${APP}mine', ''], ['', 'spices'], ['', 'fruits']]) {
+        const f = document.createElement('iframe');
+        if (name) f.name = name;
+        if (src) f.src = src;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}set`]: page(
+        `window.name = 'spices'; parent.postMessage('up', '*');`,
+      ),
+      [`${APP}mine`]: page(
+        `window.name = 'mine'; parent.postMessage('up', '*');`,
+      ),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('names'), 'true true true');
+});
+
+test("a frame's window.open finds a window of its origin by name and is handed that window, its global reachable", async () => {
+  // a frame's realm is no window of the group, so it was never linked to
+  // the window it found: a window of its own origin read as one of another
+  // (WPT's duplicate-name-order)
+  const s = await scene(
+    pressed(`
+      window.open('${APP}named', 'C');
+      const f = document.createElement('iframe');
+      f.src = '${APP}finder';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}named`]: page(`window.marker = 'popup C';`),
+      [`${APP}finder`]: page(`
+        setTimeout(() => {
+          const w = window.open('', 'C');
+          let read;
+          try { read = w.marker; } catch (e) { read = e.name; }
+          console.log('found', read);
+        }, 100);
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until(`[frame ${APP}finder] found`), 'popup C');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`
@@ -2011,6 +2095,76 @@ test('document.domain: a page and a frame of its site that both set it reach eac
   );
 });
 
+test("a frame's location the page took while the frame was of its origin-domain is out of reach once the frame sets document.domain", async () => {
+  // HTML 7.2.3.4: a `Location` answers by origin-domain at each reach, the
+  // one taken before as much as a new one (WPT's
+  // cross-origin-due-to-document-domain-only)
+  const s = await scene(
+    page(`
+      addEventListener('message', () => {
+        const w = frames[0];
+        const loc = w.location;
+        loc.expando = 1;
+        const before = [loc === w.location, loc.expando, loc.pathname, String(loc)];
+        w.setDomain();
+        const after = [];
+        for (const read of [() => loc.expando, () => loc.host, () => loc.reload()]) {
+          try { read(); after.push('read'); } catch (e) { after.push(e.name); }
+        }
+        console.log('held', before.join(' '), after.join(' '));
+      }, { once: true });
+      const f = document.createElement('iframe');
+      f.src = '${APP}inner';
+      document.body.append(f);
+    `),
+    {
+      [`${APP}inner`]: page(`
+        window.setDomain = () => { document.domain = 'app.test'; };
+        parent.postMessage('up', '*');
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until('held'),
+    `true 1 /inner ${APP}inner SecurityError SecurityError SecurityError`,
+  );
+});
+
+test('a javascript: URL the page sends a frame of its origin inside a frame of its site runs, where each set the same document.domain', async () => {
+  // HTML, "navigate to a `javascript:` URL": the check is same
+  // origin-domain, which the page and the inner frame are, though the frame
+  // between is of another origin (WPT's
+  // javascript-url-security-check-multi-globals)
+  const s = await scene(
+    page(`
+      document.domain = 'app.test';
+      addEventListener('message', () => {
+        const side = document.querySelector('iframe');
+        const inner = side.contentDocument.querySelector('iframe');
+        inner.onload = () =>
+          console.log('ran', inner.contentDocument.body.textContent);
+        inner.src = "javascript:'test'";
+      }, { once: true });
+      const f = document.createElement('iframe');
+      f.src = '${SUB}side';
+      document.body.append(f);
+    `),
+    {
+      [`${SUB}side`]: page(`
+        document.domain = 'app.test';
+        const f = document.createElement('iframe');
+        f.onload = () => parent.postMessage('up', '*');
+        f.src = '${APP}inner';
+        document.body.append(f);
+      `),
+      [`${APP}inner`]: page(`document.domain = 'app.test';`),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('ran'), 'test');
+});
+
 test("a message a frame posts through its page's window for another frame is from that frame, and the reply comes back to the window it posted to", async () => {
   // the page and the frame of its site set the same domain, so the frame
   // holds the page's own window and reaches the other frame through it: the
@@ -2112,6 +2266,41 @@ test('document.domain set by both hands the frame its page: the search that find
   assert.match(found, /^false \[.*plain:global.*\]$/, found);
 });
 
+test('two frames of one origin behind a page of another reach each other through it, and part as document.domain parts them', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a window this realm reaches
+  // by its parent of another origin (WPT's document_domain_access_details)
+  const s = await scene(
+    page(`
+      // frame one reads frame two once two has loaded, which tells the page
+      addEventListener('message', () => frames.one.postMessage('ready', '*'));
+      for (const name of ['one', 'two']) {
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}' + name;
+        f.name = name;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}one`]: page(`
+        addEventListener('message', (e) => {
+          if (e.data !== 'ready') return;
+          const read = () => {
+            try { return parent.two.secret; } catch (error) { return error.name; }
+          };
+          const before = read();
+          document.domain = 'provider.test';
+          console.log('sibling', before, read());
+        });
+      `),
+      [`${PROVIDER}two`]: page(`${VICTIM} parent.postMessage('two', '*');`),
+    },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}one] sibling`),
+    'victim-secret SecurityError',
+  );
+});
+
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {
   // the host checks the value (HTML 7.1.1, "is a registrable domain suffix
   // of or is equal to"): a public suffix, another site, a port, a path, an
@@ -2200,6 +2389,33 @@ test('document.domain set by one of two documents of one origin takes back what 
     'victim-secret SecurityError null victim-title',
   );
   assert.equal(await s.until('joined'), 'victim-secret true');
+});
+
+test('document.domain set by the page takes its frame of its origin with no script of its own out of reach: its location, window and document', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a frame's document this
+  // realm runs (WPT's location- and windowproxy-prototype-setting-goes-
+  // cross-origin-domain)
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.src = '${APP}plain';
+      f.onload = () => {
+        const loc = frames[0].location;
+        const win = frames[0];
+        const before = Object.getPrototypeOf(loc) !== null && !!f.contentDocument;
+        document.domain = 'app.test';
+        let read;
+        try { read = win.document; } catch (e) { read = e.name; }
+        console.log(
+          'apart', before, Object.getPrototypeOf(loc), Object.getPrototypeOf(win),
+          f.contentDocument, read,
+        );
+      };
+      document.body.append(f);
+    `),
+    { [`${APP}plain`]: '<!doctype html><p>plain</p>' },
+  );
+  assert.equal(await s.until('apart'), 'true null null null SecurityError');
 });
 
 test("document.domain set by an opener is its about:blank popup's too, which it writes into as before", async () => {
@@ -3292,6 +3508,30 @@ for (const [how, open] of NO_OPENER) {
     assert.equal(s.popups.length, 1);
   });
 }
+
+test("a sandbox's window of no origin of its own is another opaque origin than the sandbox's, out of its reach", async () => {
+  // HTML 7.3.1.2, "creating a new browsing context": a sandbox with no
+  // allow-same-origin makes a new opaque origin, where the window took the
+  // frame's, and its document was the frame's to read (WPT's
+  // sandbox-window-open-srcdoc)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('reached', e.data));
+      const frame = document.createElement('iframe');
+      frame.sandbox = 'allow-popups allow-scripts';
+      frame.srcdoc = \`<script>
+        const w = window.open();
+        let read = 'read';
+        try { w.document; } catch (e) { read = e.name; }
+        parent.postMessage(read, '*');
+      <\\/script>\`;
+      document.body.append(frame);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('reached'), 'SecurityError');
+});
 
 test("a sandbox's window with no allow-scripts keeps them through two documents", async () => {
   const s = await scene(

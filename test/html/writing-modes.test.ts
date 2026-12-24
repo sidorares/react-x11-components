@@ -2366,6 +2366,22 @@ test('a flex box in a vertical writing mode lays its row out down the page', asy
   assert.deepStrictEqual(rect('b'), [80, 40, 20, 160]);
 });
 
+test('a vertical line lines an inline flex box up by the middle of an item that makes its baseline up', async () => {
+  // CSS Box Alignment 3, 9.1: an item with no baseline makes one up, and
+  // in a vertical line's central baseline that is its middle, as an
+  // inline-block with none is set by its middle (WPT's
+  // synthesize-vrl-baseline)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;line-height:0;writing-mode:vertical-rl">' +
+      '<span id="a" style="display:inline-block;width:100px;height:50px"></span>' +
+      '<span id="b" style="display:inline-flex"><div style="width:100px;height:50px"></div></span></div>',
+  );
+  const el = view(node);
+  const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+  assert.deepStrictEqual([x('a'), x('b')], [0, 0]);
+});
+
 test('a vertical line lines up what is on it in another font by its central baseline', async () => {
   // CSS Writing Modes 4, 4.2: a vertical line's dominant baseline is the
   // central one where its text is not set sideways, so a smaller span and
@@ -2689,6 +2705,56 @@ test('a floated image in a vertical-lr flow is put back across with the floats b
       [0, 0],
       [0, 100],
       [100, 0],
+    ],
+  );
+});
+
+test('an orthogonal flex item stretched down a row wraps again at a shorter height a change gives it', async () => {
+  // CSS Writing Modes 4, 7.3: its width is what its lines come to at the
+  // inline size its height gives it, so it moves with that height, and the
+  // flex box around it with it (WPT's
+  // css-flexbox/dynamic-orthogonal-flex-item)
+  const { node } = await render(
+    '<style>body{margin:0}span{display:inline-block;inline-size:100px;block-size:50px}</style>' +
+      '<div id="t" style="width:100px;height:200px;line-height:0">' +
+      '<div id="f" style="display:inline-flex;height:100%"><div id="v" style="writing-mode:vertical-rl">' +
+      '<span></span><span></span></div></div></div>',
+  );
+  const el = view(node);
+  await act();
+  const width = (id: string) =>
+    el.elementRect(findById(el.document, id)!)!.width;
+  assert.deepStrictEqual([width('f'), width('v')], [50, 50]);
+  const t = findById(el.document, 't')!;
+  const was = t.attribs.style;
+  t.attribs.style = 'width:100px;height:100px;line-height:0';
+  el.touchDocument([
+    { type: 'attributes', target: t, attributeName: 'style', oldValue: was },
+  ]);
+  await act();
+  await act();
+  assert.deepStrictEqual([width('f'), width('v')], [100, 100]);
+});
+
+test("a vertical column's lines wrap at its greatest width, its block size, as a horizontal one's wrap at its greatest height", async () => {
+  // CSS Flexbox 1, 9.3: lines break at the main size, or at the greatest
+  // one where it is indefinite (WPT's flexbox-flex-wrap-flexing-003)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;flex-wrap:wrap;' +
+      'max-width:100px;height:100px"><div id="a" style="height:50px;width:50px;flex-grow:1"></div>' +
+      '<div id="b" style="height:50px;width:100px"></div></div>',
+  );
+  const el = view(node);
+  const r = (id: string) => {
+    const x = el.elementRect(findById(el.document, id)!)!;
+    return [x.x, x.y, x.width, x.height];
+  };
+  assert.deepStrictEqual(
+    [r('a'), r('b')],
+    [
+      [0, 0, 100, 50],
+      [0, 50, 100, 50],
     ],
   );
 });

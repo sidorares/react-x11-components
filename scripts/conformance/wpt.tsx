@@ -473,6 +473,7 @@ function embeddedFor(path: string, depth: number) {
       fontFamily: 'serif',
       monoFamily: 'monospace',
       baseUrl: urlOf(file ?? path),
+      visitedLinks: ownPageVisited(urlOf(file ?? path)),
       onResource: resourcesFor(base),
       renderEmbedded: embeddedFor(base, depth + 1),
       style: { flexGrow: 1 },
@@ -509,6 +510,7 @@ function tree(path: string): React.ReactElement {
         fontFamily: 'serif',
         monoFamily: 'monospace',
         baseUrl: urlOf(path),
+        visitedLinks: ownPageVisited(urlOf(path)),
         onResource: resourcesFor(path),
         renderEmbedded: embeddedFor(path, 0),
         onLoaded: () => {
@@ -886,3 +888,13 @@ for (const test of tests) {
   appendFileSync(outFile, JSON.stringify(outcome) + '\n');
 }
 process.exit(0);
+
+/**
+ * The links a page in a browser finds visited: its own address, which the
+ * browser has in its history from the moment it shows the page, and
+ * nothing else. WPT's `:visited` tests link to `""` for that reason.
+ */
+function ownPageVisited(page: string): (url: string) => boolean {
+  const own = page.split('#')[0];
+  return (url) => url.split('#')[0] === own;
+}

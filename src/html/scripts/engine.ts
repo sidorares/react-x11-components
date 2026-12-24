@@ -2673,6 +2673,16 @@ export class ScriptEngine {
     this.call('__linkTop', [same, number, under]);
   }
 
+  /** Hand this realm another's global (`__handed`): a frame beside its own,
+   *  behind a parent of another origin's, of one origin-domain with it
+   *  (`siblingGlobal`). */
+  handOver(other: ScriptEngine): boolean {
+    if (this._broken || this._disposed || other._disposed) return false;
+    (this._context as Record<string, unknown>).__handed = other._global;
+    other.reached(this);
+    return true;
+  }
+
   /** A frame's realm is gone, or has gone on to another document: the
    *  page's window for it stands for nothing of it any more. */
   unlink(frameId: number): void {
