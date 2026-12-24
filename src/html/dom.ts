@@ -1573,9 +1573,11 @@ const RESERVED_NAMES = new Set([
 ]);
 
 /** Whether an element can host a shadow root: one of `SHADOW_HOSTS`, or an
- *  autonomous custom element's. */
-export function canHostShadow(el: Element): boolean {
-  return SHADOW_HOSTS.has(el.name) || isCustomElementName(el.name);
+ *  autonomous custom element's, by its local name, which is its name with
+ *  no prefix: an `xhtml:div` an XML document wrote hosts one (DOM 4.9,
+ *  "valid shadow host name"). */
+export function canHostShadow(el: Element, local = el.name): boolean {
+  return SHADOW_HOSTS.has(local) || isCustomElementName(local);
 }
 
 /** Whether a name is a valid custom element name — a lower-case ASCII
@@ -2196,9 +2198,13 @@ export function attachShadow(
     clonable?: boolean;
     serializable?: boolean;
     slotAssignment?: 'named' | 'manual';
+    /** Its local name, where a prefix may be in its name. */
+    localName?: string;
   },
 ): ShadowRoot | null {
-  if (SHADOW_ROOTS.has(host) || !canHostShadow(host)) return null;
+  if (SHADOW_ROOTS.has(host) || !canHostShadow(host, init.localName)) {
+    return null;
+  }
   const root = new ShadowRoot(host, init.mode, init.delegatesFocus ?? false);
   root.slotAssignment = init.slotAssignment ?? 'named';
   root.clonable = !!init.clonable;
