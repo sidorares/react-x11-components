@@ -34474,6 +34474,38 @@ test('a window hears blur as the focus leaves its frame and focus as it comes, b
   );
 });
 
+test("a frame's focus still owed to a control with no widget yet is let go as the focus leaves its frame, before its window hears blur", async () => {
+  // the flake in the test before this one: an input whose widget had not
+  // mounted held the focus as owed, which a move to another document did
+  // not let go, so its window heard blur with the input still focused. An
+  // input put in at once has no widget, every time
+  const { text, logs } = await hostedFrames(
+    '<iframe id="own" src="own.html"></iframe><iframe id="blank" srcdoc="<p>b</p>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var r = [];' +
+      'onload = function () {' +
+      '  var own = document.getElementById("own"), blank = document.getElementById("blank");' +
+      '  own.contentWindow.addEventListener("blur", function () { r.push("own:blur:" + own.contentDocument.activeElement.nodeName); });' +
+      '  var input = own.contentDocument.createElement("input");' +
+      '  own.contentDocument.body.append(input);' +
+      '  input.focus(); r.push(own.contentDocument.activeElement.nodeName);' +
+      '  blank.focus(); r.push(own.contentDocument.activeElement.nodeName);' +
+      '  document.getElementById("out").textContent = r.join(",");' +
+      '};' +
+      '</script>',
+    { 'own.html': '<!doctype html><body><script>var ready = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'INPUT,own:blur:BODY,BODY',
+    logs.join('\n'),
+  );
+});
+
 test('window.focus() of a frame’s window hands its document the focus and keeps what it had focused, which hears blur and focus beside the window', async () => {
   const { text, logs } = await hostedFrames(
     '<iframe id="own" src="own.html"></iframe><iframe id="blank" srcdoc="<p>b</p>"></iframe>' +

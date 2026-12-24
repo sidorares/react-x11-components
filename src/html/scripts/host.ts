@@ -9186,6 +9186,14 @@ export class DomHost {
   private _blurOther(doc: Document): void {
     const was = this._focusedFrom(doc);
     if (was === doc) return;
+    // a focus still owed there to a control with no widget yet goes too
+    // (`_focusing`, which `activeElement` answers for), or its window hears
+    // blur with the control still focused
+    const host = this._s.runs.get(was) as DomHost | undefined;
+    for (const at of host && host !== this ? [this, host] : [this]) {
+      const waiting = at._focusing;
+      if (waiting && at._ownerOf(waiting) === was) at._focusing = null;
+    }
     const view = this._viewOfDoc(was);
     if (view && view.activeElement) view.blur();
   }
