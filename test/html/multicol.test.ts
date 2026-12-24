@@ -4128,3 +4128,16 @@ metric(
     assert.deepStrictEqual(await at(80, 30), [255, 255, 255]);
   },
 );
+
+test('balanced columns a forced break parts are as short as lets each run fill whole columns of its own', async () => {
+  // WPT's css-multicol/multicol-fill-balance-025: 20px before the break
+  // takes one column, the 200px after it two, so the columns are 100 tall
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:3;width:400px">' +
+      '<div style="float:left;width:100px"><div style="height:20px"></div>' +
+      '<div style="break-before:column;height:50px"></div></div>' +
+      '<div style="clear:both;height:150px"></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'm').height, 100);
+});
