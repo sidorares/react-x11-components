@@ -4920,22 +4920,28 @@ export class DomHost {
       return false;
     }
     if (a instanceof Element && b instanceof Element) {
-      const keys = Object.keys(a.attribs);
-      const others = Object.keys(b.attribs);
-      if (keys.length !== others.length) return false;
-      const named = (el: Element, name: string): [string, string] => {
-        const ns = attributeNamespaceOf(el, name) ?? '';
+      // `attributeEntries`, not `attribs`: two attributes of one qualified
+      // name in two namespaces are both there, one of them in
+      // `EXTRA_ATTRIBUTES`
+      const named = ([name, ns, value]: [
+        string,
+        string | null,
+        string,
+        boolean,
+      ]): [string, string, string] => {
         const colon = name.indexOf(':');
-        return [ns, ns && colon >= 0 ? name.slice(colon + 1) : name];
+        return [
+          ns ?? '',
+          ns && colon >= 0 ? name.slice(colon + 1) : name,
+          value,
+        ];
       };
-      for (const key of keys) {
-        const [ns, local] = named(a, key);
-        const value = a.attribs[key];
+      const mine = attributeEntries(a).map(named);
+      const theirs = attributeEntries(b).map(named);
+      if (mine.length !== theirs.length) return false;
+      for (const [ns, local, value] of mine) {
         if (
-          !others.some((k) => {
-            const [ns2, local2] = named(b, k);
-            return ns2 === ns && local2 === local && b.attribs[k] === value;
-          })
+          !theirs.some((t) => t[0] === ns && t[1] === local && t[2] === value)
         ) {
           return false;
         }
