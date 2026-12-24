@@ -10113,6 +10113,9 @@ not before. Three things are load-bearing:
   page that measured what it put in the frame from `onload` read no box,
   since no view had laid it out. **Anything new that puts a document of the
   realm's in a frame owes its `load` through `_loadsOwed`.**
+  And a document of the realm's that holds frames owes it until they have
+  loaded too (`_afterFramesIn`, HTML 13.2.7): **anything new that tells such
+  a frame's `load` goes through `_afterFramesIn`**.
 - **An address given to an `<object>` or an `<embed>` during the parse is
   `loadFrames`' to find** (`_framesLoaded`). Loaded as it is set, its `load`
   comes before the first layout, and before the image that sizes it: a page
