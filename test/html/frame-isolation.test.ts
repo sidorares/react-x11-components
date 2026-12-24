@@ -322,6 +322,21 @@ test("a handler in a frame's document of no realm has the frame's window for its
   assert.equal(await until(s, 'heard'), 'false true');
 });
 
+test("a data: frame whose only script is an element's onerror runs it in a realm of its own, which posts from the frame", async () => {
+  // WPT's dangling-markup-mitigation-data-url: a document of another origin
+  // with no <script> took no realm, and the page's would not run its
+  // handlers, so the image's onerror told its parent nothing
+  const s = await scene(
+    `<iframe id=f src="data:text/html,<img src='data:,nope' onerror='parent.postMessage(origin, &quot;*&quot;)'>"></iframe>${script(`
+      const f = document.getElementById('f');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data, e.source === f.contentWindow);
+      });
+    `)}`,
+  );
+  assert.equal(await until(s, 'heard'), 'null true');
+});
+
 test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
   // HTML 8.4.3: the parser a write feeds runs what it closes there and
   // then. The realm was made as the writing ended, and its scripts ran a
@@ -2777,6 +2792,26 @@ test("a frame's document written and never closed goes where its window's locati
   assert.equal(await until(s, 'loaded', 3000), 'yes');
   assert.equal(await until(s, 'timer', 3000), 'ran');
   assert.deepEqual(s.navigated, [], 'the page went nowhere');
+});
+
+test("a frame sent elsewhere while a script writes its document goes there, whatever the document's close() says after", async () => {
+  // WPT's throw-on-dynamic-markup-insertion-counter-construct opens its
+  // frame's window to another page from inside the writing: the written
+  // document's `load` took the count a navigation on its way checks, and
+  // `close()` dropped the navigation
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      onmessage = (e) => console.log('heard', e.data);
+      const w = document.getElementById('f').contentWindow;
+      const d = w.document;
+      d.open();
+      d.write('<p>written');
+      w.open('${FRAME}', '_self', '');
+      d.close();
+    `)}`,
+    { [FRAME]: script(`parent.postMessage('arrived', '*')`) },
+  );
+  assert.equal(await until(s, 'heard'), 'arrived');
 });
 
 test("a document's locks and broadcast channels are kept by its storage key, so a third party's are not its first-party pages'", () => {
