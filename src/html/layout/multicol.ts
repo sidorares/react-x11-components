@@ -3030,6 +3030,72 @@ export function cutRowsNested(
   }
 }
 
+/**
+ * How far the clip of a box in the columns that clips a box positioned in
+ * it is moved for each column the positioned box was cut into: its clip
+ * stands where it is in its own column, and what it cuts goes on in later
+ * ones, where the box that clips is a fragment of no height, but its
+ * fragment there cuts it as the first one does (WPT's css-break/
+ * out-of-flow-in-multicolumn-109: an `overflow-x: clip` box around a box
+ * positioned 300px tall in three columns of 100px). Null where the clip is
+ * no other column's: what the box holds is in one, or the box that clips
+ * is cut itself, or is in none.
+ */
+export function clipShifts(clipper: Box, box: Box): [number, number][] | null {
+  if (!columned.any || COLUMN_PIECES.has(clipper)) return null;
+  const strip = stripOf(clipper);
+  if (!strip) return null;
+  const g = strip.geometry;
+  if (!g.tops.length) return null;
+  // the pieces of the box, or of what it holds: a relative box painted
+  // under the clip holds the absolute one cut into the columns
+  const pieces: ColumnPiece[] = [];
+  const stack = [box];
+  for (let n = 0; stack.length && n < 4096; n += 1) {
+    const at = stack.pop()!;
+    const own = COLUMN_PIECES.get(at);
+    if (own) pieces.push(...own);
+    else for (const child of at.children) stack.push(child);
+  }
+  if (pieces.length < 2) return null;
+  const own = startsIn(strip.y, g.tops);
+  const base = g.container.contentX;
+  const shifts: [number, number][] = [];
+  for (const piece of pieces) {
+    // the column the piece was moved to: of those whose rows hold it, the
+    // one furthest along that starts before it
+    let column = -1;
+    let best = -Infinity;
+    // past the last column the flow came to, the columns what overflows
+    // goes on in (`cutIntoColumns`)
+    const last = g.tops.length - 1;
+    for (let c = 0; c <= last + pieces.length; c += 1) {
+      const top =
+        (c <= last ? g.tops[c] : g.tops[last] + (c - last) * g.height) +
+        g.dy(c);
+      const left = base + g.dx(c);
+      if (
+        piece.y >= top - EPS &&
+        piece.y < top + g.height - EPS &&
+        piece.x >= left - EPS &&
+        left > best
+      ) {
+        column = c;
+        best = left;
+      }
+    }
+    if (column < 0) return null;
+    const dx = g.dx(column) - g.dx(own);
+    const dy = g.dy(column) - g.dy(own);
+    if (
+      !shifts.some(([x, y]) => Math.abs(x - dx) < EPS && Math.abs(y - dy) < EPS)
+    ) {
+      shifts.push([dx, dy]);
+    }
+  }
+  return shifts.length > 1 ? shifts : null;
+}
+
 /** The multicol containers whose rows the columns about them cut, however
  *  few of those rows their flow fills: what is out of their flow may reach
  *  further (`intoOuterColumns`). */
@@ -3638,6 +3704,25 @@ export function stripStatic(box: Box): {
  * what is positioned against it, and for an anchor reference to it.
  * `move` moves it, and what it holds, but for `stays`.
  */
+/**
+ * A column that holds only what is positioned holds something, which the
+ * rules between columns are drawn beside (CSS Multi-column 1, 4.3): what is
+ * positioned is cut into them after the flow set them (WPT's css-break/
+ * out-of-flow-in-multicolumn-109: a box positioned 300px tall in three
+ * columns of 100px, which the flow leaves empty). Where the columns are one
+ * row: a spanner's or `column-wrap`'s rows keep the columns their flow holds.
+ */
+function holdColumns(container: Box, last: number): void {
+  const rows = COLUMN_BOXES.get(container);
+  if (!rows || rows.length !== 1 || rows[0].wrap) return;
+  const row = rows[0];
+  const most = Math.min(last, MOST_COLUMNS - 1);
+  for (let k = row.lefts.length; k <= most; k += 1) {
+    row.lefts.push(row.every.left + k * row.every.step);
+  }
+  if (row.every.count < row.lefts.length) row.every.count = row.lefts.length;
+}
+
 /** Drops the pieces a box, and what it holds in its flow, were cut into. */
 function forgetPieces(box: Box): void {
   COLUMN_PIECES.delete(box);
@@ -3693,6 +3778,7 @@ export function cutIntoColumns(
     const dy = geometry.dy(c);
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
     if (dx || dy) move(box, dx, dy);
+    if (box.outOfFlow) holdColumns(geometry.container, c);
     return;
   }
   const pieces: ColumnPiece[] = [];
@@ -3724,6 +3810,7 @@ export function cutIntoColumns(
     y2 = Math.max(y2, piece.y + piece.height);
     if (pieces.length >= MOST_COLUMNS) break;
   }
+  if (box.outOfFlow) holdColumns(geometry.container, c + pieces.length - 1);
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
   // out of the flow in it is laid out after it, and cut by itself)
