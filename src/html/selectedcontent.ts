@@ -58,7 +58,8 @@ export function selectedContentsOf(select: Element): Element[] {
       // nothing in an option, or in a nested select, is enabled
       if (tag === 'option' || tag === 'select') continue;
       if (tag === 'selectedcontent') {
-        found.push(kid);
+        // but one in a select around this one too, which is disabled
+        if (selectedContentSelect(kid) === select) found.push(kid);
         continue;
       }
       walk(kid);

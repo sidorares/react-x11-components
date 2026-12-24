@@ -597,6 +597,29 @@ metric(
   },
 );
 
+metric(
+  'a vertical writing mode around a multicol container draws every column of it',
+  async () => {
+    // the frame a vertical writing mode turns holds the columns and is in
+    // none of them, so it is drawn whole, where cut to the pieces of the
+    // block the columns break in it, it drew no column past the multicol
+    // container's end (WPT's
+    // css-position/multicol/static-position/vlr-in-multicol-ref)
+    const { result } = await render(
+      PAGE +
+        '<div style="writing-mode:vertical-lr"><div style="column-count:2;' +
+        'column-fill:auto;column-gap:0;block-size:100px;inline-size:160px;' +
+        '"><div style="inline-size:80px;block-size:300px;' +
+        'background:#0000ff"></div></div></div>',
+    );
+    await act();
+    // three columns down the page, the last past the container's end
+    await expectPixel(result.ctx, 50, 40, BLUE);
+    await expectPixel(result.ctx, 50, 120, BLUE);
+    await expectPixel(result.ctx, 50, 200, BLUE);
+  },
+);
+
 metric('an inline icon turned a quarter points the other way', async () => {
   // GitHub's menu buttons hold a triangle pointing right, turned to point
   // down with `transform: rotate(90deg)`, and it pointed right
