@@ -1190,6 +1190,31 @@ metric(
   },
 );
 
+metric("a point over an outside marker is its item's", async () => {
+  // drawn past its item's box, which is all the walk named (CSS Pseudo 4,
+  // 3.2; WPT's css-pseudo/marker-hit-testing)
+  const { node } = await render(
+    '<style>ol { padding-left: 100px; margin: 0 } li { font-size: 40px; width: 50px }' +
+      '.s { list-style-type: "XX" } .m::marker { content: "XX" }</style>' +
+      '<ol id="ol"><li id="a" class="s">a</li><li id="b" class="m">b</li></ol>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id) as unknown as {
+      y: number;
+      height: number;
+      marker: { x: number } | null;
+    };
+    const hit = el.elementAtPoint(
+      box.marker!.x + 4,
+      box.y + box.height / 2,
+    ) as { attribs?: { id?: string } } | null;
+    return hit?.attribs?.id;
+  };
+  assert.strictEqual(at('a'), 'a');
+  assert.strictEqual(at('b'), 'b');
+});
+
 metric("a list item's marker goes where its item is moved", async () => {
   // a table cell is laid out at the origin and then placed; the marker was
   // left behind, a bullet at the document's corner
@@ -3129,6 +3154,32 @@ test('a ::before that is a list item has a marker, which ::before::marker styles
   assert.strictEqual(marker('plain').style.fontVariantNumeric, 'tnum=1');
   assert.notStrictEqual(marker('plain').style.color, '#0000ff');
   assert.ok(drawnText(el).includes('3. x'), drawnText(el));
+});
+
+test("a ::before's marker is set as its ::before::marker content, and none is no marker", async () => {
+  // as an element's ::marker is (WPT's css-lists/nested-marker-styling)
+  const { node } = await render(
+    '<style>' +
+      'div::before{content:"x";display:list-item;list-style-position:inside}' +
+      'div::after{content:"y";display:list-item}' +
+      '#a::before::marker{content:"m"}' +
+      '#a::after::marker{content:"n"}' +
+      '#b::before::marker{content:none}' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const text = drawnText(el);
+  assert.ok(text.includes('mx'), text);
+  type Laid = {
+    pseudo?: string;
+    marker: { text: string } | null;
+    children: Laid[];
+  };
+  const after = (boxOf(el, 'a') as unknown as Laid).children.find(
+    (c) => c.pseudo === 'after',
+  )!;
+  assert.strictEqual(after.marker?.text, 'n');
+  assert.ok(!/\d|\u2022/.test(text.replace(/[mnxy]/g, '')), text);
 });
 
 test('content takes an alternative text after a slash, which draws nothing and reads back after the content', async () => {
