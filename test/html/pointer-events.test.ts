@@ -810,7 +810,7 @@ test("a mouse's events at what a disabled control holds stop there, and a pointe
       `${listen('parent')}${listen('b')}${listen('bc')}${listen('m')}${listen('mc')}</script>`,
   );
   for (const [y, inner, control] of [
-    [20, 'bc', 'b'],
+    [50, 'bc', 'b'],
     [120, 'mc', 'm'],
   ] as const) {
     await p.move(20, y);
@@ -829,8 +829,9 @@ test("a mouse's events at what a disabled control holds stop there, and a pointe
       ],
       control,
     );
-    // on the control itself: no mouse's event, but an auxclick
-    await p.move(150, y + 70);
+    // on the control itself, past its child (a button centres what it
+    // holds): no mouse's event, but an auxclick
+    await p.move(150, y);
     p.log.length = 0;
     await p.press(2);
     await p.release(2);
