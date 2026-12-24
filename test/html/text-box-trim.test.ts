@@ -14,6 +14,10 @@ import {
   render,
   view,
 } from './harness.js';
+import {
+  composeShorthand,
+  expandShorthand,
+} from '../../src/html/css/specified.js';
 
 afterEach(cleanup);
 
@@ -39,6 +43,38 @@ test('text-box-trim, text-box-edge and text-box read back as they compute', asyn
   assert.equal(read('e', 'text-box-edge'), 'text', 'one where one says both');
   assert.equal(read('e', 'text-box'), 'trim-end text', 'text is no auto');
   assert.equal(read('f', 'text-box'), 'trim-both', 'a trim twice is no value');
+});
+
+test('el.style keeps text-box as its two longhands', () => {
+  // CSSOM 6.7: a shorthand set on a declaration block sets its longhands,
+  // each as it computes, and reads back from them (WPT's text-box-shorthand)
+  const kept = (value: string) => new Map(expandShorthand('text-box', value));
+  const back = (map: Map<string, string>) =>
+    composeShorthand('text-box', (n) => map.get(n) ?? null);
+  for (const [value, trim, edge, shorthand] of [
+    ['normal', 'none', 'auto', 'normal'],
+    ['none', 'none', 'auto', 'normal'],
+    ['trim-start', 'trim-start', 'auto', 'trim-start'],
+    ['cap alphabetic', 'trim-both', 'cap alphabetic', 'cap alphabetic'],
+    ['text text trim-end', 'trim-end', 'text', 'trim-end text'],
+    ['inherit', 'inherit', 'inherit', 'inherit'],
+  ]) {
+    const map = kept(value);
+    assert.deepEqual([...map.keys()], ['text-box-trim', 'text-box-edge']);
+    assert.equal(map.get('text-box-trim'), trim, value);
+    assert.equal(map.get('text-box-edge'), edge, value);
+    assert.equal(back(map), shorthand, value);
+  }
+  // longhands that do not come to one shorthand read back as none
+  assert.equal(
+    back(
+      new Map([
+        ['text-box-trim', 'inherit'],
+        ['text-box-edge', 'cap'],
+      ]),
+    ),
+    '',
+  );
 });
 
 metric(

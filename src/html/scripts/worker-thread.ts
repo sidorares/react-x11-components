@@ -799,7 +799,12 @@ const importScript = (
     // owner under a policy refuses one that sets none (HTML 10.2.4, "run a
     // worker": "check a global object's embedder policy")
     if (answer?.source != null && !/^(blob|data):/i.test(answer.url || url)) {
-      const own = answer.embedder ?? 'unsafe-none';
+      // none outside a secure context, which a worker of an insecure
+      // context's is not, whatever its own URL (HTML 7.1.4, "obtain an
+      // embedder policy")
+      const own = init.secure
+        ? (answer.embedder ?? 'unsafe-none')
+        : 'unsafe-none';
       if (
         !init.shared &&
         !init.service &&

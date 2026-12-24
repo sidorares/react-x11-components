@@ -65,6 +65,22 @@ test('a slot hears slotchange once a task its assigned nodes changed in', async 
   ]);
 });
 
+test("a shadow root's onslotchange hears its slots' slotchange", async () => {
+  // DOM 4.8: ShadowRoot has an `onslotchange` (WPT's shadow-dom/slotchange)
+  const out = await inPage(
+    `var host = document.getElementById('host');
+     var root = host.attachShadow({ mode: 'open' });
+     root.innerHTML = '<slot id="a"></slot>';
+     var heard = [];
+     root.onslotchange = function (e) { heard.push(e.target.id); };
+     var set = typeof root.onslotchange;
+     host.append(document.createElement('span'));
+     ${tick}
+     return [set, heard];`,
+  );
+  assert.deepEqual(out, ['function', ['a']]);
+});
+
 test('a slot renamed, removed or given fallback is signalled', async () => {
   const out = await inPage(
     `var host = document.getElementById('host');
