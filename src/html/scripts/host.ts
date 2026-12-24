@@ -21303,6 +21303,15 @@ export class DomHost {
     const parent = this._embedderPolicyOfDoc(doc);
     // a document of no response of its own takes the parent's
     if (!/^https?:/i.test(url)) return false;
+    // and a credentialless iframe's loads under any policy: it is fetched
+    // with no credentials, in a partition of its own (HTML's credentialless
+    // iframes, which "check a navigation response's adherence" passes over)
+    if (
+      tagOf(frame) === 'iframe' &&
+      frame.attribs.credentialless !== undefined
+    ) {
+      return false;
+    }
     const origin = doc ? this._docOrigin(doc) : this._origin();
     // what it violates of each policy, the response's CORP first, as Fetch
     // checks it before the navigation response is seen (HTML 7.1.4)

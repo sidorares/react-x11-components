@@ -37160,6 +37160,9 @@ export function installDom(
         ]),
         allow: TEXT,
         allowFullscreen: FLAG,
+        // a credentialless iframe (HTML's anonymous iframes), whose document
+        // loads under any embedder policy (`_embedderRefuses`)
+        credentialless: FLAG,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
