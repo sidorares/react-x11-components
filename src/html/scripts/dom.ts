@@ -37004,7 +37004,10 @@ export function installDom(
         erase(node);
       }
     }
-    const win = frameTargets.get(doc);
+    // the realm's own window too, whose `onload` heard the written
+    // document's load where the page set it for the one it replaced (WPT's
+    // reload_document_open_write)
+    const win = doc === document ? windowTarget : frameTargets.get(doc);
     if (win) erase(win);
   };
   /** What refuses `document.write` and its kin in an XML document, which
@@ -74347,7 +74350,15 @@ export function installDom(
       // put the page, which then moves it no more
       // -1 where the document's policy keeps it at its top as it loads,
       // which scrolls it to neither (Document Policy's `force-load-at-top`)
-      const found = navigated ? Number(call('textFragment')) : 0;
+      let asked = navigated ? call('textFragment') : 0;
+      // what it names is hidden until found: revealed, its `beforematch`
+      // told, and the search asked again (HTML 6.1, the ancestor revealing
+      // algorithm, which a text directive's scroll runs)
+      if (typeof asked === 'string' && asked.startsWith('r')) {
+        revealAncestors(wrap(Number(asked.slice(1))));
+        asked = call('textFragment', true);
+      }
+      const found = typeof asked === 'string' ? 0 : Number(asked);
       const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
       else if (

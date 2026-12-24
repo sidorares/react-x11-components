@@ -1947,6 +1947,25 @@ test('a document a script reopens once its parse is over runs the scripts writte
   assert.equal(doc.byId('a'), null, 'the document was replaced');
 });
 
+test("a document a script reopens erases its window's handlers, so the written document's load runs none the page set before", async () => {
+  // HTML 8.4.2, "erase all event listeners and handlers": WPT's
+  // reload_document_open_write
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<script>onload = function () {' +
+      '  window.loads = (window.loads || 0) + 1;' +
+      '  setTimeout(function () {' +
+      '    document.open();' +
+      '    document.write(\'<p id="out"></p><script>setTimeout(function () { document.getElementById("out").textContent = String(window.loads); }, 200);<\\/script>\');' +
+      '    document.close();' +
+      '  }, 30);' +
+      '};</script></body></html>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.text('out') && Date.now() < end) await settle(20);
+  assert.equal(doc.text('out'), '1');
+});
+
 test('a write once the parse is over opens the document and parses what it writes there and then, so its script runs before the write returns, with no close', async () => {
   const doc = await hosted(
     '<!doctype html><html><body><p id="a">a</p>' +
@@ -25809,6 +25828,28 @@ test("a text directive scrolls the document as it loads only behind a user's act
     await scrolls(`${PAGE}#t`, { headers: atTop }),
     'false',
     'its element held at its top too',
+  );
+});
+
+test('a text directive whose text is hidden until found reveals it, its beforematch told first, and scrolls to it', async () => {
+  // HTML 6.1's ancestor revealing algorithm, which a text directive's
+  // scroll runs (WPT's hidden-until-found-text-fragment)
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 0">' +
+      '<div style="height: 1000px"></div>' +
+      '<div id="t" hidden="until-found">Target</div><div hidden="until-found">Other</div>' +
+      '<div style="height: 1000px"></div><p id="out"></p><script>' +
+      'var log = [];' +
+      'document.getElementById("t").addEventListener("beforematch", function (e) { log.push("beforematch " + e.target.hasAttribute("hidden")); });' +
+      'addEventListener("load", function () { requestAnimationFrame(function () {' +
+      ' document.getElementById("out").textContent = log.join(",") + "|" + document.getElementById("t").hasAttribute("hidden") + "|" + (scrollY > 0); }); });' +
+      '</script></body>',
+    { url: `${PAGE}#:~:text=Target`, pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'beforematch true|false|true',
+    doc.logs.join('\n'),
   );
 });
 
