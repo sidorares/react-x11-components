@@ -12064,6 +12064,34 @@ test("upgrade() upgrades its own registry's elements, and a copy of no registry 
   assert.strictEqual(doc.text('out'), 'false|true||true', doc.logs.join('\n'));
 });
 
+test("an adopted element takes its parent's effective global registry, none in a root that keeps none or a scoped one", async () => {
+  // DOM 4.5, "adopt": an element of no registry, or of another document's
+  // global one, takes its parent's registry where that is global and none
+  // where it is scoped or null, so what is in a root that keeps none stays
+  // in none (WPT's custom-elements/registries/scoped-registry-append)
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<template id="t"><div id="h"><template shadowrootmode="open" shadowrootclonable shadowrootcustomelementregistry><x-a><x-a></x-a></x-a></template></div></template>' +
+      '<script>' +
+      'var r = [], f = document.createElement("iframe"); document.body.append(f);' +
+      'var into = f.contentDocument.body, t = document.getElementById("t");' +
+      'var c = t.content.cloneNode(true), root = c.querySelector("#h").shadowRoot;' +
+      'into.append(c);' +
+      'r.push(root.querySelector("x-a").customElementRegistry, root.querySelector("x-a x-a").customElementRegistry);' +
+      'c = t.content.cloneNode(true); root = c.querySelector("#h").shadowRoot;' +
+      'new CustomElementRegistry().initialize(root);' +
+      'root.append(document.createElement("y-a", { customElementRegistry: null }), document.createElement("y-b"));' +
+      'into.append(c);' +
+      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry);' +
+      'c = t.content.cloneNode(true).firstElementChild; c.append(document.createElement("z-a"));' +
+      'into.append(c);' +
+      'r.push(c.querySelector("z-a").customElementRegistry === f.contentWindow.customElements);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '||||true', doc.logs.join('\n'));
+});
+
 test("createContextualFragment parses in its context's registry, and in a template in none until what it made is put somewhere", async () => {
   // HTML 13.4 and its scoped registries: the fragment's elements take the
   // context element's registry, and a template's content is parsed as
@@ -33079,6 +33107,26 @@ test("an iframe's srcdoc is its document, at about:srcdoc, the page's origin and
   );
   assert.equal(page, 'from srcdoc|about:srcdoc', logs.join('\n'));
   assert.equal(text('f', 'in'), 'from srcdoc');
+});
+
+test("a srcdoc frame that runs a script of its own reads about:srcdoc as its location and URL, with its parent's origin", async () => {
+  // HTML 4.8.5, of a realm of its own (WPT's grandparent_session_aboutsrcdoc)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>onmessage = function (e) {' +
+      "  document.getElementById('out').textContent = e.data; };</script>" +
+      '<iframe srcdoc="<script>location.hash = &quot;x&quot;;' +
+      " parent.postMessage([location.href, document.URL, location.origin === parent.origin].join('|'), '*');" +
+      '</script>"></iframe>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:srcdoc#x|about:srcdoc#x|true',
+    logs.join('\n'),
+  );
 });
 
 test('an iframe given a srcdoc by a script goes to it, and one that loses it goes to its src', async () => {

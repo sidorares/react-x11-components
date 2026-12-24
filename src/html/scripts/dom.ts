@@ -12690,7 +12690,10 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRegistry(shadowRegistryOf(this), this.host.ownerDocument);
+      return adoptedRootRegistry(
+        shadowRegistryOf(this),
+        this.host.ownerDocument,
+      );
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -35920,7 +35923,7 @@ export function installDom(
           return url;
         }
       }
-      return String(call('location'));
+      return String(call('shownLocation'));
     }
     /** `Document.parseHTMLUnsafe` (HTML 8.5.1): markup made a document at
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
@@ -41840,7 +41843,7 @@ export function installDom(
   const locationOwn: Any = {
     get href(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
     set href(v: Any) {
       isLocation(this, true);
@@ -41866,7 +41869,7 @@ export function installDom(
     },
     toString(): string {
       isLocation(this);
-      return String(call('location'));
+      return String(call('shownLocation'));
     },
   };
   /** `location`, over the host's address for the document: an immutable
@@ -41902,16 +41905,22 @@ export function installDom(
         if (part === 'origin' && (opaqueSrcdoc ??= !!call('opaqueSrcdoc'))) {
           return 'null';
         }
-        return urlParts(String(call('location')))?.[part] ?? '';
+        // a `srcdoc` document shows `about:srcdoc`, and has its parent's
+        // origin (`shownLocation`)
+        const at = part === 'origin' ? 'location' : 'shownLocation';
+        return urlParts(String(call(at)))?.[part] ?? '';
       },
       set(v: Any) {
         isLocation(this);
         if (part === 'protocol') protocolSettable(v);
+        // set against the address the document is at, which a `srcdoc`
+        // document's `about:srcdoc` is not
+        const at = String(call('location'));
         if (part === 'hash') {
-          const to = hashTarget(this.href, v);
+          const to = hashTarget(at, v);
           if (to !== null) navigateDocument(to, false);
         } else {
-          const url = new URL(this.href);
+          const url = new URL(at);
           (url as Any)[part] = v;
           this.href = url.href;
         }
@@ -62485,22 +62494,52 @@ export function installDom(
     if (takesNotes) takeReactions();
     return copy;
   };
-  /** A registry as adoption leaves it (DOM 4.5, "adopt"): a global one
-   *  made in another document is the global one of the document it is in
-   *  now, or none where that document's is scoped; a scoped one stays. */
-  const adoptedRegistry = (registry: Any, doc: Any): Any => {
+  /** The effective global registry an adopted element takes (DOM 4.5,
+   *  "adopt"): its parent's registry where that is a global one, and none
+   *  where it is scoped or null — an element's, a shadow root's, or the
+   *  document's it is in now, which is the one the node the adoption moved
+   *  takes, since it was out of its parent as it went. */
+  const effectiveGlobalAround = (el: Any): Any => {
+    // the node an adoption moved was out of its parent as it went
+    const parent = call('adoptedAlone', el._id) === true ? null : el.parentNode;
+    let registry: Any;
+    if (parent instanceof Element) registry = registryOf(parent);
+    else if (parent instanceof ShadowRoot) {
+      const kept = shadowRegistries.get(parent);
+      registry = isGlobalRegistry(kept)
+        ? documentRegistryOf(parent.host.ownerDocument)
+        : kept === undefined && call('shadowRegistryNull', parent._id) !== true
+          ? documentRegistryOf(parent.host.ownerDocument)
+          : null;
+    } else registry = documentRegistryOf(el.ownerDocument);
+    return isGlobalRegistry(registry) ? registry : null;
+  };
+  /** A shadow root's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the global one of the document
+   *  it is in now, or none where that document's is scoped; a scoped one
+   *  stays. */
+  const adoptedRootRegistry = (registry: Any, doc: Any): Any => {
     if (!registry || registryStates.get(registry)?.scoped) return registry;
     const now = documentRegistryOf(doc);
     if (now === registry) return registry;
-    return now && !registryStates.get(now)?.scoped ? now : null;
+    return isGlobalRegistry(now) ? now : null;
+  };
+  /** An element's registry as adoption leaves it (DOM 4.5, "adopt"): a
+   *  global one made in another document is the effective global one around the
+   *  element now (`effectiveGlobalAround`); a scoped one stays. */
+  const adoptedRegistry = (registry: Any, el: Any): Any => {
+    if (!registry || registryStates.get(registry)?.scoped) return registry;
+    if (documentRegistryOf(el.ownerDocument) === registry) return registry;
+    return effectiveGlobalAround(el);
   };
   const registryOf = (el: Any): Any => {
     const pinned = pinnedRegistryOf(el);
-    if (pinned !== null) return adoptedRegistry(pinned, el.ownerDocument);
+    if (pinned !== null) return adoptedRegistry(pinned, el);
     const was = noneIn.get(el);
     if (!was || was === el.ownerDocument) return null;
-    const now = documentRegistryOf(el.ownerDocument);
-    const registry = isGlobalRegistry(now) ? now : null;
+    // an element with none takes, adopted, its parent's effective global
+    // registry: none, in a shadow root that keeps none
+    const registry = effectiveGlobalAround(el);
     pinRegistry(el, registry);
     return registry;
   };
