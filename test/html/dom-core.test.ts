@@ -441,6 +441,31 @@ test('an element’s HTML-ness is its document’s: tagName and a new tag list f
   assert.deepEqual(out, ['T', 't', '0,3', '0,3', '1,3']);
 });
 
+test('what append() and its kin are handed several of is gathered in a fragment of the node document of where it goes, and adopted no further', async () => {
+  // DOM 4.2.6, "convert nodes into a node", given this's node document: the
+  // fragment was made in the page's document, so an element appended beside
+  // a string in the document it was in already was adopted into the page's
+  // and back, and heard both
+  const out = await inPage(
+    `var r = [];
+     customElements.define('x-adopted', class extends HTMLElement {
+       adoptedCallback(from, to) { r.push(to === d ? 'in' : 'out'); }
+     });
+     var d = document.implementation.createHTMLDocument();
+     var el = document.createElement('x-adopted');
+     d.body.append(el);
+     d.body.append(el, 'a');
+     d.body.prepend('b', el);
+     el.before(d.createElement('i'), 'c');
+     el.after('e', 'f');
+     el.replaceWith(el, 'g');
+     d.body.replaceChildren(el, 'h');
+     r.push(d.body.lastChild.ownerDocument === d, d.body.textContent);
+     return r;`,
+  );
+  assert.deepEqual(out, ['in', true, 'h']);
+});
+
 test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
   const out = await inPage(
     `var d = new Document();
