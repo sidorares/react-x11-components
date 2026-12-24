@@ -823,6 +823,8 @@ import {
   LINK_HEADER_ATTRIBUTES,
   linksOf,
 } from './link-header.js';
+import { trustworthy } from './fetch-metadata.js';
+import { embedderPolicyOf } from './scripts/coop.js';
 import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
@@ -4395,8 +4397,11 @@ export class HtmlViewNode extends Node {
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
         const kind = preloadKind(link);
+        // a preload with no `as`, or one no destination is, preloads
+        // nothing (HTML 4.6.4, "process a link header"), where it went on
+        // to be asked for as a sheet
+        if (!kind) continue;
         if (
-          kind &&
           policies.length &&
           !speculationAllowed(
             policies,
@@ -4421,7 +4426,17 @@ export class HtmlViewNode extends Node {
         links.push(link);
       }
     };
-    if (props.earlyHints) read(props.earlyHints, true);
+    // what a 103 preloads under another embedder policy than the final
+    // response's is let go (HTML 7.4.6): a preload made under one policy
+    // is no answer to a request made under the other
+    const secure = !!base && trustworthy(base);
+    if (
+      props.earlyHints &&
+      embedderPolicyOf(props.earlyHints, secure) ===
+        embedderPolicyOf(props.headers ?? [], secure)
+    ) {
+      read(props.earlyHints, true);
+    }
     read(props.headers ?? [], false);
     this._headerLinksOf = {
       document,
