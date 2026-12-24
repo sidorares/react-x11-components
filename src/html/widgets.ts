@@ -137,6 +137,9 @@ export interface FormsOptions {
   onPickFiles?: HtmlPickFiles;
   /** What happened, before what it does: `onDomEvent` (`dom-events.ts`). */
   onDomEvent?: DomEventHandler;
+  /** Hold core's focus for the document while the page is told something
+   *  has it that nothing mounted holds (`FocusStops.hold`). */
+  hold?: () => void;
   /** Restyle and lay out again: a change a selector can see, told as
    *  what it did to the document where that is known. */
   touch: (changes?: readonly HtmlChange[]) => void;
@@ -150,8 +153,9 @@ export interface FormsOptions {
   topLayer?: TopLayer | null;
   /** Move the focus to an element, as a script's `focus()` does, owed
    *  where nothing is mounted to take it yet: an option of a picker just
-   *  opened. */
-  focus?: (el: Element) => void;
+   *  opened. `visible` is whether its focus shows, as FocusOptions'
+   *  `focusVisible` says it. */
+  focus?: (el: Element, visible?: boolean) => void;
 }
 
 /** Where a text field's widget draws a range of what it holds, and where
@@ -280,6 +284,10 @@ export interface Forms {
    *  one is mounted that takes it — as it does the next one mounted. False
    *  for what is no text field. */
   setSelection(el: Element, selection: FieldSelection): boolean;
+  /** Scroll a text area's widget as a page's `scrollLeft` and `scrollTop`
+   *  do, to `x` and `y` from its start, each left as it is where it is
+   *  undefined: false where no widget that scrolls is mounted for it. */
+  scrollField(el: Element, x?: number, y?: number): boolean;
   /** Drop a `<select>`'s menu as a script's `showPicker()` does, where its
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
@@ -308,6 +316,14 @@ export interface Forms {
 /** How far a press may travel and still be a click — `useLinkClicks`'s
  *  rule, so a link and a button in one document agree about it. */
 const CLICK_SLOP = 4;
+
+/** Whether core's window has a node focused, where the element is in one:
+ *  its event manager is on its `root`, which core's declarations leave out. */
+function coreFocused(view: HtmlViewNode | null): boolean {
+  const root = (view as unknown as { root?: unknown } | null)?.root as
+    { events?: { focused?: unknown } } | null | undefined;
+  return !!root?.events?.focused;
+}
 
 /** How long a validation message stays, as a browser's bubble does. */
 const MESSAGE_MS = 5000;
@@ -381,7 +397,20 @@ export function useForms(options: FormsOptions): Forms {
             swapping.add(el);
             void Promise.resolve().then(() => {
               if (swapping.delete(el) && view.current?.focusedElement === el) {
-                view.current.setFocus(null);
+                // where a page hears of it, its focus is owed to the element
+                // until the rendering update's fixup blurs it (HTML 8.1.7.3),
+                // `:focus` and all: a field a `:focus` rule made `display:
+                // none` heard no `blur`, and let go of at once, its `:focus`
+                // showed it again before the fixup could find it hidden
+                // (WPT's focus-shadowhost-display-none). Only where core's
+                // focus went with the widget: one a script moved on to
+                // another control, whose `blur` swapped this one's widget,
+                // is that control's (WPT's no-autofocus-on-changing-input-type)
+                if (options.onDomEvent && !coreFocused(view.current)) {
+                  owedTo.current = el;
+                  lostTo.current = el;
+                  options.hold?.();
+                } else view.current.setFocus(null);
               }
             });
           } else if (node?.focusedElement === el) node.setFocus(null);
@@ -436,6 +465,10 @@ export function useForms(options: FormsOptions): Forms {
   // has: a restyle in place where it only inks, as a hover is. One menu is
   // down at a time, as a popup that grabs the pointer has it.
   const picker = React.useRef<Element | null>(null);
+  /** Whether the picker open is a customizable drop-down's, as it opened:
+   *  one whose select's or `::picker(select)`'s appearance turns it into
+   *  the other kind shuts (HTML 4.10.7). */
+  const pickerBase = React.useRef(false);
   const [, setPicker] = React.useState<Element | null>(null);
   const tellPicker = (el: Element, open: boolean) => {
     if (!setPickerOpen(el, open)) return;
@@ -460,9 +493,13 @@ export function useForms(options: FormsOptions): Forms {
   const pickerChanged = (el: Element, open: boolean) => {
     const was = picker.current;
     if (open ? was === el : was !== el) return;
+    // a disabled control's picker never opens, a press on a customizable
+    // drop-down's own button included (WPT's select-disabled)
+    if (open && isDisabled(el)) return;
     // where the focus is in the picker that goes: back to its select
     const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;
+    pickerBase.current = open && isBaseDropDown(el);
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
@@ -473,11 +510,26 @@ export function useForms(options: FormsOptions): Forms {
       const choices = pickable(el);
       const to =
         choices.find((o) => attr(o, 'selected') !== undefined) ?? choices[0];
-      if (to) options.focus?.(to);
+      // and shows it only where the keyboard opened it: one a press or a
+      // script's showPicker() opened is drawn with no ring, as Chrome
+      // draws it (WPT's select-appearance-fallback-*)
+      if (to) options.focus?.(to, lastInput.current === 'keyboard');
     } else if (focused && tagOf(focused) === 'option') {
       if (baseSelectOf(focused) === el) options.focus?.(el);
     }
   };
+
+  // a picker whose select's appearance, or its `::picker(select)`'s, made
+  // it the other kind since it opened shuts: what drew it is gone, a
+  // native menu for the document's boxes or the other way round. Each
+  // render follows a restyle that reached a control (WPT's
+  // switch-picker-appearance)
+  React.useEffect(() => {
+    const open = picker.current;
+    if (open && pickerBase.current !== isBaseDropDown(open)) {
+      pickerChanged(open, false);
+    }
+  });
 
   // What each field's selection was last seen as, by a script's setting it
   // or a gesture's end: a key, a press or a release in the field that
@@ -493,6 +545,11 @@ export function useForms(options: FormsOptions): Forms {
       const now = selectionOf(field);
       const was = seen.current.get(el);
       seen.current.set(el, now);
+      // the caret or the selection moved: `selectionchange` at the field,
+      // collapsed or not (Selection API 4.1)
+      if (was && (was.start !== now.start || was.end !== now.end)) {
+        fire('selectionchange', el);
+      }
       if (now.start === now.end) return;
       if (was && was.start === now.start && was.end === now.end) return;
       fire('select', el);
@@ -573,7 +630,10 @@ export function useForms(options: FormsOptions): Forms {
       }
       if (was !== el) {
         if (was) leave(was, el);
-        if (isTextField(el)) values.current.set(el, forms.value(el));
+        if (isTextField(el)) {
+          values.current.set(el, forms.value(el));
+          userEdited.current.delete(el);
+        }
         fire('focusin', el, { relatedTarget: was });
       }
       return;
@@ -652,11 +712,18 @@ export function useForms(options: FormsOptions): Forms {
   // `change`: a field that leaves the focus, or is submitted from, with
   // something else has a `change`.
   const values = React.useRef(new WeakMap<Element, string>());
+  /** The text fields whose last change was the user's, since they took
+   *  the focus: a change is told on a blur only where it was (Chromium's
+   *  `last_change_was_user_edit_`), and a value a script sets while the
+   *  field has the focus makes it no change the user made. */
+  const userEdited = React.useRef(new WeakSet<Element>());
   const commit = (el: Element) => {
     if (!isTextField(el)) return;
     const was = values.current.get(el);
     const now = forms.value(el);
-    if (was === undefined || was === now) return;
+    if (was === undefined || was === now || !userEdited.current.has(el)) {
+      return;
+    }
     values.current.set(el, now);
     fire('change', el);
   };
@@ -1054,7 +1121,7 @@ export function useForms(options: FormsOptions): Forms {
     // a customizable drop-down opens and shuts its picker, and an option in
     // its picker is chosen and shuts it
     else if (at.kind === 'picker') {
-      pickerChanged(at.element, !isPickerOpen(at.element));
+      if (!at.inside) pickerChanged(at.element, !isPickerOpen(at.element));
     } else if (at.kind === 'option') {
       if (isDropDown(at.control)) {
         pickOption(at.control, at.element, ev);
@@ -1116,7 +1183,11 @@ export function useForms(options: FormsOptions): Forms {
     press,
     click,
     focused,
-    input: (el) => fire('input', el),
+    input: (el) => {
+      fire('input', el);
+      // after its listeners, whose value sets are the page's
+      userEdited.current.add(el);
+    },
     watchSelection,
     selected: (el) => {
       showValidity(el);
@@ -1237,9 +1308,11 @@ export function useForms(options: FormsOptions): Forms {
         forms.keepSelection(el, { start: end, end, direction: 'none' });
         SELECTED_IN.add(el);
       }
-      // a value set is no change the user made: what the field held when
-      // it took the focus is this now, as a browser's is
-      if (values.current.has(el)) values.current.set(el, shown);
+      // a value set is no change the user made, and what the field held
+      // when it took the focus stays what a later edit of the user's is
+      // compared with (WPT's change-set-value): set back to it in an
+      // `input` listener and then to what was typed, it is still a change
+      userEdited.current.delete(el);
       const field = widgets.fieldOf(el);
       if (field) field.value = shown;
       if (moves) {
@@ -1322,6 +1395,23 @@ export function useForms(options: FormsOptions): Forms {
       const field = selectingField(widgets.fieldOf(el));
       if (field) field.setSelectionRange(kept.start, kept.end, kept.direction);
       seen.current.set(el, field ? selectionOf(field) : kept);
+      return true;
+    },
+    scrollField: (el, x, y) => {
+      if (!isTextField(el)) return false;
+      // core's `<textarea>` scrolls by an amount and keeps where it is to
+      // itself, so a place is the start and then that far on
+      // (`scrollBy({ x, y })`, logical, `x` only where it does not wrap)
+      const field = widgets.fieldOf(el) as {
+        scrollBy?(by: { x?: number; y?: number }): void;
+      } | null;
+      if (typeof field?.scrollBy !== 'function') return false;
+      const far = 1e9;
+      field.scrollBy({
+        x: x === undefined ? 0 : -far,
+        y: y === undefined ? 0 : -far,
+      });
+      field.scrollBy({ x: x ?? 0, y: y ?? 0 });
       return true;
     },
     showPicker: (el) => {
@@ -1410,7 +1500,7 @@ export function useForms(options: FormsOptions): Forms {
                 ? list[list.length - 1]
                 : null;
       if (to === null) return false;
-      if (to && to !== el) options.focus?.(to);
+      if (to && to !== el) options.focus?.(to, true);
       return true;
     },
     selectPicker: (el, to) => {
@@ -1477,7 +1567,9 @@ type Pressable =
   | { kind: 'option'; element: Element; control: Element }
   | { kind: 'summary'; element: Element }
   /** A customizable drop-down, whose press opens and shuts its picker. */
-  | { kind: 'picker'; element: Element }
+  /** A customizable drop-down: its button, or `inside` its picker, which a
+   *  press opens and shuts nothing on. */
+  | { kind: 'picker'; element: Element; inside?: boolean }
   | { kind: 'label'; element: Element; control: Element };
 
 /**
@@ -1512,7 +1604,19 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
       }
     }
     if (tag === 'select' && isBaseDropDown(node)) {
-      return isDisabled(node) ? null : { kind: 'picker', element: node };
+      if (isDisabled(node)) return null;
+      // on its picker, and not on an option in it, is no press of its
+      // button: it shuts nothing, as a press there is no light dismiss
+      const on = (
+        target as {
+          pseudoAtPoint?: (
+            x: number,
+            y: number,
+          ) => { element: Element; which: string } | null;
+        }
+      ).pseudoAtPoint?.(ev.x, ev.y);
+      const inside = on?.element === node && on.which === 'picker';
+      return { kind: 'picker', element: node, ...(inside && { inside }) };
     }
     if (tag === 'input' && inputType(node) === 'image') {
       return isDisabled(node) ? null : { kind: 'image', element: node };

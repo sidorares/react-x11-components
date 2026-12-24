@@ -424,3 +424,23 @@ test('an infinite angle is a whole number of turns, an infinite time past a mill
   const nan = parseMath('max(50%, NaN * 1px)', px)!;
   assert.strictEqual(resolve(nan, 400), 0);
 });
+
+test('a percentage of nothing compares as a number does, and a color-scheme is read whole', () => {
+  // opacity's percentage is a fraction, so min() and clamp() of them come
+  // to one (WPT's opacity-valid); a length's is of a base that may be
+  // negative, and stays a comparison
+  assert.strictEqual(specifiedValue('opacity', 'min(50%, 0%)'), 'calc(0%)');
+  assert.strictEqual(
+    specifiedValue('opacity', 'clamp(50%, 80%, 70%)'),
+    'calc(70%)',
+  );
+  assert.notStrictEqual(specifiedValue('width', 'min(50%, 0%)'), 'calc(0%)');
+  // every word is read, and `only` is last (WPT's color-scheme-invalid,
+  // color-scheme-valid)
+  assert.strictEqual(specifiedValue('color-scheme', 'light normal'), null);
+  assert.strictEqual(specifiedValue('color-scheme', 'light inherit'), null);
+  assert.strictEqual(
+    specifiedValue('color-scheme', 'only light dark'),
+    'light dark only',
+  );
+});
