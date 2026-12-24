@@ -737,6 +737,30 @@ test("getComputedStyle reads SVG's properties as the element's animations run th
   );
 });
 
+test("getComputedStyle reads SVG's properties as their CSS transitions run them, a keyword half-way under allow-discrete and a colour of its own space in Oklab", async () => {
+  // CSS Transitions 1, 3: a change of fill or fill-rule read as nothing
+  // ran, since no computed style keeps SVG's properties. A transition starts
+  // from what a page read before the change, as the interpolation tests
+  // read it, runs a colour premultiplied, in Oklab where either end is no
+  // legacy sRGB colour (CSS Color 4, 12.4), and a keyword only under
+  // allow-discrete, where it goes over half-way (WPT's fill-interpolation
+  // and the *-no-interpolation tests of fill-rule, clip-rule and their kin)
+  assert.deepEqual(
+    await run(
+      'const r = document.getElementById("r"); const g = (p) => getComputedStyle(r)[p]; const out = [];' +
+        'const go = (p, from, to, at, discrete) => { r.style[p] = from; g(p);' +
+        ' r.style.transition = "none"; r.style.transitionDuration = "100s"; r.style.transitionDelay = (-at * 100) + "s";' +
+        ' r.style.transitionTimingFunction = "linear"; r.style.transitionProperty = p.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());' +
+        ' if (discrete) r.style.transitionBehavior = "allow-discrete"; r.style[p] = to; out.push(g(p)); r.style.transition = ""; };' +
+        'go("fill", "rgb(0, 0, 0)", "rgb(255, 255, 255)", 0.5); go("fill", "rgb(0 0 0)", "color(srgb 1 1 1)", 0.3);' +
+        'go("fillRule", "nonzero", "evenodd", 0.4, true); go("clipRule", "nonzero", "evenodd", 0.6, true);' +
+        'go("fillRule", "evenodd", "nonzero", 0.4); return out;',
+      '<rect id="r"/>',
+    ),
+    ['rgb(128, 128, 128)', 'oklab(0.3 0 0)', 'nonzero', 'evenodd', 'nonzero'],
+  );
+});
+
 test("a path's d in a rule or its style is the outline its length and points are of, over its attribute", async () => {
   // SVG 2, 9.3.2: `d` is a property, and its attribute a presentation
   // attribute under every rule. The drawing went by it, and the outline a

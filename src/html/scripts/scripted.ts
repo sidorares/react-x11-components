@@ -83,6 +83,8 @@ import type { MediaEventHandler } from '../media.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { DocumentHop } from './coop.js';
+import { embedderPolicyOf } from './coop.js';
+import { trustworthy } from '../fetch-metadata.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -234,13 +236,18 @@ async function timedResource<T>(
         (request.kind === 'script' && tagOf(request.element) === 'script')) &&
       blocking(request.element),
   };
+  // a speculative fetch that came to nothing is forgotten, and the element
+  // it stood in for asks again (`ResourceStore._fail`), whose fetch is the
+  // one the page is told of; but one an element took while it was on its
+  // way is that element's, which asks no second time
+  const askedAgain = () => !!request.speculative && !request.taken?.by;
   let result: T;
   try {
     result = await ask({ ...request, timing: clock });
   } catch (error) {
     clock.end ??= performance.now();
     clock.failed = true;
-    if (!request.speculative) report(clock, context);
+    if (!askedAgain()) report(clock, context);
     throw error;
   }
   clock.end ??= performance.now();
@@ -250,7 +257,7 @@ async function timedResource<T>(
     // for asks again (`ResourceStore._fail`): that fetch is the one the
     // page is told of, or a failed sheet the scan read ahead to is two
     // entries (WPT's resource-timing-failed-fetch)
-    if ((clock.hops.length || clock.cache) && !request.speculative) {
+    if ((clock.hops.length || clock.cache) && !askedAgain()) {
       report(clock, context);
     }
     return result;
@@ -1119,6 +1126,24 @@ export function useScriptedHtml(
     load:
       config.load ??
       (async (url, element, cors, type, asker, encoding) => {
+        // a `no-cors` script is held to the document's embedder policy, as
+        // what `<Html>` asks for itself is (`HtmlDocument`'s `onResource`,
+        // HTML 7.1.4): asked for past that, a page under `require-corp`
+        // ran another origin's script that named no
+        // `Cross-Origin-Resource-Policy`
+        const noCorsEmbedder = (
+          mode: unknown,
+        ): { requireCorp?: true; credentialless?: true } => {
+          const base = latest.current.props.baseUrl;
+          const headers = config.headers ?? latest.current.props.headers;
+          if (mode || !base || !headers) return {};
+          const coep = embedderPolicyOf(headers, trustworthy(base));
+          return coep === 'require-corp'
+            ? { requireCorp: true }
+            : coep === 'credentialless'
+              ? { credentialless: true }
+              : {};
+        };
         const ask = latest.current.props.onResource;
         const owner = element ?? rootElement(handle.document);
         if (!ask || !owner) return null;
@@ -1137,6 +1162,7 @@ export function useScriptedHtml(
           ...(cors ? { cors } : {}),
           ...(type ? { type } : {}),
           ...asker,
+          ...noCorsEmbedder(cors),
         };
         return loadedScript(
           await preloaded(request, () =>
