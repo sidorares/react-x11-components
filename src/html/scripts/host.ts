@@ -3232,6 +3232,29 @@ function withAlignShorthands(
       const names = ALIGN_SHORTHANDS[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
+      // nor where a declaration between its first longhand and its last is
+      // of their logical property group and the other mapping logic: the
+      // shorthand would put it before what it was set after (CSSOM 6.7.2)
+      const at = parts.map((p) => decls.indexOf(p!));
+      const groups = names.map(logicalGroupOf);
+      const between = decls.slice(Math.min(...at) + 1, Math.max(...at));
+      if (
+        between.some((e) => {
+          const there = logicalGroupOf(e.prop);
+          return (
+            there !== null &&
+            !names.includes(e.prop) &&
+            groups.some(
+              (g) =>
+                g !== null &&
+                g.group === there.group &&
+                g.logical !== there.logical,
+            )
+          );
+        })
+      ) {
+        return false;
+      }
       const value = composeShorthand(
         shorthand,
         (n) => decls.find((e) => e.prop === n)?.value ?? null,
@@ -3660,8 +3683,64 @@ function withDeclaration(
     : raw
       ? [{ prop: name, value: specified || raw, important }]
       : [];
-  kept.splice(at < 0 ? kept.length : at, 0, ...set);
+  // a property set where it is goes to the end where a declaration after
+  // it is of its logical property group and the other mapping logic
+  // (CSSOM 6.7.2, "set a CSS declaration"): `padding-top` set again after
+  // a `padding-block-start` is after it, so that it wins
+  const moves =
+    at >= 0 &&
+    kept.slice(at).some((x) => {
+      const there = logicalGroupOf(x.prop);
+      return (
+        there !== null &&
+        set.some((y) => {
+          const here = logicalGroupOf(y.prop);
+          return (
+            here !== null &&
+            here.group === there.group &&
+            here.logical !== there.logical
+          );
+        })
+      );
+    });
+  kept.splice(at < 0 || moves ? kept.length : at, 0, ...set);
   return serializeDeclarations(kept);
+}
+
+/** A longhand's logical property group, and whether it is the group's
+ *  logical member or a physical one (CSS Logical Properties 1, 3), or
+ *  null for one of no group. */
+function logicalGroupOf(
+  prop: string,
+): { group: string; logical: boolean } | null {
+  let m =
+    /^(margin|padding|scroll-margin|scroll-padding)-(?:(top|right|bottom|left)|(?:block|inline)-(?:start|end))$/.exec(
+      prop,
+    );
+  if (m) return { group: m[1], logical: !m[2] };
+  m =
+    /^border-(?:(top|right|bottom|left)|(?:block|inline)-(?:start|end))-(width|style|color)$/.exec(
+      prop,
+    );
+  if (m) return { group: `border-${m[2]}`, logical: !m[1] };
+  if (/^(?:top|right|bottom|left)$/.test(prop)) {
+    return { group: 'inset', logical: false };
+  }
+  if (/^inset-(?:block|inline)-(?:start|end)$/.test(prop)) {
+    return { group: 'inset', logical: true };
+  }
+  if (/^border-(?:top|bottom)-(?:left|right)-radius$/.test(prop)) {
+    return { group: 'radius', logical: false };
+  }
+  if (/^border-(?:start|end)-(?:start|end)-radius$/.test(prop)) {
+    return { group: 'radius', logical: true };
+  }
+  m =
+    /^((?:min-|max-|contain-intrinsic-)?)(width|height|inline-size|block-size)$/.exec(
+      prop,
+    );
+  if (m) return { group: `${m[1]}size`, logical: m[2].endsWith('size') };
+  return null;
 }
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -4981,6 +5060,74 @@ export class DomHost {
   /** Told what a promise a remote debugging client awaited came to, by
    *  the id it asked with (`ScriptRunner.evaluateScript`). */
   remoteSettled: ((id: number, json: string) => void) | null = null;
+
+  /** DOM's "equals" (4.4): the same type, then what that type is compared
+   *  by — a doctype's name and ids, an element's namespace, prefix, local
+   *  name and attributes in any order, a processing instruction's target
+   *  and data, a text's or a comment's data, a document's and a fragment's
+   *  nothing — and their children, each to each. */
+  private _equalNodes(a: AnyNode, b: AnyNode): boolean {
+    const infoA = this._infoOf(a);
+    const infoB = this._infoOf(b);
+    const type = infoA.slice(0, infoA.indexOf('|'));
+    if (type !== infoB.slice(0, infoB.indexOf('|'))) return false;
+    if (type === '10') {
+      const x = this._doctypeOf(a);
+      const y = this._doctypeOf(b);
+      if (x[0] !== y[0] || x[1] !== y[1] || x[2] !== y[2]) return false;
+    } else if (type === '7') {
+      if (infoA !== infoB) return false;
+    } else if (a instanceof Element && b instanceof Element) {
+      if (a.name !== b.name || namespaceOf(a) !== namespaceOf(b)) return false;
+    }
+    if (
+      (a instanceof Text || a instanceof Comment) &&
+      (a as Text).data !== (b as Text).data
+    ) {
+      return false;
+    }
+    if (
+      type === '7' &&
+      (a as ProcessingInstruction).data !== (b as ProcessingInstruction).data
+    ) {
+      return false;
+    }
+    if (a instanceof Element && b instanceof Element) {
+      // `attributeEntries`, not `attribs`: two attributes of one qualified
+      // name in two namespaces are both there, one of them in
+      // `EXTRA_ATTRIBUTES`
+      const named = ([name, ns, value]: [
+        string,
+        string | null,
+        string,
+        boolean,
+      ]): [string, string, string] => {
+        const colon = name.indexOf(':');
+        return [
+          ns ?? '',
+          ns && colon >= 0 ? name.slice(colon + 1) : name,
+          value,
+        ];
+      };
+      const mine = attributeEntries(a).map(named);
+      const theirs = attributeEntries(b).map(named);
+      if (mine.length !== theirs.length) return false;
+      for (const [ns, local, value] of mine) {
+        if (
+          !theirs.some((t) => t[0] === ns && t[1] === local && t[2] === value)
+        ) {
+          return false;
+        }
+      }
+    }
+    const kidsA = 'children' in a ? (a as ParentNode).children : [];
+    const kidsB = 'children' in b ? (b as ParentNode).children : [];
+    if (kidsA.length !== kidsB.length) return false;
+    for (let i = 0; i < kidsA.length; i += 1) {
+      if (!this._equalNodes(kidsA[i], kidsB[i])) return false;
+    }
+    return true;
+  }
 
   /** What a node is, for the wrapper a page is handed of it: its type and
    *  its name, and an element's namespace where it was made in one. */
@@ -8513,6 +8660,9 @@ export class DomHost {
   /** The node each adoption moved into a document, the root of what went
    *  with it (`_adopt`). */
   private _adoptedAlone = new WeakMap<AnyNode, Document>();
+  /** What held each node an adoption took with it, as it was taken, and
+   *  the document it went to (`adoptedParent`). */
+  private _adoptedUnder = new WeakMap<AnyNode, [Document, AnyNode]>();
 
   private _adopt(node: AnyNode, doc: Document): void {
     const old = this._ownerOf(node);
@@ -8531,6 +8681,7 @@ export class DomHost {
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
         this._adoptedAlone.delete(kid);
+        if (old !== doc) this._adoptedUnder.set(kid, [doc, at]);
         forget(kid);
       }
       const root = at instanceof Element ? shadowRootOf(at) : null;
@@ -8543,7 +8694,10 @@ export class DomHost {
     // the node adopted is out of its parent as it is (DOM 4.5, "adopt"), and
     // what it holds is adopted with it: which one it was, for the registry
     // an element takes, its parent's or the document's (`adoptedAlone`)
-    if (old !== doc) this._adoptedAlone.set(node, doc);
+    if (old !== doc) {
+      this._adoptedAlone.set(node, doc);
+      this._adoptedUnder.delete(node);
+    }
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
@@ -9560,10 +9714,7 @@ export class DomHost {
     [
       'equal',
       function (op, a, b, c, d) {
-        return (
-          DomUtils.getOuterHTML(this._node(a)) ===
-          DomUtils.getOuterHTML(this._node(b))
-        );
+        return this._equalNodes(this._node(a), this._node(b));
       },
     ],
     [
@@ -10970,6 +11121,20 @@ export class DomHost {
         return this._adoptedAlone.get(node) === this._ownerOf(node);
       },
     ],
+    // what held a node an adoption took with it into the document it is in,
+    // as it went: the effective global registry it takes is that parent's
+    // (DOM 4.5, "adopt"), wherever it has been moved since. 0 where no
+    // adoption took it there with what held it
+    [
+      'adoptedParent',
+      function (op, a, b, c, d) {
+        const node = this._node(a);
+        const under = this._adoptedUnder.get(node);
+        return under && under[0] === this._ownerOf(node)
+          ? this.idOf(under[1])
+          : 0;
+      },
+    ],
     // whether the parser has made an element or a root of no registry
     [
       'registriesParsedNull',
@@ -11387,6 +11552,21 @@ export class DomHost {
             ? null
             : around;
         const kids = this._parseIn(context, text(c));
+        // `outerHTML`'s: the element replaced by the fragment, as one change
+        // (HTML 8.5.1, "replace a child with a fragment"), which an observer
+        // hears as one record
+        if (where === 'outer') {
+          if (!node.parent) return null;
+          const fragment = new Document([]);
+          kids.forEach((kid, i) => {
+            kid.parent = fragment;
+            kid.prev = kids[i - 1] ?? null;
+            kid.next = kids[i + 1] ?? null;
+          });
+          fragment.children = kids;
+          this._replace(node.parent, fragment, node);
+          return null;
+        }
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;

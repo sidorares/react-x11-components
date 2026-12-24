@@ -12103,15 +12103,24 @@ export function installDom(
 
   /** What `append`, `before` and their kin take: nodes, and strings that
    *  are text. */
-  const nodesFrom = (items: Any[]): number => {
+  const nodesFrom = (
+    items: Any[],
+    /** The node they go into or beside, whose node document the fragment
+     *  and the texts are made in (DOM 4.2.6, "convert nodes into a node"):
+     *  made in this realm's, what went into a frame's document was adopted
+     *  into this one's and back. */
+    of: Any,
+  ): number => {
     for (const item of items) notAttr(item);
     if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
-    const fragment = Number(call('create', 'fragment', ''));
+    const doc = of.nodeType === 9 ? of : of.ownerDocument;
+    const docId = doc && doc !== document ? doc._id : 0;
+    const fragment = Number(call('create', 'fragment', '', docId));
     for (const item of items) {
       const id =
         item instanceof Node
           ? item._id
-          : Number(call('create', 'text', str(item)));
+          : Number(call('create', 'text', str(item), docId));
       call('insert', fragment, id, 0);
     }
     return fragment;
@@ -12162,18 +12171,22 @@ export function installDom(
       return wrap(ids[ids.length - 1] ?? 0);
     }
     append(...items: Any[]): void {
-      call('insert', this._id, nodesFrom(items), 0);
+      call('insert', this._id, nodesFrom(items, this), 0);
     }
     prepend(...items: Any[]): void {
       call(
         'insert',
         this._id,
-        nodesFrom(items),
+        nodesFrom(items, this),
         Number(call('first', this._id)),
       );
     }
     replaceChildren(...items: Any[]): void {
-      call('replaceChildren', this._id, items.length ? nodesFrom(items) : 0);
+      call(
+        'replaceChildren',
+        this._id,
+        items.length ? nodesFrom(items, this) : 0,
+      );
     }
     /** DOM 4.2.3, "move": a node moved within its shadow-including root,
      *  as `insertBefore` puts it, where nothing else may be moved. */
@@ -12267,12 +12280,17 @@ export function installDom(
    *  moves among its siblings, each class's methods calling these. */
   const childBefore = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
-    if (parent) call('insert', parent, nodesFrom(items), node._id);
+    if (parent) call('insert', parent, nodesFrom(items, node), node._id);
   };
   const childAfter = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (parent) {
-      call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
+      call(
+        'insert',
+        parent,
+        nodesFrom(items, node),
+        Number(call('next', node._id)),
+      );
     }
   };
   /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
@@ -12288,7 +12306,7 @@ export function installDom(
     for (const item of items) if (item instanceof Node) moved.add(item._id);
     let next = Number(call('next', node._id)) || 0;
     while (next && moved.has(next)) next = Number(call('next', next)) || 0;
-    const replacement = nodesFrom(items);
+    const replacement = nodesFrom(items, node);
     if (call('parent', node._id) === parent) {
       call('replace', parent, replacement, node._id);
     } else {
@@ -14462,8 +14480,7 @@ export function installDom(
           'NoModificationAllowedError',
         );
       }
-      call('adjacent', this._id, 'beforebegin', markup);
-      call('remove', this._id);
+      call('adjacent', this._id, 'outer', markup);
     }
     // HTML 8.5: the position first, and nothing beside an element with no
     // parent or a document's
@@ -18140,7 +18157,8 @@ export function installDom(
     call('setSelection', el._id, from, to, direction);
     selectionInField.set(el.ownerDocument, el);
     if (was.start === from && was.end === to && was.dir === direction) return;
-    // and `selectionchange` at the field, bubbling, once however many
+    // and `selectionchange` at the field, bubbling and composed, so that a
+    // field in a shadow tree is heard at the document, once however many
     // changes a task makes (Selection API 4.1, "schedule a selectionchange
     // event"), connected or not
     if (!selectionChangeOwed.has(el)) {
@@ -18150,7 +18168,9 @@ export function installDom(
           selectionChangeOwed.delete(el);
           dispatch(
             el,
-            trusted(new Event('selectionchange', { bubbles: true })),
+            trusted(
+              new Event('selectionchange', { bubbles: true, composed: true }),
+            ),
           );
         },
         0,
@@ -35148,7 +35168,9 @@ export function installDom(
           input.checked = was;
           if (mixed) input.indeterminate = true;
           for (const r of radioWas) r.checked = true;
-        } else if (input.type === 'checkbox' || !was) {
+        } else if ((input.type === 'checkbox' || !was) && input.isConnected) {
+          // and only one in a document: a detached box's state changes and
+          // nothing is told of it (HTML 4.10.5.1.15–16, activation behavior)
           const ev = new InputEvent('input', { bubbles: true, composed: true });
           ev.isTrusted = true;
           dispatch(input, ev);
@@ -40230,17 +40252,27 @@ export function installDom(
 
   /** A document's `implementation` (DOM 4.5.1): the documents and the
    *  doctypes a page makes, each of the document asked. */
-  const implementationOf = (doc: Any): Any => ({
-    hasFeature: () => true,
-    // a document of its own, out of the one drawn: what a sanitizer
-    // parses markup into, whose scripts nothing runs
-    createHTMLDocument: (title?: Any) =>
-      madeBlank(
+  /** DOMImplementation (DOM 4.6): a document's, one object for it
+   *  (`[SameObject]`), which no page constructs. */
+  const IMPLEMENTATION_DOCUMENTS = new WeakMap<object, Any>();
+  let makingImplementation = false;
+  class DOMImplementation {
+    constructor() {
+      if (!makingImplementation) throw new TypeError('Illegal constructor');
+    }
+    hasFeature(): boolean {
+      return true;
+    }
+    createHTMLDocument(title?: Any): Any {
+      return madeBlank(
         wrap(
           Number(call('newDocument', title === undefined ? null : str(title))),
         ),
-      ),
+      );
+    }
     createDocumentType(name: Any, publicId: Any, systemId: Any): Any {
+      const doc = IMPLEMENTATION_DOCUMENTS.get(this);
+      if (!doc) throw new TypeError('Illegal invocation');
       const n = str(name);
       if (/[\t\n\f\r \0>]/.test(n)) {
         throw new DOMException(
@@ -40251,7 +40283,7 @@ export function installDom(
       return wrap(
         Number(call('createDoctype', n, str(publicId), str(systemId), doc._id)),
       );
-    },
+    }
     createDocument(namespace: Any, qualifiedName: Any, doctype?: Any): Any {
       const ns =
         namespace === null || namespace === undefined ? '' : str(namespace);
@@ -40277,8 +40309,29 @@ export function installDom(
       if (doctype) made.appendChild(doctype);
       if (root) made.appendChild(root);
       return madeBlank(made);
-    },
+    }
+  }
+  idlOperations(DOMImplementation, {
+    createDocumentType: 3,
+    createDocument: 2,
+    createHTMLDocument: 0,
+    hasFeature: 0,
   });
+  const implementations = new WeakMap<object, Any>();
+  const implementationOf = (doc: Any): Any => {
+    let made = implementations.get(doc);
+    if (!made) {
+      makingImplementation = true;
+      try {
+        made = new DOMImplementation();
+      } finally {
+        makingImplementation = false;
+      }
+      IMPLEMENTATION_DOCUMENTS.set(made, doc);
+      implementations.set(doc, made);
+    }
+    return made;
+  };
   /** Whether a document this realm holds is fully active (HTML 7.3.1): its
    *  own, or a frame's whose frame is connected, shows it, and is in a
    *  document that is. */
@@ -63365,8 +63418,15 @@ export function installDom(
    *  document's it is in now, which is the one the node the adoption moved
    *  takes, since it was out of its parent as it went. */
   const effectiveGlobalAround = (el: Any): Any => {
-    // the node an adoption moved was out of its parent as it went
-    const parent = call('adoptedAlone', el._id) === true ? null : el.parentNode;
+    // the node an adoption moved was out of its parent as it went, and
+    // what went with it had the parent it had then, wherever it is now
+    const under = Number(call('adoptedParent', el._id));
+    const parent =
+      call('adoptedAlone', el._id) === true
+        ? null
+        : under
+          ? wrap(under)
+          : el.parentNode;
     let registry: Any;
     if (parent instanceof Element) registry = registryOf(parent);
     else if (parent instanceof ShadowRoot) {
@@ -63431,7 +63491,10 @@ export function installDom(
         if (keep) registriesMatter = true;
         break;
       }
-      const parent = at.parentNode;
+      // what held it as an adoption took it, wherever it is now: its
+      // registry was settled then (DOM 4.5, "adopt")
+      const under = Number(call('adoptedParent', at._id));
+      const parent = under ? wrap(under) : at.parentNode;
       if (parent instanceof Element) {
         at = parent;
         continue;
@@ -68382,6 +68445,7 @@ export function installDom(
     Document: DocumentConstructor,
     HTMLDocument: Document,
     XMLDocument,
+    DOMImplementation,
     AbstractRange,
     Range,
     StaticRange,
@@ -73691,6 +73755,15 @@ export function installDom(
           target,
           trusted(
             new Event('selectstart', { bubbles: true, cancelable: true }),
+          ),
+        );
+      // a field's selection the user moved: at the field, bubbling, as a
+      // script's `setSelectionRange()` tells it (Selection API 4.1)
+      case 'selectionchange':
+        return dispatch(
+          target,
+          trusted(
+            new Event('selectionchange', { bubbles: true, composed: true }),
           ),
         );
       // text the user selected in a field (HTML 4.10.5.2.10)

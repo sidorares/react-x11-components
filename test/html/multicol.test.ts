@@ -4148,6 +4148,26 @@ test('what runs on out of a spanner in a multicol container the columns about it
   assert.deepStrictEqual([c.x, c.y, c.height], [50, 0, 100]);
 });
 
+test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
+  // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
+  // and multicol-table-cell-001: a cell is a block container, and its
+  // lines are set in its columns
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="c" style="display:table-cell;font:20px/1 monospace;' +
+      'column-count:3;column-gap:0;orphans:1;widows:1">P<br>A<br>S</div>',
+  );
+  const c = boxOf(view(node), 'c') as unknown as Box;
+  const lines = c.lines ?? [];
+  assert.deepStrictEqual(
+    lines.map((l) => l.y),
+    [0, 0, 0],
+    'side by side',
+  );
+  assert.ok(lines[0].x < lines[1].x && lines[1].x < lines[2].x, 'one a column');
+  assert.strictEqual(c.height, 20, 'one line tall');
+});
+
 test("a float that cannot break and does not fit what is left of its column goes to the next column's top", async () => {
   // CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/tall-float-
   // pushed-to-next-fragmentainer-003: the block it is in is cut where the
