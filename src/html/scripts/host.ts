@@ -5581,6 +5581,10 @@ export class DomHost {
 
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
+  /** Hands this realm the global of a frame beside its own, by its id in the
+   *  parent's document, where the two are of one origin-domain
+   *  (`ScriptRunner`, the `siblingGlobal` op). */
+  handSibling: ((id: number) => boolean) | null = null;
 
   /** The storage key a worker's thread was handed by its owner
    *  (`WorkerInit.storage`), which a worker has no frames to work out. */
@@ -15867,6 +15871,15 @@ export class DomHost {
         return frame instanceof Element
           ? this._parentFrames().indexOf(frame)
           : -1;
+      },
+    ],
+    // a frame beside this document's, by its id in the parent's document,
+    // whose realm is of this one's origin-domain: its global handed to this
+    // realm (`handSibling`), and false where it is none
+    [
+      'siblingGlobal',
+      function (op, a) {
+        return this.handSibling?.(Number(a)) ?? false;
       },
     ],
     [

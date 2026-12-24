@@ -74047,9 +74047,28 @@ export function installDom(
         preventExtensions: () => false,
       },
     );
-    proxiedFrames.set(made, null);
-    siblings.set(id, made);
-    return made;
+    // of this realm's origin-domain, its window itself, handed by the host
+    // at each reach (`siblingGlobal`), as `document.domain` can part the two
+    // or join them at any time (HTML 7.2.3.1): two frames of one origin
+    // behind a parent of another's reach each other (WPT's
+    // document_domain_access_details)
+    const stub = made;
+    const proxy: Any = windowProxy({
+      current: () => (call('siblingGlobal', id) === true ? handed() : null),
+      across: () => stub,
+      post: () => postAcross(SIBLING + id),
+      closed: () => false,
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value,
+      quiet: () => false,
+    });
+    proxiedFrames.set(stub, null);
+    proxiedFrames.set(proxy, null);
+    siblings.set(id, proxy);
+    return proxy;
   };
   /**
    * A window of another origin's that this realm reaches by a name the host

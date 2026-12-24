@@ -913,6 +913,17 @@ export class ScriptRunner {
         this.nestedFrame,
       );
       this.linkTop();
+      // a frame beside its own, of its origin-domain, behind a parent of
+      // another origin's: its global (`siblingOf`)
+      this.host.handSibling = (id) => {
+        const sibling = _link.parent.frameRealm(id);
+        return (
+          !!sibling &&
+          sibling !== this &&
+          this.host.sameOriginDomainWith(sibling.host) &&
+          this.engine.handOver(sibling.engine)
+        );
+      };
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
