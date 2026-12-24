@@ -2794,6 +2794,26 @@ test("a frame's document written and never closed goes where its window's locati
   assert.deepEqual(s.navigated, [], 'the page went nowhere');
 });
 
+test("a frame sent elsewhere while a script writes its document goes there, whatever the document's close() says after", async () => {
+  // WPT's throw-on-dynamic-markup-insertion-counter-construct opens its
+  // frame's window to another page from inside the writing: the written
+  // document's `load` took the count a navigation on its way checks, and
+  // `close()` dropped the navigation
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      onmessage = (e) => console.log('heard', e.data);
+      const w = document.getElementById('f').contentWindow;
+      const d = w.document;
+      d.open();
+      d.write('<p>written');
+      w.open('${FRAME}', '_self', '');
+      d.close();
+    `)}`,
+    { [FRAME]: script(`parent.postMessage('arrived', '*')`) },
+  );
+  assert.equal(await until(s, 'heard'), 'arrived');
+});
+
 test("a document's locks and broadcast channels are kept by its storage key, so a third party's are not its first-party pages'", () => {
   // WPT's web-locks/partitioned-web-locks and
   // webmessaging/broadcastchannel/cross-partition: both were by origin, and
