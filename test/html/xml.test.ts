@@ -111,6 +111,21 @@ test("an attr() names an attribute in ASCII's case in HTML, and as it is written
   ]);
 });
 
+test("a document type declaration's public ID needs a system literal after it", () => {
+  // XML 1.0, 4.2.2 (WPT's DOMParser-parseFromString-xml-doctype)
+  const strict = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"';
+  const body = '<html><div id="test"/></html>';
+  assert.equal(readProlog(`${strict}>${body}`).wellFormed, false);
+  assert.equal(readProlog(`${strict} "">${body}`).wellFormed, true);
+  assert.equal(readProlog(`${strict} "x">${body}`).wellFormed, true);
+  assert.equal(
+    readProlog(`<!DOCTYPE html SYSTEM "x">${body}`).wellFormed,
+    true,
+  );
+  assert.equal(readProlog(`<!DOCTYPE html SYSTEM>${body}`).wellFormed, false);
+  assert.equal(readProlog(`<!DOCTYPE html>${body}`).wellFormed, true);
+});
+
 test('an image or a media file served at the top is a document that shows it, of its type', async () => {
   // HTML 7.5.5 and 7.5.6 (WPT's read-media/pageload-image-in-popup): one
   // <img>, or one <video>, in the body, whatever the bytes read as text
