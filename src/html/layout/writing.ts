@@ -256,6 +256,11 @@ export function makeFrame(
   const stack: Box[] = [...intoFrame];
   while (stack.length) {
     const at = stack.pop()!;
+    // a box in the top layer is laid out against the viewport and drawn in
+    // the page's axes, wherever in the frame its element is, so it and what
+    // it holds keep the page's styles (WPT's dialog centering): turned, a
+    // dialog's width was its height
+    if (at.topLayer) continue;
     let own = turned.get(at.style);
     if (!own) {
       own = framedStyle(at.style, mode);
