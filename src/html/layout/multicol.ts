@@ -2526,10 +2526,16 @@ export function layoutColumns(
   // the row before's, which it would make taller
   const balanced =
     box.style.columnFill !== 'auto' || beforeSpanner || !Number.isFinite(limit);
+  // how far down the strip what is positioned in the row reached the last
+  // time, where it is balanced over that
+  let reached = 0;
   if (!filled && (!row || row.grid === null) && (balanced || row)) {
     const flow = strip;
     const index = stripReach.note(box, from, flow, balanced);
-    if (balanced) strip = Math.max(strip, stripReach.hintOf(box, index));
+    if (balanced) {
+      reached = stripReach.hintOf(box, index);
+      strip = Math.max(strip, reached);
+    }
   }
   if (filled) {
     // set in rows, above
@@ -2561,6 +2567,24 @@ export function layoutColumns(
       if (filled.starts.length <= columns.count && !filled.over) break;
       if (height >= limit || !Number.isFinite(filled.shortage)) break;
       height = Math.min(limit, height + filled.shortage);
+      filled = fill(groups, from, height, height >= limit, clones?.edges);
+    }
+    // and what is positioned has the columns there are to go on in after
+    // the flow: past the last the flow starts, it has that one's room and
+    // every empty one's, and where that is not as far as it reached, the
+    // columns are taller (WPT's css-break/out-of-flow-in-multicolumn-094:
+    // two boxes that cannot break, and one positioned after them, are two
+    // columns of 200px, not three of 150px)
+    for (let pass = 0; pass < 64 && reached > EPS; pass += 1) {
+      const used = Math.max(1, Math.min(columns.count, filled.tops.length));
+      const room =
+        filled.tops[used - 1] + height * (columns.count - used + 1) - from;
+      const short = reached - room;
+      if (short <= EPS || height >= limit) break;
+      height = Math.min(
+        limit,
+        height + Math.max(short / (columns.count - used + 1), 1 / 64),
+      );
       filled = fill(groups, from, height, height >= limit, clones?.edges);
     }
     columnHeight = height;
