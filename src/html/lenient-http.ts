@@ -243,9 +243,15 @@ export function parseFailed(error: unknown): boolean {
   return (
     cause?.name === 'HTTPParserError' ||
     // a 101 to a request that asked for no upgrade, which undici's client
-    // asserts it never meets (`assert(upgrade)`), and a browser reads
+    // asserts it never meets (`assert(upgrade)`), and a browser reads.
+    // Node 24's assertion says only `false == true`, so its stack, which
+    // names the parser's `onUpgrade`, is read as well
     (cause?.code === 'ERR_ASSERTION' &&
-      /\bupgrade\b/.test(String((cause as { message?: unknown }).message))) ||
+      /\bupgrade\b|\bonUpgrade\b/i.test(
+        `${String((cause as { message?: unknown }).message)}\n${String(
+          (cause as { stack?: unknown }).stack,
+        )}`,
+      )) ||
     cause?.code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' ||
     (typeof cause?.code === 'string' && cause.code.startsWith('HPE_'))
   );
