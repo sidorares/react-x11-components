@@ -15121,6 +15121,14 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // a root is the internals' only where its host was custom, or being
+      // made so, as it was attached (DOM 4.9, "attach a shadow root": its
+      // available to element internals), and a closed one attached before
+      // stays hidden from them after
+      const state = customOf.get(this)?.state;
+      if (state !== 'custom' && state !== 'precustomized') {
+        internalsUnavailable.add(root);
+      } else internalsUnavailable.delete(root);
       // what its slots are assigned is watched from now on, whether or not
       // a `slotchange` listener comes: one a constructor adds after it
       // gives the root its slots hears that change
@@ -63486,7 +63494,8 @@ export function installDom(
     }
     // the element's own, closed or open (HTML 4.13.7.4)
     get shadowRoot(): Any {
-      return wrap(Number(call('shadowRoot', this._el._id, true)));
+      const root = wrap(Number(call('shadowRoot', this._el._id, true)));
+      return root && internalsUnavailable.has(root) ? null : root;
     }
     get states(): Any {
       return this._states;
@@ -63637,6 +63646,9 @@ export function installDom(
   // default semantics, which no content attribute holds, each null until
   // a page sets it
   const internalsAria = new WeakMap<object, Map<string, Any>>();
+  /** The shadow roots `attachShadow` attached while their host was neither
+   *  custom nor being made so, which its internals do not reveal. */
+  const internalsUnavailable = new WeakSet<object>();
   const internalsAriaOf = (self: Any): Map<string, Any> => {
     if (!(self instanceof ElementInternals)) {
       throw new TypeError('Illegal invocation');
