@@ -2049,6 +2049,48 @@ test("a <filter>'s region is a tenth of the box past it each way, and nothing pa
   );
 });
 
+test("feOffset and feDropShadow move by the user space's turn, not its scale alone", () => {
+  // a user space turned half round about the box's middle: user (x, y) is
+  // device (100 - x, 100 - y), so the red user half is on the device right
+  const turned: FilterSpace = { ...SPACE, matrix: [-1, 0, 0, -1, 100, 100] };
+  for (const markup of [
+    '<filter id="f" color-interpolation-filters="sRGB"><feOffset dx="20"/></filter>',
+    '<filter id="f" color-interpolation-filters="sRGB"><feDropShadow dx="20" dy="0" stdDeviation="0" flood-color="blue"/></filter>',
+  ]) {
+    const { el, lookup } = filterIn(markup);
+    const compiled = compileFilter(el, turned, lookup);
+    assert.ok(compiled && compiled !== 'none');
+    const { x: rx, y: ry, width: W, height: H } = compiled.region;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const dx = x + rx;
+        const dy = y + ry;
+        if (dx < 0 || dx >= 100 || dy < 0 || dy >= 100) continue;
+        const i = (y * W + x) * 4;
+        if (dx >= 50) data[i] = 255;
+        else data[i + 1] = 128;
+        data[i + 3] = 255;
+      }
+    }
+    const out = runFilter(compiled, { width: W, height: H, data }).data;
+    const at = (x: number, y: number) => {
+      const i = ((y - ry) * W + (x - rx)) * 4;
+      return [...out.slice(i, i + 4)];
+    };
+    // 20 user units right is 20 device pixels left
+    if (markup.includes('feOffset')) {
+      // the red half reaches device 30
+      assert.deepStrictEqual(at(35, 50).slice(0, 2), [255, 0], markup);
+      assert.deepStrictEqual(at(25, 50).slice(0, 2), [0, 128], markup);
+    } else {
+      // the shadow falls past the box's left, and nothing past its right
+      assert.deepStrictEqual(at(-5, 50), [0, 0, 255, 255], markup);
+      assert.deepStrictEqual(at(105, 50), [0, 0, 0, 0], markup);
+    }
+  }
+});
+
 test('feFlood, feOffset and feColorMatrix, in sRGB and in linearRGB', () => {
   const flood = filtered(
     '<filter id="f" color-interpolation-filters="sRGB"><feFlood flood-color="rgb(0%, 100%, 50%)" flood-opacity=".5"/></filter>',

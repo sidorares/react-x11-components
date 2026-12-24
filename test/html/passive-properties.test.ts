@@ -14,6 +14,7 @@ import {
 } from '../../src/html/css/specified.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { mixPassive } from '../../src/html/css/passive-mix.js';
 import { mulberry32 } from '../mulberry32.js';
 import { scriptedPage } from './harness.js';
 
@@ -309,6 +310,52 @@ test('baseline-shift runs as a length, and adds onto the one under it', async ()
     // a keyword goes over half way
     ...['sub', '10px', '10px'],
   ]);
+});
+
+test('hyphenate-limit-chars runs each count as an integer, auto kept', async () => {
+  // CSS Text 4, 6.3, and WPT's hyphenate-limit-chars-interpolation: each
+  // count rounded as integers run, past the ends unclamped; a second left
+  // out is `auto` and a third the second, and a third the same as the
+  // second is left out of what it reads
+  const page = await scriptedPage(
+    `<div id="a"></div><script>
+    var a = document.getElementById('a');
+    var out = [];
+    [['5 1 2', '17 5 10'], ['auto 1 2', 'auto 5 10'], ['5', '17'],
+     ['5', 'auto']].forEach(function (pair) {
+      var anim = a.animate({ hyphenateLimitChars: pair },
+        { duration: 1000, fill: 'both' });
+      anim.pause();
+      [0, 0.25, 0.5, 0.75, 1].forEach(function (at) {
+        anim.currentTime = 1000 * at;
+        out.push(getComputedStyle(a).hyphenateLimitChars);
+      });
+      anim.cancel();
+    });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ...['5 1 2', '8 2 4', '11 3 6', '14 4 8', '17 5 10'],
+    ...['auto 1 2', 'auto 2 4', 'auto 3 6', 'auto 4 8', 'auto 5 10'],
+    ...['5 auto', '8 auto', '11 auto', '14 auto', '17 auto'],
+    // a number does not run to `auto`, and goes over half way
+    ...['5', '5', 'auto', 'auto', 'auto'],
+  ]);
+  // and past the ends, as an easing that overshoots takes them
+  const mix = (a: string, b: string, q: number) =>
+    mixPassive(
+      { 'hyphenate-limit-chars': a },
+      { 'hyphenate-limit-chars': b },
+      q,
+    )?.['hyphenate-limit-chars'];
+  assert.equal(mix('5 1 2', '17 5 10', -0.5), '-1 -1 -2');
+  assert.equal(mix('5 1 2', '17 5 10', -0.25), '2 0');
+  assert.equal(mix('5 1 2', '17 5 10', 1.5), '23 7 14');
+  assert.equal(mix('auto 1 2', 'auto 5 10', -0.25), 'auto 0');
+  assert.equal(mix('5', '17', -0.5), '-1 auto');
 });
 
 test('the offset properties compute to their lengths and percentages, and their angle in degrees', async () => {

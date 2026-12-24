@@ -196,7 +196,12 @@ export const DRIVER = `(function () {
     return post('accessibility', { path: path });
   }
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
-  internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
+  // an element in no document has no accessible name, as WebDriver's
+  // Get Computed Label answers it in Chrome (WPT's aria-element-reflection-labelledby)
+  internal.get_computed_label = function (el) {
+    if (!pathOf(el)) return Promise.resolve('');
+    return told(el).then(function (o) { return o.name; });
+  };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   // WebDriver's set storage access: another site's cookies blocked or
   // allowed for an origin under an embedding origin, either '*'
