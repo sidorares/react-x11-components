@@ -5641,12 +5641,16 @@ export function applyDeclaration(
 
     // --- generated content --------------------------------------------------
     case 'content': {
-      const parsed = parseContent(value, (text) => {
-        const image = imageSetOf(text, ctx);
-        if (image === undefined) return undefined;
-        const url = urlOf(image);
-        return url === null ? null : { url, density: densityOf(image) };
-      });
+      const parsed = parseContent(
+        value,
+        (text) => {
+          const image = imageSetOf(text, ctx);
+          if (image === undefined) return undefined;
+          const url = urlOf(image);
+          return url === null ? null : { url, density: densityOf(image) };
+        },
+        (text) => listGradient(text, ctx),
+      );
       if (parsed !== null) style.content = parsed;
       return;
     }
