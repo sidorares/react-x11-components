@@ -971,14 +971,12 @@ function Tab(props: {
         props.close?.();
         return true;
       },
+      // a reload is no step back: asked for as from the document that sent
+      // the window there, a cross-site one, it carried none of the
+      // document's strict cookies (WPT's cookies/samesite/*-reload)
       reload: () => {
         const entry = session.current;
-        load(
-          entry?.url ?? doc.baseUrl,
-          entry?.document,
-          undefined,
-          entry?.source,
-        );
+        load(entry?.url ?? doc.baseUrl, entry?.document);
       },
       // a step to an entry of a document the window keeps shows it again
       // as the session tells of it; to another document's, loads it
