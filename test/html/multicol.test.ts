@@ -1100,7 +1100,7 @@ test('a float that outlasts the flow beside it is cut where the column ends', as
   assert.deepStrictEqual(at(el, 'b', 'm'), [120, 0, 80, 40], 'and the box');
 });
 
-test('a float in an inline box, in a box that sets no lines, is balanced as the box's own', async () => {
+test('a float in an inline box, in a box that sets no lines, is balanced as one of the box', async () => {
   // WPT's css-multicol/multicol-fill-balance-035: a float 20px tall with
   // margins of 40px, its margin box 100px, in a span with nothing else in
   // it, in two balanced columns. The float cannot break, so the columns
