@@ -347,3 +347,97 @@ test('the stops and the widgets tell core’s accessibility tree what the handle
     page.result.unmount();
   },
 );
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a custom element’s internals name it by ariaLabelledByElements where it says nothing of its own',
+  async () => {
+    // HTML 4.13.7.6: the internals' elements are its default semantics,
+    // which its attribute, valid or not, and its own elements go over
+    // (WPT's custom-elements/element-internals-aria-element-reflection)
+    const page = await scriptedPage(
+      `<script>
+       customElements.define('my-x', class extends HTMLElement {
+         constructor() { super(); this.i = this.attachInternals(); }
+       });
+       </script>
+       <my-x id="plain"></my-x><my-x id="attr" aria-labelledby="b"></my-x>
+       <my-x id="bad" aria-labelledby="missing"></my-x><my-x id="own"></my-x>
+       <div id="a">From internals</div><div id="b">From attribute</div>
+       <div id="c">From the element</div>
+       <script>
+       for (const el of document.querySelectorAll('my-x')) {
+         el.i.ariaLabelledByElements = [document.getElementById('a')];
+       }
+       document.getElementById('own').ariaLabelledByElements = [document.getElementById('c')];
+       console.log('out ready');
+       </script>`,
+    );
+    await page.until('out');
+    let node: HtmlViewNode | null = null;
+    const find = (n: unknown): void => {
+      if (node) return;
+      if (n instanceof HtmlViewNode) node = n;
+      for (const c of (n as { children?: unknown[] }).children ?? []) find(c);
+    };
+    find((page.result as unknown as { windowNode: unknown }).windowNode);
+    const v = node as unknown as HtmlViewNode;
+    const named = (id: string) =>
+      v.accessibility(findById(v.document, id) as unknown as DocElement)?.name;
+    assert.deepStrictEqual(['plain', 'attr', 'bad', 'own'].map(named), [
+      'From internals',
+      'From attribute',
+      '',
+      'From the element',
+    ]);
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "the elements a page's script sets as ariaLabelledByElements name the element, while they are in its tree",
+  async () => {
+    // HTML 2.6.1, reflected element references (WPT's
+    // html/dom/aria-element-reflection-labelledby): the attribute they
+    // leave is '', which named nothing
+    const page = await scriptedPage(
+      `<input id="field"><span id="label">From the label</span>
+       <input id="later">
+       <script>
+       document.getElementById('field').ariaLabelledByElements =
+         [document.getElementById('label')];
+       var loose = document.createElement('span');
+       loose.textContent = 'Not in the document';
+       document.getElementById('later').ariaLabelledByElements = [loose];
+       console.log('out ready');
+       </script>`,
+    );
+    await page.until('out');
+    let node: HtmlViewNode | null = null;
+    const find = (n: unknown): void => {
+      if (node) return;
+      if (n instanceof HtmlViewNode) node = n;
+      for (const c of (n as { children?: unknown[] }).children ?? []) find(c);
+    };
+    find((page.result as unknown as { windowNode: unknown }).windowNode);
+    const v = node as unknown as HtmlViewNode;
+    const name = (id: string) =>
+      v.accessibility(findById(v.document, id) as unknown as DocElement)?.name;
+    assert.strictEqual(name('field'), 'From the label');
+    assert.strictEqual(name('later'), '');
+    page.result.unmount();
+  },
+);
+
+test("an image map's area is rendered as its map is, and a link where it has an href", async () => {
+  // the sheet's `area { display: none }` (HTML 15.3.1) is no hiding: an
+  // area is drawn by the image its map serves (HTML-AAM, WPT's
+  // html-aam/area-role)
+  assert.deepStrictEqual(
+    await mismatches(
+      '<map name="m"><area id="link" shape="rect" coords="0,0,15,15" href="#" alt="x" data-role="link">' +
+        '<area id="plain" shape="rect" coords="15,15,31,31" alt="x" data-role="generic"></map>' +
+        '<img usemap="#m" alt="x" style="width:32px;height:32px">',
+    ),
+    [],
+  );
+});
