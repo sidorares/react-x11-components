@@ -458,6 +458,24 @@ test('CSS.supports() is false for a property a style has not got, a value that i
   ]);
 });
 
+test('the CSS namespace object is `[object CSS]`, by an @@toStringTag of its own a page can change or delete', async () => {
+  // Web IDL 3.13: a namespace object's class string, configurable and not
+  // writable or enumerable (WPT's css/cssom/CSS-namespace-object-class-string)
+  const out = await inPage(
+    '<div></div>',
+    `const d = Object.getOwnPropertyDescriptor(CSS, Symbol.toStringTag);
+     const r = [d && [d.value, d.writable, d.enumerable, d.configurable], String(CSS)];
+     delete CSS[Symbol.toStringTag];
+     r.push(Object.prototype.toString.call(CSS));
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['CSS', false, false, true],
+    '[object CSS]',
+    '[object Object]',
+  ]);
+});
+
 test('CSS.supports() takes every property a browser knows and every colour a colour property takes', async () => {
   // a property nothing here draws is still one a page sets, and a WPT
   // interpolation test asks before anything else; a colour is held to a
@@ -852,6 +870,21 @@ test('a selector the cascade does not take makes no rule, and a ::-webkit- pseud
   ]);
 });
 
+test('a pseudo-element that is a function alone, written bare, makes no rule', async () => {
+  // `::part`, `::slotted` and `::highlight` take an argument (CSS Shadow
+  // Parts, CSS Scoping 1, CSS Highlight API 1): `::part {}` was a rule
+  // (WPT's css/cssom/invalid-pseudo-elements)
+  const out = await inPage(
+    '<style id="s">::part {} ::slotted {} ::highlight {} ::part(x) {} ::highlight(y) {}</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var r = Array.from(sheet.cssRules, function (rule) { return rule.selectorText; });
+     try { sheet.insertRule('::highlight {}', 0); r.push('in'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, ['::part(x)', '::highlight(y)', 'SyntaxError']);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands
@@ -923,6 +956,21 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
      return [at('a').order, at('a').flexGrow, at('b').order, at('c').order];`,
   );
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
+});
+
+test("a computed style's items are in lexicographical order, a vendor's after the standard ones", async () => {
+  // CSSOM 9; WPT's cssom/getComputedStyle-property-order
+  const out = await inPage(
+    '',
+    `var names = Array.from(getComputedStyle(document.documentElement));
+     var sorted = names.slice().sort(function (a, b) {
+       if ((a[0] === '-') !== (b[0] === '-')) return a[0] === '-' ? 1 : -1;
+       return a < b ? -1 : 1;
+     });
+     return [names.length > 100, names.join() === sorted.join(),
+       names.indexOf('display') > names.indexOf('color')];`,
+  );
+  assert.deepEqual(out, [true, true, true]);
 });
 
 test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {
@@ -1263,6 +1311,27 @@ test('all in a declaration block sets every property it covers, and reads as its
     ['', '', 'rtl'],
     ['initial', 'initial', 'direction: rtl; all: initial;'],
     ['', 'red', 'initial'],
+  ]);
+});
+
+test('insertRule refuses a selector whose namespace prefix the sheet does not declare', async () => {
+  // CSS Namespaces 3, 5: such a rule is invalid, and a sheet's parse drops
+  // it (WPT's css/cssom/at-namespace); `*|`, `|`, `|=` and a declared
+  // prefix stand
+  const out = await inPage(
+    '<style id="a">@namespace svg url(http://www.w3.org/2000/svg); div {}</style>',
+    `var a = document.getElementById('a').sheet;
+     function name(text) { try { a.insertRule(text, a.cssRules.length); return 'ok'; } catch (e) { return e.name; } }
+     return ['myhtml|div {}', '[x|a] {}', 'svg|rect {}', '*|div {}', '|div {}', '[a|=b] {}', '[title="a|b"] {}'].map(name);`,
+  );
+  assert.deepEqual(out, [
+    'SyntaxError',
+    'SyntaxError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
   ]);
 });
 

@@ -4157,6 +4157,25 @@ metric(
   },
 );
 
+test('what runs on out of a spanner in a multicol container the columns about it cut goes on in the columns after', async () => {
+  // WPT's css-multicol/spanner-fragmentation-004: the spanner's content
+  // past its own height is in the strip of the columns about the
+  // container, and goes on at the top of the next of them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:50px">' +
+      '<div style="height:100px"></div>' +
+      '<div id="c" style="height:100px"></div></div>' +
+      '<div style="column-span:all;height:10px"></div>' +
+      '<div style="height:80px"></div>' +
+      '</div></div>',
+  );
+  const c = boxOf(view(node), 'c');
+  assert.deepStrictEqual([c.x, c.y, c.height], [50, 0, 100]);
+});
+
 test("a table's cell with columns is a multicol container, as wide as its columns side by side", async () => {
   // CSS Multi-column 1, 2; WPT's css-multicol/table/table-cell-as-multicol
   // and multicol-table-cell-001: a cell is a block container, and its
