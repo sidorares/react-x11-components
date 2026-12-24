@@ -83,6 +83,7 @@ import {
   treeGeneration,
   treesChanged,
   isRootElement,
+  isDocumentElementOf,
   isXmlDocument,
   localNameOf,
   namespaceOf,
@@ -117,6 +118,12 @@ import {
   systemColorTable,
   usedColorScheme,
 } from './color.js';
+import {
+  VISITED_PAINT,
+  VISITED_STYLE,
+  visitedPaintStyle,
+  visitedSeen,
+} from './visited.js';
 import {
   asciiLower,
   escapeEnd,
@@ -6892,7 +6899,10 @@ export class Cascade {
             el.name.endsWith(':svg') ? tagOf(el) : typeNameOf(el),
       isHovered: (el: Element) => now.cascade._pointer.hovered.has(el),
       isActive: (el: Element) => now.cascade._pointer.active.has(el),
-      isVisited: () => false,
+      // true only in the pass that works out a visited style
+      // (`_withVisited`), and only of a link the host says is visited
+      isVisited: (el: Element) =>
+        now.cascade._visitedMode && el === now.cascade._visitedFor,
     };
     this._copyAdapter = {
       ...this._adapter,
@@ -9503,6 +9513,11 @@ export class Cascade {
     return key;
   }
 
+  /** An element that stands for another while it is matched, and that
+   *  other, which its rules' container queries are asked of: a cue's
+   *  object for its video (`cueNodeStyleFor`). */
+  private _containerStand: [Element, Element] | null = null;
+
   /** Whether a rule's `@container` blocks all hold for `el`: one query of
    *  each block's list. */
   private _containersHold(
@@ -9510,6 +9525,8 @@ export class Cascade {
     el: Element,
     self: boolean,
   ): boolean {
+    const stand = this._containerStand;
+    if (stand && stand[0] === el) el = stand[1];
     for (const queries of blocks) {
       let any = false;
       for (const query of queries) {
@@ -10253,18 +10270,93 @@ export class Cascade {
     parentKey: number,
     inFlexContainer: boolean,
   ): SharedStyle {
-    const shared = this._sharedStyleFor(
+    let shared = this._sharedStyleFor(
       el,
       parentStyle,
       parentKey,
       inFlexContainer,
     );
+    if (this.visitedLink) {
+      shared = this._withVisited(el, parentStyle, inFlexContainer, shared);
+    }
     if (!this.transitionScopes?.has(el)) return shared;
     // a transition's scope: its own style, and a key nothing else has
     const style = copyStyle(shared.style);
     style.viewTransitionScope = 'all';
     style.contain |= CONTAIN_LAYOUT;
     return { style, key: this._nextShareKey++ };
+  }
+
+  /**
+   * Which links the host says are visited (`HtmlProps.visitedLinks`), asked
+   * of an `<a>` or an `<area>` with an `href`, resolved. Null, which is the
+   * default, is none: no visited style is worked out at all.
+   */
+  visitedLink: ((el: Element) => boolean) | null = null;
+  /** Set while a visited style is worked out, which is the only time
+   *  `:visited` matches anything. */
+  private _visitedMode = false;
+  /** The one link `:visited` matches while it does: the nearest one at or
+   *  around the element styled, where it is visited, as Blink matches it.
+   *  A link around that one matches neither `:visited` nor `:link`. */
+  private _visitedFor: Element | null = null;
+  private _nearestLink(el: Element): Element | null {
+    for (let at: Element | null = el; at; at = flatParentOf(at)) {
+      const tag = tagOf(at);
+      if ((tag === 'a' || tag === 'area') && at.attribs.href !== undefined) {
+        return at;
+      }
+    }
+    return null;
+  }
+  private _isVisitedLink(el: Element): boolean {
+    const tag = tagOf(el);
+    return (
+      (tag === 'a' || tag === 'area') &&
+      el.attribs.href !== undefined &&
+      this.visitedLink !== null &&
+      this.visitedLink(el)
+    );
+  }
+
+  /**
+   * An element in a visited link, or one itself, with its visited style
+   * (`css/visited.ts`): worked out with `:visited` matching, from its
+   * parent's visited style, and kept beside a copy of its style that is its
+   * own, which no other element shares. Paint reads that style's colours
+   * and nothing else does.
+   */
+  private _withVisited(
+    el: Element,
+    parentStyle: ComputedStyle,
+    inFlexContainer: boolean,
+    shared: SharedStyle,
+  ): SharedStyle {
+    if (VISITED_STYLE.has(shared.style)) return shared;
+    const parentVisited = VISITED_STYLE.get(parentStyle);
+    if (!parentVisited && !this._isVisitedLink(el)) return shared;
+    let visited: ComputedStyle;
+    const link = this._nearestLink(el);
+    this._visitedMode = true;
+    this._visitedFor = link && this._isVisitedLink(link) ? link : null;
+    try {
+      visited = this._computeStyle(
+        el,
+        parentVisited ?? parentStyle,
+        inFlexContainer,
+        this._candidates(el),
+        true,
+        null,
+      );
+    } finally {
+      this._visitedMode = false;
+    }
+    const style = copyStyle(shared.style);
+    VISITED_STYLE.set(style, visited);
+    visitedSeen.any = true;
+    const paint = visitedPaintStyle(style, visited, copyStyle);
+    if (paint) VISITED_PAINT.set(style, paint);
+    return { style, key: shared.key };
   }
 
   private _sharedStyleFor(
@@ -11206,7 +11298,15 @@ export class Cascade {
     try {
       const index = this._pseudo['cue-node'];
       const candidates: Candidate[] = [];
-      if (index.size > 0) this._matchInto(index, node, candidates);
+      // the stand-in for the cue's object is in no tree, and its rule's
+      // container queries are the video's, as `::cue`'s are (WPT's
+      // container-for-cue)
+      this._containerStand = [node, el];
+      try {
+        if (index.size > 0) this._matchInto(index, node, candidates);
+      } finally {
+        this._containerStand = null;
+      }
       if (styles.length) this._embeddedInto(styles, node, false, candidates);
       candidates.sort(byCascade);
       return this._computeStyle(
@@ -11559,6 +11659,28 @@ export class Cascade {
    * is the highlight named `TARGET_TEXT`, which the UA sheet gives one.
    */
   highlightStyle(
+    el: Element,
+    style: ComputedStyle,
+    name: string,
+    parent: SelectionStyle | null,
+  ): SelectionStyle | null {
+    // a highlight is painted and read by nothing else, so a visited link's
+    // is its visited style's, `:visited` matching (`css/visited.ts`)
+    const visited = VISITED_STYLE.get(style);
+    if (!visited || this._visitedMode) {
+      return this._highlightStyle(el, style, name, parent);
+    }
+    const link = this._nearestLink(el);
+    this._visitedMode = true;
+    this._visitedFor = link && this._isVisitedLink(link) ? link : null;
+    try {
+      return this._highlightStyle(el, visited, name, parent);
+    } finally {
+      this._visitedMode = false;
+    }
+  }
+
+  private _highlightStyle(
     el: Element,
     style: ComputedStyle,
     name: string,
@@ -15680,7 +15802,11 @@ const PSEUDOS = {
   root: (el: Element) => {
     const parent = el.parent;
     if (parent && isTag(parent as Element)) return false;
-    return el.name === 'html' || isXmlDocument(parent);
+    return (
+      el.name === 'html' ||
+      isXmlDocument(parent) ||
+      (!!parent && isDocumentElementOf(el, parent))
+    );
   },
   // the top of a shadow tree, where `:host > .x`'s `.x` is (`readHost`)
   '-rx-top': (el: Element) => el.parent instanceof ShadowRoot,
@@ -16112,8 +16238,13 @@ function attributeIn(
   // one `setAttributeNS` gave a namespace and no prefix is kept under its
   // bare name (`ATTRIBUTE_SPACES`)
   if (!namespace) {
+    // an HTML element's is lowercased whatever the tree keeps, so
+    // `attr(RESULT)` is no attribute `setAttributeNS` kept as `RESULT`
+    // (WPT's attr-case-sensitivity-002); a drawing's keeps its case, its
+    // `viewBox` among it
     const key =
-      inXmlDocument(el!) || attribs[name] !== undefined
+      inXmlDocument(el!) ||
+      (attribs[name] !== undefined && namespaceOf(el!) !== HTML_NAMESPACE)
         ? name
         : asciiLower(name);
     const value = attribs[key];

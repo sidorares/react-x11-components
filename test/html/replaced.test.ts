@@ -42,6 +42,7 @@ import {
   boxOf,
   bytesApart,
   fillsOf,
+  drawnText,
   findById,
   h,
   metric,
@@ -7664,5 +7665,24 @@ metric(
         message: `at ${x}`,
       });
     }
+  },
+);
+
+metric(
+  'an element whose content is one gradient is replaced by it, and what it holds makes no boxes',
+  async () => {
+    // an image of no size of its own, drawn across the content box (CSS
+    // Content 3, 1; WPT's css-content/element-replacement-gradient)
+    const { result, node } = await render(
+      '<style>body{margin:0}#g{width:40px;height:20px;color:#ff0000;' +
+        'content:linear-gradient(#00ff00, #00ff00)}</style>' +
+        '<div id="g">text</div>',
+    );
+    const el = view(node);
+    const abs = (node as unknown as DrawnNode).abs;
+    await act();
+    await expectPixel(result.ctx, abs.x + 10, abs.y + 10, '#00ff00');
+    await expectPixel(result.ctx, abs.x + 30, abs.y + 10, '#00ff00');
+    assert.ok(!drawnText(el).includes('text'), 'its text makes no box');
   },
 );
