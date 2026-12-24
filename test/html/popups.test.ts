@@ -2175,6 +2175,33 @@ test('document.domain set by one of two documents of one origin takes back what 
   assert.equal(await s.until('joined'), 'victim-secret true');
 });
 
+test('document.domain set by the page takes its frame of its origin with no script of its own out of reach: its location, window and document', async () => {
+  // HTML 7.2.3.1, IsPlatformObjectSameOrigin, of a frame's document this
+  // realm runs (WPT's location- and windowproxy-prototype-setting-goes-
+  // cross-origin-domain)
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.src = '${APP}plain';
+      f.onload = () => {
+        const loc = frames[0].location;
+        const win = frames[0];
+        const before = Object.getPrototypeOf(loc) !== null && !!f.contentDocument;
+        document.domain = 'app.test';
+        let read;
+        try { read = win.document; } catch (e) { read = e.name; }
+        console.log(
+          'apart', before, Object.getPrototypeOf(loc), Object.getPrototypeOf(win),
+          f.contentDocument, read,
+        );
+      };
+      document.body.append(f);
+    `),
+    { [`${APP}plain`]: '<!doctype html><p>plain</p>' },
+  );
+  assert.equal(await s.until('apart'), 'true null null null SecurityError');
+});
+
 test("document.domain set by an opener is its about:blank popup's too, which it writes into as before", async () => {
   // a window's `about:blank` is of its creator's origin, the domain it set
   // and all (HTML 7.1.1), so a page that sets the domain and opens a window
