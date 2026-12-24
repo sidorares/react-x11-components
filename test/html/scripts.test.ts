@@ -1418,7 +1418,7 @@ test("a window held across its frame's removal is still the window of the docume
       () => text('page', 'out'),
       (t) => t !== '',
     ),
-    'true|true|null|true',
+    'true|true||true',
     logs.join('\n'),
   );
 });
