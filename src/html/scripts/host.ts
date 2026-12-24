@@ -23225,7 +23225,14 @@ export class DomHost {
         if (!scope.has(name)) scope.set(name, at.attribs[name]);
       }
     }
-    if (context instanceof Element && context.namespace !== undefined) {
+    // the default namespace in scope is the context's own where it has no
+    // prefix, and an ancestor's `xmlns` where it has one (DOM's "locate a
+    // namespace" for null): `html:span` under `xmlns="x"` reads `<b/>` as x's
+    if (
+      context instanceof Element &&
+      context.namespace !== undefined &&
+      !context.name.includes(':')
+    ) {
       scope.set('xmlns', namespaceOf(context));
     }
     const declared = [...scope]
