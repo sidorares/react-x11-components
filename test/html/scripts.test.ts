@@ -12202,6 +12202,37 @@ test("a frame's window's registry upgrades, makes and calls back the elements of
   );
 });
 
+test("a frame's window's registry is its document's, a new one once its initial about:blank is navigated away from", async () => {
+  // HTML 4.13.4: a document's custom element registry is its own, so the
+  // window a frame's initial about:blank shares with the document it goes
+  // to hands out another (WPT's custom-elements/registries/per-document)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var f = document.createElement("iframe"); document.body.append(f);' +
+      'var win = f.contentWindow, before = win.customElements;' +
+      'f.onload = function () {' +
+      '  var after = win.customElements;' +
+      '  document.getElementById("out").textContent = [after !== before, after === win.customElements, !!after].join("|"); };' +
+      'f.src = "x.html";' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: '<!doctype html><p>x</p>',
+      }),
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a custom element is connected and disconnected in whatever document it is put in', async () => {
   // DOM 4.2.3: "insert" calls back each custom element it connects, and
   // "remove" each it disconnects, in any document — one a page made with
