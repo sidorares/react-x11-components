@@ -2639,7 +2639,14 @@ options are selected goes through `setSelectedness`**, which keeps the
 defaults, deselects the rest of a drop-down and returns the change records to
 tell; written to `attribs.selected` directly, a page's `getAttribute` reads
 the choice and a reset leaves it. The realm asks the host what is selected
-(`selectedness`), never `hasAttribute('selected')`.
+(`selectedness`), never `hasAttribute('selected')`. **And `:checked` of an option is that selectedness**
+(`optionChecked`, through `CONTROL_PSEUDOS`): its attribute, or else a
+drop-down box's first enabled option where none is marked, kept once a tree,
+since the UA sheet asks `option:checked` of every option. css-select's own
+took the first of a select's own children wherever it had no `multiple`,
+which drew a list box's first row selected and no option a `<div>` wraps.
+**Anything that answers whether an option is selected for a selector goes
+through `optionChecked`.**
 
 **A `<selectedcontent>` is a copy the host and the parser make by one rule**
 (`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
@@ -2652,7 +2659,12 @@ an option's `selected`, a reset, and what resets selectedness (`size`,
 `multiple`, `disabled`); a tree change updates them only where it brought a
 selectedcontent or moved which option is selected (`selectionMoved`), and a
 removal waits for the page's next op (`_selectedPending`), which stands in
-for HTML's microtask. **Anything new that changes which option is selected
+for HTML's microtask. An insert's update is at the post-connection steps of
+what brought it, the selectedcontent or else the option (`_selectedAtSteps`,
+run in `_connected`'s loop), so a script put in before it reads the copy as
+it was: **an insert path that calls `_childList` sets `_selectedAtSteps`
+before it and calls `_connected` after**, or the copy is made before any
+script in it runs. **Anything new that changes which option is selected
 updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
 of a customizable select shows the option before. None of it runs before a
 `<selectedcontent>` is made in the process (`anySelectedContent`).
@@ -2881,6 +2893,10 @@ an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
 picker that shuts with the focus in it gives it back to its select. The
 option has no stop yet as the picker opens, so the focus is owed to it
 (`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
+**A press on the picker itself, and not on an option in it, shuts nothing**
+(`pressableAt`'s `inside`, through `pseudoAtPoint`'s `'picker'`): the picker
+box is generated from the select, so the point is the select's, and its
+release toggled the picker as a press on the button does.
 **An auto popover or a dialog a page shows shuts the picker that is down**
 (HTML's "hide all popovers until", which a customizable select's picker is
 one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
@@ -2916,6 +2932,11 @@ Chromium and not off its sheet** (`rangeLook`, `ownThickness`): a thumb has no
 left a range at `appearance: none` with no thumb, and a range at `appearance:
 auto` draws no border or background of the page's (`themed` in `paint.ts`). Put
 a page beside Chromium's before changing either.
+A range with a `list` draws its ticks itself, under the slider and pressing
+nothing (`ticksOf`), wrapping `<Slider>` in a box only where there is one, so
+a range with no list is the slider alone. They are read as the widget renders:
+**anything new that has to show a change to the `<datalist>` at once asks for
+the range's render**, which a change of the list does not do yet.
 
 **A date or a time input is a row of segments and a picker, and the form
 holds its value** (`date-fields.ts`, `date-picker.ts`). The segments are a
@@ -2956,7 +2977,8 @@ none, and a frame that moved one repainted nothing.
 **An element whose `content` is one image is a replaced box of that image**
 (`replacingImage`, CSS Content 3, 1), an `<img>` as much as a `<div>`, and
 what it holds makes no boxes; a control, a frame and a drawing keep what they
-are, as Blink's do. Its image is in `CONTENT_IMAGES`, as a generated one's
+are, as Blink's do, but for an image button, which Blink lays out as the image
+it shows. Its image is in `CONTENT_IMAGES`, as a generated one's
 is, and is asked for and built again as it arrives through `contentImages`.
 So **anything that finds what a replaced image box shows asks
 `CONTENT_IMAGES` before the element's own source**, or an `<img>` replaced by
@@ -5215,6 +5237,11 @@ over. Its `display` is `inline` inside and `block` outside, as
 Chrome answers, and an outside one's size is its box's, `auto` where it has
 none. **A pseudo-element a page may name to `getComputedStyle` joins
 `computedPseudo`**, or the host hands the element's own style back for it.
+A customizable select's `::checkmark` and `::picker-icon` are among them, read
+through `selectPartStyleFor` with their animations running, and they are
+targets of a script's effects (`ScriptPseudo`, the facade's `_hostEffect`):
+**a pseudo-element a script may animate is named in both**, or its effect is
+handed to nothing.
 **What a marker's rules and animations set is what applies to a marker**
 (`markerTakes`, Chromium's `valid_for_marker`): anything new a marker is drawn
 by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
@@ -8256,6 +8283,13 @@ closes a way out a DOM binding opens by accident:
   goes on up the same way.** And a window a frame's realm finds by name is
   linked to it there, as `topOpener` links its top's opener (`find`), or a
   window of its own origin reads as one of another.
+- **A URL a frame's `Location` is sent to resolves against the document
+  whose script sends it** (`frameLocationOf`'s `go`, HTML 7.2.4), never the
+  frame's own address. That is `entryDocument()`, which is the frame's
+  document where a frame's script runs in this realm (`__frameScript`,
+  `runInFrame`, a handler of one of its elements): **anything new that runs
+  a frame's script here sets `entryFrameDocument` around it**, or a
+  `location.href = '#a'` in it goes to the page's address.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
@@ -8829,7 +8863,11 @@ scroll at a document's load does not yet.
   traversal, where it is not the one it shows: the page keeps no session for
   it, and skipped, a step back left the frame where it was. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
-  `history.length` above it does not count it. And **a document that goes to
+  `history.length` above it does not count it. A step in its document reaches
+  the realm above a task later, so a realm linked to it is told at once that
+  one is coming (`__frameStepComing`), which its `history.length` counts for
+  that task: a page that set its frame's hash read the length before the step.
+  And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
   navigation planned as a task holds the load until it has run
@@ -8871,6 +8909,18 @@ scroll at a document's load does not yet.
   copies and a traversal reads, so **anything that makes a session record
   of an entry keeps `manual`** (`sessionRecordOf`, `seedEntry`,
   `writeSession`), or a page's `manual` comes back `auto` from a step.
+  What a document's controls hold that their markup does not is its
+  entries' too (`SessionEntry.form`, HTML 7.4.1's persisted user state),
+  written to every entry of the document as it leaves for another
+  (`keepFormState`, from `planAway` and the page's `go`, and from the
+  session's `leaving` as the host's own step goes) and put back by a
+  document a traversal made again as it first turns `interactive`
+  (`restoreFormState`), through the controls' setters, which tell no
+  `input` and no `change`. So **anything new that sends the page's
+  document away calls `keepFormState` first**, and **anything that makes
+  a session record keeps `form`** as it keeps `manual`, and **a step the
+  session takes to another document tells the shown one `leaving` before
+  anything else**, while its writes are still taken.
   A frame's initial `about:blank` has its
   Navigation API disabled (`ctx.disabled`), where `navigation.reload()`
   does nothing, so **a `location` reloads through the API only where it is
@@ -10288,7 +10338,9 @@ not before. Three things are load-bearing:
   refused one's) is in `_ownPages`, which no page's policies reach.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
-  was read as a URL and lost its method and body (`requestIn`). Anything new
+  was read as a URL and lost its method and body (`requestIn`), and a file
+  input's `files` refused the page's `FileList`, which it now asks by its
+  tag, its `item` and its `length`. Anything new
   that takes a platform object from a linked realm asks by what it holds.
 - **A change is told to the `<Html>` that draws its document, whichever
   realm made it** (`_tell`, `DomShared.changes`). What a realm's
@@ -13706,6 +13758,14 @@ content goes on to its template through `CONTENT_HOSTS`**, as the
 pre-insert check does (DOM's host-including inclusive ancestor): stopping at
 the content, it let a page put a template's ancestor in its content, and
 every walk down that tree went round for good.
+The content's node document is its template's document's inert template
+document (`_inertDocumentOf`, HTML 4.12.3), which has no registry, and a
+template adopted into another document takes its content to that one's
+(`_adopt`). So **a shadow root's registry that is null for want of a
+document's is not kept** (`shadowRegistryOf`, a copy's in `pinCopies`): one a
+declarative root in a template's content was made with takes the global one
+of the document it is adopted into, where one its template or `attachShadow`
+said null of stays null.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
@@ -15002,6 +15062,10 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  A box in the top layer, and what it holds, is not turned, wherever in the
+  frame its element is (`makeFrame`'s walk): it is laid out against the
+  viewport and drawn in the page's axes, and turned, a modal dialog's width
+  was its height.
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten
