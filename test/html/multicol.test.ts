@@ -3539,6 +3539,25 @@ test('a grid in columns goes where Chromium has it: under cloned edges, in rows 
   assert.deepStrictEqual(wrong, []);
 });
 
+test("a multicol fieldset's legend is in its border, and in none of its columns", async () => {
+  // WPT's css-multicol/multicol-span-all-fieldset-001: the columns are of
+  // what the fieldset holds under its legend, as Blink sets them
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<fieldset style="column-count:3;width:400px">' +
+      '<legend id="l">Legend</legend>' +
+      '<div id="a">block1</div><div>block2</div>' +
+      '<h3 style="column-span:all">spanner</h3><div>block3</div></fieldset>',
+  );
+  const el = view(node);
+  const l = boxOf(el, 'l');
+  const a = boxOf(el, 'a');
+  assert.strictEqual(l.y, 0, 'the legend on the border');
+  assert.ok(l.width < a.width, 'as wide as its text');
+  assert.strictEqual(a.x, l.x, 'block1 in the first column');
+  assert.ok(a.y >= l.y + l.height, 'under the legend');
+});
+
 test('a grid in columns with an item of any kind in a row a column ends inside is laid out, and the document after it', async () => {
   // an item that goes whole was placed across its row's columns, its lines
   // looked up where none were gathered: that threw, and left the document
