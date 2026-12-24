@@ -8492,6 +8492,19 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test('a value a script throws uncaught, no error and so no stack, is reported at the document, never at a file of the host', async () => {
+  // WPT's window-onerror-runtime-error-throw
+  const doc = await hosted(
+    '<p id=out></p><script>onerror = function (m, url) { document.getElementById("out").textContent = m + "|" + url; };</script>' +
+      '<script>throw "bar";</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    `Uncaught bar|${PAGE}`,
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
