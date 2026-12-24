@@ -2412,6 +2412,54 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
+test("a sandboxed frame of the page's origin may not send the top window anywhere through its location", async () => {
+  // HTML 7.4.2.1, "allowed by sandboxing to navigate": the frame holds the
+  // page's own `location`, whose setter runs in the page's realm (WPT's
+  // iframe_sandbox_navigate_other_frame_popup, the same check)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe sandbox="allow-scripts allow-same-origin" src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      'f.html':
+        '<script>try { top.location.href = "b.html"; parent.postMessage("went", "*"); } catch (e) { parent.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
+    logs.join('\n'),
+  );
+});
+
+test('a sandboxed frame below a frame may not send the top window anywhere', async () => {
+  // HTML 7.4.2.1: its flags hold it whatever its depth (WPT's
+  // sandbox-top-navigation-grandchild-sandboxed)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      'f.html': '<iframe sandbox="allow-scripts" src="g.html"></iframe>',
+      'g.html':
+        '<script>try { top.location.href = "b.html"; top.postMessage("went", "*"); } catch (e) { top.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
+    logs.join('\n'),
+  );
+});
+
 test('document.open erases the listeners and handlers of what the document holds', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +

@@ -528,6 +528,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'sandboxRefusesNavigation',
     'gpu',
     'codec',
     'info',
@@ -62588,6 +62589,14 @@ export function installDom(
    *  is where one goes while the document still loads (HTML 7.2.4,
    *  "Location-object navigate"; nothing here has transient activation). */
   const navigateDocument = (url: string, replace: boolean): void => {
+    // a sandboxed frame of this origin's may not send this window anywhere
+    // but as its flags let it (HTML 7.4.2.2, "navigate", step 5)
+    if (call('sandboxRefusesNavigation') === true) {
+      throw new DOMException(
+        `Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '${url}'.`,
+        'SecurityError',
+      );
+    }
     const s = pageSession.session;
     // a document not yet completely loaded replaces, but where a user just
     // acted (HTML 7.2.4, "Location-object navigate")

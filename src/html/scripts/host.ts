@@ -13427,6 +13427,32 @@ export class DomHost {
         return origin !== 'null' && origin === entry._origin();
       },
     ],
+    // whether the realm whose code is running may not send this window
+    // somewhere (HTML 7.4.2.1, "allowed by sandboxing to navigate"): one
+    // with the sandboxed navigation flag may navigate itself, what is in it,
+    // its top as its flags let it, and a window it opened, its one permitted
+    // sandboxed navigator. A frame of this origin holds this realm's own
+    // `location`, which runs here
+    [
+      'sandboxRefusesNavigation',
+      function (op, a, b, c, d) {
+        const running = incumbentEntries();
+        const by = running && ENTRY_HOSTS.get(running);
+        if (!by || by === this || by._disposed) return false;
+        if (!(by.sandbox & SB_NAVIGATION)) return false;
+        for (let at = this.frameParent; at; at = at.frameParent) {
+          if (at === by) return false;
+        }
+        let top: DomHost = by;
+        while (top.frameParent) top = top.frameParent;
+        if (top === this) {
+          const gesture = by.entries?.call('__windowActivation', null) === true;
+          return !by.mayNavigateTop(gesture);
+        }
+        if (!this.frameParent && this.windows?.openedBy() === by) return false;
+        return true;
+      },
+    ],
     // what `document.domain` reads: the domain it was set to, else its
     // origin's host, and '' for an opaque origin (HTML 7.5.2)
     [
@@ -16321,10 +16347,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
-        if (!parent || parent.frameParent || /^javascript:/i.test(to)) {
+        if (!parent || /^javascript:/i.test(to)) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        // a frame deeper down is held to its flags as one under the top is
+        // (WPT's sandbox-top-navigation-grandchild-sandboxed), and sends the
+        // top nowhere yet
+        if (parent.frameParent) {
+          if (!this.mayNavigateTop(gesture)) {
+            throw new DomError(
+              'SecurityError',
+              `Blocked a frame from navigating the top window to '${to}'.`,
+            );
+          }
           return null;
         }
-        const gesture = this.entries?.call('__windowActivation', null) === true;
         // with no gesture behind it, a frame of another origin's busts the
         // frame it is in only to that frame's own origin, as Chrome and
         // Safari let it, and never to another site (WPT's

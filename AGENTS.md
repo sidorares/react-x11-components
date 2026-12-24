@@ -8652,6 +8652,14 @@ closes a way out a DOM binding opens by accident:
   read from the response before it is parsed, in `_refusedFraming`, of each
   document around it (`_ancestorOrigins`): **anything new that shows a response
   in a frame goes through it.**
+- **A sandboxed frame of a window's origin holds that window's own `location`**,
+  whose setter runs in the window's realm, so the window asks the host whether
+  the realm whose code is running may navigate it (`sandboxRefusesNavigation`,
+  HTML 7.4.2.1): itself, what is in it, its top as its flags let it, and a
+  window it opened (`Popup.openedBy`). **Anything new by which another realm's
+  code navigates this one's window asks it**, as `navigateDocument` does. A
+  frame below a frame is held to its flags in `navigateTop` too, which sends
+  the top nowhere from there yet.
 - **A window with flags is never a tab** (`openApart`, `_openTab`). A tab is
   the host's, and `navigate(url, 'tab')` carries nothing of the document that
   asked, so a sandbox whose windows were tabs had left its sandbox: a
