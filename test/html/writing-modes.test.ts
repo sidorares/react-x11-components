@@ -2985,3 +2985,13 @@ metric(
     assert.strictEqual(hitAtMiddleOf(el, 'under'), 'over');
   },
 );
+
+test("a blockquote's text is the colour of what holds it", async () => {
+  // the palette's rule beside it, and no colour of the sheet's (WPT's
+  // CSS2 c71-fwd-parsing-002)
+  const { node } = await render(
+    '<div style="color:rgb(0, 128, 0)"><blockquote id="q">a</blockquote></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(computed(el, 'q').color, 'rgb(0, 128, 0)');
+});
