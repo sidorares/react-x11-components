@@ -1372,7 +1372,9 @@ test("a frame's window and location members refuse what is not theirs, and the p
       ' name(function () { return Object.create(w.location).href; }),' +
       " name(function () { Reflect.set(w.location, 'href', '#a', {}); })," +
       ' name(function () { w.location.href = Symbol(); }));' +
-      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, '#b');" +
+      // resolved against the page, the setting script's document, so it
+      // names the frame's own document to be a fragment navigation of it
+      "Object.getOwnPropertyDescriptor(window, 'location').set.call(w, 'f.html#b');" +
       'r.push(w.location.hash, location.hash);' +
       "document.getElementById('out').textContent = r.join('|')\"></iframe>",
     { 'f.html': '<p>f</p>' },
