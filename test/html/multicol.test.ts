@@ -1394,6 +1394,34 @@ metric(
   },
 );
 
+test('what is positioned in a spanner of a multicol container the columns about it cut is laid out against its whole containing block and cut by those columns', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-077 to -080: the spanner is
+  // cut at the outer column's foot, 60px in the first and 100px in the
+  // second, and what is positioned in it, of its full 160px, with it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;height:100px;width:100px;column-fill:auto;' +
+      'column-gap:0"><div style="height:40px"></div>' +
+      '<div style="columns:2;width:50px;column-fill:auto;column-gap:0">' +
+      '<div style="position:relative;column-span:all;height:160px">' +
+      '<div id="a" style="position:absolute;top:0;bottom:0;width:50px">' +
+      '</div></div></div></div>',
+  );
+  const a = boxOf(view(node), 'a');
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(a as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 40, 50, 60],
+      [50, 0, 50, 100],
+    ],
+  );
+});
+
 test('what is positioned in a box that spans the columns, and in nothing in it, is positioned in the container', async () => {
   // CSS Multi-column 1, 6: a spanner's containing block is the multicol
   // container, past the boxes it is laid out through; and its offset
