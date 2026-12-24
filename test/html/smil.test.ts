@@ -224,6 +224,20 @@ test('seeking tells what began and ended, and nothing it passed over', async () 
   assert.deepEqual(out, ['b beginEvent', '|', 'b endEvent', 'a beginEvent']);
 });
 
+test('a repeatCount past what a double holds is unspecified, and the animation ends', async () => {
+  const out = await atLoad(
+    `<rect width="10" height="10">
+       <animate id="a" attributeName="width" from="10" to="20" dur="1s" fill="freeze" repeatCount="1${'0'.repeat(310)}"/>
+     </rect>`,
+    `var seen = [];
+     $('a').addEventListener('endEvent', function () { seen.push('end'); });
+     var wait = function () { return new Promise(function (go) { setTimeout(go, 50); }); };
+     at(0.5);
+     return wait().then(function () { at(5); return wait(); }).then(function () { return seen; });`,
+  );
+  assert.deepEqual(out, ['end']);
+});
+
 test('the timing methods answer for the interval', async () => {
   const out = await atLoad(
     `<rect><animate id="a" attributeName="x" from="0" to="10" begin="2s" dur="3s"/></rect>`,
