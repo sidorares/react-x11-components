@@ -3219,6 +3219,18 @@ timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
 whose request would have to outlive the document, and a page in a tab the
 host puts behind another, which stays `visible`.
 
+**A step back to a document made again puts back what its controls
+held** (HTML 7.4.1, "persisted user state").
+As the page's document leaves for another, what each control holds that
+its markup does not goes with its entries: a field's text, a range's
+value, a box's or a radio button's check, a select's choice.
+A document a traversal makes again takes it back as its parse ends, and
+no `input` or `change` is told of it.
+A step the host takes itself, by `session.go`, keeps them as well: the
+session tells the document shown before it goes.
+A password, a file, a hidden input, a button and a control whose
+`autocomplete` is `off` are not kept.
+
 **A session with a back-forward cache keeps the documents a tab left, and
 a step back shows one again as it was** (HTML 7.4.1, "bfcache"). Made with
 `new HtmlSessionHistory(undefined, { backForwardCache: n })`, a session

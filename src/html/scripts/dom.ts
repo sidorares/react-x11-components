@@ -58672,6 +58672,11 @@ export function installDom(
      *  replace copies it, and a traversal to the entry restores where it was
      *  scrolled to only where it is `auto`. A new document's is `auto`. */
     manual?: boolean;
+    /** What its document's controls held that their markup did not as the
+     *  document left it, serialized (HTML 7.4.1, "persisted user state";
+     *  `persistedFormState`): a traversal back to a document made again
+     *  restores it. Every entry of the document holds the same. */
+    form?: string;
     /** An entry of another document's, which the host's session holds
      *  beside this document's (`HtmlSessionHistory`): going to it is
      *  going to that document. */
@@ -58733,6 +58738,9 @@ export function installDom(
     /** Where the document is scrolled to, and a scroll of it. */
     scroll(): [number, number];
     scrollTo(x: number, y: number): void;
+    /** What the document's controls hold that their markup does not
+     *  (`persistedFormState`), where the session keeps it. */
+    form?(): string | undefined;
     /** What makes the document's entries and events disabled besides not
      *  being fully active (`entriesDisabled`): being its frame's initial
      *  `about:blank`, or of an opaque origin. Absent, false. */
@@ -58892,6 +58900,14 @@ export function installDom(
     }
     return s.entries.slice(lo, hi + 1);
   };
+  /** What a document's controls hold that their markup does not, kept
+   *  with each of its entries as it leaves them for another document (HTML
+   *  7.4.1, "persisted user state"), where the session is the host's. */
+  const keepFormState = (s: Session): void => {
+    if (!s.host || !s.ctx.form) return;
+    const form = s.ctx.form();
+    for (const e of s.entries) if (!e.other) e.form = form;
+  };
   /** The session changed: the host's is told what it holds now, where it
    *  is the host's. */
   const persist = (s: Session): void => {
@@ -58906,6 +58922,7 @@ export function installDom(
   ): void => {
     if (!s.host) return;
     currentOf(s).scroll = s.ctx.scroll();
+    keepFormState(s);
     persist(s);
     s.ctx.plan?.(plan);
   };
@@ -61863,6 +61880,7 @@ export function installDom(
       ? [Number(r.scroll[0]) || 0, Number(r.scroll[1]) || 0]
       : undefined,
     ...(r.manual === true ? { manual: true } : {}),
+    ...(typeof r.form === 'string' ? { form: r.form } : {}),
     other: !mine,
     // what the document that left it said of its URL (`HtmlSessionHistory`)
     hidesUrl: !mine && r.hidesUrl === true,
@@ -61884,6 +61902,7 @@ export function installDom(
     navState: e.navState ?? null,
     scroll: e.scroll ?? null,
     ...(e.manual ? { manual: true } : {}),
+    ...(e.form !== undefined ? { form: e.form } : {}),
     mine: !e.other,
   });
 
@@ -62079,6 +62098,105 @@ export function installDom(
   const ownOpen = Document.prototype.open;
   const ownWrite = Document.prototype.write;
   const ownClose = Document.prototype.close;
+  /** The controls whose state a session entry keeps (HTML 7.4.1,
+   *  "persisted user state"), each with a key that finds it again in the
+   *  document made again: its tag, its type, its name and its place among
+   *  the controls alike. No password, file, hidden input or button. */
+  const PERSIST_SKIPPED = new Set([
+    'password',
+    'file',
+    'hidden',
+    'submit',
+    'reset',
+    'button',
+    'image',
+  ]);
+  const persistedControls = (doc: Any): [string, Any][] => {
+    const seen = new Map<string, number>();
+    const out: [string, Any][] = [];
+    for (const el of Array.from(
+      doc.querySelectorAll('input, textarea, select') as Iterable<Any>,
+    )) {
+      if (el.namespaceURI !== HTML_NS) continue;
+      const type = el.localName === 'input' ? str(el.type) : '';
+      if (PERSIST_SKIPPED.has(type)) continue;
+      const kind = `${el.localName}\u0001${type}\u0001${str(el.getAttribute('name') ?? '')}`;
+      const n = seen.get(kind) ?? 0;
+      seen.set(kind, n + 1);
+      out.push([`${kind}\u0001${n}`, el]);
+    }
+    return out;
+  };
+  /** Whether a control's autofill field name is `off`, its own or its
+   *  form's: its state is no entry's to keep (HTML 4.10.18.7.1). */
+  const autocompleteOff = (el: Any): boolean => {
+    const own = str(el.getAttribute('autocomplete') ?? '')
+      .trim()
+      .toLowerCase();
+    if (own) return own === 'off';
+    const form = el.form;
+    return (
+      !!form &&
+      str(form.getAttribute('autocomplete') ?? '')
+        .trim()
+        .toLowerCase() === 'off'
+    );
+  };
+  /** What a document's controls hold that their markup does not, as JSON,
+   *  or undefined where none holds anything of its own. */
+  const persistedFormState = (doc: Any): string | undefined => {
+    const state: Record<string, Any> = {};
+    let any = false;
+    for (const [key, el] of persistedControls(doc)) {
+      if (autocompleteOff(el)) continue;
+      if (el.localName === 'select') {
+        const options = Array.from(el.options as Iterable<Any>);
+        if (options.some((o) => !!o.selected !== !!o.defaultSelected)) {
+          state[key] = {
+            s: options.flatMap((o, i) => (o.selected ? [i] : [])),
+          };
+          any = true;
+        }
+      } else if (el.type === 'checkbox' || el.type === 'radio') {
+        if (!!el.checked !== !!el.defaultChecked) {
+          state[key] = { c: !!el.checked };
+          any = true;
+        }
+      } else if (str(el.value) !== str(el.defaultValue)) {
+        state[key] = { v: str(el.value) };
+        any = true;
+      }
+    }
+    return any ? JSON.stringify(state) : undefined;
+  };
+  /** The state the entry kept put back where a traversal made the
+   *  document again, through the controls' own setters, which tell no
+   *  `input` and no `change`. */
+  const restoreFormState = (): void => {
+    const s = pageSession.session;
+    if (!s.host || s.arrived?.type !== 'traverse') return;
+    const json = currentOf(s).form;
+    if (!json) return;
+    let state: Record<string, Any>;
+    try {
+      state = JSON.parse(json);
+    } catch {
+      return;
+    }
+    for (const [key, el] of persistedControls(document)) {
+      const kept = state[key];
+      if (!kept || autocompleteOff(el)) continue;
+      if (el.localName === 'select') {
+        if (!Array.isArray(kept.s)) continue;
+        if (el.multiple) {
+          Array.from(el.options as Iterable<Any>).forEach(
+            (o, i) => (o.selected = kept.s.includes(i)),
+          );
+        } else el.selectedIndex = kept.s.length ? Number(kept.s[0]) : -1;
+      } else if ('c' in kept) el.checked = !!kept.c;
+      else if ('v' in kept) el.value = str(kept.v);
+    }
+  };
   /** The host's session the document was shown in, where it keeps one
    *  (`HtmlSessionHistory`), as JSON: null where it keeps none. */
   const hostSession = ((): Any => {
@@ -62152,13 +62270,21 @@ export function installDom(
         call('reload');
       },
       go: (delta) => {
-        if (unloadAllowed(document, windowTarget)) call('go', delta);
+        if (!unloadAllowed(document, windowTarget)) return;
+        keepFormState(pageSession.session);
+        persist(pageSession.session);
+        call('go', delta);
       },
       scroll: () => [Number(G.scrollX) || 0, Number(G.scrollY) || 0],
       scrollTo: (x, y) => G.scrollTo?.(x, y),
+      form: () => persistedFormState(document),
       // the host's session, where it keeps one across documents
       plan: (plan) => void call('sessionPlan', JSON.stringify(plan)),
-      traverseAway: (delta) => void call('go', delta),
+      traverseAway: (delta) => {
+        keepFormState(pageSession.session);
+        persist(pageSession.session);
+        call('go', delta);
+      },
       changed: (s) =>
         void call(
           'sessionWrite',
@@ -74584,6 +74710,10 @@ export function installDom(
     // it: what autofocus does not take the focus from, even once it is
     // taken out (`DomHost._autofocusFlush`)
     if (state === 'interactive' && !told) call('noteTarget');
+    // what its controls held as it was left, where a traversal made the
+    // document again (HTML 7.4.1, "persisted user state"): the parse has
+    // made every control, and nothing is told of it
+    if (state === 'interactive' && !told) restoreFormState();
     // the markup's `<track>`s are its media elements' text tracks, chosen
     // and loaded as the selection has them
     if (state === 'interactive' && !told && textTracksOf) {
@@ -74826,6 +74956,12 @@ export function installDom(
     revealOwed = true;
     wantFrame();
     return true;
+  });
+  // a step the host takes to another document: what the controls hold
+  // goes with the document's entries (`keepFormState`)
+  entry('__keepFormState', () => {
+    keepFormState(pageSession.session);
+    persist(pageSession.session);
   });
   // the host goes to one of the document's own entries, as its Back and
   // Forward do (`HtmlSessionHistory.go`): as `history.go` would, by a
