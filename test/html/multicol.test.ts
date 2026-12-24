@@ -1385,6 +1385,19 @@ test('a block with a height of its own that spanners break takes in each row onl
   );
 });
 
+test('a spanner comes up by the negative bottom margin of the spanner before it', async () => {
+  // WPT's css-multicol/spanner-fragmentation-007: a spanner 100px tall
+  // with \`margin-bottom: -30px\`, then one 130px tall, which starts at 70px.
+  // The two margins came to the larger, 0, and the second started at 100px
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;width:100px">' +
+      '<div style="column-span:all;margin-bottom:-30px;height:100px"></div>' +
+      '<div id="s" style="column-span:all;height:130px"></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 's').y, 70);
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

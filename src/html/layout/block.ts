@@ -6425,7 +6425,14 @@ function layoutRows(
       // 3.3)
       if (trim & 1 && margin === null && y === top) child.marginTop = 0;
       y +=
-        margin === null ? child.marginTop : Math.max(margin, child.marginTop);
+        margin === null
+          ? child.marginTop
+          : // adjoining margins come to the most positive of them less the
+            // most negative (CSS 2.1, 8.3.1): a spanner pulled up by a
+            // negative bottom margin before it (WPT's css-multicol/
+            // spanner-fragmentation-007)
+            Math.max(0, margin, child.marginTop) +
+            Math.min(0, margin, child.marginTop);
       layoutBlockLevel(
         child,
         ctx,
