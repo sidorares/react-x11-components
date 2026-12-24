@@ -564,6 +564,40 @@ test("what a document's embedder policies keep, or would keep, from it is a coep
   assert.equal(shape(await sent('rep-r')), `coep corp ${OTHER}none  reporting`);
 });
 
+test("a credentialless iframe loads under its document's embedder policy, and credentialless reflects its attribute", async () => {
+  // WPT's anonymous-iframe/embedding: the frame was refused for naming no
+  // policy and no CORP, credentialless or not, and `credentialless` set as
+  // a property set nothing
+  const { logs } = await scene(
+    `
+    addEventListener('message', (e) => console.log('heard', e.data));
+    const cred = document.createElement('iframe');
+    cred.credentialless = true;
+    console.log('reflected', cred.credentialless, cred.hasAttribute('credentialless'));
+    cred.src = '${OTHER}cred';
+    document.body.append(cred);
+    const plain = document.createElement('iframe');
+    plain.src = '${OTHER}plain';
+    document.body.append(plain);
+    `,
+    {
+      headers: [['cross-origin-embedder-policy', 'require-corp']],
+      pages: {
+        [`${OTHER}cred`]: {
+          body: '<script>parent.postMessage("cred", "*")</script>',
+        },
+        [`${OTHER}plain`]: {
+          body: '<script>parent.postMessage("plain", "*")</script>',
+        },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'reflected'), 'true true');
+  assert.equal(await seen(logs, 'heard'), 'cred');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!logs.includes('log: heard plain'), logs.join('\n'));
+});
+
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
   // Fetch 4.1, step 22, and 4.2's blob scheme: WPT's scheme-data and
   // scheme-blob read a body from a HEAD and a blob from a POST
