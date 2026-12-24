@@ -5226,6 +5226,11 @@ over. Its `display` is `inline` inside and `block` outside, as
 Chrome answers, and an outside one's size is its box's, `auto` where it has
 none. **A pseudo-element a page may name to `getComputedStyle` joins
 `computedPseudo`**, or the host hands the element's own style back for it.
+A customizable select's `::checkmark` and `::picker-icon` are among them, read
+through `selectPartStyleFor` with their animations running, and they are
+targets of a script's effects (`ScriptPseudo`, the facade's `_hostEffect`):
+**a pseudo-element a script may animate is named in both**, or its effect is
+handed to nothing.
 **What a marker's rules and animations set is what applies to a marker**
 (`markerTakes`, Chromium's `valid_for_marker`): anything new a marker is drawn
 by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations

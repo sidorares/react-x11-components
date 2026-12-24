@@ -7233,7 +7233,8 @@ export function installDom(
      * values by their CSS names, and its timing as it runs (`_norm`), a
      * percentage where its timeline is progress-based, and an infinite
      * count null. Null for a pseudo-element that is none of `::before`,
-     * `::after`, `::backdrop`, `::marker` and a view transition's, which
+     * `::after`, `::backdrop`, `::marker`, `::checkmark`, `::picker-icon`
+     * and a view transition's, which
      * `<Html>` draws no animation of. `fill` is the one
      * the host is to draw it with, which a timeline's boundary may make
      * `both` (`EffectState.boundary`).
@@ -7248,7 +7249,10 @@ export function installDom(
               ? 'before'
               : p === '::after' || p === ':after'
                 ? 'after'
-                : p === '::backdrop' || p === '::marker'
+                : p === '::backdrop' ||
+                    p === '::marker' ||
+                    p === '::checkmark' ||
+                    p === '::picker-icon'
                   ? p.slice(2)
                   : transitionPseudoKey(p);
         if (pseudo === null) this._framesJson = '';
