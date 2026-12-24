@@ -613,6 +613,12 @@ export const MADE_AS_HTML = new WeakSet<Element>();
  *  `aria-label` — which an attribute of the element's own goes over. */
 export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
 
+/** The elements a page's script set as an element's ARIA references
+ *  (`ariaLabelledByElements` and its kin, HTML 2.6.1, "reflecting content
+ *  attributes in IDL attributes"), by the attribute each stands for, whose
+ *  own value is then `''` and names no id. */
+export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */

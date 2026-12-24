@@ -15179,6 +15179,7 @@ export function installDom(
         if (v === null || v === undefined) {
           ariaExplicit.get(this)?.delete(attr);
           this.removeAttribute(attr);
+          call('ariaElements', this._id, attr, null);
           return;
         }
         // a `sequence<Element>` (Web IDL 3.2.20): an iterable, each an element
@@ -15196,6 +15197,13 @@ export function installDom(
         let held = ariaExplicit.get(this);
         if (!held) ariaExplicit.set(this, (held = new Map()));
         held.set(attr, elements);
+        // and the host, whose name computation reads them
+        call(
+          'ariaElements',
+          this._id,
+          attr,
+          elements.map((el) => el._id).join(','),
+        );
       },
       enumerable: true,
       configurable: true,
