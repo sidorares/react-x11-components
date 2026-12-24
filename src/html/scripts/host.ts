@@ -20278,6 +20278,11 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
+    // container's flags as the navigation begins), which a `sandbox` set
+    // straight after the frame went in changes nothing of (WPT's
+    // sandbox-navigation-timing)
+    const sandboxed = this._frameSandbox(frame);
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -20319,7 +20324,7 @@ export class DomHost {
       this._frameWritten.delete(frame);
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20384,7 +20389,7 @@ export class DomHost {
     if (srcdoc !== undefined) {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20628,7 +20633,7 @@ export class DomHost {
               }),
             },
             new AbortController().signal,
-            this._frameSandbox(frame),
+            sandboxed,
             0,
             clock,
           );
@@ -20683,7 +20688,7 @@ export class DomHost {
         );
         if (disposition.attachment) {
           release(response);
-          if (!(this._frameSandbox(frame) & SB_DOWNLOADS)) {
+          if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
               url: response.url || src!,
               filename: disposition.filename ?? '',
@@ -20692,8 +20697,7 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        const sandbox =
-          this._frameSandbox(frame) | sandboxOfPolicy(response.headers);
+        const sandbox = sandboxed | sandboxOfPolicy(response.headers);
         const refused = this._refusedFraming(
           frame,
           response,
@@ -20768,7 +20772,7 @@ export class DomHost {
             true,
             !!this._seams.drawsFrames,
             false,
-            !(this._frameSandbox(frame) & SB_SCRIPTS),
+            !(sandboxed & SB_SCRIPTS),
           );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
