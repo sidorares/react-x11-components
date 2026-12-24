@@ -34310,9 +34310,16 @@ export function installDom(
     call('registeredProperties', [...registeredProperties.values()].join('\n'));
   };
 
-  /** Whether a page may adopt a sheet: one it constructed. */
+  /** Whether a page may adopt a sheet: one it constructed. What is no
+   *  `CSSStyleSheet` at all fails Web IDL's conversion first, a TypeError
+   *  (Web IDL 3.2.30, an observable array's indexed value). */
   const adoptable = (sheet: Any, on: string): void => {
-    if (!(sheet instanceof CSSStyleSheet) || !sheet._constructed) {
+    if (!(sheet instanceof CSSStyleSheet)) {
+      throw new TypeError(
+        `Failed to set the 'adoptedStyleSheets' property on '${on}': Failed to convert value to 'CSSStyleSheet'.`,
+      );
+    }
+    if (!sheet._constructed) {
       throw new DOMException(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Sharing constructed stylesheets in multiple documents is not allowed`,
         'NotAllowedError',
@@ -34346,7 +34353,17 @@ export function installDom(
   ): void => {
     const list = Array.from(value ?? []);
     for (const sheet of list) adoptable(sheet, on);
-    sheets.splice(0, sheets.length, ...list);
+    // defined, never set: `splice` sets each index, which reaches a setter
+    // a page put on `Array.prototype` and hands it the backing list
+    sheets.length = 0;
+    list.forEach((sheet, i) =>
+      Object.defineProperty(sheets, i, {
+        value: sheet,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      }),
+    );
     changed();
   };
 

@@ -10539,8 +10539,8 @@ test('a sheet a shadow root adopts styles its tree, after the tree’s own, and 
       'root.adoptedStyleSheets = [sheet];' +
       'var more = new CSSStyleSheet(); more.replaceSync(".t { color: rgb(4, 5, 6) }");' +
       'var r = [root.adoptedStyleSheets === root.adoptedStyleSheets];' +
-      'try { root.adoptedStyleSheets = [document.styleSheets[0]]; } catch (e) { r.push(e.name); }' +
-      'try { root.adoptedStyleSheets.push(document.styleSheets[0]); } catch (e) { r.push(e.name); }' +
+      'try { root.adoptedStyleSheets = [root.querySelector("style").sheet]; } catch (e) { r.push(e.name); }' +
+      'try { root.adoptedStyleSheets.push(root.querySelector("style").sheet); } catch (e) { r.push(e.name); }' +
       'r.push(root.adoptedStyleSheets.length);' +
       'var steps = [' +
       '  function () { root.adoptedStyleSheets.push(more); },' +
