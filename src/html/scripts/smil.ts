@@ -340,8 +340,10 @@ export function installSmil(deps: SmilDeps): SmilInstall {
     const s = raw.trim();
     if (s === 'indefinite') return Infinity;
     if (!new RegExp(`^${NUMBER_TEXT}$`).test(s)) return null;
+    // a count past what a double holds is no count, and unspecified, not
+    // the `indefinite` it would read as
     const n = +s;
-    return n > 0 ? n : null;
+    return n > 0 && Number.isFinite(n) ? n : null;
   };
   const repeatDurOf = (raw: string | null): number | null => {
     if (raw === null) return null;

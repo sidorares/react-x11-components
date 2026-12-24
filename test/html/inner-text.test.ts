@@ -65,6 +65,17 @@ test('innerText keeps each segment break pre-line keeps, one a text node ends wi
   assert.deepEqual(out, ['two\n\nthree', 'abc\ndef']);
 });
 
+test('innerText reads no character for a collapsed space a line may break at after nowrap text', async () => {
+  // the space after a `nowrap` element's own collapses, and a line may
+  // break where it was (CSS Text 3, 4.1.1): the space of no advance the
+  // drawn text holds for it is no text of the page's
+  const out = await innerTexts([
+    '<div id="t"><span style="white-space:nowrap">12345 </span> 67890</div>',
+    '<div id="t"><span style="white-space:nowrap">a </span> <span style="white-space:nowrap">b </span> c</div>',
+  ]);
+  assert.deepEqual(out, ['12345 67890', 'a b c']);
+});
+
 test('innerText leaves out what is hidden or not rendered', async () => {
   const out = await innerTexts([
     '<div>123<span style="display:none">abc</span></div>',
