@@ -246,7 +246,7 @@ export function readEffect(
       const d = keyframeDeclaration(name, value);
       if (!d) continue;
       // a `url()` against the document's base (CSSOM's base URI)
-      if (base !== null) d.value = absoluteUrls(d.value, base);
+      if (base !== null && !d.custom) d.value = absoluteUrls(d.value, base);
       declarations.push(d);
     }
     // the realm lists them in code-point order of their names, and where

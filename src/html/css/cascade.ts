@@ -15203,7 +15203,11 @@ export class Cascade {
       const declarations = parseDeclarations(inline);
       const base = this.urlBase;
       if (base !== null) {
-        for (const d of declarations) d.value = absoluteUrls(d.value, base);
+        // but a custom property's, which is a value as written (CSS
+        // Variables 1, 2.4)
+        for (const d of declarations) {
+          if (!d.custom) d.value = absoluteUrls(d.value, base);
+        }
       }
       if (!this._vars && usesVars(declarations)) this._vars = true;
       if (!this._lh && usesLh(declarations)) this._lh = true;
