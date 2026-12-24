@@ -234,13 +234,18 @@ async function timedResource<T>(
         (request.kind === 'script' && tagOf(request.element) === 'script')) &&
       blocking(request.element),
   };
+  // a speculative fetch that came to nothing is forgotten, and the element
+  // it stood in for asks again (`ResourceStore._fail`), whose fetch is the
+  // one the page is told of; but one an element took while it was on its
+  // way is that element's, which asks no second time
+  const askedAgain = () => !!request.speculative && !request.taken?.by;
   let result: T;
   try {
     result = await ask({ ...request, timing: clock });
   } catch (error) {
     clock.end ??= performance.now();
     clock.failed = true;
-    if (!request.speculative) report(clock, context);
+    if (!askedAgain()) report(clock, context);
     throw error;
   }
   clock.end ??= performance.now();
@@ -250,7 +255,7 @@ async function timedResource<T>(
     // for asks again (`ResourceStore._fail`): that fetch is the one the
     // page is told of, or a failed sheet the scan read ahead to is two
     // entries (WPT's resource-timing-failed-fetch)
-    if ((clock.hops.length || clock.cache) && !request.speculative) {
+    if ((clock.hops.length || clock.cache) && !askedAgain()) {
       report(clock, context);
     }
     return result;

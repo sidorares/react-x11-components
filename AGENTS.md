@@ -6431,7 +6431,10 @@ so only the scan ever sees them. Five things are load-bearing.
   where a service worker controls the document (`ScriptProps.controlled`),
   which would hear of it twice. Nor is any speculative fetch that came to
   nothing timed (`timedResource`): the store forgets it and the element
-  asks again, and that fetch is the page's one entry for it.
+  asks again, and that fetch is the page's one entry for it. But for one
+  an element took while it was on its way (`ResourceRequest.taken`):
+  the store keeps its failure for the element, which asks no second time,
+  so the speculative fetch is the entry (WPT's status-codes-create-entry).
 - **Nothing is read ahead where the document is under a policy of its
   own**, its response's or a `<meta>` the parse has met (`documentPolicies`
   in the node, `speculationRefused` in the scripts layer, which knows the

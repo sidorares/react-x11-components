@@ -159,6 +159,12 @@ export interface ResourceRequest {
    *  changes nothing until the element asks for it too, and a policy that
    *  refuses it tells nobody, since the element will be refused again. */
   speculative?: boolean;
+  /** For a speculative request, whether an element has asked for it since,
+   *  and so takes what it comes to, a failure included: the store keeps
+   *  that failure for the element, which asks no second time, so the
+   *  speculative fetch is the one its resource timing entry tells of
+   *  (`timedResource`). Shared by every copy of the request. */
+  taken?: { by: boolean };
 }
 
 /** Who asked for a resource, where that is not the document the host was
@@ -364,6 +370,8 @@ interface Entry {
    *  parse has yet to make: what it comes to is told to nobody, since
    *  nothing reads it. The element finds it here when it asks. */
   quiet?: boolean;
+  /** What says a speculative request was taken (`ResourceRequest.taken`). */
+  taken?: { by: boolean };
   /** The elements whose paint asked for an image only it paints — a
    *  background, a border image, a mask: what its arrival repaints, and no
    *  more, where that is all that asked (`ResourceChanged`'s `painters`).
@@ -525,7 +533,10 @@ export class ResourceStore {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
       known.abandoned = false;
-      if (!request.speculative) known.quiet = false;
+      if (!request.speculative) {
+        known.quiet = false;
+        if (known.taken) known.taken.by = true;
+      }
       if (paintOnly && request.kind === 'image') known.paints = true;
       if (!request.speculative) notePainter(known, request.element);
       return;
@@ -537,6 +548,7 @@ export class ResourceStore {
       lazily,
       quiet: !!request.speculative,
       paints: paintOnly && request.kind === 'image',
+      ...(request.speculative && { taken: { by: false } }),
     };
     if (!request.speculative) notePainter(entry, request.element);
     this._entries.set(url, entry);
@@ -547,11 +559,12 @@ export class ResourceStore {
     if (integrity) entry.integrity = integrity;
     let answer: Promise<ResourceResult | null> | ResourceResult | null;
     try {
+      const told = entry.taken ? { ...request, taken: entry.taken } : request;
       answer = this._ask(
         url === request.url && asked === url
-          ? request
+          ? told
           : {
-              ...request,
+              ...told,
               url: asked,
               ...(entry.cors && { cors: entry.cors }),
               ...(referrerPolicy && { referrerPolicy, policyOfUrl: true }),
