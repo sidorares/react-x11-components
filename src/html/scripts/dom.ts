@@ -23954,7 +23954,8 @@ export function installDom(
     _nclip: number[] = [];
     /** What it was made with (`contextSettings`). */
     _settings: Any = DEFAULT_SETTINGS;
-    constructor(canvas: Any) {
+    constructor(canvas: Any, key?: Any) {
+      if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
       this._canvas = canvas;
     }
     get canvas(): Any {
@@ -26435,6 +26436,25 @@ export function installDom(
       Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, key)!,
     );
   }
+  // their members as Web IDL has them: an attribute an accessor of its own
+  // name that checks what it is called on, its own prototype among them,
+  // and every operation enumerable (Web IDL 3.7.6). The operations are left
+  // unwrapped: a page draws with them by the thousand a frame.
+  for (const Context of [
+    CanvasRenderingContext2D,
+    OffscreenCanvasRenderingContext2D,
+  ] as Any[]) {
+    idlAttributes(Context);
+    const proto = Context.prototype;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const d = Object.getOwnPropertyDescriptor(proto, key);
+      if (d && typeof d.value === 'function' && !d.enumerable) {
+        Object.defineProperty(proto, key, { ...d, enumerable: true });
+      }
+    }
+    Object.defineProperty(Context, 'length', { value: 0 });
+  }
 
   /** What a 2d context is made with where it is told nothing. */
   const DEFAULT_SETTINGS = Object.freeze({
@@ -26505,7 +26525,7 @@ export function installDom(
       kind === '2d'
         ? canvas instanceof OffscreenCanvas
           ? new OffscreenCanvasRenderingContext2D(canvas, CANVAS_KEY)
-          : new CanvasRenderingContext2D(canvas)
+          : new CanvasRenderingContext2D(canvas, CANVAS_KEY)
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
           : kind === 'webgpu'
