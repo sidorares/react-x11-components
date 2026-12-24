@@ -309,6 +309,27 @@ test('a checkbox, a radio button and a range stretch across a grid area and down
   assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
 });
 
+test("a grid's repeat() fills a min-width that is a percentage of its containing block, as that block's width moves", async () => {
+  // CSS Grid 1, 7.2.3.2: with no size of its own a repeat() is counted to
+  // fill the grid's least width, a percentage of its containing block's.
+  // A percentage counted as none, and what the grid kept of its widths for
+  // its life was of the width its block had before (WPT's
+  // grid-auto-repeat-dynamic-001)
+  const { result, node } = await render(
+    '<style>body{margin:0}</style><div id="t" style="width:0px;height:100px">' +
+      '<div id="g" style="display:inline-grid;height:100px;min-width:60%;' +
+      'grid-template-columns:repeat(auto-fill,50px)"></div></div>',
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  assert.strictEqual(boxOf(el, 'g').width, 50);
+  const target = findById(el.document, 't')!;
+  target.attribs.style = 'width:100px;height:100px';
+  el.touchDocument([{ type: 'attributes', target, attributeName: 'style' }]);
+  await snapshot(result, el);
+  assert.strictEqual(boxOf(el, 'g').width, 100);
+});
+
 test('an absolute box in a subgrid placed at a line past its ends is at that end', async () => {
   // CSS Grid 2, 9: a subgrid has no lines past its ends, and a line its
   // placement names past one is that end, as an item's is. An absolutely

@@ -93,6 +93,8 @@ import {
   wholeAgain,
   widthThroughRatio,
   handedQuirk,
+  relativeWidthBase,
+  noteReadsContainingWidth,
 } from './block.js';
 import type { LaidUnder, LayoutContext } from './block.js';
 import type { FontsLike } from './inline.js';
@@ -3375,9 +3377,17 @@ export function orthogonalRange(box: Box): {
  *  where they are as narrow as they come. */
 export function leastWidthInside(box: Box): number {
   const { minWidth, boxSizing } = box.style;
-  if (typeof minWidth !== 'number') return 0;
+  // a percentage is of its containing block's width, a grid area's where
+  // it is a grid item (WPT's grid-auto-repeat-dynamic-001)
+  let base = 0;
+  if (minWidth !== AUTO && isPct(minWidth)) {
+    base = relativeWidthBase(box);
+    noteReadsContainingWidth(box);
+  }
+  const least = minWidth === AUTO ? null : resolveOrNull(minWidth, base);
+  if (least === null || !Number.isFinite(least)) return 0;
   const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
-  return Math.max(0, minWidth - edges);
+  return Math.max(0, least - edges);
 }
 
 /**
