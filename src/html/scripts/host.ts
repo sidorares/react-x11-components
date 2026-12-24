@@ -3610,6 +3610,24 @@ function declarationNames(block: string | null | undefined): string {
     .join(',');
 }
 
+/** Whether a selector names a namespace prefix, `p|div` or `[p|a]`, that
+ *  no `@namespace` rule of the sheet declares. */
+function undeclaredPrefix(selector: string, rules: readonly string[]): boolean {
+  // what strings and escapes hold names nothing
+  const bare = selector.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\\./g, '');
+  const prefixes: string[] = [];
+  for (const m of bare.matchAll(/(^|[^\w|-])(-?[A-Za-z_][\w-]*)\|(?![=|])/g)) {
+    prefixes.push(m[2]);
+  }
+  if (!prefixes.length) return false;
+  const declared = new Set<string>();
+  for (const rule of rules) {
+    const m = /^@namespace\s+(-?[A-Za-z_][\w-]*)\s/i.exec(rule);
+    if (m) declared.add(m[1]);
+  }
+  return prefixes.some((p) => !declared.has(p));
+}
+
 /** A block as CSSOM serializes it (`serializeDeclarations`). */
 function declarationText(block: string | null | undefined): string {
   return serializeDeclarations(withAlignShorthands(declarationsIn(block)));
@@ -12000,7 +12018,11 @@ export class DomHost {
               (highlights === null &&
                 transitionSelectorValid(prelude) === null &&
                 !selectorList(prelude)) ||
-              !anPlusBValid(prelude)))
+              !anPlusBValid(prelude) ||
+              // a namespace prefix the sheet declares none of (CSS
+              // Namespaces 3, 5; WPT's css/cssom/at-namespace), which a
+              // sheet's parse drops the rule for
+              undeclaredPrefix(prelude, state.rules)))
         ) {
           throw new DomError(
             'SyntaxError',
