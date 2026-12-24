@@ -32,7 +32,8 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery } from '../../src/html/css/style.js';
+import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
 import { parseAngle } from '../../src/html/css/transform.js';
@@ -7015,6 +7016,69 @@ test("a word no calculation reads makes a property's math function no value of i
     specifiedValue('width', 'calc-size(auto, size + 10px)'),
     null,
   );
+});
+
+test("a b and a strong are bolder than what holds them, as HTML's sheet has them", async () => {
+  // HTML 15.3.4: `font-weight: bolder`, so a `<b>` in thin text is normal
+  // weight and one in a `<b>` heavier again (WPT's b-strong-styles). They
+  // were 700 wherever they were
+  const { node } = await render(
+    '<div style="font-weight:100"><b id="a">x<b id="b">y</b></b></div>' +
+      '<div><strong id="c">x<strong id="d">y</strong></strong></div>',
+  );
+  const el = view(node);
+  const w = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['font-weight'];
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(w), [
+    '400',
+    '700',
+    '700',
+    '900',
+  ]);
+});
+
+test('print-color-adjust is read and inherited, -webkit-print-color-adjust its alias', async () => {
+  // nothing prints, so it adjusts nothing; a page reads it back (WPT's
+  // css-color-adjust/inheritance)
+  const { node } = await render(
+    '<div id="p" style="print-color-adjust: exact"><span id="c">x</span></div>' +
+      '<div id="w" style="-webkit-print-color-adjust: exact"></div><div id="n"></div>',
+    400,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['print-color-adjust'];
+  assert.strictEqual(style('c'), 'exact');
+  assert.strictEqual(style('w'), 'exact');
+  assert.strictEqual(style('n'), 'economy');
+});
+
+test('getComputedStyle reads margin-trim, will-change, a symbols() style and a content alternative as CSS writes them', async () => {
+  const { node } = await render(
+    '<div id="m" style="margin-trim: block-end block-start">x</div>' +
+      '<div id="w" style="will-change: TRANSFORM, Not-A-Property, CONTENTS">x</div>' +
+      '<ol id="l" style="list-style-type: symbols(symbolic \'a\')"><li>x</li></ol>' +
+      "<div id=\"c\" style=\"content: counter(n, symbols(cyclic 'a' 'b')) / 'alt'\">x</div>",
+  );
+  const el = view(node);
+  const at = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)?.[prop];
+  assert.strictEqual(at('m', 'margin-trim'), 'block');
+  assert.strictEqual(
+    at('w', 'will-change'),
+    'TRANSFORM, Not-A-Property, contents',
+  );
+  assert.strictEqual(at('l', 'list-style-type'), 'symbols("a")');
+  assert.strictEqual(
+    at('c', 'content'),
+    'counter(n, symbols(cyclic "a" "b")) / "alt"',
+  );
+  // a content and the same with an alternative are two values, which a
+  // restyle that compares them keeps apart
+  const plain = parseContent('open-quote');
+  const alt = parseContent('open-quote / "x"');
+  assert.strictEqual(sameValue(plain, alt), false);
+  assert.strictEqual(sameValue(alt, parseContent('open-quote / "x"')), true);
 });
 
 test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {

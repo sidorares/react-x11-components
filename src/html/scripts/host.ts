@@ -4448,6 +4448,20 @@ export class DomShared {
  *  longer one after 1ms. */
 const LONGEST_WAIT = 2 ** 31 - 1;
 
+/** Whether a task goes ahead of the timers due: `true` of every one, as the
+ *  page's scheduler's urgent tasks do, `'page'` of the page's own timers
+ *  alone, as the rest of an animation frame does (`_runUrgent`). */
+type Urgency = boolean | 'page';
+interface DueTask {
+  at: number;
+  fire: () => void;
+  seq: number;
+  urgent: Urgency;
+  /** One of the page's `setTimeout`s and `setInterval`s, not a task the
+   *  user agent queued. */
+  page: boolean;
+}
+
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
 const URGENT_RUNS = 64;
@@ -4534,6 +4548,12 @@ function inTemplate(node: AnyNode): boolean {
   return false;
 }
 
+/** Whether a computed value is a length the cascade resolved to pixels:
+ *  one a box's layout has nothing to add to. */
+function resolvedLength(value: string | undefined): boolean {
+  return value !== undefined && /^-?\d+(?:\.\d+)?(?:e-?\d+)?px$/.test(value);
+}
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -4544,11 +4564,9 @@ export class DomHost {
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
    *  freeze takes off the clock (`pauseTimers`). An urgent one is a task of
-   *  the page's scheduler that goes ahead of a timer's (`_runDue`). */
-  private _due = new Map<
-    number,
-    { at: number; fire: () => void; seq: number; urgent: boolean }
-  >();
+   *  the page's scheduler that goes ahead of a timer's (`_runDue`), and one
+   *  urgent `'page'` goes ahead of the page's timers alone (`page`). */
+  private _due = new Map<number, DueTask>();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
   private _fetches = new Map<number, InstanceType<AbortControllerClass>>();
@@ -7914,11 +7932,17 @@ export class DomHost {
     this._leaving = true;
   }
 
-  private _arm(id: number, fire: () => void, ms: number, urgent = false): void {
+  private _arm(
+    id: number,
+    fire: () => void,
+    ms: number,
+    urgent: Urgency = false,
+    page = false,
+  ): void {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent, page });
       return;
     }
     this._due.set(id, {
@@ -7926,6 +7950,7 @@ export class DomHost {
       fire,
       seq: ++this._dueSeq,
       urgent,
+      page,
     });
     this._armClock(id, ms);
   }
@@ -7985,7 +8010,7 @@ export class DomHost {
       };
       const urgent = { left: URGENT_RUNS };
       for (const [other, due] of ready) {
-        this._runUrgent(urgent, fire);
+        this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
         fire(other, due);
@@ -8012,21 +8037,36 @@ export class DomHost {
   private _runUrgent(
     urgent: { left: number },
     fire: (other: number, due: { fire: () => void }) => void,
+    beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
     while (!this._paused && urgent.left > 0) {
       const now = timerClock.now();
-      let next: [number, { at: number; fire: () => void; seq: number }] | null =
-        null;
+      let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
         const due = entry[1];
         if (!due.urgent || due.at > now) continue;
+        // one urgent ahead of the page's timers waits its turn behind a
+        // task the user agent queued before it, in this batch or not
+        // (`setTimer`): the finish events of the update it is the rest of
+        if (due.urgent === 'page' && (!beforePage || this._uaAhead(due)))
+          continue;
         if (!next || due.seq < next[1].seq) next = entry;
       }
       if (!next) return;
       urgent.left -= 1;
       fire(next[0], next[1]);
     }
+  }
+
+  /** Whether a task the user agent queued, armed before `task` and due no
+   *  later, is still to run: one urgent `'page'` waits for it. */
+  private _uaAhead(task: DueTask): boolean {
+    for (const due of this._due.values()) {
+      if (due.page || due.urgent) continue;
+      if (due.seq < task.seq && due.at <= task.at) return true;
+    }
+    return false;
   }
 
   /**
@@ -8055,7 +8095,7 @@ export class DomHost {
     this._paused = null;
     for (const [id, left] of paused) {
       const due = this._due.get(id);
-      if (due) this._arm(id, due.fire, left, due.urgent);
+      if (due) this._arm(id, due.fire, left, due.urgent, due.page);
     }
   }
 
@@ -9152,6 +9192,14 @@ export class DomHost {
   private _blurOther(doc: Document): void {
     const was = this._focusedFrom(doc);
     if (was === doc) return;
+    // a focus still owed there to a control with no widget yet goes too
+    // (`_focusing`, which `activeElement` answers for), or its window hears
+    // blur with the control still focused
+    const host = this._s.runs.get(was) as DomHost | undefined;
+    for (const at of host && host !== this ? [this, host] : [this]) {
+      const waiting = at._focusing;
+      if (waiting && at._ownerOf(waiting) === was) at._focusing = null;
+    }
     const view = this._viewOfDoc(was);
     if (view && view.activeElement) view.blur();
   }
@@ -12896,6 +12944,29 @@ export class DomHost {
         return this.frameName(frame);
       },
     ],
+    // the target names of a document's child navigables, in tree order, and
+    // whether each is one of another origin-domain that its container does
+    // not name so (HTML 7.2.3.3, "document-tree child navigable target name
+    // property set")
+    [
+      'childTargetNames',
+      function (op, a, b, c, d) {
+        const out: [string, boolean][] = [];
+        for (const id of text(a).split(',')) {
+          const frame = this._node(Number(id));
+          if (!(frame instanceof Element)) {
+            out.push(['', false]);
+            continue;
+          }
+          const name = this.frameName(frame);
+          out.push([
+            name,
+            !!name && frame.attribs.name !== name && !this._scriptable(frame),
+          ]);
+        }
+        return JSON.stringify(out);
+      },
+    ],
     [
       'frameDocument',
       function (op, a, b, c, d) {
@@ -16588,7 +16659,17 @@ export class DomHost {
       function (op, a, b, c, d) {
         const id = Number(a);
         const repeat = !!c;
-        const urgent = !!d && !repeat;
+        // the realm's bits (`setTimer`): 1 urgent, 4 urgent ahead of the
+        // page's timers alone, 2 a timer of the page's
+        const bits = Number(d) || 0;
+        const urgent: Urgency = repeat
+          ? false
+          : bits & 1
+            ? true
+            : bits & 4
+              ? 'page'
+              : false;
+        const page = !!(bits & 2);
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -16598,14 +16679,20 @@ export class DomHost {
           // callback runs, as Node arms one
           if (repeat) {
             repeats += 1;
-            this._arm(id, fire, repeats >= 5 ? Math.max(4, ms) : ms);
+            this._arm(
+              id,
+              fire,
+              repeats >= 5 ? Math.max(4, ms) : ms,
+              false,
+              page,
+            );
           } else {
             this._timers.delete(id);
             this._due.delete(id);
           }
           this.entries?.call('__timer', [id]);
         };
-        this._arm(id, fire, ms, urgent);
+        this._arm(id, fire, ms, urgent, page);
         return null;
       },
     ],
@@ -20008,7 +20095,19 @@ export class DomHost {
     if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return false;
+    if (!doc) return false;
+    // of this document's origin, or of another its `document.domain` makes
+    // one origin-domain with it, which is what HTML asks ("navigate to a
+    // `javascript:` URL"): a frame of another origin whose document set the
+    // domain this one set ran nothing (WPT's
+    // javascript-url-security-check-multi-globals)
+    const domain = this._domainOf(this.document);
+    if (
+      !this._reaches(frame) &&
+      (domain === null || domain !== this._domainOf(doc))
+    ) {
+      return false;
+    }
     if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
@@ -21218,6 +21317,15 @@ export class DomHost {
     const parent = this._embedderPolicyOfDoc(doc);
     // a document of no response of its own takes the parent's
     if (!/^https?:/i.test(url)) return false;
+    // and a credentialless iframe's loads under any policy: it is fetched
+    // with no credentials, in a partition of its own (HTML's credentialless
+    // iframes, which "check a navigation response's adherence" passes over)
+    if (
+      tagOf(frame) === 'iframe' &&
+      frame.attribs.credentialless !== undefined
+    ) {
+      return false;
+    }
     const origin = doc ? this._docOrigin(doc) : this._origin();
     // what it violates of each policy, the response's CORP first, as Fetch
     // checks it before the navigation response is seen (HTML 7.1.4)
@@ -23396,7 +23504,13 @@ export class DomHost {
     const used = view?.computedStyle(el, pseudo);
     if (used) {
       for (const key of Object.keys(read)) {
-        if (comesFromBox(key) && key in used) read[key] = used[key];
+        // only where the cascade could not say: a length it resolved is
+        // current, where the view's box may be from before a page's seek or
+        // resize it has not laid out yet (WPT's css-animations/responsive/
+        // fill-forwards-viewport-units, a frame's filled `vw`)
+        if (comesFromBox(key) && key in used && !resolvedLength(read[key])) {
+          read[key] = used[key];
+        }
       }
     }
     return read;

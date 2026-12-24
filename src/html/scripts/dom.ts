@@ -8754,8 +8754,11 @@ export function installDom(
           // the rest of the update this one began, ahead of a timer that
           // came due meanwhile: a `setTimeout` a fullscreenchange listener
           // sets runs after the animation frame callback it asks for too
-          // (WPT's element-request-fullscreen-timing)
-          true,
+          // (WPT's element-request-fullscreen-timing), and never ahead of
+          // what the update queued before it: a finish event, a view
+          // transition's ready (WPT's update-and-send-events,
+          // pagereveal-microtask-sequence)
+          'page',
         );
       });
       return;
@@ -19134,7 +19137,23 @@ export function installDom(
       return select ? Array.from(select.options).indexOf(this) : 0;
     }
     get form(): Any {
-      return this.closest('select')?.form ?? null;
+      // the form of the select whose list of options it is in (HTML
+      // 4.10.10, whatwg/html#11708): through what wraps it and one
+      // optgroup, and none past an `<hr>`, a `<datalist>`, an option or a
+      // second optgroup
+      let grouped = false;
+      for (let at = this.parentElement; at; at = at.parentElement) {
+        const name = at.localName;
+        if (name === 'select' && at instanceof HTMLSelectElement) {
+          return at.form ?? null;
+        }
+        if (name === 'hr' || name === 'datalist' || name === 'option') break;
+        if (name === 'optgroup') {
+          if (grouped) break;
+          grouped = true;
+        }
+      }
+      return null;
     }
   }
 
@@ -20969,7 +20988,11 @@ export function installDom(
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
-    return frame && frameDocumentOf(frame) === doc ? frameProxyOf(frame) : null;
+    // a frame taken out of the document discarded its navigable, so its
+    // document has no browsing context and no window (HTML 7.2.3)
+    return frame && frame.isConnected && frameDocumentOf(frame) === doc
+      ? frameProxyOf(frame)
+      : null;
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
@@ -21914,12 +21937,18 @@ export function installDom(
   const frameProxyOf = (frame: Any): Any => {
     let proxy = frameProxies.get(frame);
     if (proxy) return proxy;
+    // a frame taken out of the document discards its navigable, and the
+    // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
+    // with no document was given a new `about:blank`, whose window the
+    // proxy then was (WPT's document-attribute.window)
+    let last: Any = null;
     const current = (): Any => {
-      if (crossLinked.has(frame._id)) return null;
+      if (!frame.isConnected) return last;
+      if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
-      if (linked) return linked;
+      if (linked) return (last = linked);
       const doc = frameDocumentOf(frame);
-      return doc ? frameWindowOf(doc, frame) : null;
+      return (last = doc ? frameWindowOf(doc, frame) : null);
     };
     let cross: Any = null;
     proxy = windowProxy({
@@ -21949,6 +21978,10 @@ export function installDom(
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    // the window it is now, kept for after the frame goes: a proxy taken
+    // and the frame taken out before anything was read through it was
+    // none, which read as another origin's (WPT's settimeout-detached-iframe)
+    if (frame.isConnected) current();
     return proxy;
   };
   /**
@@ -23041,6 +23074,11 @@ export function installDom(
      *  is then the innermost layer's, which every draw goes to, and what is
      *  shown, and flushed to the host, is this. */
     base?: Uint8ClampedArray | null;
+    /** The room round the canvas an open layer's bitmap has, in pixels,
+     *  for what its filters bring in from past the canvas's edge
+     *  (`beginLayer`): `width` and `height` are the layer's while it is
+     *  open, and every draw is moved in by it, through the transform. */
+    room?: number;
     /** What changed, as x0, y0, x1, y1, or null. */
     dirty: number[] | null;
     context: Any;
@@ -23252,6 +23290,7 @@ export function installDom(
     state.height = height;
     state.data = new Uint8ClampedArray(width * height * 4);
     state.base = null;
+    state.room = 0;
     state.tainted = false;
     if (is2d(state.context)) state.context._reset();
     if (state.rec) {
@@ -23619,8 +23658,11 @@ export function installDom(
       const w = Math.max(0, x1 - x0);
       const h = Math.max(0, y1 - y0);
       const rows = new Uint8Array(w * h * 4);
+      // the canvas's own size, which an open layer's room is round
+      const room = state.base ? (state.room ?? 0) : 0;
+      const stride = state.width - 2 * room;
       for (let y = 0; y < h; y += 1) {
-        const from = ((y0 + y) * state.width + x0) * 4;
+        const from = ((y0 + y) * stride + x0) * 4;
         rows.set(
           (state.base ?? state.data).subarray(from, from + w * 4),
           y * w * 4,
@@ -23631,7 +23673,7 @@ export function installDom(
       if (space !== 'srgb') {
         convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
       }
-      const size = [state.width, state.height, x0, y0, w, h].join(',');
+      const size = [stride, state.height - 2 * room, x0, y0, w, h].join(',');
       const pixels = base64OfBytes(rows);
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
       if (route) {
@@ -23758,6 +23800,54 @@ export function installDom(
    * the layer opens, as Chromium's resolver does (WPT's 2d.filter.layers.*
    * exceptions tests): a member there that is `undefined` among it.
    */
+  /** How far an open layer's filters reach past what they are run over,
+   *  in the canvas's pixels (`beginLayer`'s room): a blur three of its
+   *  deviations, a shadow its offset besides, a layer's own filter objects
+   *  in the user space it was opened in, the context's filter a CSS one. */
+  const layerReach = (
+    filter: string | null,
+    ctxFilter: string,
+    em: number,
+    matrix: readonly number[],
+  ): number => {
+    let reach = 0;
+    const cssReach = (text: string): number => {
+      const raw = call('canvasFilterOf', text, em);
+      const sides =
+        typeof raw === 'string' && raw ? (JSON.parse(raw) as number[]) : null;
+      return sides ? Math.max(0, ...sides) : 0;
+    };
+    // a lone blur is the context's `blur()` (`layerFilterOf`)
+    if (filter && !filter.startsWith('<')) reach += cssReach(filter);
+    else if (filter) {
+      let most = 0;
+      for (const m of filter.matchAll(/stdDeviation="([^"]*)"/g)) {
+        for (const n of m[1].split(/\s+/).map(Number)) {
+          if (Number.isFinite(n)) most = Math.max(most, 3 * Math.abs(n));
+        }
+      }
+      let shift = 0;
+      for (const m of filter.matchAll(/\bd[xy]="([^"]*)"/g)) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n)) shift = Math.max(shift, Math.abs(n));
+      }
+      const [a, b, c, d] = matrix;
+      const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+      reach += (most + shift) * (Number.isFinite(scale) ? scale : 1);
+    }
+    if (ctxFilter && ctxFilter !== 'none') reach += cssReach(ctxFilter);
+    reach = Math.ceil(reach);
+    return reach > 0 && reach <= 1024 ? reach : 0;
+  };
+  /** A canvas's bitmap as its own size again, where the outermost layer
+   *  had room round it (`CanvasState.room`). */
+  const unroom = (state: CanvasState): void => {
+    const room = state.room ?? 0;
+    if (!room) return;
+    state.width -= 2 * room;
+    state.height -= 2 * room;
+    state.room = 0;
+  };
   const layerFilterOf = (filter: Any): string | null => {
     if (filter === undefined || filter === null) return null;
     if (typeof filter !== 'object' && typeof filter !== 'function') {
@@ -24320,6 +24410,7 @@ export function installDom(
         state.data = state.base;
         state.base = null;
       }
+      unroom(state);
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -24383,7 +24474,30 @@ export function installDom(
         // whatever transform is set in it (WPT's non-invertible-matrix)
         drawn: Number.isFinite(a * d - b * c) && a * d - b * c !== 0,
       };
+      // the outermost layer has room round the canvas for as far as its
+      // filters reach: a blur of what is drawn past the canvas's edge
+      // brings some of it in (WPT's 2d.layer.blur-from-outside-canvas)
+      const room = state.base
+        ? 0
+        : layerReach(filter, ctxFilter, this._state[FONT_SIZE], this._matrix);
+      entry.layer.room = room;
       if (!state.base) state.base = state.data;
+      if (room) {
+        state.room = room;
+        state.width += 2 * room;
+        state.height += 2 * room;
+        this._matrix = [
+          a,
+          b,
+          c,
+          d,
+          this._matrix[4] + room,
+          this._matrix[5] + room,
+        ];
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, room, room]);
+        this._path = moved;
+      }
       state.data = new Uint8ClampedArray(state.width * state.height * 4);
       // the clip there was cuts the layer as it is drawn, and not what is
       // drawn in it: a blur reaches past it before it is cut
@@ -24416,24 +24530,37 @@ export function installDom(
       this._nclip = top.nclip ?? [];
       state.data = layer.data;
       if (state.data === state.base) state.base = null;
+      const room = layer.room ?? 0;
+      const lw = state.width;
+      const lh = state.height;
+      if (room) {
+        // the path drawn in the layer is the canvas's again
+        const moved = RASTER.newPath();
+        moved.addPath(this._path, [1, 0, 0, 1, -room, -room]);
+        this._path = moved;
+      }
+      if (lw > 0 && lh > 0 && layer.drawn) {
+        for (const text of [layer.filter, layer.ctxFilter]) {
+          if (!text || text === 'none') continue;
+          pixels =
+            this._runFilter(
+              state,
+              pixels,
+              text,
+              layer.em,
+              text === layer.filter ? layer.matrix : undefined,
+              room,
+            ) ?? pixels;
+        }
+      }
+      if (room) unroom(state);
       const width = state.width;
       const height = state.height;
       if (!(width > 0 && height > 0) || !layer.drawn) return;
-      for (const text of [layer.filter, layer.ctxFilter]) {
-        if (!text || text === 'none') continue;
-        pixels =
-          this._runFilter(
-            state,
-            pixels,
-            text,
-            layer.em,
-            text === layer.filter ? layer.matrix : undefined,
-          ) ?? pixels;
-      }
       const changed = RASTER.image(
         state,
-        { width, height, data: pixels },
-        [0, 0, width, height],
+        { width: lw, height: lh, data: pixels },
+        [room, room, width, height],
         [0, 0, width, height],
         IDENTITY,
         false,
@@ -24458,9 +24585,17 @@ export function installDom(
       filter: string,
       em: number,
       matrix?: readonly number[],
+      room = 0,
     ): Uint8ClampedArray | null {
       const width = state.width;
       const height = state.height;
+      // a lone blur is SVG's `feGaussianBlur`, as it is in an SVG image
+      // the page draws, and not the CSS blur the document runs over pixels:
+      // Chromium blurs both one way, and the two here round apart
+      const lone = /^blur\(([\d.]+)px\)$/.exec(filter);
+      if (lone) {
+        filter = `<filter x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${lone[1]} ${lone[1]}"/></filter>`;
+      }
       // a CSS filter is run with room round the bitmap for as far as it
       // reaches past what it is run over, nothing being there, as the
       // context's filter is (`_paintFiltered`): a blur cut at the edge
@@ -24490,7 +24625,7 @@ export function installDom(
         filter,
         `${w},${h},${em},${
           this._canvas instanceof HTMLCanvasElement ? this._canvas._id : 0
-        },${-pad},${-pad},${width},${height}${
+        },${-pad - room},${-pad - room},${width - 2 * room},${height - 2 * room}${
           matrix ? `,${matrix.join(',')}` : ''
         }`,
         base64OfBytes(
@@ -24521,10 +24656,16 @@ export function installDom(
               "Failed to execute 'setTransform' on 'CanvasRenderingContext2D'",
             )
           : [a, b, c, d, e, f].map(Number);
-      if (m.every(Number.isFinite)) this._matrix = m;
+      if (m.every(Number.isFinite)) this._matrix = this._roomed(m);
     }
     resetTransform(): void {
-      this._matrix = [1, 0, 0, 1, 0, 0];
+      this._matrix = this._roomed([1, 0, 0, 1, 0, 0]);
+    }
+    /** A transform as the bitmap draws it: moved in by the room an open
+     *  layer has round the canvas (`CanvasState.room`). */
+    _roomed(m: number[]): number[] {
+      const room = canvasState(this._canvas).room ?? 0;
+      return room ? [m[0], m[1], m[2], m[3], m[4] + room, m[5] + room] : m;
     }
     transform(a: Any, b: Any, c: Any, d: Any, e: Any, f: Any): void {
       const n = [a, b, c, d, e, f].map(Number);
@@ -24550,7 +24691,11 @@ export function installDom(
       this.transform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0);
     }
     getTransform(): Any {
-      return GEOMETRY.matrix2D(this._matrix);
+      const room = canvasState(this._canvas).room ?? 0;
+      const m = this._matrix;
+      return GEOMETRY.matrix2D(
+        room ? [m[0], m[1], m[2], m[3], m[4] - room, m[5] - room] : m,
+      );
     }
     /** A rectangle in the canvas's pixels, where the transform keeps it
      *  one: null where it turns or skews it. */
@@ -25531,41 +25676,43 @@ export function installDom(
           "Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'.",
         );
       }
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.contains(
           given,
           this._matrix,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
           fillRuleOf(d),
         );
       }
       return RASTER.contains(
         this._path,
         IDENTITY,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
         fillRuleOf(c),
       );
     }
     isPointInStroke(a: Any, b: Any, c?: Any): boolean {
       const given = RASTER.pathOf(a);
       const style = this._strokeStyle();
+      const room = canvasState(this._canvas).room ?? 0;
       if (given) {
         return RASTER.strokeContains(
           given,
           this._matrix,
           style,
-          Number(b),
-          Number(c),
+          Number(b) + room,
+          Number(c) + room,
         );
       }
       return RASTER.strokeContains(
         this._path,
         IDENTITY,
         style,
-        Number(a),
-        Number(b),
+        Number(a) + room,
+        Number(b) + room,
       );
     }
     fillText(text: Any, x: Any, y: Any, ...rest: Any[]): void {
@@ -37157,6 +37304,9 @@ export function installDom(
         ]),
         allow: TEXT,
         allowFullscreen: FLAG,
+        // a credentialless iframe (HTML's anonymous iframes), whose document
+        // loads under any embedder policy (`_embedderRefuses`)
+        credentialless: FLAG,
         width: TEXT,
         height: TEXT,
         referrerPolicy: REFERRER,
@@ -41631,7 +41781,10 @@ export function installDom(
    * queued from five timers deep waited 4ms and came after the next one, and
    * a shared worker's test results reached the page before the test had
    * started. An `urgent` one is the scheduler's, which the host runs ahead
-   * of the timers due (`queueScheduled`).
+   * of the timers due (`queueScheduled`); one urgent `'page'` goes ahead of
+   * the page's timers alone, and keeps its place among the tasks the user
+   * agent queued before it: the animation frame callbacks after the finish
+   * events and the promises of the update they are the rest of.
    */
   const setTimer = (
     fn: Any,
@@ -41640,7 +41793,7 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
-    urgent = false,
+    urgent: boolean | 'page' = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -41658,7 +41811,15 @@ export function installDom(
       ms: timeout,
       due: now() + timeout,
     });
-    call('timer', id, timeout, repeat, urgent);
+    // the host's bits: 1 urgent, 4 urgent only ahead of the page's
+    // timers, 2 one of the page's
+    call(
+      'timer',
+      id,
+      timeout,
+      repeat,
+      (urgent === true ? 1 : 0) | (urgent === 'page' ? 4 : 0) | (page ? 2 : 0),
+    );
     return id;
   };
   /** The window's timers, fetches and animation frame callbacks let go of
@@ -51047,6 +51208,29 @@ export function installDom(
    *  `new FormData(form)`. Read once by the constructor and put back, so a
    *  list a `formdata` listener makes is UTF-8's again. */
   let entryEncoding = 'UTF-8';
+  /** The window of the linked realm whose `HTMLFormElement` a form is,
+   *  where it is another realm's than this one: one whose classes would
+   *  each say no of its controls. */
+  const linkedFormRealm = (form: Any): Any => {
+    if (!form || typeof form !== 'object') return null;
+    let view: Any = null;
+    try {
+      view = form.ownerDocument?.defaultView;
+    } catch {
+      return null;
+    }
+    if (
+      !view ||
+      view === window ||
+      typeof view.FormData !== 'function' ||
+      view.FormData === FormData ||
+      typeof view.HTMLFormElement !== 'function' ||
+      !(form instanceof view.HTMLFormElement)
+    ) {
+      return null;
+    }
+    return view;
+  };
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
@@ -51055,9 +51239,18 @@ export function installDom(
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
-        throw new TypeError(
-          "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
-        );
+        // a form of a linked same-origin realm's, a frame's document's: no
+        // class here knows it, so its own realm makes the list, whose
+        // entries this one takes
+        const view = linkedFormRealm(form);
+        if (!view) {
+          throw new TypeError(
+            "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+          );
+        }
+        const theirs = new view.FormData(form, submitter);
+        for (const [name, value] of theirs) this.append(name, value);
+        return;
       }
       // the button that submits it, which is in the entry list where it
       // stands (XHR's `FormData(form, submitter)`): one of the form's
@@ -55194,6 +55387,9 @@ export function installDom(
       '-webkit-perspective': 'perspective',
       '-webkit-perspective-origin': 'perspective-origin',
       '-webkit-backface-visibility': 'backface-visibility',
+      '-webkit-print-color-adjust': 'print-color-adjust',
+      // a legacy shorthand of it alone (CSS Color Adjustment 1, 4.1)
+      'color-adjust': 'print-color-adjust',
     },
   );
   /** The name a computed style holds what `key` reads under, kept as
@@ -66399,6 +66595,23 @@ export function installDom(
    *  no op ran. */
   const fieldShown = (field: Any, since: number): boolean =>
     since === opEpoch || !!call('visible', field._id, false, false, false);
+  /** Whether a number field refuses a sign typed at its caret, as Chromium
+   *  does (crbug.com/428657806): a `-` at its start, before no sign, and
+   *  either sign straight after an `e` with none after it, and no other. A
+   *  `+1e+1` or a `1e-+1` is no number, so a valid field stays one. */
+  const numberRefuses = (field: Any, data: Any): boolean => {
+    if (data !== '+' && data !== '-') return false;
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const text = str(call('fieldText', field._id) ?? '');
+    const { start, end } = fieldSelectionOf(field);
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    if (/^[+-]/.test(after)) return true;
+    if (before === '') return data !== '-';
+    return !/[eE]$/.test(before);
+  };
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
    *  told with what it did. Whether the default goes on. `since` is the
@@ -66412,6 +66625,10 @@ export function installDom(
     // WPT's selection-readonly-keyboard): core's widget has no read-only
     // state of its own, so the key is kept from it, and the caret stays
     if ((field as Any).readOnly) return false;
+    // a sign a number field could not hold where it goes is not typed
+    if (typed.inputType === 'insertText' && numberRefuses(field, typed.data)) {
+      return false;
+    }
     const init = {
       bubbles: true,
       cancelable: true,
@@ -68238,10 +68455,40 @@ export function installDom(
     }
     placeStorage();
   };
+  /** `registerProtocolHandler` and `unregisterProtocolHandler`, Navigator's
+   *  `[SecureContext]` operations (HTML 8.9.1.3): where each was defined,
+   *  taken the first time, and put back only in a secure context. */
+  let protocolMethods: [Any, string, PropertyDescriptor][] | null = null;
+  const placeProtocolHandlers = (secure: boolean): void => {
+    if (!protocolMethods) {
+      protocolMethods = [];
+      const proto = Object.getPrototypeOf(navigator);
+      for (const name of [
+        'registerProtocolHandler',
+        'unregisterProtocolHandler',
+      ]) {
+        for (const on of [proto, navigator]) {
+          const d = Object.getOwnPropertyDescriptor(on, name);
+          if (d) {
+            protocolMethods.push([on, name, d]);
+            break;
+          }
+        }
+      }
+    }
+    // and a worker's navigator has neither (WorkerNavigator), wherever the
+    // window's were
+    const proto = Object.getPrototypeOf(navigator);
+    for (const [on, name, d] of protocolMethods) {
+      for (const at of [on, navigator, proto]) delete at[name];
+      if (secure && !workerGlobal) Object.defineProperty(on, name, d);
+    }
+  };
   /** What only a secure context has, which a worker asks again of its own
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
+    placeProtocolHandlers(secure);
     locksSecure = secure;
     placeLocks();
     UI_EVENTS.secure(secure);
@@ -69781,6 +70028,22 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** What `childTargetNames` answered, for the task it was asked in: a
+   *  name a frame's window set comes from another realm, which moves no
+   *  count of this one's. */
+  let targetNamesKept: { task: number; key: string; names: Any[] } | null =
+    null;
+  const childTargetNames = (frames: Any[]): [string, boolean][] => {
+    const key = frames.map((f: Any) => f._id).join(',');
+    if (targetNamesKept?.task !== taskEpoch || targetNamesKept.key !== key) {
+      targetNamesKept = {
+        task: taskEpoch,
+        key,
+        names: JSON.parse(String(call('childTargetNames', key))),
+      };
+    }
+    return targetNamesKept.names;
+  };
   windowNames = (
     base: Any,
     docOf: () => Any,
@@ -69808,6 +70071,23 @@ export function installDom(
       }
       const doc = docOf();
       if (!doc) return undefined;
+      // a child navigable by its target name first, which its document's
+      // own script may have set: the first of a name decides, and one of
+      // another origin-domain its container does not name so answers
+      // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
+      // child navigable target name property set")
+      const frames = framesOf();
+      if (frames.length) {
+        const names = childTargetNames(frames);
+        for (let i = 0; i < frames.length; i++) {
+          const [name, hidden] = names[i] ?? ['', false];
+          if (name !== key) continue;
+          if (hidden) return undefined;
+          const win = childWindowOfFrame(frames[i]);
+          if (win) return win;
+          break;
+        }
+      }
       const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an

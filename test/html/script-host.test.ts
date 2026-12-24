@@ -1256,8 +1256,9 @@ test('computedStyle reads color-scheme as Chrome does: the schemes as written, i
 });
 
 test('computedStyle reads will-change as the names it lists, and isolation, neither inherited', async () => {
-  // CSS Will Change 1: as specified, the names lowercased in order; not
-  // what an animation makes of the element
+  // CSS Will Change 1: as specified, a property's name as written and in
+  // order, a keyword in lower case; not what an animation makes of the
+  // element
   const { node } = await render(
     '<style>#a { will-change: Transform ,  OPACITY; isolation: isolate }' +
       ' #b { will-change: scroll-position } #c { will-change: inherit }' +
@@ -1268,12 +1269,12 @@ test('computedStyle reads will-change as the names it lists, and isolation, neit
   const el = view(node);
   const of = (id: string) =>
     el.computedStyle(findById(el.document, id) as DocElement)!;
-  assert.strictEqual(of('a')['will-change'], 'transform, opacity');
+  assert.strictEqual(of('a')['will-change'], 'Transform, OPACITY');
   assert.strictEqual(of('a').isolation, 'isolate');
   assert.strictEqual(of('in')['will-change'], 'auto', 'not inherited');
   assert.strictEqual(of('in').isolation, 'auto');
   assert.strictEqual(of('b')['will-change'], 'scroll-position');
-  assert.strictEqual(of('c')['will-change'], 'transform, opacity', 'inherit');
+  assert.strictEqual(of('c')['will-change'], 'Transform, OPACITY', 'inherit');
   assert.strictEqual(of('d')['will-change'], 'auto');
   assert.strictEqual(of('e')['will-change'], 'auto', '`all` is no value');
 });

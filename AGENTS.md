@@ -2521,8 +2521,9 @@ popover shown with an invoker are focus navigation scopes. In each, what has a
 positive `tabindex` goes first, by its value, then the rest in the flat tree's
 order; an owner stands among its parent scope's items by its own `tabindex`, a
 host or a slot with none at 0, and what it holds follows straight after it. A
-popover goes straight after its invoker and what that holds, wherever it is in
-the document. What a host with a negative `tabindex` holds, and a host that
+popover goes straight after its invoker, before what the invoker holds or
+its shadow tree (whatwg/html#12871), wherever it is in the document; after
+an invoker that is no stop, after what that holds. What a host with a negative `tabindex` holds, and a host that
 delegates its focus, are in the order and passed over. The stops stay in the
 document's order, which the binary search for a place that is no stop stands
 on, and `stepFrom` reorders them as it is asked; so **anything new that walks
@@ -2997,6 +2998,12 @@ Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
 past it.
+
+**A flex or grid fieldset places its rendered legend as a block one does**
+(`legendToPlace`, `placeLegend`), and its items are what else it holds:
+`layoutFlex` and `layoutGrid` leave the legend out (`legendPlacedIn`).
+**Anything new that gathers a fieldset's items asks `legendPlacedIn`**, or
+the legend is laid out twice, in the border and among them.
 
 **A fieldset is laid out as a block container whatever `display` it is
 given, and reads back the one it was given** (`settleFieldset`,
@@ -3527,7 +3534,10 @@ The host's `nav` check asks the running realm's policies first
 (`incumbentEntries`), where its violation is told, then the window's own,
 and the window's realm asks it whatever policies it has itself. **Anything
 new that checks a navigation's CSP from the realm of the window navigated
-asks whose code is running.**
+asks whose code is running.** And whether it runs at all is same
+origin-domain, not same origin (`_javascriptSent`): a frame of another
+origin whose document set the `document.domain` the page set is one the
+page's `javascript:` URL runs in.
 
 **A frame's first `javascript:` URL holds its `about:blank`'s `load` until
 it has run** (`_javascriptLoads`, `javascriptRan`, HTML 4.8.5), and runs in
@@ -5185,6 +5195,13 @@ origin. An inside one is in the line, and takes them there.
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
+
+**What a style keeps beside a value, in a `WeakMap` by it, is compared
+with it** (`sameValue`): a `content`'s alternative text is kept by its
+items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two
+values only where `sameValue` asks the map too, and a restyle that found
+them the same kept the style without the alternative. **Anything new kept
+beside a style's value, and not in it, is asked in `sameValue`.**
 
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
@@ -7884,9 +7901,16 @@ closes a way out a DOM binding opens by accident:
   while a layer is open (`refuseLayeredSource`, `_refuseLayered`), as
   `getImageData`, `toDataURL` and a canvas as an image source do. A layer's
   filter objects come to `<filter>` markup the host runs
-  (`layerFilterOf`, `_canvasMarkupFilter`); a layer is the canvas's size, so
-  what a filter would draw in from past its edge is not there yet (WPT's
-  shadow-from-outside-canvas). The markup is compiled in the layer's user
+  (`layerFilterOf`, `_canvasMarkupFilter`), and a lone blur is SVG's
+  `feGaussianBlur`, as an SVG image's is, since the CSS blur rounds apart
+  from it. The outermost layer has room round the canvas for as far as its
+  filters reach (`layerReach`, `CanvasState.room`): `width` and `height`
+  are the layer's while it is open, and every draw is moved in by the
+  room through the transform, so a blur brings in what is drawn past the
+  canvas's edge. **What reads the canvas's own bitmap while a layer is
+  open reads it at the canvas's size**, as `flushCanvases` does, and
+  what a page reads of the transform or hit tests (`getTransform`,
+  `isPointInPath`) has the room taken off. The markup is compiled in the layer's user
   space, the transform there was as it opened (`layer.matrix`), and **a
   filter primitive's offset goes through the whole matrix** (`offsetOf`),
   never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
@@ -8405,7 +8429,13 @@ closes a way out a DOM binding opens by accident:
   window of this realm inherits too, past a named object of its own above
   `Window.prototype`: so the page's answers nothing while a frame's is asked
   (`pageNamesQuiet`), and an index is a frame only on a read whose receiver is
-  the window, as `has` cannot tell the window from `Window.prototype`. A page's request is made a hop at a time in `_fetchFor`, so **anything
+  the window, as `has` cannot tell the window from `Window.prototype`. A
+  frame is a name by its navigable's target name before any element's
+  (`childTargetNames`), which its own document's script may have set in a
+  realm of its own, so the first frame of a name decides, and one of another
+  origin-domain its container does not name so answers nothing; what it
+  answers is kept for the task, since another realm's `window.name` moves no
+  count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
