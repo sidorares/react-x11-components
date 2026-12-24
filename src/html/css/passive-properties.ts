@@ -748,6 +748,10 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // Core, 4.3 and 4.4)
     'math-style': inherited('normal', keyword('normal', 'compact')),
     'math-shift': inherited('normal', keyword('normal', 'compact')),
+    // how long an interest invoker waits (HTML's interest invokers,
+    // tentative): `normal` or a time, nothing negative
+    'interest-delay-start': own('normal', interestDelayTake),
+    'interest-delay-end': own('normal', interestDelayTake),
     'offset-anchor': {
       ...own('auto', (v) =>
         /^auto$/i.test(v.trim()) ? 'auto' : positionOrdered(v),
@@ -1033,6 +1037,42 @@ export function marginTrimOf(
     else if (w === 'inline-end') bits |= 8;
   }
   return bits;
+}
+
+/** An `interest-delay-start` or `-end`: `normal`, or a time that is not
+ *  negative, its unit in lower case. */
+function interestDelayTake(value: string): string | null {
+  const v = value.trim();
+  if (/^normal$/i.test(v)) return 'normal';
+  const m = /^\+?(\d*\.?\d+(?:e[+-]?\d+)?)(s|ms)$/i.exec(v);
+  return m ? `${m[1]}${m[2].toLowerCase()}` : null;
+}
+
+/** `interest-delay` as its two longhands, the end the start where it says
+ *  one: null for a value the shorthand does not take. */
+export function interestDelayLonghands(
+  value: string,
+): [string, string][] | null {
+  const parts = value.trim().split(/\s+/);
+  if (!parts[0] || parts.length > 2) return null;
+  const start = interestDelayTake(parts[0]);
+  const end = parts.length > 1 ? interestDelayTake(parts[1]) : start;
+  if (start === null || end === null) return null;
+  return [
+    ['interest-delay-start', start],
+    ['interest-delay-end', end],
+  ];
+}
+
+/** `interest-delay` written back from its longhands: one value where they
+ *  are the same. */
+export function interestDelayComposed(
+  longhand: (name: string) => string | null,
+): string {
+  const start = longhand('interest-delay-start');
+  const end = longhand('interest-delay-end');
+  if (start === null || end === null) return '';
+  return start === end ? start : `${start} ${end}`;
 }
 
 /** `offset`'s longhands, in the order the shorthand says them. */

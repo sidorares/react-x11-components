@@ -18,6 +18,7 @@ import {
   NO_PASSIVE,
   OFFSET_LONGHANDS,
   PASSIVE,
+  interestDelayLonghands,
   offsetLonghands,
 } from './passive-properties.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
@@ -3659,6 +3660,21 @@ export function applyDeclaration(
       parts[1] ?? parts[0],
       ctx,
     );
+    return;
+  }
+  // `interest-delay`: its two longhands, the end the start where it says one
+  if (name === 'interest-delay') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const longhands =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? (['interest-delay-start', 'interest-delay-end'] as const).map(
+            (part): [string, string] => [part, bare],
+          )
+        : interestDelayLonghands(bare);
+    if (!longhands) return;
+    for (const [part, v] of longhands) {
+      applyDeclaration(style, parent, part, v, ctx);
+    }
     return;
   }
   // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
