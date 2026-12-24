@@ -20312,10 +20312,11 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const { referrer, policy: referrerPolicy } = this._frameReferral(
-      frame,
-      src,
-    );
+    const {
+      referrer,
+      policy: referrerPolicy,
+      client,
+    } = this._frameReferral(frame, src);
     // what its container sent it to is timed for the container's document,
     // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
     // a child navigable's navigation; Resource Timing 2, its initiator type
@@ -20356,6 +20357,12 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              // made by the document that sent it, where that is another's
+              ...(client === null
+                ? { opaqueOrigin: true }
+                : client !== undefined && client !== this.url
+                  ? { client }
+                  : {}),
               // the cookies of a document that keeps its storage access
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
@@ -24033,7 +24040,15 @@ export class DomHost {
   private _frameReferral(
     frame: Element,
     url: string,
-  ): { referrer: string | null; policy: ReferrerPolicy } {
+  ): {
+    referrer: string | null;
+    policy: ReferrerPolicy;
+    /** The document that sent the frame where it goes, where that is not
+     *  this realm's: the request's client (HTML 7.4.2.2, the navigation's
+     *  source document), whose origin its `Origin` and `Sec-Fetch-Site`
+     *  are of. Null for an opaque origin's, undefined for this one's. */
+    client?: string | null;
+  } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there
@@ -24062,8 +24077,16 @@ export class DomHost {
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
-    if (source === null) return { referrer: null, policy };
-    return { referrer: determineReferrer(source, url, policy), policy };
+    // the frame's own document, where it sent itself: another origin's
+    // `location` or form made the request, not the page's (WPT's
+    // service-workers navigation-headers)
+    const client = sentBy ? sentBy.url : undefined;
+    if (source === null) return { referrer: null, policy, client };
+    return {
+      referrer: determineReferrer(source, url, policy),
+      policy,
+      client,
+    };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
