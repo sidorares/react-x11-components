@@ -59763,8 +59763,18 @@ export function installDom(
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
+    // and so does one in a document with no browsing context, one a script
+    // made, and an `<area>` in no document (step 1's "cannot navigate"): an
+    // `<a>` out of the document is still followed
     const owner = anchor.ownerDocument;
-    if (owner && owner !== document && leftByFrame(owner)) return false;
+    if (
+      owner &&
+      owner !== document &&
+      (!windowOfDocument(owner) || leftByFrame(owner))
+    ) {
+      return false;
+    }
+    if (anchor instanceof HTMLAreaElement && !anchor.isConnected) return false;
     // an `<a>` in a drawing has its `href` as an animated string
     const address = (): string =>
       anchor instanceof SVGAElement
