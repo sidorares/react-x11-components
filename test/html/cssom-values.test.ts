@@ -852,6 +852,21 @@ test('a selector the cascade does not take makes no rule, and a ::-webkit- pseud
   ]);
 });
 
+test('a pseudo-element that is a function alone, written bare, makes no rule', async () => {
+  // `::part`, `::slotted` and `::highlight` take an argument (CSS Shadow
+  // Parts, CSS Scoping 1, CSS Highlight API 1): `::part {}` was a rule
+  // (WPT's css/cssom/invalid-pseudo-elements)
+  const out = await inPage(
+    '<style id="s">::part {} ::slotted {} ::highlight {} ::part(x) {} ::highlight(y) {}</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var r = Array.from(sheet.cssRules, function (rule) { return rule.selectorText; });
+     try { sheet.insertRule('::highlight {}', 0); r.push('in'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, ['::part(x)', '::highlight(y)', 'SyntaxError']);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands
