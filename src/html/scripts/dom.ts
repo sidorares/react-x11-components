@@ -22554,8 +22554,12 @@ export function installDom(
             if (to !== null) go(to);
             return;
           }
+          if (part === 'protocol') protocolSettable(v);
           const url = new URL(at());
           (url as Any)[part] = v;
+          // as the page's own `location` has it: a scheme that comes to no
+          // HTTP(S) one navigates nowhere (HTML 7.2.4)
+          if (part === 'protocol' && !HTTP_SCHEME.test(url.protocol)) return;
           go(url.href);
         },
         enumerable: true,
@@ -42215,6 +42219,9 @@ export function installDom(
         } else {
           const url = new URL(at);
           (url as Any)[part] = v;
+          // a scheme that comes to no HTTP(S) one navigates nowhere (HTML
+          // 7.2.4, the `protocol` setter, step 5)
+          if (part === 'protocol' && !HTTP_SCHEME.test(url.protocol)) return;
           this.href = url.href;
         }
       },
@@ -42229,6 +42236,7 @@ export function installDom(
    *  throws a `SyntaxError` where the value with a colon after it fails the
    *  URL parser's scheme start state (HTML 7.2.4), which `URL`'s setter
    *  ignores. Tabs and newlines are removed first, as the parser does. */
+  const HTTP_SCHEME = /^https?:$/;
   const protocolSettable = (v: Any): void => {
     const scheme = str(v)
       .replace(/[\t\n\r]/g, '')
@@ -59831,7 +59839,13 @@ export function installDom(
           results.push(Promise.reject(error));
         }
       }
-      after?.();
+      // an intercepted traversal's in a task of its own, after the method's
+      // `finished` has settled where no handler holds it: HTML queues
+      // "update document for history step application" after the
+      // `navigate` event (WPT's intercept-popstate-no-handler)
+      if (after && event._intercepted && params.type === 'traverse') {
+        setTimer(after, 0, [], false);
+      } else after?.();
       waitForAll(
         results,
         () => {
