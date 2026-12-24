@@ -12956,6 +12956,27 @@ test("an element's internals reach its shadow root, closed or open, where the pa
   assert.strictEqual(doc.text('out'), '|in', doc.logs.join('\n'));
 });
 
+test("an element's internals do not reveal a shadow root attached before it was custom, and do one its constructor attached", async () => {
+  // DOM 4.9, "attach a shadow root": a root is available to element
+  // internals where its host was custom, or being made so, as it was
+  // attached (WPT's custom-elements/element-internals-shadowroot)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'var before = document.createElement("x-b"); before.attachShadow({ mode: "closed" });' +
+      'customElements.define("x-b", class extends HTMLElement { constructor() { super(); r.push(this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(before);' +
+      'var during = document.createElement("x-d");' +
+      'customElements.define("x-d", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'customElements.upgrade(during);' +
+      'customElements.define("x-n", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "closed" }); r.push(!!this.attachInternals().shadowRoot); } });' +
+      'document.createElement("x-n");' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), '|true|true', doc.logs.join('\n'));
+});
+
 test('setHTMLUnsafe takes a declarative shadow root where innerHTML does not, and a template reflects its shadow root attributes', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
