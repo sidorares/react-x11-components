@@ -13713,6 +13713,14 @@ content goes on to its template through `CONTENT_HOSTS`**, as the
 pre-insert check does (DOM's host-including inclusive ancestor): stopping at
 the content, it let a page put a template's ancestor in its content, and
 every walk down that tree went round for good.
+The content's node document is its template's document's inert template
+document (`_inertDocumentOf`, HTML 4.12.3), which has no registry, and a
+template adopted into another document takes its content to that one's
+(`_adopt`). So **a shadow root's registry that is null for want of a
+document's is not kept** (`shadowRegistryOf`, a copy's in `pinCopies`): one a
+declarative root in a template's content was made with takes the global one
+of the document it is adopted into, where one its template or `attachShadow`
+said null of stays null.
 
 **A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
 `scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and

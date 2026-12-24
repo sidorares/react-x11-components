@@ -12705,10 +12705,16 @@ export function installDom(
       return str(call('shadowFlags', this._id))[1] === '1';
     }
     get customElementRegistry(): Any {
-      return adoptedRootRegistry(
-        shadowRegistryOf(this),
-        this.host.ownerDocument,
-      );
+      const doc = this.host.ownerDocument;
+      const registry = shadowRegistryOf(this);
+      // one of none that its template did not keep so — made in a
+      // template's contents, whose inert document has no registry — takes
+      // the global one of the document it is adopted into (DOM 4.5, "adopt")
+      if (registry === null && !shadowRegistries.has(this)) {
+        const now = documentRegistryOf(doc);
+        return isGlobalRegistry(now) ? now : null;
+      }
+      return adoptedRootRegistry(registry, doc);
     }
     get slotAssignment(): string {
       return str(call('shadowFlags', this._id))[2] === '1' ? 'manual' : 'named';
@@ -62861,11 +62867,10 @@ export function installDom(
    *  `shadowrootcustomelementregistry`, its host document's otherwise. */
   const shadowRegistryOf = (root: Any): Any => {
     if (shadowRegistries.has(root)) return shadowRegistries.get(root);
-    const registry =
-      call('shadowRegistryNull', root._id) === true
-        ? null
-        : documentRegistryOf(root.host.ownerDocument);
-    shadowRegistries.set(root, registry);
+    const kept = call('shadowRegistryNull', root._id) === true;
+    const registry = kept ? null : documentRegistryOf(root.host.ownerDocument);
+    // none for want of a document's is not kept: adopted, it takes one
+    if (kept || registry !== null) shadowRegistries.set(root, registry);
     return registry;
   };
   /** Whether a page has made registries other than the window's matter
@@ -62907,7 +62912,10 @@ export function installDom(
         if (rootA && rootB) {
           let shadow = rootA.customElementRegistry;
           if (isGlobalRegistry(shadow)) shadow = globalOfDoc();
-          setShadowRegistry(rootB, shadow);
+          // none for want of a document's is none the copy keeps either
+          if (shadow !== null || shadowRegistries.has(rootA)) {
+            setShadowRegistry(rootB, shadow);
+          }
           walk(rootA, rootB, null);
         }
       }
