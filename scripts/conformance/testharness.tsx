@@ -1176,9 +1176,24 @@ function Tab(props: {
       fontFamily: 'serif',
       monoFamily: 'monospace',
       onResource,
-      // a form aimed at a window of no name, which a script may submit
+      // a form aimed at a window of no name, which a script may submit; and
+      // in a window the test opened, one aimed at that window, which goes
+      // there as its links do: a popup's form submitted in its `onload` went
+      // nowhere (WPT's navigation-in-onload)
       onSubmit: (submission) => {
         if (/^_blank$/i.test(submission.target)) props.open(submission.url);
+        else if (!main && /^(_self)?$/i.test(submission.target)) {
+          load(
+            submission.url,
+            undefined,
+            submission.body === null
+              ? null
+              : {
+                  body: submission.body,
+                  contentType: submission.contentType ?? '',
+                },
+          );
+        }
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
