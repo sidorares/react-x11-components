@@ -5096,8 +5096,12 @@ export class HtmlViewNode extends Node {
     const url = choosesSource(el)
       ? this._images.chosen(el)?.url
       : imageUrlOf(el);
+    // as its file stores it where the element says `image-orientation:
+    // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
+    // WPT's image-orientation-none-cross-origin-canvas)
+    const style = url ? this._styleOf(el) : null;
     const image = url
-      ? (this._resources.image(url) as {
+      ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
           width?: number;
           height?: number;
           data?: Uint8Array;

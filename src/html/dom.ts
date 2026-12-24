@@ -4717,6 +4717,13 @@ class XmlHandler extends TreeHandler {
     }
   }
 
+  override ontext(data: string): void {
+    // white space outside the root element is no node of the document (XML
+    // 1.0, 2.8, "Misc"): the line after a declaration, between instructions
+    if (this.tagStack.length <= 1 && !/[^ \t\n\r]/.test(data)) return;
+    super.ontext(data);
+  }
+
   override oncdatastart(): void {
     this.lastNode = null;
   }
