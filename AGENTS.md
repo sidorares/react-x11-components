@@ -5186,6 +5186,13 @@ origin. An inside one is in the line, and takes them there.
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
 
+**What a style keeps beside a value, in a `WeakMap` by it, is compared
+with it** (`sameValue`): a `content`'s alternative text is kept by its
+items (`CONTENT_ALT`), so `open-quote` and `open-quote / "x"` are two
+values only where `sameValue` asks the map too, and a restyle that found
+them the same kept the style without the alternative. **Anything new kept
+beside a style's value, and not in it, is asked in `sameValue`.**
+
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
 be made with, under the HTML sheet's `::marker` rule, a user agent's
