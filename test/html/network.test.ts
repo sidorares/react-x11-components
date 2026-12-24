@@ -2320,6 +2320,40 @@ test('a head the runtime refused is read leniently, and refused still where a br
   );
 });
 
+test('a 101 to a request that asked for no upgrade is the response, with no body, and another 1xx then the end is a network error', async (t) => {
+  // whatwg/fetch#1397, as Chrome has it: WPT's fetch/security/1xx-response.
+  // undici's client asserts it never meets a 101 it did not ask for, and
+  // its `fetch` fails, so a safe request goes to `lenient-http.ts`
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const status = head.split(' ')[1].slice(1);
+      socket.end(
+        `HTTP/1.1 ${status} Odd\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello`,
+        'latin1',
+      );
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  const switched = await get('/101');
+  assert.equal(switched.status, 101);
+  assert.equal(Buffer.from(switched.bytes ?? []).toString('latin1'), '');
+  await assert.rejects(get('/103'), 'a 103 and then no response');
+});
+
 test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
   // whatwg/fetch#883, as every browser does it: WPT's
   // redirect-location-escape read the UTF-8 of a snowman as three Latin-1
