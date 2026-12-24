@@ -1118,6 +1118,11 @@ export function installDom(
    *  `Function` made a function (`frameWindowOf`): where what it throws as a
    *  callback is reported, as it would be in its realm (`reportFor`). */
   const FUNCTION_WINDOWS = new WeakMap<object, Any>();
+  /** The target of the frame's window, of no realm of its own, whose own
+   *  `Promise` made a promise: where its rejection with no handler is told
+   *  (HTML 8.1.6.3, the promise's relevant global), as it would be in its
+   *  realm (`__rejected`). */
+  const PROMISE_WINDOWS = new WeakMap<object, Any>();
   /** The window of a frame's document, of no realm of its own, that an
    *  `on…` attribute of one of its elements was compiled for, which is the
    *  incumbent while it runs (`runHandler`). */
@@ -21355,6 +21360,42 @@ export function installDom(
       Object.defineProperty(OwnObject, 'length', { value: 1 });
       Object.defineProperty(win, 'Object', {
         value: OwnObject,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
+    // and a `Promise` of its own, whose promises are this window's: one it
+    // made that is rejected with no handler is told here (WPT's
+    // promise-rejection-events-iframe)
+    const PagePromise = win.Promise;
+    if (typeof PagePromise === 'function') {
+      const OwnPromise = function Promise(this: Any, executor: Any): Any {
+        if (!new.target) {
+          throw new TypeError(
+            "Promise constructor cannot be invoked without 'new'",
+          );
+        }
+        const made: Any = Reflect.construct(
+          PagePromise,
+          [executor],
+          new.target === OwnPromise ? PagePromise : new.target,
+        );
+        PROMISE_WINDOWS.set(made, target);
+        return made;
+      };
+      for (const key of Reflect.ownKeys(PagePromise)) {
+        if (key === 'prototype' || key === 'length' || key === 'name') continue;
+        const d = Object.getOwnPropertyDescriptor(PagePromise, key);
+        if (d) Object.defineProperty(OwnPromise, key, d);
+      }
+      Object.defineProperty(OwnPromise, 'prototype', {
+        value: PagePromise.prototype,
+        writable: false,
+      });
+      Object.defineProperty(OwnPromise, 'length', { value: 1 });
+      Object.defineProperty(win, 'Promise', {
+        value: OwnPromise,
         writable: true,
         configurable: true,
         enumerable: false,
@@ -76316,7 +76357,12 @@ export function installDom(
       cancelable: true,
     });
     ev.isTrusted = true;
-    if (!dispatch(windowTarget, ev)) return true;
+    const at =
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+      windowTarget;
+    if (!dispatch(at, ev)) return true;
     bridge('log', 'error', `Uncaught (in promise) ${describe(reason).text}`);
     return true;
   });
@@ -76333,7 +76379,13 @@ export function installDom(
       reason,
     });
     ev.isTrusted = true;
-    dispatch(windowTarget, ev);
+    dispatch(
+      (promise &&
+        typeof promise === 'object' &&
+        PROMISE_WINDOWS.get(promise)) ||
+        windowTarget,
+      ev,
+    );
     return true;
   });
 
