@@ -8275,6 +8275,29 @@ const ORDER =
   '  return log.join(","); }' +
   'function push(log, s) { return function () { log.push(s); }; }';
 
+test('an on… handler set to an object that is no function keeps it and its place, and running it does nothing', async () => {
+  // WPT's event-handler-spec-example: `[LegacyTreatNonObjectAsNull]` takes
+  // any object, so `onclick = {}` is read back and places the handler among
+  // the listeners, where it was made null and placed nowhere
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      ORDER +
+      'var r = [], o = {}, n = new Number(42);' +
+      'var d = document.createElement("div"); d.onclick = o; r.push(d.onclick === o);' +
+      'd.onclick = n; r.push(d.onclick === n); d.onclick = 42; r.push(d.onclick);' +
+      'r.push(order(function (t, log) { t.onclick = {};' +
+      '  t.addEventListener("click", push(log, "a")); t.onclick = push(log, "h"); }));' +
+      'r.push(order(function (t, log) { t.addEventListener("click", push(log, "a"));' +
+      '  t.onclick = new String(); t.addEventListener("click", push(log, "b")); }));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|true||h,a|a,b',
+  );
+});
+
 test('an on… handler runs where it was first set among the listeners, keeps the place when set again, and goes to the end once it was null', async () => {
   // HTML 8.1.8.1: a handler is a listener of its own, added as it is
   // first set to something, and taken out as it is set to null
