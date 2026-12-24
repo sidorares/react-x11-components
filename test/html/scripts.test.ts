@@ -2327,6 +2327,24 @@ test('document.open erases the listeners and handlers of what the document holds
   assert.equal(await rootLog(doc, (t) => t.length > 0), '0,,');
 });
 
+test("document.open() ends a frame's initial about:blank, so the next document it shows has a window of its own", async () => {
+  // HTML 8.4.2, step 10 (WPT's remove-initial-about-blankness)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.contentWindow.kept = "kept";' +
+      'f.contentDocument.open(); f.contentDocument.close();' +
+      'f.onload = function () { document.getElementById("out").textContent = String(f.contentWindow.kept); };' +
+      'f.srcdoc = "<p>next</p>";' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('document.open does nothing while its document, or a document around a frame of it, is unloading', async () => {
   // HTML 8.4.2, the ignore-opens-during-unload counter (WPT's
   // ignore-opens-during-unload): the page opens the frame's document from a
@@ -8764,24 +8782,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
       'false',
       'true',
     ].join('|'),
-  );
-});
-
-test("document.open() ends a frame's initial about:blank, so the next document it shows has a window of its own", async () => {
-  // HTML 8.4.2, step 10 (WPT's remove-initial-about-blankness)
-  const doc = await hosted(
-    '<p id=out></p><iframe id=f></iframe><script>' +
-      'var f = document.getElementById("f");' +
-      'f.contentWindow.kept = "kept";' +
-      'f.contentDocument.open(); f.contentDocument.close();' +
-      'f.onload = function () { document.getElementById("out").textContent = String(f.contentWindow.kept); };' +
-      'f.srcdoc = "<p>next</p>";' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'undefined',
-    doc.logs.join('\n'),
   );
 });
 
