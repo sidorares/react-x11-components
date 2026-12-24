@@ -1541,6 +1541,34 @@ test('a javascript: URL a frame was sent to gives way to a link to another docum
   );
 });
 
+test("a form a javascript: URL's script submits goes ahead, and the string the URL comes to makes no document", async () => {
+  // WPT's form-submission-0/jsurl-form-submit: replacing the document let
+  // go of the window's timers, the planned submission among them
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>' +
+      'var f = document.getElementById("f"), r = [];' +
+      'f.onload = function () {' +
+      '  f.onload = function () { r.push(f.contentDocument.location.pathname.split("/").pop());' +
+      '    setTimeout(function () { document.getElementById("out").textContent = r.join("|"); }, 100); };' +
+      '  f.contentDocument.getElementById("a").click();' +
+      '};</script>',
+    {
+      'f.html':
+        '<form id="form" action="form.html"></form><a id="a" href="javascript:go()">a</a>' +
+        '<script>function go() { document.getElementById("form").submit(); return "returned"; }</script>',
+      'form.html': '<p>form</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'form.html',
+    logs.join('\n'),
+  );
+});
+
 test("a History member called on a same-origin frame's History acts in the frame", async () => {
   // HTML 7.4.3, the relevant realm: WPT's history_go_zero_which_document
   const { text, logs } = await hostedFrames(
