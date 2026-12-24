@@ -151,3 +151,33 @@ test("the window's named properties object is between Window.prototype and Event
     ]),
   );
 });
+
+test("a name more than one element of the window's document has is a collection that stays live as the page holds it", async () => {
+  // HTML 7.2.3.3, named access on the Window object: an HTMLCollection over
+  // the document's elements, where it was the ones there as it was read
+  // (WPT's live-collection)
+  const s = await scriptedPage(
+    `<script>
+      const a = document.createElement('div');
+      const b = document.createElement('span');
+      a.id = b.id = 'twice';
+      document.body.append(a, b);
+      const held = window.twice;
+      const out = [held instanceof HTMLCollection, held.length];
+      a.remove();
+      out.push(held.length, held[0] === b);
+      b.remove();
+      out.push(held.length);
+      const c = document.createElement('p');
+      c.id = 'twice';
+      document.body.append(c);
+      out.push(held.length, held[0] === c);
+      console.log('out', JSON.stringify(out));
+    </script>`,
+    10000,
+  );
+  assert.equal(
+    await s.until('out'),
+    JSON.stringify([true, 2, 1, true, 0, 1, true]),
+  );
+});
