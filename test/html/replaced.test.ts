@@ -978,6 +978,33 @@ test('image-orientation: none sizes and draws an image as its file stores it, wi
   );
 });
 
+test('a canvas draws an image with image-orientation: none as its file stores it', async (t) => {
+  // csswg-drafts#4666, as Blink has it (WPT's image-orientation-none-
+  // cross-origin-canvas): what a page's canvas reads of an <img> was the
+  // turned image whatever the element said
+  const colour = (x: number, y: number): [number, number, number] => [
+    50 + x * 100,
+    20 + y * 80,
+    7,
+  ];
+  const turned = pixelsPng(2, 3, colour);
+  t.mock.method(imageDecoder, 'decode', () => ntk.decodeImageBytes(turned));
+  const doc = await choosing(
+    '<img id="from" src="6.jpg"><img id="none" src="6.jpg" style="image-orientation:none">',
+    { '6.jpg': exifJpeg(6) },
+  );
+  const el = doc.el() as unknown as {
+    document: never;
+    imagePixels(img: unknown): { width: number; height: number } | null;
+  };
+  const size = (id: string) => {
+    const px = el.imagePixels(findById(el.document, id));
+    return px && [px.width, px.height];
+  };
+  assert.deepStrictEqual(size('from'), [2, 3]);
+  assert.deepStrictEqual(size('none'), [3, 2]);
+});
+
 /** A PNG with an `eXIf` chunk that says `orientation` put in before its
  *  image data, or after it where `late`. */
 function withExif(
