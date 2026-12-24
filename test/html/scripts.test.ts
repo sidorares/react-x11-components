@@ -14773,6 +14773,37 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
   );
 });
 
+test('a control in a link that handles nothing leaves the click to the link', async () => {
+  // as every engine has it (whatwg/html#10032; WPT's
+  // controls-inside-link-activation.tentative): a button with no form, or
+  // of type button, follows the link, a submit button in a form submits
+  // it, and a label that lost its control in a listener is passed over.
+  // Every button kept the link from being followed
+  const doc = await hosted(
+    `<p id="out"></p><div id="c"></div><input type="checkbox" id="box">
+     <script>
+       const c = document.getElementById('c'), r = [];
+       const go = (html, during) => {
+         history.replaceState(null, '', location.pathname);
+         c.innerHTML = html;
+         const el = document.getElementById('x');
+         if (during) el.addEventListener('click', during);
+         el.click();
+         r.push(location.hash || '-');
+       };
+       go('<a href="#a"><button id="x">b</button></a>');
+       go('<a href="#b"><input type="text" id="x"></a>');
+       go('<form onsubmit="return false"><a href="#c"><button id="x">b</button></a></form>');
+       go('<a href="#d"><label for="box"><span id="x">s</span></label></a>',
+         (e) => (e.target.parentNode.htmlFor = ''));
+       document.getElementById('out').textContent =
+         r.join(' ') + ' ' + document.getElementById('box').checked;
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), '#a #b - #d false', doc.logs.join('\n'));
+});
+
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is

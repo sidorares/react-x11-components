@@ -5509,6 +5509,16 @@ the hooks' state through one object made once and a ref every render sets
 (`documentInteraction`), so a host calling it between renders is answered
 from the last one.
 
+**A control inside a link keeps the click only where it handled it**
+(`activated`, whatwg/html#10032), decided once the click's listeners have
+run: a submit or reset button that submitted or reset its form, a box it
+ticked, an image button. A button with no form or of type `button`, a text
+field, and a label with no control leave the click to the link around them,
+as every engine does, where HTML says each button keeps it. A popover
+target and a command run and the link is followed as well. **Anything new a
+control does on a click says whether it handled it**, or the link around it
+is followed where a browser keeps the click, or the reverse.
+
 **A press's focus is `mousedown`'s default action, and that is core's**
 (react-x11#1028). Core moved it before dispatching the press, so a page
 heard `mousedown` with the focus already gone and `preventDefault()` could
