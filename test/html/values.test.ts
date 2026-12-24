@@ -1535,6 +1535,40 @@ test('a relative colour computes to its function, and rgb(), hsl() and hwb() to 
   }
 });
 
+test("a relative colour's origin and a mix read a colour past sRGB unclipped, carry its none, and take one colour alone", () => {
+  const cases: [string, string][] = [
+    // Lab at the top of its lightness is white to draw, and its channels
+    // to a relative colour or a mix (WPT's relative-color-out-of-gamut)
+    [
+      'rgb(from lab(100 104.3 -50.9) r g b)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from lab(100 104.3 -50.9) h s l)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from color(display-p3 0 1 0) h s l / alpha)',
+      'color(srgb -0.511605 1.01827 -0.310675)',
+    ],
+    [
+      'color-mix(in hwb, lab(100 104.3 -50.9) 100%, rgb(0, 0, 0) 0%)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    // a grey a hair off white has no hue to lend a mix
+    ['color-mix(in hsl, lch(100% 0 0), blue)', 'color(srgb 0.625 0.625 0.875)'],
+    // an origin's `none` is the keyword's, in its own space and an analogous one
+    ['hsl(from hsl(none 50% 50%) h s l)', 'hsl(none 50% 50%)'],
+    ['hsl(from hwb(none 25% 25%) h s l)', 'hsl(none 50% 50%)'],
+    // one colour alone, taken into the space
+    ['color-mix(in hwb, hsl(none 50% 50%))', 'hwb(none 25% 25%)'],
+    ['color-mix(in lch, lab(none 10 none))', 'lch(none 10 0)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.strictEqual(colorFormText(value), want, value);
+  }
+});
+
 test('getComputedStyle reads each colour in the space its computed value keeps, through shorthands, inheritance and currentColor', async () => {
   const { node } = await render(
     '<style>' +
@@ -2622,7 +2656,7 @@ test('a family reaches the text engine as what it names, and one with a comma in
   // Chrome matches no face for `'Courier New, Arial'` and goes on to the next
   // name, which its widths say, where a list split at its commas had handed
   // the engine two families the page never wrote
-  const lists: [string, string][] = [
+  const lists: [string, string, string?][] = [
     ['Foo\\ Bar, serif', 'Foo Bar, serif'],
     ['Foo\\  Bar, serif', 'Foo  Bar, serif'],
     [`'F\\6Fo', serif`, 'Foo, serif'],
@@ -2644,7 +2678,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     // a generic family in any case is the end of a list
     ['BlinkMacSystemFont', 'BlinkMacSystemFont'],
     ['UI-Serif', 'UI-Serif'],
-    [`'serif'`, 'serif, Host Sans'],
+    // and a generic family quoted is a family's name, which no face has here,
+    // so the engine is asked for none: kept for one that comes to answer it,
+    // marked apart from the generic (CSS Fonts 4, 2.1)
+    [`'serif'`, 'Host Sans', '\u0002serif, Host Sans'],
   ];
   const { node } = await render(
     '<style>' +
@@ -2655,10 +2692,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     { fontFamily: 'Host Sans' },
   );
   const el = view(node);
-  lists.forEach(([list, want], i) => {
+  lists.forEach(([list, want, written = want], i) => {
     const box = boxOf(el, `l${i}`) as unknown as { style: ComputedStyle };
     assert.strictEqual(box.style.fontFamily, want, list);
-    assert.strictEqual(box.style.familyWritten, want, list);
+    assert.strictEqual(box.style.familyWritten, written, list);
   });
 });
 
@@ -3231,10 +3268,9 @@ test('the longhands font cannot say read back as all three engines compute them'
       'font-synthesis',
       'weight style small-caps position',
     ],
-    // `font-width`, `font-stretch`'s own name now, and a calculation held
-    // to nought
+    // `font-width`, `font-stretch`'s own name now, which the page's realm
+    // reads it by, and a calculation held to nought
     ['font-width: ultra-condensed', 'font-width', '50%'],
-    ['font-width: ultra-condensed', 'font-stretch', '50%'],
     ['font-stretch: calc(-100%)', 'font-width', '0%'],
   ];
   const { node } = await render(
@@ -6008,6 +6044,31 @@ test('the anchor positioning properties take their grammars, and anchor() and an
   );
 });
 
+test('el.style keeps text-decoration as its four longhands', () => {
+  // CSSOM 6.7: the shorthand sets its lines, thickness, style and colour,
+  // what it leaves out at its initial value, and reads back from them
+  // (WPT's text-decoration-shorthand)
+  const kept = (value: string) =>
+    new Map(expandShorthand('text-decoration', value));
+  const back = (map: Map<string, string>) =>
+    composeShorthand('text-decoration', (n) => map.get(n) ?? null);
+  const all = kept('overline from-font dotted green');
+  assert.deepStrictEqual(Object.fromEntries(all), {
+    'text-decoration-line': 'overline',
+    'text-decoration-thickness': 'from-font',
+    'text-decoration-style': 'dotted',
+    'text-decoration-color': 'green',
+  });
+  assert.strictEqual(back(all), 'overline from-font dotted green');
+  const lines = kept('double overline underline');
+  assert.strictEqual(lines.get('text-decoration-line'), 'underline overline');
+  assert.strictEqual(lines.get('text-decoration-thickness'), 'auto');
+  assert.strictEqual(lines.get('text-decoration-color'), 'currentcolor');
+  assert.strictEqual(back(lines), 'underline overline double');
+  assert.strictEqual(back(kept('solid')), 'none');
+  assert.strictEqual(back(kept('inherit')), 'inherit');
+});
+
 test('getComputedStyle reads the anchor positioning properties, a logical position-area said with start and end', async () => {
   const { node } = await render(
     '<div id="a" style="position-area: inline-start block-end; anchor-scope: all;' +
@@ -6441,18 +6502,25 @@ const readsAsChromiumMeans = (
   Number(read).toPrecision(6) === Number(value).toPrecision(6);
 
 /** What of `expected` a computed style reads otherwise, one line a read. */
+/** A legacy name's longhand, which the host's record holds it under: the
+ *  page's realm reads the alias as it (`COMPUTED_ALIASES`). */
+const RECORD_NAMES: Readonly<Record<string, string>> = {
+  'font-stretch': 'font-width',
+};
+
 function readsApart(
   label: string,
   read: Record<string, string>,
   expected: Readonly<Record<string, string>>,
 ): string[] {
   if (APART_FROM_CHROMIUM.has(label)) return [];
+  const got = (name: string): string => read[RECORD_NAMES[name] ?? name];
   return Object.entries(expected)
     .filter(
       ([name, value]) =>
-        read[name] !== value && !readsAsChromiumMeans(name, value, read[name]),
+        got(name) !== value && !readsAsChromiumMeans(name, value, got(name)),
     )
-    .map(([name, value]) => `${label}: ${name} ${read[name]}, not ${value}`);
+    .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
 
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
@@ -6909,6 +6977,18 @@ test('initial-letter computes as written, a size and a sink, and normal where it
   assert.equal(take('123'), '123');
   assert.equal(take('3 DROP'), '3 drop');
   assert.equal(take('0.5'), null);
+  // the sink is a whole number of lines (WPT's initial-letter-invalid)
+  assert.equal(take('1 1.5'), null);
+  assert.equal(take('1.5 2'), '1.5 2');
+  // and a math function computes to the number it comes to, the sink
+  // rounded as an integer is (WPT's initial-letter-computed and
+  // initial-letter-sign-function)
+  const computed = PASSIVE['initial-letter'].computed!;
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  assert.equal(computed('1.23 calc(45.6)', ctx), '1.23 46');
+  assert.equal(computed('calc(sign(1rem - 1px) * 1.5)', ctx), '1.5');
+  assert.equal(computed('calc(2 * 1.5) drop', ctx), '3 drop');
+  assert.equal(computed('1.23 raise', ctx), '1.23 raise');
 });
 
 test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
@@ -6935,4 +7015,23 @@ test("a word no calculation reads makes a property's math function no value of i
     specifiedValue('width', 'calc-size(auto, size + 10px)'),
     null,
   );
+});
+
+test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {
+  // a browser lights a selection in `Highlight`, and a page that paints its
+  // own in it matches (WPT's system-color-hightlights-vs-getSelection)
+  const at = async (props: Record<string, unknown>) => {
+    const { node } = await render(
+      '<div id="h" style="background-color: Highlight">x</div>',
+      400,
+      props,
+    );
+    const el = view(node);
+    return el.computedStyle(findById(el.document, 'h')!)?.['background-color'];
+  };
+  assert.strictEqual(
+    await at({ selectionColor: '#ff8800' }),
+    'rgb(255, 136, 0)',
+  );
+  assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
 });

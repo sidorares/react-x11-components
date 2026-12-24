@@ -41,7 +41,7 @@ import { XK_DOWN, XK_END, XK_ESCAPE, XK_HOME, XK_UP } from 'react-x11/keysyms';
 import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
-import { connected } from './layout/boxes.js';
+import { connected, transformText } from './layout/boxes.js';
 import { hx } from './hx.js';
 import {
   attr,
@@ -436,6 +436,10 @@ export function useForms(options: FormsOptions): Forms {
   // has: a restyle in place where it only inks, as a hover is. One menu is
   // down at a time, as a popup that grabs the pointer has it.
   const picker = React.useRef<Element | null>(null);
+  /** Whether the picker open is a customizable drop-down's, as it opened:
+   *  one whose select's or `::picker(select)`'s appearance turns it into
+   *  the other kind shuts (HTML 4.10.7). */
+  const pickerBase = React.useRef(false);
   const [, setPicker] = React.useState<Element | null>(null);
   const tellPicker = (el: Element, open: boolean) => {
     if (!setPickerOpen(el, open)) return;
@@ -463,6 +467,7 @@ export function useForms(options: FormsOptions): Forms {
     // where the focus is in the picker that goes: back to its select
     const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;
+    pickerBase.current = open && isBaseDropDown(el);
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
@@ -478,6 +483,18 @@ export function useForms(options: FormsOptions): Forms {
       if (baseSelectOf(focused) === el) options.focus?.(el);
     }
   };
+
+  // a picker whose select's appearance, or its `::picker(select)`'s, made
+  // it the other kind since it opened shuts: what drew it is gone, a
+  // native menu for the document's boxes or the other way round. Each
+  // render follows a restyle that reached a control (WPT's
+  // switch-picker-appearance)
+  React.useEffect(() => {
+    const open = picker.current;
+    if (open && pickerBase.current !== isBaseDropDown(open)) {
+      pickerChanged(open, false);
+    }
+  });
 
   // What each field's selection was last seen as, by a script's setting it
   // or a gesture's end: a key, a press or a release in the field that
@@ -2018,7 +2035,13 @@ function renderControl(
     case 'select': {
       const options = optionsOf(el);
       widget = h(Select, {
-        options: options.map((o) => ({ value: o.value, label: o.label })),
+        // in the select's `text-transform`, as Blink shows them
+        options: options.map((o) => ({
+          value: o.value,
+          label: rect.textTransform
+            ? transformText(o.label, rect.textTransform)
+            : o.label,
+        })),
         value: selectedOption(el) ?? undefined,
         // a `<select>` with nothing selected has no options, and shows
         // none: core's "Select…" is an application's prompt, not a page's
