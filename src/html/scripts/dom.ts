@@ -20616,6 +20616,15 @@ export function installDom(
   /** The page's `CSS` namespace, which a frame's window copies with its
    *  own `highlights` (`frameWindowOf`). Made where `CSS` is defined. */
   let cssNamespace: Any = null;
+  /** A namespace object's class string (Web IDL 3.13): `[object CSS]`,
+   *  its own `@@toStringTag`, not writable, enumerable or not configurable. */
+  const namespaceTag = <T extends object>(ns: T, name: string): T =>
+    Object.defineProperty(ns, Symbol.toStringTag, {
+      value: name,
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
   const OWN_PER_WINDOW = new Set([
     'window',
     'self',
@@ -21638,11 +21647,9 @@ export function installDom(
     // a window's own `CSS` namespace (CSS Highlight API 1, 3.2), whose
     // highlights are its document's and drawn there
     Object.defineProperty(win, 'CSS', {
-      // a spread copies no `Symbol.toStringTag`, which is not enumerable
-      value: Object.defineProperty(
+      value: namespaceTag(
         { ...cssNamespace, highlights: registryFor(() => current) },
-        Symbol.toStringTag,
-        { value: 'CSS', configurable: true },
+        'CSS',
       ),
       writable: true,
       configurable: true,
@@ -34778,9 +34785,16 @@ export function installDom(
     call('registeredProperties', [...registeredProperties.values()].join('\n'));
   };
 
-  /** Whether a page may adopt a sheet: one it constructed. */
+  /** Whether a page may adopt a sheet: one it constructed. What is no
+   *  `CSSStyleSheet` at all fails Web IDL's conversion first, a TypeError
+   *  (Web IDL 3.2.30, an observable array's indexed value). */
   const adoptable = (sheet: Any, on: string): void => {
-    if (!(sheet instanceof CSSStyleSheet) || !sheet._constructed) {
+    if (!(sheet instanceof CSSStyleSheet)) {
+      throw new TypeError(
+        `Failed to set the 'adoptedStyleSheets' property on '${on}': Failed to convert value to 'CSSStyleSheet'.`,
+      );
+    }
+    if (!sheet._constructed) {
       throw new DOMException(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Sharing constructed stylesheets in multiple documents is not allowed`,
         'NotAllowedError',
@@ -34814,7 +34828,17 @@ export function installDom(
   ): void => {
     const list = Array.from(value ?? []);
     for (const sheet of list) adoptable(sheet, on);
-    sheets.splice(0, sheets.length, ...list);
+    // defined, never set: `splice` sets each index, which reaches a setter
+    // a page put on `Array.prototype` and hands it the backing list
+    sheets.length = 0;
+    list.forEach((sheet, i) =>
+      Object.defineProperty(sheets, i, {
+        value: sheet,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      }),
+    );
     changed();
   };
 
@@ -56075,6 +56099,19 @@ export function installDom(
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
       }
+      // in lexicographical order, a vendor's after the standard ones, as
+      // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
+      names.sort((a, b) =>
+        (a[0] === '-') !== (b[0] === '-')
+          ? a[0] === '-'
+            ? 1
+            : -1
+          : a < b
+            ? -1
+            : a > b
+              ? 1
+              : 0,
+      );
       // and its custom properties after them, as Chrome lists them, asked
       // for here alone (CSSOM 6.7.2)
       if (json) {
@@ -69581,12 +69618,7 @@ export function installDom(
       );
     },
   };
-  // a namespace object's class string is its name (Web IDL 3.13): own,
-  // not writable, not enumerable and configurable
-  Object.defineProperty(cssNamespace, Symbol.toStringTag, {
-    value: 'CSS',
-    configurable: true,
-  });
+  namespaceTag(cssNamespace, 'CSS');
   define('CSS', cssNamespace);
   define('customElements', customElements);
   // the host's clock's origin, which `now()` counts from, so that what the
