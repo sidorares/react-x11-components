@@ -16346,7 +16346,7 @@ export class HtmlViewNode extends Node {
           texts.push(text);
           let bySpans = relaid.get(text.layout);
           if (bySpans?.has(text.spans)) continue;
-          const again = reinked(text, layouts, next, refaded, lengths);
+          const again = reinked(text, layouts, next, refaded, lengths, box);
           if (again === false) return false;
           if (!bySpans) relaid.set(text.layout, (bySpans = new Map()));
           bySpans.set(text.spans, again);
@@ -34395,6 +34395,9 @@ function reinked(
   /** The lengths a layout that follows lays out (`hoverChange`): where it
    *  sets text at a new size, it is set then, whatever else changed. */
   lengths: number,
+  /** The block whose lines hold it, in whose style a run of no box of the
+   *  document's, an ellipsis a cut set (`ellipsized`), is set. */
+  block: Box,
 ): TextLayoutLike | null | false {
   const spans = text.spans;
   const inputs = layouts.inputsOf(text.layout);
@@ -34420,6 +34423,26 @@ function reinked(
     const length = run.text.length;
     const box = length ? spans.boxAt(offset) : null;
     const style = box ? next.get(box) : undefined;
+    // an ellipsis is set in its block's style, and inked again with it
+    // (WPT's compat/webkit-box-clamp-visibility-change, hidden and shown)
+    const blockStyle = length && !box ? next.get(block) : undefined;
+    if (blockStyle) {
+      const was: DocumentRun = runFor(run.text, block.style, block.el);
+      const now: DocumentRun = runFor(run.text, blockStyle, block.el);
+      let inked: Record<string, unknown> | null = null;
+      for (const f of INK_FIELDS) {
+        if (!sameValue(run[f], was[f]) || sameValue(was[f], now[f])) continue;
+        inked ??= { ...run };
+        if (now[f] === undefined) delete inked[f];
+        else inked[f] = now[f];
+      }
+      if (inked) {
+        runs ??= content.slice();
+        runs[i] = inked as unknown as TextRun;
+      }
+      offset += length;
+      continue;
+    }
     // A `<br>`'s run is its line feed and its face alone (`collect`), and
     // draws no ink: only a face it is set in otherwise lays it out again.
     // Read as any run, it was never what its style makes, and every
