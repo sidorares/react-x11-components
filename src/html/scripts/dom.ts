@@ -20603,7 +20603,11 @@ export function installDom(
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
-    return frame && frameDocumentOf(frame) === doc ? frameProxyOf(frame) : null;
+    // a frame taken out of the document discarded its navigable, so its
+    // document has no browsing context and no window (HTML 7.2.3)
+    return frame && frame.isConnected && frameDocumentOf(frame) === doc
+      ? frameProxyOf(frame)
+      : null;
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
