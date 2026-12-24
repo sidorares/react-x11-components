@@ -3814,6 +3814,10 @@ class Handler extends TreeHandler {
    *  last, which outlives its end on the stack, and until its own end tag
    *  turns another away and owns the controls that come. */
   form: Element | null = null;
+  /** Whether `form` is connected, which a form a fragment parse made is
+   *  not: only a connected one owns the controls the parser makes outside
+   *  it (HTML 13.2.6.1, "create an element for the token"; whatwg/html#12257). */
+  formConnected = true;
 
   /** The formatting elements of the parser's list that are open, which
    *  saves the list's every reconstruction a walk of the stack. */
@@ -3885,6 +3889,7 @@ class Handler extends TreeHandler {
     }
     if (
       this.form &&
+      this.formConnected &&
       (FORM_CONTROLS.has(name) || name === 'img') &&
       !isForeign(opened) &&
       !this.tagStack.includes(this.form)
@@ -5551,6 +5556,10 @@ class DocumentParser extends Parser {
     this._holder = holder;
     this._contextual = true;
     self.cbs.form = form;
+    // the context's form owns them where it is in a document
+    let top: AnyNode | null = form;
+    while (top?.parent) top = top.parent;
+    self.cbs.formConnected = top instanceof DomDocument;
     if (holder === 'template') this._templateModes.push(IN_TEMPLATE);
     this._resetMode();
   }
@@ -6426,7 +6435,10 @@ class DocumentParser extends Parser {
         if (cbs.form && !this._inTemplate()) return;
         this._closeParagraph();
         this._insert(name, attribs);
-        if (!this._inTemplate()) cbs.form = this._current();
+        if (!this._inTemplate()) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         return;
       case 'li':
       case 'dd':
@@ -6721,7 +6733,10 @@ class DocumentParser extends Parser {
         const template = this._inTemplate();
         if (cbs.form && !template) return true;
         this._insert(name, attribs);
-        if (!template) cbs.form = this._current();
+        if (!template) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         this._pop();
         return true;
       }
