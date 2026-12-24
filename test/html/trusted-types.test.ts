@@ -591,3 +591,45 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  "createParserOptions: an …HTMLUnsafe insertion's options are vetted, by a TrustedHTMLParserOptions or the default policy, and its markup with them",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<div id="d"><span id="r"></span></div><script nonce="n">
+      var out = [], d = document.getElementById('d'), r = document.getElementById('r');
+      var html = 0;
+      trustedTypes.createPolicy('default', { createHTML: function (s) { html++; return s; } });
+      // with no createParserOptions in the default policy: options that ask
+      // for nothing pass, and markup is vetted by createHTML
+      r.afterHTMLUnsafe('<i>a</i>');
+      out.push(html);
+      try { r.afterHTMLUnsafe('<i>b</i>', { runScripts: true }); } catch (e) { out.push(e.name); }
+      var p = trustedTypes.createPolicy('p', { createParserOptions: function (o) {
+        return { sanitizer: { removeElements: ['p'] }, runScripts: !!o.runScripts }; } });
+      var vetted = p.createParserOptions({});
+      out.push(vetted instanceof TrustedHTMLParserOptions, Object.prototype.toString.call(vetted));
+      r.beforeHTMLUnsafe('<b>c</b><p>gone</p>', vetted);
+      out.push(html, !!d.querySelector('p'), !!d.querySelector('b'));
+      try { trustedTypes.createPolicy('q', { createParserOptions: function () { return 5; } }).createParserOptions({}); }
+      catch (e) { out.push('q ' + e.name); }
+      setTimeout(function () { console.log('out ' + out.join('|')); }, 50);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        '1',
+        'TypeError',
+        'true',
+        '[object TrustedHTMLParserOptions]',
+        '1',
+        'false',
+        'true',
+        'q TypeError',
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);

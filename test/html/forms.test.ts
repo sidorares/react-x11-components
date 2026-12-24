@@ -6155,6 +6155,24 @@ test("a field the page left its look draws no background an animation gives it, 
   }
 });
 
+test("new FormData takes a form of a same-origin frame's own realm", async () => {
+  // a frame whose document runs scripts has a realm of its own, whose
+  // HTMLFormElement no class of the page's knows; the frame's realm makes
+  // the list. It threw a TypeError (WPT's form-data-set-usv)
+  const page = await scriptedPage(
+    '<iframe id="f" srcdoc="<form><input name=a value=1><input name=b value=two></form><script>window.ready = 1</script>"></iframe>' +
+      '<script>f.onload = () => {' +
+      '  let r;' +
+      '  try {' +
+      '    const data = new FormData(f.contentWindow.document.querySelector("form"));' +
+      '    r = [...data].map(([n, v]) => n + "=" + v).join("&");' +
+      '  } catch (e) { r = "threw " + e.name; }' +
+      '  console.log("R " + r);' +
+      '};</script>',
+  );
+  assert.strictEqual(await page.until('R'), 'a=1&b=two');
+});
+
 test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
   // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
   // the gesture is asked about. Every one of them asked for the gesture
@@ -6197,4 +6215,15 @@ metric("a select's text-transform sizes it and is what it shows", async () => {
   )._controls;
   const cap = rects.find((r) => r.element.attribs.id === 'cap')!;
   assert.strictEqual(cap.textTransform, 'capitalize');
+});
+
+test("a list box's rows are its options, and text it or an optgroup holds outside one is no row", async () => {
+  // HTML 15.5.15 (WPT's css-display/select-4-option-optgroup-display-none)
+  const { node } = await render(
+    '<select size="4">loose<optgroup label="g">stray<option>kept</option></optgroup></select>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(text.includes('kept'), text);
+  assert.ok(!text.includes('loose'), text);
+  assert.ok(!text.includes('stray'), text);
 });

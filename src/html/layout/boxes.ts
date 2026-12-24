@@ -18,6 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
+import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -116,7 +117,12 @@ import {
   svgIntrinsics,
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
-import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
+import type {
+  BoxShadow,
+  ComputedStyle,
+  Gradient,
+  GradientImage,
+} from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -634,7 +640,10 @@ export class Box {
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
     this.kind = kind;
     this.el = el;
-    this.style = style;
+    // a visited link's colours, which paint alone reads (`css/visited.ts`):
+    // the element's style stays the unvisited one, so what a page reads of
+    // it is too, and a restyle in place finds this no element's and builds
+    this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
   }
 
   append(child: Box): void {
@@ -780,6 +789,12 @@ export type SelectionStyler = (box: Box | null) => SelectionStyle | null;
 /** The url of an image generated content put in a pseudo-element: it has
  *  no element of its own to name it (`imageUrlOf`). */
 export const CONTENT_IMAGES = new WeakMap<Box, string>();
+
+/** The gradient a replaced box's `content` replaces its element with
+ *  (`replacingImage`), which the paint draws in its content box: an image
+ *  of no size of its own, so the box is the default object size where its
+ *  style gives it none. */
+export const CONTENT_GRADIENTS = new WeakMap<Box, GradientImage>();
 
 /** How far `position: relative` moved an inline box (`offsetInline`), how
  *  far each text on a line moved with the boxes it is in, and the lines
@@ -1061,6 +1076,12 @@ export const STICKY_SIZES = new WeakMap<
  *  fragment of an inline box around such a block starts there, and takes
  *  the clearance in (`elementRect`). Only the blocks that had clearance. */
 export const CLEARED_FROM = new WeakMap<Box, number>();
+
+/** Where a float the columns pushed to the next column's top would have
+ *  started without the push, its margin box's top (`pushedToNextColumn`):
+ *  the room between is the strip's to break in, and no part of what the
+ *  float is in starts with it. Only the floats so pushed. */
+export const PUSHED_FROM = new WeakMap<Box, number>();
 
 /**
  * One piece of a block that a column break falls inside (CSS Multi-column
@@ -4442,7 +4463,10 @@ class Builder {
       root as unknown as Parameters<typeof isQuirksDocument>[0],
     );
     const body = xml || hasBody(root);
-    const html = xml || hasHtml(root);
+    // and a document's, with a doctype, is whatever element it holds: a
+    // script may replace its `<html>` with a `<div>`, which has nothing
+    // implied around it (WPT's color-scheme-should-apply-to-root)
+    const html = xml || hasHtml(root) || holdsDocumentElement(root);
     const { style: rootStyle, html: impliedHtml } = cascade.rootStyle(
       body,
       html,
@@ -5093,10 +5117,16 @@ class Builder {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
+    // a list box's rows are its options and its optgroups' labels: text
+    // it holds, or an optgroup holds, outside an option is no row (HTML
+    // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
+    // but in a customizable select, which shows what it holds
+    const rowsOnly = owner !== null && listBoxPart(owner);
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
       }
+      if (rowsOnly && !isElement(child)) continue;
       if (held) {
         if (summarised || !isElement(child) || tagOf(child) !== 'summary') {
           held.push(child);
@@ -5802,7 +5832,10 @@ class Builder {
     into: Box,
     /** The image its `content` replaces it with (`replacingImage`), which
      *  it shows in place of any of its own. */
-    content: { url: string; density: number } | null = null,
+    content:
+      | { url: string; density: number }
+      | { gradient: GradientImage }
+      | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5827,6 +5860,19 @@ class Builder {
       if (cues) this._cues(el, box, style, cues);
     }
 
+    if (content && 'gradient' in content) {
+      // a gradient has no size of its own: the default object size on both
+      // axes, which its style's sizes take over (CSS Images 3, 4.3)
+      CONTENT_GRADIENTS.set(box, content.gradient);
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 150 * scale,
+        missing: 3,
+        ratio: 0,
+      };
+      return;
+    }
     if (content) {
       // asked for, and built again as it arrives, as generated content's
       // image is (`contentImages`); one that never comes takes no room, as
@@ -6666,14 +6712,26 @@ class Builder {
           )
         : null;
     let marker = written?.text ?? '';
+    let flush = !!written?.flush;
     // its own `::marker`, the `::before::marker` rules', where any reach it
-    const markerStyle = marker
+    const markerStyle = written
       ? this._options.cascade.markerStyle(
           el,
           style,
           which === 'before' || which === 'after' ? which : undefined,
         )
       : null;
+    // and set as its `content`, as an element's `::marker` is: `none` is no
+    // marker, and strings and counters are what it says (WPT's css-lists/
+    // nested-marker-styling)
+    const markerContent = markerStyle?.content;
+    if (markerContent === 'none') marker = '';
+    else if (Array.isArray(markerContent) && markerStyle) {
+      marker = this._generated(markerContent, markerStyle, el)
+        .filter((piece) => typeof piece === 'string')
+        .join('');
+      flush = true;
+    }
     if (marker && style.listStylePosition !== 'inside') {
       box.marker = {
         text: markerStyle
@@ -6689,7 +6747,7 @@ class Builder {
         y: 0,
         style: markerStyle,
       };
-      if (written?.flush) box.marker.flush = true;
+      if (flush) box.marker.flush = true;
       marker = '';
     }
     placeInFlow(box, style, into);
@@ -6716,7 +6774,7 @@ class Builder {
       // (`_insideMarker`), and no part of what a first letter is found in
       const search = this._firstLetter;
       this._firstLetter = null;
-      const text = written?.flush ? marker : `${marker} `;
+      const text = flush ? marker : `${marker} `;
       this._insideMarker(text, style, markerStyle, box, el);
       this._firstLetter = search;
     }
@@ -6944,7 +7002,11 @@ class Builder {
     // the element that resets it counts in it too, after the reset
     note(style);
     if (place) {
-      const siblings = this._scopes.reachesSiblings(name);
+      // an `<ol reversed>` starts from the items it owns (HTML 4.4.5, the
+      // ol's starting value), which are what it holds: a list item after it
+      // that its `list-item` reaches counts on it, and not into its start
+      const owned = name === 'list-item' && tagOf(place.node) === 'ol';
+      const siblings = !owned && this._scopes.reachesSiblings(name);
       inside(place.node, place.style, place.key);
       const parent = place.parent;
       const node = place.node as Element & { parent?: Element | null };
@@ -7863,6 +7925,25 @@ function hasHtml(root: Element | { children: unknown }): boolean {
   return false;
 }
 
+/** Whether a root is a document's, with a doctype, and holds an element:
+ *  its document element, whatever its name. A source with no doctype and
+ *  no `<html>` is a fragment, which the root stands in a body for
+ *  (`HtmlSource.setDocument`). */
+function holdsDocumentElement(root: Element | { children: unknown }): boolean {
+  let doctype = false;
+  let element = false;
+  for (const child of childrenOf(root as Element)) {
+    if (isElement(child)) element = true;
+    else if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return doctype && element;
+}
+
 function hasBody(root: Element | { children: unknown }): boolean {
   for (const child of childrenOf(root as Element)) {
     if (!isElement(child)) continue;
@@ -8547,6 +8628,18 @@ function isImageButton(el: Element, tag: string): boolean {
   );
 }
 
+/** Whether an element is a list box, a `<select>` no drop-down, or an
+ *  optgroup in one, and not a customizable select's. */
+function listBoxPart(el: Element): boolean {
+  let select: Element | null = el;
+  const tag = tagOf(el);
+  if (tag === 'optgroup') {
+    const up = el.parent;
+    select = up && isElement(up) && tagOf(up) === 'select' ? up : null;
+  } else if (tag !== 'select') return false;
+  return !!select && !isDropDown(select) && !BASE_SELECTS.has(select);
+}
+
 /** Whether an option is one of a `<select>`'s, in it or in an optgroup in
  *  it, where it is a row of a list box. */
 function inSelect(option: Element): boolean {
@@ -8559,9 +8652,10 @@ function inSelect(option: Element): boolean {
  *  nothing else (CSS Content 3, 1). */
 function replacingImage(
   content: ContentItem[],
-): { url: string; density: number } | null {
+): { url: string; density: number } | { gradient: GradientImage } | null {
   if (content.length !== 1) return null;
   const only = content[0];
+  if (only.kind === 'gradient') return { gradient: only.image };
   return only.kind === 'url'
     ? { url: only.url, density: only.density ?? 1 }
     : null;
