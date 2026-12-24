@@ -12103,15 +12103,24 @@ export function installDom(
 
   /** What `append`, `before` and their kin take: nodes, and strings that
    *  are text. */
-  const nodesFrom = (items: Any[]): number => {
+  const nodesFrom = (
+    items: Any[],
+    /** The node they go into or beside, whose node document the fragment
+     *  and the texts are made in (DOM 4.2.6, "convert nodes into a node"):
+     *  made in this realm's, what went into a frame's document was adopted
+     *  into this one's and back. */
+    of: Any,
+  ): number => {
     for (const item of items) notAttr(item);
     if (items.length === 1 && items[0] instanceof Node) return items[0]._id;
-    const fragment = Number(call('create', 'fragment', ''));
+    const doc = of.nodeType === 9 ? of : of.ownerDocument;
+    const docId = doc && doc !== document ? doc._id : 0;
+    const fragment = Number(call('create', 'fragment', '', docId));
     for (const item of items) {
       const id =
         item instanceof Node
           ? item._id
-          : Number(call('create', 'text', str(item)));
+          : Number(call('create', 'text', str(item), docId));
       call('insert', fragment, id, 0);
     }
     return fragment;
@@ -12162,18 +12171,22 @@ export function installDom(
       return wrap(ids[ids.length - 1] ?? 0);
     }
     append(...items: Any[]): void {
-      call('insert', this._id, nodesFrom(items), 0);
+      call('insert', this._id, nodesFrom(items, this), 0);
     }
     prepend(...items: Any[]): void {
       call(
         'insert',
         this._id,
-        nodesFrom(items),
+        nodesFrom(items, this),
         Number(call('first', this._id)),
       );
     }
     replaceChildren(...items: Any[]): void {
-      call('replaceChildren', this._id, items.length ? nodesFrom(items) : 0);
+      call(
+        'replaceChildren',
+        this._id,
+        items.length ? nodesFrom(items, this) : 0,
+      );
     }
     /** DOM 4.2.3, "move": a node moved within its shadow-including root,
      *  as `insertBefore` puts it, where nothing else may be moved. */
@@ -12267,12 +12280,17 @@ export function installDom(
    *  moves among its siblings, each class's methods calling these. */
   const childBefore = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
-    if (parent) call('insert', parent, nodesFrom(items), node._id);
+    if (parent) call('insert', parent, nodesFrom(items, node), node._id);
   };
   const childAfter = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (parent) {
-      call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
+      call(
+        'insert',
+        parent,
+        nodesFrom(items, node),
+        Number(call('next', node._id)),
+      );
     }
   };
   /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
@@ -12288,7 +12306,7 @@ export function installDom(
     for (const item of items) if (item instanceof Node) moved.add(item._id);
     let next = Number(call('next', node._id)) || 0;
     while (next && moved.has(next)) next = Number(call('next', next)) || 0;
-    const replacement = nodesFrom(items);
+    const replacement = nodesFrom(items, node);
     if (call('parent', node._id) === parent) {
       call('replace', parent, replacement, node._id);
     } else {
