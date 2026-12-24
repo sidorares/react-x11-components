@@ -164,6 +164,8 @@ import {
   columnsSet,
   cutIntoColumns,
   intoOuterColumns,
+  cutFromSpanner,
+  spannerStrip,
   stripReach,
   moveColumns,
   stripOf,
@@ -2281,7 +2283,21 @@ function layoutDocumentPass(
     const found = ctx.positioned.length;
     // laid out in the strip of the columns it is inside, and cut into them
     const strip = inColumns(box, containing);
+    // or in a spanner the columns about its container cut: laid out
+    // against where its containing block stands down their strip
+    const spanned = strip ? null : spannerStrip(containing);
+    let cut: [number, number, number, number] | null = null;
+    if (spanned) {
+      cut = [containing.x, containing.y, containing.width, containing.height];
+      containing.x = spanned.x;
+      containing.y = spanned.y;
+      containing.width = spanned.width;
+      containing.height = spanned.height;
+    }
     layoutPositioned(box, containing, ctx);
+    if (spanned && cut) {
+      [containing.x, containing.y, containing.width, containing.height] = cut;
+    }
     // a frame is put back across as it is laid out (`layoutFramed`), and a
     // box positioned in one is laid out after that: what it holds is put
     // back across its own content box once it is
@@ -2302,6 +2318,8 @@ function layoutDocumentPass(
         clipDownStrip(containing, strip.geometry.container),
       );
       intoOuterColumns(box, strip.geometry);
+    } else if (spanned) {
+      cutFromSpanner(box, spanned.container);
     }
     if (finish && ctx.positioned.length > found) {
       if (found > i + 1) {

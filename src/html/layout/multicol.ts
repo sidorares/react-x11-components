@@ -3963,7 +3963,137 @@ function moveOne(child: Box, to: Moving): void {
  * around that one whose rows its columns cut.
  */
 export function intoOuterColumns(box: Box, geometry: ColumnGeometry): void {
-  let container = geometry.container;
+  outerColumnsFrom(box, geometry.container);
+}
+
+/**
+ * Where the containing block of an out-of-flow box positioned in a spanner
+ * stands down the strip, where the spanner is of a multicol container whose
+ * rows the columns about it cut: a spanner is in none of its own
+ * container's columns, so nothing cuts what is positioned in it but the
+ * columns about the container, which had cut the spanner and moved what is
+ * in it by then (WPT's css-break/out-of-flow-in-multicolumn-077 to -080).
+ * The box is laid out against that, as one in the columns is laid out in
+ * their strip (`inColumns`), and cut after (`cutFromSpanner`). Null for any
+ * other box.
+ */
+export function spannerStrip(containing: Box): {
+  container: Box;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null {
+  let spanner: Box | null = null;
+  for (let at: Box | null = containing; at; at = at.parent) {
+    if (at.style.columnSpan && isSpanner(at)) {
+      spanner = at;
+      break;
+    }
+    if (at.style.columns) return null;
+  }
+  if (!spanner) return null;
+  // the container it spans: the nearest block above with columns
+  let container: Box | null = spanner.parent;
+  while (container && !container.style.columns) container = container.parent;
+  if (!container || !ROWS_CUT.has(container)) return null;
+  if (!COLUMN_PIECES.get(spanner)?.length) return null;
+  const geometry = outerGeometry(container);
+  if (!geometry) return null;
+  // the column a place the columns moved is in now: of the columns whose
+  // rows hold it, the one furthest along that starts before it
+  const columnAt = (x: number, y: number): number => {
+    const base = geometry.container.contentX;
+    let found = 0;
+    let best = -Infinity;
+    for (let c = 0; c < geometry.tops.length; c += 1) {
+      const top = geometry.tops[c] + geometry.dy(c);
+      const left = base + geometry.dx(c);
+      if (
+        y >= top - EPS &&
+        y < top + geometry.height - EPS &&
+        x >= left - EPS &&
+        left > best
+      ) {
+        found = c;
+        best = left;
+      }
+    }
+    return found;
+  };
+  // a box cut into pieces by its first one's whole box, any other by the
+  // column it was moved to
+  const pieces = COLUMN_PIECES.get(containing);
+  if (pieces?.length) {
+    const first = pieces[0];
+    const c = columnAt(first.x, first.y);
+    return {
+      container,
+      x: first.x - geometry.dx(c),
+      y: first.wholeY - geometry.dy(c),
+      width: first.width,
+      height: first.wholeHeight,
+    };
+  }
+  const c = columnAt(containing.x, containing.y);
+  return {
+    container,
+    x: containing.x - geometry.dx(c),
+    y: containing.y - geometry.dy(c),
+    width: containing.width,
+    height: containing.height,
+  };
+}
+
+/** The columns about a multicol container whose rows they cut. */
+function outerGeometry(container: Box): ColumnGeometry | null {
+  for (let at = container.parent; at; at = at.parent) {
+    const g = GEOMETRY.get(at);
+    if (g) return g.tops.length && g.height >= 1 ? g : null;
+  }
+  return null;
+}
+
+/**
+ * An out-of-flow box laid out against where its containing block in a
+ * spanner stands down the strip (`spannerStrip`), cut at the feet of the
+ * columns about the spanner's container as the spanner was
+ * (`cutRowsNested`), and set on in them.
+ */
+export function cutFromSpanner(box: Box, container: Box): void {
+  const outer = outerGeometry(container);
+  if (!outer) return;
+  const { tops, height } = outer;
+  const top = box.y;
+  const end = top + box.height;
+  const foot = (y: number): number => {
+    const c = startsIn(y, tops);
+    return c < tops.length - 1
+      ? tops[c + 1]
+      : tops[c] + Math.max(1, Math.ceil((y - tops[c] + EPS) / height)) * height;
+  };
+  if (foot(top) < end - EPS) {
+    const pieces: ColumnPiece[] = [];
+    for (let y = top; y < end - EPS && pieces.length < MOST_COLUMNS;) {
+      const next = Math.min(end, foot(y));
+      pieces.push({
+        x: box.x,
+        y,
+        width: box.width,
+        height: next - y,
+        wholeY: top,
+        wholeHeight: box.height,
+      });
+      y = next;
+    }
+    COLUMN_PIECES.set(box, pieces);
+    columned.any = true;
+  }
+  outerColumnsFrom(box, container);
+}
+
+function outerColumnsFrom(box: Box, from: Box): void {
+  let container = from;
   for (let depth = 0; depth < 32 && ROWS_CUT.has(container); depth += 1) {
     let outer: ColumnGeometry | null = null;
     for (let at = container.parent; at; at = at.parent) {
