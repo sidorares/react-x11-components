@@ -10135,7 +10135,9 @@ not before. Three things are load-bearing:
   refused one's) is in `_ownPages`, which no page's policies reach.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
-  was read as a URL and lost its method and body (`requestIn`). Anything new
+  was read as a URL and lost its method and body (`requestIn`), and a file
+  input's `files` refused the page's `FileList`, which it now asks by its
+  tag, its `item` and its `length`. Anything new
   that takes a platform object from a linked realm asks by what it holds.
 - **A change is told to the `<Html>` that draws its document, whichever
   realm made it** (`_tell`, `DomShared.changes`). What a realm's
