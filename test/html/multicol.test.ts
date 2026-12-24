@@ -1464,6 +1464,35 @@ test('a bordered block with a height of its own that a spanner breaks keeps its 
   );
 });
 
+test('a row of columns after a spanner in a multicol container in the columns around it is cut where those columns end', async () => {
+  // WPT's css-multicol/spanner-fragmentation-005 and multicol-nested-017:
+  // after a spanner 60px tall, 120px in two inner columns has 40px left of
+  // the outer column, so 80px of it is set in two columns of 40px there
+  // and the 40px left in two of 20px at the next outer column's top. The
+  // row after a spanner went on past the outer column's foot uncut
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;' +
+      'height:100px"><div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:60px"></div>' +
+      '<div id="g" style="height:120px"></div></div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'g') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 60, 25, 40],
+      [25, 60, 25, 40],
+      [50, 0, 25, 20],
+      [75, 0, 25, 20],
+    ],
+  );
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:

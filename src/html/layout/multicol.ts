@@ -2290,7 +2290,8 @@ export function layoutColumns(
   // column-height-027): one whose columns wrap, or with no height of its
   // own to fill, or one whose own height reaches past the foot of the
   // column it starts in, whose rows end where that height does (WPT's
-  // multicol-breaking-000), and outside rows a spanner makes
+  // multicol-breaking-000) — a row a spanner makes among them (WPT's
+  // css-multicol/spanner-fragmentation-005, multicol-nested-017)
   const outer = columnsAround.current;
   /** Where the outer column a point down the strip is in ends. */
   const outerEnd = (y: number): number =>
@@ -2301,7 +2302,6 @@ export function layoutColumns(
   const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
   let nested =
     outer !== null &&
-    !row &&
     // a block in the flow: a float, an item and what is out of the flow
     // are placed some other way, which moves none of what it holds
     box.parent?.kind === 'block' &&
