@@ -8767,25 +8767,6 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
-test("a promise a frame window's Promise made is told unhandled at that window", async () => {
-  // HTML 8.1.6.3, the promise's relevant global (WPT's
-  // promise-rejection-events-iframe)
-  const doc = await hosted(
-    '<p id=out></p><iframe id=f></iframe><script>' +
-      'var w = document.getElementById("f").contentWindow, seen = [];' +
-      'window.onunhandledrejection = function (e) { e.preventDefault(); seen.push("page"); };' +
-      'w.onunhandledrejection = function (e) { e.preventDefault(); seen.push("frame", e.promise instanceof Promise); };' +
-      'w.Promise.reject(new Error("x"));' +
-      'setTimeout(function () { document.getElementById("out").textContent = seen.join(); }, 50);' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'frame,true',
-    doc.logs.join('\n'),
-  );
-});
-
 test("a child of a template's content takes markup beside it, in the template's context", async () => {
   // HTML 8.5.2, "parent for HTML insertion" (WPT's positional-methods)
   const doc = await hosted(
@@ -20400,6 +20381,25 @@ test('a script in a shadow tree, inline or from a file, is no document.currentSc
   );
   await settle(80);
   assert.equal(doc.text('out'), 'null null taken-out');
+});
+
+test("a promise a frame window's Promise made is told unhandled at that window", async () => {
+  // HTML 8.1.6.3, the promise's relevant global (WPT's
+  // promise-rejection-events-iframe)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var w = document.getElementById("f").contentWindow, seen = [];' +
+      'window.onunhandledrejection = function (e) { e.preventDefault(); seen.push("page"); };' +
+      'w.onunhandledrejection = function (e) { e.preventDefault(); seen.push("frame", e.promise instanceof Promise); };' +
+      'w.Promise.reject(new Error("x"));' +
+      'setTimeout(function () { document.getElementById("out").textContent = seen.join(); }, 50);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'frame,true',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a promise nothing catches is told as unhandledrejection and reported with its reason', async () => {
