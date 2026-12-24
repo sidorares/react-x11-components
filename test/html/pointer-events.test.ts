@@ -563,6 +563,36 @@ test('a script’s selection in a field is told once a task, trusted', async () 
   assert.deepEqual(p.log, ['sync', 'select true true false']);
 });
 
+test('a key that moves a field’s caret tells selectionchange at the field, bubbling', async () => {
+  const p = await page(
+    `<input id="f" value="hello"><script>
+    const f = document.getElementById('f');
+    document.addEventListener('selectionchange', (e) => console.log('doc', String(e.target === f), String(e.isTrusted)));
+    f.focus();
+    f.setSelectionRange(5, 5);
+  </script>`,
+  );
+  await p.step();
+  p.log.length = 0;
+  await p.key(0xff08);
+  assert.deepEqual(p.log, ['doc true true']);
+});
+
+test('a field’s selectionchange is composed: one in a shadow tree is heard at the document', async () => {
+  const p = await page(
+    `<div id="r"></div><script>
+    const sh = document.getElementById('r').attachShadow({ mode: 'open' });
+    const f = document.createElement('input');
+    f.value = 'something';
+    sh.append(f);
+    document.addEventListener('selectionchange', (e) => console.log('doc', String(e.composed)));
+    f.setSelectionRange(0, 1);
+  </script>`,
+  );
+  await p.step();
+  assert.deepEqual(p.log, ['doc true']);
+});
+
 test('a host’s beforeinput says what it will change, for as long as it is on its way', async () => {
   const p = await page(
     `<div id="e" contenteditable>abc</div><script>
