@@ -13131,6 +13131,10 @@ export class Cascade {
     // went, once its depth is known (MathML Core, 4.5)
     style.fontSizeMath = sizeIsMath;
     if (sizeIsMath && style.mathDepth !== parentStyle.mathDepth) {
+      // the parent's face's MATH table, which a web font that arrives later
+      // changes: noted, so the style is computed again then (`readsFace`;
+      // WPT's math-script-level-004)
+      this._faceRead = true;
       style.fontSize =
         parentStyle.fontSize *
         mathFontScale(
