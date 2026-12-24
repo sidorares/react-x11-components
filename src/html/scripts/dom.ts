@@ -13194,11 +13194,17 @@ export function installDom(
    * wrapped — `style.color = …` is no `setProperty` call in a browser
    * either.
    */
-  const writableStyle = (block: DeclarationBlock, properties = true): Any => {
+  const writableStyle = (
+    block: DeclarationBlock,
+    properties = true,
+    /** The interface the style is, where it is no `CSSStyleProperties`: a
+     *  `@font-face` rule's `CSSFontFaceDescriptors`. */
+    proto: object = CSSStyleProperties.prototype,
+  ): Any => {
     if (properties) propertyBlocks.add(block);
     const expando = (key: string): boolean =>
       properties && unknownProperty(key);
-    const target = Object.create(CSSStyleProperties.prototype);
+    const target = Object.create(proto);
     const index = (key: Any): number =>
       typeof key === 'string' && /^(?:0|[1-9]\d*)$/.test(key) ? +key : -1;
     const style = new Proxy(target, {
@@ -30565,6 +30571,9 @@ export function installDom(
         rule,
       },
       properties,
+      kind === 'font-face'
+        ? CSSFontFaceDescriptors.prototype
+        : CSSStyleProperties.prototype,
     );
   };
 
@@ -31802,6 +31811,63 @@ export function installDom(
     }
   }
   idlAttributes(CSSPositionTryDescriptors);
+
+  /**
+   * A `@font-face` rule's style (CSS Fonts 5, 4.12): a `CSSStyleDeclaration`
+   * of its descriptors, each an attribute by its name and in camel case.
+   * A sheet makes it, never a page (Web IDL: no constructor).
+   */
+  class CSSFontFaceDescriptors extends CSSStyleDeclaration {
+    constructor() {
+      super();
+    }
+  }
+  for (const name of [
+    'src',
+    'font-family',
+    'font-style',
+    'font-weight',
+    'font-stretch',
+    'font-width',
+    'font-size',
+    'size-adjust',
+    'unicode-range',
+    'font-feature-settings',
+    'font-variation-settings',
+    'font-named-instance',
+    'font-display',
+    'font-language-override',
+    'ascent-override',
+    'descent-override',
+    'line-gap-override',
+    'superscript-position-override',
+    'subscript-position-override',
+    'superscript-size-override',
+    'subscript-size-override',
+  ]) {
+    const descriptor = {
+      get(this: Any): string {
+        return this.getPropertyValue(name);
+      },
+      set(this: Any, v: Any): void {
+        // `[LegacyNullToEmptyString]`
+        this.setProperty(name, v === null ? '' : v);
+      },
+      configurable: true,
+      enumerable: true,
+    };
+    Object.defineProperty(
+      CSSFontFaceDescriptors.prototype,
+      name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()),
+      descriptor,
+    );
+    if (name.includes('-')) {
+      Object.defineProperty(CSSFontFaceDescriptors.prototype, name, {
+        ...descriptor,
+      });
+    }
+  }
+  idlAttributes(CSSFontFaceDescriptors);
   /** A `@position-try` rule's style: its declarations as the block of a
    *  `CSSPositionTryDescriptors`, read from the rule's text each time. */
   const positionTryStyle = (rule: Any): Any => {
@@ -67192,6 +67258,7 @@ export function installDom(
     CSSFontFeatureValuesMap,
     CSSFontPaletteValuesRule,
     CSSPositionTryDescriptors,
+    CSSFontFaceDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
     CSSNamespaceRule,

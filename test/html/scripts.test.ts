@@ -2897,6 +2897,27 @@ test('a box a script reads before the page is rendered is placed afresh after: w
   assert.equal(after, top + 50, 'then the base style, under the anchor');
 });
 
+test("a @font-face rule's style is a CSSFontFaceDescriptors, whose descriptors are attributes by name and in camel case", async () => {
+  // CSS Fonts 5, 4.12 (WPT's css-fonts/idlharness): an interface of its
+  // own over CSSStyleDeclaration, which no page constructs
+  const doc = await hosted(
+    '<style>@font-face { font-family: Foo; src: local(Foo) }</style>' +
+      '<p id="out">-</p><script>' +
+      'var style = document.styleSheets[0].cssRules[0].style, r = [];' +
+      'r.push(typeof CSSFontFaceDescriptors, style instanceof CSSFontFaceDescriptors,' +
+      '  style instanceof CSSStyleDeclaration, style.fontFamily, style["font-family"],' +
+      '  "fontDisplay" in CSSFontFaceDescriptors.prototype);' +
+      'style.fontDisplay = "swap"; r.push(style.getPropertyValue("font-display"));' +
+      'try { new CSSFontFaceDescriptors(); r.push("made"); } catch (e) { r.push(e.name); }' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '-'),
+    'function|true|true|Foo|Foo|true|swap|TypeError',
+  );
+});
+
 test('a @position-try rule is a CSSPositionTryRule, whose descriptors are the properties it takes, which a page sets and the box is placed by', async () => {
   // WPT at-position-try-cssom: the name as written, the declarations in
   // order with what the rule takes no part of them, an attribute for each
