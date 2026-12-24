@@ -558,6 +558,8 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.documentHeaders = headers;
+    // the compression dictionaries its response names (HTML 4.6.4)
+    this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
     this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
