@@ -2886,6 +2886,11 @@ one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
 
+**A picker shuts when its select comes to be the other kind**, a
+customizable drop-down for a native one or the other way round, by a
+change of its own `appearance` or its `::picker(select)`'s
+(`pickerBase`): what drew it is gone.
+
 **A range is core's `<Slider>` with its handlers taken** (`range.ts`). A
 `<Slider>` puts what it is handed over its own, so nothing can be said beside
 them, and HTML's range differs from an application's in every one: a press
@@ -10859,6 +10864,11 @@ parser's trees is not true here. Nine things are load-bearing.
   of a tree is a check for that, and it has to ask `isRootElement` or a drawing's
   `rem`, canvas, overflow and stacking are nobody's. It asks `isXmlDocument`
   only where the parent is the document, so it costs a box a string compare.
+  An HTML document's root is no name either: a script can replace its `<html>`
+  with a `<div>` (`replaceWith`, in one step), which is the root where a
+  doctype comes before it (`isDocumentElementOf`, which `:root` and the box
+  tree's implied `<html>` ask), as a fragment's top elements, which stand in
+  a body, are not. The UA sheet's colour is `:root`'s for the same reason.
 - **The user agent's rules are for what it knows** (`_matchInto`'s `unknown`). An
   author's `div {}` reaches a `<div>` in no namespace, as in a browser with no
   `@namespace`, and the user agent's does not. A sharing key tells such a name

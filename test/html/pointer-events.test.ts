@@ -834,6 +834,61 @@ test('a number typed with a trailing dot is the number, and one that is none lea
   assert.equal(p.log.at(-1), 'r true|true');
 });
 
+test("a mouse's events at what a disabled control holds stop there, and a pointer's and an auxclick go on", async () => {
+  // whatwg/html#2368, as Chromium has it (WPT's
+  // disabled-event-dispatch.tentative): the press, the release and the
+  // click reach the child and neither the control nor what is around it;
+  // a form-associated custom element is a control. They went all the way
+  const types = ['pointerdown', 'mousedown', 'mouseup', 'click', 'auxclick'];
+  const listen = (id: string) =>
+    `for (const n of ${JSON.stringify(types)}) document.getElementById('${id}').addEventListener(n, () => console.log(n + '@${id}'));`;
+  const p = await page(
+    '<style>body{margin:0}button,my-c{display:block;width:200px;height:100px;' +
+      'margin:0;padding:0;border:0}span{display:block;width:100px;height:50px}</style>' +
+      '<div id="parent"><button id="b" disabled><span id="bc">x</span></button>' +
+      '<my-c id="m" disabled><span id="mc">x</span></my-c></div>' +
+      `<script>customElements.define('my-c', class extends HTMLElement { static formAssociated = true; });` +
+      `${listen('parent')}${listen('b')}${listen('bc')}${listen('m')}${listen('mc')}</script>`,
+  );
+  for (const [y, inner, control] of [
+    [50, 'bc', 'b'],
+    [120, 'mc', 'm'],
+  ] as const) {
+    await p.move(20, y);
+    p.log.length = 0;
+    await p.press();
+    await p.release();
+    assert.deepEqual(
+      p.log,
+      [
+        `pointerdown@${inner}`,
+        `pointerdown@${control}`,
+        'pointerdown@parent',
+        `mousedown@${inner}`,
+        `mouseup@${inner}`,
+        `click@${inner}`,
+      ],
+      control,
+    );
+    // on the control itself, past its child (a button centres what it
+    // holds): no mouse's event, but an auxclick
+    await p.move(150, y);
+    p.log.length = 0;
+    await p.press(2);
+    await p.release(2);
+    assert.deepEqual(
+      p.log,
+      [
+        `pointerdown@${control}`,
+        'pointerdown@parent',
+        `auxclick@${control}`,
+        'auxclick@parent',
+      ],
+      `${control}, its middle button`,
+    );
+  }
+});
+
 test("click() on an input with a picker spends the user's activation", async () => {
   // HTML 6.5.5, "show the picker, if applicable" (WPT's click-user-gesture):
   // it kept the activation for whatever came next

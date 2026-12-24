@@ -1679,7 +1679,8 @@ export function constraintErrors(
       !isMultiple(el) &&
       selected.length === 1 &&
       selected[0] === optionElements(el)[0] &&
-      selected[0].parent === el &&
+      // in no optgroup, whatever it is wrapped in (whatwg/html#12892)
+      !optionPlace(selected[0]).optgroup &&
       optionValue(selected[0]) === '';
     return !selected.length || placeholder
       ? wrong('valueMissing', 'Please select an item in the list.')

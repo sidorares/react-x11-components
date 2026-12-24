@@ -60,6 +60,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
   readFamilies,
@@ -5696,7 +5697,9 @@ export function applyDeclaration(
       const fallback = generic ? null : (ctx.fallbackFamily?.() ?? null);
       const full =
         fallback && list ? `${list}, ${fallback}` : list || fallback || '';
-      style.fontFamily = ctx.families ? ctx.families(full) : full;
+      style.fontFamily = ctx.families
+        ? ctx.families(full)
+        : withoutQuotedGenerics(full);
       style.familyWritten = full;
       // the generic `monospace` alone — a browser's IsMonospace, which a
       // quoted 'monospace' is not — or the host's code face where the UA
