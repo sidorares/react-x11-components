@@ -2412,18 +2412,30 @@ test("document.open() sets a frame document's URL to the entry document's, its f
   );
 });
 
-test('alert() returns undefined', async () => {
-  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
-  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
-  const doc = await hosted(
-    '<p id="out"></p><script>' +
-      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+test("document.open() of a frame realm's own document, called by the page's code, sets its URL to the page's", async () => {
+  // HTML 8.4.2, step 12: the entry document is the page's, whose code
+  // called the frame's function (WPT's url-entry-document-sync-call.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var before = f.contentDocument.URL.split("/").pop();' +
+      '  f.contentWindow.callOpen();' +
+      "  document.getElementById('out').textContent = [before, f.contentDocument.URL === document.URL, f.contentWindow.location.href === document.URL].join('|');" +
+      '};' +
       '</script>',
+    {
+      'f.html':
+        '<script>window.callOpen = function () { document.open(); document.close(); };</script>',
+    },
   );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'undefined undefined',
-    doc.logs.join('\n'),
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'f.html|true|true',
+    logs.join('\n'),
   );
 });
 
@@ -6550,6 +6562,21 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'AbortError TypeError TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
     doc.logs.join('\n'),
   );
 });
