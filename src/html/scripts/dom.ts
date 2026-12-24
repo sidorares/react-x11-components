@@ -63371,7 +63371,14 @@ export function installDom(
           );
         }
         local = str(extending);
-        if (customName(local) || !/^[a-z][a-z0-9]*$/.test(local)) {
+        // a custom element's name, or an element whose interface is
+        // HTMLUnknownElement — `bgsound`, `blink` — extends nothing (HTML
+        // 4.13.4, define(), step 7)
+        if (
+          customName(local) ||
+          (classOf(ELEMENT_CLASSES, local) ?? htmlKind(local)) ===
+            HTMLUnknownElement
+        ) {
           fail(
             `"${local}" is not an HTML element to extend`,
             'NotSupportedError',
@@ -69480,10 +69487,16 @@ export function installDom(
     }
     // one that runs in a realm of its own, which that realm navigates
     const id = Number(call('frameNamed', name));
-    if (!id) return null;
-    const frame = wrap(id);
-    if (href) call('frameNavigate', id, href);
-    return frameProxyOf(frame);
+    if (id) {
+      const frame = wrap(id);
+      if (href) call('frameNavigate', id, href);
+      return frameProxyOf(frame);
+    }
+    // and else one the documents above this one hold, a sibling of this
+    // frame's among them, by the realm of each that this one is linked to:
+    // the navigables a name is looked for in are the whole tree's (HTML
+    // 7.3.1.7, "find a navigable by target name")
+    return parentLink?.global?.__openInFrame?.(name, href, noopener) ?? null;
   };
   /** This window: a navigation of its own, which the page hears first. */
   const openHere = (href: string, name: string): void => {
@@ -75377,6 +75390,15 @@ export function installDom(
   // the element a frame of this page's is, for that frame's `frameElement`
   Object.defineProperty(G, '__frameElement', {
     value: (id: Any) => wrap(Number(id)),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // a frame of this document's, or of one above it, that a name names, for a
+  // frame below whose own documents have none (`openInFrame`)
+  Object.defineProperty(G, '__openInFrame', {
+    value: (name: Any, href: Any, noopener: Any) =>
+      openInFrame(str(name), href == null ? null : str(href), !!noopener),
     writable: false,
     configurable: false,
     enumerable: false,

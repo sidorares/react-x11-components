@@ -12,6 +12,7 @@
 //  - **Nothing here depends on the containing block.** Percentages and `auto`
 //    survive as `Len`s (see values.ts). A style computed at one width is
 //    correct at every width, which is the whole of the resize story.
+import { VISITED_STYLE, visitedSeen } from './visited.js';
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
 import {
@@ -15092,7 +15093,17 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return sameComputedOverflow(a, b);
+  return sameComputedOverflow(a, b) && sameVisited(a, b);
+}
+
+/** Whether two styles are drawn alike under a visited link, which is in no
+ *  field: their visited styles, where either has one (`css/visited.ts`). */
+export function sameVisited(a: ComputedStyle, b: ComputedStyle): boolean {
+  if (!visitedSeen.any) return true;
+  const va = VISITED_STYLE.get(a);
+  const vb = VISITED_STYLE.get(b);
+  if (va === vb) return true;
+  return !!va && !!vb && sameStyle(va, vb);
 }
 
 /** `scroll-snap-type`: `none`, or an axis and maybe a strictness;

@@ -816,6 +816,39 @@ function Tab(props: {
       redirects: [],
       prefetched: false,
     };
+    const show = (doc: typeof blank) => {
+      if (page !== current) return;
+      // no content is no navigation (HTML 7.4.2.3.3): the window goes on
+      // showing what it was, its initial `about:blank` among it
+      if (doc.status === 204 || doc.status === 205) return;
+      // at the fragment it was asked for, which a fetch's answer drops
+      const hash = url.indexOf('#');
+      const at =
+        doc.url.includes('#') || hash < 0 ? doc.url : doc.url + url.slice(hash);
+      const n = ++seq.current;
+      setWin((w) => ({
+        docs: [
+          ...w.docs,
+          {
+            n,
+            doc: {
+              source: doc.source,
+              baseUrl: at,
+              charset: doc.charset,
+              contentType: doc.type,
+              headers: doc.headers,
+              redirects: doc.redirects,
+              prefetched: doc.prefetched,
+              timing: doc.timing,
+              earlyHints: doc.earlyHints,
+              sentBy: source,
+            },
+            number,
+          },
+        ],
+        shown: n,
+      }));
+    };
     void (
       url === 'about:blank'
         ? Promise.resolve(blank)
@@ -824,45 +857,20 @@ function Tab(props: {
             source,
           })
     )
-      .then((doc) => {
-        if (page !== current) return;
-        // no content is no navigation (HTML 7.4.2.3.3): the window goes on
-        // showing what it was, its initial `about:blank` among it
-        if (doc.status === 204 || doc.status === 205) return;
-        // at the fragment it was asked for, which a fetch's answer drops
-        const hash = url.indexOf('#');
-        const at =
-          doc.url.includes('#') || hash < 0
-            ? doc.url
-            : doc.url + url.slice(hash);
-        const n = ++seq.current;
-        setWin((w) => ({
-          docs: [
-            ...w.docs,
-            {
-              n,
-              doc: {
-                source: doc.source,
-                baseUrl: at,
-                charset: doc.charset,
-                contentType: doc.type,
-                headers: doc.headers,
-                redirects: doc.redirects,
-                prefetched: doc.prefetched,
-                timing: doc.timing,
-                earlyHints: doc.earlyHints,
-                sentBy: source,
-              },
-              number,
-            },
-          ],
-          shown: n,
-        }));
-      })
+      .then(show)
       .catch((error) => {
-        if (page === current && page.errors.length < 8) {
+        if (page !== current) return;
+        if (page.errors.length < 8) {
           page.errors.push(`navigation to ${url}: ${String(error)}`);
         }
+        // and the window shows an error page, of an origin of its own, as a
+        // browser's does where a navigation fails: a top-level window sent to
+        // `about:srcdoc` (WPT's sandbox-window-open-srcdoc)
+        show({
+          ...blank,
+          source: '<!doctype html><title>Navigation failed</title>',
+          url: 'data:text/html,error',
+        });
       });
   };
   // a window opened at an address loads it as it opens
@@ -1168,6 +1176,7 @@ function Tab(props: {
       ...(main && display && { foldingScreen: display }),
       ...(main && orientation && { screenOrientation: orientation }),
       baseUrl: at,
+      visitedLinks: ownPageVisited(at),
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
       // was 14px sans-serif, and a test that sets `font: 16px Ahem` beside
@@ -2634,3 +2643,13 @@ for (const test of tests) {
 }
 await show(null);
 process.exit(0);
+
+/**
+ * The links a page in a browser finds visited: its own address, which the
+ * browser has in its history from the moment it shows the page, and
+ * nothing else. WPT's `:visited` tests link to `""` for that reason.
+ */
+function ownPageVisited(page: string): (url: string) => boolean {
+  const own = page.split('#')[0];
+  return (url) => url.split('#')[0] === own;
+}

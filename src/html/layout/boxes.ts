@@ -18,6 +18,7 @@
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
+import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
 import { Document, Element } from 'domhandler';
 
@@ -634,7 +635,10 @@ export class Box {
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
     this.kind = kind;
     this.el = el;
-    this.style = style;
+    // a visited link's colours, which paint alone reads (`css/visited.ts`):
+    // the element's style stays the unvisited one, so what a page reads of
+    // it is too, and a restyle in place finds this no element's and builds
+    this.style = visitedSeen.any ? (VISITED_PAINT.get(style) ?? style) : style;
   }
 
   append(child: Box): void {

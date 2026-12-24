@@ -8193,6 +8193,13 @@ closes a way out a DOM binding opens by accident:
   the opener's global where the two are of one origin-domain and the link
   taken away where they are not, so a frame of the opener's own origin in a
   popup of another origin reads the opener as its own.
+  A name a frame's realm finds in none of its own documents is looked for
+  in its parent's (`__openInFrame`), up each linked realm, as HTML looks a
+  target name up across the whole tree: a frame's `window.open()` aimed
+  at a sibling's name had opened a tab. **Anything new that finds a frame by name
+  goes on up the same way.** And a window a frame's realm finds by name is
+  linked to it there, as `topOpener` links its top's opener (`find`), or a
+  window of its own origin reads as one of another.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
@@ -8369,6 +8376,14 @@ closes a way out a DOM binding opens by accident:
   (`WorkerInit.embedder`); a dedicated worker whose owner is under a policy
   and whose response sets none fails to load (HTML 10.2.4, "check a global
   object's embedder policy"), where a shared one starts.
+  What either policy keeps, and what `-Report-Only` would keep, is a `coep`
+  report to the group its `report-to` names (`_coepReport`): of type `corp`
+  for a response CORP refuses, checked first, and `navigation` for a frame's
+  response that sets no policy. A document's own reporting is read with its
+  policy (`embedderReporting`, set in the runner), and a frame's document of
+  no realm of its own from its headers (`_embedderReportingOfDoc`), so
+  **anything new that refuses for an embedder policy reports through
+  `_coepReport`**.
 - **What a resource of another origin hands a page is judged on the host, by
   where it landed.** `script-origin.ts` says whether a script runs and whether
   its errors are muted, and `fetch-hops.ts` what each hop of a page's request
@@ -8479,6 +8494,9 @@ closes a way out a DOM binding opens by accident:
   goes by a document's origin holds. Six things are load-bearing. **`'null'` is
   never another `'null'`**: anything new that compares two origins treats an
   opaque one as no other (`_sameOrigin`, `sameOrigin` in `popups.ts`, `takeNode`),
+  and a document a sandbox takes the origin from has an opaque origin of its
+  own whatever made it (`opaqueOrigin`), or a sandbox's popup is the sandbox's
+  to read,
   and **anything keyed by an origin asks `originless` first**, and refuses, as
   storage, locks, a permission and a device do, or keys it apart, as
   `BroadcastChannel` does: every sandbox and `data:` document serializes to the
@@ -13293,6 +13311,31 @@ one a later layer can reach stays the document's and stays pinned; a box
 fixed after it is a layer over it, and both go up. And **a few at most,
 none larger than the viewport** (`MAX_FIXED_PARTS`): each is a raster, and
 a fixed backdrop the size of the window is better drawn as it was.
+
+**`:visited` is painted, and nothing a page can read knows of it**
+(`css/visited.ts`, Selectors 4, 8.2), as every browser keeps a reader's
+history from the page.
+Five things are load-bearing.
+**Which links are visited is the host's to say** (`visitedLinks`), and with
+no answer none is: nothing is stored by construction, and the conformance
+runner counts the page's own address alone, as a browser has it in history
+once it shows the page.
+**A visited link and what it holds have a second style** (`_withVisited`),
+worked out with `:visited` matching the nearest link at or around the
+element, where that link is visited, and no link around that one. **Only its
+colours are taken** (`VISITED_FIELDS`), each with the unvisited colour's
+alpha, and none where that is transparent, so a visited rule recolours
+nothing an unvisited one did not paint and changes no size.
+**Paint alone reads them**: a box is made with the element's style with
+those colours over it (`VISITED_PAINT`, in `Box`'s constructor), and a
+highlight of one is styled from its visited style. `getComputedStyle`, a
+page's selector query (whose adapter has no `isVisited`) and geometry read
+the element's style, which is the unvisited one. **Anything new that answers
+a page from a style reads the element's style, never a box's**, or it reads
+a visited colour.
+**And a visited style is in no field**, so `sameStyle` and `hoverChange` ask
+`sameVisited`: a change only a `:visited` rule reads restyles nothing by its
+fields, and has to build the boxes for paint to see it.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
