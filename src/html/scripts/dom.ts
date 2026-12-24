@@ -45020,6 +45020,9 @@ export function installDom(
     headers.set('content-type', serializeMime(record));
   };
 
+  /** How long after `send()` an XMLHttpRequest's request may leave before
+   *  its timeout counts from when it left (`_armTimeout`). */
+  const XHR_HELD_MS = 10;
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -45369,6 +45372,15 @@ export function installDom(
       const controller = new AbortController();
       this._controller = controller;
       this._sentAt = now();
+      this._wentAt = Infinity;
+      setTimer(
+        () => {
+          if (attempt === this._attempt) this._wentAt = now();
+        },
+        0,
+        [],
+        false,
+      );
       this._progress('loadstart', { loaded: 0, total: 0 });
       if (!this._uploadDone && this._uploadHeard) {
         this._uploadProgress('loadstart', 0, length);
@@ -45489,6 +45501,9 @@ export function installDom(
     _uploadDone = true;
     _timedOut = false;
     _sentAt = 0;
+    /** When the thread first turned from the task that called `send()`,
+     *  which is when its request could leave. */
+    _wentAt = 0;
     _timer = 0;
     /** How much of the body the last `progress` told of, -1 for none. */
     _toldLoaded = -1;
@@ -45504,7 +45519,14 @@ export function installDom(
       this._timer = setTimer(
         () => {
           // what the network said while a long task held the thread is
-          // heard before the clock is believed
+          // heard before the clock is believed. And the network is this
+          // thread's: a request a long task held from leaving left only as
+          // the task ended, where a browser's network thread sent it at
+          // `send()`, so its timeout counts from then (WPT's
+          // xhr-timeout-longtask)
+          const held = Number.isFinite(this._wentAt)
+            ? this._wentAt - this._sentAt
+            : 0;
           this._timer = setTimer(
             () => {
               if (attempt !== this._attempt || !this._sent) return;
@@ -45514,7 +45536,9 @@ export function installDom(
               this._controller = null;
               this._fail('timeout');
             },
-            0,
+            held > XHR_HELD_MS
+              ? Math.max(0, this._wentAt + this._timeout - now())
+              : 0,
             [],
             false,
           );
