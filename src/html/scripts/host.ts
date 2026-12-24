@@ -4201,6 +4201,14 @@ export function registerEntries(
   incumbentEntries = incumbent;
 }
 
+/** An `<iframe>`'s `referrerpolicy` as `location.ancestorOrigins` reads it
+ *  (`DomShared.framePolicies`): any other frame has none. */
+function iframePolicyOf(frame: Element): string {
+  return frame.name === 'iframe'
+    ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
+    : '';
+}
+
 /** What a frame's `about:blank` takes of the document that navigated it
  *  there (`DomShared.blankInitiators`): that document's origin and base URL
  *  as they were, and the document its origin is had from (`_originRoot`),
@@ -4411,6 +4419,13 @@ export class DomShared {
    *  out from (`_policyInherited`): a page that changes `allow` after the
    *  navigation began changes nothing of the document it brought. */
   readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** An `<iframe>`'s `referrerpolicy` as each navigation of it began, and
+   *  as the document it brought has it (HTML 7.4.2.2, "beginning
+   *  navigation", step 16), which its `location.ancestorOrigins` reads
+   *  (`ancestorOriginsOf`): a page that changes the attribute after
+   *  changes nothing of it. */
+  readonly startedFramePolicies = new WeakMap<Element, string>();
+  readonly framePolicies = new WeakMap<Document, string>();
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -20359,10 +20374,7 @@ export class DomHost {
     // what it holds, wherever else that origin is in the list: `no-referrer`
     // always, `same-origin` from another origin, as WPT's
     // `location-ancestor-origins` tests have it
-    const policy =
-      frame.name === 'iframe'
-        ? (frame.attribs.referrerpolicy ?? '').trim().toLowerCase()
-        : '';
+    const policy = this._s.framePolicies.get(doc) ?? iframePolicyOf(frame);
     const masked =
       policy === 'no-referrer' ||
       (policy === 'same-origin' &&
@@ -20620,6 +20632,7 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    this._s.startedFramePolicies.set(frame, iframePolicyOf(frame));
     // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
     // container's flags as the navigation begins), which a `sandbox` set
     // straight after the frame went in changes nothing of (WPT's
@@ -26041,6 +26054,9 @@ export class DomHost {
     const started = this._s.startedContainers.get(frame);
     this._s.startedContainers.delete(frame);
     this._s.containers.set(doc, started ?? this._containerAttributes(frame));
+    const policy = this._s.startedFramePolicies.get(frame);
+    this._s.startedFramePolicies.delete(frame);
+    this._s.framePolicies.set(doc, policy ?? iframePolicyOf(frame));
   }
 
   /** What a frame's container policy is read from (Permissions Policy
