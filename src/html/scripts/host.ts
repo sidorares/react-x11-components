@@ -1597,6 +1597,16 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** A view of a frame's document that no window draws, laid out at its
+   *  content box, `width` by `height` CSS pixels, in this view's look: what
+   *  a read of the document is answered from before the frame's own view
+   *  is mounted (`HtmlViewNode.viewlessOf`, `DomHost._viewless`). */
+  viewless(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlHandle | null;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -6809,7 +6819,36 @@ export class DomHost {
   private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
+    // a frame's document of this realm's whose own frames held its `load`
+    for (const [doc, loaded] of [...this._loadsAfterFrames]) {
+      if (this._framesInside(doc)) continue;
+      this._loadsAfterFrames.delete(doc);
+      loaded();
+    }
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+  /** The `load` each frame's document of this realm's owes its frame once
+   *  the frames in it have loaded (`_afterFramesIn`). */
+  private readonly _loadsAfterFrames = new Map<Document, () => void>();
+  /** Whether a frame in a document of this realm's, or in a frame's
+   *  document inside it, is still loading. */
+  private _framesInside(doc: Document): boolean {
+    for (const frame of this._framesLoading) {
+      if (!this._loadsFrame(frame)) continue;
+      for (let at = documentHolding(frame); at;) {
+        if (at === doc) return true;
+        const up = this._frameOf.get(at);
+        at = up ? documentHolding(up) : null;
+      }
+    }
+    return false;
+  }
+  /** A frame's document of this realm's is completely loaded only once its
+   *  own frames are (HTML 13.2.7, "the end": their navigations delay its
+   *  load event), its frame's `load` held until then. */
+  private _afterFramesIn(doc: Document, loaded: () => void): void {
+    if (!this._framesInside(doc)) loaded();
+    else this._loadsAfterFrames.set(doc, loaded);
   }
 
   /** What each `<object>` came to represent (HTML 4.8.7): its fallback
@@ -6932,7 +6971,7 @@ export class DomHost {
     const owed = this._loadsOwed.get(doc);
     if (!owed) return;
     this._loadsOwed.delete(doc);
-    owed();
+    this._afterFramesIn(doc, owed);
   }
 
   /**
@@ -12456,14 +12495,14 @@ export class DomHost {
       function (op, a, b, c, d) {
         const sc = this._node(a);
         const ec = this._node(c);
-        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        // of the view that draws the range's document, a frame's the page
+        // runs as much as its own
+        if (!sc || !ec || this._ownerOf(sc) !== this._ownerOf(ec)) return null;
+        const view = (
+          this._ownerOf(sc) === this.document ? this._handle : this._drawing(sc)
+        ) as typeof this._handle | null;
         return (
-          this._handle.selectionText?.(
-            sc,
-            Number(b) || 0,
-            ec,
-            Number(d) || 0,
-          ) ?? null
+          view?.selectionText?.(sc, Number(b) || 0, ec, Number(d) || 0) ?? null
         );
       },
     ],
@@ -18798,7 +18837,61 @@ export class DomHost {
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
-    return this._s.drawn.get(at as Document) ?? null;
+    return this._s.drawn.get(at as Document) ?? this._viewless(at);
+  }
+
+  /** The views no window draws, by the frame's document each is of, and
+   *  the content box each was laid out at (`_viewless`). */
+  private _viewlessViews = new Map<
+    Document,
+    { view: HtmlHandle; width: number; height: number }
+  >();
+
+  /**
+   * What a read of a frame's document of this realm's is answered from
+   * where no view draws it yet: a page that makes a frame and measures in
+   * its `about:blank`, or writes into it, in the same task finds it laid out
+   * and not unrendered, as a browser lays it out for the read (WPT's
+   * shadow-dom/untriaged/styles, which make a frame and read `offsetTop` in
+   * it at once). A view of the document laid out at the frame's content box
+   * in the page's look (`HtmlViewNode.viewlessOf`), made at the first read
+   * and kept until the document changes, the frame's size moves or the
+   * frame's own view mounts, so a frame that has a view, and one nothing
+   * reads, costs nothing. Null for anything but a frame's document of this
+   * realm's that is shown, in a frame that has a box.
+   */
+  private _viewless(at: AnyNode): HtmlHandle | null {
+    if (!(at instanceof Document) || at instanceof ShadowRoot) return null;
+    if (at === this.document || this._s.realms.has(at)) return null;
+    const frame = this._frameOf.get(at);
+    if (!frame || this._s.frames.get(frame) !== at) return null;
+    if (!this._inShownDocument(frame)) return null;
+    // a frame with no box lays nothing out, in a browser as here: its
+    // document is unrendered, as a `display: none` frame's is
+    this.flush();
+    const around = this._drawing(frame) ?? this._seams.handle;
+    if (!around.elementRect(frame)) return null;
+    const size = this._frameSize(at);
+    const kept = this._viewlessViews.get(at);
+    if (kept && kept.width === size.width && kept.height === size.height) {
+      return kept.view;
+    }
+    const view =
+      this._seams.handle.viewless?.(
+        at,
+        size,
+        this._documentBase(at),
+        this.encodingOfDocument(at),
+      ) ?? null;
+    if (view) this._viewlessViews.set(at, { view, ...size });
+    else this._viewlessViews.delete(at);
+    return view;
+  }
+
+  /** A frame's document's view mounted, or the document changed: the view
+   *  no window draws that stood in for it goes (`_viewless`). */
+  dropViewless(doc: Document): void {
+    this._viewlessViews.delete(doc);
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -19261,6 +19354,9 @@ export class DomHost {
       return;
     }
     this._s.foreignChanges += 1;
+    // what stood in for a view, which no change reaches, is made again at
+    // the next read (`_viewless`)
+    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -20254,6 +20350,11 @@ export class DomHost {
     // what the document it brings may use is what the frame said as its
     // navigation began, whatever a page sets after (Permissions Policy 9.4)
     this._s.startedContainers.set(frame, this._containerAttributes(frame));
+    // and so are its sandboxing flags (HTML 7.4.2.2, "navigate": the
+    // container's flags as the navigation begins), which a `sandbox` set
+    // straight after the frame went in changes nothing of (WPT's
+    // sandbox-navigation-timing)
+    const sandboxed = this._frameSandbox(frame);
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -20295,7 +20396,7 @@ export class DomHost {
       this._frameWritten.delete(frame);
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20360,7 +20461,7 @@ export class DomHost {
     if (srcdoc !== undefined) {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
-        const sandbox = this._frameSandbox(frame);
+        const sandbox = sandboxed;
         this._frameLoaded(
           frame,
           this._documentOf(
@@ -20604,7 +20705,7 @@ export class DomHost {
               }),
             },
             new AbortController().signal,
-            this._frameSandbox(frame),
+            sandboxed,
             0,
             clock,
           );
@@ -20659,7 +20760,7 @@ export class DomHost {
         );
         if (disposition.attachment) {
           release(response);
-          if (!(this._frameSandbox(frame) & SB_DOWNLOADS)) {
+          if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
               url: response.url || src!,
               filename: disposition.filename ?? '',
@@ -20668,8 +20769,7 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        const sandbox =
-          this._frameSandbox(frame) | sandboxOfPolicy(response.headers);
+        const sandbox = sandboxed | sandboxOfPolicy(response.headers);
         const refused = this._refusedFraming(
           frame,
           response,
@@ -20744,7 +20844,7 @@ export class DomHost {
             true,
             !!this._seams.drawsFrames,
             false,
-            !(this._frameSandbox(frame) & SB_SCRIPTS),
+            !(sandboxed & SB_SCRIPTS),
           );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
@@ -21233,7 +21333,7 @@ export class DomHost {
     if (this._seams.drawsFrames && this._holdsFrames(doc)) {
       this._framesIn(doc.children);
     }
-    if (!owed) loaded();
+    if (!owed) this._afterFramesIn(doc, loaded);
   }
 
   /**

@@ -3141,6 +3141,16 @@ export function installDom(
     }
     return dispatchNow(target, event);
   };
+  /** A mouse's events a disabled control stops on their way out of what it
+   *  holds: not a pointer's, and not `auxclick`, which every engine tells
+   *  a disabled control too. */
+  const BARRED_MOUSE = new Set([
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'click',
+    'dblclick',
+  ]);
   /** Event Timing 1's event types: what `performance.eventCounts` counts
    *  and what an `event` entry may be of. */
   const TIMED_EVENTS = new Set([
@@ -3183,6 +3193,13 @@ export function installDom(
   ]);
   const dispatchNow = (target: Any, event: Any): boolean => {
     const [path, clear] = pathOf(target, event);
+    // a user's mouse event at what a disabled control holds goes no
+    // further than what it was at, as Chromium has it: the control and
+    // what is around it hear nothing of it (whatwg/html#2368)
+    if (event._trusted && BARRED_MOUSE.has(event._type)) {
+      const at = path.findIndex((step, i) => i > 0 && mouseBarred(step.at));
+      if (at > 0) path.length = at;
+    }
     event._target = listenedAs(target);
     return runPath(path, event, clear);
   };
@@ -10851,7 +10868,7 @@ export function installDom(
     treeEpoch: () => treeEpoch,
     rawHeard: () => rawUpdateHeard,
     secure: () => call('secureContext') === true,
-    disabled: (el) => el instanceof HTMLElement && isDisabled(el),
+    disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
     editForPress: (to, x, y) => editForPress(to, x, y),
   });
@@ -12215,11 +12232,25 @@ export function installDom(
       call('insert', parent, nodesFrom(items), Number(call('next', node._id)));
     }
   };
+  /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
+   *  in one step, so a document's element can be replaced with another,
+   *  and else what it is replaced with put before its first sibling after
+   *  it that is not among what it is replaced with. Put in before and the
+   *  node taken out after, a document held two elements in between, which
+   *  is refused (WPT's color-scheme-should-apply-to-root). */
   const childReplace = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
     if (!parent) return;
-    call('insert', parent, nodesFrom(items), node._id);
-    call('remove', node._id);
+    const moved = new Set<number>();
+    for (const item of items) if (item instanceof Node) moved.add(item._id);
+    let next = Number(call('next', node._id)) || 0;
+    while (next && moved.has(next)) next = Number(call('next', next)) || 0;
+    const replacement = nodesFrom(items);
+    if (call('parent', node._id) === parent) {
+      call('replace', parent, replacement, node._id);
+    } else {
+      call('insert', parent, replacement, next);
+    }
   };
 
   class CharacterData extends Node {
@@ -16244,6 +16275,13 @@ export function installDom(
    *  `<fieldset>` around it. */
   const isDisabled = (el: Any): boolean =>
     FORM_TAGS.has(el._name) && !!call('disabled', el._id);
+  /** Whether an element is a disabled form control a mouse's events do not
+   *  reach: a form control, or a form-associated custom element, that is
+   *  disabled (HTML 4.10.18.5, whatwg/html#2368). */
+  const mouseBarred = (el: Any): boolean =>
+    el instanceof HTMLElement &&
+    (isDisabled(el) ||
+      (!!customOf.get(el)?.def?.formAssociated && el.matches(':disabled')));
   const FORM_TAGS = new Set([
     'button',
     'input',
@@ -19111,7 +19149,9 @@ export function installDom(
       marked[marked.length - 1] ??
       (none || Number(select.getAttribute('size')) > 1
         ? null
-        : options.find((o) => !o.disabled));
+        : // an option's disabled state, an optgroup's around it through
+          // what wraps it as much as its own attribute
+          options.find((o) => !o.matches(':disabled')));
     return chosen ? [chosen] : [];
   };
 
@@ -35689,6 +35729,9 @@ export function installDom(
 
   // --- the document --------------------------------------------------------------
 
+  /** The URL each frame's document this realm runs was last read at while
+   *  it was its frame's (`Document.URL`). */
+  const DOCUMENT_URLS = new WeakMap<object, string>();
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
@@ -35862,10 +35905,20 @@ export function installDom(
       if (this._blank) return 'about:blank';
       if (this._ownUrl !== undefined) return this._ownUrl;
       // a frame's document this realm runs is at the frame's address: its
-      // first `about:blank`, or what it loaded
+      // first `about:blank`, or what it loaded — while it is the frame's
+      // document, and where it was after that, as a document's URL is its
+      // own (WPT's Window-document: the initial `about:blank` read the
+      // address the frame went on to)
       if (this !== document) {
         const frame = Number(call('frameElement', this._id));
-        if (frame) return String(call('frameLocation', frame));
+        if (frame) {
+          if (Number(call('frameDocument', frame)) !== this._id) {
+            return DOCUMENT_URLS.get(this) ?? 'about:blank';
+          }
+          const url = String(call('frameLocation', frame));
+          DOCUMENT_URLS.set(this, url);
+          return url;
+        }
       }
       return String(call('location'));
     }
@@ -63268,7 +63321,14 @@ export function installDom(
     get(name: Any): Any {
       return stateOf(this).definitions.get(str(name))?.ctor;
     }
+    /** HTML 4.13.4, `getName()`: its argument a `CustomElementConstructor`,
+     *  which Web IDL refuses where it is not callable. */
     getName(ctor: Any): string | null {
+      if (typeof ctor !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'Function'.",
+        );
+      }
       return stateOf(this).byCtor.get(ctor)?.name ?? null;
     }
     whenDefined(name: Any): Promise<Any> {
@@ -64226,6 +64286,10 @@ export function installDom(
           const { start, end } = fieldSelectionOf(field);
           return text.slice(start, end);
         }
+      }
+      // a frame's document the page runs is drawn by a view of its own,
+      // which answers for its selection as the page's answers for the page's
+      {
         // the document's own: what the range holds as the engines serialize
         // a selection (innerText's steps over it, white space as drawn, and
         // nothing inert or unselectable), which the view works out
@@ -64234,8 +64298,8 @@ export function installDom(
         // tree, and a range in one keeps its own text
         if (
           r &&
-          r.startContainer.getRootNode() === document &&
-          r.endContainer.getRootNode() === document
+          r.startContainer.getRootNode() === this._doc &&
+          r.endContainer.getRootNode() === this._doc
         ) {
           const drawn = call(
             'selectionText',
@@ -72291,6 +72355,9 @@ export function installDom(
           return false;
         }
         target = POINTERS.clicked(target);
+        // a disabled control hears no click of a mouse's, and no double
+        // click (HTML 4.10.18.5)
+        if (e.type !== 'auxclick' && mouseBarred(target)) return false;
         const clientX = Math.floor((e.x ?? 0) - v.scrollX);
         const clientY = Math.floor((e.y ?? 0) - v.scrollY);
         // the mouse's where a press made it, and no pointer's where the

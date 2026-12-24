@@ -2656,7 +2656,7 @@ test('a family reaches the text engine as what it names, and one with a comma in
   // Chrome matches no face for `'Courier New, Arial'` and goes on to the next
   // name, which its widths say, where a list split at its commas had handed
   // the engine two families the page never wrote
-  const lists: [string, string][] = [
+  const lists: [string, string, string?][] = [
     ['Foo\\ Bar, serif', 'Foo Bar, serif'],
     ['Foo\\  Bar, serif', 'Foo  Bar, serif'],
     [`'F\\6Fo', serif`, 'Foo, serif'],
@@ -2678,7 +2678,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     // a generic family in any case is the end of a list
     ['BlinkMacSystemFont', 'BlinkMacSystemFont'],
     ['UI-Serif', 'UI-Serif'],
-    [`'serif'`, 'serif, Host Sans'],
+    // and a generic family quoted is a family's name, which no face has here,
+    // so the engine is asked for none: kept for one that comes to answer it,
+    // marked apart from the generic (CSS Fonts 4, 2.1)
+    [`'serif'`, 'Host Sans', '\u0002serif, Host Sans'],
   ];
   const { node } = await render(
     '<style>' +
@@ -2689,10 +2692,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     { fontFamily: 'Host Sans' },
   );
   const el = view(node);
-  lists.forEach(([list, want], i) => {
+  lists.forEach(([list, want, written = want], i) => {
     const box = boxOf(el, `l${i}`) as unknown as { style: ComputedStyle };
     assert.strictEqual(box.style.fontFamily, want, list);
-    assert.strictEqual(box.style.familyWritten, want, list);
+    assert.strictEqual(box.style.familyWritten, written, list);
   });
 });
 
@@ -7012,4 +7015,23 @@ test("a word no calculation reads makes a property's math function no value of i
     specifiedValue('width', 'calc-size(auto, size + 10px)'),
     null,
   );
+});
+
+test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {
+  // a browser lights a selection in `Highlight`, and a page that paints its
+  // own in it matches (WPT's system-color-hightlights-vs-getSelection)
+  const at = async (props: Record<string, unknown>) => {
+    const { node } = await render(
+      '<div id="h" style="background-color: Highlight">x</div>',
+      400,
+      props,
+    );
+    const el = view(node);
+    return el.computedStyle(findById(el.document, 'h')!)?.['background-color'];
+  };
+  assert.strictEqual(
+    await at({ selectionColor: '#ff8800' }),
+    'rgb(255, 136, 0)',
+  );
+  assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
 });
