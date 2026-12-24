@@ -1860,6 +1860,39 @@ const STEAL = (reach: string, say: string): string => `
 /** The document whose global, title and address are what is after. */
 const VICTIM = `document.title = 'victim-title'; window.secret = 'victim-secret';`;
 
+test('a frame is a name of the window by the name its own script gave it, and one of another origin by such a name shadows the frames after it', async () => {
+  // HTML 7.2.3.3, "document-tree child navigable target name property set":
+  // the first child of a name decides, and one of another origin-domain
+  // whose container does not name it so answers nothing (WPT's
+  // document-tree-child-browsing-context-name-property-set)
+  const s = await scene(
+    page(`
+      let came = 0;
+      addEventListener('message', () => {
+        if (++came < 2) return;
+        console.log('names', window.spices === undefined, window.fruits === frames[3],
+          window.mine === frames[1]);
+      });
+      for (const [src, name] of [['${PROVIDER}set', ''], ['${APP}mine', ''], ['', 'spices'], ['', 'fruits']]) {
+        const f = document.createElement('iframe');
+        if (name) f.name = name;
+        if (src) f.src = src;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}set`]: page(
+        `window.name = 'spices'; parent.postMessage('up', '*');`,
+      ),
+      [`${APP}mine`]: page(
+        `window.name = 'mine'; parent.postMessage('up', '*');`,
+      ),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('names'), 'true true true');
+});
+
 test('another origin is a number: an opener gets nothing of its popup, whatever it replaces', async () => {
   const s = await scene(
     pressed(`

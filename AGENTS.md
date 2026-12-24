@@ -8385,7 +8385,13 @@ closes a way out a DOM binding opens by accident:
   window of this realm inherits too, past a named object of its own above
   `Window.prototype`: so the page's answers nothing while a frame's is asked
   (`pageNamesQuiet`), and an index is a frame only on a read whose receiver is
-  the window, as `has` cannot tell the window from `Window.prototype`. A page's request is made a hop at a time in `_fetchFor`, so **anything
+  the window, as `has` cannot tell the window from `Window.prototype`. A
+  frame is a name by its navigable's target name before any element's
+  (`childTargetNames`), which its own document's script may have set in a
+  realm of its own, so the first frame of a name decides, and one of another
+  origin-domain its container does not name so answers nothing; what it
+  answers is kept for the task, since another realm's `window.name` moves no
+  count of this one's. A page's request is made a hop at a time in `_fetchFor`, so **anything
   new a request owes at a redirect goes in that loop**, and a preflight in
   `_preflight`, whose cache is by the origin asked in. A `no-cors` response's
   `Cross-Origin-Resource-Policy` is asked there of every hop (`corpBlocked`,
