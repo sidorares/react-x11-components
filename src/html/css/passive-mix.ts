@@ -1,5 +1,7 @@
 // The offset properties a passive record keeps (`passive-properties.ts`)
-// that an animation or a transition runs (CSS Motion Path 1, 3): each entry
+// that an animation or a transition runs (CSS Motion Path 1, 3),
+// `baseline-shift`, a length-percentage as `offset-distance` is, and the
+// counts of `hyphenate-limit-chars` in the record that inherits: each entry
 // of the record mixed and added by its own type, in the computed form the
 // record keeps it in, which is what a page reads back. The record is one
 // field of a style (`passive`), so what mixes is the record, an entry at a
@@ -14,7 +16,63 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   'offset-anchor',
   'offset-position',
   'offset-path',
+  // a length-percentage as `offset-distance` is, a keyword going over
+  // whole (CSS Inline 3, 4.4)
+  'baseline-shift',
 ]);
+
+/** The inherited passive properties whose entries run here, in the record
+ *  that inherits (`passiveInherited`). */
+export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
+  'hyphenate-limit-chars',
+]);
+
+/** `hyphenate-limit-chars` as its three counts, `auto` or a whole number:
+ *  a second left out is `auto`, and a third the second (CSS Text 4, 6.3). */
+function limitCounts(text: string): (number | 'auto')[] | null {
+  const words = text.trim().split(/\s+/);
+  if (!words.length || words.length > 3) return null;
+  const counts = words.map((w) =>
+    w === 'auto' ? ('auto' as const) : /^-?\d+$/.test(w) ? Number(w) : null,
+  );
+  if (counts.includes(null)) return null;
+  const out = counts as (number | 'auto')[];
+  if (out.length === 1) out.push('auto');
+  if (out.length === 2) out.push(out[1]);
+  return out;
+}
+
+/** Three counts as an interpolated `hyphenate-limit-chars` is written, as
+ *  Chrome writes it: a third the same as the second left out, and the
+ *  second kept. */
+function limitCountsText(counts: (number | 'auto')[]): string {
+  const out = counts.map(String);
+  if (out[2] === out[1]) out.pop();
+  return out.join(' ');
+}
+
+/** Each count of two `hyphenate-limit-chars` combined, an integer run as
+ *  integers do and `auto` kept where both are; undefined where one is a
+ *  number and the other `auto`, and the value goes over whole. */
+function limitCountsWith(
+  a: string,
+  b: string,
+  f: (x: number, y: number) => number,
+): string | undefined {
+  const x = limitCounts(a);
+  const y = limitCounts(b);
+  if (!x || !y) return undefined;
+  const out: (number | 'auto')[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const u = x[i];
+    const v = y[i];
+    if (u === 'auto' || v === 'auto') {
+      if (u !== v) return undefined;
+      out.push('auto');
+    } else out.push(f(u, v));
+  }
+  return limitCountsText(out);
+}
 
 /**
  * Two basic shapes of `offset-path` `q` of the way between, each as its
@@ -133,9 +191,14 @@ function mixEntry(
   shapes?: ShapeMix,
 ): string | undefined {
   switch (name) {
+    // an integer each, rounded as integers run (CSS Values 4, 3.1), and
+    // past the ends unclamped, as Chrome reads them back
+    case 'hyphenate-limit-chars':
+      return limitCountsWith(a, b, (x, y) => Math.floor(x + (y - x) * q + 0.5));
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
-    case 'offset-distance': {
+    case 'offset-distance':
+    case 'baseline-shift': {
       const x = lengthPct(a);
       const y = lengthPct(b);
       return x && y ? lengthPctText(mixLength(x, y, q)) : undefined;
@@ -167,7 +230,10 @@ function addEntry(
   value: string,
 ): string | undefined {
   switch (name) {
-    case 'offset-distance': {
+    case 'hyphenate-limit-chars':
+      return limitCountsWith(under, value, (x, y) => x + y);
+    case 'offset-distance':
+    case 'baseline-shift': {
       const x = lengthPct(under);
       const y = lengthPct(value);
       return x && y ? lengthPctText(addLength(x, y)) : undefined;
@@ -368,6 +434,10 @@ function mixPaths(a: string, b: string, q: number): string | undefined {
 
 type Record_ = Readonly<Record<string, string>>;
 
+function mixes(name: string): boolean {
+  return MIXED_PASSIVE.has(name) || MIXED_PASSIVE_INHERITED.has(name);
+}
+
 /** The initial value of each entry, which an entry no record holds is. */
 const INITIAL: Record_ = {
   'offset-distance': '0px',
@@ -375,6 +445,8 @@ const INITIAL: Record_ = {
   'offset-anchor': 'auto',
   'offset-position': 'normal',
   'offset-path': 'none',
+  'baseline-shift': '0px',
+  'hyphenate-limit-chars': 'auto',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is
@@ -397,7 +469,7 @@ export function mixPassive(
       if (y[name] !== undefined) out[name] = v;
       continue;
     }
-    if (!MIXED_PASSIVE.has(name) || u === undefined || v === undefined) {
+    if (!mixes(name) || u === undefined || v === undefined) {
       return undefined;
     }
     const mixed = mixEntry(name, u, v, q, shapes);
@@ -417,7 +489,7 @@ export function addPassive(
   value: Record_ | undefined,
   name: string,
 ): Record_ | undefined {
-  if (!MIXED_PASSIVE.has(name)) return undefined;
+  if (!mixes(name)) return undefined;
   const v = value?.[name] ?? INITIAL[name];
   const below = under?.[name] ?? INITIAL[name];
   const added = addEntry(name, below, v);
