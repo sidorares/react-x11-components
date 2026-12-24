@@ -4566,6 +4566,10 @@ function columnBaselines<T extends { box: Box; node: FlexNode }>(
   fonts: FontsLike | null,
 ): { node: FlexNode; edge: number; margin: number; align: number }[] | null {
   const rtl = style.direction === 'rtl';
+  // a vertical flex box lines its items up by their central baselines,
+  // where its text is not set sideways (`centralBaseline`)
+  const vertical = style.writingMode !== 'horizontal-tb';
+  const central = centralBaseline(style);
   const starts: { item: T; offset: number }[] = [];
   const ends: { item: T; offset: number }[] = [];
   let orthogonal = false;
@@ -4593,6 +4597,12 @@ function columnBaselines<T extends { box: Box; node: FlexNode }>(
       const forward = turnsUp(turn) || reflects(turn);
       against = rtl ? forward : !forward;
       orthogonal = true;
+    } else if (vertical && central) {
+      // its lines run along the column, so it has no baseline across it:
+      // one made up in its middle, where the flex box's dominant baseline
+      // is the central one (CSS Box Alignment 3, 9.1; WPT's
+      // flex-align-baseline-006 and -007), first or last
+      at = child.x + child.width / 2;
     } else if (kind === 'last') {
       at = child.x + child.width;
     }
