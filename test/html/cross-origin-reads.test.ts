@@ -59,9 +59,12 @@ interface Source {
   headers?: [string, string][];
 }
 
+// a deadline only to fail what is stuck, never a measure: workers started
+// three at once from source on a two-core CI runner, the file's shard busy,
+// took past five seconds to say anything
 const seen = (logs: string[], prefix: string): Promise<string> =>
   (async () => {
-    const end = Date.now() + 5000;
+    const end = Date.now() + 20_000;
     for (;;) {
       const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
       if (line) return line.slice(`log: ${prefix}`.length).trim();
@@ -1084,6 +1087,29 @@ test('an EventSource that CORS turns down is over, where one that lost its conne
   assert.equal(await seen(logs, 'refused'), String(2));
   assert.equal(await seen(logs, 'lost'), String(0));
   assert.equal(asked.filter((r) => r.url === `${OTHER}stream`).length, 1);
+});
+
+test("an EventSource the document's connect-src refuses is over, and asks nothing", async () => {
+  // WPT's content-security-policy/connect-src/connect-src-eventsource-blocked:
+  // a refusal was taken for a lost connection, so the source tried again for
+  // good and its readyState stayed CONNECTING (HTML 9.2.3, "futile")
+  const { logs, asked } = await scene(
+    `
+    const source = new EventSource('${OTHER}stream');
+    source.onerror = () => console.log('refused', source.readyState);
+    `,
+    {
+      headers: [['content-security-policy', "connect-src 'self'"]],
+      pages: {
+        [`${OTHER}stream`]: {
+          body: 'data: hello\n\n',
+          headers: [['content-type', 'text/event-stream']],
+        },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'refused'), String(2));
+  assert.equal(asked.filter((r) => r.url === `${OTHER}stream`).length, 0);
 });
 
 test('what a hop owes is worked out as Fetch has it', () => {

@@ -693,6 +693,34 @@ test('a remote track’s streams are its msid’s, a source’s where the sectio
   }
 });
 
+test('a remote description that makes a stream fires the legacy addstream with it, once its tracks are in, and a stream seen before is no new one', async () => {
+  // Chromium's and Gecko's `onaddstream`: one event for each remote stream
+  // a description makes, before setRemoteDescription settles
+  const logs = await run(`
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    var one = new MediaStream();
+    a.addTransceiver('audio', { streams: [one] });
+    a.addTransceiver('video', { streams: [one] });
+    var heard = [];
+    b.onaddstream = function (e) {
+      heard.push(e.stream.id === one.id ? 'same id' : 'other', e.stream.getTracks().length, 'onaddstream' in RTCPeerConnection.prototype);
+    };
+    await a.setLocalDescription();
+    await b.setRemoteDescription(a.localDescription);
+    log('added', heard.join(' '));
+    await b.setLocalDescription();
+    await a.setRemoteDescription(b.localDescription);
+    heard = [];
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    log('again', heard.length);
+    a.close(); b.close();
+  `);
+  for (const line of ['added|same id 2 true', 'again|0']) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('streams a sender is given anew reach the far side as a second track event, of the same track', async () => {
   const logs = await run(`
     ${NEGOTIATE}
@@ -1115,6 +1143,32 @@ test('decodeAudioData reads a WAV file at the context rate, and says it cannot r
   }
 });
 
+test('decodeAudioData refuses a detached buffer with a DataCloneError, told to its error callback too', async () => {
+  const logs = await run(`
+    var ctx = new AudioContext({ sampleRate: 8000 });
+    var data = new ArrayBuffer(4);
+    structuredClone({}, { transfer: [data] });
+    // a runtime with no ArrayBuffer.prototype.transfer, Node 20, cannot
+    // detach one in a page's realm, and has nothing here to refuse
+    log('detached', data.byteLength === 0);
+    if (data.byteLength !== 0) { await ctx.close(); return; }
+    var told = new Promise(function (go) {
+      ctx.decodeAudioData(data, null, function (e) { go(e); })
+        .catch(function (e) { log('rejected', e.name, e instanceof DOMException); });
+    });
+    var e = await told;
+    log('callback', e.name, e instanceof DOMException);
+    await ctx.close();
+  `);
+  if (logs.includes('detached|false')) return;
+  for (const line of [
+    'rejected|DataCloneError|true',
+    'callback|DataCloneError|true',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('a remote answer narrows a sender’s encodings to the rids its a=simulcast receives, and one with none to the first, which keeps its rid', async () => {
   const logs = await run(`
     function rids(sender) {
@@ -1197,6 +1251,9 @@ test('media a stack carries: a sender reads its track beside the page, and a rem
     log('selected', [...selected.values()].filter(function (x) { return x.type === 'inbound-rtp'; }).length);
     var sender = a.getSenders()[0];
     log('sent', [...(await sender.getStats()).values()].filter(function (x) { return x.type === 'outbound-rtp'; }).length);
+    // a media-source names the sender's track, which the stack cannot know
+    var source = [...(await a.getStats()).values()].find(function (x) { return x.type === 'media-source'; });
+    log('source', source.trackIdentifier === track.id);
     a.close();
     await wait(function () { return remote.muted; });
     log('events', events.join(','));
@@ -1213,6 +1270,7 @@ test('media a stack carries: a sender reads its track beside the page, and a rem
     'local|live|false',
     'metadata|64|48',
     'sources|1234|number|0',
+    'source|true',
     'inbound|true|0',
     'selected|1',
     'sent|1',

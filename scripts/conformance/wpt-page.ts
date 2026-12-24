@@ -198,6 +198,11 @@ export const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
+  // WebDriver's set storage access: another site's cookies blocked or
+  // allowed for an origin under an embedding origin, either '*'
+  internal.set_storage_access = function (origin, embedding, blocked) {
+    return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
+  };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
   function hrefOf(context) {
@@ -276,6 +281,39 @@ export const DRIVER = `(function () {
   };
   internal.get_virtual_sensor_information = function (type) {
     return post('sensor', { op: 'info', type: String(type) });
+  };
+  // Global Privacy Control's WebDriver commands (GPC, 5)
+  internal.get_global_privacy_control = function () {
+    return post('gpc', {});
+  };
+  internal.set_global_privacy_control = function (gpc) {
+    return post('gpc', { gpc: gpc });
+  };
+  // WebAuthn's virtual authenticators (WebAuthn 3, 11): the runner's
+  // \`devices.authenticators\`
+  internal.add_virtual_authenticator = function (config) {
+    return post('webauthn', { op: 'add', config: config || {} });
+  };
+  internal.remove_virtual_authenticator = function (id) {
+    return post('webauthn', { op: 'remove', authenticator: id }).then(function () {});
+  };
+  internal.add_credential = function (id, credential) {
+    return post('webauthn', { op: 'addCredential', authenticator: id, credential: credential || {} }).then(function () {});
+  };
+  internal.get_credentials = function (id) {
+    return post('webauthn', { op: 'getCredentials', authenticator: id });
+  };
+  internal.remove_credential = function (id, credentialId) {
+    return post('webauthn', { op: 'removeCredential', authenticator: id, credentialId: credentialId }).then(function () {});
+  };
+  internal.remove_all_credentials = function (id) {
+    return post('webauthn', { op: 'removeAllCredentials', authenticator: id }).then(function () {});
+  };
+  internal.set_user_verified = function (id, uv) {
+    return post('webauthn', { op: 'setUserVerified', authenticator: id, isUserVerified: uv && uv.isUserVerified }).then(function () {});
+  };
+  internal.set_credential_properties = function (id, credentialId, props) {
+    return post('webauthn', { op: 'setCredentialProperties', authenticator: id, credentialId: credentialId, properties: props || {} }).then(function () {});
   };
   // Compute Pressure's virtual pressure sources (Compute Pressure, 8): the
   // runner's \`devices.pressure\`

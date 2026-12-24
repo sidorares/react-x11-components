@@ -56,6 +56,7 @@ import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
   parseModifiedUrl,
@@ -340,6 +341,9 @@ export interface BoxShadow {
   spread: number;
   /** A colour as `parseColor` leaves it, `currentColor` included. */
   color: string;
+  /** The colour as written where it is no legacy sRGB colour
+   *  (`keptColorText`), which runs in Oklab (`colorEnd`). */
+  source?: string;
   inset: boolean;
 }
 
@@ -504,11 +508,14 @@ function parseClip(
 ): ClipRect | null | undefined {
   const v = value.trim();
   if (/^auto$/i.test(v)) return null;
-  const m = /^rect\(([^)]*)\)$/i.exec(v);
+  // a side may be a math function, whose parentheses and spaces are its own
+  const m = /^rect\((.*)\)$/is.exec(v);
   if (!m) return undefined;
-  const parts = m[1].includes(',')
-    ? m[1].split(',').map((p) => p.trim())
-    : m[1].trim().split(/\s+/);
+  const commas = splitCommas(m[1]);
+  const parts =
+    commas.length > 1
+      ? commas.map((p) => p.trim())
+      : splitValue(m[1].trim()).filter(Boolean);
   if (parts.length !== 4) return undefined;
   const edges: (number | null)[] = [];
   for (const part of parts) {
@@ -1292,6 +1299,11 @@ export interface ComputedStyle {
   /** `display: flow-root`: a block that makes a formatting context of its
    *  own, which is what `display` is then (CSS Display 3, 2.3). */
   flowRoot: boolean;
+  /** The `display` a `<fieldset>` was given where it is laid out as
+   *  another (`settleFieldset`), which `getComputedStyle` reads: the used
+   *  value is the block container's, the computed one what was written.
+   *  Null for every other element. Not inherited. */
+  displayAsWritten: string | null;
   /** `contain` (CSS Containment 2), the `CONTAIN_*` bits it sets, and
    *  those `content-visibility` adds. */
   contain: number;
@@ -2491,6 +2503,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontSizeMath: false,
     mathLengths: null,
     flowRoot: false,
+    displayAsWritten: null,
     contain: 0,
     contentVisibility: 'visible',
     containFromVisibility: 0,
@@ -2845,6 +2858,7 @@ export function copyComputedStyle(from: ComputedStyle): ComputedStyle {
   const axis = CLIPPED_AXIS.get(from);
   if (axis) CLIPPED_AXIS.set(out, axis);
   if (INLINE_BEFORE_ABSOLUTE.has(from)) INLINE_BEFORE_ABSOLUTE.add(out);
+  if (INLINIFYING.has(from)) INLINIFYING.add(out);
   return out;
 }
 
@@ -3276,6 +3290,11 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     zoomLen(style.perspectiveOrigin[0], r),
     zoomLen(style.perspectiveOrigin[1], r),
   ];
+  // and an animation's range offsets (WPT's zoom/animation-range)
+  const edge = (e: RangeEdge): RangeEdge =>
+    e.offset === 0 ? e : { ...e, offset: zoomLen(e.offset, r) };
+  out.animationRangeStart = style.animationRangeStart.map(edge);
+  out.animationRangeEnd = style.animationRangeEnd.map(edge);
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
 }
@@ -3804,6 +3823,9 @@ export function applyDeclaration(
   // shorthand, a shadow, a gradient or a mix, and most often arrives
   // through a `var()` from a theme on `:root`
   if (LIGHT_DARK.test(value)) {
+    // where an image goes, a branch of `none` is an image of transparency,
+    // `image(transparent)` (CSS Color 5, 6.1): no marker, no background
+    if (TAKES_IMAGE.test(name)) value = noneAsTransparent(value);
     const picked = lightDark(value, style.colorScheme);
     if (picked === null) return;
     value = picked;
@@ -3909,6 +3931,7 @@ export function applyDeclaration(
         style.display = 'inline-flex';
       } else if (v === 'flow-root') style.display = 'block';
       else if (v === FLOW_ROOT_ITEM) style.display = 'list-item';
+      else if (v === INLINE_FLOW_ROOT_ITEM) style.display = 'inline-block';
       // the legacy flexible box, a flex box until `settleClamp` has read
       // its orient, and the prefixed spelling of the modern one
       else if (v === '-webkit-box' || v === '-webkit-flex') {
@@ -3919,7 +3942,10 @@ export function applyDeclaration(
       else return;
       style.rubyKind = null;
       style.math = false;
-      style.flowRoot = v === 'flow-root' || v === FLOW_ROOT_ITEM;
+      style.flowRoot =
+        v === 'flow-root' ||
+        v === FLOW_ROOT_ITEM ||
+        v === INLINE_FLOW_ROOT_ITEM;
       style.gridLanes = v === 'grid-lanes' || v === 'inline-grid-lanes';
       style.grid = style.gridLanes || v === 'grid' || v === 'inline-grid';
       style.webkitBox =
@@ -4169,6 +4195,15 @@ export function applyDeclaration(
       }
       const counts = words.filter((w) => w !== 'auto');
       if (counts.length !== 1 || words.length > 2) return;
+      // a calculation rounded half up and held to 1, as an <integer
+      // [1,∞]> is (CSS Values 4, 10.9; WPT's calc-rounds-to-integer)
+      if (/^[a-z-]+\(/.test(counts[0])) {
+        const n = mathNumberIn(counts[0], ctx);
+        if (n === null || !Number.isFinite(n)) return;
+        style.maxLines = Math.max(1, Math.floor(n + 0.5));
+        style.maxLinesAuto = words.length === 2;
+        return;
+      }
       if (!/^\d+$/.test(counts[0]) || Number(counts[0]) < 1) return;
       style.maxLines = Number(counts[0]);
       style.maxLinesAuto = words.length === 2;
@@ -4251,7 +4286,7 @@ export function applyDeclaration(
         style.shapeOutside = null;
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
-        style.shapeOutside = v;
+        style.shapeOutside = absoluteImageText(v, ctx);
         style.shapeImage = backgroundImageOf(v, ctx) ?? null;
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
@@ -4535,7 +4570,14 @@ export function applyDeclaration(
     case 'clip-path':
     case '-webkit-clip-path': {
       const path = parseClipPath(value, ctx);
-      if (path !== undefined) style.clipPath = path;
+      // a circle's or an ellipse's centre said only where the value said
+      // it, as its computed value writes it
+      if (path !== undefined) {
+        style.clipPath =
+          path && path.shape === 'basic' && !saysWhere(value)
+            ? { ...path, atGiven: false }
+            : path;
+      }
       return;
     }
     case 'scroll-snap-type': {
@@ -5754,7 +5796,7 @@ export function applyDeclaration(
       return;
     }
     case 'font-stretch': {
-      const stretch = parseStretch(value);
+      const stretch = parseStretch(value, false, ctx);
       if (stretch !== null) style.fontStretch = stretch;
       return;
     }
@@ -6383,7 +6425,13 @@ export function applyDeclaration(
     case 'list-style-image': {
       const v = value.trim();
       if (v.toLowerCase() === 'none') style.listStyleImage = null;
-      else if (IMAGE_SET.test(v)) {
+      else if (/^image\(/i.test(v)) {
+        // a colour's image, which has no size of its own, as a gradient's
+        const image = imageFunctionOf(v);
+        if (image && typeof image === 'object' && 'kind' in image) {
+          style.listStyleImage = { gradient: image, text: v };
+        }
+      } else if (IMAGE_SET.test(v)) {
         const set = imageSetOf(v, ctx);
         if (set !== undefined) style.listStyleImage = urlImageOf(set);
       } else if (IMAGE_FUNCTION.test(v.toLowerCase())) {
@@ -6951,6 +6999,13 @@ const INNER_DISPLAYS = new Set([
  *  `oneDisplay` names it: a `list-item` whose style says `flowRoot`. */
 const FLOW_ROOT_ITEM = 'flow-root list-item';
 
+/** An inline list item that makes a formatting context of its own: an
+ *  inline block to the box tree, whose marker is not drawn yet, and a
+ *  `flowRoot` style that reads back as written. Refused, it stayed inline,
+ *  and took no `::first-letter` (WPT's css-pseudo/first-letter-exclude-
+ *  inline-marker). */
+const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
+
 /** A `math-depth` in the range Blink keeps it in, past which no script
  *  could be told from the one before it anyway. */
 function clampDepth(depth: number): number {
@@ -6995,7 +7050,9 @@ function oneDisplay(value: string): string {
   // the marker's box is a block's, and an inline one is not drawn yet; a
   // list item may be the root of a flow of its own (2.3)
   if (item) {
-    if (outer === 'inline') return value;
+    if (outer === 'inline') {
+      return inner === 'flow-root' ? INLINE_FLOW_ROOT_ITEM : value;
+    }
     if (inner === '' || inner === 'flow') return 'list-item';
     return inner === 'flow-root' ? FLOW_ROOT_ITEM : value;
   }
@@ -7041,7 +7098,7 @@ function overflowKeyword(
 /** A `container-type` value as the type it computes to, or null where it
  *  is none: `normal`, or `size` or `inline-size` — either beside
  *  `scroll-state`, which no query here reads. */
-function containerTypeOf(value: string): {
+export function containerTypeOf(value: string): {
   type: ComputedStyle['containerType'];
   scroll: boolean;
   anchored: boolean;
@@ -7224,7 +7281,7 @@ function setAnchorSize(
 
 /** A `container-name` value as the names it gives, one space between, ''
  *  for `none`; null where it is none. */
-function containerNamesOf(value: string): string | null {
+export function containerNamesOf(value: string): string | null {
   const words = value.trim().split(/\s+/);
   if (words.length === 1 && words[0].toLowerCase() === 'none') return '';
   for (const word of words) {
@@ -8822,6 +8879,22 @@ function imageFunctionOf(text: string): BackgroundImage | undefined {
   return quoted && !quoted[2].trim() ? parseUrl(quoted[1]) : undefined;
 }
 
+/** The properties a `light-dark()` of `none` is an image in. */
+const TAKES_IMAGE =
+  /^(?:background|background-image|list-style|list-style-image|border-image|border-image-source|mask|mask-image|-webkit-mask|-webkit-mask-image|content)$/;
+
+/** A value with each `light-dark()` branch that is `none` an image of
+ *  transparency. */
+function noneAsTransparent(value: string): string {
+  return value.replace(
+    /(light-dark\(\s*)none(\s*,)|(,\s*)none(\s*\))/gi,
+    (_, a, b, c, d) =>
+      a !== undefined
+        ? `${a}image(transparent)${b}`
+        : `${c}image(transparent)${d}`,
+  );
+}
+
 /** `image-set()`, and `-webkit-image-set()`, which every engine reads as
  *  the same function. */
 const IMAGE_SET = /^(?:-webkit-)?image-set\(/i;
@@ -9317,7 +9390,7 @@ function parseStops(
   let pendingHint: Len | null = null;
   for (const arg of args) {
     const parts = splitValue(arg);
-    const color = parseColor(parts[0] ?? '');
+    const color = colorInUnits(parts[0] ?? '', ctx);
     if (color === null) {
       // a hint, the midpoint of the transition between two stops
       if (parts.length === 1) {
@@ -9367,6 +9440,42 @@ function parseStops(
   const hue = method?.hue ?? 'shorter';
   if (space === 'srgb' && !hints.some((h) => h != null)) return stops;
   return expandStops(stops, written, hints, space, hue) ?? stops;
+}
+
+/** The math functions a colour's channel may be a calculation of. */
+const CHANNEL_MATH =
+  /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
+
+/**
+ * A colour whose channels may be calculations of the element's lengths,
+ * `rgb(calc(255 * sign(1em)) 0 0)`, which only its style can resolve
+ * (CSS Values 4, 10.13): each outermost calculation a colour function holds
+ * that `parseColor` cannot read is worked out against `ctx` and written as
+ * the number it comes to. A colour `parseColor` reads is as it was, with no
+ * more cost than its own read.
+ */
+function colorInUnits(value: string, ctx: UnitContext): string | null {
+  const color = parseColor(value);
+  const open = value.indexOf('(');
+  if (color !== null || open < 0 || !/\d[a-z]/i.test(value)) return color;
+  let out = value.slice(0, open + 1);
+  let i = open + 1;
+  CHANNEL_MATH.lastIndex = i;
+  for (let m = CHANNEL_MATH.exec(value); m; m = CHANNEL_MATH.exec(value)) {
+    let depth = 0;
+    let end = m.index;
+    for (; end < value.length; end += 1) {
+      if (value[end] === '(') depth += 1;
+      else if (value[end] === ')' && --depth === 0) break;
+    }
+    if (end >= value.length) return null;
+    const math = value.slice(m.index, end + 1);
+    const n = parseMathNumberWith(math.toLowerCase(), lengthIn(ctx));
+    out += value.slice(i, m.index) + (n === null ? math : String(n));
+    i = end + 1;
+    CHANNEL_MATH.lastIndex = i;
+  }
+  return parseColor(out + value.slice(i));
 }
 
 /** How many straight runs a transition mixed in another space is drawn
@@ -9579,6 +9688,10 @@ function expandStops(
 
 /** A gradient function's image, where it is one this draws. */
 function parseGradient(text: string, ctx: UnitContext): Gradient | null {
+  // a prefixed one draws as the unprefixed gradient it is written again as
+  const plain = unprefixedGradient(text);
+  if (plain === null) return null;
+  if (plain !== undefined) text = plain;
   return (
     parseLinearGradient(text, ctx) ??
     parseRadialGradient(text, ctx) ??
@@ -10682,12 +10795,16 @@ function readFontShorthand(
     lineText = slash || parts[next++];
   }
   const family = parts.slice(next).join(' ');
+  // `math` is a size too (CSS Fonts 4, 2.5), the parent's until
+  // `math-depth` says otherwise, as `font-size` reads it
   const size =
-    keywordFontSize(
-      sizeText ?? '',
-      parentSize,
-      ctx.initial?.fontSize ?? ctx.rem,
-    ) ?? parseLength(sizeText ?? '', { ...ctx, em: parentSize });
+    (sizeText ?? '').trim().toLowerCase() === 'math'
+      ? parentSize
+      : (keywordFontSize(
+          sizeText ?? '',
+          parentSize,
+          ctx.initial?.fontSize ?? ctx.rem,
+        ) ?? parseLength(sizeText ?? '', { ...ctx, em: parentSize }));
   if (!family || size === null || size === AUTO) return null;
   if (lineText && negativeLength(lineText, ctx)) return null;
   const names = readFamilies(family);
@@ -11793,6 +11910,7 @@ function parseBoxShadow(
   for (const part of splitCommas(value)) {
     let inset = false;
     let color: string | null = null;
+    let source: string | null = null;
     const lengths: number[] = [];
     // the lengths are written together, with nothing between them
     let closed = false;
@@ -11812,6 +11930,7 @@ function parseBoxShadow(
       const c = parseColor(token);
       if (c === null || color !== null) return undefined;
       color = c;
+      source = keptColorText(token, c);
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
@@ -11819,7 +11938,11 @@ function parseBoxShadow(
     if (blur < 0) return undefined;
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
-    out.push({ x, y, blur, spread, color: ink, inset });
+    out.push(
+      source
+        ? { x, y, blur, spread, color: ink, source, inset }
+        : { x, y, blur, spread, color: ink, inset },
+    );
   }
   return out.length ? out : null;
 }
@@ -13151,6 +13274,20 @@ function motionOf(
     if (written === 'none') style.motion = null;
     return;
   }
+  style.motion = motionFrom(p, written, units);
+}
+
+/**
+ * The motion path offset properties written as `p` has them come to, with
+ * `offset-path` as `written`, in `units`: null where it reads as none. A
+ * box's (`motionOf`), and a drawing's element's, which has no style
+ * (`ShapeAnimations`).
+ */
+export function motionFrom(
+  p: Readonly<Record<string, string | undefined>>,
+  written: string,
+  units: UnitContext,
+): Motion | null {
   let box: CoordBox = 'border-box';
   let fn: string | null = null;
   for (const part of splitValue(written)) {
@@ -13179,10 +13316,7 @@ function motionOf(
       if (shape) path = { kind: 'shape', shape, at: /\bat\b/i.test(inner) };
     }
   }
-  if (!path) {
-    style.motion = null;
-    return;
-  }
+  if (!path) return null;
   const distance = parseLength(p['offset-distance'] ?? '0px', units);
   const place = (value: string | undefined) => {
     if (value === undefined) return null;
@@ -13199,7 +13333,7 @@ function motionOf(
     else if (w === 'reverse') auto = reverse = true;
     else angle = parseAngle(w) ?? 0;
   }
-  style.motion = {
+  return {
     path,
     box,
     distance: distance === null || distance === AUTO ? 0 : distance,
@@ -13612,6 +13746,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'display',
     'rubyKind',
     'flowRoot',
+    'displayAsWritten',
     'webkitBox',
     'grid',
     'gridLanes',
@@ -14642,6 +14777,54 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
 }
 
 /**
+ * The inline boxes that inlinify what they hold, as a ruby does (CSS Ruby
+ * 1, 2.1): an inline box in a ruby passes it on to its own children, so a
+ * block in a `<b>` in a ruby is inline-level too (WPT's
+ * ruby-inlinize-recursive-simple).
+ */
+export const INLINIFYING = new WeakSet<ComputedStyle>();
+
+/** Whether a style inlinifies the in-flow boxes its children make: a ruby
+ *  container or an internal ruby box, or an inline box in one
+ *  (`INLINIFYING`). */
+export function inlinifiesChildren(parent: ComputedStyle): boolean {
+  return parent.rubyKind !== null || INLINIFYING.has(parent);
+}
+
+/**
+ * Make an in-flow box inline-level, as what a ruby holds is (CSS Display 3,
+ * 2.7, "inlinify"): its outer display inline, and a flow inner display
+ * `flow-root`, so a block is an inline-block, and a table and a flex box
+ * their inline kinds. An inline box goes on inlinifying what it holds. An
+ * out-of-flow box is left as `blockify` made it.
+ */
+export function inlinify(style: ComputedStyle): void {
+  if (
+    style.float !== 'none' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed'
+  ) {
+    return;
+  }
+  switch (style.display) {
+    case 'block':
+      if (style.rubyKind === null) style.display = 'inline-block';
+      return;
+    case 'inline':
+      INLINIFYING.add(style);
+      return;
+    case 'table':
+      style.display = 'inline-table';
+      return;
+    case 'flex':
+      style.display = 'inline-flex';
+      return;
+    default:
+      return;
+  }
+}
+
+/**
  * Whether what an element holds are flex or grid items: a grid is a flex
  * box to the box tree (`display`), and a `display: contents` element in one
  * has no box to hold them. Its `display` does not say so, which is why the
@@ -14712,9 +14895,25 @@ export function settleButton(style: ComputedStyle): void {
  * a row nobody wrote.
  */
 export function settleFieldset(style: ComputedStyle): void {
+  const written = style.display;
+  style.displayAsWritten = null;
+  // a ruby box too: no fix-up pairs what a fieldset holds
+  if (style.rubyKind) {
+    const block = style.display === 'block';
+    style.displayAsWritten =
+      style.rubyKind === 'ruby'
+        ? block
+          ? 'block ruby'
+          : 'ruby'
+        : style.rubyKind;
+    style.rubyKind = null;
+    style.display = block ? 'block' : 'inline-block';
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':
+      style.displayAsWritten = written;
       style.display = 'inline-block';
       return;
     case 'list-item':
@@ -14727,6 +14926,7 @@ export function settleFieldset(style: ComputedStyle): void {
     case 'table-caption':
     case 'table-column':
     case 'table-column-group':
+      style.displayAsWritten = written;
       style.display = 'block';
       return;
     default:

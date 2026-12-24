@@ -9,8 +9,10 @@
 // engine hands it to the context through `Function.prototype.toString()`,
 // so it closes over nothing.
 //
-// Nothing here draws a cue: the tracks are state a page reads, and what a
-// browser renders over the video is not rendered.
+// The tracks are state a page reads. What a video shows of them, the active
+// cues of its showing subtitles and captions, is handed to the host as JSON
+// as it changes (`renderCues`, the `mediaCues` op), which lays the cues out
+// over the video (`_cues` in layout/boxes.ts, `layoutCues` in block.ts).
 
 /** What `installDom` hands this. */
 export interface TextTrackDeps {
@@ -27,6 +29,10 @@ export interface TextTrackDeps {
   fetch(url: string, init: unknown): Promise<unknown>;
   /** The document a cue's HTML is made in. */
   document(): unknown;
+  /** Text with HTML's character references in it decoded, as HTML's
+   *  tokenizer decodes them in its data state (WebVTT 6.4, "HTML character
+   *  reference in data state"). */
+  decodeReferences(text: string): string;
   /** Whether a node is a media element, and a `<track>`. */
   isMedia(node: unknown): boolean;
   isTrack(node: unknown): boolean;
@@ -40,6 +46,10 @@ export interface TextTrackDeps {
   };
   /** A media element paused, as a cue's `pauseOnExit` has it. */
   pause(media: unknown): void;
+  /** What a media element shows of its cues changed: the cues of its
+   *  showing subtitles and captions, as JSON (`ShownCue[]` in
+   *  `src/html/dom.ts`), which the host draws over the video. */
+  showCues?(media: unknown, json: string): void;
 }
 
 export function installTextTracks(D: TextTrackDeps): {
@@ -249,6 +259,9 @@ export function installTextTracks(D: TextTrackDeps): {
      *  readyState). */
     ready: number;
     cues: Any[];
+    /** The CSS of its WebVTT file's STYLE blocks, which style its cues
+     *  alone (WebVTT 6.1, 7.2). */
+    styles: string[];
     cueList: Any;
     activeList: Any;
     /** Whether a script or the selection has set its mode: a `default`
@@ -387,6 +400,7 @@ export function installTextTracks(D: TextTrackDeps): {
       media,
       ready: 0,
       cues: [],
+      styles: [],
       cueList: null,
       activeList: null,
       chosen: false,
@@ -589,8 +603,13 @@ export function installTextTracks(D: TextTrackDeps): {
         );
       }
       const start = Number(startTime);
+      // the end is an `unrestricted double`: a cue may last for ever, but
+      // not end at NaN or before all time
       const end = Number(endTime);
-      if (!Number.isFinite(start) || !Number.isFinite(end)) {
+      if (
+        !Number.isFinite(start) ||
+        !(end === Infinity || Number.isFinite(end))
+      ) {
         throw new TypeError(
           "Failed to construct 'VTTCue': The provided double value is non-finite.",
         );
@@ -624,8 +643,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).vertical;
     }
     set vertical(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['', 'rl', 'lr']);
-      if (value !== null) vttState(this).vertical = value;
+      if (value !== null) state.vertical = value;
     }
     get snapToLines(): boolean {
       return vttState(this).snapToLines;
@@ -643,8 +663,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).lineAlign;
     }
     set lineAlign(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['start', 'center', 'end']);
-      if (value !== null) vttState(this).lineAlign = value;
+      if (value !== null) state.lineAlign = value;
     }
     get position(): number | 'auto' {
       return vttState(this).position;
@@ -663,8 +684,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).positionAlign;
     }
     set positionAlign(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['line-left', 'center', 'line-right', 'auto']);
-      if (value !== null) vttState(this).positionAlign = value;
+      if (value !== null) state.positionAlign = value;
     }
     get size(): number {
       return vttState(this).size;
@@ -683,8 +705,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return vttState(this).align;
     }
     set align(v: Any) {
+      const state = vttState(this);
       const value = enumIn(v, ['start', 'center', 'end', 'left', 'right']);
-      if (value !== null) vttState(this).align = value;
+      if (value !== null) state.align = value;
     }
     get text(): string {
       return vttState(this).text;
@@ -708,6 +731,9 @@ export function installTextTracks(D: TextTrackDeps): {
     scroll: string;
   }
   const REGIONS = new WeakMap<object, RegionState>();
+  /** A number for each region a cue is shown in, which its cues share. */
+  const REGION_KEYS = new WeakMap<object, number>();
+  let regionKeys = 0;
   const regionState = (r: Any): RegionState => {
     const state = REGIONS.get(r);
     if (!state) throw new TypeError('Illegal invocation');
@@ -752,13 +778,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return regionState(this).lines;
     }
     set lines(v: Any) {
+      // an `unsigned long`, ToUint32's: what is not finite is 0
       const n = Number(v);
-      if (!Number.isFinite(n)) {
-        throw new TypeError(
-          "Failed to set the 'lines' property on 'VTTRegion': Value is not of type 'unsigned long'.",
-        );
-      }
-      regionState(this).lines = Math.trunc(n) >>> 0;
+      regionState(this).lines = Number.isFinite(n) ? Math.trunc(n) >>> 0 : 0;
     }
     get regionAnchorX(): number {
       return regionState(this).regionAnchorX;
@@ -788,8 +810,9 @@ export function installTextTracks(D: TextTrackDeps): {
       return regionState(this).scroll;
     }
     set scroll(v: Any) {
+      const state = regionState(this);
       const value = enumIn(v, ['', 'up']);
-      if (value !== null) regionState(this).scroll = value;
+      if (value !== null) state.scroll = value;
     }
   }
 
@@ -946,7 +969,10 @@ export function installTextTracks(D: TextTrackDeps): {
           line = parsePercent(pos);
           snap = false;
         } else if (/^-?\d+(\.\d+)?$/.test(pos)) {
-          line = Number(pos);
+          // `-0` is the line 0, which the attribute reads as +0
+          line = Number(pos) + 0;
+          // past the largest double is no number the attribute can hold
+          if (!Number.isFinite(line)) line = null;
         }
         if (line === null) continue;
         s.line = line;
@@ -981,19 +1007,41 @@ export function installTextTracks(D: TextTrackDeps): {
     }
   };
 
-  /** A WebVTT file's cues, or null where it is no WebVTT file. */
+  /** A WebVTT file's cues, or null where it is no WebVTT file; with the
+   *  CSS of its STYLE blocks as the array's `styles`. */
   const parseVtt = (input: string): Any[] | null => {
-    let text = input.replace(/\u0000/g, '�');
-    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    const text = input.replace(/\u0000/g, '�');
+    // the BOM was the decoder's to take off (WebVTT 6.1, step 1): a second
+    // is no signature
     const lines = text.split(/\r\n|\r|\n/);
     const head = lines[0] ?? '';
     if (!/^WEBVTT([ \t].*)?$/.test(head)) return null;
     const cues: Any[] = [];
+    const styles: string[] = [];
+    (cues as Any).styles = styles;
     const regions = new Map<string, Any>();
     let i = 1;
     // the header, to the first blank line, unless a cue's timings come
     // first
     while (i < lines.length && lines[i] !== '' && !lines[i].includes('-->')) {
+      // a STYLE line in it starts a style sheet, to a blank line or a
+      // cue's timings, as Chromium reads one: WPT's embedded_style_urls and
+      // embedded_style_selectors write NOTE, STYLE and their cues with no
+      // blank line between, where WebVTT 6.1 reads the lot as the header
+      if (/^STYLE[ \t]*$/.test(lines[i])) {
+        const sheet: string[] = [];
+        i += 1;
+        while (
+          i < lines.length &&
+          lines[i] !== '' &&
+          !lines[i].includes('-->')
+        ) {
+          sheet.push(lines[i]);
+          i += 1;
+        }
+        styles.push(sheet.join('\n'));
+        continue;
+      }
       i += 1;
     }
     let seenCue = false;
@@ -1015,8 +1063,14 @@ export function installTextTracks(D: TextTrackDeps): {
         i += 1;
       }
       const first = block[0];
-      if (/^NOTE($|[ \t])/.test(first)) continue;
-      if (!seenCue && /^(STYLE|REGION)[ \t]*$/.test(first)) {
+      // a comment, but where an arrow on its second line makes the block a
+      // cue's, the NOTE line its identifier (WebVTT 6.1, "collect a WebVTT
+      // block", which knows no NOTE: a block with no arrow is nothing)
+      if (!arrow && /^NOTE($|[ \t])/.test(first)) continue;
+      // a block whose second line holds an arrow is a cue's, which its
+      // timings may then fail, and never a region's (WebVTT 6.1, "collect a
+      // WebVTT block")
+      if (!seenCue && !arrow && /^(STYLE|REGION)[ \t]*$/.test(first)) {
         if (first.startsWith('REGION')) {
           const region = new VTTRegion();
           for (const line of block.slice(1)) {
@@ -1026,6 +1080,8 @@ export function installTextTracks(D: TextTrackDeps): {
           // one of none is found by a cue's `region:` of none, which no
           // cue's settings can say
           regions.set(regionState(region).id, region);
+        } else {
+          styles.push(block.slice(1).join('\n'));
         }
         continue;
       }
@@ -1053,93 +1109,217 @@ export function installTextTracks(D: TextTrackDeps): {
 
   // --- a cue's text as HTML (WebVTT 6.4) -----------------------------------
 
-  const ENTITIES: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    lrm: '‎',
-    rlm: '‏',
-    nbsp: ' ',
-    quot: '"',
-    apos: "'",
-  };
-  const decode = (s: string): string =>
-    s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (whole, name: string) => {
-      if (name[0] === '#') {
-        const code =
-          name[1] === 'x' || name[1] === 'X'
-            ? parseInt(name.slice(2), 16)
-            : parseInt(name.slice(1), 10);
-        return Number.isFinite(code) && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : whole;
-      }
-      return ENTITIES[name] ?? whole;
-    });
+  /** A run of text with its character references decoded: only one that
+   *  holds a `&` crosses to the host. */
+  const decode = (text: string): string =>
+    text.includes('&') ? D.decodeReferences(text) : text;
 
+  /** A timestamp as WebVTT's timestamp tag names it (WebVTT 6.4): hours,
+   *  minutes, seconds and milliseconds, the hours two digits at least. */
+  const timestampText = (value: number): string => {
+    const ms = Math.round(value * 1000);
+    const pad = (n: number, width: number): string =>
+      String(n).padStart(width, '0');
+    return (
+      pad(Math.floor(ms / 3600000), 2) +
+      ':' +
+      pad(Math.floor(ms / 60000) % 60, 2) +
+      ':' +
+      pad(Math.floor(ms / 1000) % 60, 2) +
+      '.' +
+      pad(ms % 1000, 3)
+    );
+  };
+
+  type CueToken =
+    | { kind: 'text'; value: string }
+    | {
+        kind: 'start';
+        name: string;
+        classes: string[];
+        annotation: string | null;
+      }
+    | { kind: 'end'; name: string }
+    | { kind: 'timestamp'; value: string };
+
+  /** The tokens of cue text, by WebVTT's cue text tokenizer (WebVTT 6.4). */
+  const cueTokens = (text: string): CueToken[] => {
+    const out: CueToken[] = [];
+    const space = (c: string): boolean =>
+      c === ' ' || c === '\t' || c === '\n' || c === '\f';
+    let at = 0;
+    const n = text.length;
+    while (at < n) {
+      if (text[at] !== '<') {
+        // the data state: text up to the next tag
+        const lt = text.indexOf('<', at);
+        const end = lt < 0 ? n : lt;
+        out.push({ kind: 'text', value: decode(text.slice(at, end)) });
+        at = end;
+        continue;
+      }
+      at += 1;
+      // the tag state
+      const c = text[at];
+      if (c === '/') {
+        at += 1;
+        let name = '';
+        while (at < n && text[at] !== '>') name += text[at++];
+        if (at < n) at += 1;
+        out.push({ kind: 'end', name });
+        continue;
+      }
+      if (c !== undefined && c >= '0' && c <= '9') {
+        let value = '';
+        while (at < n && text[at] !== '>') value += text[at++];
+        if (at < n) at += 1;
+        out.push({ kind: 'timestamp', value });
+        continue;
+      }
+      let name = '';
+      const classes: string[] = [];
+      let annotation: string | null = null;
+      let state: 'name' | 'class' | 'annotation' = 'name';
+      let buffer = '';
+      if (c === '.') {
+        state = 'class';
+        at += 1;
+      } else if (c !== undefined && space(c)) {
+        state = 'annotation';
+        at += 1;
+      }
+      for (; at < n; at += 1) {
+        const ch = text[at];
+        if (ch === '>') break;
+        if (state === 'name') {
+          if (space(ch)) state = 'annotation';
+          else if (ch === '.') state = 'class';
+          else name += ch;
+        } else if (state === 'class') {
+          if (space(ch)) {
+            classes.push(buffer);
+            buffer = '';
+            state = 'annotation';
+          } else if (ch === '.') {
+            classes.push(buffer);
+            buffer = '';
+          } else buffer += ch;
+        } else buffer += ch;
+      }
+      if (at < n) at += 1;
+      if (state === 'class') classes.push(buffer);
+      if (state === 'annotation') {
+        annotation = decode(buffer)
+          .replace(/^[ \t\n\f]+|[ \t\n\f]+$/g, '')
+          .replace(/[ \t\n\f]+/g, ' ');
+      }
+      out.push({
+        kind: 'start',
+        name,
+        classes: classes.filter(Boolean),
+        annotation,
+      });
+    }
+    return out;
+  };
+
+  /** The element each WebVTT tag makes, by its name. */
+  const CUE_TAGS: Record<string, string> = {
+    c: 'span',
+    i: 'i',
+    b: 'b',
+    u: 'u',
+    ruby: 'ruby',
+    rt: 'rt',
+    v: 'span',
+    lang: 'span',
+  };
+
+  /** Cue text as WebVTT Node Objects (WebVTT 6.4), as JSON the host builds
+   *  a cue's boxes from: a text's `t`, an object's name `n`, classes `c`,
+   *  annotation `a` and children `k`. */
+  const cueNodes = (text: string, now: number): Any[] => {
+    const root: Any[] = [];
+    // the last timestamp before where the walk is, in pre-order, which an
+    // object is in the past or the future by against the clock (WebVTT
+    // 8.2.2): `p` 1 for the past, 2 for the future
+    let stamp: number | null = null;
+    const stack: { name: string; kids: Any[] }[] = [{ name: '', kids: root }];
+    const top = () => stack[stack.length - 1];
+    for (const token of cueTokens(text)) {
+      if (token.kind === 'text') {
+        top().kids.push({ t: token.value });
+      } else if (token.kind === 'start') {
+        if (!CUE_TAGS[token.name]) continue;
+        if (token.name === 'rt' && top().name !== 'ruby') continue;
+        const node: Any = { n: token.name, k: [] };
+        if (token.classes.length) node.c = token.classes;
+        if (token.annotation) node.a = token.annotation;
+        if (stamp !== null && stamp !== now) node.p = stamp < now ? 1 : 2;
+        top().kids.push(node);
+        stack.push({ name: token.name, kids: node.k });
+      } else if (token.kind === 'end') {
+        const at = top().name;
+        if (stack.length > 1 && at === token.name) stack.pop();
+        else if (token.name === 'ruby' && at === 'rt' && stack.length > 2) {
+          stack.pop();
+          stack.pop();
+        }
+      } else {
+        const at = timestamp(token.value, 0);
+        if (at && at[1] === token.value.length) stamp = at[0];
+      }
+    }
+    return root;
+  };
+
+  /** Cue text as a document fragment, by WebVTT's cue text parsing rules
+   *  and its rules for constructing the DOM (WebVTT 6.4, 6.5). */
   const cueFragment = (text: string): Any => {
     const doc: Any = D.document();
     const fragment = doc.createDocumentFragment();
-    const stack: Any[] = [fragment];
-    const TAGS: Record<string, string> = {
-      c: 'span',
-      i: 'i',
-      b: 'b',
-      u: 'u',
-      ruby: 'ruby',
-      rt: 'rt',
-      v: 'span',
-      lang: 'span',
-    };
-    const open: string[] = [];
+    // each node made and the WebVTT name it is of
+    const names = new Map<Any, string>();
+    let current: Any = fragment;
+    const parentOf = (node: Any): Any => node.parentNode ?? fragment;
     // an empty cue is one empty text node
     if (text === '') fragment.appendChild(doc.createTextNode(''));
-    let at = 0;
-    while (at < text.length) {
-      const lt = text.indexOf('<', at);
-      const chunk = text.slice(at, lt < 0 ? text.length : lt);
-      if (chunk)
-        stack[stack.length - 1].appendChild(doc.createTextNode(decode(chunk)));
-      if (lt < 0) break;
-      const gt = text.indexOf('>', lt);
-      const tag = text.slice(lt + 1, gt < 0 ? text.length : gt);
-      at = gt < 0 ? text.length : gt + 1;
-      if (tag.startsWith('/')) {
-        // an end tag's name is all of it, as WebVTT's tokenizer reads it:
-        // `</ b>` closes no `<b>`
-        const name = tag.slice(1);
-        const where = open.lastIndexOf(name);
-        if (where >= 0) {
-          open.length = where;
-          stack.length = where + 1;
+    for (const token of cueTokens(text)) {
+      if (token.kind === 'text') {
+        current.appendChild(doc.createTextNode(token.value));
+      } else if (token.kind === 'start') {
+        const html = CUE_TAGS[token.name];
+        if (!html) continue;
+        if (token.name === 'rt' && names.get(current) !== 'ruby') continue;
+        const el = doc.createElement(html);
+        if (token.classes.length) {
+          el.setAttribute('class', token.classes.join(' '));
         }
-        continue;
-      }
-      if (/^\d/.test(tag)) {
-        // a timestamp inside the cue: a processing instruction
-        const stamp = timestamp(tag, 0);
-        if (stamp) {
-          stack[stack.length - 1].appendChild(
-            doc.createProcessingInstruction('timestamp', tag),
+        if (token.name === 'v')
+          el.setAttribute('title', token.annotation ?? '');
+        if (token.name === 'lang') {
+          el.setAttribute('lang', token.annotation ?? '');
+        }
+        names.set(el, token.name);
+        current.appendChild(el);
+        current = el;
+      } else if (token.kind === 'end') {
+        const at = names.get(current);
+        if (at !== undefined && at === token.name) current = parentOf(current);
+        else if (token.name === 'ruby' && at === 'rt') {
+          current = parentOf(parentOf(current));
+        }
+      } else {
+        const stamp = timestamp(token.value, 0);
+        if (stamp && stamp[1] === token.value.length) {
+          current.appendChild(
+            doc.createProcessingInstruction(
+              'timestamp',
+              timestampText(stamp[0]),
+            ),
           );
         }
-        continue;
       }
-      const space = tag.search(/[ \t\n\f]/);
-      const head = space < 0 ? tag : tag.slice(0, space);
-      const annotation = space < 0 ? '' : tag.slice(space + 1).trim();
-      const [name, ...classes] = head.split('.');
-      const html = TAGS[name];
-      if (!html) continue;
-      if (name === 'rt' && open[open.length - 1] !== 'ruby') continue;
-      const el = doc.createElement(html);
-      const cls = classes.filter(Boolean).join(' ');
-      if (cls) el.className = cls;
-      if (name === 'v' && annotation) el.title = decode(annotation);
-      if (name === 'lang' && annotation) el.lang = annotation;
-      stack[stack.length - 1].appendChild(el);
-      stack.push(el);
-      open.push(name);
     }
     return fragment;
   };
@@ -1210,6 +1390,7 @@ export function installTextTracks(D: TextTrackDeps): {
             if (s.load !== load) return;
             const cues = parseVtt(body);
             if (!cues) return failed();
+            s.styles = (cues as Any).styles;
             for (const cue of cues) {
               cueState(cue).track = track;
               s.cues.push(cue);
@@ -1242,6 +1423,7 @@ export function installTextTracks(D: TextTrackDeps): {
     s.load = loads += 1;
     for (const c of s.cues) cueState(c).track = null;
     s.cues.length = 0;
+    s.styles = [];
     s.ready = 0;
     if (s.mode !== 'disabled' && s.media) startLoad(track);
   };
@@ -1427,6 +1609,9 @@ export function installTextTracks(D: TextTrackDeps): {
         }
       }
     }
+    // what is drawn of the cues follows them as they are now, events or
+    // none, before anything the change tells runs
+    renderCues(media);
     if (!entering.length && !exiting.length && !missed.length) return;
     // a cue that ends while it plays, whose `pauseOnExit` is set, pauses it
     if (
@@ -1451,11 +1636,13 @@ export function installTextTracks(D: TextTrackDeps): {
     for (const [cue] of entering)
       events.push([cue, 'enter', cueState(cue).start]);
     for (const [cue] of exiting) events.push([cue, 'exit', exitAt(cue)]);
+    // by time, then by the cues' order, and of one cue at one time its
+    // enter before its exit (4.8.11.8, "time marches on", step 13)
     events.sort(
       (a, b) =>
         a[2] - b[2] ||
-        (a[1] === b[1] ? 0 : a[1] === 'exit' ? -1 : 1) ||
-        byTime([a[0], null], [b[0], null]),
+        byTime([a[0], null], [b[0], null]) ||
+        (a[1] === b[1] ? 0 : a[1] === 'enter' ? -1 : 1),
     );
     D.later(() => {
       for (const [cue, type] of events) D.fire(cue, new Event(type));
@@ -1479,6 +1666,119 @@ export function installTextTracks(D: TextTrackDeps): {
       for (const media of watched) sync(media);
     }, 0);
   };
+
+  /** The cues a media element shows (WebVTT 7.1, "rules for updating the
+   *  display of WebVTT text tracks"): the active cues of its showing
+   *  subtitles and captions, by track and then by start, told to the host
+   *  where they changed. A cue whose `line` is `auto` sits in the line its
+   *  track's place among the showing ones gives it (`autoLine`). */
+  const SHOWN = new WeakMap<object, string>();
+  /** A region as the host lays it out (WebVTT 7.2). */
+  const shownRegion = (region: Any): Any => {
+    let key = REGION_KEYS.get(region);
+    if (key === undefined) REGION_KEYS.set(region, (key = regionKeys += 1));
+    const r = regionState(region);
+    return {
+      key,
+      width: r.width,
+      lines: r.lines,
+      rx: r.regionAnchorX,
+      ry: r.regionAnchorY,
+      vx: r.viewportAnchorX,
+      vy: r.viewportAnchorY,
+    };
+  };
+  const renderCues = (media: Any): void => {
+    if (!D.showCues) return;
+    const m = MEDIA.get(media);
+    if (!m) return;
+    const shown: Any[] = [];
+    let showing = 0;
+    const { time } = D.clock(media);
+    for (const track of m.tracks) {
+      const s = trackState(track);
+      if (s.mode !== 'showing') continue;
+      showing += 1;
+      const kind = s.element ? String(s.element.kind) : s.kind;
+      if (kind !== 'subtitles' && kind !== 'captions') continue;
+      const active = s.cues
+        .filter((cue: Any) => cueState(cue).active && VTT.has(cue))
+        .sort(
+          (a: Any, b: Any) =>
+            cueState(a).start - cueState(b).start ||
+            cueState(a).order - cueState(b).order,
+        );
+      for (const cue of active) {
+        const v = vttState(cue);
+        shown.push({
+          id: cueState(cue).order,
+          ...(cueState(cue).id ? { ident: cueState(cue).id } : {}),
+          ...(s.styles.length ? { styles: s.styles } : {}),
+          ...(v.region ? { region: shownRegion(v.region) } : {}),
+          nodes: cueNodes(v.text, time),
+          vertical: v.vertical,
+          snap: v.snapToLines,
+          line: v.line === 'auto' ? null : v.line,
+          lineAlign: v.lineAlign,
+          position: v.position === 'auto' ? null : v.position,
+          positionAlign: v.positionAlign,
+          size: v.size,
+          align: v.align,
+          autoLine: -showing,
+        });
+      }
+    }
+    const json = JSON.stringify(shown);
+    if ((SHOWN.get(media) ?? '[]') === json) return;
+    SHOWN.set(media, json);
+    D.showCues(media, json);
+  };
+  /** A cue's settings changed: what its media element shows is looked at
+   *  again, after the task. */
+  const cueEdited = (cue: Any): void => {
+    const track = CUES.get(cue)?.track;
+    const media = track && TRACKS.get(track)?.media;
+    if (media) D.later(() => renderCues(media), 0);
+  };
+  {
+    const proto = (VTTCue as Any).prototype;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      const d = Object.getOwnPropertyDescriptor(proto, name)!;
+      if (!d.set) continue;
+      const set = d.set;
+      d.set = {
+        [name](this: Any, v: Any) {
+          set.call(this, v);
+          cueEdited(this);
+        },
+      }[name];
+      Object.defineProperty(d.set, 'name', { value: `set ${name}` });
+      Object.defineProperty(proto, name, d);
+    }
+  }
+
+  // an interface's attributes and operations are enumerable, and its
+  // objects say their interface's name (Web IDL 3.7.6, 3.7.7, 3.7.3), which
+  // a class's members and objects do not
+  for (const [made, tag] of [
+    [VTTCue, 'VTTCue'],
+    [VTTRegion, 'VTTRegion'],
+  ] as const) {
+    const proto = (made as Any).prototype;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(proto, name)!;
+      if (d.enumerable) continue;
+      d.enumerable = true;
+      Object.defineProperty(proto, name, d);
+    }
+    if (!Object.prototype.hasOwnProperty.call(proto, Symbol.toStringTag)) {
+      Object.defineProperty(proto, Symbol.toStringTag, {
+        value: tag,
+        configurable: true,
+      });
+    }
+  }
 
   return {
     interfaces: {

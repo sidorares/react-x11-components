@@ -22,6 +22,14 @@ export interface RenderedTextSeams {
   tree: BoxTree;
   /** The style the build gave an element, or null where it gave none. */
   styleOf(element: Element): ComputedStyle | null;
+  /** For a range's text (`Selection.toString()`): the part of a text node
+   *  the range holds, as DOM offsets — `true` for all of it, null for none
+   *  — and whether a text node is no part of what a selection takes. */
+  part?(node: Text): [number, number] | true | null;
+  skip?(node: Text): boolean;
+  /** For a range's text: whether the range holds a `<br>`, which gives a
+   *  line feed only where it does. */
+  holds?(node: Element): boolean;
 }
 
 /** An item of the list the steps make: a string, a required line break
@@ -49,7 +57,13 @@ const MARKS = [
 /** Text whose white space collapses, which loses a space at the start or
  *  the end of a line. */
 class Spaced {
-  constructor(public text: string) {}
+  constructor(
+    public text: string,
+    /** Cut by a range's end before text its node goes on with, on the
+     *  line: its last space ends no line (`Selection.toString()` of
+     *  "DEF " in "ABC DEF GHI"). */
+    public cut = false,
+  ) {}
 }
 
 /** What a replaced element holds, which it does not draw. */
@@ -280,6 +294,13 @@ export function renderedText(
       if (style && TABLE_PARTS.has(style.display) && !node.data.trim()) {
         return;
       }
+      let slice: [number, number] | null = null;
+      if (seams.part) {
+        if (seams.skip?.(node)) return;
+        const part = seams.part(node);
+        if (part === null) return;
+        if (part !== true) slice = part;
+      }
       const list = sources.get(node);
       if (list && !replacedAround(node)) {
         const collapses =
@@ -291,6 +312,12 @@ export function renderedText(
         for (const s of list) {
           text += tree.text.slice(s.start, Math.min(s.end, tree.text.length));
         }
+        // part of the node, as it is written, its white space collapsed
+        // where the drawn text's is
+        if (slice) {
+          text = node.data.slice(slice[0], slice[1]);
+          if (collapses) text = text.replace(/[ \t\n\r\f]+/g, ' ');
+        }
         // a space the line took back at its end leaves the node's range a
         // unit into what follows it (`TextSource`)
         if (
@@ -301,11 +328,19 @@ export function renderedText(
             : /[ \t\n\r\f]$/
           ).test(node.data) &&
           text[text.length - 1] !== ' ' &&
+          // a segment break `pre-line` keeps, which the spaces after it in
+          // the node collapsed into, is the node's own
+          !(
+            style?.whiteSpace === 'pre-line' && /\n[ \t\r\f]*$/.test(node.data)
+          ) &&
           text.length > node.data.replace(/[ \t\n\r\f]+/g, ' ').trim().length
         ) {
           text = text.slice(0, -1);
         }
-        if (text) items.push(collapses ? new Spaced(text) : text);
+        if (text) {
+          const cut = !!slice && /[^ \t\n\r\f]/.test(node.data.slice(slice[1]));
+          items.push(collapses ? new Spaced(text, cut) : text);
+        }
       } else if (parent && isTag(parent) && inOption(node)) {
         const text = collapsed(node.data);
         if (text) items.push(text);
@@ -349,7 +384,9 @@ export function renderedText(
     const start = items.length;
     for (const child of node.children) collect(child, items);
     if (style && style.visibility !== 'visible') return;
-    if (tag === 'br') items.push(MARKS[EDGE]!, '\n', MARKS[EDGE]!);
+    if (tag === 'br' && (seams.holds?.(node) ?? true)) {
+      items.push(MARKS[EDGE]!, '\n', MARKS[EDGE]!);
+    }
     if (style?.display === 'table-cell' && nextRendered(node, 'table-cell')) {
       items.push('\t');
     }
@@ -385,8 +422,11 @@ export function renderedText(
   /** Whether the last string is spaced text nothing has come after. */
   let adjacent = false;
   let trimNext = true;
+  /** Whether the last string is spaced text a range cut mid-line, whose
+   *  line goes on past it. */
+  let lastCut = false;
   const trimLast = () => {
-    if (!adjacent) return;
+    if (!adjacent || lastCut) return;
     const at = strings.length - 1;
     strings[at] = (strings[at] as string).replace(/ +$/, '');
   };
@@ -414,6 +454,7 @@ export function renderedText(
       strings.push(text);
       adjacent = true;
       trimNext = false;
+      lastCut = item.cut;
       continue;
     }
     if (!item) continue;

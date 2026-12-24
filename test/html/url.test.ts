@@ -121,3 +121,25 @@ test("URL and URLSearchParams have Web IDL's shapes: lengths, enumerable members
     '1|0|1|true|true|TypeError|TypeError|TypeError|TypeError|true',
   );
 });
+
+test("a link whose URL does not parse, or that has none, is of the protocol ':' and nothing else (HTML 4.6.6)", async () => {
+  assert.equal(
+    await said(`
+      const parts = (href) => {
+        const a = document.createElement('a');
+        if (href !== null) a.setAttribute('href', href);
+        return [a.protocol, a.host, a.pathname, a.origin, a.href].join(',');
+      };
+      const area = document.createElement('area');
+      area.setAttribute('href', 'http://user:pass@/');
+      console.log('out', [parts('http://f:b/c'), parts('http://2001::1'), parts(null), area.protocol, parts('http://ok.test/p')].join('|'));
+    `),
+    [
+      ':,,,,http://f:b/c',
+      ':,,,,http://2001::1',
+      ':,,,,',
+      ':',
+      'http:,ok.test,/p,http://ok.test,http://ok.test/p',
+    ].join('|'),
+  );
+});

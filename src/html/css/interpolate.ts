@@ -231,12 +231,22 @@ export function interpolateField(
       );
     case 'cornerShape':
       return interpolateCornerShapes(a as CornerShapes, b as CornerShapes, q);
-    case 'clipPath':
-      return interpolateClipPaths(
-        a as ClipPath | null,
-        b as ClipPath | null,
-        q,
-      );
+    case 'clipPath': {
+      // where a circle is said where either end said it, as `shapeOutside`
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+        return interpolateClipPaths(
+          a as ClipPath | null,
+          b as ClipPath | null,
+          q,
+        );
+      }
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && givenX === false && givenY === false
+        ? { ...out, atGiven: false }
+        : out;
+    }
     // a shape as `clip-path`'s goes, an image over at the middle, and
     // where a circle is said where either end said it
     case 'shapeOutside': {
@@ -603,7 +613,32 @@ function interpolateClipPaths(
     if (shape === undefined) return undefined;
     return { ...a!, basic: { kind: 'shape', shape } };
   }
-  return mix(a, b, q);
+  return clampRadii(mix(a, b, q));
+}
+
+/** A circle's or an ellipse's radius run past either end, by an easing that
+ *  overshoots, is no less than nought (CSS Shapes 1, 4.1): a length that
+ *  comes to less is nought, and one with a percentage in it is left to its
+ *  used value, which is clamped where it is drawn. */
+function clampRadii(value: unknown): unknown {
+  const clip = value as ClipPath | undefined;
+  const basic = clip?.shape === 'basic' ? (clip.basic as unknown) : null;
+  const shape = basic as {
+    kind: string;
+    r?: unknown;
+    rx?: unknown;
+    ry?: unknown;
+  } | null;
+  if (!shape || (shape.kind !== 'circle' && shape.kind !== 'ellipse')) {
+    return value;
+  }
+  const floor = (r: unknown): unknown =>
+    typeof r === 'number' && r < 0 ? 0 : r;
+  const next =
+    shape.kind === 'circle'
+      ? { ...shape, r: floor(shape.r) }
+      : { ...shape, rx: floor(shape.rx), ry: floor(shape.ry) };
+  return { ...clip, basic: next };
 }
 
 /** Two basic shapes of `offset-path` between, as `shape-outside` runs
@@ -693,8 +728,18 @@ function interpolateShadows(
     const s = from[i] ?? nothingLike(to[i]);
     const t = to[i] ?? nothingLike(from[i]);
     if (s.inset !== t.inset) return undefined;
-    const color = s.color === t.color ? s.color : blend(s.color, t.color, q);
-    if (color === null) return undefined;
+    // in Oklab where an end is no legacy colour (`colorEnd`), else in sRGB
+    const mixed =
+      s.color === t.color
+        ? s.color
+        : inOklab(s.color) || inOklab(t.color)
+          ? mixInOklab(s.color, t.color, q)
+          : blend(s.color, t.color, q);
+    if (mixed === null) return undefined;
+    // one run in Oklab is drawn and read as the sRGB colour it comes to
+    const color = /^oklab\(/i.test(mixed)
+      ? (clippedColor(mixed) ?? mixed)
+      : mixed;
     out.push({
       x: s.x + (t.x - s.x) * q,
       y: s.y + (t.y - s.y) * q,
@@ -750,10 +795,20 @@ export function keywordSizes(
   let out: { was: Partial<ComputedStyle>; now: Partial<ComputedStyle> } | null =
     null;
   for (const [axis, keyField, sizeField] of KEYWORD_SIZE_FIELDS) {
-    // `none`, a limit's, is no size a keyword stands for
-    if (was[axis] === 'none' || now[axis] === 'none') continue;
+    // a limit keeps its keyword, and its `calc-size()`, beside `none`,
+    // where a size keeps them beside `auto` (WPT's interpolate-size-max-
+    // height-interpolation); `none` alone is no size a keyword stands for
+    const max = axis === 'maxWidth' || axis === 'maxHeight';
+    const holder = max ? 'none' : 'auto';
+    if (
+      [was, now].some(
+        (s) => s[axis] === 'none' && !(max && (s[keyField] || s[sizeField])),
+      )
+    ) {
+      continue;
+    }
     const ends = [was, now].map((s) =>
-      s[axis] === 'auto'
+      s[axis] === holder
         ? { keyword: s[keyField], size: s[sizeField] }
         : { len: s[axis] as Len },
     );
@@ -766,7 +821,7 @@ export function keywordSizes(
       if (a.keyword !== b.keyword || !a.size === !b.size) continue;
     }
     const as = (end: (typeof ends)[number]): Partial<ComputedStyle> => ({
-      [axis]: 'auto',
+      [axis]: holder,
       [keyField]: keyword,
       [sizeField]:
         'len' in end
@@ -873,6 +928,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'rotate',
   'scale',
   'passive',
+  // a length run to a percentage is `calc(0% + 10px)` at its start
+  'borderRadius',
+  'borderRadiusY',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
@@ -995,6 +1053,18 @@ function mix(a: unknown, b: unknown, q: number): unknown {
     const px = x.px + (y.px - x.px) * q;
     const out: Pct = { pct };
     if (px !== 0) out.px = px;
+    return out;
+  }
+  // a `min()` or a `max()` with a percentage in it, which is no sum of a
+  // percentage and a length, runs as the weighted sum of the two ends,
+  // resolved where layout knows the base (CSS Values 4, 10.11): it went
+  // over at the half-way point
+  if (comparedLength(a) || comparedLength(b)) {
+    if (!lengthLike(a) || !lengthLike(b)) return undefined;
+    const out: Pct = {
+      pct: 0,
+      of: { max: false, args: [a, b], weights: [1 - q, q] },
+    };
     return out;
   }
   if (typeof a === 'string' && typeof b === 'string') {
@@ -1165,6 +1235,17 @@ function clampSides(key: string, sides: unknown): unknown {
 
 /** A length as a percentage and pixels: a number is pixels, a `Pct` with
  *  no `min()` or `max()` in it is its sum; null for anything else. */
+/** Whether a value is a length a comparison function holds a percentage
+ *  in (`Pct.of`). */
+function comparedLength(v: unknown): v is Pct {
+  return isRecord(v) && typeof v.pct === 'number' && 'of' in v;
+}
+
+/** Whether a value is a length of any kind a style holds as a `Len`. */
+function lengthLike(v: unknown): v is number | Pct {
+  return typeof v === 'number' || (isRecord(v) && typeof v.pct === 'number');
+}
+
 function linear(v: unknown): { pct: number; px: number } | null {
   if (typeof v === 'number') return { pct: 0, px: v };
   if (!isRecord(v) || typeof v.pct !== 'number' || 'of' in v) return null;
@@ -1298,7 +1379,7 @@ function identityOf(fn: TransformFunction): TransformFunction {
     case 'rotate3d':
       return primitive({ ...fn.fn, angle: 0 });
     case 'skew':
-      return primitive({ kind: 'skew', x: 0, y: 0 });
+      return primitive({ kind: 'skew', x: 0, y: 0, along: fn.fn.along });
     case 'perspective':
       return primitive({ kind: 'perspective', depth: null });
   }
@@ -1353,12 +1434,16 @@ function interpolateFunction(
             y: at(s.y, t.y),
             z: at(s.z ?? 1, t.z ?? 1),
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y) };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: at(s.x, t.x), y: at(s.y, t.y), along: s.along };
   } else if (s.kind === 'perspective' && t.kind === 'perspective') {
     // by how much it divides, where `none` divides by nothing, as Blink
-    // has it: a distance halfway to none is twice as far
-    const r = at(s.depth ? 1 / s.depth : 0, t.depth ? 1 / t.depth : 0);
+    // has it: a distance halfway to none is twice as far. A distance is
+    // a pixel at least, as `perspective4` draws it, before it is run, so
+    // `perspective(0px)` runs from where `perspective(1px)` does (WPT's
+    // css-transforms transform-interpolation-perspective)
+    const by = (d: number | null) => (d === null ? 0 : 1 / Math.max(1, d));
+    const r = at(by(s.depth), by(t.depth));
     fn = { kind: 'perspective', depth: r > 0 ? 1 / r : null };
   } else {
     return null;
@@ -1954,8 +2039,26 @@ function accumulateTransforms(
         { length: n - i },
         (_, k) => list[i + k] ?? identityOf(other[i + k]),
       );
-    const from = pad(u, v);
-    const to = pad(v, u);
+    let from = pad(u, v);
+    let to = pad(v, u);
+    // a translation at the head of either list, a percentage that no box
+    // is there to flatten among them, adds to the translation the matrices
+    // accumulate (CSS Transforms 2, 16): it is kept as it is, in front of
+    // what the rest accumulates to (WPT's translate-matrix-zoom-anim-
+    // accumulated-computed)
+    if (!flatten3(from) || !flatten3(to)) {
+      const lead = (list: readonly TransformFunction[]) => {
+        let k = 0;
+        while (k < list.length && 'by' in list[k]) k += 1;
+        return k;
+      };
+      const ka = lead(from);
+      const kb = lead(to);
+      out.push(...from.slice(0, ka), ...to.slice(0, kb));
+      from = from.slice(ka);
+      to = to.slice(kb);
+      if (!from.length && !to.length) return out;
+    }
     if (from.some(isSolid) || to.some(isSolid)) {
       const m = flatten3(from);
       const n3 = flatten3(to);
@@ -2016,8 +2119,8 @@ function accumulateFunction(
             y: s.y + t.y - 1,
             z: (s.z ?? 1) + (t.z ?? 1) - 1,
           };
-  } else if (s.kind === 'skew' && t.kind === 'skew') {
-    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y };
+  } else if (s.kind === 'skew' && t.kind === 'skew' && s.along === t.along) {
+    fn = { kind: 'skew', x: s.x + t.x, y: s.y + t.y, along: s.along };
   } else {
     return null;
   }

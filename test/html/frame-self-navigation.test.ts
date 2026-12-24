@@ -87,3 +87,88 @@ test("a form in a frame's document navigates the frame", async () => {
     ['https://example.test/b.html?1= 1', 'https://example.test/b.html?2= 2'],
   );
 });
+
+test('a frame given a srcdoc after it loaded shows it, and a step back to it shows it again, where about:srcdoc was fetched', async () => {
+  // WPT's content-security-policy/inheritance/iframe-srcdoc-history-
+  // inheritance: the navigation the attribute starts reached the host as
+  // the address about:srcdoc, which it went to fetch, and the frame showed
+  // an error page of no origin the page could read
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><iframe></iframe><script>' +
+        'var i = document.querySelector("iframe");' +
+        'var say = function (n) { var p = i.contentDocument.getElementById("p");' +
+        '  console.log(n + " " + i.contentWindow.location.href + " " + (p ? p.textContent : "none")); };' +
+        'onload = function () { setTimeout(function () {' +
+        '  i.onload = function () { say("set");' +
+        '    setTimeout(function () {' +
+        '      i.onload = function () {' +
+        '        i.onload = function () { say("back"); };' +
+        '        i.contentWindow.history.back();' +
+        '      };' +
+        '      i.contentWindow.location.href = "/b.html";' +
+        '    }, 0);' +
+        '  };' +
+        '  i.srcdoc = "<p id=p>made</p>";' +
+        '}, 0); };' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: '<p>b',
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['set about:srcdoc made', 'back about:srcdoc made']);
+});
+
+test("a frame's initial about:blank its location reloads is loaded again, though the Navigation API reloads nothing there", async () => {
+  // WPT's content-security-policy/inheritance/location-reload: the
+  // initial about:blank's Navigation API is disabled, so its `reload()`
+  // did nothing, and `location.reload()` went through it, so the frame
+  // heard no `load` and the test waited for good
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><html><body><script>' +
+        'var i = document.createElement("iframe");' +
+        'document.body.appendChild(i);' +
+        'var first = i.contentDocument;' +
+        'i.onload = function () {' +
+        '  console.log("reloaded " + i.contentWindow.location.href + " " +' +
+        '    (i.contentDocument !== first));' +
+        '};' +
+        'i.contentWindow.location.reload();' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 1 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['reloaded about:blank true']);
+});

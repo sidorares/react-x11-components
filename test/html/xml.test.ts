@@ -111,6 +111,24 @@ test("an attr() names an attribute in ASCII's case in HTML, and as it is written
   ]);
 });
 
+test('an image or a media file served at the top is a document that shows it, of its type', async () => {
+  // HTML 7.5.5 and 7.5.6 (WPT's read-media/pageload-image-in-popup): one
+  // <img>, or one <video>, in the body, whatever the bytes read as text
+  const { node } = await render('\u0089PNG', 400, {
+    contentType: 'image/png',
+    baseUrl: 'https://example.test/a.png',
+  });
+  assert.equal(
+    shape(view(node).document),
+    '(!doctype) (html (head) (body (img)))',
+  );
+  const media = await render('', 400, {
+    contentType: 'video/mp4',
+    baseUrl: 'https://example.test/a.mp4',
+  });
+  assert.match(shape(view(media.node).document), /\(video \(source\)\)/);
+});
+
 test('a document served as XML keeps what HTML parsing moves or drops', async () => {
   const flex = `<div xmlns="${XHTML}"><td>cell</td><p><div>in</div></p></div>`;
   assert.equal(
@@ -351,6 +369,12 @@ test('a name nothing declared is well-formed only under a DTD that stands for HT
     readProlog(`${STRICT}<html xmlns="${XHTML}"><!-- &nbsp; --></html>`).text,
     /<!-- &nbsp; -->/,
   );
+  // every public identifier HTML 13.4 lists, XHTML Mobile 1.1 and 1.2 among
+  // them (WPT's xhtml-mathml-dtd-entity-11 and -12)
+  for (const id of ['1.0', '1.1', '1.2']) {
+    const doctype = `<!DOCTYPE html PUBLIC "-//WAPFORUM//DTD XHTML Mobile ${id}//EN" "x">`;
+    assert.equal(xmlTree(`${doctype}${named}`).wellFormed, true, id);
+  }
 });
 
 test('an attribute value may say the same thing twice', () => {

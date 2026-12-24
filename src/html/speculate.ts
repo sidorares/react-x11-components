@@ -24,6 +24,7 @@
 // what a document's URLs are encoded in is the document's.
 
 import { Parser } from 'htmlparser2';
+import { followScriptData } from './script-data.js';
 import type { Handler } from 'htmlparser2';
 import { Element } from 'domhandler';
 import type { AnyNode } from 'domhandler';
@@ -202,6 +203,8 @@ class SpeculativeParser extends Parser {
   constructor(start: SpeculationStart) {
     const cbs: Partial<Handler> = {};
     super(cbs, { decodeEntities: true });
+    // a script's text and an end tag read as the document's parser reads them
+    followScriptData((this as unknown as { tokenizer: unknown }).tokenizer);
     this._scripting = start.scripting;
     this._baseOpen = !start.hasBase;
     cbs.onopentag = (name, attribs) => this._start(name, attribs);

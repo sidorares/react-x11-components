@@ -567,6 +567,52 @@ test('a window opened at a javascript: URL runs it in its about:blank, where the
   assert.ok(!refused.logs.some((l) => l.includes('heard')));
 });
 
+test("an opener that sends its window to a javascript: URL is held to its own policy, and the violation is the opener's", async () => {
+  // WPT's content-security-policy/navigation/to-javascript-parent-
+  // initiated-*: the request's policy container is the document that asked
+  // for it, and the window's realm asked only its own, which here has none
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n'"></head>` +
+      `<body style="margin:0"><div style="height:100px">page</div><script nonce="n">` +
+      `addEventListener('message', (e) => console.log('heard', e.data));` +
+      `document.addEventListener('securitypolicyviolation', (e) => console.log('refused', e.blockedURI, e.violatedDirective, e.originalPolicy));` +
+      `addEventListener('mousedown', () => {` +
+      `  const w = window.open('${APP}child');` +
+      `  setTimeout(() => { w.location.href = ${JSON.stringify(run)}; }, 300);` +
+      `});` +
+      `</script></body></html>`,
+    { [`${APP}child`]: `<!doctype html><title>child</title><p>child` },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('refused'),
+    "inline script-src-elem script-src 'nonce-n'",
+  );
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!s.logs.some((l) => l.includes('heard')));
+});
+
+test("a refresh written into a window's about:blank sends the window where it names", async () => {
+  // WPT's fetch/metadata/generated/element-meta-refresh: what is written
+  // into a window's about:blank is put in its place with no load of its
+  // own, and the refresh ran only at a document's load
+  const s = await scene(
+    pressed(`
+      addEventListener('message', (e) => console.log('heard', e.data));
+      const w = window.open();
+      w.document.open();
+      w.document.write('<meta http-equiv="Refresh" content="0; URL=${APP}r">');
+      w.document.close();
+    `),
+    {
+      [`${APP}r`]: `<!doctype html><script>opener.postMessage('arrived ' + location.href, '*')</script>`,
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('heard'), `arrived ${APP}r`);
+});
+
 test('window.open answers at once with a document a page may write', async () => {
   const s = await scene(
     pressed(`
@@ -1055,6 +1101,28 @@ test("a frame behind a parent of another origin has the page for its top: its ow
   assert.equal(await s.until(`${other} other heard`), 'back other');
 });
 
+test("a blob URL one realm made loads in a frame another realm of the page puts in, of the URL's origin", async () => {
+  // File API 8.3: the blob URL store is the agent's, not a realm's, so a
+  // window's frame finds the opener's blob, as WPT's RemoteContextHelper
+  // has another window frame a blob its test page made
+  const s = await scene(
+    pressed(`
+      window.u = URL.createObjectURL(new Blob(['<p>from the opener</p>'], { type: 'text/html' }));
+      window.open('${APP}popup');
+    `),
+    {
+      [`${APP}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.onload = () => console.log('framed', f.contentDocument.body.textContent);
+        f.src = opener.u;
+        document.body.append(f);
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('framed'), 'from the opener');
+});
+
 test("a frame of another origin in a popup reaches the popup's opener through its top, and posts to it", async () => {
   // HTML 7.2.3.1: `opener` is one of a cross-origin window's properties, so
   // a frame of another origin than its top reads the window that opened the
@@ -1081,6 +1149,39 @@ test("a frame of another origin in a popup reaches the popup's opener through it
   await s.press();
   assert.equal(await s.until(`[frame ${PROVIDER}framed] opener`), 'true true');
   assert.equal(await s.until('page heard hi'), `${PROVIDER.slice(0, -1)} null`);
+});
+
+test("a frame of the opener's origin in a popup of another origin reaches the opener as a window of its own origin, through a parent of another origin's opener", async () => {
+  // WPT's localstorage-basic-partitioned: the frame posts to
+  // `parent.opener` with `parent.opener.origin`, which only a window of its
+  // own origin answers; it was handed the opener as one of another origin's
+  const s = await scene(
+    pressed(`
+      window.marker = 'opener-page';
+      window.open('${PROVIDER}popup');
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin);
+      });
+    `),
+    {
+      [`${PROVIDER}popup`]: page(`
+        const f = document.createElement('iframe');
+        f.src = '${APP}framed';
+        document.body.append(f);
+      `),
+      [`${APP}framed`]: page(`
+        const o = parent.opener;
+        console.log('reached', o.origin, o.marker);
+        o.postMessage('hi', o.origin);
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until(`[frame ${APP}framed] reached`),
+    `${APP.slice(0, -1)} opener-page`,
+  );
+  assert.equal(await s.until('page heard hi'), APP.slice(0, -1));
 });
 
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
@@ -1883,6 +1984,45 @@ test('document.domain: a page and a frame of its site that both set it reach eac
   );
 });
 
+test("a message a frame posts through its page's window for another frame is from that frame, and the reply comes back to the window it posted to", async () => {
+  // the page and the frame of its site set the same domain, so the frame
+  // holds the page's own window and reaches the other frame through it: the
+  // message is from the frame's realm, whose code posts it (HTML 9.3.3, the
+  // incumbent settings object), not from the page's, whose window it went by
+  const s = await scene(
+    page(`
+      document.domain = 'app.test';
+      for (const src of ['${SUB}side', 'https://third.test/b']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+      addEventListener('message', (e) => console.log('page heard', e.data));
+    `),
+    {
+      [`${SUB}side`]: page(`
+        document.domain = 'app.test';
+        addEventListener('message', (e) => {
+          console.log('reply', e.data, e.source === parent.frames[1]);
+        });
+        setTimeout(() => parent.frames[1].postMessage('go', '*'), 50);
+      `),
+      ['https://third.test/b']: page(`
+        addEventListener('message', (e) => {
+          console.log('heard', e.data, e.origin);
+          e.source.postMessage('back', '*');
+        });
+      `),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(
+    await s.until('[frame https://third.test/b] heard'),
+    'go https://www.app.test',
+  );
+  assert.equal(await s.until(`[frame ${SUB}side] reply`), 'back true');
+});
+
 test('document.domain set by the page alone leaves its frame of the site a number, whatever the page replaces', async () => {
   // set before the frame's realm starts, and again once it is in: the link
   // made as it starts and the one made again as the page sets it
@@ -2050,6 +2190,27 @@ test("document.domain set by an opener is its about:blank popup's too, which it 
   );
   await s.press();
   assert.equal(await s.until('blank'), 'app.test printed');
+});
+
+test("a window's and a frame's initial about:blank are referred by their creator's URL, whatever its policy", async () => {
+  // HTML 7.3.1.2, "create a new browsing context", step 13: WPT's
+  // referrer-policy/generic/inheritance/{iframe,popup}-inheritance-about-blank,
+  // which both read ''
+  const s = await scene(
+    `<!doctype html><html><head><meta name="referrer" content="origin"></head><body style="margin:0"><div style="height:100px">page</div><script>
+      history.replaceState(null, '', '/deep/page.html?q=1');
+      addEventListener('mousedown', () => {
+        const w = window.open();
+        const f = document.createElement('iframe');
+        document.body.append(f);
+        console.log('referred', w.document.referrer + ' ' + f.contentDocument.referrer);
+      });
+    </script></body></html>`,
+    {},
+  );
+  await s.press();
+  const at = `${APP}deep/page.html?q=1`;
+  assert.equal(await s.until('referred'), `${at} ${at}`);
 });
 
 test('document.domain set by an opener and its popup of the site hands each the other', async () => {
@@ -3565,6 +3726,48 @@ test('a policy is read from a response as HTML reads one', () => {
   );
 });
 
+test('an access to a window a report-only policy would have parted from its opener is reported to its observers and its endpoint', async () => {
+  // HTML 7.1.3.3: WPT's cross-origin-opener-policy/reporting/access-reporting.
+  // The popup's report-only switch gives it a virtual group of its own, and
+  // the opener's `blur()` of it is reported, with Chromium's names
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}side');
+      const timer = setInterval(() => {
+        if (!w.document || w.document.URL !== '${APP}side') return;
+        clearInterval(timer);
+        const observer = new ReportingObserver(() => {});
+        observer.observe();
+        w.blur();
+        w.name;
+        const [r] = observer.takeRecords();
+        console.log('reports', r && [r.type, r.url, r.body.type, r.body.property,
+          r.body.effectivePolicy, r.body.openeeURL, r.body.initialPopupURL].join(' '));
+      }, 5);
+    `),
+    { [`${APP}side`]: page(`console.log('side')`) },
+    {
+      popups: { unblocked: true },
+      headers: [
+        [
+          'cross-origin-opener-policy-report-only',
+          'same-origin; report-to="r"',
+        ],
+        ['reporting-endpoints', 'r="/report"'],
+      ],
+    },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('reports'),
+    `coop-access-violation ${APP} access-from-coop-page-to-openee blur same-origin ${APP}side ${APP}side`,
+  );
+  await s.when(
+    () => s.requests.includes(`POST ${APP}report`),
+    'the report was sent',
+  );
+});
+
 test('a group switch, and one a report-only policy would make, is reported to the endpoints both documents name', () => {
   // HTML 7.1.3.4: WPT's cross-origin-opener-policy/reporting/navigation-reporting
   const endpoints = new Map([
@@ -4049,4 +4252,45 @@ test('a window just opened, before anything draws it, is sent by the host to no 
     !s.requests.includes(`GET ${APP}elsewhere`),
     'the host sent the window holding the link where it sends another',
   );
+});
+
+test("a location.replace() of a frame of another origin, by the page or by a frame beside it, replaces the frame's entry, where its next document came by a push", async () => {
+  // the realm that asks plans nothing in the frame's history, so the host
+  // is told it is a replace (WPT's location-replace-cross-site)
+  const s = await scene(
+    page(`
+      for (const src of ['https://third.test/b', 'https://other.test/s']) {
+        const f = document.createElement('iframe');
+        f.src = src;
+        document.body.append(f);
+      }
+      let n = 0;
+      addEventListener('message', (e) => {
+        n += 1;
+        console.log('heard' + n, e.data, history.length);
+        if (e.data === 'b push') {
+          frames[0].location.replace('https://third.test/c');
+        } else if (e.data === 'c replace') {
+          frames[1].postMessage('go', '*');
+        }
+      });
+    `),
+    {
+      ['https://third.test/b']: page(
+        `parent.postMessage('b ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://third.test/c']: page(
+        `parent.postMessage('c ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://third.test/d']: page(
+        `parent.postMessage('d ' + navigation.activation.navigationType, '*');`,
+      ),
+      ['https://other.test/s']: page(
+        `addEventListener('message', () => parent.frames[0].location.replace('https://third.test/d'));`,
+      ),
+    },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('heard2'), 'c replace 1');
+  assert.equal(await s.until('heard3'), 'd replace 1');
 });

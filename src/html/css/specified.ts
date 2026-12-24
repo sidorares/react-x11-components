@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
@@ -35,6 +36,8 @@ import { parseFilter } from './filter.js';
 import {
   borderImageTakes,
   cascadeTakes,
+  containerNamesOf,
+  containerTypeOf,
   maskShorthandTakes,
   standardName,
 } from './style.js';
@@ -424,6 +427,30 @@ function intrinsicHalves(value: string): [string, string] | null {
   return halves.length === 2 ? [halves[0], halves[1]] : null;
 }
 
+/** A `container` as `el.style` keeps it: its names, or `none`, and its
+ *  type after a slash where it is no `normal`. Null where it is none. */
+function containerSpecified(value: string): string | null {
+  const slash = value.indexOf('/');
+  const names = containerNamesOf(slash < 0 ? value : value.slice(0, slash));
+  if (names === null) return null;
+  const type =
+    slash < 0
+      ? 'normal'
+      : value
+          .slice(slash + 1)
+          .trim()
+          .toLowerCase();
+  const read = containerTypeOf(type);
+  if (read === null) return null;
+  const words = type.split(/\s+/).join(' ');
+  return (
+    (names || 'none') +
+    (read.type === 'normal' && !read.scroll && !read.anchored
+      ? ''
+      : ` / ${words}`)
+  );
+}
+
 export function specifiedValue(
   prop: string,
   value: string,
@@ -488,6 +515,12 @@ export function specifiedValue(
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;
+  // `container` by its grammar, as its longhands come to and with its type
+  // left out where it is `normal` (CSS Conditional 5, 3.3; WPT's
+  // container-parsing): `foo / normal` is `foo`, `FOO/size` `FOO / size`
+  if (name === 'container' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return containerSpecified(value);
+  }
   // a value that is one math function, typed against what the property
   // takes and simplified (`math.ts`), where that can be said
   const math = specifiedMath(name, value);
@@ -774,7 +807,10 @@ export function specifiedValue(
     if (MATH_IN.test(word)) {
       return undefined;
     }
-    return maskShorthandTakes(word, CHECK) ? undefined : null;
+    if (!maskShorthandTakes(word, CHECK)) return null;
+    // kept as its longhands where the layers' grammar reads it
+    // (`mask-shorthand.ts`), and as written where it does not
+    return name === 'mask' && maskTakes(word) ? word : undefined;
   }
   // `clip` (CSS Masking 1, 6.1): `auto`, or `rect()` of four lengths or
   // `auto`, with commas between all of them or none
@@ -862,6 +898,12 @@ export function specifiedValue(
   }
   // a box's margins, paddings and insets (`box-specified.ts`)
   if (BOX_SPECIFIED.has(name)) return boxSpecified(name, value, specifiedValue);
+  // and a size of nought, which is a length and reads back as one (CSSOM
+  // 6.7.2, "serialize a CSS value"): `width: 0` is `0px`, as the engines
+  // write it (WPT's css-conditional/js/001)
+  if (SIZE_PROPERTY.test(name) && /^[+-]?0*\.?0+$/.test(value.trim())) {
+    return '0px';
+  }
   // what scroll-driven animations name and take (Scroll Animations 1)
   const timeline = TIMELINE_GRAMMARS[name];
   if (timeline) {
@@ -1814,6 +1856,7 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'mask') return maskLonghands(value);
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1968,6 +2011,7 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'mask') return maskComposed(longhand);
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
@@ -2065,7 +2109,7 @@ const MATH = /^(?:calc|min|max|clamp)\(/i;
  *  the tree-counting ones among them. */
 /** A gradient function's name and its bracket. */
 const GRADIENT_NAMES =
-  /(?<![\w-])(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+  /(?<![\w-])(?:-webkit-)?(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
 
 /** Each gradient a value holds, its function whole. */
 function gradientsIn(value: string): string[] {

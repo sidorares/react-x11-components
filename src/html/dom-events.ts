@@ -126,6 +126,11 @@ export interface HtmlDomEvent {
   /** `'touch'` where a finger pressed, moved or let go, which the backend
    *  says of it (core's `nativeEvent.pointerType`); a mouse's says nothing. */
   pointerType?: 'touch';
+  /** What the backend says of a finger's contact: its size in logical
+   *  pixels and its pressure, from 0 to 1 (Pointer Events 3). */
+  width?: number;
+  height?: number;
+  pressure?: number;
   /** The locks and shifts on, as `LOCK_` bits. */
   locks?: number;
   /** The DOM's numbering: 0 the main button, 1 the middle, 2 the other. */

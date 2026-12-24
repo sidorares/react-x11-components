@@ -4998,6 +4998,55 @@ test('easing functions eased', () => {
   assert.strictEqual(at('linear(0, 1 20% 80%, 0)', 0.5), 1);
 });
 
+test('a perspective of no distance runs from a pixel, as it is drawn', () => {
+  // perspective(0px) is drawn as perspective(1px), and runs from there:
+  // halfway to perspective(3px) is perspective(1.5px), where it ran from
+  // none and came to 6px (WPT's transform-interpolation-perspective)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const [half] = interpolateTransforms(
+    list('perspective(0px)'),
+    list('perspective(3px)'),
+    0.5,
+  )!;
+  const fn = 'fn' in half ? half.fn : undefined;
+  assert.strictEqual(fn?.kind, 'perspective');
+  assert.ok(
+    Math.abs((fn as { depth: number }).depth - 1.5) < 1e-9,
+    'halfway from a pixel',
+  );
+});
+
+test('skewX() and skewY() interpolate only with their own kind', () => {
+  // every engine runs skewX(0deg) rotate(0deg) to skewY(0deg) rotate(360deg)
+  // as matrices, which are the same at both ends, where a pair of skews
+  // and a turn halfway came out turned round (WPT's
+  // transform-interpolation-skew)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const half = interpolateTransforms(
+    list('skewX(0deg) rotate(0deg)'),
+    list('skewY(0deg) rotate(360deg)'),
+    0.5,
+  )!;
+  assert.strictEqual(half.length, 1);
+  assert.ok('matrix' in half[0]);
+  const m = half[0].matrix;
+  assert.deepStrictEqual(
+    m.map((v) => Math.round(v * 1e9) / 1e9 + 0),
+    [1, 0, 0, 1, 0, 0],
+  );
+  // and one of a kind runs function by function
+  const same = interpolateTransforms(
+    list('skewX(0deg)'),
+    list('skewX(60deg)'),
+    0.5,
+  )!;
+  const fn = 'fn' in same[0] ? same[0].fn : undefined;
+  assert.strictEqual(fn?.kind, 'skew');
+  assert.strictEqual((fn as { x: number }).x, 30);
+});
+
 test('two transform lists between', () => {
   const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
   const list = (v: string) => parseTransform(v, ctx)!;
@@ -6831,6 +6880,22 @@ test('a matrix that cannot be taken apart is a step, and accumulated onto is rep
   );
 });
 
+test('a translation by a percentage, accumulated onto a matrix, is kept in front of what the matrices accumulate to', () => {
+  // CSS Transforms 2, 16 (WPT's translate-matrix-zoom-anim-accumulated-
+  // computed): no box flattens a percentage, so the whole was no value
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const out = addField(
+    'transform',
+    list('translateX(10%)'),
+    list('matrix(1, 0, 0, 1, 25, 50)'),
+    true,
+  ) as unknown[] | undefined;
+  assert.ok(out, 'it accumulates');
+  assert.strictEqual(out.length, 2);
+  assert.ok('by' in (out[0] as object), 'the translation stays a translation');
+});
+
 test('a layout a page forces again and again in one task styles no element whose transition is not due, and the transition goes on to its end', async (t) => {
   // A page's task holds the clock, so nothing a transition makes of an
   // element moves until the task is over. Speedometer's NewsSite steps
@@ -7114,4 +7179,41 @@ test('a scroll-driven animation that moves its box is sampled again when its scr
   assert.ok(styled > 0, 'a frame samples it where its scroller is now');
   const at = doc.style('a').transform;
   assert.strictEqual(JSON.stringify(at), JSON.stringify([{ by: [0, 200] }]));
+});
+
+test("a CSS animation's frames are added onto what is under them as its animation-composition says", async () => {
+  // CSS Animations 2, 4: the element's `animation-composition` reached no
+  // CSS animation, whose frames replaced the transform they were to be
+  // added to (WPT's css-transforms transform-additive-animation)
+  const { node } = await render(
+    '<style>@keyframes s { 0%, 100% { transform: scale(2) } }' +
+      'body { margin: 0 } div { width: 100px; height: 100px }' +
+      '#a { transform: translateX(100px); animation: s 1s infinite;' +
+      ' animation-composition: add }' +
+      '#r { transform: translateX(100px); animation: s 1s infinite }</style>' +
+      '<div id="a"></div><div id="r"></div>',
+  );
+  await act();
+  const transform = (id: string) => styleOf(node, id).transform;
+  assert.deepStrictEqual(transform('a')?.[0], { by: [100, 0] }, 'added onto');
+  assert.strictEqual(transform('a')?.length, 2);
+  assert.strictEqual(transform('r')?.length, 1, 'and replaced where not');
+});
+
+test('a min() or a max() with a percentage in it runs as the weighted sum of the two ends', async () => {
+  // CSS Values 4, 10.11 (WPT's min-max-percentage-length-interpolation):
+  // no sum of a percentage and a length says either, so it went over at
+  // the half-way point
+  const { resolve } = await import('../../src/html/css/values.js');
+  const from = { pct: 0, of: { max: false, args: [50, { pct: 30 }] } };
+  const to = { pct: 0, of: { max: true, args: [{ pct: 75 }, 100] } };
+  const half = interpolateField('width', from, to, 0.5) as Parameters<
+    typeof resolve
+  >[0];
+  // of 200: min(50px, 60px) and max(150px, 100px), half way
+  assert.strictEqual(resolve(half, 200), 100);
+  assert.strictEqual(
+    resolve(interpolateField('width', from, to, 0) as never, 200),
+    50,
+  );
 });

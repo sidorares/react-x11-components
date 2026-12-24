@@ -8,13 +8,50 @@
 // chooses (PNG 3, 12.8), and node's zlib deflates them: the facade holds
 // no compressor, and a canvas's flat fills come to a few hundred bytes
 // where stored blocks would be its whole bitmap again.
+import { jpegProfile, profileTransform } from '../icc.js';
+import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from '../png-colour.js';
 import { nodeModule } from './platform.js';
 
 interface ZlibModule {
   deflateSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
+  inflateSync(
+    data: Uint8Array,
+    options?: { finishFlush?: number; maxOutputLength?: number },
+  ): Uint8Array;
+  constants?: { Z_SYNC_FLUSH?: number };
 }
 
-const { deflateSync } = await nodeModule<ZlibModule>('zlib');
+const zlib = await nodeModule<ZlibModule>('zlib');
+const { deflateSync } = zlib;
+
+/**
+ * A decoded image's straight RGBA made sRGB's, in place, by the colour
+ * space its file tags it with — a PNG's `cICP` or `iCCP`, a JPEG's ICC
+ * profile — as a document's images are (`resources.ts`): what
+ * `createImageBitmap` of a `Blob` decodes. Its colours in Display P3 where
+ * making them sRGB's clipped one, else null (`toSrgb`).
+ */
+export function taggedColours(
+  rgba: Uint8Array | Uint8ClampedArray,
+  bytes: Uint8Array,
+): Uint8ClampedArray | null {
+  if (pngColourSpace(bytes)) return p3ToSrgb(rgba, true);
+  let icc = jpegProfile(bytes);
+  if (!icc) {
+    const compressed = pngProfile(bytes);
+    if (!compressed) return null;
+    try {
+      icc = zlib.inflateSync(compressed, {
+        finishFlush: zlib.constants?.Z_SYNC_FLUSH ?? 2,
+        maxOutputLength: 1 << 24,
+      });
+    } catch {
+      return null;
+    }
+  }
+  const t = profileTransform(icc);
+  return t ? toSrgb(rgba, t, true) : null;
+}
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -87,6 +124,7 @@ export function encodePng(
   width: number,
   height: number,
   rgba: Uint8Array,
+  p3 = false,
 ): Uint8Array {
   const ihdr = new Uint8Array(13);
   const header = new DataView(ihdr.buffer);
@@ -96,6 +134,11 @@ export function encodePng(
   const idat = deflateSync(filtered(width, height, rgba), { level: 6 });
   const chunks: [string, Uint8Array][] = [
     ['IHDR', ihdr],
+    // Display P3's samples, which a `cICP` names: its primaries (12, P3
+    // D65), sRGB's transfer (13), RGB and full range (PNG 3, 11.3.2.6)
+    ...(p3
+      ? [['cICP', new Uint8Array([12, 13, 0, 1])] as [string, Uint8Array]]
+      : []),
     ['IDAT', idat],
     ['IEND', new Uint8Array(0)],
   ];
@@ -116,4 +159,53 @@ export function encodePng(
     at += 12 + data.length;
   }
   return out;
+}
+
+/** What `jpeg-js`'s encoder is, written out (it ships no types for it). */
+type JpegEncode = (
+  image: { data: Uint8Array; width: number; height: number },
+  quality: number,
+) => { data: Uint8Array };
+
+const moduleApi = await nodeModule<{
+  createRequire(url: string): (id: string) => unknown;
+}>('module');
+
+/** The encoder, required the first time a page asks for a JPEG: `jpeg-js`
+ *  is ntk's decoder already, and this package's dependency for its
+ *  encoder, which no page that asks for a PNG loads. */
+let jpegEncode: JpegEncode | null | undefined;
+
+/**
+ * A bitmap as a JPEG at `quality`, from 0 to 1 (HTML 4.12.5, "a
+ * serialization of the bitmap as a file"): made opaque over black first,
+ * since the type has no alpha, and null where no encoder is to be had.
+ */
+export function encodeJpeg(
+  width: number,
+  height: number,
+  rgba: Uint8Array,
+  quality: number,
+): Uint8Array | null {
+  if (jpegEncode === undefined) {
+    try {
+      const require = moduleApi.createRequire(
+        (import.meta as { url: string }).url,
+      );
+      jpegEncode = require('jpeg-js/lib/encoder.js') as JpegEncode;
+    } catch {
+      jpegEncode = null;
+    }
+  }
+  if (!jpegEncode) return null;
+  const data = new Uint8Array(rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3] / 255;
+    data[i] = Math.round(rgba[i] * a);
+    data[i + 1] = Math.round(rgba[i + 1] * a);
+    data[i + 2] = Math.round(rgba[i + 2] * a);
+    data[i + 3] = 255;
+  }
+  const quality100 = Math.max(1, Math.round(quality * 100));
+  return jpegEncode({ data, width, height }, quality100).data;
 }

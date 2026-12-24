@@ -138,6 +138,29 @@ test('MIDI access is the permission’s, and has no ports', async () => {
   assert.equal(await denied.until('refused'), 'SecurityError');
 });
 
+test('a serial port is none to be had, after the checks before it', async () => {
+  const shown = await page(`<script>
+    console.log('serial', navigator.serial === navigator.serial,
+      navigator.serial instanceof Serial, typeof SerialPort, Serial.prototype.requestPort.length);
+    navigator.serial.getPorts().then((ports) => console.log('ports', ports.length));
+    navigator.serial.requestPort({ filters: [{}] }).catch((e) => console.log('empty filter', e.name));
+    navigator.serial.requestPort({ filters: [{ usbProductId: 1 }] })
+      .catch((e) => console.log('product alone', e.name));
+    navigator.serial.requestPort().catch((e) => console.log('no gesture', e.name));
+    document.addEventListener('mouseup', () => {
+      navigator.serial.requestPort({ filters: [{ usbVendorId: 1 }] })
+        .catch((e) => console.log('gesture', e.name));
+    }, { once: true });
+  </script>`);
+  assert.equal(await shown.until('serial'), 'true true function 0');
+  assert.equal(await shown.until('ports'), '0');
+  assert.equal(await shown.until('empty filter'), 'TypeError');
+  assert.equal(await shown.until('product alone'), 'TypeError');
+  assert.equal(await shown.until('no gesture'), 'SecurityError');
+  await shown.press();
+  assert.equal(await shown.until('gesture'), 'NotFoundError');
+});
+
 test('an ink presenter checks what it is handed and draws nothing', async () => {
   const shown = await page(`<canvas id="area"></canvas><script>
     const style = { color: 'green', diameter: 3 };

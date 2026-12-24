@@ -697,14 +697,31 @@ export function installRtcTransports(
    *  which the host cannot know: the realm made it. Found by the stream's
    *  mid, which the host names it with. */
   const withTracks = (pc: Any, list: Any[]): Any[] => {
-    for (const s of list ?? []) {
-      if (!s || s.type !== 'inbound-rtp' || s.mid == null) continue;
+    const byMid = (mid: Any): Any => {
       for (const t of pc.transceivers) {
         const ts = apply(wmGet, slots, [t]);
-        if (!ts || ts.mid !== s.mid) continue;
-        const track = apply(wmGet, slots, [ts.receiver])?.track;
+        if (ts && ts.mid === mid) return ts;
+      }
+      return null;
+    };
+    // a media-source's is the id of its sender's track, found through the
+    // outbound-rtp that names it (WebRTC Statistics, 5.9)
+    const sourceMids = new Map<string, Any>();
+    for (const s of list ?? []) {
+      if (s?.type === 'outbound-rtp' && s.mid != null && s.mediaSourceId) {
+        sourceMids.set(String(s.mediaSourceId), s.mid);
+      }
+    }
+    for (const s of list ?? []) {
+      if (!s) continue;
+      if (s.type === 'inbound-rtp' && s.mid != null) {
+        const ts = byMid(s.mid);
+        const track = ts && apply(wmGet, slots, [ts.receiver])?.track;
         if (track) s.trackIdentifier = track.id;
-        break;
+      } else if (s.type === 'media-source' && sourceMids.has(String(s.id))) {
+        const ts = byMid(sourceMids.get(String(s.id)));
+        const track = ts && apply(wmGet, slots, [ts.sender])?.track;
+        if (track) s.trackIdentifier = track.id;
       }
     }
     return list;

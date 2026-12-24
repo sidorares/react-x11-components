@@ -311,7 +311,7 @@ test("a math function in rotate, scale and transform reads a length in it in the
   assert.deepStrictEqual(
     style('c').transform?.map((fn) => ('fn' in fn ? fn.fn : fn)),
     [
-      { kind: 'skew', x: 2, y: 0 },
+      { kind: 'skew', x: 2, y: 0, along: 'x' },
       { kind: 'scale', x: 2, y: 2 },
     ],
   );
@@ -571,6 +571,29 @@ metric(
     await act();
     await expectPixel(result.ctx, 37, 20, BLUE);
     await expectPixel(result.ctx, 62, 20, BLUE);
+  },
+);
+
+metric(
+  'what a transformed box holds past its last fragment is transformed about a fragment of no size at the top of its column',
+  async () => {
+    // WPT's css-break/transform-012 to -016: the box ends 20px into the
+    // second column, and what it holds goes on into the third, where the
+    // box has a fragment of no block size at the column's top. Scaled to
+    // half from each fragment's top, the third column's content is drawn
+    // in its column's top half, where it was not drawn at all
+    const { result } = await render(
+      PAGE +
+        '<div style="columns:3;column-fill:auto;gap:0;width:150px;' +
+        'height:100px;background:#ff0000"><div style="transform:scaleY(0.5);' +
+        'transform-origin:top left;height:120px"><div style="position:absolute;' +
+        'top:100px;width:100%;height:200px;background:#0000ff"></div></div>' +
+        '</div>',
+    );
+    await act();
+    await expectPixel(result.ctx, 75, 25, BLUE);
+    await expectPixel(result.ctx, 125, 25, BLUE);
+    await expectPixel(result.ctx, 125, 75, '#ff0000');
   },
 );
 
@@ -1874,5 +1897,103 @@ metric(
     await expectPixel(result.ctx, abs.x + 20, abs.y + 140, BLUE, {
       message: 'a back that is hidden',
     });
+  },
+);
+
+test('in a 3D rendering context what is nearer the viewer at a point is under it, and a back that is hidden is not', async () => {
+  // CSS Transforms 2, 5 and 7: a child pushed behind its preserve-3d
+  // parent's plane is under the parent's own box there, whatever its
+  // layer, and one turned away with `backface-visibility: hidden` is no
+  // target, though what it holds is (WPT's css-transforms
+  // hittest-preserve-3d and preserve3d-backface-hit-test-1 and -2)
+  const { node } = await render(
+    PAGE +
+      '<div id="p" style="width:300px;height:300px;background:#0000ff;' +
+      'transform-style:preserve-3d">' +
+      '<div id="a" style="width:200px;height:100px;background:#ff0000;' +
+      'transform:translateZ(-10px)"></div>' +
+      '<div id="b" style="width:200px;height:100px;background:#00ff00;' +
+      'transform:translateZ(10px)"></div></div>' +
+      '<div style="position:absolute;left:0;top:300px;perspective:600px;' +
+      'width:200px;height:200px">' +
+      '<div style="width:100%;height:100%;transform-style:preserve-3d;' +
+      'transform:rotateY(-180deg)">' +
+      '<div id="front" style="position:absolute;width:100%;height:100%;' +
+      'backface-visibility:hidden;transform:rotateY(180deg)"></div>' +
+      '<div id="back" style="position:absolute;width:100%;height:100%;' +
+      'backface-visibility:hidden"></div></div></div>',
+  );
+  await act();
+  const el = view(node);
+  const id = (name: string) => findById(el.document, name);
+  assert.strictEqual(el.elementAtPoint(50, 50), id('p'), 'behind the plane');
+  assert.strictEqual(el.elementAtPoint(50, 150), id('b'), 'before it');
+  assert.strictEqual(el.elementAtPoint(50, 250), id('p'), 'the plane alone');
+  assert.strictEqual(
+    el.elementAtPoint(100, 400),
+    id('front'),
+    'the back turned away is no target',
+  );
+});
+
+metric(
+  'an image a box scales up is sampled to its edge, with no rim of what is past it',
+  async () => {
+    // a scale and a move are drawn as the surface at its scaled size, which
+    // the context samples clamped to its edge, as a browser samples a layer
+    // it scales; drawn through the matrix, the outer pixels were blended
+    // with the transparency past the surface (WPT's css-transforms
+    // transform3d-image-scale-001)
+    const { result, el } = await renderWithBytes(
+      PAGE +
+        '<img id="i" src="g.png" style="display:block;width:20px;' +
+        'height:20px;transform:scale3d(2, 2, 2);transform-origin:0 0">',
+      { 'g.png': solidPng(20, 20, [0, 0, 255]) },
+    );
+    await waitFor(() => expectPixel(result.ctx, 20, 20, BLUE), {
+      timeout: 5000,
+    });
+    const { abs } = el as unknown as DrawnNode;
+    for (const [x, y] of [
+      [0, 0],
+      [39, 0],
+      [0, 39],
+      [39, 39],
+      [20, 0],
+      [0, 20],
+    ]) {
+      assert.deepStrictEqual(
+        await pixelAt(result.ctx, abs.x + x, abs.y + y),
+        [0, 0, 255],
+        `(${x}, ${y}) is the image's own`,
+      );
+    }
+    assert.deepStrictEqual(
+      await pixelAt(result.ctx, abs.x + 40, abs.y + 20),
+      [255, 255, 255],
+      'and past it nothing',
+    );
+  },
+);
+
+metric(
+  'a box that preserves 3D and shows the back it hides draws what it holds, and nothing of its own',
+  async () => {
+    // CSS Transforms 2, 7: what a preserve-3d box holds is in its context,
+    // each with a back of its own, so only the box's own painting is
+    // turned away, as Chrome has it (WPT's css-transforms
+    // composited-under-rotateY-180deg-preserve-3d)
+    const { result } = await render(
+      PAGE +
+        '<div style="transform:rotateY(180deg);width:100px;height:100px;' +
+        'background:#ff0000;backface-visibility:hidden;' +
+        'transform-style:preserve-3d">' +
+        '<div style="width:50px;height:100px;background:#0000ff"></div>' +
+        '</div>',
+    );
+    await act();
+    // the child, mirrored to the right half; the box's red nowhere
+    await expectPixel(result.ctx, 75, 50, BLUE, { message: 'what it holds' });
+    await expectPixel(result.ctx, 25, 50, WHITE, { message: 'not its own' });
   },
 );

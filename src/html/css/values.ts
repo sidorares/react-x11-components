@@ -26,6 +26,7 @@ import {
   parseMath,
   parseMathFactor,
   parseMathNumber,
+  resolveDeferred,
 } from './calc.js';
 
 /** A length that layout may still have to resolve. */
@@ -39,7 +40,33 @@ export interface Pct {
   px?: number;
   /** In place of the two: `min()` or `max()` with a percentage among its
    *  arguments, which is a different sum at every base (`calc.ts`). */
-  of?: { max: boolean; args: Len[] };
+  of?: { max: boolean; args: Len[]; weights?: number[]; text?: string };
+}
+
+/**
+ * A calculation with a percentage in a number it makes, `calc(100% /
+ * round(100% / 100px))`, kept as its text with every other length written
+ * in device pixels (`resolveDeferred`), where it comes to a length against
+ * a base: null where it does not.
+ */
+function deferredLength(
+  value: string,
+  px: (token: string) => number | null,
+): Len | null {
+  let failed = false;
+  const text = value.replace(
+    /([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)([a-z]+)(?![\w(])/gi,
+    (token) => {
+      const n = px(token);
+      if (n === null) failed = true;
+      return `${n}px`;
+    },
+  );
+  if (failed) return null;
+  return resolveDeferred(text, 400) !== null &&
+    resolveDeferred(text, 100) !== null
+    ? { pct: 0, of: { max: false, args: [], text } }
+    : null;
 }
 
 export const AUTO = 'auto';
@@ -88,7 +115,20 @@ function ofBase(len: Pct, base: number): number {
   return (len.pct / 100) * base + (len.px ?? 0);
 }
 
-function compared(of: { max: boolean; args: Len[] }, base: number): number {
+function compared(
+  of: { max: boolean; args: Len[]; weights?: number[]; text?: string },
+  base: number,
+): number {
+  // a calculation a percentage made a number in, against the base
+  if (of.text !== undefined) return resolveDeferred(of.text, base) ?? 0;
+  // a weighted sum, which an interpolation makes of two (`mix`)
+  if (of.weights) {
+    let sum = 0;
+    for (let i = 0; i < of.args.length; i += 1) {
+      sum += (of.weights[i] ?? 0) * resolve(of.args[i], base);
+    }
+    return sum;
+  }
   let out = of.max ? -Infinity : Infinity;
   for (const arg of of.args) {
     const v = resolve(arg, base);
@@ -290,10 +330,11 @@ export function parseLength(
   if (!m) {
     // `calc()` and its kin, down to pixels and a percentage (CSS Values 4 10)
     if (!MATH.test(v)) return null;
-    return parseMath(v, (token) => {
+    const px = (token: string): number | null => {
       const len = parseLength(token, ctx);
       return typeof len === 'number' ? len : null;
-    });
+    };
+    return parseMath(v, px) ?? (v.includes('%') ? deferredLength(v, px) : null);
   }
   const n = Number(m[1]);
   const unit =
@@ -649,6 +690,44 @@ export function colorEnd(style: Record<string, unknown>, key: string): unknown {
   // any colour does (CSS Color 4, 12.3): kept as null, its initial value,
   // it ran to nothing and no transition started from it
   if (value === null && key === 'backgroundColor') return 'rgba(0, 0, 0, 0)';
+  // a corner's radii down are its radii across where it says none, which
+  // runs against an elliptical corner as those numbers (WPT's
+  // border-radius-interpolation: `20px` to `10px 30px`)
+  if (value === null && key === 'borderRadiusY') return style.borderRadius;
+  // a shadow in `currentColor` runs as the colour it is on the element,
+  // against a shadow of any other (WPT's box-shadow-interpolation): kept
+  // as the keyword, no colour mixed with it and the list went over whole
+  if (
+    key === 'boxShadow' &&
+    Array.isArray(value) &&
+    value.some((s: { color?: string }) => s.color === 'currentColor')
+  ) {
+    const ink = colorEnd(style, 'color');
+    return value.map((s: { color: string }) =>
+      s.color === 'currentColor' ? { ...s, color: ink } : s,
+    );
+  }
+  // `currentColor` runs as the colour it is on the element, the initial
+  // value of a border's colour among it: kept as the keyword it ran to
+  // nothing, and went over at the half-way point (WPT's
+  // border-color-interpolation)
+  if (value === 'currentColor' && key !== 'color') {
+    return colorEnd(style, 'color');
+  }
+  // a shadow whose colour is no legacy sRGB colour runs in Oklab, as a
+  // colour field's does (CSS Color 4, 12.4; WPT's box-shadow-
+  // interpolation, `color(srgb 0 0 0)` to white)
+  if (
+    key === 'boxShadow' &&
+    Array.isArray(value) &&
+    value.some((s: { source?: string }) => s.source)
+  ) {
+    return value.map((s: { color: string; source?: string }) =>
+      s.source && isModernColor(s.source)
+        ? { ...s, color: mixInOklab(s.source, s.source, 0) ?? s.color }
+        : s,
+    );
+  }
   const sourceKey = COLOR_SOURCES[key as keyof ComputedStyle];
   if (!sourceKey || typeof value !== 'string') return value;
   let text = liveSource(value, style[sourceKey] as string | null);
@@ -907,6 +986,9 @@ const STRETCHES: Readonly<Record<string, number>> = {
 export function parseStretch(
   value: string,
   keywordsOnly = false,
+  /** The element's units, which a length in a calculation is read in:
+   *  `calc(1% * tan(atan2(1em, 1px)))`. */
+  ctx?: UnitContext,
 ): number | null {
   const v = value.trim().toLowerCase();
   if (Object.hasOwn(STRETCHES, v)) return STRETCHES[v];
@@ -918,7 +1000,16 @@ export function parseStretch(
     // `calc(50% + 25%)`, which comes to a percentage and nothing more,
     // and below nought comes to nought, as a math function in a range
     // does (CSS Values 4, 10.12)
-    const len = parseMath(v, () => null);
+    const len = parseMath(
+      v,
+      () => null,
+      null,
+      ctx &&
+        ((token) => {
+          const l = parseLength(token, ctx);
+          return typeof l === 'number' ? l / ctx.scale : null;
+        }),
+    );
     if (len !== null && isPct(len) && !len.of && !len.px) {
       pct = Math.max(0, len.pct);
     }

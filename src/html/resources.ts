@@ -28,7 +28,7 @@ import {
   webpAnimation,
 } from './animated.js';
 import { readApng } from './apng.js';
-import type { DecodePng } from './apng.js';
+import { isJxl, jxlToPng } from './jxl.js';
 import { readAnimatedWebP } from './webp.js';
 import {
   crcsMended,
@@ -37,8 +37,10 @@ import {
   keyMasked,
 } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
-import type { DecodeStill } from './webp.js';
-import { p3ToSrgb, pngColourSpace } from './png-colour.js';
+import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from './png-colour.js';
+import { pngStills, webpStills } from './image-stills.js';
+import { jpegProfile, profileTransform } from './icc.js';
+import type { ColourTransform } from './icc.js';
 import {
   densityCorrected,
   exifResolution,
@@ -109,6 +111,15 @@ export interface ResourceRequest {
    *  such a document's: same-site with nothing, so with no cookie that is
    *  only a site's own, and `Origin: null` where it sends one. */
   opaqueOrigin?: boolean;
+  /** The document that asked is under `Cross-Origin-Embedder-Policy:
+   *  credentialless`, from its response: a host sends a `no-cors` request
+   *  of another origin with no cookies (HTML 7.1.4). */
+  credentialless?: boolean;
+  /** The document that asked is under `Cross-Origin-Embedder-Policy:
+   *  require-corp`: a `no-cors` response of another origin that names no
+   *  `Cross-Origin-Resource-Policy` is `same-origin`'s, and refused
+   *  (Fetch 3.7). */
+  requireCorp?: boolean;
   /** Its destination where its kind does not say it (Fetch, "request
    *  destination"): a worklet's module's, `audioworklet` or `paintworklet`,
    *  where a script's is `script`. What `Sec-Fetch-Dest` says. */
@@ -158,6 +169,8 @@ export type ResourceAsker = Pick<
   | 'client'
   | 'referrer'
   | 'opaqueOrigin'
+  | 'credentialless'
+  | 'requireCorp'
   | 'referrerPolicy'
   | 'nextHop'
   | 'timing'
@@ -331,6 +344,10 @@ interface Entry {
   /** Whether only a lazy image has asked for it, which holds no `load`
    *  (`request`'s `lazily`). */
   lazily?: boolean;
+  /** An image whose element went on to another source before it came,
+   *  which holds no `load` any more (HTML's "abort the image request")
+   *  until something asks for it again (`abandon`). */
+  abandoned?: boolean;
   /** Whether a paint asked for it as an image, a background's or a mask's:
    *  that it came to nothing is told, since a mask of an image that fails
    *  is drawn otherwise than one still on its way (`_fail`). */
@@ -449,9 +466,21 @@ export class ResourceStore {
   get pending(): number {
     let n = 0;
     for (const entry of this._entries.values()) {
-      if (entry.state === 'pending' && !entry.lazily) n += 1;
+      if (entry.state === 'pending' && !entry.lazily && !entry.abandoned) {
+        n += 1;
+      }
     }
     return n;
+  }
+
+  /** An image an `<img>` asked for that it no longer shows, and nothing
+   *  else waits on: still on its way, it holds the document's `load` no
+   *  more. Whatever else asked for it asks again, and holds it again. */
+  abandon(key: string): void {
+    const entry = this._entries.get(key);
+    if (entry?.state === 'pending' && entry.asked === 'image') {
+      entry.abandoned = true;
+    }
   }
 
   private _done(key: string): void {
@@ -495,6 +524,7 @@ export class ResourceStore {
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
+      known.abandoned = false;
       if (!request.speculative) known.quiet = false;
       if (paintOnly && request.kind === 'image') known.paints = true;
       if (!request.speculative) notePainter(known, request.element);
@@ -718,7 +748,7 @@ export class ResourceStore {
     }
     // and the space its samples are in, which a PNG's `cICP` names
     const space = pngColourSpace(result.bytes);
-    const decoded = decodeImage(result.bytes);
+    const decoded = profiled(decodeImage(result.bytes), result.bytes, space);
     if (isPromise(decoded)) {
       const take = (image: ImageLike): void => {
         const turned = turnedBy(inSrgb(image, space), unturned);
@@ -1226,66 +1256,6 @@ function animatedImage(
   }
 }
 
-let stills: Promise<DecodeStill> | null = null;
-
-/** image-in-browser's WebP decoder, for one frame at a time (`stillOf`):
- *  straight RGBA, or null for a frame that does not decode. */
-function webpStills(): Promise<DecodeStill> {
-  stills ??= import('image-in-browser/lib/src/formats/webp-decoder.js').then(
-    ({ WebPDecoder }) =>
-      (bytes: Uint8Array) => {
-        try {
-          const decoded = new WebPDecoder().decode({ bytes, frameIndex: 0 });
-          if (!decoded) return null;
-          const { width, height } = decoded;
-          // order 0 is ChannelOrder.rgba
-          const data = decoded.getBytes({ order: 0 });
-          return data.length === width * height * 4
-            ? { width, height, data }
-            : null;
-        } catch {
-          return null;
-        }
-      },
-  );
-  return stills;
-}
-
-let pngs: Promise<DecodePng> | null = null;
-
-/** image-in-browser's PNG decoder, for one frame of an animated PNG at a
- *  time (`apng.ts`): straight RGBA, or null for a frame that does not
- *  decode. A frame of a palette, of grey or of 16 bits is converted to
- *  8-bit RGBA, its palette's transparency kept. */
-function pngStills(): Promise<DecodePng> {
-  pngs ??= import('image-in-browser/lib/src/formats/png-decoder.js').then(
-    ({ PngDecoder }) =>
-      (bytes: Uint8Array) => {
-        try {
-          const decoded = new PngDecoder().decode({ bytes });
-          if (!decoded) return null;
-          // format 3 is Format.uint8; order 0 is ChannelOrder.rgba
-          const rgba =
-            decoded.format === 3 &&
-            decoded.numChannels === 4 &&
-            !decoded.hasPalette
-              ? decoded
-              : decoded.convert({ format: 3, numChannels: 4, alpha: 255 });
-          const { width, height } = rgba;
-          const data = rgba.getBytes({ order: 0 });
-          if (data.length !== width * height * 4) return null;
-          // a frame is in the space the file's `cICP` names, which every
-          // frame's still carries (`stillOf`)
-          if (pngColourSpace(bytes)) p3ToSrgb(data);
-          return { width, height, data };
-        } catch {
-          return null;
-        }
-      },
-  );
-  return pngs;
-}
-
 /**
  * Decode image bytes: a GIF here, its one frame (`gif.ts`) handed to ntk's
  * `Image` as the RGBA it takes; anything else through `decodeImageBytes`,
@@ -1316,6 +1286,14 @@ function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
         width: gif.width,
         height: gif.height,
         data: canvas.at(0),
+      });
+    }
+    // a JPEG XL, as the PNG its decoder makes of it (`jxl.ts`)
+    if (isJxl(bytes)) {
+      return jxlToPng(bytes).then((png) => {
+        const image = decodeImage(png);
+        if (!image) throw new Error('a JPEG XL no decoder here reads');
+        return image;
       });
     }
     // a BMP, which the ladder reads only under Bun (`bmp.ts`)
@@ -1410,6 +1388,46 @@ export const imageDecoder = {
  *  orientation turned it: made once an image. */
 const AS_STORED = new WeakMap<object, unknown>();
 
+/** A decoded image's pixels in Display P3, on the image, where its file
+ *  tagged colours past sRGB that making them sRGB's clipped (`toSrgb`):
+ *  what a display-p3 canvas draws it from. None for any other image, which
+ *  the sRGB pixels say all of. A registered symbol and not a `WeakMap`:
+ *  this module is evaluated twice in a process that runs a page's scripts,
+ *  and the image one copy decodes is read through the other. */
+const WIDE = Symbol.for('@react-x11/components/html wide pixels');
+
+function setWide(image: unknown, wide: Uint8ClampedArray): void {
+  try {
+    Object.defineProperty(image as object, WIDE, {
+      value: wide,
+      configurable: true,
+    });
+  } catch {}
+}
+
+/** What `setWide` put on an image, by the image as decoded. */
+export function wideOf(image: unknown): Uint8ClampedArray | null {
+  return image && typeof image === 'object'
+    ? ((image as { [WIDE]?: Uint8ClampedArray })[WIDE] ?? null)
+    : null;
+}
+
+/** RGBA moved pixel by pixel to `places`, or to the places they come from
+ *  where `back`. */
+function placed(
+  from: Uint8Array | Uint8ClampedArray,
+  places: Uint32Array,
+  back: boolean,
+): Uint8ClampedArray {
+  const stored = new Uint32Array(from.buffer, from.byteOffset, places.length);
+  const data = new Uint8ClampedArray(from.length);
+  const pixels = new Uint32Array(data.buffer);
+  if (back)
+    for (let i = 0; i < places.length; i += 1) pixels[i] = stored[places[i]];
+  else for (let i = 0; i < places.length; i += 1) pixels[places[i]] = stored[i];
+  return data;
+}
+
 /** An image's pixels, where they are ours to read: a native image's are
  *  not. */
 interface Raster {
@@ -1497,26 +1515,67 @@ function asStored(image: unknown, orientation: number): unknown {
   const side = orientation >= 5;
   const width = side ? raster.height : raster.width;
   const height = side ? raster.width : raster.height;
-  const from = raster.data;
-  const turned = new Uint32Array(from.buffer, from.byteOffset, width * height);
-  const data = new Uint8ClampedArray(from.length);
-  const pixels = new Uint32Array(data.buffer);
   const places = turnedPlaces(orientation, width, height);
-  for (let i = 0; i < places.length; i += 1) pixels[i] = turned[places[i]];
+  const data = placed(raster.data, places, true);
   try {
     out = new raster.constructor({ width, height, data });
   } catch {
     out = image;
   }
+  const wide = wideOf(raster);
+  if (wide && out !== image) setWide(out, placed(wide, places, true));
   AS_STORED.set(raster, out);
   return out;
+}
+
+/**
+ * A decoded image whose samples are made sRGB's by the ICC profile its file
+ * embeds (`icc.ts`), in place, as it lands: a JPEG's at once, and a PNG's
+ * once its `iCCP` is inflated, which makes the decode a promise. The image
+ * as decoded where its file has no profile, names a `cICP` (`inSrgb`), or
+ * has one that comes to sRGB.
+ */
+function profiled(
+  decoded: ImageLike | Promise<ImageLike> | null,
+  bytes: Uint8Array,
+  space: 'display-p3' | null,
+): ImageLike | Promise<ImageLike> | null {
+  if (!decoded || space) return decoded;
+  const apply = (image: ImageLike, t: ColourTransform | null): ImageLike => {
+    const raster = t ? rasterOf(image) : null;
+    const wide = raster ? toSrgb(raster.data, t!, true) : null;
+    if (wide) setWide(image, wide);
+    return image;
+  };
+  const jpeg = jpegProfile(bytes);
+  if (jpeg) {
+    const t = profileTransform(jpeg);
+    if (!t) return decoded;
+    return isPromise(decoded)
+      ? decoded.then((i) => apply(i, t))
+      : apply(decoded, t);
+  }
+  const compressed = pngProfile(bytes);
+  if (!compressed) return decoded;
+  return (async () => {
+    const image = await decoded;
+    const inflate = await partialInflate();
+    let t: ColourTransform | null = null;
+    try {
+      t = inflate ? profileTransform(inflate(compressed)) : null;
+    } catch {
+      t = null;
+    }
+    return apply(image, t);
+  })();
 }
 
 /** A decoded image's samples made sRGB's where its file names another
  *  space (`png-colour.ts`), in place: the image was made for this. */
 function inSrgb(image: ImageLike, space: 'display-p3' | null): ImageLike {
   const raster = space ? rasterOf(image) : null;
-  if (raster) p3ToSrgb(raster.data);
+  const wide = raster ? p3ToSrgb(raster.data, true) : null;
+  if (wide) setWide(image, wide);
   return image;
 }
 
@@ -1530,12 +1589,8 @@ function turnedBy(image: ImageLike, orientation: number): ImageLike {
   const raster = rasterOf(image);
   if (!raster || !(orientation > 1)) return image;
   const { width, height } = raster;
-  const from = raster.data;
-  const stored = new Uint32Array(from.buffer, from.byteOffset, width * height);
-  const data = new Uint8ClampedArray(from.length);
-  const pixels = new Uint32Array(data.buffer);
   const places = turnedPlaces(orientation, width, height);
-  for (let i = 0; i < places.length; i += 1) pixels[places[i]] = stored[i];
+  const data = placed(raster.data, places, false);
   const side = orientation >= 5;
   try {
     const out = new raster.constructor({
@@ -1543,6 +1598,8 @@ function turnedBy(image: ImageLike, orientation: number): ImageLike {
       height: side ? width : height,
       data,
     }) as ImageLike;
+    const wide = wideOf(raster);
+    if (wide) setWide(out, placed(wide, places, false));
     AS_STORED.set(out as object, image);
     return out;
   } catch {

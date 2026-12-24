@@ -75,11 +75,48 @@ export function parseMath(
   /** How a length is read where the caller's dimension is not one, as a
    *  time's is: `calc(1s * sign(1em - 16px))`. */
   lengths?: (token: string) => number | null,
+  /** What an infinity comes to: the largest length, or the caller's, as a
+   *  time's is (`TIME_LARGEST`). */
+  largest = LARGEST,
 ): Len | null {
   const term = parseTerm(value, dimension, false, angular, lengths);
   if (!term || !isLength(term)) return null;
-  return toLen(term);
+  return toLen(term, largest);
 }
+
+/**
+ * A calculation a percentage is in where a number is made of it, `calc(100%
+ * / round(100% / 100px))`, as it comes to against `base`: which no sum of a
+ * percentage and a length says, so it is kept as its text (`Pct.of.text`),
+ * every other length in it already pixels, and worked out where layout
+ * knows the base (CSS Values 4, 10.9). Null where it is no length.
+ */
+export function resolveDeferred(text: string, base: number): number | null {
+  const term = parseTerm(
+    text,
+    (token) => {
+      const m = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(px|%)$/i.exec(token);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return m[2] === '%' ? (base * n) / 100 : n;
+    },
+    true,
+  );
+  if (!term || !isLength(term)) return null;
+  return pixelsOf(term);
+}
+
+/** A term every percentage of which is pixels already, as pixels. */
+function pixelsOf(term: Term): number {
+  if (term.kind === 'linear') return censor(term.px);
+  const values = term.args.map(pixelsOf);
+  return term.max ? Math.max(...values) : Math.min(...values);
+}
+
+/** What a time's infinity comes to, in milliseconds: past a million
+ *  seconds, as the engines hold one (WPT's calc-infinity-nan-computed),
+ *  where the largest length, 33,554 seconds, cut it short. */
+export const TIME_LARGEST = 1e12;
 
 /** A math function's value as a number (`calc(1 + 0.5)`), or null. A
  *  length in it in an absolute unit is one over another such
@@ -226,18 +263,18 @@ function isLength(term: Term): boolean {
     : true;
 }
 
-function toLen(term: Term): Len | null {
+function toLen(term: Term, largest = LARGEST): Len | null {
   if (term.kind === 'compare') {
     const args: Len[] = [];
     for (const arg of term.args) {
-      const len = toLen(arg);
+      const len = toLen(arg, largest);
       if (len === null) return null;
       args.push(len);
     }
     return { pct: 0, of: { max: term.max, args } };
   }
-  if (!term.hasPct) return censor(term.px);
-  return { pct: censor(term.pct), px: censor(term.px) };
+  if (!term.hasPct) return censor(term.px, largest);
+  return { pct: censor(term.pct, largest), px: censor(term.px, largest) };
 }
 
 const NUMBER = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?/;
@@ -848,6 +885,13 @@ function scale(term: Term, k: number): Term {
  *  is among them, and a comparison for layout where one is. */
 function compare(args: Term[], max: boolean): Term | null {
   if (args.some((a) => !sameType(a, args[0]))) return null;
+  // NaN among them is what the comparison comes to, a percentage beside it
+  // or not (CSS Values 4, 10.9): `max(50%, NaN * 1px)` is 0 as it is used,
+  // where the NaN was taken for nothing and the percentage won
+  const nan = args.find(
+    (a) => a.kind === 'linear' && !a.hasPct && Number.isNaN(a.px),
+  );
+  if (nan) return nan;
   if (args.every((a) => a.kind === 'linear' && !a.hasPct)) {
     const values = args.map((a) => (a as Linear).px);
     return like(

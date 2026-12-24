@@ -15,6 +15,9 @@
 // a `gAMA`, a `cHRM` and an `sRGB` (11.3.2.6), none of which is read here,
 // so an image with both is converted by its `cICP` alone.
 
+import { srgbLinear } from './icc.js';
+import type { ColourTransform } from './icc.js';
+
 /** The space a PNG's samples are in where that is not sRGB and they can be
  *  made sRGB's (`p3ToSrgb`): null for every other PNG, and for bytes that are
  *  no PNG. Only the chunks before the image data are read. */
@@ -55,7 +58,8 @@ const P3_TO_SRGB = [
   1.0982736001409663,
 ];
 
-let linear: Float64Array | null = null;
+/** Display P3's samples as `toSrgb` makes them sRGB's. */
+let p3: ColourTransform | null = null;
 
 function encode(x: number): number {
   const v = x <= 0 ? 0 : x >= 1 ? 1 : x;
@@ -64,43 +68,136 @@ function encode(x: number): number {
   );
 }
 
+/** Linear sRGB to linear Display P3: `P3_TO_SRGB`'s inverse. */
+const SRGB_TO_P3 = [
+  0.8224621208803329, 0.17753787911966717, 0, 0.033194198850176386,
+  0.9668058011498235, 0, 0.017082630655418535, 0.07239744066396332,
+  0.9105199286806182,
+];
+
+/** How far past sRGB's gamut a linear sample has to be for its clipping to
+ *  move it: half a level at the bottom of the curve, less at its top. */
+const PAST = 0.5 / 255 / 12.92;
+
 /**
  * Straight RGBA whose colours are Display P3's made sRGB's, in place, each
- * clipped to sRGB. Its alpha is left as it is. A colour is worked out once
- * however many pixels have it, which is most of an image's pixels.
+ * clipped to sRGB. Its alpha is left as it is. With `wide`, the colours as
+ * they were where clipping moved one (what `toSrgb` answers).
  */
-export function p3ToSrgb(data: Uint8Array | Uint8ClampedArray): void {
-  if (!linear) {
-    linear = new Float64Array(256);
-    for (let i = 0; i < 256; i += 1) {
-      const x = i / 255;
-      linear[i] = x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
-    }
-  }
-  const lin = linear;
-  const m = P3_TO_SRGB;
+export function p3ToSrgb(
+  data: Uint8Array | Uint8ClampedArray,
+  wide = false,
+): Uint8ClampedArray | null {
+  const kept = wide ? new Uint8ClampedArray(data) : null;
+  const lin = srgbLinear();
+  p3 ??= { curves: [lin, lin, lin], matrix: P3_TO_SRGB };
+  return toSrgb(data, p3, wide) ? kept : null;
+}
+
+/**
+ * Straight RGBA made sRGB's by a transform, in place, each colour clipped
+ * to sRGB. Its alpha is left as it is. A colour is worked out once however
+ * many pixels have it, which is most of an image's pixels.
+ *
+ * With `wide`, the same colours in Display P3 (each clipped to it) where
+ * clipping to sRGB moved one, which a display-p3 canvas draws the image
+ * from (HTML 4.12.5.1.14 converts an image to the canvas's space, and
+ * through sRGB that is the clipped colour); null where none was moved, as
+ * the sRGB pixels then come to the same.
+ */
+export function toSrgb(
+  data: Uint8Array | Uint8ClampedArray,
+  transform: ColourTransform,
+  wide = false,
+): Uint8ClampedArray | null {
+  const [lr, lg, lb] = transform.curves;
+  const m = transform.matrix;
+  const n = SRGB_TO_P3;
   const seen = new Map<number, number>();
+  const seenWide = wide ? new Map<number, number>() : null;
+  const p3 = wide ? new Uint8ClampedArray(data.length) : null;
+  let clipped = false;
   let lastKey = -1;
   let last = 0;
+  let lastWide = 0;
   for (let i = 0; i + 3 < data.length; i += 4) {
     const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
     if (key !== lastKey) {
       let out = seen.get(key);
-      if (out === undefined) {
-        const r = lin[data[i]];
-        const g = lin[data[i + 1]];
-        const b = lin[data[i + 2]];
-        out =
-          (encode(m[0] * r + m[1] * g + m[2] * b) << 16) |
-          (encode(m[3] * r + m[4] * g + m[5] * b) << 8) |
-          encode(m[6] * r + m[7] * g + m[8] * b);
+      let outWide = seenWide?.get(key);
+      if (out === undefined || (seenWide && outWide === undefined)) {
+        const r = lr[data[i]];
+        const g = lg[data[i + 1]];
+        const b = lb[data[i + 2]];
+        const sr = m[0] * r + m[1] * g + m[2] * b;
+        const sg = m[3] * r + m[4] * g + m[5] * b;
+        const sb = m[6] * r + m[7] * g + m[8] * b;
+        out = (encode(sr) << 16) | (encode(sg) << 8) | encode(sb);
         if (seen.size < 1 << 16) seen.set(key, out);
+        if (seenWide) {
+          if (
+            sr < -PAST ||
+            sg < -PAST ||
+            sb < -PAST ||
+            sr > 1 + PAST ||
+            sg > 1 + PAST ||
+            sb > 1 + PAST
+          ) {
+            clipped = true;
+          }
+          outWide =
+            (encode(n[0] * sr + n[1] * sg + n[2] * sb) << 16) |
+            (encode(n[3] * sr + n[4] * sg + n[5] * sb) << 8) |
+            encode(n[6] * sr + n[7] * sg + n[8] * sb);
+          if (seenWide.size < 1 << 16) seenWide.set(key, outWide);
+        }
       }
       lastKey = key;
       last = out;
+      lastWide = outWide ?? 0;
+    }
+    if (p3) {
+      p3[i] = lastWide >> 16;
+      p3[i + 1] = (lastWide >> 8) & 0xff;
+      p3[i + 2] = lastWide & 0xff;
+      p3[i + 3] = data[i + 3];
     }
     data[i] = last >> 16;
     data[i + 1] = (last >> 8) & 0xff;
     data[i + 2] = last & 0xff;
   }
+  return clipped ? p3 : null;
+}
+
+/**
+ * A PNG's `iCCP` profile, still compressed, as its chunk holds it: null
+ * where it has none before its image data, or a `cICP`, which wins over it
+ * (PNG 3, 11.3.2.6), or for bytes that are no PNG.
+ */
+export function pngProfile(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 33 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return null;
+  let profile: Uint8Array | null = null;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const length =
+      ((bytes[at] << 24) |
+        (bytes[at + 1] << 16) |
+        (bytes[at + 2] << 8) |
+        bytes[at + 3]) >>>
+      0;
+    const name = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (name === 'IDAT' || name === 'IEND') break;
+    const body = at + 8;
+    if (body + length > bytes.length) return null;
+    if (name === 'cICP') return null;
+    if (name === 'iCCP' && !profile) {
+      // a name of up to 79 bytes, its NUL, and the compression method,
+      // which is deflate's alone
+      const nul = bytes.subarray(body, body + Math.min(length, 81)).indexOf(0);
+      if (nul > 0 && bytes[body + nul + 1] === 0) {
+        profile = bytes.subarray(body + nul + 2, body + length);
+      }
+    }
+    at = body + length + 4;
+  }
+  return profile;
 }

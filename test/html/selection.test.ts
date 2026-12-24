@@ -22,6 +22,7 @@ import {
   h,
   linesOf,
   metric,
+  pixelsIn,
   render,
   scriptedPage,
   textRunsOf,
@@ -916,6 +917,44 @@ metric(
 );
 
 metric(
+  "what a page selects of a drawing's text is painted in its ::selection's fill",
+  async () => {
+    // a drawing's text is in no line of the document's, so the selection's
+    // places in the text said nothing of it, and it was drawn as it was
+    // (css-pseudo/svg-text-selection-002, -fill-only, textpath-selection-011)
+    const page = await scriptedPage(
+      '<style>::selection{background-color:transparent}text::selection{color:#00ff00}</style>' +
+        '<svg width="100" height="40"><text id="t" x="0" y="30" fill="#ff0000" font-size="40">WW</text></svg>' +
+        '<script>getSelection().selectAllChildren(document.getElementById("t"));' +
+        'console.log("selected");</script>',
+    );
+    await page.until('selected');
+    const colours = async () => {
+      const data = await pixelsIn(page.result.ctx, {
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+      });
+      let red = 0;
+      let green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 60) red += 1;
+        if (data[i + 1] > 200 && data[i] < 60) green += 1;
+      }
+      return { red, green };
+    };
+    let seen = await colours();
+    for (let tries = 0; tries < 50 && !(seen.green && !seen.red); tries += 1) {
+      await new Promise((go) => setTimeout(go, 20));
+      seen = await colours();
+    }
+    assert.ok(seen.green > 0, `green glyphs: ${JSON.stringify(seen)}`);
+    assert.strictEqual(seen.red, 0, 'no red');
+  },
+);
+
+metric(
   'a selection a page makes in the task it attaches a shadow root is drawn over what the shadow tree holds',
   async () => {
     // the points are made the document's text where they are drawn, and
@@ -1325,5 +1364,23 @@ metric(
       'TypeError',
     ]);
     page.result.unmount();
+  },
+);
+
+metric(
+  'a press on a button starts no selection, and one on text beside it does',
+  async () => {
+    // Blink starts none from a button, and leaves the selection where it was
+    // (WPT's user-select-button and inert-with-fullscreen-element)
+    const { node } = await render(
+      '<p style="margin:0">some text</p><button id="b">press</button>',
+      400,
+    );
+    const el = view(node);
+    const b = boxOf(el, 'b');
+    const at = (x: number, y: number) =>
+      el.startsSelectionAt(el.abs.x + x, el.abs.y + y);
+    assert.strictEqual(at(b.x + b.width / 2, b.y + b.height / 2), false);
+    assert.strictEqual(at(10, 8), true);
   },
 );

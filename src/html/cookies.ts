@@ -84,6 +84,14 @@ export interface CookieContext {
   topLevel?: boolean;
   /** Its method. Default `GET`. */
   method?: string;
+  /** The top-level document's address, which a rule `blockThirdParty`
+   *  makes names as its embedding origin. */
+  top?: string | null;
+  /** Whether the document the request is made for has storage access
+   *  (Storage Access API 3.1, its window's has storage access flag): its
+   *  unpartitioned cookies go with a cross-site request of its own where
+   *  the jar blocks another site's. */
+  storageAccess?: boolean;
 }
 
 /** A cookie as `cookieStore` hands it to a page (Cookie Store API,
@@ -107,10 +115,25 @@ export interface CookieListItem {
  * is held back from another site's frame (6265bis 5.2).
  */
 export interface HtmlDocumentCookies {
-  documentCookie(url: string, top: string | null): string;
-  setDocumentCookie(url: string, text: string, top: string | null): void;
-  list(url: string, top: string | null, name?: string): CookieListItem[];
-  setFromInit(url: string, init: CookieInit, top: string | null): boolean;
+  documentCookie(url: string, top: string | null, access?: boolean): string;
+  setDocumentCookie(
+    url: string,
+    text: string,
+    top: string | null,
+    access?: boolean,
+  ): void;
+  list(
+    url: string,
+    top: string | null,
+    name?: string,
+    access?: boolean,
+  ): CookieListItem[];
+  setFromInit(
+    url: string,
+    init: CookieInit,
+    top: string | null,
+    access?: boolean,
+  ): boolean;
   /** Told of each change to the cookies a document at `url` could read,
    *  whoever made it (Cookie Store API, "process cookie changes"): those
    *  set and those gone. Answers what stops it. Absent, no document hears
@@ -209,6 +232,15 @@ interface Target {
   /** Whether a `Secure` cookie may be sent to it and set by it: `https:`,
    *  or a loopback host (Secure Contexts, "potentially trustworthy"). */
   secure: boolean;
+}
+
+/** The origin of a URL, as `URL.origin` writes it, or null. */
+function originOfUrl(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
 }
 
 function targetOf(url: string): Target | null {
@@ -440,7 +472,14 @@ export function parseSetCookie(
 export class CookieJar implements HtmlDocumentCookies {
   private readonly _store: HtmlCookieStore;
   private _publicSuffix: PublicSuffix;
-  private readonly _thirdParty: boolean;
+  /** Whether another site's request sends and sets cookies, by default
+   *  and by the rules `setThirdParty` made, the last that matches first. */
+  private _thirdParty: boolean;
+  private _thirdPartyRules: {
+    origin: string;
+    embedding: string;
+    allowed: boolean;
+  }[] = [];
   private readonly _now: () => number;
   /** The cookies, by domain. */
   private _byDomain = new Map<string, HtmlCookie[]>();
@@ -554,8 +593,8 @@ export class CookieJar implements HtmlDocumentCookies {
     return this.watch((changed, deleted) => {
       const target = targetOf(url);
       if (!target) return;
-      const context = { http: false, sameSite: this.sameSite(url, top) };
-      if (!context.sameSite && !this._thirdParty) return;
+      const context = { http: false, sameSite: this.sameSite(url, top), top };
+      if (!context.sameSite && !this._crossSiteAllowed(url, context)) return;
       const now = this._now();
       const gone = new Set(deleted.map(cookieKey));
       const set: CookieListItem[] = [];
@@ -629,28 +668,88 @@ export class CookieJar implements HtmlDocumentCookies {
 
   /** `document.cookie` read by a document at `url`, under the top-level
    *  document at `top`: its cookies but the `HttpOnly` ones (HTML 3.1.3). */
-  documentCookie(url: string, top: string | null): string {
-    return this.header(url, { http: false, sameSite: this.sameSite(url, top) });
+  documentCookie(url: string, top: string | null, access = false): string {
+    return this.header(url, this._scriptContext(url, top, access));
   }
 
   /** `document.cookie` written by a document at `url`. */
-  setDocumentCookie(url: string, text: string, top: string | null): void {
-    this.store(url, [text], { http: false, sameSite: this.sameSite(url, top) });
+  setDocumentCookie(
+    url: string,
+    text: string,
+    top: string | null,
+    access = false,
+  ): void {
+    this.store(url, [text], this._scriptContext(url, top, access));
+  }
+
+  /** What a script's read or write is to the jar: of a document at `url`
+   *  under the top-level document at `top`, with storage access or not. */
+  private _scriptContext(
+    url: string,
+    top: string | null,
+    access: boolean,
+  ): CookieContext {
+    return {
+      http: false,
+      sameSite: this.sameSite(url, top),
+      top,
+      storageAccess: access,
+    };
+  }
+
+  /**
+   * Block or allow another site's cookies (WebDriver's set storage access,
+   * `test_driver.set_storage_access`): for a request to `origin` under a
+   * top-level document of `embedding`, either `*` for any. A later rule
+   * goes before an earlier, and the jar's own default after them all.
+   */
+  setThirdParty(allowed: boolean, origin = '*', embedding = '*'): void {
+    if (origin === '*' && embedding === '*') {
+      this._thirdPartyRules = [];
+      this._thirdParty = allowed;
+      return;
+    }
+    this._thirdPartyRules.unshift({ origin, embedding, allowed });
+  }
+
+  /** Whether a request that is not same-site with its top-level document
+   *  may send and set cookies: by the rules, else the default, and always
+   *  where its document has storage access. */
+  private _crossSiteAllowed(url: string, context: CookieContext): boolean {
+    if (context.storageAccess) return true;
+    if (this._thirdPartyRules.length) {
+      const origin = originOfUrl(url);
+      const embedding = context.top ? originOfUrl(context.top) : null;
+      for (const rule of this._thirdPartyRules) {
+        if (rule.origin !== '*' && rule.origin !== origin) continue;
+        if (rule.embedding !== '*' && rule.embedding !== embedding) continue;
+        return rule.allowed;
+      }
+    }
+    return this._thirdParty;
   }
 
   /** The cookies `cookieStore` lists for a document or worker at `url`,
    *  all of them or those named `name`. */
-  list(url: string, top: string | null, name?: string): CookieListItem[] {
-    const sameSite = this.sameSite(url, top);
-    return this._retrieve(url, { http: false, sameSite })
+  list(
+    url: string,
+    top: string | null,
+    name?: string,
+    access = false,
+  ): CookieListItem[] {
+    return this._retrieve(url, this._scriptContext(url, top, access))
       .filter((c) => name === undefined || c.name === name)
       .map(listItem);
   }
 
   /** `cookieStore.set`, by its `CookieInit` (Cookie Store API, "set a
    *  cookie"): whether it was stored. */
-  setFromInit(url: string, init: CookieInit, top: string | null): boolean {
-    const sameSite = this.sameSite(url, top);
+  setFromInit(
+    url: string,
+    init: CookieInit,
+    top: string | null,
+    access = false,
+  ): boolean {
     const target = targetOf(url);
     if (!target) return false;
     let text = `${init.name}=${init.value}`;
@@ -662,7 +761,7 @@ export class CookieJar implements HtmlDocumentCookies {
     text += `; SameSite=${init.sameSite ?? 'strict'}`;
     if (target.secure) text += '; Secure';
     this._fresh();
-    const made = this._set(url, text, { http: false, sameSite });
+    const made = this._set(url, text, this._scriptContext(url, top, access));
     this._evict();
     if (made && !this._unchanged) {
       this._tell([made], expired(made, this._now()) ? [made] : []);
@@ -698,7 +797,11 @@ export class CookieJar implements HtmlDocumentCookies {
     this._unchanged = false;
     const target = targetOf(url);
     if (!target) return null;
-    if (!context.sameSite && !context.topLevel && !this._thirdParty) {
+    if (
+      !context.sameSite &&
+      !context.topLevel &&
+      !this._crossSiteAllowed(url, context)
+    ) {
       return null;
     }
     const now = this._now();
@@ -825,7 +928,13 @@ export class CookieJar implements HtmlDocumentCookies {
   private _retrieve(url: string, context: CookieContext): HtmlCookie[] {
     const target = targetOf(url);
     if (!target) return [];
-    if (!context.sameSite && !context.topLevel && !this._thirdParty) return [];
+    if (
+      !context.sameSite &&
+      !context.topLevel &&
+      !this._crossSiteAllowed(url, context)
+    ) {
+      return [];
+    }
     this._fresh();
     const now = this._now();
     const method = (context.method ?? 'GET').toUpperCase();

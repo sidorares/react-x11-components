@@ -19,6 +19,7 @@ import {
   topLayerOrder,
   flatParentOf,
 } from '../dom.js';
+import type { ShownCue } from '../dom.js';
 import { capturedAsNew } from '../transition.js';
 import {
   AUTO,
@@ -172,6 +173,8 @@ import type { Columns, SpannedRows } from './multicol.js';
 import {
   BOX_RAISES,
   Box,
+  CUE_BOXES,
+  CUE_REGIONS,
   CLAMP_ESCAPES,
   clampBox,
   CLAMP_CUT,
@@ -189,6 +192,7 @@ import {
   GENERATED_FROM,
   INLINE_OFFSETS,
   MOVED_OFF_LINES,
+  FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
   SHIFTED_LINES,
@@ -236,14 +240,18 @@ import {
   lineRuns,
   widestPiece,
   strutOf,
+  emphasisOf,
+  marksOf,
   uncutWidth,
   widestWord,
   breaksBetweenLetters,
   quirkLines,
   combinedMarkerRun,
+  advanceOf,
+  fontOf,
 } from './inline.js';
 import type { FontsLike, InlineOptions, InlineResult } from './inline.js';
-import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
+import { marginTrimOf } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -2152,6 +2160,12 @@ function layoutDocumentPass(
   if (body) STANDS_FOR_BODY.add(root);
   const own = standInHeight(tree, viewportHeight);
   if (own !== null && own.outer !== null) handPercentBase(root, own.inner);
+  // what a `<foreignObject>` holds is laid out in the object's rectangle,
+  // whose height its percentages are of, as Chromium has it (WPT's
+  // mask-clip-5: a `<div>` of `height: 100%` filled it)
+  else if (FOREIGN_ROOTS.has(root)) {
+    handPercentBase(root, Math.max(0, viewportHeight - root.verticalExtra));
+  }
   if (body || tree.impliedRoot) {
     // and is as wide as that element is, a block in a containing block the
     // viewport wide — the `<html>` implied around a body, with no edges
@@ -2245,6 +2259,15 @@ function layoutDocumentPass(
   // containing block's layout ends, and those a positioned box holds with
   // it — so an anchor is laid out before a box anchored to it that comes
   // first in the tree, as CSS Anchor Positioning 1, 2.3 has it acceptable
+  // the cues a video shows, against its content box, after the flow that
+  // placed it (WebVTT 7.2)
+  for (const video of tree.media) {
+    for (const child of video.children) {
+      if (CUE_BOXES.has(child) || CUE_REGIONS.has(child)) {
+        ctx.positioned.push({ box: child, containing: video });
+      }
+    }
+  }
   const finish = tree.anchors ? finishOrder(root) : null;
   if (finish) inFinishOrder(ctx.positioned, 0, finish);
   for (let i = 0; i < ctx.positioned.length; i += 1) {
@@ -2291,6 +2314,7 @@ function layoutDocumentPass(
       );
     }
   }
+  for (const video of tree.media) layoutCues(video, ctx);
   if (unseen) {
     UNSEEN.set(tree, unseen);
     if (!SET_ASIDE.has(tree)) {
@@ -3028,6 +3052,23 @@ function bottomOpen(box: Box): boolean {
         box.style.heightKeyword !== 'stretch')) &&
     (minHeight === AUTO || minHeight === 0) &&
     box.style.minHeightKeyword !== 'stretch'
+  );
+}
+
+/** Whether a list item's marker has a line to stand on: not where the item
+ *  has none, nor where its one line is a phantom one, of an empty inline
+ *  box, no height and nothing on it, which a marker makes a line in a
+ *  browser as it does for an empty item (WPT's css-pseudo/marker-font-
+ *  properties, whose item holds an empty `<span>`). */
+function markerHasLine(box: Box): boolean {
+  const first = firstLineIn(box);
+  if (!first) return false;
+  return !(
+    box.lines?.length === 1 &&
+    box.lines[0] === first &&
+    first.height === 0 &&
+    !first.texts.length &&
+    !first.atomics.length
   );
 }
 
@@ -4526,24 +4567,53 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   } else EMPTY_BASE_BASELINES.delete(base);
   let top = base.y;
   let bottom = base.y + base.height;
-  for (const annotation of ruby.annotations) {
-    const position = passiveValue(
-      annotation.style.passiveInherited,
-      'ruby-position',
-    );
+  for (let i = 0; i < ruby.annotations.length; i++) {
+    const annotation = ruby.annotations[i];
+    const position = ruby.positions[i];
     const below = position.includes('under');
-    const y = below ? under : over - annotation.height;
+    // an annotation's margins, borders and padding down the column take
+    // room there, as an interlinear annotation's box does (CSS Ruby 1,
+    // 3.3): its `<rt>` is an inline box in the holder, whose own edges
+    // down a line take none (WPT's interlinear-block-margin-box)
+    const { before, after } = blockEdgesOf(annotation);
+    const y = below ? under + before : over - annotation.height - after;
     translate(annotation, 0, y - annotation.y);
-    if (below) under += annotation.height;
-    else over -= annotation.height;
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y + annotation.height);
+    const extent = before + annotation.height + after;
+    if (below) under += extent;
+    else over -= extent;
+    top = Math.min(top, y - before);
+    bottom = Math.max(bottom, y + annotation.height + after);
   }
   const contentTop = column.y + column.borderTop + column.padTop;
   if (top !== contentTop) {
     for (const child of column.children) translate(child, 0, contentTop - top);
   }
   column.height = bottom - top + column.verticalExtra;
+}
+
+/** The margins, borders and padding an annotation's inline boxes have at
+ *  its top and its bottom: of the `<rt>` the holder holds, or of an `<rtc>`
+ *  and the `<rt>` in it. */
+function blockEdgesOf(annotation: Box): { before: number; after: number } {
+  let before = 0;
+  let after = 0;
+  for (let at: Box | undefined = annotation.children[0]; at;) {
+    if (at.kind !== 'inline') break;
+    // an inline box keeps no margins down its line, so they are read from
+    // its style, a percentage of the annotation's width
+    const width = annotation.contentWidth;
+    before +=
+      (resolveOrNull(at.style.marginTop, width) ?? 0) +
+      at.borderTop +
+      at.padTop;
+    after +=
+      (resolveOrNull(at.style.marginBottom, width) ?? 0) +
+      at.borderBottom +
+      at.padBottom;
+    if (at.style.rubyKind !== 'ruby-text-container') break;
+    at = at.children.find((child) => child.kind === 'inline');
+  }
+  return { before, after };
 }
 
 /**
@@ -5379,6 +5449,9 @@ function layoutBoxAt(
     : outerFloats;
   // the line a pass before gave a marker, which this one may not
   if (box.marker) box.lines = null;
+  // the floats there are before what the item holds is laid out: a marker
+  // with no line of the item's to stand before goes past those alone
+  const floatsBefore = floats?.count ?? 0;
   if (box.marker && ctx.fonts) {
     const room = markerRoom(box, box.marker, ctx.fonts);
     if (room) MARKER_ROOM.set(box, room);
@@ -5415,7 +5488,9 @@ function layoutBoxAt(
   // of its own face tall: an empty `<li>` is a line tall in a browser, and
   // an inline-block around one sits on its marker's baseline.
   let height = flow.height;
-  if (box.marker && ctx.fonts && !firstLineIn(box)) {
+  let markerFloats = Infinity;
+  if (box.marker && ctx.fonts && !markerHasLine(box)) {
+    markerFloats = floatsBefore;
     const own = strutOf(ctx.fonts, box.style);
     // as tall as the marker on it, as a first line with text is
     const room = MARKER_ROOM.get(box);
@@ -5493,7 +5568,7 @@ function layoutBoxAt(
     }
   } else {
     if (box.style.columns) forgetColumns(box);
-    finishHeight(box, withFloats);
+    finishHeight(box, emptyHostLine(box, withFloats, ctx.fonts));
   }
   // The margin that escaped through this box's bottom edge becomes part of
   // its own: the parent's flow loop reads `child.marginBottom` for the next
@@ -5505,7 +5580,7 @@ function layoutBoxAt(
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
   } else box.bottomStrut = null;
-  if (box.marker) layoutMarker(box, box.marker, ctx, floats);
+  if (box.marker) layoutMarker(box, box.marker, ctx, floats, markerFloats);
   if (isButtonBlock(box) || contentAlignment(box)) {
     BUTTON_CONTENT.set(box, { height: withFloats, down: 0 });
     centreButton(box);
@@ -5612,6 +5687,9 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   } else moveTo(frame, box.contentX + room, box.contentY);
   if (reflects(mode)) {
     reflectFrame(frame, room, translate, moveLine, establishesBFC);
+  } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
+    // what in it runs left to right is put back across within itself
+    reflectFrame(frame, room, translate, moveLine, establishesBFC, false);
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -5915,7 +5993,7 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   // containment, as under size containment (CSS Containment 3, 3.2): its
   // `contain-intrinsic` size that way, which is down the page here, is all
   // its content comes to, at its widest and its narrowest alike
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     const held = intrinsicContained(box, 'height') ?? 0;
     return clampHeight(box, held + box.verticalExtra) - box.verticalExtra;
   }
@@ -6710,6 +6788,11 @@ function layoutMarker(
   ctx: LayoutContext,
   /** The floats beside the item, whose line its marker is set before. */
   floats: FloatContext | null = null,
+  /** How many of them count: where the item has no line of its own, those
+   *  placed before what it holds, its own floats left out, as Chrome sets
+   *  the marker of a list item holding a float alone (WPT's
+   *  display-flow-root-list-item-001). */
+  counted = Infinity,
 ): void {
   const fonts = ctx.fonts;
   if (!fonts) return;
@@ -6727,7 +6810,7 @@ function layoutMarker(
       (style.direction === 'rtl'
         ? box.x + box.width + gap
         : box.x - gap - marker.image.width) +
-      markerPastFloats(box, first, marker.image.height, floats);
+      markerPastFloats(box, first, marker.image.height, floats, counted);
     return;
   }
   // in its own style where a `::marker` rule gives it one — the colour and
@@ -6741,15 +6824,13 @@ function layoutMarker(
       set.textFillColor === null
         ? set.color
         : inkColor(set.textFillColor, set.color),
-    ...(marker.style
-      ? {
-          weight: set.fontWeight,
-          style:
-            set.fontStyle === 'normal'
-              ? ('normal' as const)
-              : ('italic' as const),
-        }
-      : null),
+    // and its weight and slant, which a marker inherits from its item
+    // where no rule says otherwise: taken only from a rule of its own, a
+    // bold item's number was set regular (WPT's css-pseudo/marker-inherit-
+    // values)
+    weight: set.fontWeight,
+    style:
+      set.fontStyle === 'normal' ? ('normal' as const) : ('italic' as const),
   };
   // set in a line of the item's own height, so that where the item has no
   // line of its own the marker stands where its first would have been
@@ -6758,9 +6839,16 @@ function layoutMarker(
   // shaped with its features, its digits as wide as one another where no
   // rule of its own says how they are set (`MARKER_NUMERIC`)
   const features = featuresOf(set, marker.style ? undefined : MARKER_NUMERIC);
-  const plain = features
-    ? { text: marker.text, ...face, features }
-    : { text: marker.text, ...face };
+  // with its emphasis marks, which an outside one draws itself, as it is
+  // no part of a line (WPT's css-pseudo/marker-content-024)
+  const outside = style.listStylePosition !== 'inside';
+  const emphasis = outside ? emphasisOf(set) : null;
+  const plain = {
+    text: marker.text,
+    ...face,
+    ...(features ? { features } : {}),
+    ...(emphasis ? { emphasis } : {}),
+  };
   // combined, in a vertical item, into one upright cell its spaces are in,
   // which ends at the content's edge (CSS Writing Modes 4, 9.1)
   const combined =
@@ -6787,11 +6875,16 @@ function layoutMarker(
         set,
       )
     : plain;
-  const layout = fonts.layout([run], face, {
-    lineHeight: lineHeightMultiplier(fonts, style),
-    direction: style.direction,
-  });
+  const layout = fonts.layout(
+    combined ? [run] : tabbedMarker(run, set, fonts, face),
+    face,
+    {
+      lineHeight: lineHeightMultiplier(fonts, style),
+      direction: style.direction,
+    },
+  );
   marker.layout = layout;
+  marker.marks = emphasis ? marksOf(fonts, layout, 0) : null;
   // a space between it and the content — the one its style's suffix ends
   // in, or its own text's — in its own face: a line measures without the
   // spaces it ends in, and with a no-break space, which `content: "1.\a0"`
@@ -6834,8 +6927,51 @@ function layoutMarker(
       first,
       own?.height ?? style.fontSize,
       floats,
+      counted,
     );
   }
+}
+
+/**
+ * An outside marker's run with each tab in it a space spaced out to the next
+ * stop of its `tab-size`, as a line sets its tabs (`setTabs` in inline.ts),
+ * since no engine draws a tab: a marker's white space is `pre`, and its tabs
+ * were drawn as missing glyphs (WPT's css-pseudo/marker-tab-size). From the
+ * marker's start, which is its line's.
+ */
+function tabbedMarker(
+  run: TextRun,
+  set: ComputedStyle,
+  fonts: FontsLike,
+  face: Omit<TextRun, 'text'>,
+): TextRun[] {
+  const text = run.text;
+  if (!text.includes('\t')) return [run];
+  const font = fontOf(set);
+  const space =
+    advanceOf(fonts, font, ' ') + set.letterSpacing + set.wordSpacing;
+  const every = set.tabSizeIsLength ? set.tabSize : set.tabSize * space;
+  const half = advanceOf(fonts, font, '0') / 2;
+  const runs: TextRun[] = [];
+  let x = 0;
+  const pieces = text.split('\t');
+  pieces.forEach((piece, i) => {
+    if (piece) {
+      runs.push({ ...run, text: piece });
+      x += fonts.layout([{ ...run, text: piece }], face, {}).width;
+    }
+    if (i === pieces.length - 1) return;
+    // the next stop, or the one after where it is less than half a `0` on
+    let stop = every > 0 ? Math.ceil(x / every) * every : x + space;
+    if (every > 0 && stop - x < half) stop += every;
+    runs.push({
+      ...run,
+      text: ' ',
+      letterSpacing: (run.letterSpacing ?? 0) + Math.max(0, stop - x - space),
+    });
+    x = Math.max(stop, x + space);
+  });
+  return runs;
 }
 
 /**
@@ -6851,6 +6987,8 @@ function markerPastFloats(
   /** How tall the marker's line is where the item has none. */
   tall: number,
   floats: FloatContext | null,
+  /** How many of the floats, in the order they were placed, count. */
+  counted = Infinity,
 ): number {
   if (!floats) return 0;
   const top = first ? first.y : box.contentY;
@@ -6860,6 +6998,9 @@ function markerPastFloats(
     first ? first.height : tall,
     box.contentX,
     right,
+    false,
+    false,
+    counted,
   );
   return box.style.direction === 'rtl'
     ? band.right - right
@@ -7902,10 +8043,52 @@ function ratioMinimum(
  *  height it sets: what `vertical-align` moves in the cell (`table.ts`). */
 export const CELL_CONTENT = new WeakMap<Box, number>();
 
+/**
+ * An editing host with nothing in its flow is a line tall, its strut's, as
+ * Blink and Gecko give one a line for its caret (`HasLineIfEmpty`; WPT's
+ * css-ui/caret-shape-underscore-empty-001, where an empty `contenteditable`
+ * of a width and a background was no height and drew nothing).
+ */
+function emptyHostLine(
+  box: Box,
+  height: number,
+  fonts: FontsLike | null,
+): number {
+  const el = box.el;
+  if (height !== 0 || !el || !fonts || box.kind !== 'block') return height;
+  if (contained(box, CONTAIN_SIZE)) return height;
+  for (const child of box.children) {
+    if (!child.outOfFlow && !child.isFloat) return height;
+  }
+  if (!editingHost(el)) return height;
+  const strut = strutOf(fonts, box.style);
+  return strut.ascent + strut.descent;
+}
+
+/** Whether `contenteditable` makes an element editable, and not its
+ *  parent: an editing host (HTML 6.8.1). */
+function editingHost(el: Element): boolean {
+  const editable = (at: Element): boolean | null => {
+    const v = at.attribs?.contenteditable;
+    if (v === undefined) return null;
+    const value = v.trim().toLowerCase();
+    if (value === '' || value === 'true' || value === 'plaintext-only') {
+      return true;
+    }
+    return value === 'false' ? false : null;
+  };
+  if (editable(el) !== true) return false;
+  for (let at = el.parent; at && 'attribs' in at; at = at.parent) {
+    const v = editable(at as Element);
+    if (v !== null) return !v;
+  }
+  return true;
+}
+
 export function finishHeight(box: Box, contentHeight: number): void {
   // as though it held nothing, under size containment: but a grid's rows,
   // which are there with nothing in them (`emptyGrid`)
-  if (contained(box, CONTAIN_SIZE)) {
+  if (heightContained(box)) {
     contentHeight =
       intrinsicContained(box, 'height') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.height : undefined) ??
@@ -8959,7 +9142,7 @@ function exactInner(box: Box, fonts: FontsLike): number | null {
   // there with nothing in them. CodeMirror's layers are `contain: size`
   // boxes in its scroller's row, and refused, they had the scroller probed
   // at no width, which laid every line of the editor out a character a line
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     if (box.style.grid || box.style.columns !== 0) return null;
     return intrinsicContained(box, 'width') ?? 0;
   }
@@ -9035,7 +9218,7 @@ function exactContribution(
     style.lineClamp !== null ||
     style.columns !== 0 ||
     style.visibility === 'collapse' ||
-    (child.kind === 'replaced' && contained(child, CONTAIN_WIDTH)) ||
+    (child.kind === 'replaced' && widthContained(child)) ||
     (framed.any && FRAMES.has(child))
   ) {
     return null;
@@ -9655,7 +9838,7 @@ function flexItems(box: Box): boolean {
   return (
     (display === 'flex' || display === 'inline-flex') &&
     !box.style.grid &&
-    !contained(box, CONTAIN_WIDTH) &&
+    !widthContained(box) &&
     !(framed.any && FRAMES.has(box))
   );
 }
@@ -9722,7 +9905,13 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0
+    style.textIndent !== 0 ||
+    // `break-spaces` keeps its spaces where a line ends and breaks after
+    // each, so they hang nowhere, and the layout a block keeps has them as
+    // no-break spaces (`layoutBreakSpaces`), which read as one word: a
+    // table's cell read so was as wide as its whole text, and its table
+    // with it (WPT's ws-break-spaces-applies-to-006)
+    style.breakSpaces
   ) {
     return null;
   }
@@ -10032,7 +10221,7 @@ export function intrinsicWidth(
   // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2) —
   // but a grid's tracks, and a multicol container's columns, which are
   // there with nothing in them
-  if (contained(box, CONTAIN_WIDTH)) {
+  if (widthContained(box)) {
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
@@ -13911,6 +14100,198 @@ function viewportInRootFrame(
  *  box's is the initial containing block, the viewport at the document's
  *  top (CSS 2.1 10.1), not the box of the element the root box stands in
  *  for, inside its margins and its border (`layoutDocument`). */
+/**
+ * Where a video's cues sit down it (WebVTT 7.2, steps 9 to 12, for
+ * horizontal cues), once each is laid out at its percentages: one whose
+ * lines snap stands on the line its `line` names — from the bottom where it
+ * is negative, `auto` its track's — in steps of its first line's height,
+ * and moves a step at a time, the way it was going and then the other,
+ * until it overlaps no cue placed before it and is inside the video; one
+ * whose lines do not snap stands at its percentage by its line alignment,
+ * and is moved inside the video.
+ */
+function layoutCues(video: Box, ctx: LayoutContext): void {
+  const placed: Box[] = [];
+  // where each cue shown before was put, from the video's top: one still
+  // shown keeps its place (WebVTT 7.1, "rules for updating the display",
+  // a cue's boxes reused), and a cue that went is forgotten
+  const before = video.el ? CUE_PLACES.get(video.el) : undefined;
+  const now = new Map<string, number>();
+  // a place is kept for the cue as it was, in the video as it was: a
+  // script that moves a cue, or a video of another size, places it anew
+  const keyOf = (cue: ShownCue): string =>
+    `${cb.width}x${cb.height} ${cue.id} ${cue.line} ${cue.lineAlign} ${cue.snap} ${cue.position} ${cue.positionAlign} ${cue.size} ${cue.align} ${cue.vertical}`;
+  const cb = paddingRectOf(video, ctx.viewportWidth, ctx.viewportHeight);
+  const top = cb.y;
+  const bottom = cb.y + cb.height;
+  const overlaps = (y: number, box: Box): boolean =>
+    placed.some(
+      (other) =>
+        y < other.y + other.height &&
+        other.y < y + box.height &&
+        box.x < other.x + other.width &&
+        other.x < box.x + box.width,
+    );
+  const inside = (y: number, box: Box): boolean =>
+    y >= top - 0.5 && y + box.height <= bottom + 0.5;
+  for (const box of video.children) {
+    const shown = CUE_BOXES.get(box);
+    if (!shown) continue;
+    const { cue } = shown;
+    if (cue.vertical) {
+      placeVerticalCue(box, shown, cb, placed);
+      continue;
+    }
+    let y: number;
+    let hidden = false;
+    // and of the height it was, which a face arriving moves
+    const key = `${keyOf(cue)} ${Math.round(box.height * 64)}`;
+    const kept = before?.get(key);
+    if (kept !== undefined) {
+      y = top + kept;
+    } else if (shown.y === null) {
+      const step = box.lines?.[0]?.height || box.height || 1;
+      const line = cue.line ?? cue.autoLine;
+      const up = line < 0;
+      const start = up
+        ? bottom + (line + 1) * step - box.height
+        : top + line * step;
+      y = start;
+      let direction = up ? -step : step;
+      let switched = false;
+      for (let tries = 0; tries < 10000; tries += 1) {
+        if (inside(y, box) && !overlaps(y, box)) break;
+        const next = y + direction;
+        const out =
+          direction < 0 ? next < top - 0.5 : next + box.height > bottom + 0.5;
+        if (!out) {
+          y = next;
+          continue;
+        }
+        // out of the video the way it was going: the other way from where
+        // it started, once, and a cue that fits neither way is not shown
+        if (switched) {
+          hidden = true;
+          break;
+        }
+        switched = true;
+        direction = -direction;
+        y = start;
+      }
+    } else {
+      const at = top + ((shown.y ?? 100) / 100) * cb.height;
+      y =
+        cue.lineAlign === 'center'
+          ? at - box.height / 2
+          : cue.lineAlign === 'end'
+            ? at - box.height
+            : at;
+      y = Math.max(top, Math.min(y, bottom - box.height));
+      // and where it overlaps a cue placed before it, the nearest place
+      // inside the video it overlaps none at: just above or below one
+      if (overlaps(y, box)) {
+        let best: number | null = null;
+        for (const other of placed) {
+          for (const at of [other.y - box.height, other.y + other.height]) {
+            if (!inside(at, box) || overlaps(at, box)) continue;
+            if (best === null || Math.abs(at - y) < Math.abs(best - y)) {
+              best = at;
+            }
+          }
+        }
+        if (best !== null) y = best;
+      }
+    }
+    if (hidden) {
+      // with no lines to draw, which is all a cue draws, until the next
+      // layout lays it out again
+      box.lines = [];
+      box.height = 0;
+      continue;
+    }
+    translate(box, 0, y - box.y);
+    placed.push(box);
+    now.set(key, y - top);
+  }
+  if (video.el) CUE_PLACES.set(video.el, now);
+}
+
+/**
+ * A vertical cue across the video (WebVTT 7.2): its lines are columns, a
+ * step its first line's height in its frame. `rl` grows left, a line of 0
+ * at the right and a negative one counted from the left, the `auto` line
+ * last; `lr` the other way. It steps away from the cues placed before it
+ * as a horizontal one does, and one that fits neither way is not shown.
+ */
+function placeVerticalCue(
+  box: Box,
+  shown: { cue: ShownCue; y: number | null },
+  cb: CbRect,
+  placed: Box[],
+): void {
+  const { cue } = shown;
+  const left = cb.x;
+  const right = cb.x + cb.width;
+  const overlaps = (x: number): boolean =>
+    placed.some(
+      (other) =>
+        x < other.x + other.width &&
+        other.x < x + box.width &&
+        box.y < other.y + other.height &&
+        other.y < box.y + box.height,
+    );
+  const inside = (x: number): boolean =>
+    x >= left - 0.5 && x + box.width <= right + 0.5;
+  let x: number;
+  if (shown.y === null) {
+    const frame = box.children[0];
+    const step = frame?.lines?.[0]?.height || box.width || 1;
+    const line = cue.line ?? cue.autoLine;
+    const rl = cue.vertical === 'rl';
+    const fromRight = rl ? line >= 0 : line < 0;
+    const start = fromRight
+      ? right - (line >= 0 ? line : -line - 1) * step - box.width
+      : left + (line >= 0 ? line : -line - 1) * step;
+    x = start;
+    // away from the side it is counted from
+    let direction = fromRight ? -step : step;
+    let switched = false;
+    for (let tries = 0; tries < 10000; tries += 1) {
+      if (inside(x) && !overlaps(x)) break;
+      const next = x + direction;
+      const out =
+        direction < 0 ? next < left - 0.5 : next + box.width > right + 0.5;
+      if (!out) {
+        x = next;
+        continue;
+      }
+      if (switched) {
+        box.lines = [];
+        box.width = 0;
+        return;
+      }
+      switched = true;
+      direction = -direction;
+      x = start;
+    }
+  } else {
+    const at = left + (shown.y / 100) * cb.width;
+    x =
+      cue.lineAlign === 'center'
+        ? at - box.width / 2
+        : cue.lineAlign === 'end'
+          ? at - box.width
+          : at;
+    x = Math.max(left, Math.min(x, right - box.width));
+  }
+  translate(box, x - box.x, 0);
+  placed.push(box);
+}
+
+/** Where a video's cues were put, by the video and each cue's number
+ *  (`layoutCues`). */
+const CUE_PLACES = new WeakMap<Element, Map<string, number>>();
+
 function paddingRectOf(
   containing: Box,
   viewportWidth: number,
@@ -14797,7 +15178,9 @@ function containingBlockFor(box: Box): Box | null {
 export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
   return (
     (!fixed && box.style.position !== 'static') ||
-    transformed(box.style) ||
+    // a transform and a perspective apply to no inline box, which is not
+    // transformable (CSS Transforms 1, 3; WPT's filter-cb-abspos-inline-003)
+    (box.kind !== 'inline' && transformed(box.style)) ||
     contained(box, CONTAIN_LAYOUT | CONTAIN_PAINT) ||
     holdsOutOfFlow(box, fixed) ||
     holds3d(box)
@@ -14818,11 +15201,35 @@ function holds3d(box: Box): boolean {
  *  `inline-size`. */
 const CONTAIN_WIDTH = CONTAIN_SIZE | CONTAIN_INLINE_SIZE;
 
+/** Whether a box's inline size is the height it is laid out at: an
+ *  orthogonal flow's root, which its parent lays out across its lines
+ *  (CSS Writing Modes 4, 7.3), whose `inline-size` containment holds its
+ *  height and not its width (CSS Containment 3, 3.2). */
+const inlineDown = (box: Box): boolean => framed.any && FRAMES.has(box);
+
+/** Whether size containment holds a box's width: `size`, and `inline-size`
+ *  where its inline axis is across. */
+export function widthContained(box: Box): boolean {
+  return (
+    contained(box, CONTAIN_SIZE) ||
+    (!inlineDown(box) && contained(box, CONTAIN_INLINE_SIZE))
+  );
+}
+
+/** Whether size containment holds a box's height: `size`, and
+ *  `inline-size` where its inline axis is down (`inlineDown`). */
+export function heightContained(box: Box): boolean {
+  return (
+    contained(box, CONTAIN_SIZE) ||
+    (inlineDown(box) && contained(box, CONTAIN_INLINE_SIZE))
+  );
+}
+
 /** The content width a box's size containment gives it — its
  *  `contain-intrinsic-inline-size`, or none — or null where its width is
  *  not contained: what a MathML box is laid out as, whatever it holds. */
 export function containedWidth(box: Box): number | null {
-  if (!contained(box, CONTAIN_WIDTH)) return null;
+  if (!widthContained(box)) return null;
   return intrinsicContained(box, 'width') ?? 0;
 }
 
@@ -15770,8 +16177,13 @@ function localMatrix4(box: Box, ox: number, oy: number): Mat4 | null {
 function placedThrough(box: Box, placed: Mat4, backface = true): Placed | null {
   const style = box.style;
   if (backface && style.backfaceVisibility === 'hidden' && facesAway(placed)) {
-    return NOWHERE;
-  }
+    // what a box that preserves 3D holds is in its context, each with a
+    // back of its own: only the box's own painting is turned away, as
+    // Chrome has it (WPT's css-transforms
+    // composited-under-rotateY-180deg-preserve-3d)
+    if (!preserves3d(box)) return NOWHERE;
+    BACK_SHOWN.add(box);
+  } else if (backface) BACK_SHOWN.delete(box);
   const p = projectionOf(placed);
   // the furthest any corner of the box is: none in front of the viewer, and
   // nothing of it is seen
@@ -15931,6 +16343,30 @@ export function placed3d(box: Box, backface = true): Placed | null {
     return NOWHERE;
   }
   return placedThrough(box, seen ? multiply4(seen, acc) : acc, backface);
+}
+
+/** The boxes that preserve 3D and were last placed showing the back they
+ *  hide (`placedThrough`): what they hold is drawn, and nothing of their
+ *  own (`ownBackShown`). */
+const BACK_SHOWN = new WeakSet<Box>();
+
+/** Whether a box that preserves 3D shows the back it hides as it was last
+ *  placed, which paint draws nothing of its own for. */
+export function ownBackShown(box: Box): boolean {
+  return BACK_SHOWN.has(box);
+}
+
+/** Whether a box a 3D rendering context sorts shows the back its
+ *  `backface-visibility` hides, through its accumulated transform as its
+ *  root is seen: nothing of it is drawn (`placedThrough`), nor under a
+ *  pointer. */
+export function backHidden(box: Box): boolean {
+  if (box.style.backfaceVisibility !== 'hidden' || !threeDParent(box)) {
+    return false;
+  }
+  const seen = perspectiveAround(threeDRootOf(box));
+  const acc = accumulated4(box);
+  return facesAway(seen ? multiply4(seen, acc) : acc);
 }
 
 /** How far a box of a 3D rendering context is toward the viewer, at its

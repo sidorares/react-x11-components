@@ -40,3 +40,29 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  "a deprecated feature a page uses is a deprecation report its observers hear, once, with where the page's code used it",
+  async () => {
+    // Reporting API 1, 2.2: Chrome's prefixed requestAnimationFrame, which
+    // it reports as deprecated, as WPT's reporting tests use it to make a
+    // report (WPT's reporting/document-reporting-default-endpoint)
+    const page = await policed(
+      '',
+      `<script>
+       new ReportingObserver(function (reports) {
+         var r = reports[0];
+         console.log('dep ' + [reports.length, r.type, r.body.id,
+           r.body.sourceFile === location.href,
+           typeof r.body.lineNumber].join('|'));
+       }, { types: ['deprecation'] }).observe();
+       webkitRequestAnimationFrame(function () {});
+       webkitRequestAnimationFrame(function () {});
+     </script>`,
+    );
+    assert.equal(
+      await page.until('dep'),
+      '1|deprecation|PrefixedRequestAnimationFrame|true|number',
+    );
+  },
+);

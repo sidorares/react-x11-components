@@ -608,8 +608,28 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     if (!stream) {
       stream = media.stream(id);
       s.streams.set(id, stream);
+      // told as `addstream` once the description that made it has added
+      // its tracks (`announceStreams`)
+      (s.madeStreams ??= []).push(stream);
     }
     return stream;
+  };
+
+  /** The legacy `addstream` event (WebRTC 1.0's former legacy extensions,
+   *  which Chromium and Gecko still fire): each remote stream a remote
+   *  description made, once all its tracks are added, with the stream. */
+  const announceStreams = (s: Any): void => {
+    const made = s.madeStreams;
+    if (!made?.length) return;
+    s.madeStreams = [];
+    for (const stream of made) {
+      const event = new Event('addstream');
+      Object.defineProperty(event, 'stream', {
+        value: stream,
+        enumerable: true,
+      });
+      fire(s.self, event);
+    }
   };
 
   // --- senders, receivers, transceivers ------------------------------------------
@@ -2557,6 +2577,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
             }),
           );
         }
+        announceStreams(s);
         if (next === 'stable') {
           // a flag that was raised before this description and still is
           // after it is told again, in a task of its own, if it holds by
@@ -3518,6 +3539,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     'connectionstatechange',
     'track',
     'datachannel',
+    'addstream',
   ]) {
     handler(RTCPeerConnection.prototype, name);
   }

@@ -24,7 +24,7 @@ import { test as nodeTest } from 'node:test';
 import tls from 'node:tls';
 
 import { CookieJar } from '../../src/html/cookies.js';
-import { HtmlNetwork } from '../../src/html/network.js';
+import { HtmlNetwork, earlyHintsOf } from '../../src/html/network.js';
 import type { WebSocketConnectionLike } from '../../src/html/socket.js';
 import {
   fixedVersion,
@@ -113,6 +113,37 @@ nodeTest(
   },
 );
 
+nodeTest(
+  'a navigation keeps its first 103, which a redirect to another origin drops and after which none is read',
+  () => {
+    const hint = (n: number): [string, string][] => [
+      ['link', `<${n}.js>; rel=preload; as=script`],
+    ];
+    const hop = (url: string, earlyHints?: [string, string][]) => ({
+      url,
+      sent: 0,
+      ...(earlyHints && { earlyHints }),
+    });
+    const a = 'https://a.test';
+    assert.equal(earlyHintsOf([hop(`${a}/`)]), null);
+    assert.deepEqual(earlyHintsOf([hop(`${a}/`, hint(1))]), hint(1));
+    // a same-origin redirect: the first stands, the second is not read
+    assert.deepEqual(
+      earlyHintsOf([hop(`${a}/r`, hint(1)), hop(`${a}/`, hint(2))]),
+      hint(1),
+    );
+    // to another origin: what came before goes, and what comes after counts
+    assert.deepEqual(
+      earlyHintsOf([hop(`${a}/r`, hint(1)), hop('https://b.test/', hint(2))]),
+      hint(2),
+    );
+    assert.equal(
+      earlyHintsOf([hop(`${a}/r`, hint(1)), hop('https://b.test/')]),
+      null,
+    );
+  },
+);
+
 /** A server that answers each request with the HTTP version it came in,
  *  and echoes its body; and the URL it is at, its certificate trusted for
  *  the test. */
@@ -164,6 +195,39 @@ test('a request over https goes over HTTP/2 where the server takes it', async (t
   assert.equal(versionOf(got), '2.0');
   const html = await network.html(`${base}/page`);
   assert.ok(html, 'a document comes over it too');
+});
+
+test("a document's Early Hints, a 103 over HTTP/2 which a fetch goes past, are kept with it", async (t) => {
+  const server = createSecureServer({ ...certs! }, (req, res) => {
+    if (req.url === '/hinted') {
+      res.writeEarlyHints({ link: '</a.js>; rel=preload; as=script' });
+      res.writeEarlyHints({ link: '</b.js>; rel=preload; as=script' });
+    }
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><p>hi');
+    }, 20);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const roots = trusting.getCACertificates!('default');
+  trusting.setDefaultCACertificates!([...roots, certs!.cert]);
+  t.after(() => {
+    trusting.setDefaultCACertificates!(roots);
+    server.close();
+  });
+  const base = `https://localhost:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const hinted = await network.html(`${base}/hinted`);
+  assert.equal(hinted.status, 200);
+  assert.deepEqual(
+    hinted.earlyHints?.filter(([name]) => name === 'link'),
+    [['link', '</a.js>; rel=preload; as=script']],
+  );
+  const hop = hinted.timing!.hops.at(-1)!;
+  assert.ok(hop.interimAt! <= hop.answered!, 'the 103 came first');
+  const plain = await network.html(`${base}/plain`);
+  assert.equal(plain.earlyHints, undefined);
 });
 
 test("a page's stream is sent as it is over HTTP/2, and an empty one ends its request", async (t) => {

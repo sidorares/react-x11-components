@@ -463,3 +463,43 @@ metric('the indicated part is in logical pixels at a scale of 2', async () => {
   assert.ok(Math.abs(at2.rect.x - at1.rect.x) < 1, `${at2.rect.x}`);
   assert.ok(Math.abs(at2.rect.width - at1.rect.width) < 2, `${at2.rect.width}`);
 });
+
+metric(
+  'a directive finds text a content-visibility: auto section skips, which it reveals, and its match names :target',
+  async () => {
+    // WPT's css-contain/content-visibility-048 and -auto-text-fragment: what
+    // a section off screen skips has no boxes, so the search, which reads
+    // the text the document draws, found nothing (CSS Containment 2, 4.1,
+    // has it searchable)
+    const source =
+      '<style>body { margin: 0; font: 20px/30px sans-serif } p { margin: 0 }' +
+      ' .auto { content-visibility: auto }</style>' +
+      '<div style="height: 3000px"></div>' +
+      '<div class="auto"><p id="t">hiddentext</p></div>' +
+      '<div style="height: 3000px"></div>' +
+      '<div id="both"><div class="auto"><p id="a">start</p></div>' +
+      '<div style="height: 3000px"></div>' +
+      '<div class="auto"><p id="b">end</p></div></div>';
+    for (const [directive, id] of [
+      ['hiddentext', 't'],
+      ['start,end', 'both'],
+    ]) {
+      const { node } = await render(source, 300, {
+        baseUrl: `https://x.test/p#:~:text=${directive}`,
+      });
+      const el = view(node);
+      assert.strictEqual(
+        el.textFragmentElement()?.attribs.id,
+        directive === 'hiddentext' ? 't' : 'a',
+      );
+      const part = el.indicatedPart();
+      assert.ok(part, `${directive}: something indicated`);
+      assert.ok(part.rect.y >= 3000, `${directive}: at ${part.rect.y}`);
+      assert.strictEqual(
+        (el as unknown as { _target: { attribs: { id: string } } | null })
+          ._target?.attribs.id,
+        id,
+      );
+    }
+  },
+);

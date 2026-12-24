@@ -47,6 +47,8 @@ interface Site {
   asked: string[];
   /** The headers each path was last asked for with. */
   headers: Map<string, IncomingMessage['headers']>;
+  /** The headers each path was first asked for with. */
+  first: Map<string, IncomingMessage['headers']>;
   pages: Map<string, Page>;
   /** The server gone, as a network that is off. */
   down(): Promise<void>;
@@ -66,6 +68,7 @@ async function serve(
     url: (path) => `http://localhost:${port}${path}`,
     asked: [],
     headers: new Map(),
+    first: new Map(),
     pages: new Map(Object.entries(pages)),
     down: () =>
       new Promise((done) => {
@@ -82,6 +85,7 @@ async function serve(
       const path = (request.url ?? '/').split('?')[0];
       site.asked.push(path);
       site.headers.set(path, request.headers);
+      if (!site.first.has(path)) site.first.set(path, request.headers);
       const page = site.pages.get(path);
       if (page === undefined) {
         response.writeHead(404, { 'content-type': 'text/plain' });
@@ -295,6 +299,41 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a prefetch of a page the worker controls is a fetch event that says Sec-Purpose and makes no client, and its answer is the navigation's", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/next') return;
+        e.respondWith(new Response(
+          'purpose=' + e.request.headers.get('sec-purpose') +
+            ' resulting=' + JSON.stringify(e.resultingClientId),
+          { headers: { 'content-type': 'text/plain' } }));
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const key = network.prefetch({
+    url: site.url('/next'),
+    referrer: site.url('/register'),
+    initiator: site.url('/register'),
+  });
+  assert.equal(await network.prefetchStatus(key), 'ready');
+  const page = await network.html(site.url('/next'), {
+    source: {
+      origin: new URL(site.url('/')).origin,
+      user: false,
+      prefetched: [key],
+    },
+  });
+  assert.equal(page.source, 'purpose=prefetch resulting=""');
+  assert.equal(page.prefetched, true);
+  assert.ok(!site.asked.includes('/next'), 'the network never heard');
+});
+
 test("a service worker's global is its own interface's, with no XMLHttpRequest or blob URL, and its serviceWorker and registration are only read", async (t) => {
   // WPT's interface-requirements-sw, global-serviceworker and
   // immutable-prototype-serviceworker
@@ -457,6 +496,70 @@ new Worker('/w.js').onmessage = function (e) {
   assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
 });
 
+test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
+  // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
+  // worker's script was referred by its scope's page, and a request's
+  // `referrer` reached the worker as the page's whole address whatever its
+  // `referrerPolicy`
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/r') return;
+        e.respondWith(new Response(e.request.referrer + ' ' + e.request.referrerPolicy));
+      });`,
+      '/page': `<!doctype html><p id="out"></p><script>
+fetch('/r', { referrerPolicy: 'origin' }).then(function (r) { return r.text(); }).then(function (a) {
+  return fetch('/r').then(function (r) { return r.text(); }).then(function (b) {
+    document.getElementById('out').textContent = a + ' | ' + b;
+  });
+});
+</script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  assert.equal(site.headers.get('/sw.js')?.referer, site.url('/register'));
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    `${site.url('/')} origin | ${site.url('/page')} strict-origin-when-cross-origin`,
+  );
+});
+
+test("a module worker's imports are referred by the module that imports them, a static one under its page's policy and an import() under the worker's own", async (t) => {
+  // WPT's workers/modules/dedicated-worker-import-referrer: every import was
+  // referred by the page, under the default policy
+  const js = (body: string, headers: Record<string, string> = {}): Page => [
+    'text/javascript',
+    body,
+    headers,
+  ];
+  const site = await serve(
+    {
+      '/page': `<!doctype html><meta name="referrer" content="no-referrer"><p id="out"></p><script>
+new Worker('/m.js', { type: 'module' }).onmessage = function (e) {
+  document.getElementById('out').textContent = e.data;
+};
+</script>`,
+      '/m.js': js(
+        `import '/static.js'; import('/dynamic.js').then(function () { postMessage('done'); });`,
+        { 'referrer-policy': 'origin' },
+      ),
+      '/static.js': js(''),
+      '/dynamic.js': js(''),
+    },
+    t,
+  );
+  const network = new HtmlNetwork({});
+  const page = await show(site.url('/page'), network, new HtmlServiceWorkers());
+  assert.equal(await page.text('out'), 'done');
+  assert.equal(site.headers.get('/static.js')?.referer, undefined);
+  assert.equal(site.headers.get('/dynamic.js')?.referer, site.url('/'));
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {
@@ -484,6 +587,82 @@ fetch('/made').then(function (r) { return r.text(); }).then(function (text) {
   await installed(site, keeper, network);
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'EvalError');
+});
+
+test("a registration its document's worker-src refuses rejects with a SecurityError and tells the document of the violation", async (t) => {
+  // WPT's content-security-policy/worker-src/service-none and
+  // service-worker-src-child-fallback-blocked: a service worker's script is
+  // the document's to fetch, so its policies' to allow, and nothing held one
+  // to them
+  const site = await serve(
+    {
+      '/page': `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="worker-src 'none'">
+<p id="out"></p><script>
+var seen = '';
+document.addEventListener('securitypolicyviolation', function (e) {
+  seen = e.effectiveDirective;
+});
+navigator.serviceWorker.register('/sw.js').then(function () {
+  document.getElementById('out').textContent = 'registered';
+}, function (e) {
+  setTimeout(function () {
+    document.getElementById('out').textContent = e.name + ' ' + seen;
+  }, 50);
+});
+</script>`,
+      '/sw.js': ['text/javascript', `self.oninstall = function () {};`],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'SecurityError worker-src');
+  assert.ok(!site.asked.includes('/sw.js'), 'its script was never asked for');
+});
+
+test("a module service worker's import its document's worker-src refuses fails the registration and tells the document of the violation", async (t) => {
+  // WPT's content-security-policy/worker-src/service-worker-static-import-
+  // blocked: the graph is fetched under the client that registered it, so
+  // its policies hold every import to worker-src, where they held only the
+  // main script
+  const other = await serve(
+    { '/dep.js': ['text/javascript', 'export const x = 1;'] },
+    t,
+  );
+  const site = await serve(
+    {
+      '/page': `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="worker-src 'self'">
+<p id="out"></p><script>
+var seen = '';
+document.addEventListener('securitypolicyviolation', function (e) {
+  seen = e.effectiveDirective + ' ' + e.blockedURI;
+});
+navigator.serviceWorker.register('/sw.js', { type: 'module' }).then(function () {
+  document.getElementById('out').textContent = 'registered';
+}, function (e) {
+  setTimeout(function () {
+    document.getElementById('out').textContent = e.name + ' ' + seen;
+  }, 50);
+});
+</script>`,
+      '/sw.js': [
+        'text/javascript',
+        `import { x } from '${other.url('/dep.js')}'; self.oninstall = function () {};`,
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    `TypeError worker-src ${other.url('/dep.js')}`,
+  );
+  assert.ok(!other.asked.includes('/dep.js'), 'its import was never asked for');
 });
 
 test('a worker routes what it added routes for to the network and to its cache, and hears the rest', async (t) => {
@@ -574,11 +753,14 @@ test('a module worker imports a JSON and a text module statically, and nothing w
     'hi there TypeError',
     page.logs.join('\n'),
   );
+  // the static imports' requests, which come first: what asks for the
+  // same URL after them, the refused `import()` and an update's check of
+  // the worker's scripts, asks with Accept of its own
   assert.equal(
-    site.headers.get('/data.json')?.accept,
+    site.first.get('/data.json')?.accept,
     'application/json,*/*;q=0.5',
   );
-  assert.equal(site.headers.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
+  assert.equal(site.first.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
 });
 
 test('what a frame left behind as it was taken out asks the registry nothing, and posts nothing', async (t) => {
@@ -745,18 +927,36 @@ test('a worker and what it cached outlive the process, and answer the first navi
   assert.equal(await again.text('out'), 'app controlled');
 });
 
-test('a page looking for what is not here finds nothing it can trip on', async (t) => {
+test('a page finds a PushManager that checks its key and subscribes to no push service, and no Background Sync', async (t) => {
+  // Push API 3.3: a page that finds no PushManager takes a path no browser
+  // takes, so it is there as Notification is with no seam, and refuses to
+  // subscribe for want of a push service; Background Sync and Periodic Sync
+  // are not here at all
   const site = await serve(
     {
-      '/register': `<!doctype html><p id="state"></p><p id="out"></p><script>
+      '/register': `<!doctype html><p id="state"></p><p id="out"></p><p id="push"></p><script>
         navigator.serviceWorker.register('/sw.js').then(function (r) {
           document.getElementById('out').textContent = [
             'PushManager' in window, 'SyncManager' in window,
             'PeriodicSyncManager' in window, 'pushManager' in r, 'sync' in r,
-            'periodicSync' in r].join(' ');
-          return navigator.serviceWorker.ready;
-        }).then(function () {
-          document.getElementById('state').textContent = 'ready';
+            'periodicSync' in r,
+            PushManager.supportedContentEncodings.indexOf('aes128gcm') >= 0,
+            r.pushManager === r.pushManager].join(' ');
+          return navigator.serviceWorker.ready.then(function () {
+            var said = [];
+            function tell(e) { said.push(e.name); }
+            return r.pushManager.subscribe({ applicationServerKey: '' })
+              .catch(tell)
+              .then(function () {
+                return r.pushManager.subscribe({ applicationServerKey: '!' });
+              }).catch(tell)
+              .then(function () { return r.pushManager.getSubscription(); })
+              .then(function (s) {
+                said.push(String(s));
+                document.getElementById('push').textContent = said.join(' ');
+                document.getElementById('state').textContent = 'ready';
+              });
+          });
         });</script>`,
       '/sw.js': '',
     },
@@ -765,7 +965,14 @@ test('a page looking for what is not here finds nothing it can trip on', async (
   const keeper = new HtmlServiceWorkers();
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/register'), network, keeper);
-  assert.equal(await page.text('out'), 'false false false false false false');
+  assert.equal(
+    await page.text('out'),
+    'true false false true false false true true',
+  );
+  assert.equal(
+    await page.text('push'),
+    'InvalidAccessError InvalidCharacterError null',
+  );
 });
 
 /** A register page that says what became of the worker: `activated`, or
@@ -928,6 +1135,51 @@ test("a frame the scope of a worker holds is that worker's client", async (t) =>
   await installed(site, keeper, network);
   const page = await show(site.url('/framed'), network, keeper);
   assert.equal(await page.text('out'), site.url('/sw.js'));
+});
+
+test("a frame of another site's page finds none of its origin's first-party registrations, and what it registers is its own", async (t) => {
+  // WPT's service-workers/service-worker/partitioned*: a third party's frame
+  // was controlled by, found and claimed by the worker its first-party pages
+  // had registered, and registering the same scope made no worker of its own
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/top': `<!doctype html><p id="out"></p><script>
+        var said = [];
+        addEventListener('message', function (e) {
+          said.push(e.data);
+          document.getElementById('out').textContent = said.join(' | ');
+        });
+        var f = document.createElement('iframe');
+        f.src = 'http://localhost:' + location.port + '/third';
+        document.body.appendChild(f);
+        </script>`,
+      '/third': `<!doctype html><script>
+        var sw = navigator.serviceWorker;
+        sw.getRegistrations().then(function (all) {
+          parent.postMessage(all.length + ' ' + (sw.controller ? 'controlled' : 'free'), '*');
+          return sw.register('/sw.js');
+        }).then(function () {
+          return sw.getRegistrations();
+        }).then(function (all) {
+          parent.postMessage(all.length + ' registered', '*');
+        });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const top = site.url('/top').replace('//localhost:', '//127.0.0.1:');
+  const page = await show(top, network, keeper);
+  assert.equal(
+    await page.text('out', (text) => text.includes('registered')),
+    '0 free | 1 registered',
+  );
+  // and the store keeps the first party's alone
+  assert.equal(keeper.store.scopes(new URL(site.url('/')).origin).length, 1);
 });
 
 test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {

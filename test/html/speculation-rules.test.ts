@@ -7,6 +7,7 @@ import { Html } from '../../src/html/index.js';
 import type { HtmlPrefetchRequest } from '../../src/html/index.js';
 import { HtmlNetwork } from '../../src/html/network.js';
 import type { HtmlTransport } from '../../src/html/network.js';
+import type { HtmlServiceWorkers } from '../../src/html/service-workers.js';
 import {
   parseNoVarySearch,
   sameModuloSearch,
@@ -179,6 +180,62 @@ test('a prefetch answers a navigation from the document that asked for it, once,
     source: { ...source, prefetched: [key] },
   });
   assert.equal(again.source, '<p>3');
+});
+
+test("under a service worker, a prefetch of the page's own origin goes through it with Sec-Purpose and answers the navigation, and one of another origin is not made", async () => {
+  const sent: string[] = [];
+  const heard: { url: string; purpose?: string; prefetch?: boolean }[] = [];
+  const fetch: HtmlTransport = async (url, init) => {
+    sent.push(`${url} ${init.headers['sec-purpose'] ?? ''}`);
+    return new Response(`<p>${sent.length}`, {
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+  // a worker over b.example/ whose fetch handler says nothing
+  const workers = {
+    bypassing: new Set<string>(),
+    network: null,
+    controls: (url: string) => url.startsWith('https://b.example/'),
+    navigation: async (request: {
+      url: string;
+      headers: [string, string][];
+      prefetch?: boolean;
+    }) => {
+      heard.push({
+        url: request.url,
+        purpose: request.headers.find(([k]) => k === 'sec-purpose')?.[1],
+        prefetch: request.prefetch,
+      });
+      return null;
+    },
+  } as unknown as HtmlServiceWorkers;
+  const network = new HtmlNetwork({ fetch, serviceWorkers: workers });
+  // from another origin: no request at all, and a failure
+  const away = network.prefetch({
+    url: 'https://b.example/away',
+    referrer: 'https://a.example/',
+    initiator: 'https://a.example/',
+  });
+  assert.equal(await network.prefetchStatus(away), 'failure');
+  assert.deepEqual(sent, []);
+  assert.deepEqual(heard, []);
+  // from its own: the worker hears it as a prefetch, and the network after
+  const own = network.prefetch({
+    url: 'https://b.example/next',
+    referrer: 'https://b.example/',
+    initiator: 'https://b.example/',
+  });
+  assert.equal(await network.prefetchStatus(own), 'ready');
+  assert.deepEqual(heard, [
+    { url: 'https://b.example/next', purpose: 'prefetch', prefetch: true },
+  ]);
+  assert.deepEqual(sent, ['https://b.example/next prefetch']);
+  // and it answers the navigation of the document that asked
+  const page = await network.html('https://b.example/next', {
+    source: { origin: 'https://b.example', user: false, prefetched: [own] },
+  });
+  assert.equal(page.source, '<p>1');
+  assert.equal(page.prefetched, true);
 });
 
 (SCRIPTS_CONTAINED ? test : test.skip)(

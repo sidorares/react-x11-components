@@ -16,8 +16,10 @@
 // reason richtext's node gives for answering from what it draws: an index
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
+import type { PlacedMark } from './inline.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
-import type { ChildNode, Element, ParentNode, Text } from 'domhandler';
+import type { ChildNode, ParentNode, Text } from 'domhandler';
+import { Document, Element } from 'domhandler';
 
 import type { TextRun } from '../../richtext/index.js';
 import {
@@ -45,7 +47,11 @@ import {
   isXmlDocument,
   isMathMLElement,
   isQuirksDocument,
+  placeholderSize,
+  mediaCues,
 } from '../dom.js';
+import { XML_DOCUMENTS } from '../dom.js';
+import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
 import {
@@ -143,6 +149,9 @@ export interface Marker {
   /** Its own style where a `::marker` rule gives it one; the item's where
    *  none does. */
   style: ComputedStyle | null;
+  /** The emphasis marks over or under an outside one's characters, from
+   *  its layout's origin (`marksOf`), where its style has them. */
+  marks?: PlacedMark[] | null;
   /** The image it is, `list-style-image`'s, where that has arrived, at its
    *  size in device pixels — its own, or the one a marker image with none
    *  is given (`Builder._markerImageSize`); its text is then not drawn.
@@ -311,6 +320,10 @@ export interface LineText {
    */
   trail?: number;
   trailRun?: TextRun;
+  /** What of the text is drawn, from its left to its right, from the
+   *  left of its line of the layout (`drawX` and the line's `x`), where `text-overflow` cut a line that turns where it is
+   *  drawn (`visualCut`): the rest of its layout is hidden. */
+  shown?: [number, number];
   /** Any offset in the layout's own text as a document index — how a run
    *  under the pointer finds the element whose text it is. Per pass: the
    *  layout may be one an earlier pass made (`TextLayoutCache`), and the
@@ -4294,6 +4307,11 @@ const DRAWING_OWNS = [
  * values — the drawing has done it. Its background, its borders and its
  * padding are its box's, as a browser draws them.
  */
+/** The root box of what a `<foreignObject>` holds (`runForeign`), which
+ *  stands for the object: what it holds takes its percentages of the
+ *  object's height (`layoutDocument`). */
+export const FOREIGN_ROOTS = new WeakSet<Box>();
+
 function foreignRootStyle(
   own: ComputedStyle,
   initial: ComputedStyle,
@@ -4373,6 +4391,9 @@ class Builder {
   /** Where the inline content being built stands, for collapsing white
    *  space across element boundaries. */
   private _ws: Collapse = 'start';
+  /** Whether the space `_ws` says the content ends in is text that does not
+   *  wrap, so that no line may break at it. */
+  private _spaceHeld = false;
   /** Whether the word the inline content being built is in has had its
    *  first letter, for `text-transform: capitalize`: a word runs on across
    *  element boundaries, as white space collapses across them. */
@@ -4482,6 +4503,7 @@ class Builder {
     } finally {
       cascade.stylesOf = outer;
     }
+    FOREIGN_ROOTS.add(rootBox);
     return this._finish(rootBox, style, {
       impliedHtml: null,
       impliedRoot: false,
@@ -5802,6 +5824,12 @@ class Builder {
     this._ws = after(flow, this._ws, this._ws);
     this._lettered = letteredAfterFlow(flow, this._lettered, this._lettered);
     if (flow === 'atomic') this._abandonLetter();
+    // the cues a video shows, over it (WebVTT 7.2): boxes it holds, laid out
+    // against its content box (`layoutCues` in block.ts)
+    if (tag === 'video') {
+      const cues = mediaCues(el);
+      if (cues) this._cues(el, box, style, cues);
+    }
 
     if (content) {
       // asked for, and built again as it arrives, as generated content's
@@ -5895,8 +5923,11 @@ class Builder {
         // keeps its proportions (HTML 4.12.5): no script draws in it, so it
         // is that box with nothing in it. Taken for an element with no box
         // of its own, it took no room, and one set a height kept no width.
-        const width = canvasSize(el, 'width', 300);
-        const height = canvasSize(el, 'height', 150);
+        // A placeholder is its `OffscreenCanvas`'s bitmap's size, which its
+        // attributes no longer say.
+        const shown = placeholderSize(el);
+        const width = shown ? shown.width : canvasSize(el, 'width', 300);
+        const height = shown ? shown.height : canvasSize(el, 'height', 150);
         box.intrinsic = {
           width: width * scale,
           height: height * scale,
@@ -5945,6 +5976,257 @@ class Builder {
     // A control's value is the widget's, not the document's: putting it in
     // the selection index would make Ctrl+A copy the contents of every text
     // field, which no document viewer does.
+  }
+
+  /**
+   * The boxes of the cues a video shows (WebVTT 7.2, "obtain a set of CSS
+   * boxes"): for each a block positioned in the video's box, `::cue`'s
+   * text style with no ground of its own, placed and sized by the cue's
+   * settings as percentages of the video where they need no layout, and in
+   * it the cue's text as an inline box of `::cue`'s style, its WebVTT Node
+   * Objects inline boxes in that. Where its lines snap, its block position
+   * is layout's (`layoutCues` in block.ts), from the first line's height.
+   * The text is no part of a selection, as in a browser.
+   */
+  private _cues(
+    el: Element,
+    video: Box,
+    style: ComputedStyle,
+    cues: readonly ShownCue[],
+  ): void {
+    const ws = this._ws;
+    const lettered = this._lettered;
+    const letter = this._firstLetter;
+    this._firstLetter = null;
+    // the video's size, as its style gives it, else HTML's 300 by 150
+    const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+    const size = {
+      width: typeof style.width === 'number' ? style.width : 300 * scale,
+      height: typeof style.height === 'number' ? style.height : 150 * scale,
+    };
+    const grounded = (from: ComputedStyle): ComputedStyle => {
+      const own = copyStyle(from);
+      own.backgroundColor = null;
+      own.backgroundColorSource = null;
+      own.backgroundImage = null;
+      own.backgroundGradient = null;
+      own.backgroundImages = null;
+      own.backgroundImageText = null;
+      own.outlineStyle = 'none';
+      return own;
+    };
+    // each region a cue is shown in, by its number (WebVTT 7.2): a box as
+    // wide as its width, as tall as its lines, its region
+    // anchor on its viewport anchor, which cuts off what overflows it and
+    // holds its cues in its flow from its bottom up, the last at the bottom
+    const regions = new Map<number, Box>();
+    // and the area they are in, the video's content box, which cuts off a
+    // region past the video (WPT's regionanchor_y_50_percent, whose cue is
+    // below it): only regions', since a cue in none draws its overflow
+    let area: Box | null = null;
+    const areaOf = (from: ComputedStyle): Box => {
+      if (area) return area;
+      const own = grounded(from);
+      own.display = 'block';
+      own.position = 'absolute';
+      own.left = 0;
+      own.top = 0;
+      own.width = { pct: 100 };
+      own.height = { pct: 100 };
+      own.overflowX = 'clip';
+      own.overflowY = 'clip';
+      own.opacity = 1;
+      own.visibility = 'visible';
+      area = new Box('block', null, own);
+      placeInFlow(area, own, video);
+      video.append(area);
+      CUE_REGIONS.add(area);
+      return area;
+    };
+    const regionOf = (
+      region: NonNullable<ShownCue['region']>,
+      from: ComputedStyle,
+    ): Box => {
+      let box = regions.get(region.key);
+      if (box) return box;
+      const own = grounded(from);
+      const width = (region.width / 100) * size.width;
+      // a line of a region is Chromium's 5.33vh (`kLineHeight` in its
+      // vtt_region.cc), where WebVTT 7.2 has 6vh: the references are drawn
+      // in Chrome
+      const height = region.lines * 0.0533 * size.height;
+      own.display = 'block';
+      own.position = 'absolute';
+      own.left = (region.vx / 100) * size.width - (region.rx / 100) * width;
+      own.top = (region.vy / 100) * size.height - (region.ry / 100) * height;
+      own.width = width;
+      own.height = height;
+      own.overflowX = 'clip';
+      own.overflowY = 'clip';
+      own.alignContentText = 'unsafe end';
+      own.opacity = 1;
+      own.visibility = 'visible';
+      box = new Box('block', null, own);
+      const into = areaOf(from);
+      placeInFlow(box, own, into);
+      into.append(box);
+      regions.set(region.key, box);
+      return box;
+    };
+    for (const cue of cues) {
+      const place = cuePlacement(cue);
+      // the cue's root, in no namespace, which `::cue(*)`, `::cue(:root)`
+      // and `::cue(#id)` of its identifier match, and its objects are in
+      const stand = new Element('-rx-cue', cue.ident ? { id: cue.ident } : {});
+      stand.namespace = '';
+      // a document above it, of XML's, where an element at the top is the
+      // root whatever its name (`isRootElement`, which `:root` asks); set
+      // in the map alone, since `markXmlDocument` turns XML's paths on for
+      // the process
+      const doc = new Document([stand]);
+      stand.parent = doc;
+      XML_DOCUMENTS.set(doc, 'application/xml');
+      const cueStyle = this._options.cascade.cueStyleFor(
+        el,
+        style,
+        size,
+        stand,
+        cue.styles,
+      );
+      const own = grounded(cueStyle);
+      // its outline the cue box's, round all of it, as Chromium draws it
+      own.outlineStyle = cueStyle.outlineStyle;
+      own.display = 'block';
+      own.position = 'absolute';
+      own.unicodeBidi = 'plaintext';
+      own.overflowWrap = 'break-word';
+      own.textWrapStyle = 'balance';
+      own.textAlign = cue.align;
+      own.userSelect = 'none';
+      const vertical =
+        cue.vertical === 'rl'
+          ? 'vertical-rl'
+          : cue.vertical === 'lr'
+            ? 'vertical-lr'
+            : null;
+      let box: Box;
+      if (cue.region) {
+        // in its region's flow, as wide as it, its lines broken greedily
+        // as the references have them
+        own.position = 'static';
+        own.textWrapStyle = 'auto';
+        const region = regionOf(cue.region, cueStyle);
+        box = new Box('block', null, own);
+        placeInFlow(box, own, region);
+        region.append(box);
+      } else {
+        if (vertical) {
+          // a vertical cue (WebVTT 7.2): its position and size are down the
+          // video, its lines across it, and it is the root of an orthogonal
+          // flow, which `_finish` frames
+          own.writingMode = vertical;
+          own.top = { pct: place.x };
+          own.height = { pct: place.size };
+          own.left = place.y === null ? 0 : { pct: place.y };
+          own.width = 'auto';
+        } else {
+          own.left = { pct: place.x };
+          own.width = { pct: place.size };
+          own.top = place.y === null ? 0 : { pct: place.y };
+        }
+        box = new Box('block', null, own);
+        placeInFlow(box, own, video);
+        video.append(box);
+        CUE_BOXES.set(box, { cue, y: place.y });
+        if (vertical) this._orthogonal.push(box);
+      }
+      // its opacity is the cue box's, which fades it as one group: on the
+      // root inline box too, the text would be faded twice
+      const rootStyle =
+        cueStyle.opacity === 1 && cueStyle.outlineStyle === 'none'
+          ? cueStyle
+          : {
+              ...copyStyle(cueStyle),
+              opacity: 1,
+              outlineStyle: 'none' as const,
+            };
+      const root = new Box('inline', null, rootStyle);
+      box.append(root);
+      // its ground's images asked for, as any box's are
+      if (namesImages(cueStyle)) {
+        this._backgrounds.push(root);
+        CUE_VIDEOS.set(root, el);
+      }
+      this._ws = 'start';
+      this._cueNodes(el, root, cueStyle, cue.nodes, stand, size, cue.styles);
+      this._endLine();
+    }
+    this._ws = ws;
+    this._lettered = lettered;
+    this._firstLetter = letter;
+  }
+
+  /**
+   * A cue's WebVTT Node Objects as inline boxes, each of the style its
+   * `::cue(selector)` rules give it (`cueNodeStyleFor`), the UA's making an
+   * italic object italic and so on, and its text by its white space. An
+   * object is matched as an element of its name, its classes, a voice's
+   * `voice` and a language's `lang`, in a tree of the cue's own (`parent`).
+   */
+  private _cueNodes(
+    el: Element,
+    into: Box,
+    style: ComputedStyle,
+    nodes: readonly CueNode[],
+    parent: Element | null,
+    size: { width: number; height: number },
+    styles: readonly string[] = [],
+  ): void {
+    for (const node of nodes) {
+      if (node.t !== undefined) {
+        this._textNode(node.t, into, style, el);
+        continue;
+      }
+      const attribs: Record<string, string> = {};
+      if (node.c?.length) attribs.class = node.c.join(' ');
+      if (node.n === 'v') attribs.voice = node.a ?? '';
+      if (node.n === 'lang') attribs.lang = node.a ?? '';
+      if (node.p === 1) attribs['-rx-past'] = '';
+      else if (node.p === 2) attribs['-rx-future'] = '';
+      const stand = new Element(node.n ?? 'c', attribs);
+      // in no namespace, as a WebVTT Node Object is: `::cue(|b)` matches it
+      stand.namespace = '';
+      stand.parent = parent;
+      if (parent) parent.children.push(stand);
+      const own = copyStyle(
+        this._options.cascade.cueNodeStyleFor(el, stand, style, size, styles),
+      );
+      own.display = 'inline';
+      // a ruby and its annotation are a ruby's (WebVTT 7.4: `ruby`, `rt`),
+      // which the fix-up pairs into columns (`fixUpRuby`), and an
+      // annotation is half the size, its lines `normal` and unbroken, as
+      // the UA sheet has an `<rt>`, where no `::cue()` rule says otherwise
+      if (node.n === 'ruby') {
+        own.rubyKind = 'ruby';
+        own.flowRoot = false;
+      } else if (node.n === 'rt') {
+        own.rubyKind = 'ruby-text';
+        if (own.fontSize === style.fontSize) {
+          own.fontSize = style.fontSize / 2;
+          own.textSize = style.textSize / 2;
+        }
+        if (own.lineHeight === style.lineHeight) own.lineHeight = 'normal';
+        own.whiteSpace = 'nowrap';
+      }
+      const box = new Box('inline', null, own);
+      if (node.n === 'ruby') CUE_RUBIES.add(box);
+      into.append(box);
+      if (namesImages(own)) {
+        this._backgrounds.push(box);
+        CUE_VIDEOS.set(box, el);
+      }
+      this._cueNodes(el, box, own, node.k ?? [], stand, size, styles);
+    }
   }
 
   /** Whether what is built in `into` goes in a frame: `_orthogonal` holds
@@ -6886,6 +7168,7 @@ class Builder {
     }
     // a word does not run on over the start of a line
     if (this._ws === 'start') this._lettered = false;
+    const wsIn = this._ws;
     let text: string;
     if (ws === 'pre' || ws === 'pre-wrap') {
       text = data;
@@ -6902,12 +7185,26 @@ class Builder {
       // A space at the start of a line goes, and so does one after another
       // space, across element boundaries (CSS 2.1 16.6.1): `<p>\n  Hi` has
       // no space before the H, and `Hi <b> there</b>` has one between.
+      // One after a space in text that does not wrap is gone as well, but a
+      // line may still break where it was, as its own white space says
+      // (CSS Text 3, 4.1.1 and 5.1): a space of no advance, which a line
+      // may break at, stands for it. A `nowrap` span's `12345 ` and a
+      // space after it broke nowhere (WPT's white-space-wrap-after-nowrap)
       if (text.charCodeAt(0) === 32 && this._ws !== 'content') {
-        text = text.slice(1);
+        const breaks =
+          this._ws === 'space' && this._spaceHeld && ws !== 'nowrap';
+        text = breaks ? '\u200b' + text.slice(1) : text.slice(1);
       }
       if (!text) return;
       const last = text.charCodeAt(text.length - 1);
-      this._ws = last === 32 ? 'space' : last === 10 ? 'start' : 'content';
+      // where that space is all there is, the content still ends in one
+      this._ws =
+        last === 32 || text === '\u200b'
+          ? 'space'
+          : last === 10
+            ? 'start'
+            : 'content';
+      this._spaceHeld = last === 32 && ws === 'nowrap';
     }
     // after the white space collapses and before the case changes, so an
     // expanded separator neither collapses nor is left out of `full-width`
@@ -6965,10 +7262,29 @@ class Builder {
     // (CSS 2.1 5.12.2): `<p><b>T</b>his` has a bold first letter.
     const [start, end] = letter;
     if (start > 0) this._textBox(text.slice(0, start), into, style, owner);
-    this._letterBox(search, text.slice(start, end), into, style, owner);
-    if (end < text.length) {
-      this._textBox(text.slice(end), into, style, owner);
+    const floated = this._letterBox(
+      search,
+      text.slice(start, end),
+      into,
+      style,
+      owner,
+    ).box.isFloat;
+    let rest = text.slice(end);
+    // a floated letter is no part of the line, so the white space after it
+    // is at the line's start as the white space before it was: it goes, and
+    // the text it ends is no content (WPT's
+    // css-pseudo/first-letter-and-whitespace)
+    if (
+      floated &&
+      start === 0 &&
+      wsIn !== 'content' &&
+      ws !== 'pre' &&
+      ws !== 'pre-wrap'
+    ) {
+      if (rest.charCodeAt(0) === 32) rest = rest.slice(1);
+      if (!rest) this._ws = wsIn;
     }
+    if (rest) this._textBox(rest, into, style, owner);
   }
 
   /** A box of the first letter's style around `text`, in `into`. */
@@ -7069,6 +7385,9 @@ class Builder {
     if (!box || box.textEnd !== this._length || !box.text.endsWith(' ')) {
       return;
     }
+    // a space combined upright is in its cell, which the line does not end
+    // in (CSS Writing Modes 4, 9.1.1; WPT's tcy-white-space-processing-003)
+    if (combinesUpright(box.style)) return;
     box.text = box.text.slice(0, -1);
     box.textEnd -= 1;
     this._length -= 1;
@@ -7912,6 +8231,70 @@ function hasFirstLetter(display: ComputedStyle['display']): boolean {
  * Flexbox 1, 4; CSS Grid 2, 6.1), which Chrome lays out as an item like any
  * other and whose `float` it still computes as given.
  */
+/** Each cue box a video holds (`_cues`), with the cue it shows and where
+ *  its block position is a percentage of the video's, null where its lines
+ *  snap and layout places it. */
+/** A cue's ruby objects' boxes, which the fix-up pairs as an element's
+ *  (`fixUpOwn`), though they are no element's. */
+const CUE_RUBIES = new WeakSet<Box>();
+
+/** The video a cue's boxes are drawn over, by each box whose ground names
+ *  an image: they are no element's, nor any pseudo-element's, and the view
+ *  asks for a box's images by the element it is drawn for
+ *  (`_requestBackgrounds`). */
+export const CUE_VIDEOS = new WeakMap<Box, Element>();
+
+/** The box over a video the regions its cues are shown in are laid out in
+ *  (`_cues`), positioned against it as its cue boxes are. */
+export const CUE_REGIONS = new WeakSet<Box>();
+
+export const CUE_BOXES = new WeakMap<
+  Box,
+  { cue: ShownCue; y: number | null }
+>();
+
+/**
+ * Where a cue sits across the video and how wide it is, and where down it
+ * where its lines do not snap, each a percentage of the video's (WebVTT
+ * 7.2, steps 1 to 6, for a horizontal cue): its position, the computed one
+ * where it is `auto`, and its size held to the most the position leaves
+ * room for, placed by its position alignment.
+ */
+export function cuePlacement(cue: ShownCue): {
+  x: number;
+  size: number;
+  y: number | null;
+} {
+  const position =
+    cue.position ??
+    (cue.align === 'left' ? 0 : cue.align === 'right' ? 100 : 50);
+  // its computed position alignment, the base direction left to right
+  const align =
+    cue.positionAlign !== 'auto'
+      ? cue.positionAlign
+      : cue.align === 'left' || cue.align === 'start'
+        ? 'line-left'
+        : cue.align === 'right' || cue.align === 'end'
+          ? 'line-right'
+          : 'center';
+  const most =
+    align === 'line-left'
+      ? 100 - position
+      : align === 'line-right'
+        ? position
+        : position <= 50
+          ? position * 2
+          : (100 - position) * 2;
+  const size = Math.min(cue.size, most);
+  const x =
+    align === 'line-left'
+      ? position
+      : align === 'line-right'
+        ? position - size
+        : position - size / 2;
+  return { x, size, y: cue.snap ? null : (cue.line ?? 100) };
+}
+
 function placeInFlow(box: Box, style: ComputedStyle, into: Box): void {
   if (style.position === 'absolute' || style.position === 'fixed') {
     box.outOfFlow = true;
@@ -8312,7 +8695,10 @@ function fixUp(box: Box, anonymous: AnonymousStyle): void {
 
 /** `fixUp` of a box whose children have had theirs. */
 function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
-  if (box.style.rubyKind === 'ruby' && box.el !== null) {
+  if (
+    box.style.rubyKind === 'ruby' &&
+    (box.el !== null || CUE_RUBIES.has(box))
+  ) {
     fixUpRuby(box, anonymous);
   } else if (
     box.kind !== 'text' &&
@@ -8555,6 +8941,18 @@ function breakAround(inline: Box): Box[] | null {
   ) {
     for (const block of blocks) lendFilter(block, filter);
   }
+  // and its mask too, to a block of no mask of its own (CSS Masking 1,
+  // 7: a mask applies to all an element draws), as Chromium masks a block
+  // in a masked inline box (WPT's mask-image-ib-split)
+  const mask = inline.style.mask;
+  if (mask !== NO_MASK) {
+    for (const block of blocks) {
+      if (block.style.mask !== NO_MASK) continue;
+      const style = copyStyle(block.style);
+      style.mask = mask;
+      block.style = style;
+    }
+  }
   return out;
 }
 
@@ -8620,7 +9018,13 @@ function namesImages(style: ComputedStyle): boolean {
     !!style.backgroundImages ||
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
-    style.mask !== NO_MASK
+    style.mask !== NO_MASK ||
+    // what a browser fetches as the style is computed, used or not: a list
+    // image on what is no list item, which a list item's marker asks for
+    // itself (`_contentImages`)
+    (style.display !== 'list-item' && urlOf(style.listStyleImage) !== null) ||
+    // and a `filter` that names another document's `<filter>`
+    !!style.filter?.some((f) => f.fn === 'url' && f.url[0] !== '#')
   );
 }
 
@@ -9117,6 +9521,11 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
 export interface RubyColumn {
   base: Box;
   annotations: Box[];
+  /** Each annotation's `ruby-position`: its annotation container's, an
+   *  `<rtc>`'s or, for a `<rt>` with none, the anonymous one's, which
+   *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
+   *  1, 3.1; WPT's ruby-position). */
+  positions: string[];
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
@@ -9205,8 +9614,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       }
     }
     const annotations: Box[] = [];
+    const positions: string[] = [];
     for (const unit of levels) {
       if (!unit?.length) continue;
+      const first = unit[0];
+      const container =
+        first.style.rubyKind === 'ruby-text-container'
+          ? first
+          : first.parent?.style.rubyKind === 'ruby-text-container'
+            ? first.parent
+            : ruby;
+      positions.push(
+        passiveValue(container.style.passiveInherited, 'ruby-position'),
+      );
       const holder = new Box(
         'block',
         null,
@@ -9221,7 +9641,7 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
       box.append(holder);
       annotations.push(holder);
     }
-    RUBY_COLUMNS.set(box, { base, annotations });
+    RUBY_COLUMNS.set(box, { base, annotations, positions });
     made.push(box);
     return box;
   };
@@ -9397,3 +9817,12 @@ const RUBY_BLOCK_STYLES = new WeakMap<
   AnonymousStyle,
   WeakMap<ComputedStyle, Map<string, ComputedStyle>>
 >();
+
+/** Whether a text's characters are combined into one upright cell
+ *  (`text-combine-upright`), which only a vertical line sets. */
+function combinesUpright(style: ComputedStyle): boolean {
+  return (
+    style.textCombineUpright !== 'none' &&
+    (style.writingMode === 'vertical-rl' || style.writingMode === 'vertical-lr')
+  );
+}

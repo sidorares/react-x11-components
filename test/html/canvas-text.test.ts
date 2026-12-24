@@ -385,6 +385,58 @@ test('a string set right to left starts past the spaces it ends on, which are on
   near(right[2], end[2], 1, 'and it ends where it would with none');
 });
 
+test("a font's size may be math: the canvas's, and medium for a canvas with no style to go by", async () => {
+  // WPT's canvas.2d.disconnected-font-size-math: `math serif` was no font,
+  // and the context kept its 10px sans-serif
+  const p = await scriptedPage(
+    '<canvas id="k" style="font-size: 30px"></canvas><script>' +
+      'var widths = function (x) { return [x.font, x.measureText("HHHH").width]; };' +
+      'var y = document.getElementById("k").getContext("2d");' +
+      'y.font = "math serif"; var inPage = widths(y); y.font = "30px serif"; var thirty = widths(y);' +
+      'var z = new Document().createElementNS("http://www.w3.org/1999/xhtml", "canvas").getContext("2d");' +
+      'z.font = "math serif"; var apart = widths(z); z.font = "medium serif"; var medium = widths(z);' +
+      'var d = document.createElement("div"); d.style.font = "math serif"; d.style.fontSize; document.body.appendChild(d);' +
+      'd.style.cssText = "font-size: 20px"; var e = document.createElement("span"); e.style.font = "math serif"; d.appendChild(e);' +
+      'console.log("out " + JSON.stringify([inPage, thirty, apart, medium, getComputedStyle(e).fontSize]));' +
+      '</script>',
+  );
+  const [inPage, thirty, apart, medium, span] = JSON.parse(
+    await p.until('out'),
+  ) as [
+    [string, number],
+    [string, number],
+    [string, number],
+    [string, number],
+    string,
+  ];
+  near(inPage[1], thirty[1], 0.5, "math is the canvas's 30px");
+  assert.notEqual(apart[0], '10px sans-serif', 'math serif is a font');
+  near(apart[1], medium[1], 0.5, 'and medium where the canvas has no style');
+  assert.equal(span, '20px', "in a document's style it is the parent's size");
+});
+
+test("a context's inherited direction is its canvas's as it is now, a dir set a moment before among it", async () => {
+  // WPT's canvas.2d.direction.inherit.dynamic.canvas: the canvas's `dir`
+  // changed in the task the strings were drawn in, and the second was set
+  // right to left still, from the style the canvas had before
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      'document.body.appendChild(c); c.setAttribute("dir", "rtl");' +
+      'x.font = "40px sans-serif"; x.fillText("HH", 100, 100); var rtl = ink(); wipe();' +
+      'c.setAttribute("dir", "ltr"); x.fillText("HH", 100, 100); var ltr = ink();' +
+      'log("drawn", x.direction, JSON.stringify(rtl), JSON.stringify(ltr));' +
+      '</script>',
+  );
+  const [direction, rtl, ltr] = (await p.until('drawn|'))
+    .split('|')
+    .map((v, i) => (i ? JSON.parse(v) : v));
+  assert.equal(direction, 'inherit');
+  near(rtl[2], 100, 5, 'right to left, it ends at its anchor');
+  near(ltr[0], 100, 5, 'left to right, it starts there');
+  assert.ok(ltr[0] > rtl[2], `it moved past its anchor: ${rtl} then ${ltr}`);
+});
+
 test("a display's scale is no part of a canvas's units", async () => {
   const run = async (scale: number) => {
     const p = await scriptedPage(

@@ -1,7 +1,7 @@
 // <Html scripts>' text tracks (HTML 4.8.11.11, WebVTT;
 // `src/html/scripts/text-tracks.ts`): what `addTextTrack` makes, the cues a
 // page adds and their order, a `<track>`'s WebVTT file parsed into cues, and
-// a `default` track chosen. Nothing draws a cue; these are what a page
+// a `default` track chosen. These are what a page
 // reads. WPT's `html/semantics/embedded-content/media-elements/track/`
 // holds the rest, played against real media.
 import assert from 'node:assert/strict';
@@ -59,6 +59,44 @@ test('addTextTrack makes a hidden track whose cues keep their order', async () =
   ]);
 });
 
+test("getCueAsHTML builds a cue's text by WebVTT's tokenizer, its references decoded as HTML's are", async () => {
+  // WebVTT 6.4 and 6.5: a reference with no semicolon HTML decodes, classes
+  // and an annotation in a start tag, a `<v>` with no voice, a timestamp
+  // written out in full, and an `</ruby>` that closes its `<rt>`
+  const out = await inPage(
+    '',
+    `var tree = function (node) {
+       return Array.from(node.childNodes).map(function (n) {
+         if (n.nodeType === 3) return JSON.stringify(n.data);
+         if (n.nodeType === 7) return '?' + n.target + ' ' + n.data;
+         var attrs = Array.from(n.attributes).map(function (a) {
+           return a.name + '=' + a.value;
+         }).join(',');
+         return n.localName + '[' + attrs + '](' + tree(n).join(' ') + ')';
+       });
+     };
+     var html = function (text) {
+       return tree(new VTTCue(0, 1, text).getCueAsHTML()).join(' ');
+     };
+     return [
+       html('&amp &copy; &ampx &notin &lt;'),
+       html('a<c.d.e  f   g>b</c>c'),
+       html('<v>x</v><lang en>y'),
+       html('<1:00:13.500>t<00:09.5>'),
+       html('<ruby>a<rt>b</ruby>c'),
+       html('<rt>no ruby'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    '"& © &x ¬in <"',
+    '"a" span[class=d e]("b") "c"',
+    'span[title=]("x") span[lang=en]("y")',
+    '?timestamp 01:00:13.500 "t"',
+    'ruby[]("a" rt[]("b")) "c"',
+    '"no ruby"',
+  ]);
+});
+
 test("VTTCue's settings take what they may and refuse the rest", async () => {
   const out = await inPage(
     '',
@@ -86,6 +124,123 @@ test("VTTCue's settings take what they may and refuse the rest", async () => {
     'end',
     ['IndexSizeError', 'TypeError', 'TypeError'],
     true,
+  ]);
+});
+
+test('VTTCue and VTTRegion convert as Web IDL does, and check what they are called on first', async () => {
+  // an end time of Infinity is a cue that lasts, `lines` is ToUint32's, an
+  // enumerated setter on another object throws before it reads the value,
+  // and the members are enumerable and the objects say their names
+  const out = await inPage(
+    '',
+    `var threw = function (fn) {
+       try { fn(); return ''; } catch (e) { return e.name; }
+     };
+     var r = new VTTRegion();
+     var lines = [Infinity, NaN, -1].map(function (v) {
+       r.lines = v;
+       return r.lines;
+     });
+     var vertical = Object.getOwnPropertyDescriptor(VTTCue.prototype, 'vertical');
+     return [
+       new VTTCue(0, Infinity, '').endTime,
+       threw(function () { new VTTCue(0, NaN, ''); }),
+       threw(function () { new VTTCue(0, -Infinity, ''); }),
+       lines,
+       threw(function () { vertical.set.call({}, 'bogus'); }),
+       vertical.enumerable,
+       String(new VTTCue(0, 0, '')),
+       String(r),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    null, // Infinity through JSON
+    'TypeError',
+    'TypeError',
+    [0, 0, 4294967295],
+    'TypeError',
+    true,
+    '[object VTTCue]',
+    '[object VTTRegion]',
+  ]);
+});
+
+test("a WebVTT file's region block ends where a cue's arrow starts one, a NOTE line with an arrow after it is a cue's identifier, and line:-0 is 0", async () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    'REGION',
+    'id:foo lines:1',
+    '',
+    'REGION',
+    '--->',
+    'id:foo lines:4',
+    '',
+    '00:00:00.000 --> 00:00:01.000 region:foo',
+    'a',
+    '',
+    '00:00:00.000 --> 00:00:01.000 line:-0',
+    'b',
+    '',
+    `00:00:00.000 --> 00:00:01.000 line:1${'0'.repeat(309)}`,
+    'c',
+    '',
+    // an arrow on a block's second line makes it a cue, whatever its first
+    // says (WPT's snap-to-line.vtt), and on its third starts the next block
+    'NOTE set line',
+    '00:00:00.000 --> 00:00:01.000',
+    'd',
+    '',
+    'NOTE a comment',
+    'of two lines',
+    '00:00:00.000 --> 00:00:01.000',
+    'e',
+  ].join('\n');
+  const logs: string[] = [];
+  const result = await renderX11(
+    h(Html, {
+      source: `<!doctype html><video><track id="t" src="cues.vtt" default></video><script>
+        var t = document.getElementById('t');
+        t.onload = function () {
+          var cues = Array.from(t.track.cues);
+          console.log('out ' + JSON.stringify(cues.map(function (c) {
+            return [c.text, c.region && c.region.lines, String(1 / c.line), c.id];
+          })));
+        };
+        t.onerror = function () { console.log('out "error"'); };
+      </script>`,
+      partial: false,
+      baseUrl: PAGE,
+      onResource: () => null,
+      scripts: {
+        log: (level: string, text: string) => void logs.push(text),
+        fetch: async (request: { url: string }) => ({
+          url: request.url,
+          status: request.url.endsWith('cues.vtt') ? 200 : 404,
+          statusText: '',
+          redirected: false,
+          headers: [['content-type', 'text/vtt']] as [string, string][],
+          body: request.url.endsWith('cues.vtt') ? vtt : '',
+        }),
+      },
+    }),
+    FONTS ? { width: 200, height: 120, fonts: FONTS } : { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('out ')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const line = logs.find((l) => l.startsWith('out '));
+  assert.ok(line, `no answer in:\n${logs.join('\n')}`);
+  result.unmount();
+  // the second REGION block is a failed cue, so foo keeps lines:1; `-0`
+  // is +0, and a line past the largest double is no line: auto
+  assert.deepEqual(JSON.parse(line.slice(4)), [
+    ['a', 1, 'NaN', ''],
+    ['b', null, 'Infinity', ''],
+    ['c', null, 'NaN', ''],
+    ['d', null, 'NaN', 'NOTE set line'],
+    ['e', null, 'NaN', ''],
   ]);
 });
 

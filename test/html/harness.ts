@@ -522,6 +522,9 @@ interface PlacedText {
   layoutLine: number;
   textStart: number;
   textEnd: number;
+  /** What of it is drawn, where `text-overflow` cut it where it is drawn:
+   *  from the left of its line of the layout. */
+  shown?: [number, number];
 }
 
 export interface PlacedLine {
@@ -1890,3 +1893,74 @@ export function treeLines(tree: BoxTree): string[] {
   );
   return out;
 }
+
+/** A JPEG with an Exif segment after its SOI that says the density it was
+ *  made at, as piexif writes one (WPT's `density-size-correction`): IFD0's
+ *  XResolution, YResolution, ResolutionUnit, an Orientation where one is
+ *  given and a pointer to an Exif IFD with PixelXDimension and
+ *  PixelYDimension. A resolution is a number over 1, or a numerator and a
+ *  denominator; `big` writes the TIFF big-endian. */
+export const withDensity = (
+  jpeg: Uint8Array,
+  {
+    x,
+    y,
+    unit = 2,
+    width,
+    height,
+    orientation,
+    big = false,
+  }: {
+    x: number | [number, number];
+    y: number | [number, number];
+    unit?: number;
+    width: number;
+    height: number;
+    orientation?: number;
+    big?: boolean;
+  },
+): Uint8Array => {
+  const u16 = (n: number) => (big ? [n >> 8, n & 255] : [n & 255, n >> 8]);
+  const u32 = (n: number) => {
+    const b = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    return big ? b : b.reverse();
+  };
+  const entry = (tag: number, type: number, value: number[]) => [
+    ...u16(tag),
+    ...u16(type),
+    ...u32(1),
+    ...value,
+    ...new Array(4 - value.length).fill(0),
+  ];
+  const rational = (r: number | [number, number]) =>
+    Array.isArray(r) ? [...u32(r[0]), ...u32(r[1])] : [...u32(r), ...u32(1)];
+  const ifd0Count = orientation === undefined ? 4 : 5;
+  const ifd0 = 8;
+  const exifAt = ifd0 + 2 + ifd0Count * 12 + 4;
+  const rationalsAt = exifAt + 2 + 2 * 12 + 4;
+  const tiff = [
+    ...(big ? [0x4d, 0x4d, 0x00, 0x2a] : [0x49, 0x49, 0x2a, 0x00]),
+    ...u32(ifd0),
+    ...u16(ifd0Count),
+    ...(orientation === undefined ? [] : entry(0x0112, 3, u16(orientation))),
+    ...entry(0x011a, 5, u32(rationalsAt)),
+    ...entry(0x011b, 5, u32(rationalsAt + 8)),
+    ...entry(0x0128, 3, u16(unit)),
+    ...entry(0x8769, 4, u32(exifAt)),
+    ...u32(0),
+    ...u16(2),
+    ...entry(0xa002, 4, u32(width)),
+    ...entry(0xa003, 3, u16(height)),
+    ...u32(0),
+    ...rational(x),
+    ...rational(y),
+  ];
+  const exif = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
+  const length = exif.length + 2;
+  const segment = [0xff, 0xe1, length >> 8, length & 255, ...exif];
+  return new Uint8Array([
+    ...jpeg.subarray(0, 2),
+    ...segment,
+    ...jpeg.subarray(2),
+  ]);
+};

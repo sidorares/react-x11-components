@@ -149,6 +149,11 @@ Image bytes may be PNG, JPEG, WebP, GIF, BMP or SVG, and under Bun whatever
 else `Bun.Image` reads; nothing names the type, so each is told apart by
 its bytes. A BMP is read here, 1 to 32 bits a pixel with a palette or bit
 fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
+A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
+(`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
+decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
+it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
+Progressive decoding and an animated JPEG XL's frames are not there yet.
 Everything but GIF, BMP and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a
@@ -194,7 +199,13 @@ canvas, an `acTL` after the image data, fewer frames than it says — shows
 its default image, as a browser shows it.
 A PNG whose `cICP` chunk names Display P3, a still one or each frame of an
 animated one, is drawn in sRGB from the space it names, each sample clipped
-to sRGB; a `cICP` wins over an `iCCP`, which is not read.
+to sRGB; a `cICP` wins over an `iCCP`.
+A still PNG's `iCCP` and a JPEG's `ICC_PROFILE` segments are read where the
+profile is a matrix-and-curves RGB one, as a camera's and an editor's are:
+the image is drawn in sRGB from the space its profile names, each sample
+clipped to sRGB, and one whose profile comes to sRGB is drawn as decoded.
+Not yet: a profile of lookup tables, an animated PNG's frames under an
+`iCCP`, and a grey or a CMYK profile, each drawn as decoded.
 Not yet: a `cICP` with another transfer, PQ or HLG, which needs a tone
 mapping, or BT.2020's primaries, which is drawn as though it were sRGB.
 
@@ -1804,9 +1815,12 @@ asks crosses to the page process as messages, as its `fetch` does, and
 what becomes of each session and stream comes back the same way. What carries a session is
 `scripts.webTransport`, an `HtmlWebTransport`: handed what the page asked
 to open — the URL, the page's origin, its protocols, its headers, its
-certificate hashes — and the events to tell what becomes of the session,
+certificate hashes, the streams it anticipates the server opening — and
+the events to tell what becomes of the session,
 it answers a session whose streams are written to, read from, reset and
-stopped with the page's application codes. **With none, every session
+stopped with the page's application codes.
+`draining` settles when the server drains the session, and stays pending
+where it closes without draining. **With none, every session
 fails** as one a browser with no network opens: `ready` rejects with a
 `WebTransportError`, a task later. A port a browser does not connect to
 (Fetch's bad ports, `0` among them) is refused before the seam is asked.
@@ -1892,7 +1906,9 @@ packet, as WebRTC Statistics has them live, a closed connection's too.
 A transceiver the page stops keeps both until the description that stops
 it is applied, and a connection has no transport, certificate or candidate
 stats before its first description. Audio a connection receives plays out
-on one `media-playout`, which its inbound-rtp names. A video sender's
+on one `media-playout`, which its inbound-rtp names. A sender's
+media-source names its sender's track, with an audio one's level and energy,
+though its counters are the sender's, not the track's. A video sender's
 outbound-rtp has the quantizer and the PSNR libvpx measured as it
 encoded (`qpSum`, `psnrSum`). What names the hardware that codes a
 stream — `encoderImplementation`, `decoderImplementation`, the two
@@ -1932,6 +1948,9 @@ them, and to another peer the host can reach.
   that, one entry a kind with no id, no group and no label, and no
   speaker. Firefox and Safari wait for a capture whatever was granted, and
   Meet, given no ids, joins a call with no camera and no microphone.
+  A frame's `mediaDevices` is the page's while its document is fully
+  active; after it, `getUserMedia` has rejected already with an
+  `InvalidStateError` and `enumerateDevices` never settles.
   **With none**, a page lists no device, as on a machine with none. A
   secure context's only, as `[SecureContext]` has it.
   `coreMediaDevices(app)` is the machine's own, over react-x11's media
@@ -2008,12 +2027,34 @@ them, and to another peer the host can reach.
   and `senderCaptureTimeOffset`, which is 0, since the system that
   captured a frame is the one sending it. video-orientation is offered and
   answered, and written into no packet.
+- **A WebAssembly memory, table, global and tag say their type**
+  (the JS API's type reflection proposal, which Firefox and Safari ship):
+  `type()` gives the limits, the element, the value and mutability, or the
+  parameters each was made with, a memory's and a table's minimum being
+  what it holds now.
+  A memory's or a table's descriptor may name `minimum` for `initial`, but
+  not both, and `funcref` is taken where the runtime knows only `anyfunc`.
+  One an instance exported says what can be read of it alone.
+- **A connection fires the legacy `addstream`** (`onaddstream`, which
+  Chromium and Gecko still fire): once for each remote stream a remote
+  description makes, its tracks all in it, before `setRemoteDescription`
+  settles; a stream seen before is no new one.
 - **A track is transferable** (Media Capture Extensions): to a frame of
   the page's agent cluster, to a dedicated worker, or to itself with
   `structuredClone`, where the track made of it reaches its source back
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+- **A WebAssembly module is serializable, never transferable**
+  (WebAssembly JS API, 4.2): posted to a frame of the page's agent
+  cluster, a dedicated worker or another `BroadcastChannel` of it, or
+  cloned with `structuredClone`, it is made again of the bytes it was
+  compiled from, a module the constructor made among them.
+  A shared worker, a service worker or a window of another cluster hears a
+  `messageerror`; a transfer list naming a module or a `Memory`, and a
+  store such as IndexedDB, is a `DataCloneError`.
+  `compileStreaming` and `instantiateStreaming` take a response whose
+  `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
   transient activation it rejects with an `InvalidStateError`, and a page
   may prefer but not require — `video: false`, `advanced`, a `min` or an
@@ -2125,6 +2166,16 @@ them, and to another peer the host can reach.
   here draws other canvases and a stream's video, never an image of
   another origin, so none is tainted and none is refused with a
   `SecurityError`.
+- **A media element's `captureStream()`** (Media Capture from DOM
+  Elements, 2) holds a track of each kind its source holds, as its
+  container names them: an MP4's track handlers, a WebM's track types, and
+  audio for an MP3, a WAVE and an Ogg file.
+  The tracks come with the element's metadata, end with its playback and
+  are removed from the stream in a task after, and new ones come as it
+  plays again or loads another source; a stream is played the same way, by
+  the kinds of its live tracks.
+  They carry no frames and no samples: what the element plays is the
+  platform's player's, which hands the page none.
 - **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
   in `src/html/scripts/dom.ts`), a secure context's.
   `grabFrame()` waits for the next frame the track's source hands out, as a
@@ -2139,6 +2190,22 @@ them, and to another peer the host can reach.
   peer's, so it reaches nothing a page could not draw already.
   `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
   `TypeError`, as Image Capture has it.
+- **`MediaRecorder` records a stream as WebM** (MediaStream Recording,
+  `src/html/scripts/mediarecorder.ts` in the page and `recorders.ts` on the
+  host), its video as VP8 or VP9 and its audio as Opus, by the codecs a
+  peer connection sends with, the file written a part at a time as each
+  `dataavailable` is due.
+  `isTypeSupported` says yes to `video/webm`, `video/x-matroska` and
+  `video/matroska` with `vp8`, `vp9` and `opus`, and to the same audio types
+  with `opus`, and no to anything else, MP4, H.264, AV1 and HEVC among them:
+  a recorder is made with those only where the type names a codec too new to
+  know, which fails with `NotSupportedError` once it starts.
+  With no `mimeType`, it records `video/webm;codecs=vp8`, adding `opus` where
+  the stream has audio, or `audio/webm;codecs=opus`.
+  Its states, checks and events are the specification's; a track added to or
+  taken out of the stream while it records fails it with
+  `InvalidModificationError`, and its last track ending stops it.
+  Audio is recorded mono.
 - **Web Audio is the whole API, and silent** (`src/html/scripts/webaudio.ts`):
   an `AudioContext` and every node Web Audio 1 has a factory for, their
   `AudioParam`s with their automation, connections and their errors, a
@@ -2149,10 +2216,73 @@ them, and to another peer the host can reach.
   An analyser hears what reaches it through gains from a
   `MediaStreamAudioSourceNode` — a microphone a meter shows — its newest
   samples the host keeps while it is asked, and its frequency data Web
-  Audio's windowed transform, smoothed. Nothing else on a path is
-  rendered, an `OfflineAudioContext` renders silence, its `length` frames
-  of it a task after `startRendering`, with `complete`, stopping where
-  `suspend(time)` asked it to until `resume()`,
+  Audio's windowed transform, smoothed.
+  An `AudioContext`'s `playbackStats` is the time it has played, with no
+  underrun and its base latency, a read's numbers held until a microtask.
+  An `AudioContext`'s `sinkId` is the empty string, the default device, or
+  an `AudioSinkInfo` of `type: 'none'`; `setSinkId()` changes it, and any
+  other device id is a `NotFoundError`, since no output device is
+  enumerated.
+  A context's render quantum is the `renderSizeHint` it was made with, a
+  number from 1 to six seconds of frames, else 128 (`renderQuantumSize`, the
+  worklet scope's too), and a script processor's buffer a whole number of
+  them.
+  An `OfflineAudioContext` may render a chunk at a time
+  (`startRendering(chunkSize)`, rounded up to whole quanta), with no length
+  at all where it is made with `length: null`, and `close()` ends it.
+  An `OfflineAudioContext` renders its graph, a quantum at a time, pulled from its destination with each input's channels mixed as
+  Web Audio 1, 1.5.5 has them: constant sources, oscillators from
+  band-limited tables, buffer sources at their rate and detune with their
+  loops, offsets and durations, gains, delays, biquad and IIR filters,
+  stereo panners, wave shapers, channel splitters and mergers, and each
+  `AudioParam`'s automation with what is connected to it added.
+  A buffer source starts at the frame its start falls in to within a hair,
+  and past its last frame goes on along the line through its last two, as
+  browsers have it, so buffers played one after another meet.
+  A cycle with no delay in it is silent, and a delay in a cycle reads what
+  it holds a quantum back at least.
+  A delay puts out the channels of what it is putting out, one of silence
+  before it has any, and a convolver whose input loses channels goes on
+  with its tail in them.
+  An `AudioWorkletNode`'s processor runs there, its `process` called in its
+  scope with each input's channels, an unconnected one none, each
+  parameter's values and its outputs; one that throws is `processorerror`
+  and silence for good.
+  A realtime `AudioContext` that holds a worklet node renders the same way
+  as its clock goes, heard nowhere, so a processor a page waits on runs.
+  A source not started, or played out, is no input of what it feeds, so it
+  adds no channels, as Web Audio 1, 1.8 has a node actively processing; nor
+  is a merger nothing actively processing reaches, or a convolver once its
+  response's tail has gone by.
+  An analyser in an offline render analyses what reaches it, down-mixed to
+  mono, whether or not it reaches the destination; a realtime context's
+  analyser hears its streams, as above, a stream source's being the audio
+  track whose id sorts first, kept for the source's life.
+  A stream source renders its track into its context's graph a quantum at
+  a time, what the host's source gives taken to the context's rate, so a
+  worklet or a script processor after it hears it as an analyser does.
+  It holds a few hundredths of a second of what the host has given before
+  it plays, and more each time it runs dry, up to a quarter of a second,
+  so it does not go silent and sound by turns as the host's timers run.
+  A `MediaStreamTrackAudioSourceNode` renders the audio track it is handed
+  the same way, and takes nothing that is no audio track.
+  A script processor is told `audioprocess` with each block of its input
+  as the render reaches it, and what the handler writes plays two blocks
+  after that input began, as browsers have it; a realtime context runs one
+  as its clock goes, connected to anything or to nothing.
+  A media element source plays its element's audio where that is a WAV,
+  from where the element was as it began to play and at its volume, and is
+  silence for anything else and for another origin's audio the page may not
+  read, which is fetched again as the element's `crossorigin` says; a
+  realtime context renders it as its clock goes.
+  A panner pans by the source's azimuth from the listener with equal
+  power, at the gains of its distance model and its cone; `HRTF` the same
+  way, since no measured head-related responses are here, and then through
+  each ear's pinna as Brown and Duda's structural model has it, so a source
+  above sounds other than one below.
+  A compressor puts out silence there yet.
+  It renders a task after `startRendering`, with `complete`, stopping where
+  `suspend(time)` asked it to until `resume()`.
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
   browser gives what it cannot decode, and nothing is heard, since core has
   no audio output.
@@ -2307,6 +2437,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   What libavcodec decodes comes out interleaved (`f32`), as Chromium's
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
+  `ImageDecoder` decodes PNG, animated PNG, JPEG (turned by its EXIF
+  orientation), GIF and WebP, still or animated, from a buffer or a stream,
+  frames counted as their data arrives, each to an RGBA `VideoFrame`; AVIF
+  is unsupported, and nothing decodes to YUV.
+  An RGB JPEG (Adobe APP14 transform 0) decodes with the wrong colours,
+  since `jpeg-js`, which ntk decodes JPEG with, takes it for YCbCr, and an
+  `<img>` of one is the same.
 - **`navigator.mediaSession` keeps what a page says it plays, and shows it
   nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
   alone.
@@ -2661,10 +2798,18 @@ changed is read as the next request asks about the scope, and `clients` lists
 the clients of the process and no others. A site that talks between tabs
 through its worker's `matchAll` finds only its own.
 
-**What is not here.** Push, Background Sync and Periodic Sync: `PushManager`,
-`SyncManager` and `PeriodicSyncManager` are not on `window`, and a registration
-has no `pushManager`, `sync` or `periodicSync`, which is what a site that
-feature-detects them looks for, and the answer it has from a browser with none.
+**Push is there, with no push service behind it.** A registration has a
+`pushManager`, which checks the key a subscription is asked for with (base64url,
+and a point on P-256) and then rejects with `AbortError`, as Chrome does where
+it has no push service; `getSubscription` answers `null`, and a service worker
+has `PushEvent`, `PushMessageData` and `onpush`, which nothing fires.
+A page that found no `PushManager` took a path no browser takes, which is
+`Notification`'s rule too.
+
+**What is not here.** Background Sync and Periodic Sync: `SyncManager` and
+`PeriodicSyncManager` are not on `window`, and a registration has no `sync` or
+`periodicSync`, which is what a site that feature-detects them looks for, and
+the answer it has from a browser with none.
 A `<video>`'s and an `<audio>`'s source is the player's to open, so a worker does
 not hear it. A navigation's redirects are followed by the network, so a worker
 hears the first request of one and not each hop. `clients.openWindow` and `focus`
@@ -4046,8 +4191,8 @@ content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
 
-**A media element's text tracks are state a page reads, and nothing draws a
-cue** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
+**A media element's text tracks are state a page reads, and a video's
+subtitles and captions are drawn over it** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
 `TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
 `TrackEvent` are the standard's, and a `<track>` loads its WebVTT file once
 its track is wanted — its `mode` set, or a `default` track chosen a task
@@ -4060,8 +4205,22 @@ element's clock as it plays, and nothing is active while it shows its poster
 load. A cue added where the clock is is active as `addCue` returns, a seek
 misses no cue on the way, and a cue that ends before it starts exits after
 it enters. A `<track>` whose `src` changes while it loads, or goes, is told
-`error`, as Chromium tells it. Captions are not rendered over the video,
-`::cue` styles nothing, and in-band tracks are none.
+`error`, as Chromium tells it. In-band tracks are none.
+
+The active cues of a video's showing subtitles and captions are drawn over it, as WebVTT 7.2 lays them out:
+
+- each is a box positioned against the video's content box, across and as wide as its position, size and alignment say;
+- one whose lines snap stands on the line `line` names, the last for `auto`, in steps of its first line's height, and moves a step at a time to overlap no cue placed before it, or is not shown where it fits nowhere;
+- one whose lines do not snap stands at its percentage by its line alignment, inside the video, and moves to the nearest place it overlaps nothing;
+- a cue still shown keeps its place as others come and go, until its settings or the video's size change.
+
+`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vmin`, a twentieth of the video's shorter side, as Firefox and Safari have it where WebVTT says `5vh`, and an italic, bold and underline object what it is.
+A WebVTT file's STYLE blocks style its own track's cues, over the page's rules, normal and `!important` alike; the element under `::cue` is matched as one with no name, namespace, attribute or parent, so `video::cue` styles nothing, and a URL in one that is no `data:` URL is none. A STYLE line in the header, with no blank line before it, starts one too, as Chromium reads it.
+`::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
+A cue in a region is laid out in it: a box its width wide and its lines tall, at Chromium's 5.33vh a line where WebVTT has 6vh, its region anchor on its viewport anchor, holding its cues from its bottom up with their lines broken greedily; the video cuts off what of a region is past it.
+A vertical cue runs down the video in `vertical-rl` or `vertical-lr`, its size and position down it and its lines across it, an `auto` line at the left for `rl` and the right for `lr`, and its `ruby` objects are a ruby's, their annotations half the size.
+Not yet: a region's `scroll: up`, `::cue-region`, and the line-by-line text direction of a cue in another script.
+A cue's text is in no selection.
 
 **A document has its named properties** (HTML 3.1.5): `document.foo` is the
 `<img>`, `<form>`, `<embed>`, `<object>` or `<iframe>` named `foo`, an
@@ -5435,6 +5594,7 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.virtualKeyboard` and `virtualKeyboardPolicy` (VirtualKeyboard API, tentative): no keyboard on the screen, so its rect is empty.
 - `navigator.scheduling.isInputPending()` (WICG, tentative): `false`, since input reaches a page only between its tasks.
 - `navigator.connection` (Network Information, WICG): `unknown`, with no estimate, so the fastest bucket and an unbounded `downlinkMax`.
+- `navigator.globalPrivacyControl` (Global Privacy Control), in a worker too: the user's ask that sites not sell or share what they learn of them, which `scripts.globalPrivacyControl` says (default false). `HtmlNetwork`'s `globalPrivacyControl` sends it as `Sec-GPC: 1` on every request, so a host sets the two together.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
 - `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
@@ -5521,6 +5681,59 @@ A record goes to an observer where the state changed, or, with a `sampleInterval
 A worker's observers read the page's source across the thread, and a dedicated worker is held to its owner's `compute-pressure` policy.
 Nothing reaches a document that is hidden, or whose focus is in a frame of another origin.
 
+### Credentials and Web Authentication
+
+`navigator.credentials` (Credential Management), `Credential`, `PasswordCredential`, `FederatedCredential`, `PublicKeyCredential` and its responses (Web Authentication) are a secure window's.
+A ceremony's arguments, its relying-party checks, its client data, its timer and its abort are the page's realm's (`credentials.ts`), and its authenticators are the host's: `devices.authenticators` answers which are attached, first asked first.
+With none, a `create()` or a `get()` waits until its timeout and fails with `NotAllowedError`, as in a browser whose user never touches a key.
+No platform authenticator is reached: Touch ID, Windows Hello and a phone over hybrid are each a platform's, signed, and none is here.
+
+What can be attached is `VirtualAuthenticator` (`src/html/webauthn.ts`), a software authenticator with the options and credentials of WebAuthn's WebDriver extension, which WPT drives through testdriver and an application can hand a page for passkeys kept in software.
+Its keys are the runtime's `crypto.subtle`'s: ES256, EdDSA and RS256 on a CTAP2 authenticator, ES256 alone on a U2F one.
+Its attestation is `none`, or self attestation in the `packed` format where a page asks for any other, since it has no certificate.
+It supports `credProps`, `largeBlob`, `credBlob` and `getCredBlob`, `prf` and `minPinLength`, each where it was made with that extension, and the three signal methods forget and rename its discoverable credentials as Chromium's do.
+
+Which authenticator answers is the first that can: by its attachment, its keeping of discoverable credentials, its verifying of its user, its algorithms and its extensions.
+Where none can, a ceremony fails with `NotAllowedError` at once, as a browser's virtual environment has it, since no user is there to try another key.
+One whose user does not consent (`isUserConsenting: false`) leaves the ceremony waiting for its timeout.
+These are Chromium's where the specification leaves the client a choice:
+
+- an empty `user.id` is taken, and only one past 64 bytes refused;
+- a password and a federated credential are one kind of request, so `get()` of both is not `NotSupportedError`; it answers null, there being nothing stored, behind the user's activation unless its mediation is `silent`;
+- a `PasswordCredential` and a `FederatedCredential` need no `origin`, constructed or created;
+- `credProps` says nothing of `rk` where a CTAP 2.0 authenticator that keeps discoverable credentials was asked for none.
+
+A password or a federated credential is made and stored nowhere, and `store()` keeps nothing.
+`DigitalCredential` (Digital Credentials) and the `digital` member of `get()` and `create()` check a request as a browser does, in its order: an opaque origin is `SecurityError`, a document the `digital-credentials-get` or `-create` policy does not reach `NotAllowedError`, no request, or none of a protocol here, `TypeError`, no user activation `NotAllowedError`, and data that is no JSON `TypeError`.
+What passes goes to a wallet, of which there is none here, so only its signal ends it.
+`userAgentAllowsProtocol()` is true of OpenID4VP's three presentation protocols, `org-iso-mdoc` and `openid4vci`.
+`conditional` mediation waits for an autofill choice that is never shown, so only its signal ends it.
+
+### Payment Request
+
+`PaymentRequest`, `PaymentResponse`, `PaymentRequestUpdateEvent` and `PaymentMethodChangeEvent` (Payment Request) are a secure window's.
+No payment handler is reached: a wallet, a card sheet and Apple Pay are each a platform's, and none is here.
+So a request is checked as it is made, as the specification checks it, and then no method is supported:
+
+- the constructor refuses no methods (`TypeError`), an identifier that is neither standardized nor an https URL, or one given twice (`RangeError`), data that is no object or will not serialize as JSON, or serializes to more than a mebibyte (`TypeError`), a currency that is not three letters (`RangeError`), an amount that is not digits, and a total below zero (`TypeError`), and duplicate shipping option ids where shipping is requested (`TypeError`);
+- `secure-payment-confirmation`'s data is checked by its own steps (Secure Payment Confirmation, 4.1), and it must be the only method;
+- `canMakePayment()` answers false;
+- `show()` needs the user's activation (`SecurityError`, as Chromium has it) and a fully active document, applies an update it was handed, and then rejects with `NotSupportedError`, which an `abort()` before that turns to `AbortError`.
+
+No `PaymentResponse` is ever made, and `updateWith()` refuses every event a page can hold, none being the user agent's.
+
+### Speech
+
+The Web Speech API is there, and reaches no machine.
+
+`speechSynthesis`, `SpeechSynthesisUtterance` and their events are any window's.
+Synthesis speaks through nothing: `getVoices()` is empty, and an utterance runs through the queue as one would, `start`, `pause` and `resume` as it is paused and resumed, then `end`, each in a task of its own, with no sound.
+A first `speak()` with no user activation behind the page is refused with a `not-allowed` error, as Chromium refuses it.
+
+`SpeechRecognition`, its events, `SpeechGrammarList` and `SpeechRecognitionPhrase` are a secure window's.
+There is no recognizer: `start()` ends in an `error` event of `service-not-allowed`, then `end`.
+`available()` answers `unavailable` once its language tags are tags, and `install()` false, where the `install-on-device-speech-recognition` policy lets a document ask.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
@@ -5528,6 +5741,7 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 
 - **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
+- **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
@@ -5906,7 +6120,11 @@ things about it are decisions:
   `'none'` (WICG's iframe media pausing, tentative), it pauses, and `play()`
   is turned down with `NotAllowedError`, while a frame around its document
   is `display: none`, `visibility: hidden` or of no size; scrolled out of
-  view counts as shown. The source is fetched through
+  view counts as shown. An `AudioContext` under the same policy is
+  `interrupted` while the frame is hidden, and runs again as it shows, as
+  Chrome's is: one that runs is interrupted, one the page suspended stays
+  so, and a `resume()` while hidden rejects with `InvalidStateError` and
+  leaves it interrupted. The source is fetched through
   `scripts.fetch`. The host reads the container's head, MP4,
   WebM, MP3, WAV or Ogg, for the duration and the video's size, and
   `64 KiB` past it, then lets the rest go: the player fetches what it
@@ -6678,6 +6896,14 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   It is held to the policies its own response brings, by its `nonce`.
   An `imagesrcset` one, as a `<link>`'s, chooses its candidate once the
   document has a viewport to choose for.
+- **A 103's `rel=preload` links are its Early Hints**: `HtmlNetwork`'s
+  `document` answers the first 103 of a navigation as `earlyHints` (one before
+  a redirect to another origin is dropped), and a host hands them on
+  (`earlyHints`, or `scripts.earlyHints`).
+  Each is asked for as a header's preload is, held to the 103's own policies,
+  and its entry says `initiatorType: "early-hints"`; the final response's
+  same link is that preload, and no second one.
+  They are asked for once the document is in, not as the 103 arrives.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
@@ -7835,6 +8061,7 @@ engine's pick where nothing names one, U+2010 where the font has it, and the
 string `hyphenate-character` names where a sheet does, an empty one showing
 nothing.
 That needs ntk 8.30.0's engine; the native engines draw none yet.
+`dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
 otherwise cost every read of.
@@ -9682,6 +9909,9 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+What animates in what it skips is not updated, as Chromium has it: a CSS
+animation's or transition's events wait, and its `finished` holds, until the
+box is shown again, while a seek and `getComputedStyle` still answer for it.
 `hidden="until-found"` is `content-visibility: hidden`, as HTML's rendering
 section has it, and not `display: none`: a menu that keeps the panels it has
 not opened so, under a `display: block` of its own, draws the box each has and
@@ -9999,6 +10229,8 @@ enlarges a drawing enlarges a picture of its labels.
 Under a `<switch>`, an object, or a group around it, that asks for SVG 1.1's
 `Extensibility` in `requiredFeatures` is drawn, and the fallback after it is
 not, as a browser draws draw.io's exports.
+So is one whose `requiredExtensions` names only XHTML's and MathML's
+namespaces, which are what an object draws (SVG 1.1, 5.8.4).
 
 The drawing hands each object over through ntk's `SvgView`, whose hook for it
 is new in [sidorares/ntk#549](https://github.com/sidorares/ntk/pull/549): an
@@ -10391,7 +10623,9 @@ has its header row at the left with the rows under it.
   keeps, with room for its ellipsis on the last; lines made a piece at a time,
   beside a float, after an indent or in fonts of more than one size, are
   balanced as Blink balances them, each line's room narrowed alike, a float
-  keeping the line the unbalanced lines placed it on; and `text-pretty`, a
+  keeping the line the unbalanced lines placed it on, and a paragraph whose
+  spaces are kept, its own or a span's, `pre` or `pre-wrap`, not balanced, as
+  Chromium leaves it; and `text-pretty`, a
   paragraph's last word kept off a line of its own where Chrome keeps it off —
   see [the decisions](#the-decisions))
 - `line-clamp` (CSS Overflow 4: a line-clamp container shows the first lines
@@ -10475,6 +10709,9 @@ has its header row at the left with the rows under it.
   element in it that asks has its every word cut, and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- a quotation mark between two East Asian characters, which UAX #14 lets a
+  line break beside (LB19a): before an opening quote and after a closing one,
+  as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
 - `vertical-align`
@@ -10520,6 +10757,12 @@ glyphs as the underline is.
 Its bottom is the top of the ascent of the face of the element that set it,
 and a thick one grows up from there, away from the letters, so one line runs
 over whatever smaller or raised text is inside.
+A vertical line's underline goes on its right where `text-underline-position`
+says `right`, or names no side and the element is in Japanese, Korean or
+Mongolian, and on its left otherwise; its overline goes on the side the
+underline leaves (CSS Text Decoration 3, 2.4).
+A line set sideways, by its writing mode or its `text-orientation`, keeps its
+underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under
@@ -10647,18 +10890,23 @@ document's order there, which a selection across it shows.
 
 **MathML** (MathML Core), each element laid out by its own algorithm:
 
-- `<math>`, inline or `display="block"`, centred in its line when a block
+- `<math>`, inline or `display="block"`, its content centred in its content
+  box when a block, a width of its own or none, and from its start where
+  it is wider (safe centring)
 - `<mrow>`, `<mstyle>`, `<merror>`, `<mphantom>`, `<semantics>`, `<maction>`,
   `<a>` and an unknown element, as a row
 - `<mi>`, `<mn>`, `<mo>`, `<mtext>`, `<ms>` and the annotations
 - `<mspace>`, `<mpadded>`
-- `<mfrac>`, with `linethickness`
+- `<mfrac>`, with `linethickness`; an attribute's length is a number with
+  a unit, a percentage or 0, and a math function such as `calc()` is none
+  (MathML Core 2.1.5)
 - `<msqrt>`, `<mroot>`
 - `<msub>`, `<msup>`, `<msubsup>`, `<mmultiscripts>` with `<mprescripts>`
 - `<munder>`, `<mover>`, `<munderover>`, with `accent`, `accentunder` and
   limits that move to scripts in compact style
 - `<mtable>`, `<mtr>` and `<mtd>` as a CSS table, `columnspan` and `rowspan`
-  among it, set on the math axis about its middle
+  among it, set on the math axis about its middle, a cell as narrow as its
+  row is wide, since a row wraps nowhere
 - `display: math`, `inline math` and `block math`, `math-style`,
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
@@ -10672,6 +10920,8 @@ OpenType MATH table's (`src/html/math-table.ts`), read from the bytes of a
 face ntk opened, a WOFF's inflated; where a face has none, MathML Core's
 fallbacks stand for them (5.1), from its x-height, its underline and its
 OS/2 table.
+A fraction's bar is drawn across its content box, a width of its own or
+none, and not only under its numerator and denominator (3.3.2).
 An operator's form is inferred from where it stands, and its spaces,
 stretchiness, symmetry, size and limits are its form's entry in the
 dictionary (`layout/math-operators.ts`, generated by
@@ -11503,6 +11753,12 @@ deltaEOK), so its lightness and hue stand.
 comes to the same, to the level.
 A canvas maps a colour into its own colour space, so a `display-p3` canvas
 keeps what is in P3's gamut and maps the rest into it.
+An image tagged with a space wider than sRGB keeps its colours past sRGB for
+a `display-p3` canvas: `drawImage`, a pattern and an `ImageBitmap` of the
+image draw them there as the file has them, where an sRGB canvas, and the
+document, draw them clipped to sRGB.
+A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
+and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
 What a page reads back is not mapped: `getComputedStyle` reads the colour as
 its computed value keeps it, and `rgb()`'s channels are clamped as they are
 parsed, as is a sum of colours an animation adds past the gamut.

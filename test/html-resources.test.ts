@@ -39,7 +39,8 @@ import { GifCanvas, decodeGif, readGif } from '../src/html/gif.js';
 import { AnimatedImage, gifAnimation } from '../src/html/animated.js';
 import { WebPCanvas, readAnimatedWebP } from '../src/html/webp.js';
 import { ApngCanvas, readApng } from '../src/html/apng.js';
-import { pngColourSpace } from '../src/html/png-colour.js';
+import { pngColourSpace, toSrgb } from '../src/html/png-colour.js';
+import { jpegProfile, profileTransform } from '../src/html/icc.js';
 import {
   densityCorrected,
   exifResolution,
@@ -54,6 +55,7 @@ import { fontAxes } from '../src/html/layout/axes.js';
 import type { FontsLike } from '../src/html/layout/inline.js';
 import { isWoff2, readWoff2, woff2ToSfnt } from '../src/html/woff2.js';
 import { UrlResolver, requestKeyed, resolveUrl } from '../src/html/url.js';
+import { withDensity } from './html/harness.js';
 
 const h = React.createElement;
 
@@ -1536,6 +1538,190 @@ withFonts(
   },
 );
 
+/** An ICC v2 matrix-and-curves RGB profile, of colourants (D50 XYZ, one a
+ *  channel) and a curve of one gamma for all three. */
+function iccProfile(
+  colourants: number[][],
+  gamma: number | 'srgb',
+): Uint8Array {
+  const tags: [string, Uint8Array][] = [];
+  const xyz = (v: number[]) => {
+    const out = new Uint8Array(20);
+    const view = new DataView(out.buffer);
+    out.set([88, 89, 90, 32]);
+    v.forEach((n, k) => view.setInt32(8 + k * 4, Math.round(n * 65536)));
+    return out;
+  };
+  let curv: Uint8Array;
+  if (gamma === 'srgb') {
+    // `para` of function type 3, sRGB's curve
+    curv = new Uint8Array(32);
+    curv.set([112, 97, 114, 97]);
+    const view = new DataView(curv.buffer);
+    view.setUint16(8, 3);
+    [2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045].forEach((n, k) =>
+      view.setInt32(12 + k * 4, Math.round(n * 65536)),
+    );
+  } else {
+    curv = new Uint8Array(14);
+    curv.set([99, 117, 114, 118]);
+    new DataView(curv.buffer).setUint32(8, 1);
+    new DataView(curv.buffer).setUint16(12, Math.round(gamma * 256));
+  }
+  ['rXYZ', 'gXYZ', 'bXYZ'].forEach((name, k) =>
+    tags.push([name, xyz(colourants[k])]),
+  );
+  for (const name of ['rTRC', 'gTRC', 'bTRC']) tags.push([name, curv]);
+  let offset = 132 + tags.length * 12;
+  const size = offset + tags.reduce((n, [, d]) => n + d.length + 2, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, size);
+  out.set([82, 71, 66, 32], 16);
+  out.set([88, 89, 90, 32], 20);
+  view.setUint32(128, tags.length);
+  tags.forEach(([name, data], i) => {
+    for (let k = 0; k < 4; k += 1) out[132 + i * 12 + k] = name.charCodeAt(k);
+    view.setUint32(136 + i * 12, offset);
+    view.setUint32(140 + i * 12, data.length);
+    out.set(data, offset);
+    offset += data.length + 2;
+  });
+  return out;
+}
+
+/** sRGB's colourants, as its ICC profile has them adapted to D50. */
+const SRGB_COLOURANTS = [
+  [0.4361, 0.2225, 0.0139],
+  [0.3851, 0.7169, 0.0971],
+  [0.1431, 0.0606, 0.7141],
+];
+
+test("an image's ICC profile makes its samples sRGB's, and sRGB's own is no transform", () => {
+  const swapped = iccProfile(
+    [SRGB_COLOURANTS[1], SRGB_COLOURANTS[0], SRGB_COLOURANTS[2]],
+    1,
+  );
+  const t = profileTransform(swapped);
+  assert.ok(t, 'a matrix-and-curves profile is read');
+  const data = new Uint8Array([153, 0, 0, 255]);
+  toSrgb(data, t);
+  // the code value 153 is linear 0.6 under a gamma of 1, made green by the
+  // swapped colourants: sRGB's 203
+  assert.ok(Math.abs(data[1] - 203) <= 2 && data[0] <= 2, `${data}`);
+  assert.strictEqual(
+    profileTransform(iccProfile(SRGB_COLOURANTS, 'srgb')),
+    null,
+    "sRGB's own profile changes nothing",
+  );
+  // a JPEG's profile is its APP2 ICC_PROFILE segments, joined
+  const segment = (n: number, part: Uint8Array) => {
+    const body = new Uint8Array([
+      ...'ICC_PROFILE'.split('').map((c) => c.charCodeAt(0)),
+      0,
+      n,
+      2,
+      ...part,
+    ]);
+    return new Uint8Array([
+      0xff,
+      0xe2,
+      (body.length + 2) >> 8,
+      (body.length + 2) & 0xff,
+      ...body,
+    ]);
+  };
+  const half = swapped.length >> 1;
+  const jpeg = new Uint8Array([
+    0xff,
+    0xd8,
+    ...segment(2, swapped.subarray(half)),
+    ...segment(1, swapped.subarray(0, half)),
+    0xff,
+    0xd9,
+  ]);
+  assert.deepStrictEqual(jpegProfile(jpeg), swapped);
+});
+
+test("making an image sRGB's keeps its colours in Display P3 where clipping moved one, and only there", () => {
+  // Display P3's colourants, adapted to D50, under sRGB's curve: the
+  // profile a camera or an editor writes for a P3 image
+  const p3 = profileTransform(
+    iccProfile(
+      [
+        [0.5151, 0.2412, -0.0011],
+        [0.292, 0.6922, 0.0419],
+        [0.1571, 0.0666, 0.7841],
+      ],
+      'srgb',
+    ),
+  );
+  assert.ok(p3, 'a P3 profile is a transform');
+  // P3's red is past sRGB: clipped to sRGB's red, and kept as P3's own
+  const red = new Uint8Array([255, 0, 0, 204]);
+  const wide = toSrgb(red, p3, true);
+  assert.ok(wide, 'a colour past sRGB keeps its P3 copy');
+  assert.deepEqual([...red], [255, 0, 0, 204]);
+  assert.ok(
+    Math.abs(wide[0] - 255) <= 1 && wide[1] <= 1 && wide[2] <= 1,
+    `${wide}`,
+  );
+  assert.equal(wide[3], 204, 'alpha as it was');
+  // a colour inside sRGB is said by its sRGB pixels, and nothing is kept
+  assert.equal(toSrgb(new Uint8Array([128, 128, 128, 255]), p3, true), null);
+  // nor without asking
+  assert.equal(toSrgb(new Uint8Array([255, 0, 0, 255]), p3), null);
+});
+
+withFonts(
+  'a PNG whose iCCP swaps its primaries is drawn in the colours it names',
+  async () => {
+    // WPT's css-color/tagged-images-001: a #990000 PNG under a profile that
+    // swaps red and green, which a browser draws green
+    const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ihdr = pngChunk(
+      'IHDR',
+      new Uint8Array([...u32be(4, 4), 8, 6, 0, 0, 0]),
+    );
+    const profile = iccProfile(
+      [SRGB_COLOURANTS[1], SRGB_COLOURANTS[0], SRGB_COLOURANTS[2]],
+      1,
+    );
+    const iccp = pngChunk(
+      'iCCP',
+      new Uint8Array([115, 119, 97, 112, 0, 0, ...deflateSync(profile)]),
+    );
+    const image = (...chunks: Uint8Array[]) =>
+      Buffer.concat([
+        signature,
+        ihdr,
+        ...chunks,
+        pngChunk('IDAT', scanlines(4, Array(16).fill([153, 0, 0, 255]))),
+        pngChunk('IEND', new Uint8Array(0)),
+      ]);
+    const files: Record<string, Uint8Array> = {
+      'tagged.png': image(iccp),
+      'plain.png': image(),
+    };
+    const { result, node } = await mount(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="tagged.png"><img src="plain.png">',
+      (r) =>
+        r.kind === 'image' && files[r.url]
+          ? { kind: 'image', bytes: files[r.url] }
+          : null,
+      {},
+      true,
+    );
+    await settle(node);
+    await waitForPixel(result.ctx, 1, 1, '#00cb00', { tolerance: 2 });
+    await expectPixel(result.ctx, 1, 5, '#990000', {
+      tolerance: 2,
+      message: 'no profile: as it is',
+    });
+  },
+);
+
 // --- an image's size, from its header ----------------------------------------
 
 // Each made with ImageMagick (and libwebp's cwebp for the WebPs), 5 by 3 but
@@ -1585,77 +1771,6 @@ const withOrientation = (jpeg: Uint8Array, orientation: number): Uint8Array => {
   ];
   const exif = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
   const segment = [0xff, 0xe1, 0x00, exif.length + 2, ...exif];
-  return new Uint8Array([
-    ...jpeg.subarray(0, 2),
-    ...segment,
-    ...jpeg.subarray(2),
-  ]);
-};
-
-/** A JPEG with an Exif segment after its SOI that says the density it was
- *  made at, as piexif writes one (WPT's `density-size-correction`): IFD0's
- *  XResolution, YResolution, ResolutionUnit, an Orientation where one is
- *  given and a pointer to an Exif IFD with PixelXDimension and
- *  PixelYDimension. A resolution is a number over 1, or a numerator and a
- *  denominator; `big` writes the TIFF big-endian. */
-const withDensity = (
-  jpeg: Uint8Array,
-  {
-    x,
-    y,
-    unit = 2,
-    width,
-    height,
-    orientation,
-    big = false,
-  }: {
-    x: number | [number, number];
-    y: number | [number, number];
-    unit?: number;
-    width: number;
-    height: number;
-    orientation?: number;
-    big?: boolean;
-  },
-): Uint8Array => {
-  const u16 = (n: number) => (big ? [n >> 8, n & 255] : [n & 255, n >> 8]);
-  const u32 = (n: number) => {
-    const b = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-    return big ? b : b.reverse();
-  };
-  const entry = (tag: number, type: number, value: number[]) => [
-    ...u16(tag),
-    ...u16(type),
-    ...u32(1),
-    ...value,
-    ...new Array(4 - value.length).fill(0),
-  ];
-  const rational = (r: number | [number, number]) =>
-    Array.isArray(r) ? [...u32(r[0]), ...u32(r[1])] : [...u32(r), ...u32(1)];
-  const ifd0Count = orientation === undefined ? 4 : 5;
-  const ifd0 = 8;
-  const exifAt = ifd0 + 2 + ifd0Count * 12 + 4;
-  const rationalsAt = exifAt + 2 + 2 * 12 + 4;
-  const tiff = [
-    ...(big ? [0x4d, 0x4d, 0x00, 0x2a] : [0x49, 0x49, 0x2a, 0x00]),
-    ...u32(ifd0),
-    ...u16(ifd0Count),
-    ...(orientation === undefined ? [] : entry(0x0112, 3, u16(orientation))),
-    ...entry(0x011a, 5, u32(rationalsAt)),
-    ...entry(0x011b, 5, u32(rationalsAt + 8)),
-    ...entry(0x0128, 3, u16(unit)),
-    ...entry(0x8769, 4, u32(exifAt)),
-    ...u32(0),
-    ...u16(2),
-    ...entry(0xa002, 4, u32(width)),
-    ...entry(0xa003, 3, u16(height)),
-    ...u32(0),
-    ...rational(x),
-    ...rational(y),
-  ];
-  const exif = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
-  const length = exif.length + 2;
-  const segment = [0xff, 0xe1, length >> 8, length & 255, ...exif];
   return new Uint8Array([
     ...jpeg.subarray(0, 2),
     ...segment,

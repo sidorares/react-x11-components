@@ -271,6 +271,20 @@ metric(
   },
 );
 
+test('an empty editing host is a line tall', async () => {
+  // Blink and Gecko give an editing host a line for its caret where it
+  // holds nothing (WPT's css-ui/caret-shape-underscore-empty-001)
+  const { node } = await render(
+    '<style>body{margin:0}div{font:20px/30px sans-serif;width:50px}</style>' +
+      '<div id="e" contenteditable></div><div id="n"></div>' +
+      '<div id="f" contenteditable="false"></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'e').height, 30, 'an editing host');
+  assert.strictEqual(boxOf(el, 'n').height, 0, 'a div');
+  assert.strictEqual(boxOf(el, 'f').height, 0, 'one that is not editable');
+});
+
 test("a hint no rule colours is the palette's muted ink, and Chrome's in the other scheme", async () => {
   // The UA sheet's `::placeholder`, which is what core draws a field's hint
   // in anyway: a document's form and the window's agree. A page in the
@@ -306,6 +320,71 @@ test("a hint no rule colours is the palette's muted ink, and Chrome's in the oth
     '#654321',
     'and a text area has its hint',
   );
+});
+
+test("a file input's ::file-selector-button gives its button the background and the border the page set", async () => {
+  // CSS Pseudo 4, 5.3: drawn in the palette's look whatever the page said
+  // (WPT's file-selector-button-001 and -after-part)
+  const { node } = await render(
+    '<style>#a::file-selector-button { background: green; color: white }' +
+      ' #b::file-selector-button { border: 2px solid green }</style>' +
+      '<input id=a type=file><input id=b type=file><input type=file>',
+  );
+  const el = view(node);
+  await waitFor(() =>
+    assert.strictEqual(
+      (el as unknown as { _controls: unknown[] })._controls.length,
+      3,
+    ),
+  );
+  const looks = (
+    el as unknown as { _controls: { buttonLook?: unknown }[] }
+  )._controls.map((r) => r.buttonLook);
+  assert.deepStrictEqual(looks, [
+    { backgroundColor: 'green', color: 'white' },
+    { borderColor: 'green', borderWidth: 2 },
+    undefined,
+  ]);
+});
+
+test("a checkbox's accent-color is the accent its widget is drawn in, a translucent one over the canvas", async () => {
+  // CSS UI 4, 6.1. Ignored, every checked box was the palette's accent,
+  // whatever the page said (WPT's css-ui/accent-color-checkbox-checked-001)
+  const { node } = await render(
+    '<input type=checkbox checked style="accent-color: red">' +
+      '<input type=checkbox checked style="accent-color: rgba(0, 0, 255, 0.5)">' +
+      '<input type=checkbox checked>',
+  );
+  const el = view(node);
+  await waitFor(() =>
+    assert.strictEqual(
+      (el as unknown as { _controls: unknown[] })._controls.length,
+      3,
+    ),
+  );
+  const accents = (
+    el as unknown as { _controls: { accent?: string }[] }
+  )._controls.map((r) => r.accent);
+  assert.deepStrictEqual(accents, [
+    'rgb(255, 0, 0)',
+    'rgb(128, 128, 255)',
+    undefined,
+  ]);
+  // and the checked well is filled with it
+  const fills: string[] = [];
+  const walk = (n: { props?: { style?: unknown }; children?: unknown[] }) => {
+    const style = Object.assign(
+      {},
+      ...[n.props?.style].flat(Infinity).filter(Boolean),
+    ) as Record<string, unknown>;
+    if (typeof style.backgroundColor === 'string') {
+      fills.push(style.backgroundColor);
+    }
+    for (const c of n.children ?? []) walk(c as typeof n);
+  };
+  walk(screen.getByTestName('doc') as never);
+  assert.ok(fills.includes('rgb(255, 0, 0)'), 'red well');
+  assert.ok(fills.includes('rgb(128, 128, 255)'), 'the blue over white');
 });
 
 test("a control in the scheme the palette is not is Chrome's control in that scheme", async () => {
@@ -6028,3 +6107,50 @@ metric(
     assert.deepStrictEqual(out, { row: true, span: true, display: 'flex' });
   },
 );
+
+test("a field the page left its look draws no background an animation gives it, under its widget's corners", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // an animation is no author's style, so the field stays the palette's
+  // widget, and nothing draws its animated ground (WPT's appearance-
+  // animation-002 and appearance-transition-003)
+  const result = await renderX11(
+    h(
+      ThemeProvider,
+      { value: { radius: 6 }, colorScheme: 'light' } as Record<string, unknown>,
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#ffffff}' +
+            '.a{animation:1e10s steps(2,start) bg}' +
+            '@keyframes bg{to{background-color:#ff0000}}</style>' +
+            '<input id="f" class="a" value="text">',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+    ),
+    { width: 440, height: 120, fonts: FONTS! },
+  );
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  const target = el as unknown as DrawnNode;
+  // the paint that starts the animation, and the frame after it
+  await act(() => new Promise((go) => setTimeout(go, 200)));
+  const b = boxOf(el, 'f');
+  const x = target.abs.x + b.x;
+  const y = target.abs.y + b.y;
+  // the pixels the widget's rounded corner leaves to what is under it
+  for (const [dx, dy] of [
+    [1, 0],
+    [2, 0],
+    [0, 1],
+    [0, 2],
+  ]) {
+    const [r, g, bl] = await pixelAt(result.ctx, x + dx, y + dy);
+    assert.ok(
+      !(r > 200 && g < 200 && bl < 200),
+      `no red at ${dx},${dy}: ${r} ${g} ${bl}`,
+    );
+  }
+});

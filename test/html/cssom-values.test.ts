@@ -29,6 +29,18 @@ async function inPage(markup: string, code: string): Promise<unknown> {
   return out;
 }
 
+test("a rule's colours, and a style attribute's, read back in their canonical form", async () => {
+  const out = await inPage(
+    '<style id="s">#e { background-color: #FF0000; color: RED; border-color: hsl(120 100% 50%) }</style><div id="e" style="outline-color: #00f"></div>',
+    `var rule = document.querySelector('style#s').sheet.cssRules[0];
+     return [rule.cssText, document.getElementById('e').style.cssText];`,
+  );
+  assert.deepEqual(out, [
+    '#e { background-color: rgb(255, 0, 0); color: red; border-color: rgb(0, 255, 0); }',
+    'outline-color: rgb(0, 0, 255);',
+  ]);
+});
+
 test('a value kept as written serializes its numbers, strings and urls as CSSOM does', async () => {
   const cases = [
     ['background-position', '.5% -.5%'],
@@ -64,7 +76,8 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     'url("http://localhost/b.png")',
     'url("http://localhost/c.png")',
     'translate3d(1.5px, 2px, 0)',
-    '#0f0',
+    // a colour in its canonical form, as `el.style` keeps one it is set to
+    'rgb(0, 255, 0)',
     'col-1 / 2',
     'var(--x, .5px)',
   ]);
@@ -99,6 +112,18 @@ test("a custom property's value is serialized exactly as it was written, its url
     'url("c.png")',
     'url(foo\ufffd)',
   ]);
+});
+
+test('a sheet in a shadow tree has no title, whatever its element says', async () => {
+  // HTML 4.2.6 and CSSOM 6.1.1 (WPT's stylesheet-title-002)
+  const out = await inPage(
+    '<style id="d" title="Doc">p {}</style><div id="h"></div>',
+    `var root = document.getElementById('h').attachShadow({ mode: 'open' });
+     root.innerHTML = '<style title="Foo">div {}</style>';
+     var sheet = root.styleSheets[0];
+     return [sheet.title, document.getElementById('d').sheet.title];`,
+  );
+  assert.deepEqual(out, [null, 'Doc']);
 });
 
 test("a style rule's selectorText takes a selector that parses, and keeps its own for one that does not", async () => {
@@ -1450,4 +1475,149 @@ test('a single-axis scroll container scrolls nothing on the axis it clips, and a
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
   assert.deepEqual(out, ['auto clip', 400, 300, 50, 0, 0, 110, 0, 40, 0]);
+});
+
+test("a rule's sizes, margins and insets of nought read back as lengths, in a group rule as at the top", async () => {
+  // CSSOM 6.7.2, as `el.style` keeps them (WPT's css-conditional/js/001):
+  // a block kept them as written
+  const out = await inPage(
+    '<style id="s">dfn { width: 0; margin-left: 0; top: 0 }' +
+      '@supports (padding: 0) { br { height: 0 } }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var e = document.createElement('div');
+     e.style.width = '0';
+     return [rules[0].cssText, rules[1].cssRules[0].cssText, e.style.width];`,
+  );
+  assert.deepEqual(out, [
+    'dfn { width: 0px; margin-left: 0px; top: 0px; }',
+    'br { height: 0px; }',
+    '0px',
+  ]);
+});
+
+test('an escaped space at the end of a ::part() name is kept as the selector is serialized', async () => {
+  // CSSOM 6.7.2 (WPT css-shadow/part/serialization): the space after
+  // the backslash was taken for one just inside the bracket
+  const out = await inPage(
+    '<style id="s">::part(   bar\\    ) {} ::part( -foo  bar    ) {}</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     return [rules[0].selectorText, rules[1].selectorText];`,
+  );
+  assert.deepEqual(out, ['::part(bar\\ )', '::part(-foo bar)']);
+});
+
+test('a calculation where an <integer> is taken is rounded to one, and a number token in scientific notation is none', async () => {
+  // CSS Values 4, 10.9 (WPT's calc-rounds-to-integer): grid-row, max-lines
+  // and the hyphenation limits refused a calc(), steps() took `1e1` and
+  // refused `calc(10.1)`
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), cs = getComputedStyle(e), r = [];
+     [['grid-row', 'calc(10.1)'], ['max-lines', 'calc(1e1)'],
+      ['hyphenate-limit-lines', 'calc(1.1e1)'],
+      ['transition-timing-function', 'steps(calc(10.1))'],
+      ['transition-timing-function', 'steps(1e1)']].forEach(function (pair) {
+       e.removeAttribute('style');
+       e.style.setProperty(pair[0], pair[1]);
+       r.push(cs.getPropertyValue(pair[0]));
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
+});
+
+test('a media rule and a supports rule say whether their condition holds, and CSS.supports() takes one argument', async () => {
+  // CSS Conditional 5, 6 (WPT's css-conditional/idlharness): neither had
+  // a `matches`, and `supports` was a function of no parameters
+  const out = await inPage(
+    '<style id="s">@media all { a {} } @media not all { b {} } @supports (color: red) { c {} } @supports (display: nonsense) { d {} }</style>',
+    `var rules = document.querySelector('style#s').sheet.cssRules;
+     return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
+  );
+  assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
+
+test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {
+  // CSSOM 6.7.2 (WPT's variable-reference-shorthands, border-shorthand-
+  // keyword): it read back its var() whatever came after it
+  const out = await inPage(
+    '<div id="a" style="margin: var(--p); margin-top: 10px"></div><div id="b" style="margin: var(--p) !important; margin-top: 10px"></div><div id="c"></div>',
+    `var c = document.getElementById('c');
+     c.style.borderBottom = 'var(--w, 1px)';
+     c.style.borderColor = 'rgba(117,117,117,1)';
+     return [document.getElementById('a').style.margin, document.getElementById('b').style.margin, c.style.borderBottom, c.style.borderColor];`,
+  );
+  assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
+});
+
+test('scroll-state(scrolled) keeps the way an axis went last through a scroll along the other', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-scrolled-hv): a scroll
+  // down cleared that the container had been scrolled right
+  const page = await scriptedPage(
+    `<style>
+       #s { width: 100px; height: 100px; overflow: scroll; container-type: scroll-state }
+       #f { width: 400px; height: 400px }
+       #t { --x: no; @container scroll-state(scrolled: right) { --x: yes } }
+     </style>
+     <div id="s"><div id="f"><div id="t"></div></div></div>
+     <script>(async () => {
+       const frames = () => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)));
+       const s = document.getElementById('s');
+       s.scrollBy(50, 0);
+       await frames();
+       s.scrollBy(0, 50);
+       await frames();
+       console.log('out ' + getComputedStyle(document.getElementById('t')).getPropertyValue('--x'));
+     })();</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.strictEqual(out.trim(), 'yes');
+});
+
+test('a property no browser has is no declaration of a style attribute, whatever its value', async () => {
+  // CSS Syntax 3, 5.4.6 (WPT's variable-cssText, style-set-cssText): it
+  // was kept, with a var() or not
+  const out = await inPage(
+    `<div id="a" style="expando: red; width: 1px"></div>
+     <div id="b" style="expando: var(--p); --x: 1"></div>`,
+    `return [
+       document.getElementById('a').style.cssText,
+       document.getElementById('b').style.cssText,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['width: 1px;', '--x: 1;']);
+});
+
+test('an SVG element that declares itself a size container is the container a size query finds, and never matches', async () => {
+  // CSS Conditional 5 (WPT's never-match-container): a drawing's elements
+  // have no style of their own, and the query went past the <g> to the
+  // div around the drawing
+  const out = await inPage(
+    `<style>
+       #o { width: 100px; container-type: inline-size }
+       #g { container-type: inline-size }
+       @container (width >= 0px) { #a, #b { fill: red } }
+     </style>
+     <div id="o"><svg><g id="g"><text id="a">x</text></g><g><text id="b">y</text></g></svg></div>`,
+    `return [
+       getComputedStyle(document.getElementById('a')).fill,
+       getComputedStyle(document.getElementById('b')).fill,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 0, 0)', 'rgb(255, 0, 0)']);
+});
+
+test("a var() in a size query's length is the container's, its fallback taken where it is invalid", async () => {
+  // w3c/csswg-drafts#8088 (WPT's var-evaluation): the length was read as
+  // written, and no length
+  const out = await inPage(
+    `<style>
+       #c { container-type: size; width: 200px; height: 50px; --query: 100px; --invalid: initial }
+       @container (width > var(--invalid, var(--query, 500px))) { #t { color: rgb(0, 128, 0) } }
+     </style>
+     <div id="c"><div id="t">x</div></div>`,
+    `return [getComputedStyle(document.getElementById('t')).color];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
 });

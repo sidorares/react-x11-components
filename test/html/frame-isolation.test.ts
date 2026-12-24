@@ -11,7 +11,12 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Document, Element } from 'domhandler';
 
-import { Html, HtmlNetwork, preloadHtmlScripts } from '../../src/html/index.js';
+import {
+  Html,
+  HtmlNetwork,
+  memoryStorage,
+  preloadHtmlScripts,
+} from '../../src/html/index.js';
 import { CookieJar } from '../../src/html/cookies.js';
 import type {
   HtmlPopup,
@@ -301,6 +306,22 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
   );
 });
 
+test("a handler in a frame's document of no realm has the frame's window for its global, which a message it posts is from", async () => {
+  // WPT's content-security-policy/inheritance/iframe-all-local-schemes: a
+  // srcdoc with no script is run by the page's realm, and its `onerror` was
+  // compiled with the page for its global, so `window` was the page's and
+  // what it posted came from the page, which the test's listener ignored
+  const s = await scene(
+    `<iframe id=f srcdoc="<img src='data:,nope' onerror='window.parent.postMessage(String(window === parent), &quot;*&quot;)'>"></iframe>${script(`
+      const f = document.getElementById('f');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data, e.source === f.contentWindow);
+      });
+    `)}`,
+  );
+  assert.equal(await until(s, 'heard'), 'false true');
+});
+
 test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
   // HTML 8.4.3: the parser a write feeds runs what it closes there and
   // then. The realm was made as the writing ended, and its scripts ran a
@@ -482,6 +503,32 @@ test("a frame in another origin's document with no script is not run as the page
     !ran || !ran.endsWith(APP.slice(0, -1)),
     `ran as the page's: ${ran}`,
   );
+});
+
+test("another site's frame keeps its storage apart from its own site's top-level documents, and a frame of the page's site shares the page's", async () => {
+  const storage = memoryStorage();
+  storage.local('https://other.test').set('k', 'first-party');
+  const s = await scene(
+    `<iframe src="${OTHER}a"></iframe><iframe src="https://www.app.test/b"></iframe>`,
+    {
+      [`${OTHER}a`]: script(
+        `console.log('other read', localStorage.getItem('k'));` +
+          ` localStorage.setItem('k', 'framed');` +
+          ` sessionStorage.setItem('s', 'framed');` +
+          ` console.log('other set', localStorage.getItem('k'));`,
+      ),
+      ['https://www.app.test/b']: script(
+        `localStorage.setItem('same', 'site'); console.log('same set');`,
+      ),
+    },
+    { storage },
+  );
+  assert.equal(await until(s, 'other read'), 'null');
+  assert.equal(await until(s, 'other set'), 'framed');
+  await until(s, 'same set');
+  assert.equal(storage.local('https://other.test').get('k'), 'first-party');
+  assert.equal(storage.session('https://other.test').get('s'), null);
+  assert.equal(storage.local('https://www.app.test').get('same'), 'site');
 });
 
 test('a sandboxed srcdoc is sandboxed, of no origin, whatever the page it came from', async () => {
@@ -1860,6 +1907,56 @@ test("storage access is the host's to decide: a top-level or same-site document 
   assert.equal(top.bridge('storageAccess', 'request', made, 6), 'invalid');
 });
 
+test("a document's storage is kept by its origin where it is first-party, and by its top-level site and its ancestors' too where it is not", async () => {
+  // WPT's cache-storage/cross-partition and workers/shared-worker-partitioned:
+  // a page's frame under another site's window saw the caches, and connected
+  // to the shared worker, its first-party page had made
+  const asked: string[] = [];
+  const caches = async (key: string) => {
+    asked.push(key);
+    return { value: false };
+  };
+  const top = hostOf('https://www.example.com/page', { caches });
+  /** A frame of `url` with `parent` for its parent. */
+  const frame = (url: string, parent: DomHost): DomHost => {
+    const host = hostOf(url, { caches });
+    host.frameParent = parent;
+    return host;
+  };
+  assert.equal(top.storageKey(), 'https://www.example.com');
+  // the same site, another origin: first-party still
+  const sibling = frame('https://cdn.example.com/frame', top);
+  assert.equal(sibling.storageKey(), 'https://cdn.example.com');
+  // another site's frame is keyed by the top-level site, and by a site
+  // around it that is not its own
+  const widget = frame('https://widgets.example.org/frame', top);
+  assert.equal(
+    widget.storageKey(),
+    'https://widgets.example.org^https://example.com^x',
+  );
+  // and the page's own origin under it, a site that is the top's, by the
+  // site between
+  const back = frame('https://www.example.com/again', widget);
+  assert.equal(
+    back.storageKey(),
+    'https://www.example.com^https://example.com^x',
+  );
+  // a worker keeps what its owner handed it
+  const worker = hostOf('https://widgets.example.org/w.js', { caches });
+  worker.storagePartition = widget.storageKey();
+  assert.equal(worker.storageKey(), widget.storageKey());
+  // and `caches` asks the store by the key
+  for (const host of [top, widget, back]) {
+    host.bridge('cache', 1, JSON.stringify({ op: 'has', name: 'x' }));
+  }
+  await new Promise((go) => setTimeout(go, 0));
+  assert.deepEqual(asked, [
+    'https://www.example.com',
+    'https://widgets.example.org^https://example.com^x',
+    'https://www.example.com^https://example.com^x',
+  ]);
+});
+
 test('storage access is granted for a site in a page, and the same site in another page is asked again', async () => {
   // the `storage-access` permission is the pair (top-level site, embedded
   // site), Storage Access API 4: a host keyed by the embedded origin alone
@@ -2542,6 +2639,76 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   assert.equal(await until(s, 'recorded'), '7');
 });
 
+test("a frame's document written with a script whose source is slow runs it, though its view mounted while it waited", async () => {
+  // WPT's security-features harness writes into a frame's about:blank a
+  // page whose scripts have a source: a view of the frame mounted while the
+  // first was on its way, as a document with no realm, and took the
+  // document for a bare entry of the frame's session, which swapped the
+  // realm it had out of the session and disposed it, so nothing written
+  // ran (upgrade-insecure-requests' iframe-blank-inherit, all 33 tests).
+  // It takes the view's render landing before the write and its effect
+  // after it, which the harness's own timers, the XHR and the frame made a
+  // while after the page loaded, give
+  const slow = `${APP}slow.js`;
+  const s = await scene(
+    `${script(`
+      const x = new XMLHttpRequest();
+      x.open('GET', 'data.json');
+      x.onload = () => setTimeout(() => {
+        const f = document.createElement('iframe');
+        f.onload = () => {
+          f.onload = null;
+          setTimeout(() => {
+            f.contentDocument.write('<script src="slow.js"><\\/script><script>parent.console.log("ran", typeof slowValue)<\\/script>');
+            f.contentDocument.close();
+          }, 0);
+        };
+        document.body.appendChild(f);
+      }, 300);
+      x.send();
+    `)}`,
+    { [`${APP}data.json`]: '{}' },
+    {
+      load: async (url) => {
+        if (url !== slow) return null;
+        await new Promise((r) => setTimeout(r, 400));
+        return 'var slowValue = 1;';
+      },
+    },
+  );
+  // waited for as the runner waits, with no `act`: under one, React renders
+  // the frame's view only after the page's timers have written it
+  const end = Date.now() + 4000;
+  let line: string | undefined;
+  while (!(line = s.logs.find((l) => l.includes('ran'))) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(
+    line?.slice(line.lastIndexOf('ran') + 3).trim(),
+    'number',
+    s.logs.join('\n'),
+  );
+});
+
+test("an inline script a frame's policies refuse is refused once the scripts before it ran, so one of them hears the violation", async () => {
+  // WPT's content-security-policy/script-src/srcdoc-doesnt-bypass-script-src:
+  // a frame's document is parsed whole before its scripts run, and every
+  // inline script was asked of its policies as the page swept it, so the
+  // second was refused, and its violation told, before the first had added
+  // the listener that reports it
+  const s = await scene(
+    `${`<script nonce="abc">
+      const f = document.createElement('iframe');
+      f.srcdoc = "<script nonce='abc'>addEventListener('securitypolicyviolation', function (e) { parent.console.log('violated', e.violatedDirective); });<\\/script><script>parent.console.log('ran', 'blocked one');<\\/script>";
+      document.body.appendChild(f);
+    <\/script>`}`,
+    {},
+    { headers: [['content-security-policy', "script-src 'nonce-abc'"]] },
+  );
+  assert.equal(await until(s, 'violated'), 'script-src-elem');
+  assert.ok(!s.logs.some((l) => l.includes('blocked one')), s.logs.join('\n'));
+});
+
 test("a frame's document opened again after its scripts took a realm of their own is parsed by that realm and loads again", async () => {
   // HTML 8.4.2: WPT's html5lib_write reuses each frame, `open`, `write` and
   // `close` a test at a time, and the second document of a frame whose
@@ -2595,4 +2762,25 @@ test("a frame's document written and never closed goes where its window's locati
   assert.equal(await until(s, 'loaded', 3000), 'yes');
   assert.equal(await until(s, 'timer', 3000), 'ran');
   assert.deepEqual(s.navigated, [], 'the page went nowhere');
+});
+
+test("a document's locks and broadcast channels are kept by its storage key, so a third party's are not its first-party pages'", () => {
+  // WPT's web-locks/partitioned-web-locks and
+  // webmessaging/broadcastchannel/cross-partition: both were by origin, and
+  // a page's frame under another site's window held its first-party page's
+  // locks and heard its channels
+  const top = hostOf('https://www.example.com/page', {});
+  const frame = (url: string, parent: DomHost): DomHost => {
+    const host = hostOf(url, {});
+    host.frameParent = parent;
+    return host;
+  };
+  const again = frame('https://www.example.com/again', top);
+  const widget = frame('https://widgets.example.org/frame', top);
+  const back = frame('https://www.example.com/back', widget);
+  top.bridge('lockRequest', 1, 'kept', true, '');
+  const names = (host: DomHost) =>
+    JSON.stringify(host.bridge('lockQuery', 0, 0, 0, 0));
+  assert.ok(names(again).includes('kept'), 'first-party, the same lock');
+  assert.ok(!names(back).includes('kept'), 'third-party, another');
 });

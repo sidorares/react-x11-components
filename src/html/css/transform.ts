@@ -28,6 +28,7 @@
 
 import {
   parseMath,
+  LARGEST,
   parseMathAngleWith,
   parseMathFactor,
   parseMathNumberWith,
@@ -86,7 +87,10 @@ export type Primitive =
   | { kind: 'scale'; x: number; y: number; z?: number }
   | { kind: 'rotate'; angle: number }
   | { kind: 'rotate3d'; x: number; y: number; z: number; angle: number }
-  | { kind: 'skew'; x: number; y: number }
+  /** `along` says it was `skewX()` or `skewY()`, which interpolate only
+   *  with their own kind and not with `skew()` or each other, as every
+   *  engine has it (WPT's transform-interpolation-skew). */
+  | { kind: 'skew'; x: number; y: number; along?: 'x' | 'y' }
   | { kind: 'perspective'; depth: number | null };
 
 /** A turn, as `rotate` is one (CSS Transforms 2, 5): in the plane of the
@@ -297,8 +301,21 @@ export function parseAngle(
     // a trigonometric function's angle is in degrees, as this reads one
     1,
   );
-  if (typeof sum === 'number') return sum;
-  return ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+  if (typeof sum === 'number') return wholeTurns(sum);
+  const angle = ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+  return angle === null ? null : wholeTurns(angle);
+}
+
+/** The largest angle a calculation's infinity comes to: the largest length
+ *  (`LARGEST`) cut to a whole number of turns, so an infinite turn is none,
+ *  as the engines draw `rotate(calc(infinity * 1deg))` (WPT's
+ *  calc-infinity-nan-computed), where it was 268 degrees. */
+const LARGEST_ANGLE = LARGEST - (LARGEST % 360);
+
+function wholeTurns(degrees: number): number {
+  return Math.abs(degrees) >= LARGEST
+    ? Math.sign(degrees) * LARGEST_ANGLE
+    : degrees;
 }
 
 /** A length token read in an element's units, in CSS pixels, for a math
@@ -471,8 +488,8 @@ function functionOf(
       if (!a) return undefined;
       return primitive(
         name === 'skewx'
-          ? { kind: 'skew', x: a[0], y: 0 }
-          : { kind: 'skew', x: 0, y: a[0] },
+          ? { kind: 'skew', x: a[0], y: 0, along: 'x' }
+          : { kind: 'skew', x: 0, y: a[0], along: 'y' },
       );
     }
     case 'matrix':

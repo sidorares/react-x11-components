@@ -24,6 +24,10 @@ export interface ResourceHop {
   headers?: [string, string][];
   /** A CORS preflight, which is in the fetch's time and no hop of it. */
   preflight?: boolean;
+  /** When its first informational (1xx) response came, if any. */
+  interimAt?: number;
+  /** The headers of its first 103 response, Early Hints (RFC 8297). */
+  earlyHints?: [string, string][];
 }
 
 /**
@@ -417,6 +421,10 @@ export function resourceEntry(
     end,
   );
   const secure = /^https:/i.test(finalUrl) && !cached;
+  const interim =
+    last?.interimAt !== undefined
+      ? Math.min(Math.max(last.interimAt, requestStart), responseStart)
+      : undefined;
   return {
     ...base,
     nextHopProtocol: cached ? '' : 'http/1.1',
@@ -433,8 +441,12 @@ export function resourceEntry(
     connectEnd: fetchStart,
     secureConnectionStart: secure ? fetchStart : 0,
     requestStart: cached ? fetchStart : requestStart,
+    // an informational response's arrival is the response's start, and the
+    // final headers' is their own (Resource Timing 3, Early Hints)
+    ...(!cached &&
+      interim !== undefined && { firstInterimResponseStart: interim }),
     finalResponseHeadersStart: cached ? fetchStart : responseStart,
-    responseStart: cached ? fetchStart : responseStart,
+    responseStart: cached ? fetchStart : (interim ?? responseStart),
     transferSize: cached
       ? 0
       : clock.revalidated

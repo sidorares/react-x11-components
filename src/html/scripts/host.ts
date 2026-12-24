@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
@@ -30,6 +31,18 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import {
+  ceremonyJson,
+  creationRequestOf,
+  fromBase64url,
+  getAssertion,
+  makeCredential,
+  requestRequestOf,
+  signalAllAcceptedCredentials,
+  signalCurrentUserDetails,
+  signalUnknownCredential,
+} from '../webauthn.js';
+import type { CeremonyOutcome } from '../webauthn.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
   faceDescriptor,
@@ -104,7 +117,10 @@ import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import {
+  PLACEHOLDER_SIZE,
+  MEDIA_CUES,
   attachShadow,
+  placeholderSize,
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
@@ -182,6 +198,8 @@ import {
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
+  MEDIA_DOCUMENTS,
+  mediaDocumentHtml,
   anyXmlDocuments,
   instructionSheet,
   instructionSheets,
@@ -214,9 +232,9 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
-  forgetUnended,
   choosesSource,
   imageUrlOf,
+  unendedScript,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
@@ -323,7 +341,7 @@ import {
   sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
-import { closeBrackets, hasVar } from '../css/vars.js';
+import { closeBrackets, hasVar, isDeclarationValue } from '../css/vars.js';
 import {
   PageZlib,
   closeChannel,
@@ -336,7 +354,13 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
-import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
+import {
+  ANIMATED,
+  animatedMoved,
+  drawnWithin,
+  svgAnswer,
+  unitSize,
+} from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
@@ -419,6 +443,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
   NodeIterators,
@@ -434,6 +459,7 @@ import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
 import {
   CorsError,
+  PolicyRefusal,
   agentHeaders,
   corpBlocked,
   corsCheck,
@@ -446,6 +472,8 @@ import {
 } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import type { Hop } from './fetch-hops.js';
+import { integrityViolation } from './integrity-policy.js';
+import type { IntegrityPolicy } from './integrity-policy.js';
 import { integrityMatches } from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
@@ -495,6 +523,8 @@ import { serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
+import { PageRecorders } from './recorders.js';
+import { Parser } from 'htmlparser2';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import { PagePeers } from './peers.js';
@@ -578,7 +608,7 @@ import {
   basicAuthorization,
   keepAuthEntry,
 } from '../auth-entries.js';
-import { encodePng } from './png.js';
+import { encodeJpeg, encodePng, taggedColours } from './png.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -717,6 +747,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** Whether the document it is made for has storage access (Storage
+   *  Access API 3.1): a request to that document's own origin carries its
+   *  unpartitioned cookies where the network blocks another site's. */
+  storageAccess?: boolean;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -788,6 +822,10 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
+   *  for a shared worker, which thread it connects to go by: its origin
+   *  alone where its owner is first-party. */
+  storage?: string;
   /** Whether its owner is a secure context, which a worker is if that is
    *  (HTML 8.1.3.5). */
   secure: boolean;
@@ -1128,6 +1166,10 @@ export interface HandleInternals {
   /** Whether something of the window around the document has core's focus:
    *  the application's own field, which autofocus leaves it in. */
   focusOutside(): boolean;
+  /** Whether a style sheet the parser made holds the document's scripts
+   *  back now (HTML's "has a style sheet that is blocking scripts"), which
+   *  autofocus waits on. */
+  scriptsBlocked?(): boolean;
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
@@ -1148,6 +1190,10 @@ export interface HandleInternals {
   /** The script the parse waits at has run, and the parse goes on
    *  (`HtmlViewNode.parserResume`). */
   parserResume(script: Element): void;
+  /** Whether what the document's scripts asked for since `onLoaded` was
+   *  told still holds its `load`, which is told again once it is in
+   *  (`HtmlViewNode.loadHeldAgain`). */
+  loadHeldAgain?(): boolean;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
@@ -1333,7 +1379,13 @@ export interface HandleInternals {
    *  raster in (`HtmlViewNode.imagePixels`). */
   imagePixels?(
     element: Element,
-  ): { width: number; height: number; data: Uint8Array } | null;
+    wide?: boolean,
+  ): {
+    width: number;
+    height: number;
+    data: Uint8Array | Uint8ClampedArray;
+    space?: 'display-p3';
+  } | null;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -1424,6 +1476,9 @@ export interface HandleInternals {
   /** Whether `:active` matches an element: a press or a held Space is
    *  activating it or what it holds (`HtmlViewNode.setActive`). */
   isActive?(element: Element): boolean;
+  /** Whether `content-visibility` skips the subtree an element is in
+   *  (`HtmlViewNode.skippedContent`). */
+  skippedContent?(element: Element): boolean;
   /** Whether `:hover` matches an element: the pointer is over it or what
    *  it holds, up to an element in the top layer
    *  (`HtmlViewNode.isHovered`). */
@@ -1431,6 +1486,28 @@ export interface HandleInternals {
   /** The element the first text directive of the document's URL matched
    *  in (`HtmlViewNode.textFragmentElement`). */
   textFragmentElement?(): Element | null;
+  /** `window.find()`'s search (`HtmlViewNode.findText`). */
+  findText?(
+    query: string,
+    from: { node: AnyNode; offset: number } | null,
+    options: {
+      caseSensitive: boolean;
+      backwards: boolean;
+      wrap: boolean;
+      wholeWord: boolean;
+    },
+  ): [AnyNode, number, AnyNode, number] | null;
+  /** The text a range of the document holds as a selection serializes it
+   *  (`HtmlViewNode.selectionText`). */
+  selectionText?(
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+  ): string | null;
+  /** What `:target` is where the URL's fragment names no element and a text
+   *  directive matched (`HtmlViewNode.textTarget`). */
+  textTarget?(): Element | null;
   /** Whether an element is a scrollable region, which `focus()` takes and
    *  Tab does not (`HtmlViewNode.scrollableRegion`). */
   scrollableRegion?(element: Element): boolean;
@@ -1555,6 +1632,8 @@ export interface HandleInternals {
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
     from?: { x: number; y: number },
+    /** Whether the page named the alignment `target` comes in with. */
+    named?: boolean,
   ): { x: number; y: number };
   /** Where the viewport is scrolled, in CSS pixels, and a scroll of it
    *  where it snaps: what a frame's document with no realm of its own has
@@ -1565,6 +1644,8 @@ export interface HandleInternals {
     y: number,
     target: Element | null,
     relative: boolean,
+    /** Whether the page named the alignment `target` comes in with. */
+    named?: boolean,
   ): void;
   /** What the page's `CSS.registerProperty` registered, as `@property`
    *  rules (`HtmlViewNode.setRegisteredProperties`). */
@@ -1734,6 +1815,8 @@ export interface HostSeams {
   ): void;
   userAgent: string;
   language: string;
+  /** `navigator.globalPrivacyControl`. */
+  globalPrivacyControl?: boolean;
   /** The label of the encoding the host decoded the document from. */
   charset?: string;
   /** What a media element's `canPlayType` answers: whether what plays the
@@ -1928,6 +2011,8 @@ type ComputedPseudo =
   | 'marker'
   | 'first-line'
   | 'first-letter'
+  | 'placeholder'
+  | 'picker(select)'
   | HighlightPseudo
   | null;
 
@@ -1940,7 +2025,9 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'backdrop' ||
     b === 'marker' ||
     b === 'first-line' ||
-    b === 'first-letter'
+    b === 'first-letter' ||
+    b === 'placeholder' ||
+    b === 'picker(select)'
   )
     return b;
   return typeof b === 'string' && highlightKey(b) !== null
@@ -2422,12 +2509,17 @@ const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
  *  module, inline or not, in its shadow trees as much as in its own. A
  *  declarative shadow root's script runs as the parser meets it, and a
  *  document whose one script was in one was taken for one with none, which
- *  no realm of its own was made for. */
+ *  no realm of its own was made for. So is a `<body>` or a `<frameset>`
+ *  with a handler of its window's, an `onload` among them, which runs with
+ *  no user's action: a `data:` page of `<body onload>` alone ran nothing. */
 function hasScripts(doc: Document): boolean {
   const runs = (el: Element) =>
-    tagOf(el) === 'script' &&
-    isStyleOrScript(el) &&
-    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+    (tagOf(el) === 'script' &&
+      isStyleOrScript(el) &&
+      (isClassicScriptType(scriptTypeOf(el)) ||
+        scriptTypeOf(el) === 'module')) ||
+    ((tagOf(el) === 'body' || tagOf(el) === 'frameset') &&
+      Object.keys(el.attribs).some((name) => name.startsWith('on')));
   const stack: AnyNode[] = [...doc.children];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isTag(node)) continue;
@@ -2513,24 +2605,6 @@ async function checkedIntegrity(
 
 /** The types a frame shows a media document for, rather than the text of. */
 const MEDIA_DOCUMENT = /^(?:(?:audio|video)\/.|application\/ogg$)/;
-
-/**
- * The document a frame shows for a media file (HTML 7.5.6, "read-media"): one
- * element that plays it, where it is, as Chromium's is. Read as text, a clip
- * of 97 KB was a paragraph of every character there is, which took a minute
- * to lay out, with the page's `load` behind it.
- */
-function mediaDocument(url: string, type: string): string {
-  return (
-    '<!doctype html><html><head><meta name="viewport" ' +
-    'content="width=device-width"></head>' +
-    '<body style="margin: 0px; background: black;">' +
-    '<video controls autoplay name="media" style="position: absolute; ' +
-    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
-    `<source src="${escapeAttribute(url)}" type="${escapeAttribute(type)}">` +
-    '</video></body></html>'
-  );
-}
 
 /** The types an HLS playlist is served as (RFC 8216, 4, and the two older
  *  names players still meet). */
@@ -2765,6 +2839,7 @@ const NODE_READS = new Set([
   'validate',
   'value',
   'visible',
+  'skipped',
   'vtEnd',
   'vtRemaining',
 ]);
@@ -2802,8 +2877,10 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseBackgrounds(
-    collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseMasks(
+    collapseBackgrounds(
+      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+    ),
   )
     .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
     .join(' ');
@@ -2818,10 +2895,18 @@ function borderImageSource(token: string): string | null {
 
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
+/** The longhands of a box's size, margins, paddings and insets, whose
+ *  values a block keeps in their canonical form (`declarationsIn`). */
+const BOX_LENGTH =
+  /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)|top|right|bottom|left|inset-(?:block|inline)-(?:start|end))$/;
+
 function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
+    // a property no browser has is no declaration of the block's, whatever
+    // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
+    if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
     const value = d.custom ? d.value : tidyValue(d.value);
@@ -2857,6 +2942,35 @@ function declarationsIn(block: string | null | undefined) {
           : backgroundLonghands(specified ?? value);
       if (background) {
         return background.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
+    }
+    // and `mask`, where the layers' grammar reads it (`collapseMasks`)
+    if (d.prop === 'mask') {
+      const specified = specifiedValue('mask', value);
+      if (specified === null) return [];
+      const mask =
+        specified === undefined && !CSS_WIDE_VALUE.test(value)
+          ? null
+          : maskLonghands(specified ?? value);
+      if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // a colour is kept in its canonical form, a hex as the `rgb()` it is,
+    // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
+    // and a `style` attribute read back as Chrome and WebKit have them
+    if (!d.custom && /(?:^|-)color$/.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
+      }
+    }
+    // and so is a box's size, margin, padding or inset: `width: 0` is
+    // `0px`, as `el.style` keeps it (WPT's css-conditional/js/001)
+    if (!d.custom && BOX_LENGTH.test(d.prop)) {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (typeof specified === 'string' && specified !== value) {
+        return [{ ...d, value: specified }];
       }
     }
     const decl = value === d.value ? d : { ...d, value };
@@ -3151,6 +3265,26 @@ function tidyValue(value: string): string {
 
 /** What a block declares a property as, as `getPropertyValue` reads it: a
  *  shorthand it keeps as its longhands composed from them. */
+/** Whether a shorthand declared with a substitution in it has a longhand
+ *  declared after it, as important as it or more: a name of its own name
+ *  and a dash, which a border shorthand's longhands are (`declarationsIn`
+ *  writes `border-color` out as them). */
+function pendingShorthandOverridden(
+  decls: readonly { prop: string; value: string; important: boolean }[],
+  found: { prop: string; value: string; important: boolean },
+): boolean {
+  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  const at = decls.lastIndexOf(found);
+  const prefix = `${found.prop}-`;
+  for (let i = at + 1; i < decls.length; i += 1) {
+    const d = decls[i];
+    if (d.prop.startsWith(prefix) && (d.important || !found.important)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function declarationValue(
   block: string | null | undefined,
   name: string,
@@ -3158,6 +3292,11 @@ function declarationValue(
   name = blockName(name);
   const decls = declarationsIn(block);
   const found = standingDeclaration(decls, name);
+  // a shorthand whose value waits on a substitution reads as written only
+  // while every longhand of it is still that value (CSSOM 6.7.2): a later
+  // declaration of one, as important or more, leaves it nothing to say
+  // (WPT's variable-reference-shorthands and border-shorthand-keyword)
+  if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
   if (found) return isSystemFontValue(found.value) ? '' : found.value;
   if (name === 'all') return '';
@@ -3830,11 +3969,12 @@ interface Observer {
 const CHANGES_TOLD = 4000;
 
 /**
- * A page's selector with each `:host()` and `:host-context()` made a bare
- * `:host`, which matches nothing in a query, as a featureless host matches
- * nothing a query is asked of. css-what reads their argument as a selector
- * list, and css-select then looks them up among its own functions alone and
- * throws, where `:not(:host(.a))` is a selector that matches every element
+ * A page's selector with each `:host()` and `:host-context()` made
+ * `:-rx-no-host`, which matches nothing in a query, as a featureless host
+ * matches nothing a query is asked of: a bare `:host` is its tree's host
+ * where the query is asked from inside the tree (`_query`). css-what reads
+ * their argument as a selector list, and css-select then looks them up
+ * among its own functions alone and throws, where `:not(:host(.a))` is a selector that matches every element
  * (CSS Scoping 1, 3.2.1). Validity is the sheet's parser's (`selectorList`),
  * asked before.
  */
@@ -3875,7 +4015,7 @@ function withoutHostArguments(selector: string): string {
         else if (d === '(') depth += 1;
         else if (d === ')' && --depth === 0) break;
       }
-      out += ':host';
+      out += ':-rx-no-host';
       i = j;
       continue;
     }
@@ -3887,10 +4027,12 @@ function withoutHostArguments(selector: string): string {
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
- *  `:not()`, which forgive nothing (`:has(123)`); and a `*` after a
- *  simple selector in one compound (`.foo*`). */
+ *  `:not()`, which forgive nothing (`:has(123)`); what follows a
+ *  `::part()` or a `::slotted()`, which css-select never sees
+ *  (`::part(a):host`); and a `*` after a simple selector in one compound
+ *  (`.foo*`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -4126,6 +4268,11 @@ export class DomShared {
   readonly forceAsync = new WeakMap<Element, boolean>();
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
+  /** The origin a frame's next document has storage access at, from the
+   *  navigation that is taking it there (Storage Access API 6.2): its
+   *  document had storage access, and was sent on to its own origin by
+   *  itself or a document of its site. */
+  readonly storageAccessCarried = new WeakMap<Element, string>();
   readonly frameStyles = new WeakMap<
     Document,
     { key: string; cascade: Cascade; timeline: AnimationTimeline }
@@ -4262,6 +4409,9 @@ export const timerClock = {
   },
 };
 
+/** A bare `:host` in a selector, which `withoutHostArguments` leaves. */
+const BARE_HOST = /:host(?![\w(-])/i;
+
 /** The root of the tree a node is in, through a shadow root's host: a
  *  document, or what a script holds out of one. */
 function treeRootOf(node: AnyNode): AnyNode {
@@ -4307,7 +4457,18 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure'];
+const WORKER_FEATURES = ['compute-pressure', 'serial'];
+
+/** Whether a node is a template or in one's content, which is the
+ *  template's children here: an inert document's, which runs nothing. */
+function inTemplate(node: AnyNode): boolean {
+  for (let at: AnyNode | null = node; at; at = at.parent) {
+    if (at instanceof Element && !isForeign(at) && at.name === 'template') {
+      return true;
+    }
+  }
+  return false;
+}
 
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
@@ -4764,6 +4925,21 @@ export class DomHost {
   }
 
   /** The element a number names, null for none. */
+  /** Whether the document has an element a window's named properties
+   *  find by `name` (HTML 7.2.2.3, "document-tree child navigable target
+   *  name property set" aside): an element with that id, or an `embed`, a
+   *  `form`, an `img` or an `object` of that name. */
+  hasNamedElement(name: string): boolean {
+    if (!name) return false;
+    return !!DomUtils.findOne(
+      (el) =>
+        el.attribs.id === name ||
+        (el.attribs.name === name &&
+          /^(?:embed|form|img|object)$/.test(el.name)),
+      this.document.children,
+      true,
+    );
+  }
   elementById(id: number): Element | null {
     const node = this._nodes.get(id);
     return node instanceof Element ? node : null;
@@ -4812,6 +4988,7 @@ export class DomHost {
     this._tellChanges();
     // and where the page's caret is, in the tree as it was just told
     this._syncCaret();
+    this._syncSelection();
   }
 
   /** The tree's changes, told to the `<Html>` that draws each document
@@ -4830,6 +5007,9 @@ export class DomHost {
     if (!this._changes.length || this._disposed) return;
     const changes = this._changes;
     this._changes = [];
+    if (this._drawnRange && !this._drawnStale) {
+      this._drawnStale = this._textUnderSelection(changes);
+    }
     // past a few thousand, working out what they reach costs what styling
     // everything does
     this._seams.handle.refresh(
@@ -4989,6 +5169,9 @@ export class DomHost {
       screenY: event.screenY,
       samples: event.samples,
       pointerType: event.pointerType,
+      width: event.width,
+      height: event.height,
+      pressure: event.pressure,
       locks: event.locks,
       button: event.button,
       buttons: event.buttons,
@@ -5076,10 +5259,13 @@ export class DomHost {
     signal: AbortSignalLike,
   ): Promise<FetchResponse> {
     const site = this._requestSite;
-    return this._seams.fetch(
-      site.site ? { ...request, ...site } : request,
-      signal,
-    );
+    let sent = site.site ? { ...request, ...site } : request;
+    // a navigation's storage access is the document it brings's, which the
+    // frame's navigation says itself
+    if (this._hasStorageAccess && request.mode !== 'navigate') {
+      sent = { ...sent, storageAccess: true };
+    }
+    return this._seams.fetch(sent, signal);
   }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
@@ -5230,6 +5416,71 @@ export class DomHost {
   /** Where a `report-to` group sends, from the response's
    *  `Reporting-Endpoints` and `Report-To`. */
   reportEndpoints = new Map<string, string>();
+  /** The document's `Integrity-Policy` and `Integrity-Policy-Report-Only`
+   *  (`integrity-policy.ts`), null where it has none. */
+  integrityPolicy: IntegrityPolicy | null = null;
+  integrityPolicyReportOnly: IntegrityPolicy | null = null;
+
+  /**
+   * Whether the document's integrity policies block a request it is about
+   * to make (SRI 2, "should request be blocked by integrity policy"), each
+   * violation, of either, reported first: to each endpoint its policy names,
+   * as an `integrity-violation` report, and to the document's observers.
+   */
+  integrityBlocked(
+    url: string,
+    destination: string,
+    mode: string,
+    integrity: string,
+  ): boolean {
+    let blocked = false;
+    for (const [policy, reportOnly] of [
+      [this.integrityPolicy, false],
+      [this.integrityPolicyReportOnly, true],
+    ] as const) {
+      if (!integrityViolation(policy, url, destination, mode, integrity)) {
+        continue;
+      }
+      if (!reportOnly) blocked = true;
+      const documentURL = reportedUrl(this.url);
+      const body = {
+        documentURL,
+        blockedURL: reportedUrl(url),
+        destination,
+        reportOnly,
+      };
+      for (const name of policy!.endpoints) {
+        const endpoint = endpointUrl(this.reportEndpoints.get(name), this.url);
+        if (!endpoint) continue;
+        this._sendReport(
+          endpoint,
+          JSON.stringify([
+            {
+              type: 'integrity-violation',
+              age: 0,
+              url: documentURL,
+              user_agent: '',
+              body,
+            },
+          ]),
+          'application/reports+json',
+        );
+      }
+      const tell = () => {
+        if (this._disposed) return;
+        this.entries?.call('__queueReport', [
+          'integrity-violation',
+          documentURL,
+          JSON.stringify(body),
+        ]);
+      };
+      // never inside the page's own op: an entry entered inside another
+      // takes the input the outer one has yet to read
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    return blocked;
+  }
   /**
    * The policy its requests' referrers are made under where a request names
    * none (HTML, a policy container's referrer policy): the one its response
@@ -5323,6 +5574,45 @@ export class DomHost {
   /** The document around this one's frame, where that is a realm's. */
   frameParent: DomHost | null = null;
 
+  /** The storage key a worker's thread was handed by its owner
+   *  (`WorkerInit.storage`), which a worker has no frames to work out. */
+  storagePartition: string | null = null;
+
+  /**
+   * What this document's storage is kept by (Storage, 4.4; the storage key
+   * Chromium partitions by): its origin, and where the top-level site is
+   * another or a document around it is of another site, that site and that
+   * bit too, so a third party's caches, shared workers and service workers
+   * are not the ones its first-party pages see. A first-party key is the
+   * origin alone, which is what every store kept before. An opaque origin
+   * keys nothing anyone else does.
+   */
+  storageKey(): string {
+    if (this.storagePartition) return this.storagePartition;
+    return this._keyFrom(this._origin(), this.frameParent);
+  }
+  /** The storage key a document of `url` would have in a frame of this
+   *  document's: what a navigation of the frame is answered by. */
+  storageKeyOfFrame(url: string): string {
+    return this._keyFrom(originOf(url) || 'null', this);
+  }
+  /** A storage key of `origin` under `parent` and the documents around it. */
+  private _keyFrom(origin: string, parent: DomHost | null): string {
+    if (origin === 'null') return origin;
+    const own = originSite(origin);
+    let root: DomHost = this;
+    let crossAncestor = false;
+    for (let host = parent; host; host = host.frameParent) {
+      root = host;
+      const at = host._origin();
+      if (at === 'null' || originSite(at) !== own) crossAncestor = true;
+    }
+    const topOrigin = originOf(root.top) || 'null';
+    const top = topOrigin === 'null' ? 'null' : originSite(topOrigin);
+    if (top === own && !crossAncestor) return origin;
+    return `${origin}^${top}${crossAncestor ? '^x' : ''}`;
+  }
+
   /** The flags a window this document opens starts with: its own, unless it
    *  lets its windows out of its sandbox. */
   get popupSandbox(): number {
@@ -5343,14 +5633,16 @@ export class DomHost {
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+    } else {
+      this._seams.navigate(url, 'tab', null, name, this.tabSource(user, url));
+    }
   }
 
   /** This document as what opens a tab: `navigationSource`, with whether a
    *  user's activation was behind it as the page had it before the window
    *  spent it, where the page said. */
-  tabSource(user?: boolean): HtmlNavigationSource {
-    const source = this.navigationSource();
+  tabSource(user?: boolean, url?: string): HtmlNavigationSource {
+    const source = this.navigationSource(url);
     return user === undefined ? source : { ...source, user };
   }
 
@@ -5426,7 +5718,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
-    const source = this.navigationSource();
+    const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
       referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
@@ -5436,17 +5728,25 @@ export class DomHost {
 
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
-  navigationSource(): HtmlNavigationSource {
+  navigationSource(url?: string): HtmlNavigationSource {
     // the document refers the navigation, under its own policy
-    const source = {
+    let source: HtmlNavigationSource = {
       origin: this._origin(),
       user: this._transientlyActive(),
       referrer: this.url,
       referrerPolicy: this.documentReferrerPolicy(),
     };
-    return this._prefetches.size
-      ? { ...source, prefetched: [...this._prefetches.values()] }
-      : source;
+    if (this._prefetches.size) {
+      source = { ...source, prefetched: [...this._prefetches.values()] };
+    }
+    // and hands over what a `blob:` URL names, read as the navigation
+    // begins, since no host can fetch one
+    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    if (blob?.bytes) {
+      const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
+      source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
+    }
+    return source;
   }
 
   /** The rule sets of the document's `<script type="speculationrules">`, by
@@ -5975,6 +6275,44 @@ export class DomHost {
     );
   }
 
+  /** A service worker's script is the document's to fetch, so its
+   *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
+   *  "Update", which fetches it with this document's policy container): a
+   *  registration refused is a `SecurityError`, and the violation is told at
+   *  the document as any is. Held here, past what the realm checks, whose
+   *  answer is a page's to change. */
+  private _swRefused(client: ServiceClient, said: string): boolean {
+    let m: { op?: string; n?: number; script?: string };
+    try {
+      m = JSON.parse(said);
+    } catch {
+      return false;
+    }
+    if (m.op !== 'register' || typeof m.script !== 'string') return false;
+    this.cspScan();
+    if (this.csp.request({ url: m.script, destination: 'serviceworker' })) {
+      return false;
+    }
+    client.seams.tell(
+      JSON.stringify({
+        a: m.n,
+        error: {
+          name: 'SecurityError',
+          message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
+        },
+      }),
+    );
+    return true;
+  }
+
+  /** Whether a frame's document is a document of a realm of its own, as it
+   *  stands: one a script wrote a script into has one from the write that
+   *  began it (`_writtenRealm`), which a view mounted before it may not
+   *  know yet (`showBare`). */
+  documentHasRealm(document: Document): boolean {
+    return this._s.realms.has(document);
+  }
+
   frames(): FrameShown[] {
     const out: FrameShown[] = [];
     for (const frame of this._s.frameList) {
@@ -6015,6 +6353,28 @@ export class DomHost {
   framed(element: Element): boolean {
     const document = this._frames.get(element);
     return !!document && this._s.live.has(document);
+  }
+
+  /** A placeholder canvas's bitmap is `width` by `height` now
+   *  (`PLACEHOLDER_SIZE`): told, where it moved, as a change of an attribute
+   *  nothing has, which builds the canvas's box at that size. */
+  private _placeholderSized(
+    canvas: Element,
+    width: number,
+    height: number,
+  ): void {
+    if (!(width >= 0 && height >= 0)) return;
+    const was = placeholderSize(canvas);
+    if (was && was.width === width && was.height === height) return;
+    Object.defineProperty(canvas, PLACEHOLDER_SIZE, {
+      value: { width, height },
+      configurable: true,
+    });
+    this._tell(canvas, {
+      type: 'attributes',
+      target: canvas,
+      attributeName: '-rx-placeholder',
+    });
   }
 
   /** An `<object>`'s or an `<embed>`'s document has come to need showing as
@@ -6363,10 +6723,11 @@ export class DomHost {
     frame: Element,
     kind: 'state' | 'away' | 'replace',
     url: string,
+    from = '',
   ): void {
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [this.idOf(frame), kind, url]);
+      this.entries.call('__frameStepped', [this.idOf(frame), kind, url, from]);
     }, 0);
   }
 
@@ -6407,9 +6768,79 @@ export class DomHost {
   /** The frames whose first `javascript:` URL is still to run, by the load
    *  it was sent with (`framePlanned`). */
   private readonly _javascriptFirst = new WeakMap<Element, number>();
+  /** The `load` each such frame's `about:blank` holds until the URL has
+   *  run (`javascriptRan`): a frame the URL took out of the document hears
+   *  none (HTML 4.8.5, the iframe load event steps, run for a navigation
+   *  that comes to nothing). */
+  private readonly _javascriptLoads = new WeakMap<Element, () => void>();
   private _frameDone(frame: Element): void {
     if (!this._framesLoading.delete(frame)) return;
     if (!this.framesLoading) this.onFramesLoaded?.();
+  }
+
+  /** What each `<object>` came to represent (HTML 4.8.7): its fallback
+   *  content, or what it names. One with neither is still deciding. */
+  private _objectShows = new WeakMap<Element, 'fallback' | 'content'>();
+  /** The `<object>`s and `<embed>`s inside an `<object>` still deciding,
+   *  by that `<object>`, loaded once it shows its fallback. */
+  private _insideDeciding = new Map<Element, Set<Element>>();
+
+  /** An `<object>` came to represent its fallback or what it names: what
+   *  waits inside it loads, or never will. */
+  private _objectShown(object: Element, shows: 'fallback' | 'content'): void {
+    this._objectShows.set(object, shows);
+    const inside = this._insideDeciding.get(object);
+    if (!inside) return;
+    this._insideDeciding.delete(object);
+    if (shows === 'content') return;
+    for (const frame of inside) this._frameIn(frame);
+  }
+
+  /**
+   * Whether an `<object>` or an `<embed>` loads where it is: not inside a
+   * media element, nor inside an `<object>` that represents what it names
+   * rather than its fallback (HTML 4.8.6 and 4.8.7). One inside an
+   * `<object>` still deciding waits for it.
+   */
+  private _plugInLoads(frame: Element): boolean {
+    for (let at = frame.parent; at instanceof Element; at = at.parent) {
+      if (isForeign(at)) continue;
+      const tag = at.name;
+      if (tag === 'video' || tag === 'audio') return false;
+      if (tag !== 'object') continue;
+      const shows = this._objectShows.get(at) ?? this._objectDeciding(at);
+      if (shows === 'content') return false;
+      if (shows === 'deciding') {
+        let inside = this._insideDeciding.get(at);
+        if (!inside) this._insideDeciding.set(at, (inside = new Set()));
+        inside.add(frame);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** An `<object>` whose `data` could not be had: it shows its fallback,
+   *  and hears `error` in a task, as HTML's fetch failing tells it. */
+  private _objectFailed(object: Element): void {
+    this._objectShown(object, 'fallback');
+    setTimeout(() => {
+      if (this._disposed) return;
+      this.entries?.call('__fire', [this.idOf(object), 'error']);
+      this._frameDone(object);
+    }, 0);
+  }
+
+  /** What an `<object>` no outcome was noted for represents now: one that
+   *  is loading is deciding, one that holds a document what it names, and
+   *  any other its fallback. */
+  private _objectDeciding(
+    object: Element,
+  ): 'fallback' | 'content' | 'deciding' {
+    if (this._frameFetches.has(object) || this._framesLoading.has(object)) {
+      return 'deciding';
+    }
+    return this._frames.has(object) ? 'content' : 'fallback';
   }
   /** The media elements whose "delaying-the-load-event flag" is set (HTML
    *  4.8.11.5), as the page's realm says (`mediaDelay`). */
@@ -7176,6 +7607,10 @@ export class DomHost {
   /** The targets whose `scroll` the realm has told (`scrolls`), whose
    *  `scrollend` the runner owes a frame on. */
   onScrollsTold: ((told: (Element | Document)[]) => void) | null = null;
+  /** A page's scroll of the viewport moved it (`scrollTo`): its `scroll`
+   *  and `scrollend` are owed whatever the pane comes to by its next pass,
+   *  which a scroll there and back in one task leaves where it was. */
+  onViewportScrolled: (() => void) | null = null;
 
   /** The documents this realm runs that owe CSS events (`cssOwed`), which
    *  the `cssEvents` op takes. */
@@ -7537,6 +7972,47 @@ export class DomHost {
     return this.entries.call('__testReport', [message, url]) === true;
   }
 
+  /**
+   * A deprecation report of a feature the page used (Reporting API 1, 2.2,
+   * "deprecation reports"): sent to the document's `default` endpoint where
+   * it names one, as Chrome sends one a feature a document. The URL it is
+   * reported with, which the realm's observers are told.
+   */
+  deprecationReport(id: string, message: string): string {
+    const url = reportedUrl(this.url);
+    // where the page's code that used it is, as Chrome says it: the script's
+    // URL, which an inline script's is its document's
+    const at = this.entries?.running ? runningScriptAt() : null;
+    const sourceFile = at?.sourceFile ? reportedUrl(at.sourceFile) : url;
+    const lineNumber = at?.lineNumber ?? null;
+    const columnNumber = at?.columnNumber ?? null;
+    const endpoint = endpointUrl(this.reportEndpoints.get('default'), this.url);
+    if (endpoint) {
+      this._sendReport(
+        endpoint,
+        JSON.stringify([
+          {
+            type: 'deprecation',
+            age: 0,
+            url,
+            user_agent: '',
+            body: {
+              id,
+              anticipatedRemoval: null,
+              lineNumber,
+              columnNumber,
+              sourceFile,
+              message,
+            },
+          },
+        ]),
+        'application/reports+json',
+      );
+    }
+    // the report's URL, its source file, line and column, for the realm's
+    return [url, sourceFile, lineNumber ?? '', columnNumber ?? ''].join('\n');
+  }
+
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
     // a document hidden in the cache lets its screen go (Screen Wake Lock)
@@ -7593,6 +8069,8 @@ export class DomHost {
     this._unwatchStorage?.();
     this._unwatchStorage = null;
     this._codecsHeld?.dispose();
+    this._recordersHeld?.dispose();
+    this._imageDecodersHeld?.dispose();
     this._unwatchCookies?.();
     this._unwatchCookies = null;
     this._transportsMade?.dispose();
@@ -7803,11 +8281,9 @@ export class DomHost {
 
   /** A node, and all it holds, made `doc`'s (DOM 4.5, "adopt"). */
   private _adopt(node: AnyNode, doc: Document): void {
-    if (this._custom) {
-      const old = this._ownerOf(node);
-      if (old !== doc) {
-        this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
-      }
+    const old = this._ownerOf(node);
+    if (this._custom && old !== doc) {
+      this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
     // what it holds follows it, shadow trees and all (shadow-including)
     const forget = (at: AnyNode): void => {
@@ -7824,6 +8300,9 @@ export class DomHost {
     forget(node);
     if (doc === this.document && !node.parent) this._owners.delete(node);
     else this._owners.set(node, doc);
+    // an `<img>` whose node document changed updates its image data again
+    // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
+    if (old !== doc) this._imagesMade([node]);
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
@@ -9026,6 +9505,17 @@ export class DomHost {
         return null;
       },
     ],
+    // a text `normalize()` merges into another, which moves the live ranges
+    // in it or just before it there (`Ranges.merged`)
+    [
+      'normalizeMerged',
+      function (op, a, b, c, d) {
+        if (this._ranges.watching) {
+          this._ranges.merged(this._node(a), this._node(b), Number(c));
+        }
+        return null;
+      },
+    ],
     [
       'splitText',
       function (op, a, b, c, d) {
@@ -9532,15 +10022,7 @@ export class DomHost {
       'scriptsUnstarted',
       function (op, a, b, c, d) {
         const at = this._node(a);
-        const kids = 'children' in at ? at.children : [];
-        for (const el of DomUtils.findAll(
-          (e) => isStyleOrScript(e) && tagOf(e) === 'script',
-          kids as AnyNode[],
-        )) {
-          this.inert.delete(el);
-          forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
-        }
+        this._unstart(('children' in at ? at.children : []) as ChildNode[]);
         return null;
       },
     ],
@@ -10272,11 +10754,13 @@ export class DomHost {
       'fullscreen',
       function (op, a, b, c, d) {
         const el = this._element(a);
+        // a frame's document this realm shows has a top layer of its own,
+        // as a popover's is (`_inShownDocument`)
         if (
           typeof b === 'boolean' &&
-          (!b || this._inDocument(el)) &&
+          (!b || this._inShownDocument(el)) &&
           setFullscreen(el, b) &&
-          this._inDocument(el)
+          this._inShownDocument(el)
         ) {
           this._tell(el, {
             type: 'attributes',
@@ -10306,6 +10790,11 @@ export class DomHost {
           ) &&
           this._inShownDocument(el)
         ) {
+          // an auto popover shown hides a control's picker, which is one
+          // (HTML 6.12, "hide all popovers until")
+          if (b && /^(?:|auto)$/i.test((el.attribs.popover ?? 'x').trim())) {
+            this._hidePickers(el);
+          }
           this._tell(el, {
             type: 'attributes',
             target: el,
@@ -10428,10 +10917,14 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true);
+        let kids = this._parseIn(parent, text(b), c === true || c === 2);
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
         if (typeof d === 'string') kids = this._sanitized(kids, d);
+        // and with `runScripts`, its scripts unmarked, to run as they go
+        // in: but one the parse left with no end tag, which stays started
+        // (HTML 13.2.6.4.8)
+        if (c === 2) this._unstart(kids);
         // and what a template is handed is its content's, one that has one
         // keeping it (HTML 8.4, the `innerHTML` setter)
         this._replaceAll(
@@ -10949,6 +11442,10 @@ export class DomHost {
           credentials: string;
           sampleRate: number;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         void this._worklets()
           .add(
             Number(ask.scope),
@@ -10984,6 +11481,10 @@ export class DomHost {
           options: string;
           frame: number;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         const made = this._worklets().construct(
           Number(ask.scope),
           Number(ask.sampleRate) || 0,
@@ -11000,6 +11501,34 @@ export class DomHost {
         return null;
       },
     ],
+    // a quantum of an audio worklet's processor, as an offline render
+    // reaches it (`worklet-scope.ts`'s `__process`)
+    [
+      'workletProcess',
+      function (op, a, b, c, d) {
+        const ask = JSON.parse(text(a)) as {
+          scope: number;
+          sampleRate: number;
+          port: number;
+          frame: number;
+          given: string;
+        };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
+        const said = this._worklets().process(
+          Number(ask.scope),
+          Number(ask.sampleRate) || 0,
+          Number(ask.port),
+          Number(ask.frame) || 0,
+          String(ask.given),
+        );
+        // what it posted as it processed reaches the page
+        this._workletTell(Number(ask.scope));
+        return said;
+      },
+    ],
     // a message to a port of an audio worklet's scope, from the page's end
     [
       'workletPost',
@@ -11010,6 +11539,10 @@ export class DomHost {
           port: number;
           text: string;
         };
+        this._worklets().quantum(
+          Number((ask as { scope: number }).scope),
+          Number((ask as { quantum?: number }).quantum) || 128,
+        );
         this._worklets().post(
           Number(ask.scope),
           Number(ask.sampleRate) || 0,
@@ -11085,6 +11618,7 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          storage: this.storageKey(),
           secure: this._secureContext(),
           ...(!init.shared &&
             this._isolationMode() === 'logical' && { isolated: true }),
@@ -11216,12 +11750,24 @@ export class DomHost {
     ],
     // a canvas's pixels, the rectangle a task changed: its bitmap's
     // size, where the rectangle is in it, and its rows as base64
+    // a canvas handed its control to an `OffscreenCanvas`: the size of the
+    // bitmap it shows, which a frame of another size moves (`canvasPut`)
+    [
+      'canvasPlaceholder',
+      function (op, a, b, c, d) {
+        this._placeholderSized(this._element(a), Number(b), Number(c));
+        return null;
+      },
+    ],
     [
       'canvasPut',
       function (op, a, b, c, d) {
         const canvas = this._element(a);
         const [width, height, x, y, w, h] = text(b).split(',').map(Number);
         if (![width, height, x, y, w, h].every(Number.isInteger)) return null;
+        if (placeholderSize(canvas)) {
+          this._placeholderSized(canvas, width, height);
+        }
         let pixels = this._s.canvases.get(canvas);
         if (!pixels || pixels.width !== width || pixels.height !== height) {
           pixels = {
@@ -11309,7 +11855,7 @@ export class DomHost {
     ],
     // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
     // size and its straight RGBA as base64, and the PNG as base64, the
-    // one type every bitmap is had as
+    // one type every bitmap is had as, or the JPEG a quality asks for
     [
       'encodeImage',
       function (op, a, b, c, d) {
@@ -11317,7 +11863,18 @@ export class DomHost {
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
         if (rgba.length !== width * height * 4) return '';
-        const png = encodePng(width, height, rgba);
+        // a JPEG at the quality the page asked for, the bitmap made opaque
+        // over black, since the type has no alpha (HTML 4.12.5)
+        const quality = text(d) === '' ? NaN : Number(text(d));
+        if (quality >= 0 && quality <= 1) {
+          const jpeg = encodeJpeg(width, height, rgba, quality);
+          return jpeg
+            ? Buffer.from(jpeg.buffer, jpeg.byteOffset, jpeg.length).toString(
+                'base64',
+              )
+            : '';
+        }
+        const png = encodePng(width, height, rgba, c === 'display-p3');
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',
         );
@@ -11331,11 +11888,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const id = Number(a);
         const bytes = Buffer.from(text(b), 'base64');
-        const tell = (size: string, data: string) => {
+        const tell = (size: string, data: string, wide = '') => {
           if (!this._disposed) {
-            this.entries?.call('__imageDecoded', [id, size, data]);
+            this.entries?.call('__imageDecoded', [id, size, data, wide]);
           }
         };
+        const base64 = (data: Uint8Array | Uint8ClampedArray) =>
+          Buffer.from(data.buffer, data.byteOffset, data.length).toString(
+            'base64',
+          );
         void Promise.resolve()
           .then(
             () =>
@@ -11343,15 +11904,17 @@ export class DomHost {
               ntk.decodeImageBytes(bytes, { offThread: true }),
           )
           .then(
-            (image) =>
+            (image) => {
+              // in the colour space its file tags it with, as a document's
+              // images are, with its colours past sRGB beside it
+              const data = new Uint8Array(image.data);
+              const wide = taggedColours(data, bytes);
               tell(
                 `${image.width},${image.height}`,
-                Buffer.from(
-                  image.data.buffer,
-                  image.data.byteOffset,
-                  image.data.length,
-                ).toString('base64'),
-              ),
+                base64(data),
+                wide ? base64(wide) : '',
+              );
+            },
             () => tell('', ''),
           );
         return null;
@@ -11602,6 +12165,16 @@ export class DomHost {
             ? ''
             : "An initial value must be provided if the syntax is not '*'";
         }
+        // an initial value is a `<declaration-value>`, and no CSS-wide
+        // keyword, whatever the syntax
+        if (
+          !isDeclarationValue(initial) ||
+          /^\s*(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)\s*$/i.test(
+            initial,
+          )
+        ) {
+          return 'The initial value provided does not parse for the given syntax.';
+        }
         if (syntax.trim() !== '*' && !matchesSyntax(initial, syntax)) {
           return 'The initial value provided does not parse for the given syntax.';
         }
@@ -11621,6 +12194,8 @@ export class DomHost {
         const key = points?.key ?? '';
         if (key === this._selectionTold) return null;
         this._selectionTold = key;
+        // the reader's selection is the page's from here
+        this._drawnRange = 0;
         return points
           ? JSON.stringify([
               this.idOf(points.sc),
@@ -11635,6 +12210,52 @@ export class DomHost {
       'selectedText',
       function (op, a, b, c, d) {
         return this._handle.selectedText?.() ?? null;
+      },
+    ],
+    // `window.find()`: the query, then where the search starts, as JSON —
+    // `[id, offset]` or null — and its four flags; the match as JSON
+    // `[startId, offset, endId, offset]`, or '' for none
+    [
+      'findText',
+      function (op, a, b, c, d) {
+        let from: { node: AnyNode; offset: number } | null = null;
+        try {
+          const at = JSON.parse(text(b)) as [number, number] | null;
+          const node = at ? this._node(at[0]) : null;
+          if (at && node) from = { node, offset: at[1] };
+        } catch {}
+        const flags = Number(c) || 0;
+        const found = this._handle.findText?.(text(a), from, {
+          caseSensitive: !!(flags & 1),
+          backwards: !!(flags & 2),
+          wrap: !!(flags & 4),
+          wholeWord: !!(flags & 8),
+        });
+        if (!found) return '';
+        return JSON.stringify([
+          this.idOf(found[0]),
+          found[1],
+          this.idOf(found[2]),
+          found[3],
+        ]);
+      },
+    ],
+    // the text a range of this document holds as a selection serializes it
+    // (`Selection.toString()`): null where the view cannot say
+    [
+      'selectionText',
+      function (op, a, b, c, d) {
+        const sc = this._node(a);
+        const ec = this._node(c);
+        if (!sc || !ec || this._ownerOf(sc) !== this.document) return null;
+        return (
+          this._handle.selectionText?.(
+            sc,
+            Number(b) || 0,
+            ec,
+            Number(d) || 0,
+          ) ?? null
+        );
       },
     ],
     // the page's selection, drawn as the reader's is
@@ -11660,6 +12281,9 @@ export class DomHost {
         );
         // what the page set is what it has heard of
         this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
+        // and its range, live, is drawn again where it moves (`documentCaret`)
+        this._drawnPoints = points ? points.join(',') : '';
+        this._drawnRange = 0;
         return null;
       },
     ],
@@ -11669,6 +12293,12 @@ export class DomHost {
       'documentCaret',
       function (op, a, b, c, d) {
         this._caret = Number(a) || 0;
+        // the range drawn is this one where its points are what was drawn,
+        // and not a composed range's, from one tree into another
+        this._drawnRange =
+          this._drawnPoints && this._rangeKey(this._caret) === this._drawnPoints
+            ? this._caret
+            : 0;
         return null;
       },
     ],
@@ -12058,7 +12688,19 @@ export class DomHost {
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {
           this.navigateFrame(frame, text(b), null, text(c), how, source);
-        } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
+        } else {
+          // a `location.replace()` of a frame whose next document runs in a
+          // realm of its own, or a `location` set while the frame's document
+          // has not completely loaded (HTML 7.2.4, "Location-object
+          // navigate"): that document takes the place of the entry, which
+          // the realm that asked is told
+          const replace =
+            how === 'replace' ||
+            (how === 'location' && this._framesLoading.has(frame));
+          if (replace) this.replacesFrame(frame);
+          this.navigateFrameFrom(frame, text(b), null, text(c), source);
+          return replace ? 'replace' : null;
+        }
         return null;
       },
     ],
@@ -12478,9 +13120,20 @@ export class DomHost {
       function (op, a, b, c, d) {
         // what the fetch that brought the document says of itself, for its
         // navigation entry (Navigation Timing 2, 4): the page's own
-        const clock =
-          this._node(a) === this.document ? this.navigationTiming : null;
-        const fields = clock && navigationFields(clock, this._origin());
+        // a frame's document of this realm's, its own fetch's
+        const node = this._node(a);
+        const own = node === this.document;
+        const clock = own
+          ? this.navigationTiming
+          : node instanceof Document
+            ? (this._frameClocks.get(node) ?? null)
+            : null;
+        const fields =
+          clock &&
+          navigationFields(
+            clock,
+            own ? this._origin() : this._originOfDocument(node as Document),
+          );
         return fields ? JSON.stringify(fields) : '';
       },
     ],
@@ -12971,6 +13624,10 @@ export class DomHost {
         if (!this._inDocument(this._element(a))) {
           return send(this._frameStyle(this._element(a), pseudo));
         }
+        // a slot's fallback while light children are assigned to it, which
+        // is no part of the flat tree, and so has no computed style (CSSOM
+        // 9, getComputedStyle; WPT's dir-shadow-39)
+        if (inUsedFallback(this._element(a))) return '';
         // a style can be read with text waiting to be set again, which only
         // moves its boxes: marked so with a `~`, and asked for again with
         // the property (`c`) where a page reads one a box decides
@@ -13085,7 +13742,11 @@ export class DomHost {
           this._handle.customProperty(
             el,
             text(c),
-            pseudo === 'backdrop' ? null : pseudo,
+            pseudo === 'backdrop' ||
+              pseudo === 'picker(select)' ||
+              pseudo === 'placeholder'
+              ? null
+              : pseudo,
           ) ?? ''
         );
       },
@@ -13221,6 +13882,16 @@ export class DomHost {
     // `checkVisibility`, by whether to ask the opacity and the visibility
     // (`HtmlViewNode.checkVisibility`); a handle without it answers by
     // whether the element has a box
+    // whether `content-visibility` skips where an element is
+    // (`HtmlViewNode.skippedContent`), which a CSS animation's events and
+    // its finish wait out
+    [
+      'skipped',
+      function (op, a) {
+        this.flush();
+        return this._handle.skippedContent?.(this._element(a)) === true;
+      },
+    ],
     [
       'visible',
       function (op, a, b, c, d) {
@@ -13271,7 +13942,9 @@ export class DomHost {
           el,
           { x, y },
           d === true,
-          typeof d === 'number' ? this._element(d) : null,
+          typeof d === 'number' ? this._element(Math.abs(d)) : null,
+          // the target's id negated where the page named the alignment
+          typeof d === 'number' && d < 0,
         );
         return to ? `${to.x / z},${to.y / z}` : '';
       },
@@ -13288,7 +13961,9 @@ export class DomHost {
         const at = this._seams.viewport();
         const x = Math.max(0, (Number(a) || 0) + (at.originX ?? 0));
         const y = Math.max(0, (Number(b) || 0) + (at.originY ?? 0));
-        const target = typeof c === 'number' ? this._element(c) : null;
+        const target =
+          typeof c === 'number' ? this._element(Math.abs(c)) : null;
+        const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
         const relative = d === true || typeof d === 'string';
@@ -13309,10 +13984,17 @@ export class DomHost {
           target,
           relative,
           from,
+          named,
         ) ?? {
           x,
           y,
         };
+        // a move is owed its events though a later one in the same task
+        // takes the viewport back (CSSOM View 4, "perform a scroll", and
+        // 13.1: each scroll that moves it is a pending scroll event target)
+        if (to.x !== at.scrollX || to.y !== at.scrollY) {
+          this.onViewportScrolled?.();
+        }
         this._seams.scrollTo(to.x, to.y);
         return null;
       },
@@ -13563,6 +14245,9 @@ export class DomHost {
     [
       'canvasTextNow',
       function (op, a, b, c, d) {
+        // the tree as the page has it, as `canvasFont` reads it: a `dir`
+        // set a moment before is the direction an `inherit` takes
+        this.flush();
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const canvas = this._canvasOf(a);
@@ -13626,7 +14311,18 @@ export class DomHost {
           }
           if (own?.size) ANIMATED.set(el, own);
           else ANIMATED.delete(el);
+          // and the drawing it is in is drawn again with it, as a change
+          // of an attribute nothing has, which reaches the drawing and
+          // those that name it (`inlineDrawing`)
+          if (this._isDocument(shadowIncludingRoot(el))) {
+            this._tell(el, {
+              type: 'attributes',
+              target: el,
+              attributeName: '-rx-smil',
+            });
+          }
         }
+        animatedMoved();
         return null;
       },
     ],
@@ -14117,6 +14813,17 @@ export class DomHost {
     // tells, are let go, as every engine lets them go (WPT's
     // jsurl-navigation-then-form-submit), and the frame hears only the
     // document the submission brings
+    // a frame's `javascript:` URL has run, or was refused: the `load` the
+    // frame's first one held goes, a task later, where the frame is still
+    // in the document
+    [
+      'javascriptRan',
+      function (op, a, b, c, d) {
+        const frame = this._element(a);
+        this._javascriptRan(frame);
+        return null;
+      },
+    ],
     [
       'framePlanned',
       function (op, a, b, c, d) {
@@ -14364,7 +15071,9 @@ export class DomHost {
       'viewScrollTo',
       function (op, a, b, c, d) {
         this.flush();
-        const target = typeof d === 'number' ? this._element(d) : null;
+        // the target's id negated where the page named the alignment
+        const target =
+          typeof d === 'number' ? this._element(Math.abs(d)) : null;
         this._fragmentOwed.delete(this._ownerOf(this._node(a)));
         const [x, y, relative] = text(b).split(',');
         this._handle.scrollViewport?.(
@@ -14372,6 +15081,7 @@ export class DomHost {
           Number(y) || 0,
           target,
           relative === '1',
+          typeof d === 'number' && d < 0,
         );
         return null;
       },
@@ -14511,7 +15221,7 @@ export class DomHost {
     [
       'navigator',
       function (op, a, b, c, d) {
-        return `${this._seams.userAgent}\u0000${this._seams.language}`;
+        return `${this._seams.userAgent}\u0000${this._seams.language}\u0000${this._seams.globalPrivacyControl ? 1 : 0}`;
       },
     ],
     // whether the page's requests reach a network, which a media element
@@ -14533,7 +15243,10 @@ export class DomHost {
     [
       'sw',
       function (op, a, b, c, d) {
-        if (this.serviceClient) return this.serviceClient.heard(text(a));
+        if (this.serviceClient) {
+          if (this._swRefused(this.serviceClient, text(a))) return null;
+          return this.serviceClient.heard(text(a));
+        }
         this._serviceSaid(text(a));
         return null;
       },
@@ -14575,8 +15288,14 @@ export class DomHost {
           // nothing from a page, and those pixels are drawn as nothing
           if (!this._imageDrawn(el)?.imageState?.(el)?.response) return '';
           if (!this._imageClean(el)) return '';
-          const px = this._imageDrawn(el)?.imagePixels?.(el);
-          return px ? `${px.width},${px.height}|${base64Of(px.data)}` : '';
+          // its colours in Display P3 where `c` asks and the image has
+          // colours past sRGB, as `w,h,display-p3|base64`
+          const px = this._imageDrawn(el)?.imagePixels?.(el, c === 'wide');
+          if (!px) return '';
+          const space = px.space ? `,${px.space}` : '';
+          const { buffer, byteOffset, length } = px.data;
+          const bytes = new Uint8Array(buffer, byteOffset, length);
+          return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for
@@ -14697,7 +15416,14 @@ export class DomHost {
     [
       'mediaType',
       function (op, a, b, c, d) {
-        return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
+        // and an XML document's own type, which a parse or an API made it
+        const doc = this._node(a) as Document;
+        return (
+          this._s.mediaTypes.get(doc) ??
+          MEDIA_DOCUMENTS.get(doc) ??
+          XML_DOCUMENTS.get(doc) ??
+          ''
+        );
       },
     ],
     [
@@ -14706,7 +15432,11 @@ export class DomHost {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
-        return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
+        return (
+          !this._s.mediaTypes.has(doc) &&
+          !MEDIA_DOCUMENTS.has(doc) &&
+          isQuirksDocument(doc)
+        );
       },
     ],
     [
@@ -14794,7 +15524,7 @@ export class DomHost {
           b ? 'replace' : 'here',
           null,
           undefined,
-          this.navigationSource(),
+          this.navigationSource(text(a)),
         );
         return null;
       },
@@ -14823,6 +15553,7 @@ export class DomHost {
             `Blocked a frame from navigating its parent to '${to}'.`,
           );
         }
+        if (b === true) parent.replacesFrame(around);
         parent.navigateFrameFrom(around, to, null);
         return null;
       },
@@ -14836,17 +15567,33 @@ export class DomHost {
           return null;
         }
         const gesture = this.entries?.call('__windowActivation', null) === true;
-        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+        // with no gesture behind it, a frame of another origin's busts the
+        // frame it is in only to that frame's own origin, as Chrome and
+        // Safari let it, and never to another site (WPT's
+        // cross-origin-top-navigation-without-user-activation and
+        // location-replace-cross-site)
+        const toTopsOrigin = parent._sameOrigin(to);
+        if (
+          !this.mayNavigateTop(gesture) ||
+          (!this.sandbox && !gesture && !toTopsOrigin)
+        ) {
           throw new DomError(
             'SecurityError',
             `Blocked a frame from navigating the top window to '${to}'.`,
           );
         }
         this.windows?.initiates(0);
-        parent._seams.navigate(to, 'here', null, undefined, {
-          origin: this._origin(),
-          user: gesture,
-        });
+        if (b === true) parent.windows?.planReplace();
+        parent._seams.navigate(
+          to,
+          b === true ? 'replace' : 'here',
+          null,
+          undefined,
+          {
+            origin: this._origin(),
+            user: gesture,
+          },
+        );
         return null;
       },
     ],
@@ -15008,6 +15755,14 @@ export class DomHost {
         return this.windows?.lengthOf(Number(a)) ?? 0;
       },
     ],
+    // what a script reached of a window in another virtual browsing context
+    // group (`WindowSlot.virtualGroup`), reported (HTML 7.1.3.3)
+    [
+      'coopAccess',
+      function (op, a, b, c, d) {
+        return this.windows?.access(Number(a), text(b), !!c) ?? '';
+      },
+    ],
     [
       'windowFollow',
       function (op, a, b, c, d) {
@@ -15087,9 +15842,23 @@ export class DomHost {
           !(this.sandbox & SB_NAVIGATION) &&
           !/^javascript:/i.test(text(b))
         ) {
+          if (c === true) parent.replacesFrame(frame);
           parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
         }
         return null;
+      },
+    ],
+    // where a frame of the parent's document is among the parent's frames,
+    // by its id there, for a realm linked to its parent to name it as the
+    // parent's own window does (`siblingOf`), else -1
+    [
+      'siblingIndex',
+      function (op, a, b, c, d) {
+        const parent = this.frameParent;
+        const frame = parent?._nodes.get(Number(a));
+        return frame instanceof Element
+          ? this._parentFrames().indexOf(frame)
+          : -1;
       },
     ],
     [
@@ -15123,6 +15892,7 @@ export class DomHost {
             frame,
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
+            this.url,
           );
         }
         return null;
@@ -15274,7 +16044,7 @@ export class DomHost {
             'here',
             null,
             undefined,
-            this.navigationSource(),
+            this.navigationSource(text(a)),
           );
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
@@ -15563,19 +16333,21 @@ export class DomHost {
         );
       },
     ],
-    // a page's `BroadcastChannel`s, by origin and name
+    // a page's `BroadcastChannel`s, by storage key and name: a third party's
+    // channel is not its first-party pages' (Storage partitioning; WPT's
+    // webmessaging/broadcastchannel/cross-partition), nor its locks
     [
       'bcOpen',
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
-        const key = `${this.originless ? this._token : this._origin()} ${text(b)}`;
+        const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
         const end = { id: Number(a), tell: this._channelTold };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
         // which keys an opaque one by the worker: every thread's host.ts
         // counts its tokens from h1
         if (this._seams.broadcast) {
-          const origin = this.originless ? '' : this._origin();
+          const origin = this.originless ? '' : this.storageKey();
           this._seams.broadcast('open', end.id, origin, text(b), '');
         } else openChannel(key, end);
         return null;
@@ -15613,7 +16385,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this._origin(),
+            this.storageKey(),
             this._lockClient,
             'request',
             Number(a),
@@ -15623,7 +16395,7 @@ export class DomHost {
           );
         }
         return requestLock(
-          this._origin(),
+          this.storageKey(),
           {
             id: Number(a),
             name: text(b),
@@ -15644,7 +16416,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         if (this.originless) return null;
         if (this._seams.locks) {
-          const origin = this._origin();
+          const origin = this.storageKey();
           this._seams.locks(
             origin,
             this._lockClient,
@@ -15654,7 +16426,7 @@ export class DomHost {
             false,
             '',
           );
-        } else releaseLock(this._origin(), Number(a), this._lockClient);
+        } else releaseLock(this.storageKey(), Number(a), this._lockClient);
         return null;
       },
     ],
@@ -15664,7 +16436,7 @@ export class DomHost {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
-            this._origin(),
+            this.storageKey(),
             this._lockClient,
             'query',
             0,
@@ -15673,7 +16445,7 @@ export class DomHost {
             '',
           );
         }
-        return queryLocks(this._origin());
+        return queryLocks(this.storageKey());
       },
     ],
     [
@@ -15742,6 +16514,15 @@ export class DomHost {
       'secureContext',
       function (op, a, b, c, d) {
         return this._secureContext();
+      },
+    ],
+    // a deprecated feature used (Reporting API 1, "deprecation reports"): sent
+    // to the document's `default` endpoint where it names one; the
+    // document's observers are the realm's to tell. Its URL, as reported.
+    [
+      'deprecationReport',
+      function (op, a, b, c, d) {
+        return this.deprecationReport(text(a), text(b));
       },
     ],
     // whether a request of this document's to a URL is blocked as mixed
@@ -15893,6 +16674,13 @@ export class DomHost {
         return this._geolocation(text(a), text(b));
       },
     ],
+    // a page's Web Authentication ceremonies (`credentials.ts`)
+    [
+      'webauthn',
+      function (op, a, b, c, d) {
+        return this._webauthn(text(a), b, c);
+      },
+    ],
     // how hard the device is working (`pressure.ts`)
     [
       'pressure',
@@ -15906,6 +16694,32 @@ export class DomHost {
         if (b === undefined || b === null) return this._featureAllowed(text(a));
         const doc = this._node(b);
         return doc instanceof Document && this._featureAllowed(text(a), doc);
+      },
+    ],
+    // the cues a media element shows changed (`text-tracks.ts`): kept on
+    // the element, and told as a change of an attribute nothing has, which
+    // builds its box with them (WebVTT 7.1)
+    [
+      'mediaCues',
+      function (op, a, b, c, d) {
+        const el = this._node(a);
+        if (!(el instanceof Element)) return null;
+        let cues: unknown = null;
+        try {
+          cues = JSON.parse(text(b));
+        } catch {
+          return null;
+        }
+        Object.defineProperty(el, MEDIA_CUES, {
+          value: Array.isArray(cues) && cues.length ? cues : null,
+          configurable: true,
+        });
+        this._tell(el, {
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-cues',
+        });
+        return null;
       },
     ],
     // whether the document's media may not play now: its frame says so
@@ -15948,6 +16762,39 @@ export class DomHost {
       'codec',
       function (op, a, b, c, d) {
         return this._codecs().op(text(a), b, c, d);
+      },
+    ],
+    // a page's `MediaRecorder`s (`recorders.ts`): what they record, told
+    // back a part of the file at a time through `__recorder`
+    [
+      'recorder',
+      function (op, a, b, c, d) {
+        return this._recorders().op(text(a), b, c);
+      },
+    ],
+    // WebVTT cue text's character references, decoded as HTML's tokenizer
+    // decodes them in its data state (WebVTT 6.4), by htmlparser2's
+    [
+      'decodeReferences',
+      function (op, a, b, c, d) {
+        let out = '';
+        const parser = new Parser({
+          ontext: (part) => {
+            out += part;
+          },
+        });
+        // a `<` is text here, as the cue's tokenizer read it
+        parser.write(text(a).replace(/</g, '&lt;'));
+        parser.end();
+        return out;
+      },
+    ],
+    // a page's `ImageDecoder` (`image-decoding.ts`): its bytes as they come,
+    // read for their frames, and a frame decoded told by `__imageDecoder`
+    [
+      'imageDecoder',
+      function (op, a, b, c, d) {
+        return this._imageDecoders().op(text(a), b, c, d);
       },
     ],
     // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
@@ -16457,6 +17304,18 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a dialog shown, modal or not, hides a control's picker (HTML
+      // 4.11.4.1, "hide all popovers until" the document)
+      if (
+        name === 'open' &&
+        oldValue === null &&
+        target instanceof Element &&
+        target.name === 'dialog' &&
+        target.attribs.open !== undefined &&
+        namespaceOf(target) === XHTML_NS
+      ) {
+        this._hidePickers(target);
+      }
       // a radio button's group changed under it (HTML 4.10.5.1.18): its
       // name, its form owner or its type, which made it a radio. Checked
       // still, it unchecks the others of the group it is in now
@@ -16558,6 +17417,13 @@ export class DomHost {
         oldValue,
       });
     }
+  }
+
+  /** Shut a control's picker in the view that draws `el`'s document. */
+  private _hidePickers(el: Element): void {
+    const view = this._drawing(el) as
+      (HtmlHandle & { hidePickers?(): void }) | null;
+    view?.hidePickers?.();
   }
 
   /** The `toggle` each details owes, by the state it started from: one a
@@ -17239,7 +18105,16 @@ export class DomHost {
         try {
           fragment = new URL(this._documentUrl(doc)).hash.slice(1);
         } catch {}
-        return indicatedElement(doc, fragment) === el;
+        // and no fragment directive is part of it (`splitFragment`)
+        const directive = fragment.indexOf(':~:');
+        if (directive >= 0) fragment = fragment.slice(0, directive);
+        const named = indicatedElement(doc, fragment);
+        // where it names none, what the first text directive matched
+        // indicates, as the view styles it (`_targetFromText`)
+        if (!named && doc === this.document && !fragment) {
+          return handle().textTarget?.() === el;
+        }
+        return named === el;
       },
       focus: focused,
       'focus-visible': visible,
@@ -17296,6 +18171,7 @@ export class DomHost {
       'volume-locked': nothing,
       fullscreen: (el) => isFullscreen(el),
       host: nothing,
+      '-rx-no-host': nothing,
       // the cascade's, which goes up to a shadow tree's host, where
       // css-select's stops at the top of the tree
       lang: (el, code) => matchesLang(el, code ?? null),
@@ -17342,7 +18218,18 @@ export class DomHost {
    * found until the query ends.
    */
   private _query(selector: string, scope: AnyNode): (el: Element) => boolean {
-    const keeps = !QUERY_SCOPED.test(selector) && !KEEPS_ANSWERS.test(selector);
+    // a bare `:host` asked from inside a shadow tree is its host, which a
+    // combinator climbs to from the top of the tree (CSS Scoping 1, 3.2.1;
+    // WPT's host-dom-001): compiled for that tree, and kept for none
+    const hostRoot = !BARE_HOST.test(selector)
+      ? null
+      : scope instanceof ShadowRoot
+        ? scope
+        : shadowRootAround(scope);
+    const keeps =
+      !hostRoot &&
+      !QUERY_SCOPED.test(selector) &&
+      !KEEPS_ANSWERS.test(selector);
     // an id and a class match with no regard to ASCII case in a document in
     // quirks mode, as the cascade matches them there: worked out by a walk
     // up from the scope only where the realm's own document is in it, since
@@ -17404,6 +18291,19 @@ export class DomHost {
       ...(quirks && { quirksMode: true }),
       cacheResults: !keeps,
     };
+    if (hostRoot) {
+      const host = hostRoot.host;
+      const adapter = options.adapter;
+      options.adapter = {
+        ...adapter,
+        getParent: (el: AnyNode) =>
+          el.parent === hostRoot ? host : adapter.getParent(el as Element),
+      } as typeof adapter;
+      options.pseudos = {
+        ...options.pseudos,
+        host: (el: Element) => el === host,
+      };
+    }
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
         text,
@@ -17691,6 +18591,92 @@ export class DomHost {
 
   /** The page's selection, the live range by its id (`documentCaret`). */
   private _caret = 0;
+  /** The points the page's selection was drawn from, as ids and offsets,
+   *  and the live range they are of, or 0 (`setDocumentSelection`). */
+  private _drawnPoints = '';
+  private _drawnRange = 0;
+  /** Whether the text the page's drawn selection covers changed since it
+   *  was drawn, with no point of its range moving (`_textUnderSelection`). */
+  private _drawnStale = false;
+
+  /** A live range's points, as ids and offsets, or '' for none. */
+  private _rangeKey(id: number): string {
+    if (!id) return '';
+    try {
+      const r = this._ranges.get(id);
+      return `${this.idOf(r.sc)},${r.so},${this.idOf(r.ec)},${r.eo}`;
+    } catch {
+      return '';
+    }
+  }
+
+  /** Draw the page's selection again where its live range moved since it
+   *  was drawn: a change to the tree moves the range with no word from the
+   *  page, and the document draws a selection by its text, which moved
+   *  under it (WPT's css-pseudo/first-letter-of-html-root-refcrash, whose
+   *  range ended up round an element nothing draws). */
+  private _syncSelection(): void {
+    if (!this._drawnRange) return;
+    const key = this._rangeKey(this._drawnRange);
+    if (key === this._drawnPoints && !this._drawnStale) return;
+    this._drawnPoints = key;
+    this._drawnStale = false;
+    let points = null;
+    if (key) {
+      const r = this._ranges.get(this._drawnRange);
+      if (
+        !(r.sc === r.ec && r.so === r.eo) &&
+        this._inDocument(r.sc) &&
+        this._inDocument(r.ec)
+      ) {
+        points = { sc: r.sc, so: r.so, ec: r.ec, eo: r.eo };
+      }
+    }
+    if (!points) this._drawnRange = 0;
+    this._handle.selectPoints?.(points);
+    this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
+  }
+  /**
+   * Whether a change put text or nodes in what the page's drawn selection
+   * covers, or took them out: the document draws a selection by places in
+   * its text, which that moves with no point of the range moving, as text
+   * written into an element a range holds whole does (WPT's
+   * highlight-currentcolor-root-implicit-default-002). Between two points
+   * in one node, a change in one of its children from the start's to the
+   * end's; otherwise anything under the node the two points share.
+   */
+  private _textUnderSelection(changes: readonly HtmlChange[]): boolean {
+    let r: { sc: AnyNode; so: number; ec: AnyNode; eo: number };
+    try {
+      r = this._ranges.get(this._drawnRange);
+    } catch {
+      return false;
+    }
+    const ancestors = new Set<AnyNode>();
+    for (let n: AnyNode | null = r.sc; n; n = n.parent) ancestors.add(n);
+    let common: AnyNode | null = r.ec;
+    while (common && !ancestors.has(common)) common = common.parent;
+    if (!common) return false;
+    const one = r.sc === common && r.ec === common;
+    const kids = (common as ParentNode).children ?? [];
+    for (const change of changes) {
+      if (change.type !== 'childList' && change.type !== 'characterData') {
+        continue;
+      }
+      let at: AnyNode | null = change.target;
+      let child: AnyNode | null = null;
+      while (at && at !== common) {
+        child = at;
+        at = at.parent;
+      }
+      if (!at) continue;
+      if (!one || !child) return true;
+      const i = kids.indexOf(child as never);
+      if (i >= r.so && i < r.eo) return true;
+    }
+    return false;
+  }
+
   /** Where `<Html>` was last told its caret is, as a key: the node's id
    *  and the offset, or '' for none. */
   private _caretTold = '';
@@ -18241,8 +19227,18 @@ export class DomHost {
       });
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
+    this._carryStorageAccess(frame, url, source, how === 'reload');
     this._frameDocument(frame);
-    this._frameSent.set(frame, url === 'about:blank' ? null : url);
+    // `about:srcdoc` is its `srcdoc`, as it loads (HTML 4.8.5, "process the
+    // iframe attributes", and a step back to an entry of it): never an
+    // address to fetch
+    if (
+      url === 'about:srcdoc' &&
+      frame.name === 'iframe' &&
+      'srcdoc' in frame.attribs
+    ) {
+      this._frameSent.delete(frame);
+    } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
     // an `about:blank` takes the origin and the base URL of the document
     // that sent the frame there, as they are now (HTML 7.4.2.2, "navigate":
     // the initiator origin snapshot and the about base URL): the frame's own
@@ -18450,6 +19446,22 @@ export class DomHost {
     );
   }
 
+  /** The frames a `location.replace()` sent on (`replacesFrame`), whose
+   *  next document, which runs in a realm of its own, takes the place of
+   *  the entry its frame's history is at (`takeFrameReplace`). */
+  private _frameReplaces = new WeakSet<Element>();
+
+  /** A frame of this document's was sent on by a `location.replace()`. */
+  replacesFrame(frame: Element): void {
+    this._frameReplaces.add(frame);
+  }
+
+  /** Whether a frame's next document takes the place of its entry, once:
+   *  the realm it runs in asks as it arrives (`bindFrame`). */
+  takeFrameReplace(frame: Element): boolean {
+    return this._frameReplaces.delete(frame);
+  }
+
   /** The documents `javascript:` URLs' strings made, each for the frame
    *  that shows it next, with the address it is at (`_loadFrame`). */
   private _frameWritten = new Map<Element, { html: string; url: string }>();
@@ -18462,7 +19474,7 @@ export class DomHost {
    * later — in this realm where that document has none of its own, and in
    * its own where it has. Nothing is loaded for it.
    */
-  private _javascriptSent(frame: Element, url: string): void {
+  private _javascriptSent(frame: Element, url: string): boolean {
     // the policies of the document that sent it hold its script to
     // `script-src-elem`, as inline script whose text is the URL (CSP 3,
     // 4.2.4)
@@ -18474,11 +19486,11 @@ export class DomHost {
     } catch {
       // as it is
     }
-    if (!this.csp.inline('navigation', source, '', frame)) return;
+    if (!this.csp.inline('navigation', source, '', frame)) return false;
     const doc = this._frames.get(frame);
     const holder = documentHolding(frame);
-    if (!doc || !this._reaches(frame)) return;
-    if (holder && !this._sameOriginDomain(holder, doc)) return;
+    if (!doc || !this._reaches(frame)) return false;
+    if (holder && !this._sameOriginDomain(holder, doc)) return false;
     const realm = this._s.realms.has(doc);
     // and none where a form's submission planned for the frame since takes
     // its place (`framePlanned`)
@@ -18490,11 +19502,31 @@ export class DomHost {
       try {
         if (this._disposed || this._frames.get(frame) !== doc) return;
         if (this._frameLoads.get(frame) !== serial) return;
-        if (realm) this.windows?.navigateFrame(this.idOf(frame), url, false);
-        else this.entries?.call('__javascriptUrl', [this.idOf(frame), url]);
+        if (realm) {
+          this.windows?.navigateFrame(this.idOf(frame), url, false);
+          this._javascriptRan(frame);
+        } else if (
+          this.entries?.call('__javascriptUrl', [this.idOf(frame), url]) !==
+          true
+        ) {
+          this._javascriptRan(frame);
+        }
       } finally {
         this.onLoadDelayed?.(false);
       }
+    }, 0);
+    return true;
+  }
+
+  /** The `load` a frame's first `javascript:` URL held, let go (`javascriptRan`). */
+  private _javascriptRan(frame: Element): void {
+    const loaded = this._javascriptLoads.get(frame);
+    if (!loaded) return;
+    this._javascriptLoads.delete(frame);
+    setTimeout(() => {
+      if (!this._disposed && this._isDocument(shadowIncludingRoot(frame)))
+        loaded();
+      else this._frameDone(frame);
     }, 0);
   }
 
@@ -18551,7 +19583,7 @@ export class DomHost {
           : 'about:blank';
     const at = this._frameAt.get(frame) ?? '';
     if (to === at && this._sameOrigin(to)) return;
-    this.frameStepped(frame, 'away', to);
+    this.frameStepped(frame, 'away', to, at);
   }
 
   private _attributeNavigation(frame: Element): string | null {
@@ -18576,6 +19608,9 @@ export class DomHost {
       // `about:blank`'s, until what it loads is in
       doc = this._blankFrame(frame);
       this._initialBlank.add(doc);
+      // whose referrer is its creator's URL, unredacted by any policy (HTML
+      // 7.3.1.2, "create a new browsing context", step 13)
+      this._s.referrers.set(doc, this._documentUrl(this._ownerOf(frame)));
       this._loadFrame(frame, false, null, inserted);
     }
     return this._reaches(frame) ? doc : null;
@@ -18923,6 +19958,10 @@ export class DomHost {
       const owed =
         doc && !this._s.realms.has(doc) && at.includes('#') ? doc : null;
       if (owed) this._fragmentOwed.add(owed);
+      // its window first, where this realm runs its document
+      if (doc && !this._s.realms.has(doc)) {
+        this.entries.call('__frameWindowLoad', [this.idOf(frame)]);
+      }
       this.entries.call('__fire', [this.idOf(frame), 'load']);
       this._frameDone(frame);
       if (owed) {
@@ -18993,8 +20032,9 @@ export class DomHost {
       /^javascript:/i.test(raw.trim()) &&
       this._frames.has(frame)
     ) {
-      this._javascriptSent(frame, this._resolve(raw.trim()));
-      this._javascriptFirst.set(frame, serial);
+      if (this._javascriptSent(frame, this._resolve(raw.trim()))) {
+        this._javascriptFirst.set(frame, serial);
+      }
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
@@ -19025,6 +20065,11 @@ export class DomHost {
       return;
     }
     let src = resumed ? resumed.src : this._frameSrc(frame);
+    // and so does one whose `data` is no URL, before anything asks of it
+    if (frame.name === 'object' && src && !resumed && !parsesAsUrl(src)) {
+      this._objectFailed(frame);
+      return;
+    }
     // a frame is never its own document's address again, which would hold
     // the page in itself without end (HTML 7.8.1, the iframe's "process the
     // iframe attributes", an ancestor's URL)
@@ -19032,22 +20077,46 @@ export class DomHost {
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
+    const destination = frameDestination(frame);
+    let given: string | null = null;
     if (src) {
       this.cspScan(frame);
+      given = src;
       src = this.csp.upgrade(src);
     }
     // nor one its document's policies refuse (`frame-src`, CSP 3, 4.2.4): it
-    // shows nothing of what it was sent to, and still hears its `load`
-    const destination = frameDestination(frame);
+    // shows nothing of what it was sent to, and still hears its `load`. A
+    // report-only policy is asked of the address before the upgrade, which
+    // reports its violations first (Fetch 4.1, main fetch, step 4; WPT's
+    // upgrade-insecure-requests-reporting)
     if (src && !/^about:/i.test(src)) {
       this.cspScan(frame);
-      if (!this.csp.request({ url: src, destination }, frame)) src = null;
+      const upgrading = given !== null && given !== src;
+      if (upgrading) {
+        this.csp.request({ url: given!, destination }, frame, [], {}, 'report');
+      }
+      if (
+        !this.csp.request(
+          { url: src, destination },
+          frame,
+          [],
+          {},
+          upgrading ? 'enforce' : null,
+        )
+      ) {
+        src = null;
+      }
     }
     // nor, from a secure document, an insecure one (Mixed Content 2, 4.3:
     // a nested navigation is blockable), at the first hop and at each a
     // redirect makes, which `nextHop` below holds to the same
     const mixed = this.prohibitsMixedContent();
     if (src && mixed && insecureUrl(src)) src = null;
+    // a frame its document sends on by its `src` keeps its storage access
+    // where that document is of the frame's document's site
+    if (src && !this._frameSent.has(frame)) {
+      this._carryStorageAccess(frame, src, this._ownerOf(frame));
+    }
     // read as the address is set, since a page may revoke it as soon as it
     // has (URL's "blob URL entry", which a parsed URL keeps)
     const blob = resumed
@@ -19074,6 +20143,18 @@ export class DomHost {
     if (foreign && navigated && this.entries) {
       this.entries.call('__forgetFrameWindow', [this.idOf(frame), src]);
     }
+    // an `<object>` nothing fetches for fires `error` and shows its
+    // fallback (HTML 4.8.7, "determine what the object element represents")
+    if (
+      frame.name === 'object' &&
+      src &&
+      !blob &&
+      foreign &&
+      !this._framed(src)
+    ) {
+      this._objectFailed(frame);
+      return;
+    }
     if (!src || (foreign && !(this._seams.drawsFrames && this._framed(src)))) {
       if (!navigated) {
         if (src ?? blankAt) this._frameAt.set(frame, (src ?? blankAt)!);
@@ -19093,7 +20174,9 @@ export class DomHost {
             /^about:blank(?:[?#]|$)/i.test(frame.attribs.src.trim()))
         )
           loaded();
-        else setTimeout(loaded, 0);
+        else if (this._javascriptFirst.get(frame) === serial) {
+          this._javascriptLoads.set(frame, loaded);
+        } else setTimeout(loaded, 0);
         return;
       }
       // a navigation from the document the frame shows, which goes in a
@@ -19126,7 +20209,14 @@ export class DomHost {
         if (!src && this.entries && this._loadsFrame(frame)) {
           this.entries.call('__ensureFrameSession', [this.idOf(frame)]);
         }
-        loaded();
+        // a blank one's `load` waits for the view that draws it, as a
+        // fetched one's does (`_frameLoaded`): told first, a page that
+        // measured what it put in the frame from `onload` read no box,
+        // since no view had laid it out
+        const blank = !src && this._frames.get(frame);
+        if (blank && this._waitsForView(frame)) {
+          this._loadsOwed.set(blank, loaded);
+        } else loaded();
       }, 0);
       return;
     }
@@ -19141,10 +20231,13 @@ export class DomHost {
     // a child navigable's navigation; Resource Timing 2, its initiator type
     // the element's local name): where the frame's own document sent it
     // elsewhere, a `location` it set or a refresh, nothing is told of it
-    const clock: ResourceClock | null =
-      !this._frameSent.has(frame) && /^https?:/i.test(src)
-        ? { start: performance.now(), hops: [] }
-        : null;
+    //
+    // and its document's navigation entry reads the same fetch, whoever
+    // sent it (Navigation Timing 2, 4): kept by the document it brings
+    const told = !this._frameSent.has(frame);
+    const clock: ResourceClock | null = /^https?:/i.test(src)
+      ? { start: performance.now(), hops: [] }
+      : null;
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -19173,6 +20266,10 @@ export class DomHost {
               mode: 'navigate',
               credentials: 'include',
               destination: frameDestination(frame),
+              // the cookies of a document that keeps its storage access
+              ...(this._s.storageAccessCarried.get(frame) === originOf(src)
+                ? { storageAccess: true }
+                : {}),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -19212,11 +20309,13 @@ export class DomHost {
         if (clock && clock.hops.length) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
-          this._markTiming(clock, {
-            name: asked,
-            initiatorType: frame.name,
-            mode: 'navigate',
-          });
+          if (told) {
+            this._markTiming(clock, {
+              name: asked,
+              initiatorType: frame.name,
+              mode: 'navigate',
+            });
+          }
         }
         // where redirects took it is held to the policies too
         if (
@@ -19282,6 +20381,14 @@ export class DomHost {
         // one: an image is its picture, and anything else a plugin's, which
         // nothing here is
         const failed = frame.name === 'object' && response.status >= 400;
+        // nor what no document or picture of ours shows: a plugin's type
+        // (HTML 4.8.7, "fallback")
+        if (frame.name === 'object' && !failed && !objectShowsType(type)) {
+          release(response);
+          this._objectShown(frame, 'fallback');
+          this._frameDone(frame);
+          return;
+        }
         if (
           failed ||
           (frame.name === 'embed' &&
@@ -19292,11 +20399,13 @@ export class DomHost {
           release(response);
           if (!failed) loaded();
           else if (this.entries) {
+            this._objectShown(frame, 'fallback');
             this.entries.call('__fire', [this.idOf(frame), 'error']);
             this._frameDone(frame);
           }
           return;
         }
+        if (frame.name === 'object') this._objectShown(frame, 'content');
         let doc: Document;
         let scripts = true;
         /** The type a document made to show what is no HTML says it is. */
@@ -19309,7 +20418,7 @@ export class DomHost {
         if (media) {
           release(response);
           doc = this._documentOf(
-            mediaDocument(response.url || src!, type),
+            mediaDocumentHtml(response.url || src!, type),
             true,
           );
           shownAs = type;
@@ -19375,6 +20484,7 @@ export class DomHost {
           doc,
           response.headers.map(([k, v]): [string, string] => [k, v]),
         );
+        if (clock?.hops.length) this._frameClocks.set(doc, clock);
         // another origin's scripts never run in this realm, where it was
         // asked for or where it sent the frame, and a sandbox's, of an origin
         // of their own or none to run, no more than they
@@ -19412,6 +20522,11 @@ export class DomHost {
         // document is no longer the page's to reach (WPT's
         // fetch/h1-parsing, a response no parser reads)
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // an `<object>`'s is its `error`, and its fallback (HTML 4.8.7)
+        if (frame.name === 'object') {
+          this._objectFailed(frame);
+          return;
+        }
         const why = String((error as Error)?.message ?? error);
         this._seams.log(
           'error',
@@ -19452,10 +20567,9 @@ export class DomHost {
    */
   private _blobResponse(src: string): FetchResponse | null {
     const url = src.split('#')[0];
-    for (let host: DomHost | null = this; host; host = host.frameParent) {
-      if (host !== this && !this._sameOrigin(src)) break;
+    const found = (host: DomHost): FetchResponse | null => {
       const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') continue;
+      if (typeof bytes !== 'string') return null;
       const type = host.entries?.call('__blobType', [url]);
       return {
         url: src,
@@ -19466,6 +20580,37 @@ export class DomHost {
         body: '',
         bytes: Buffer.from(bytes, 'base64'),
       };
+    };
+    for (let host: DomHost | null = this; host; host = host.frameParent) {
+      if (host !== this && !this._sameOrigin(src)) break;
+      const answer = found(host);
+      if (answer) return answer;
+    }
+    // the blob URL store is the agent's (File API 8.3), not a realm's: a
+    // realm of the page of the URL's origin made it, a window's or a
+    // frame's, whichever realm sends a frame there — WPT's
+    // RemoteContextHelper makes its blob in the test's page and has another
+    // window open it, or put it in a frame
+    let origin: string;
+    try {
+      origin = new URL(url.slice(5)).origin;
+    } catch {
+      return null;
+    }
+    if (origin === 'null') return null;
+    const others = new Set<DomHost>();
+    for (const slot of this._s.windows?.slots ?? []) {
+      if (slot.runner?.host) others.add(slot.runner.host);
+    }
+    for (const frame of this._s.frameList) {
+      const shown = this._s.frames.get(frame);
+      const host = shown && this._realmOf(shown);
+      if (host) others.add(host);
+    }
+    for (const host of others) {
+      if (host === this || host.origin !== origin) continue;
+      const answer = found(host);
+      if (answer) return answer;
     }
     return null;
   }
@@ -19973,9 +21118,12 @@ export class DomHost {
     // has no realm of its own and the page's policies, and whose window is
     // a frame's window of this realm's (WPT's frame-post-connection-steps);
     // never where the document's sandbox runs no scripts
+    // and in any other document a frame of this realm's shows that has no
+    // realm of its own, a loaded one with no script of its own until now
+    // among them (WPT's navigate-child-function-parent-then-fragment)
     if (
       !this._scriptOpened.has(root) &&
-      (!this._initialBlank.has(root) ||
+      ((!this._initialBlank.has(root) && !this._frameOf.has(root)) ||
         root === this._fillingLive ||
         this._s.realms.has(root) ||
         !this._inShownDocument(el))
@@ -20327,10 +21475,17 @@ export class DomHost {
     }
     // and one whose `data` is a `javascript:` URL, a network error to it,
     // shows its fallback (`_loadFrame`)
+    if (isForeign(frame)) return;
     if (
-      isForeign(frame) ||
-      (frame.name === 'object' &&
-        (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data)))
+      frame.name === 'object' &&
+      (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data))
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
+    if (
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !this._plugInLoads(frame)
     ) {
       return;
     }
@@ -20478,8 +21633,25 @@ export class DomHost {
         // before it fetches under the policy before
         if (el.name === 'meta') {
           if (!isForeign(el)) notePragmaLanguage(el);
-          if (shadowIncludingRoot(el) instanceof Document) {
+          const root = shadowIncludingRoot(el);
+          if (root instanceof Document) {
             this._noteReferrer(el, true);
+            // a refresh pragma put in once its document has loaded runs from
+            // here (HTML 4.2.5.3, the refresh state: "shared declarative
+            // refresh steps" as it is inserted), which the realm answers
+            // where its document is complete, its `load` running it else
+            if (
+              !isForeign(el) &&
+              (el.attribs['http-equiv'] ?? '').trim().toLowerCase() ===
+                'refresh'
+            ) {
+              const id = this.idOf(root);
+              setTimeout(() => {
+                if (!this._disposed) {
+                  this.entries?.call('__declarativeRefresh', [id]);
+                }
+              }, 0);
+            }
           }
           continue;
         }
@@ -20737,6 +21909,14 @@ export class DomHost {
       done();
       return -1;
     }
+    // a style sheet that blocks scripts holds the candidates back too, so
+    // that what it styles is what decides which takes the focus (HTML
+    // 6.6.5, step 2; WPT's spin-by-blocking-style-sheet): looked at again
+    // on a timer, since nothing else says it is in
+    if (this._handle.scriptsBlocked?.()) {
+      setTimeout(() => this._wakeForAutofocus(), 30);
+      return 0;
+    }
     while (list.length) {
       const el = list.shift()!;
       const holder = documentHolding(el);
@@ -20929,13 +22109,21 @@ export class DomHost {
       } catch {
         return;
       }
+      const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
         headers: [],
         body: null,
-        mode: 'no-cors',
-        credentials: 'include',
+        // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || cors.toLowerCase() === 'use-credentials'
+            ? 'include'
+            : 'same-origin',
+        // `no-cors` follows its redirects, or none: with no mode for them,
+        // every prefetch of another origin failed to fetch
+        redirect: 'follow',
         destination: '',
         initiator: 'link',
       }).then(
@@ -21522,7 +22710,22 @@ export class DomHost {
     pseudo: ComputedPseudo,
   ): Record<string, string> | null {
     const style = this._frameComputed(el, pseudo);
-    return style ? cssomStyle(style, 1, null) : null;
+    if (!style) return null;
+    const read = cssomStyle(style, 1, null);
+    // what a box decides — a used height, a margin a flex box gave — is the
+    // view's that draws the document, where one does (CSSOM 9, resolved
+    // values; WPT's quirks/percentage-height-calculation reads a written
+    // frame's): the rest is the cascade's, current as soon as it is set
+    let top: AnyNode = el;
+    while (top.parent) top = top.parent;
+    const view = this._s.drawn.get(top as Document);
+    const used = view?.computedStyle(el, pseudo);
+    if (used) {
+      for (const key of Object.keys(read)) {
+        if (comesFromBox(key) && key in used) read[key] = used[key];
+      }
+    }
+    return read;
   }
 
   /** `_frameStyle`, as the cascade computed it. */
@@ -21815,6 +23018,11 @@ export class DomHost {
       markup,
       declarative,
       context instanceof Element ? context : null,
+      // the realm's own document runs scripts, and one a page made has no
+      // browsing context to run them in, nor a template's content's (HTML
+      // 13.4), which here is the template's children
+      !context ||
+        (this._ownerOf(context) === this.document && !inTemplate(context)),
     );
   }
 
@@ -21903,6 +23111,32 @@ export class DomHost {
   /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
    *  insertion"): sanitized where a configuration is named, and its scripts
    *  inert unless the page asked them to run. */
+  /** What a fragment parsed holds, its scripts unmarked as already started
+   *  (DOM's Range, "unmark all scripts in fragment as already started";
+   *  `setHTMLUnsafe`'s `runScripts`): all but one the parse popped with no
+   *  end tag of its own, which is started for good, and never runs (HTML
+   *  13.2.6.4.8; WPT's unclosed-script-already-started). */
+  private _unstart(kids: ChildNode[]): void {
+    const scripts = DomUtils.findAll(
+      (e) => isStyleOrScript(e) && tagOf(e) === 'script',
+      kids as AnyNode[],
+    );
+    for (const kid of kids) {
+      if (
+        kid instanceof Element &&
+        isStyleOrScript(kid) &&
+        tagOf(kid) === 'script'
+      ) {
+        scripts.push(kid);
+      }
+    }
+    for (const el of scripts) {
+      if (unendedScript(el)) continue;
+      this.inert.delete(el);
+      if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
+    }
+  }
+
   private _insertable(
     kids: ChildNode[],
     sanitizer: string | null,
@@ -22021,8 +23255,9 @@ export class DomHost {
     html: string,
     declarative = false,
     context: Element | null = null,
+    scripting = false,
   ): ChildNode[] {
-    const kids = parseFragment(html, declarative, context);
+    const kids = parseFragment(html, declarative, context, scripting);
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
     }
@@ -22406,6 +23641,7 @@ export class DomHost {
           this.cspScan();
           return this.csp.request({ url, destination: '' });
         },
+        storageAccess: () => this._hasStorageAccess,
         log: (level, text) => this._seams.log(level, text),
         tell: (name, input) => {
           if (!this._disposed) this.entries?.call(name, input);
@@ -22594,6 +23830,20 @@ export class DomHost {
         // no element where the document itself was sent there
         const node = b ? this._node(b) : null;
         const el = node instanceof Element ? node : null;
+        // the policies of the document whose code asked come first, where
+        // that is another realm's — an opener setting its window's
+        // `location` — as the request's policy container is its (HTML
+        // 7.4.2.2, "navigate"), and its violation is told there
+        if (!b) {
+          const running = incumbentEntries();
+          const asker = running && ENTRY_HOSTS.get(running);
+          if (asker && asker !== this && !asker._disposed) {
+            asker.cspScan();
+            if (!asker.csp.inline('navigation', text(a), '', null, {})) {
+              return false;
+            }
+          }
+        }
         return this.csp.inline('navigation', text(a), '', el, where);
       }
       default:
@@ -22632,6 +23882,15 @@ export class DomHost {
    *  until a `<meta>` says otherwise. */
   private _responseReferrers = new WeakMap<Document, ReferrerPolicy>();
   private _responseHeaders = new WeakMap<Document, [string, string][]>();
+  /** What the fetch that brought a frame's document was timed at, for its
+   *  navigation entry (`frameClockOf`). */
+  private _frameClocks = new WeakMap<Document, ResourceClock>();
+
+  /** What the fetch that brought a frame's document this realm loaded was
+   *  timed at (`HtmlScripts.navigationTiming`), where it came over HTTP. */
+  frameClockOf(doc: Document): ResourceClock | undefined {
+    return this._frameClocks.get(doc);
+  }
   /** The headers the response a frame's document came in had: its own
    *  Content Security Policies, sandbox and `Last-Modified`, where the
    *  page's are the page's. Empty for one of no response. */
@@ -22682,15 +23941,29 @@ export class DomHost {
   ): { referrer: string | null; policy: ReferrerPolicy } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
-    // made from the frame's own document where that is what sent it there,
-    // and else from this one (HTML 7.4.2.2, "navigate": the source
-    // document's)
-    const from = this._frameSources.get(frame);
+    // made from the frame's own document where that is what sent it there
+    // (HTML 7.4.2.2, "navigate": the source document's), and where nothing
+    // did, from the document the frame is in, which may
+    // be a frame's document this realm runs and not this one: a frame's
+    // own frame is its parent's to refer (HTML 4.8.5, "process the iframe
+    // attributes", the element's node document)
+    const sentBy = this._frameSources.get(frame);
     this._frameSources.delete(frame);
+    let from = sentBy;
+    const holder = documentHolding(frame);
+    if (!from && holder && holder !== this.document) {
+      from = {
+        url:
+          this._originOfDocument(holder) === 'null'
+            ? null
+            : this._documentUrl(holder) || null,
+        policy: this.referrerPolicyOfDocument(holder),
+      };
+    }
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
-      (frame.name === 'iframe' && !from
+      (frame.name === 'iframe' && !sentBy
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
@@ -23003,6 +24276,103 @@ export class DomHost {
   }
 
   private readonly _pressureWatches = new Map<number, () => void>();
+  /** The realm's Web Authentication ceremonies under way, by its number. */
+  private readonly _ceremonies = new Set<number>();
+  /**
+   * Web Authentication on the host (`credentials.ts`, `../webauthn.ts`):
+   * `context` answers where a document's relying party is, `create` and
+   * `get` run a ceremony on the host's authenticators and tell what it came
+   * to through `__webauthn`, `cancel` drops what one would tell, and `uvpaa`,
+   * `conditional` and `signal` are the static methods' halves.
+   */
+  private _webauthn(what: string, a: Primitive, b: Primitive): Primitive {
+    const authenticators = this._seams.devices?.authenticators?.() ?? [];
+    if (what === 'context') {
+      const node =
+        a === undefined || a === null ? null : this._nodes.get(Number(a));
+      const doc = node instanceof Document ? node : this.document;
+      const origin =
+        doc === this.document
+          ? this.originless
+            ? 'null'
+            : this._origin()
+          : this._originOfDocument(doc);
+      const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
+      let host = '';
+      try {
+        host = origin === 'null' ? '' : new URL(origin).hostname;
+      } catch {
+        host = '';
+      }
+      return JSON.stringify({
+        origin,
+        opaque: origin === 'null',
+        host,
+        sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
+        topOrigin: originOf(this.top),
+      });
+    }
+    if (what === 'uvpaa') {
+      return authenticators.some(
+        (x) => x.attachment === 'platform' && x.canVerifyUser,
+      );
+    }
+    if (what === 'conditional') {
+      return authenticators.some(
+        (x) =>
+          x.attachment === 'platform' && x.canVerifyUser && x.canKeepResident,
+      );
+    }
+    if (what === 'cancel') {
+      this._ceremonies.delete(Number(a));
+      return null;
+    }
+    if (what === 'signal') {
+      const r = JSON.parse(text(b));
+      const bytes = (v: string): Uint8Array =>
+        fromBase64url(v) ?? new Uint8Array(0);
+      if (text(a) === 'unknown') {
+        signalUnknownCredential(authenticators, r.rpId, bytes(r.credentialId));
+      } else if (text(a) === 'accepted') {
+        signalAllAcceptedCredentials(
+          authenticators,
+          r.rpId,
+          bytes(r.userId),
+          r.allAcceptedCredentialIds.map(bytes),
+        );
+      } else {
+        signalCurrentUserDetails(
+          authenticators,
+          r.rpId,
+          bytes(r.userId),
+          r.name,
+          r.displayName,
+        );
+      }
+      return null;
+    }
+    if (what !== 'create' && what !== 'get') return null;
+    const id = Number(a);
+    this._ceremonies.add(id);
+    const tell = (said: unknown): void => {
+      if (this._disposed || !this._ceremonies.has(id)) return;
+      if (!(said as { wait?: boolean }).wait) this._ceremonies.delete(id);
+      this.entries?.call('__webauthn', [id, JSON.stringify(said)]);
+    };
+    const run =
+      what === 'create'
+        ? makeCredential(authenticators, creationRequestOf(JSON.parse(text(b))))
+        : getAssertion(authenticators, requestRequestOf(JSON.parse(text(b))));
+    void (run as Promise<CeremonyOutcome<unknown>>).then(
+      (outcome) => tell(ceremonyJson(outcome)),
+      (error: unknown) =>
+        tell({
+          error: 'NotAllowedError',
+          message: error instanceof Error ? error.message : String(error),
+        }),
+    );
+    return null;
+  }
   private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
     const seam = this._seams.devices?.pressure;
     switch (what) {
@@ -23149,8 +24519,57 @@ export class DomHost {
 
   /** The window's has storage access flag (Storage Access API 3.1): set by
    *  a `requestStorageAccess()` that a grant resolved, and the document's
-   *  alone. */
-  private _hasStorageAccess = false;
+   *  alone — but where the navigation that brought it kept the flag of the
+   *  document before it (`storageAccessCarried`), read as it is first
+   *  asked. */
+  private _storageAccessFlag: boolean | null = null;
+  private get _hasStorageAccess(): boolean {
+    if (this._storageAccessFlag === null) {
+      const frame = this._s.frameOf.get(this.document);
+      const carried = frame && this._s.storageAccessCarried.get(frame);
+      this._storageAccessFlag =
+        !!carried &&
+        this._s.frames.get(frame) === this.document &&
+        carried === this._origin();
+    }
+    return this._storageAccessFlag;
+  }
+  private set _hasStorageAccess(value: boolean) {
+    this._storageAccessFlag = value;
+  }
+
+  /**
+   * Whether the document a frame is being sent to keeps the storage access
+   * of the one it shows (Storage Access API 6.2, "the storage access
+   * status of a navigation"): where that document has it, the navigation
+   * goes to its own origin, and what started it is the document itself or
+   * one of its site. A frame its parent sends elsewhere by its `src` keeps
+   * none.
+   */
+  private _carryStorageAccess(
+    frame: Element,
+    url: string,
+    source: Document | FrameSource | null,
+    /** Whether it is a reload, which only the frame's document or one of
+     *  its origin-domain can ask for. */
+    reload = false,
+  ): void {
+    this._s.storageAccessCarried.delete(frame);
+    const current = this._s.frames.get(frame);
+    const runner = current && this._s.runs.get(current);
+    if (!runner || !runner._hasStorageAccess || (!source && !reload)) return;
+    const origin = runner._origin();
+    if (origin === 'null' || originOf(url) !== origin) return;
+    const from = !source
+      ? origin
+      : source instanceof Document
+        ? this._originOfDocument(source)
+        : source.url
+          ? originOf(source.url)
+          : 'null';
+    if (from === 'null' || originSite(from) !== originSite(origin)) return;
+    this._s.storageAccessCarried.set(frame, origin);
+  }
 
   /**
    * `document.hasStorageAccess()` and `requestStorageAccess()` (Storage
@@ -23820,7 +25239,30 @@ export class DomHost {
     return !frame || shadowIncludingRoot(frame) instanceof Document;
   }
 
+  private _recordersHeld: PageRecorders | null = null;
+  /** The host's half of a page's `MediaRecorder`s, made as one first
+   *  starts: what it tells is held with everything else of a frozen
+   *  document's. */
+  private _recorders(): PageRecorders {
+    return (this._recordersHeld ??= new PageRecorders(
+      () => this._sources(),
+      (id, kind, said) => {
+        if (!this._disposed) this.entries?.call('__recorder', [id, kind, said]);
+      },
+    ));
+  }
   private _codecsHeld: PageCodecs | null = null;
+  private _imageDecodersHeld: PageImageDecoders | null = null;
+  /** A page's `ImageDecoder`s' bytes and frames (`image-decoding.ts`). */
+  private _imageDecoders(): PageImageDecoders {
+    return (this._imageDecodersHeld ??= new PageImageDecoders(
+      (ask, kind, said) => {
+        if (!this._disposed) {
+          this.entries?.call('__imageDecoder', [ask, kind, said]);
+        }
+      },
+    ));
+  }
   /** The host's half of a page's WebCodecs codecs, made as it is first
    *  asked for: what it tells is held with everything else of a frozen
    *  document's. */
@@ -23889,8 +25331,8 @@ export class DomHost {
     if (shed) {
       for (const [origin, area] of shed) out.set(origin, copy(area));
     } else if (!this.originless) {
-      const origin = this._origin();
-      out.set(origin, copy(this._storageOf().session(origin)));
+      const key = this.storageKey();
+      out.set(key, copy(this._storageOf().session(key)));
     }
     return out;
   }
@@ -23903,7 +25345,7 @@ export class DomHost {
   ): Primitive {
     if (op === 'allowed') return !this.originless;
     const storage = this._storageOf();
-    const origin = this._origin();
+    const origin = this.storageKey();
     // sharing `null` would be every sandbox's store in one (HTML 12.2.3)
     if (this.originless) {
       throw new DomError(
@@ -23977,7 +25419,7 @@ export class DomHost {
   private _storageChanged(change: HtmlStorageChange): void {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
-    if (change.origin !== this._origin()) return;
+    if (change.origin !== this.storageKey()) return;
     // a session's change is its window's alone
     if (
       change.kind === 'session' &&
@@ -24024,19 +25466,24 @@ export class DomHost {
     const averse =
       !jar || !/^https?:/i.test(url) || originOf(url) !== this._origin();
     const { top } = this;
+    // a document with storage access reads and writes its unpartitioned
+    // cookies where another site's are blocked (Storage Access API 3.1)
+    const access = this._hasStorageAccess;
     switch (op) {
       case 'get':
-        return averse ? '' : jar.documentCookie(url, top);
+        return averse ? '' : jar.documentCookie(url, top, access);
       case 'set':
-        if (!averse) jar.setDocumentCookie(url, arg, top);
+        if (!averse) jar.setDocumentCookie(url, arg, top, access);
         return null;
       case 'list': {
         if (averse) return '[]';
         const name = arg ? (JSON.parse(arg) as string) : undefined;
-        return JSON.stringify(jar.list(url, top, name));
+        return JSON.stringify(jar.list(url, top, name, access));
       }
       case 'store':
-        return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+        return averse
+          ? false
+          : jar.setFromInit(url, JSON.parse(arg), top, access);
       // `cookieStore`'s `change` events, for the cookies a document at
       // `url` can read, whoever changed them: watched once, from the
       // document's creation URL, and let go as the host goes
@@ -24080,7 +25527,7 @@ export class DomHost {
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
-        () => this._origin(),
+        () => this.storageKey(),
       );
     }
     return this._idbEngine;
@@ -24096,7 +25543,7 @@ export class DomHost {
   private _idb(op: string, a: string, b: string, c: string): Primitive {
     const engine = this._idbOf();
     const store = engine.store;
-    const origin = this._origin();
+    const origin = this.storageKey();
     switch (op) {
       case 'on':
         return true;
@@ -24379,7 +25826,8 @@ export class DomHost {
           error instanceof CorsError || !(error instanceof TypeError)
             ? 'Failed to fetch'
             : error.message,
-          error instanceof CorsError,
+          // a refusal, which an `EventSource` asks no more (`CORS_REFUSED`)
+          error instanceof CorsError || error instanceof PolicyRefusal,
         );
       });
   }
@@ -24975,6 +26423,7 @@ export class DomHost {
             String(head.duration),
             String(head.width),
             String(head.height),
+            head.tracks ?? '',
           );
         }
         if (told < 2 && (reader.received > head.end || complete)) {
@@ -25217,7 +26666,7 @@ export class DomHost {
       // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
       // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
       if (this.prohibitsMixedContent() && insecureUrl(hop.url)) {
-        throw new TypeError(
+        throw new PolicyRefusal(
           `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${hop.url}'. This request has been blocked; the content must be served over HTTPS.`,
         );
       }
@@ -25230,7 +26679,7 @@ export class DomHost {
           hop.url === request.url ? [] : [hop.url],
         )
       ) {
-        throw new TypeError(
+        throw new PolicyRefusal(
           `${hop.url} is refused by the document's Content Security Policy.`,
         );
       }
@@ -25467,8 +26916,11 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    // the registrations of the key the frame's document will have, a third
+    // party's apart from its first party's
+    const storageKey = this.storageKeyOfFrame(request.url);
     // no origin of its own to be a client of any scope in
-    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url)) {
+    if (!(sandbox & SB_ORIGIN) && keeper?.controls(request.url, storageKey)) {
       // what crosses to the worker's thread is data: the hop a redirect
       // makes is asked of again as its answer comes back
       const { nextHop: _hop, ...data } = request;
@@ -25486,6 +26938,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          storageKey,
         },
         signal,
       );
@@ -25652,9 +27105,23 @@ export class DomHost {
     // the URL's credentials are the network's to send, and no worker's to
     // read
     const { userinfo: _userinfo, ...rest } = request;
+    // its referrer as main fetch determined it before the worker heard it,
+    // under its own policy or its client's, which its `referrerPolicy` then
+    // says (Fetch 4.1, steps 8 and 9): handed the client's address as it
+    // was, a worker read the page's whole URL under `origin` and over a
+    // downgrade (WPT's fetch-event-referrer-policy)
+    const policy =
+      referrerPolicyOf(request.referrerPolicy) ||
+      this.documentReferrerPolicy() ||
+      'strict-origin-when-cross-origin';
+    const source = this._referrerSource(request.referrerSource);
     return {
       ...rest,
-      referrer: this._referrerSource(request.referrerSource) ?? '',
+      referrer:
+        source === null
+          ? ''
+          : (determineReferrer(source, request.url, policy) ?? ''),
+      referrerPolicy: policy,
       destination: request.destination ?? '',
     };
   }
@@ -25881,8 +27348,8 @@ export class DomHost {
    *  here, as it did on the way in. */
   private _cacheOp(n: number, json: string): void {
     const run = async (): Promise<unknown> => {
-      const origin = this._origin();
-      if (origin === 'null') return { error: 'SecurityError' };
+      if (this._origin() === 'null') return { error: 'SecurityError' };
+      const origin = this.storageKey();
       const ask = JSON.parse(json) as HtmlCacheAsk;
       if (ask.op === 'batch') {
         const steps = ask.operations as unknown as {
@@ -26226,4 +27693,42 @@ function endpointUrl(
   } catch {
     return null;
   }
+}
+
+/** Whether an `<object>` shows a response of a type as a document or a
+ *  picture of its own: HTML, XML, text, an image, a media file, and the
+ *  types a browser shows as text. Any other is a plugin's, which nothing
+ *  here is, and the element shows its fallback. */
+function objectShowsType(type: string): boolean {
+  return (
+    type === 'text/html' ||
+    isXmlType(type) ||
+    type.startsWith('text/') ||
+    type.startsWith('image/') ||
+    MEDIA_DOCUMENT.test(type) ||
+    /^application\/(?:json|javascript|ecmascript|x-javascript)$/.test(type)
+  );
+}
+
+/** Whether an address parses as a URL on its own: the host hands one that
+ *  does not on as written. */
+function parsesAsUrl(src: string): boolean {
+  try {
+    new URL(src);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an element is in the fallback of a `<slot>` that has light
+ *  children assigned to it, and so out of the flat tree (CSS Scoping 1,
+ *  2.2), however deep in the fallback. */
+function inUsedFallback(el: Element): boolean {
+  for (let at = el.parent; at && isTag(at); at = at.parent) {
+    if (at.name !== 'slot') continue;
+    const root = shadowRootAround(at);
+    if (root && root.assignedTo(at).length) return true;
+  }
+  return false;
 }

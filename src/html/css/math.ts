@@ -94,6 +94,10 @@ class Parser {
   /** How many `progress()`s the text read is in, where a word no
    *  calculation reads is an error and not a keyword of something else. */
   inProgress = 0;
+  /** Whether a word no calculation reads is an error wherever it is: a
+   *  property's value of one math function, which holds no keyword of
+   *  another's (`mathAs`; WPT's calc-invalid-parsing, `calc(7px * up)`). */
+  wordsAreErrors = false;
   constructor(readonly text: string) {}
 
   space(): void {
@@ -290,7 +294,7 @@ class Parser {
       default:
         // a keyword of a function (`size`, an `anchor()`'s side), or
         // nothing: in a `progress()`, which takes none, nothing
-        if (this.inProgress) return null;
+        if (this.inProgress || this.wordsAreErrors) return null;
         throw new Unknown(word[0]);
     }
   }
@@ -388,6 +392,18 @@ function clean(t: MathType): MathType {
   return out;
 }
 
+/** Whether a type is a number, where a percentage stands for the base the
+ *  property's percentages are of: `100% / 100px` in a length is one (CSS
+ *  Values 4, 10.7.2, the percent hint), which a `round()`, a `pow()` or a
+ *  `sqrt()` takes (WPT's calc-percentage-in-number-functions). */
+function numberType(t: MathType, pct: Base | null): boolean {
+  if (same(t, NUMBER)) return true;
+  if (!pct || !t.percent) return false;
+  const out = { ...t, [pct]: (t[pct] ?? 0) + t.percent };
+  delete out.percent;
+  return same(clean(out), NUMBER);
+}
+
 /** Two types added (10.7.2): alike, or a percentage that stands for the
  *  other's base where the property's percentages are of it. */
 function addTypes(a: MathType, b: MathType, pct: Base | null): MathType | null {
@@ -474,7 +490,7 @@ function typeOf(
           return alike();
         case 'round':
           // a step left out is 1, which only a number is a step of
-          if (all.length === 1 && !same(all[0], NUMBER)) return null;
+          if (all.length === 1) return numberType(all[0], pct) ? NUMBER : null;
           return alike();
         case 'abs':
           return all[0];
@@ -494,10 +510,10 @@ function typeOf(
           return alike() ? { angle: 1 } : null;
         case 'pow':
         case 'log':
-          return all.every((t) => same(t, NUMBER)) ? NUMBER : null;
+          return all.every((t) => numberType(t, pct)) ? NUMBER : null;
         case 'sqrt':
         case 'exp':
-          return same(all[0], NUMBER) ? NUMBER : null;
+          return numberType(all[0], pct) ? NUMBER : null;
         case 'progress': {
           // a number of where the first is between the other two, which
           // are of one type, and of one dimension at most: a length times
@@ -1111,6 +1127,7 @@ function mathAs(
   if (!STARTS_WITH_MATH.test(value)) return undefined;
   const text = value.replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
   const parser = new Parser(text);
+  parser.wordsAreErrors = !!expected;
   let node: Node | null;
   try {
     node = parser.math();

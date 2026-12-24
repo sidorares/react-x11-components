@@ -550,8 +550,11 @@ test('display: flow-root list-item is a list item that makes a formatting contex
       // in either order of its words, and with its outer one written
       '<span id="swapped" style="display:list-item flow-root"></span>' +
       '<span id="outer" style="display:block flow-root list-item"></span>' +
-      // an inline one is not drawn yet, and is dropped as it was
-      '<span id="inline" style="display:inline flow-root list-item"></span>',
+      // and an inline one, an inline block whose marker is not drawn yet,
+      // which takes its ::first-letter: dropped, it stayed an inline box,
+      // which takes none (first-letter-exclude-inline-marker.html)
+      '<style>#inline::first-letter{color:#008000}</style>' +
+      '<span id="inline" style="display:inline flow-root list-item">ab</span>',
     800,
   );
   const el = view(node);
@@ -560,7 +563,15 @@ test('display: flow-root list-item is a list item that makes a formatting contex
   for (const id of ['margins', 'holds', 'beside', 'swapped', 'outer']) {
     assert.strictEqual(display(id), 'flow-root list-item', id);
   }
-  assert.strictEqual(display('inline'), 'inline');
+  assert.strictEqual(display('inline'), 'inline flow-root list-item');
+  type Pseudo = { pseudo?: string | null; children: Pseudo[] };
+  const pseudos: (string | null | undefined)[] = [];
+  const walk = (b: Pseudo): void => {
+    pseudos.push(b.pseudo);
+    b.children.forEach(walk);
+  };
+  walk(boxOf(el, 'inline') as unknown as Pseudo);
+  assert.ok(pseudos.includes('first-letter'), 'it takes its ::first-letter');
   assert.strictEqual(display('ref'), 'list-item');
   assert.strictEqual(boxOf(el, 'a').height, 100, 'its margins and its own');
   assert.strictEqual(boxOf(el, 'margins').height, 60);
@@ -1837,7 +1848,8 @@ test('the stepped, trigonometric, exponential and sign functions come to a value
   // percentage is a different value at every width
   assert.strictEqual(len('atan2(1px, 1px)'), null);
   assert.strictEqual(len('calc(1px * atan(1))'), null);
-  assert.strictEqual(len('abs(-10%)'), null);
+  // and a percentage is of what layout resolves it against
+  assert.strictEqual(resolve(parseLength('abs(-10%)', ctx)!, 400), 40);
   assert.strictEqual(len('hypot(3px, 4)'), null, 'of two types');
   assert.strictEqual(len('round(nearest 1px, 2px)'), null);
   // an angle where the caller reads angles: a transform's turn
@@ -2002,8 +2014,11 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.strictEqual(boxOf(el, 'indexed').width, 12, 'indices it has none of');
   assert.strictEqual(boxOf(el, 'custom').width, 100, 'in a custom property');
   assert.strictEqual(boxOf(el, 'none').width, 400, 'neither: unset');
-  assert.strictEqual(boxOf(el, 'bad').width, 15, 'no name: never parsed');
-  assert.strictEqual(boxOf(el, 'bad2').width, 16, 'a negative index');
+  // what it names is judged as it is substituted (WPT's css-env/syntax,
+  // indexed-env): no name, and a negative index, are invalid at
+  // computed-value time, and unset
+  assert.strictEqual(boxOf(el, 'bad').width, 400, 'no name');
+  assert.strictEqual(boxOf(el, 'bad2').width, 400, 'a negative index');
   assert.strictEqual(style('invalid')['--v'] ?? '', '', 'guaranteed-invalid');
   // what WPT's css-env/at-supports and supports-script ask: a value with an
   // env() in it is not parsed until it is substituted, and is supported
@@ -2012,8 +2027,10 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.notStrictEqual(supportsCondition('(top: env(test 0 1, 1px))'), false);
   assert.notStrictEqual(supportsCondition('(top: env(test,))'), false);
   assert.strictEqual(supportsCondition('(top: env())'), false);
-  assert.strictEqual(supportsCondition('(top: env(test1 test2))'), false);
-  assert.strictEqual(supportsCondition('(top: env(test 0.1))'), false);
+  // and a head no variable can have is judged as it is substituted, as it
+  // is parsed (WPT's indexed-env)
+  assert.notStrictEqual(supportsCondition('(top: env(test1 test2))'), false);
+  assert.notStrictEqual(supportsCondition('(top: env(test 0.1))'), false);
 });
 
 test("a typed attr()'s units are lowercase, and an attr() in a container's style() query reads the container", async () => {
@@ -6186,6 +6203,23 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
 });
 
+test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
+  // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
+  const { node } = await render(
+    '<body style="margin:0"><div style="animation-range: 100px 450px">' +
+      '<div id="z" style="zoom:2;animation-range:inherit"></div></div></body>',
+  );
+  const style = (
+    boxOf(view(node), 'z') as unknown as {
+      style: ComputedStyle;
+    }
+  ).style;
+  assert.deepStrictEqual(
+    [style.animationRangeStart[0].offset, style.animationRangeEnd[0].offset],
+    [200, 900],
+  );
+});
+
 test('an lh in line-height is the parent’s line height, and a container query reads its container unzoomed', async () => {
   // CSS Values 4, 6.1.1, as an `em` in `font-size` is the parent's size:
   // read as the element's, `2lh` doubled itself in each pass that set it.
@@ -6645,4 +6679,260 @@ test('an inherited transform is the parent’s at the child’s zoom, a matrix�
   ]);
   assert.deepStrictEqual(bs.translate, [10, 12, 0]);
   assert.strictEqual(bs.perspective, 60);
+});
+
+test('a registered property of the universal syntax that is invalid at computed-value time is the guaranteed-invalid value, and one of another syntax unset', async () => {
+  // CSS Properties and Values 1, 2.8 (WPT's var-reference-registered-
+  // properties-cycles, invalid-at-computed-value-time): `--c` took its
+  // initial value, and `--e` its parent's
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--e', 'baz']]), null);
+  const registered = new Map([
+    ['--c', { inherits: false, initial: 'circle', syntax: '*' }],
+    ['--e', { inherits: true, initial: null, syntax: '*' }],
+    ['--l', { inherits: false, initial: '4px', syntax: '<length>' }],
+  ]);
+  const own = customProperties(
+    new Map([
+      ['--a', 'var(--b)'],
+      ['--b', 'var(--a)'],
+      ['--c', 'var(--a)'],
+      ['--e', 'var(--unknown)'],
+      ['--l', 'var(--unknown)'],
+    ]),
+    parent,
+    null,
+    registered,
+  );
+  assert.deepEqual(
+    ['--c', '--e', '--l'].map((name) => own.get(name)),
+    [undefined, undefined, '4px'],
+  );
+});
+
+test("an ident() a custom property's substitution brings together computes to the name it comes to", async () => {
+  // CSS Values 5, 6.2 (WPT's ident-function-taint-animation and
+  // ident-function-substitution): `--d: ident(var(--s))` stayed
+  // `ident(foo)`
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--s', 'foo']]), null);
+  const own = customProperties(
+    new Map([
+      ['--d', 'ident(var(--s))'],
+      ['--n', 'ident("item-" var(--i))'],
+      ['--i', '3'],
+      // with no var() in it, one in another's argument, and one that is
+      // no name, which leaves the property invalid
+      ['--x', 'ident("x")'],
+      ['--m', 'ident(ident("my") ident("name"))'],
+      ['--bad', 'ident(5px)'],
+      // and a var() whose name one makes, which falls back where it is no
+      // custom property's name
+      ['--item-3', 'PASS'],
+      ['--by', 'var(ident("--item-" var(--i)), FAIL)'],
+      ['--nodash', 'var(ident("nodash"), PASS)'],
+    ]),
+    parent,
+  );
+  assert.deepEqual(
+    ['--d', '--n', '--x', '--m', '--bad', '--by', '--nodash'].map((name) =>
+      own.get(name),
+    ),
+    ['foo', 'item-3', 'x', 'myname', undefined, 'PASS', 'PASS'],
+  );
+});
+
+test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
+  // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
+  // down, kept as null where they are those across, did not run
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const round = { borderRadius: [20, 20, 20, 20], borderRadiusY: null };
+  const oval = {
+    borderRadius: [10, 10, 10, 10],
+    borderRadiusY: [30, 30, 30, 30],
+  };
+  assert.deepEqual(
+    interpolateField(
+      'borderRadiusY',
+      colorEnd(round, 'borderRadiusY'),
+      colorEnd(oval, 'borderRadiusY'),
+      0.5,
+    ),
+    [25, 25, 25, 25],
+  );
+  assert.deepEqual(
+    interpolateField('borderRadius', [10, 0, 0, 0], [{ pct: 100 }, 0, 0, 0], 0),
+    [{ pct: 0, px: 10 }, 0, 0, 0],
+  );
+});
+
+test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
+  // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
+  // fallback): it was taken as `unset`, the parent's value
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--x', 'FAIL']]), null);
+  const own = customProperties(
+    new Map([
+      ['--x', 'var(--unknown, revert-layer)'],
+      ['--y', 'var(--unknown, revert-rule)'],
+      ['--z', 'var(--unknown, revert-layer)'],
+    ]),
+    parent,
+    null,
+    null,
+    null,
+    null,
+    new Map([
+      ['--x', { layer: 'PASS', rule: undefined }],
+      ['--y', { layer: undefined, rule: 'PASS' }],
+      ['--z', { layer: undefined, rule: undefined }],
+    ]),
+  );
+  assert.deepEqual(
+    ['--x', '--y', '--z'].map((name) => own.get(name)),
+    ['PASS', 'PASS', undefined],
+  );
+});
+
+test('a declaration value has no bad string or URL, no stray bracket and no top-level ; or !', async () => {
+  // CSS Syntax 3, 4.1 (WPT's register-property-syntax-parsing): what a
+  // registered property's initial value has to be
+  const { isDeclarationValue } = await import('../../src/html/css/vars.js');
+  for (const ok of [
+    'foo',
+    'a (b) [c] {d}',
+    '"x;y!"',
+    'url(a.png)',
+    "url('a b')",
+  ]) {
+    assert.ok(isDeclarationValue(ok), ok);
+  }
+  for (const bad of [
+    ')',
+    '([)]',
+    'whee!',
+    'semi;colon',
+    '"\n',
+    "url(moo '')",
+  ]) {
+    assert.ok(!isDeclarationValue(bad), bad);
+  }
+});
+
+test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as the sRGB colour that comes to', async () => {
+  // CSS Color 4, 12.4 (WPT's box-shadow-interpolation): a shadow's colour
+  // kept nothing of how it was written, and ran in sRGB
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd, parseColor } = await import('../../src/html/css/values.js');
+  const black = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      { x: 1, y: 1, blur: 1, spread: 1, color: '#000000', inset: false },
+    ],
+  };
+  const white = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      {
+        x: 1,
+        y: 1,
+        blur: 1,
+        spread: 1,
+        color: parseColor('color(srgb 1 1 1)')!,
+        source: 'color(srgb 1 1 1)',
+        inset: false,
+      },
+    ],
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(white, 'boxShadow'),
+    0.3,
+  ) as { color: string }[];
+  assert.equal(mixed[0].color, '#2e2e2e');
+});
+
+test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
+  // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
+  // is judged as it is substituted, as a var()'s value is
+  const { validVars } = await import('../../src/html/css/vars.js');
+  assert.equal(validVars('env(10px)'), true);
+  assert.equal(validVars('env(env(test))'), true);
+  assert.equal(validVars('env()'), false);
+  assert.equal(validVars('env({})'), false);
+  assert.equal(validVars('env(--x {--y})'), false);
+  assert.equal(validVars('env(test, {)'), false);
+  assert.equal(validVars('env(test, {})'), true);
+});
+
+test('a shadow in currentColor runs against a shadow of another colour as the colour it is on the element', async () => {
+  // CSS Backgrounds 3, 7.2 (WPT's box-shadow-interpolation): the keyword
+  // mixed with no colour, and the whole list went over at once
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const shadow = (color: string) => [
+    { x: 10, y: 10, blur: 10, spread: 10, color, inset: false },
+  ];
+  const black = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('#000000'),
+  };
+  const ink = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('currentColor'),
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(ink, 'boxShadow'),
+    0.5,
+  ) as { color: string }[] | undefined;
+  assert.ok(mixed, 'it runs');
+  assert.equal(mixed[0].color, '#004000');
+});
+
+test('initial-letter computes as written, a size and a sink, and normal where it is none', async () => {
+  // CSS Inline 3, 7.2 (WPT's various-values-important): it was no passive
+  // property, and read as nothing
+  const { PASSIVE } = await import('../../src/html/css/passive-properties.js');
+  const take = PASSIVE['initial-letter'].take;
+  assert.equal(PASSIVE['initial-letter'].initial, 'normal');
+  assert.equal(take('123'), '123');
+  assert.equal(take('3 DROP'), '3 drop');
+  assert.equal(take('0.5'), null);
+});
+
+test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
+  // CSS Conditional 5, 3.3 (WPT's container-parsing): it was kept as
+  // written, `/ normal` and all, and took `calc(3px)` for a name
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.equal(specifiedValue('container', 'foo bar / normal'), 'foo bar');
+  assert.equal(specifiedValue('container', '  FOO  /size'), 'FOO / size');
+  assert.equal(specifiedValue('container', 'none / normal'), 'none');
+  assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
+});
+
+test("a word no calculation reads makes a property's math function no value of it", async () => {
+  // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
+  // kept as written, a word in one taken for a keyword of another function
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
+  assert.notEqual(
+    specifiedValue('width', 'calc-size(auto, size + 10px)'),
+    null,
+  );
 });

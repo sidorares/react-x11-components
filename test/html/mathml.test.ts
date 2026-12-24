@@ -145,6 +145,30 @@ metric('a formula is a box of its own, its elements MathML’s', async () => {
   assert.ok(math.width > 0 && math.height > 0);
 });
 
+metric(
+  'block math centres its content in its content box, a width of its own or none, and safely where the content is wider',
+  async () => {
+    // MathML Core 2.1.1, and Chromium's safe centring: what does not fit
+    // starts at the inline start, where a scroll reaches all of it
+    const { node } = await render(
+      '<math display="block" style="width: 100px"><mspace id=w width="20px" height="10px"/></math>' +
+        '<math display="block" style="width: 10px"><mspace id=o width="40px" height="10px"/></math>',
+    );
+    const w = boxIn(node, 'w');
+    const o = boxIn(node, 'o');
+    const wide = w.parent!;
+    const narrow = o.parent!;
+    assert.ok(
+      Math.abs(w.x + w.width / 2 - (wide.x + wide.width / 2)) < 0.5,
+      'centred in a width of its own',
+    );
+    assert.ok(
+      Math.abs(o.x - narrow.x) < 0.5,
+      'wider than its box, at its start',
+    );
+  },
+);
+
 metric('display: math on an element that is not MathML is flow', async () => {
   const { node } = await render(
     '<div id=b style="display: block math">a<br>b</div>' +
@@ -243,12 +267,51 @@ metric(
   },
 );
 
+metric(
+  'a fraction’s bar is as wide as its content box, whatever its width',
+  async () => {
+    // MathML Core 3.3.2: the bar spans the content box, not the numerator
+    // and denominator centred in it
+    const { node } = await render(
+      '<style>mfrac { padding: 0 }</style><math><mfrac id=f style="width: 150px">' +
+        '<mspace width="10px" height="10px"/><mspace width="10px" height="10px"/></mfrac></math>',
+    );
+    const f = boxIn(node, 'f');
+    const bar = (MATH_MARKS.get(f) ?? []).find((m) => m.kind === 'rect');
+    assert.ok(bar, 'a bar is drawn');
+    assert.ok(Math.abs(bar.x) < 0.01, `from the content box's start: ${bar.x}`);
+    assert.ok(Math.abs(bar.width - 150) < 0.01, `as wide as it: ${bar.width}`);
+  },
+);
+
 metric('linethickness="0" draws no bar', async () => {
   const { node } = await render(
     '<math><mfrac id=f linethickness=0><mi>a</mi><mi>b</mi></mfrac></math>',
   );
   assert.equal(MATH_MARKS.get(boxIn(node, 'f')), undefined);
 });
+
+metric(
+  'a math function is no length of a MathML attribute, which keeps its default',
+  async () => {
+    // MathML Core 2.1.5: an attribute's length is a number with a unit or a
+    // percentage, so `linethickness="calc(20px)"` is no thickness at all
+    const { node } = await render(
+      '<math><mfrac id=d><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac>' +
+        '<mfrac id=c linethickness="calc(20px)"><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac>' +
+        '<mfrac id=p linethickness="20px"><mspace width="20px" height="10px"/><mspace width="20px" height="10px"/></mfrac></math>',
+    );
+    const gap = (id: string) => {
+      const [n, d] = boxIn(node, id).children;
+      return d.y - (n.y + n.height);
+    };
+    assert.ok(
+      Math.abs(gap('c') - gap('d')) < 0.01,
+      `calc() is the default: ${gap('c')} against ${gap('d')}`,
+    );
+    assert.ok(gap('p') > gap('d') + 5, 'a length is a thickness');
+  },
+);
 
 metric(
   'a script is smaller, a superscript raised and a subscript lowered',
@@ -582,6 +645,22 @@ metric('mtd lays its children out in a row, by columnspan', async () => {
   assert.ok(Math.abs(x.y + x.height - (y.y + y.height)) < 2, 'side by side');
   assert.ok(y.x >= right(x) - 0.01);
 });
+
+metric(
+  'a MathML table cell is as narrow as its row is wide, which wraps nowhere',
+  async () => {
+    // MathML Core 3.5.3: an <mtd> lays its children out as an <mrow> does,
+    // so a column is no narrower than all of them side by side, where its
+    // words, one a child, said the widest of them
+    const { node } = await render(
+      '<style>mtd { padding: 0 }</style><math><mtable><mtr><mtd id=a>' +
+        '<mspace width="10px" height="20px"/><mspace width="10px" height="20px"/>' +
+        '<mspace width="10px" height="20px"/></mtd></mtr></mtable></math>',
+    );
+    const a = boxIn(node, 'a');
+    assert.ok(Math.abs(a.width - 30) < 0.5, `the cell is ${a.width} wide`);
+  },
+);
 
 // --- against Chrome, in STIX Two Math ---------------------------------------
 

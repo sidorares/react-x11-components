@@ -843,6 +843,43 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return node && !isBlockNode(node);
   }
 
+  /** An editing host that is inline: emptied, it holds no line of its own,
+   *  so no `<br>` goes in to hold one, as Blink has it (WPT's
+   *  br-tag-not-added-with-inline-root-editable-element). */
+  function inlineHost(node: Any): boolean {
+    return isEditingHost(node) && isInlineNode(node);
+  }
+
+  /** Whether the active range has an end in `node` or in what it holds:
+   *  a deletion that goes on into a block joins the line to it, and leaves
+   *  no line of its own (WPT's delete-without-unwrapping-first-line-of-
+   *  child-block). */
+  function reachesInto(node: Any): boolean {
+    const range = getActiveRange();
+    if (!node || !range) return false;
+    return (
+      node == range.startContainer ||
+      node == range.endContainer ||
+      isDescendant(range.startContainer, node) ||
+      isDescendant(range.endContainer, node)
+    );
+  }
+
+  /** Whether what stood between `prev` and `next` in `parent` was a line of
+   *  its own, a block or nothing either side and one of them there: taken
+   *  out, a `<br>` goes in its place to hold the line, as Blink has it
+   *  (WPT's insert-br-tag-on-text-node-removal-with-non-editable-elements).
+   *  Where nothing is either side, the block's own rule puts one in. */
+  function heldALine(prev: Any, next: Any, parent: Any): boolean {
+    return (
+      !!(prev || next) &&
+      (!prev || isBlockNode(prev)) &&
+      (!next || isBlockNode(next)) &&
+      isBlockNode(parent) &&
+      (isEditable(parent) || isEditingHost(parent))
+    );
+  }
+
   // "An editing host is a node that is either an HTML element with a
   // contenteditable attribute set to the true state, or the HTML element child
   // of a Document whose designMode is enabled."
@@ -1336,6 +1373,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // active range meets the requirements that selection boundary points are
   // supposed to meet, i.e., that the nodes are both Text or Element nodes that
   // descend from a Document.
+  /** Whether a node is a shadow-including descendant of the document. */
+  function inDocument(node: Any): boolean {
+    return node.getRootNode({ composed: true }) === document;
+  }
   function getActiveRange(): Any {
     var ret: Any;
     if (globalRange) {
@@ -1348,10 +1389,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (
       [3, 1].indexOf(ret.startContainer.nodeType) == -1 ||
       [3, 1].indexOf(ret.endContainer.nodeType) == -1 ||
-      !isDescendant(ret.startContainer, document) ||
-      !isDescendant(ret.endContainer, document)
+      !inDocument(ret.startContainer) ||
+      !inDocument(ret.endContainer)
     ) {
-      // a selection in no document, which a browser does not edit
+      // a selection in no document, which a browser does not edit; a shadow
+      // tree of the document is in it (a shadow-including descendant), and
+      // an editing host there is edited as any is (WPT's
+      // delete-in-inline-editing-host-under-shadow-root)
       return null;
     }
     return ret;
@@ -5827,6 +5871,29 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // node."
       startNode.deleteData(startOffset, endOffset - startOffset);
 
+      // a text emptied that was a line of its own leaves a `<br>` in its
+      // place (`heldALine`)
+      const parentOfText = startNode.parentNode;
+      if (
+        !startNode.length &&
+        parentOfText &&
+        heldALine(
+          startNode.previousSibling,
+          startNode.nextSibling,
+          parentOfText,
+        )
+      ) {
+        const br = document.createElement('br');
+        parentOfText.insertBefore(br, startNode);
+        parentOfText.removeChild(startNode);
+        const at = getNodeIndex(br);
+        getSelection().collapse(parentOfText, at);
+        getActiveRange().setStart(parentOfText, at);
+        getActiveRange().collapse(true);
+        restoreStatesAndValues(overrides);
+        return;
+      }
+
       // "Canonicalize whitespace at (start node, start offset), with fix
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
@@ -5883,7 +5950,19 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       var parent_ = node.parentNode;
 
       // "Remove node from parent."
+      const before = node.previousSibling;
+      const after = node.nextSibling;
       parent_.removeChild(node);
+      // and an inline one that was a line of its own leaves a `<br>` in its
+      // place (`heldALine`)
+      if (
+        !isBlockNode(node) &&
+        heldALine(before, after, parent_) &&
+        !reachesInto(before) &&
+        !reachesInto(after)
+      ) {
+        parent_.insertBefore(document.createElement('br'), after);
+      }
 
       // "If the block node of parent has no visible children, and parent is
       // editable or an editing host, call createElement("br") on the context
@@ -5893,7 +5972,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           getBlockNodeOf(parent_).childNodes,
           isVisible,
         ) &&
-        (isEditable(parent_) || isEditingHost(parent_))
+        (isEditable(parent_) || isEditingHost(parent_)) &&
+        !inlineHost(parent_)
       ) {
         parent_.appendChild(document.createElement('br'));
       }
@@ -6296,7 +6376,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
     // "If start block has no children, call createElement("br") on the context
     // object and append the result as the last child of start block."
-    if (!startBlock.hasChildNodes()) {
+    if (!startBlock.hasChildNodes() && !inlineHost(startBlock)) {
       startBlock.appendChild(document.createElement('br'));
     }
 
@@ -9327,8 +9407,11 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return true;
   }
 
-  /** A line feed at the active range, and a second where nothing after the
-   *  first holds the line it begins open. */
+  /** A line feed at the active range, and a `<br>` after it where nothing
+   *  else holds the line it begins open: a padding break that is no part of
+   *  the text, as Chromium puts one in (WPT's plaintext-only/
+   *  insertLineBreak, which takes nothing else, and the tentative
+   *  insertlinebreak-with-white-space-style, which takes either). */
   function insertLineFeed(): void {
     var range = getActiveRange();
     var text = range.startContainer;
@@ -9342,7 +9425,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     text.insertData(offset, '\n');
     var after = offset + 1;
     if (after == getNodeLength(text) && !lineHoldsMore(text, false)) {
-      text.insertData(after, '\n');
+      text.parentNode.insertBefore(
+        document.createElement('br'),
+        text.nextSibling,
+      );
     }
     getSelection().collapse(text, after);
     range.setStart(text, after);

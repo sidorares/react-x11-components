@@ -36,6 +36,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
+import { XK_DOWN, XK_END, XK_ESCAPE, XK_HOME, XK_UP } from 'react-x11/keysyms';
 
 import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
@@ -49,6 +50,7 @@ import {
   isBaseDropDown,
   isPickerOpen,
   isElement,
+  baseSelectOf,
   isCheckable,
   isInputButton,
   setPickerOpen,
@@ -146,6 +148,10 @@ export interface FormsOptions {
    *  `<form method="dialog">` closes, where no script engine runs the
    *  document (`top-layer.ts`); null where one does, whose DOM does it. */
   topLayer?: TopLayer | null;
+  /** Move the focus to an element, as a script's `focus()` does, owed
+   *  where nothing is mounted to take it yet: an option of a picker just
+   *  opened. */
+  focus?: (el: Element) => void;
 }
 
 /** Where a text field's widget draws a range of what it holds, and where
@@ -189,6 +195,9 @@ export interface Forms {
   /** A customizable drop-down's picker opened, shut or turned over from
    *  the keyboard; false where `el` is none, or nothing changed. */
   selectPicker(el: Element, to: 'open' | 'close' | 'toggle'): boolean;
+  /** A key on an option of an open customizable drop-down: true where it
+   *  walked the picker, chose the option or shut the picker. */
+  pickerKey(el: Element, keysym: number, activates: boolean): boolean;
   /** A file input's dialog, under a press of its own or a script's
    *  `click()`: nothing where the host handed `onPickFiles` none. */
   pickFiles(el: Element): void;
@@ -275,6 +284,10 @@ export interface Forms {
    *  widget can be asked to (`holdsOpen`): false where nothing opens — a
    *  list box, a disabled one, what has no picker here. */
   showPicker(el: Element): boolean;
+  /** Shut the picker that is down, if one is: an auto popover or a dialog
+   *  the page shows hides it, as HTML's "hide all popovers until" hides a
+   *  customizable select's picker, which is an auto popover. */
+  hidePickers(): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -349,14 +362,29 @@ export function useForms(options: FormsOptions): Forms {
   // and its undo. Keyed by position, each move mounted a new one, and a
   // page whose stylesheet landed while someone was typing lost the field
   // from under them. Nor by how many resets there have been: see `press`.
+  // The elements whose widget went with the focus in it this commit, which
+  // one that comes for them takes (`gone`, `came`).
+  const swapping = React.useRef(new Set<Element>()).current;
   const widgets = React.useMemo(
     () =>
       new WidgetBoxes({
         gone: (el) => {
           // a field that unmounts with the focus is forgotten rather than
-          // blurred, and the document is told it went
+          // blurred, and the document is told it went — but for one whose
+          // widget goes for another in the same commit, as a change of its
+          // `type` swaps it: the one that comes takes the focus with
+          // nothing told (`came`, then `settleFocus`). Which it is, only
+          // the end of the commit says, since a ref's `null` comes before
+          // the next one's node
           const node = view.current;
-          if (node?.focusedElement === el) node.setFocus(null);
+          if (node?.focusedElement === el && connected(el)) {
+            swapping.add(el);
+            void Promise.resolve().then(() => {
+              if (swapping.delete(el) && view.current?.focusedElement === el) {
+                view.current.setFocus(null);
+              }
+            });
+          } else if (node?.focusedElement === el) node.setFocus(null);
           // and a select's menu goes with its widget
           if (picker.current === el) pickerChanged(el, false);
         },
@@ -369,6 +397,12 @@ export function useForms(options: FormsOptions): Forms {
           if (field) forms.keepSelection(el, selectionOf(field));
         },
         came: (el) => {
+          // a widget that came for one that went with the focus in it
+          // takes the focus, owed to the element (`gone`)
+          if (swapping.delete(el)) {
+            owedTo.current = el;
+            lostTo.current = null;
+          }
           // A menu a script asked for before its widget was mounted, by a
           // core whose select turns out to keep its menu to itself: no
           // menu is down, and `:open` says so.
@@ -420,13 +454,29 @@ export function useForms(options: FormsOptions): Forms {
         : []),
     ]);
   };
+  /** The enabled options of a customizable drop-down, in tree order. */
+  const pickable = (select: Element) =>
+    optionElements(select).filter((o) => !optionDisabled(o));
   const pickerChanged = (el: Element, open: boolean) => {
     const was = picker.current;
     if (open ? was === el : was !== el) return;
+    // where the focus is in the picker that goes: back to its select
+    const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
+    if (!isBaseDropDown(el)) return;
+    if (open) {
+      // the selected option takes the focus as the picker opens, else the
+      // first that can (HTML 4.10.7, customizable select)
+      const choices = pickable(el);
+      const to =
+        choices.find((o) => attr(o, 'selected') !== undefined) ?? choices[0];
+      if (to) options.focus?.(to);
+    } else if (focused && tagOf(focused) === 'option') {
+      if (baseSelectOf(focused) === el) options.focus?.(el);
+    }
   };
 
   // What each field's selection was last seen as, by a script's setting it
@@ -1039,6 +1089,10 @@ export function useForms(options: FormsOptions): Forms {
     if (autofocusProcessed(document)) return;
     const wants = rects.find((r) => attr(r.element, 'autofocus') !== undefined);
     if (!wants) return;
+    // nor while a style sheet blocks scripts, whose rules may hide the
+    // candidate (HTML 6.6.5, step 2): the controls are reported again once
+    // it is in, and asked again then
+    if (view.current?.scriptsBlocked()) return;
     autofocused.current = document;
     let top: DrawnNode | null = view.current as unknown as DrawnNode;
     while (top?.parent) top = top.parent as DrawnNode;
@@ -1286,6 +1340,10 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, true);
       return true;
     },
+    hidePickers: () => {
+      const open = picker.current;
+      if (open) pickerChanged(open, false);
+    },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);
       return validate(form, submitter);
@@ -1319,6 +1377,41 @@ export function useForms(options: FormsOptions): Forms {
         return true;
       }
       return false;
+    },
+    pickerKey: (el, keysym, activates) => {
+      if (tagOf(el) !== 'option') return false;
+      const select = baseSelectOf(el);
+      if (!select || !isPickerOpen(select)) return false;
+      if (keysym === XK_ESCAPE) {
+        pickerChanged(select, false);
+        return true;
+      }
+      if (activates) {
+        if (!optionDisabled(el)) {
+          pickOption(select, el, {
+            shiftKey: false,
+            ctrlKey: false,
+            metaKey: false,
+          } as X11MouseEvent<DrawnNode>);
+        }
+        pickerChanged(select, false);
+        return true;
+      }
+      const list = pickable(select);
+      const at = list.indexOf(el);
+      const to =
+        keysym === XK_DOWN
+          ? list[Math.min(at + 1, list.length - 1)]
+          : keysym === XK_UP
+            ? list[Math.max(at - 1, 0)]
+            : keysym === XK_HOME
+              ? list[0]
+              : keysym === XK_END
+                ? list[list.length - 1]
+                : null;
+      if (to === null) return false;
+      if (to && to !== el) options.focus?.(to);
+      return true;
     },
     selectPicker: (el, to) => {
       if (!isBaseDropDown(el) || isDisabled(el)) return false;
@@ -1551,6 +1644,30 @@ class WidgetBoxes {
     }
     return false;
   }
+}
+
+/**
+ * Whether a press, a release or a click is one core made up rather than a
+ * pointer's: what Space or Enter on a widget does, and an assistive
+ * technology's activation (`synthesizeClick`), whose native event is a
+ * point, the key's modifiers and time, and a button of 1 — and nothing else
+ * a real event of any backend carries.
+ */
+export function madeUpByCore(ev: unknown): boolean {
+  const native = (ev as { nativeEvent?: Record<string, unknown> | null })
+    .nativeEvent;
+  if (!native || native.keycode !== 1) return false;
+  const keys = Object.keys(native);
+  return (
+    keys.length === 5 &&
+    ['x', 'y', 'buttons', 'keycode', 'time'].every((k) => k in native)
+  );
+}
+
+/** Whether a widget's click is the keyboard's: one of no count, or one core
+ *  made up for Space or Enter, which it counts as 1 (`madeUpByCore`). */
+function byKeyboard(ev: unknown): boolean {
+  return !(ev as { detail?: number }).detail || madeUpByCore(ev);
 }
 
 /**
@@ -1790,7 +1907,7 @@ function renderControl(
             el,
             {
               ...modifiersOf(ev),
-              ...(!(ev as { detail?: number }).detail && { detail: 0 }),
+              ...(byKeyboard(ev) && { detail: 0 }),
             },
             () => ctx.press(el),
           ),
@@ -1819,8 +1936,8 @@ function renderControl(
           label: several ? 'Choose Files' : 'Choose File',
           disabled,
           ...order,
-          ...(ownFont && { native: false }),
-          style: { cursor: rect.buttonCursor },
+          ...((ownFont || rect.buttonLook) && { native: false }),
+          style: { cursor: rect.buttonCursor, ...rect.buttonLook },
           // the keyboard's, and a press on it, which goes no further
           onPress: (ev) => {
             ev.stopPropagation?.();
@@ -2141,12 +2258,12 @@ function renderControl(
           // accessibility tree
           ...(ariaHidden(el) && { 'aria-hidden': true }),
         },
-        browser
+        browser || rect.accent
           ? h(
               ThemeProvider,
               {
-                value: BROWSER_CONTROLS[browser],
-                colorScheme: browser,
+                value: accented(browser && BROWSER_CONTROLS[browser], rect),
+                ...(browser && { colorScheme: browser }),
                 style: FILL,
               },
               widget,
@@ -2156,6 +2273,27 @@ function renderControl(
     ),
   );
   return mounted;
+}
+
+/**
+ * The palette a control's widget is drawn in where it is not the palette in
+ * force: a browser's for the other colour scheme, and the element's
+ * `accent-color` as its accent (CSS UI 4, 6.1), which a checkbox, a radio
+ * button and a range draw what is checked or filled in. Ignored, every
+ * checkbox was the palette's blue (WPT's css-ui/accent-color-checkbox-
+ * checked-001).
+ */
+function accented(
+  palette: BrowserPalette | false | null,
+  rect: ControlRect,
+): Partial<Theme> {
+  if (!rect.accent) return palette || {};
+  return {
+    ...(palette || {}),
+    accent: rect.accent,
+    accentHover: rect.accent,
+    accentActive: rect.accent,
+  };
 }
 
 /**

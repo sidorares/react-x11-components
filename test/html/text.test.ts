@@ -5,7 +5,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
-import type { FontsLike } from '../../src/html/layout/inline.js';
+import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
 import type {
   PrettyLine,
@@ -796,6 +796,75 @@ metric(
   },
 );
 
+metric(
+  'a vertical underline goes on the side text-underline-position names, and an overline on the side it leaves',
+  async () => {
+    // a vertical line's under side is its left, where its underline was
+    // drawn whatever `left` or `right` said, and so was a Japanese line's,
+    // which is underlined on the right; an overline goes on the side its
+    // underline leaves (CSS Text Decoration 3, 2.4: WPT's
+    // text-underline-position-vertical and -vertical-ja). Drawn as the
+    // other line is, the frame drawing both from the line's two sides
+    const { node } = await render(
+      '<style>body{margin:0;font:16px sans-serif;writing-mode:vertical-rl}' +
+        '.u{text-decoration:underline red}.o{text-decoration:overline red}' +
+        '</style>' +
+        '<div id="a" class="o" style="text-underline-position:right">abc</div>' +
+        '<div id="b" class="u" style="text-underline-position:left">abc</div>' +
+        '<div id="c" class="u" style="text-underline-position:right">abc</div>' +
+        '<div id="d" class="o" lang="ja">abc</div>' +
+        '<div id="e" class="u" lang="ja" style="text-underline-position:under left">abc</div>' +
+        '<div id="f" class="u" lang="ja">abc</div>' +
+        '<div id="g" class="u" lang="ja" style="writing-mode:horizontal-tb">abc</div>' +
+        '<div id="h" class="u" style="writing-mode:sideways-rl;text-underline-position:right">abc</div>' +
+        '<div id="i" class="u" style="text-orientation:sideways;text-underline-position:right">abc</div>' +
+        '<div id="j" class="u" lang="mn">abc</div>',
+      600,
+    );
+    const el = view(node);
+    // the one run each block sets, wherever its frame holds its lines
+    const runOf = (id: string): TextRun => {
+      const walk = (box: {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: unknown[];
+      }): TextRun | null => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            const runs = lineRuns(text.layout as never, text.layoutLine);
+            if (runs?.length) return runs[0];
+          }
+        }
+        for (const child of box.children) {
+          const found = walk(child as never);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(boxOf(el, id) as never)!;
+    };
+    const sides = (id: string) => {
+      const run = runOf(id);
+      return [!!run.underline, !!run.overline];
+    };
+    assert.deepStrictEqual(
+      sides('a'),
+      [true, false],
+      'an overline to the left',
+    );
+    assert.deepStrictEqual(sides('b'), [true, false], 'an underline left');
+    assert.deepStrictEqual(sides('c'), [false, true], 'an underline right');
+    assert.deepStrictEqual(sides('d'), [true, false], 'Japanese overline');
+    assert.deepStrictEqual(sides('e'), [true, false], 'Japanese, left');
+    assert.deepStrictEqual(sides('f'), [false, true], 'Japanese underline');
+    assert.ok(runOf('f').overlineAscent! > 0, 'on the face that set it');
+    assert.deepStrictEqual(sides('g'), [true, false], 'across, its own side');
+    // set sideways, a line is underlined under it whatever the side
+    assert.deepStrictEqual(sides('h'), [true, false], 'sideways-rl');
+    assert.deepStrictEqual(sides('i'), [true, false], 'text set sideways');
+    assert.deepStrictEqual(sides('j'), [false, true], 'Mongolian underline');
+  },
+);
+
 /** A TrueType file's underline, as its `post` table says it in em, and its
  *  em: what `from-font` reads. */
 function postUnderline(path: string): { position: number; thickness: number } {
@@ -1104,9 +1173,10 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after
+    // the space the element ends on is its block's to break after, at the
+    // space of no advance that stands for the one after it
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.trim()),
+      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
       ['AA', 'BB'],
     );
   },
@@ -1159,11 +1229,48 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
+    // the space of no advance a line may break at, where a space after
+    // the element's own collapsed, is none a line shows
+    const lines = lineTextsOf(view(node), 'a').map((line) =>
+      line.replace(/\u200b/g, '').trim(),
+    );
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
     }
+  },
+);
+
+metric(
+  'a space that collapses after a nowrap element’s own space is a break where it wraps',
+  async () => {
+    // the space after a `nowrap` element's `12345 ` goes, and a line may
+    // still break where it was, as the white space of the element it is in
+    // says (CSS Text 3, 4.1.1 and 5.1): it was dropped, and `12345 67890`
+    // in ten characters' room ran on as one word (WPT's
+    // white-space-wrap-after-nowrap-001)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}' +
+        '.normal{white-space:normal}.nowrap{white-space:nowrap}</style>' +
+        '<div id="a" class="nowrap"><span class="normal">' +
+        '<span class="nowrap">12345 </span> </span>67890</div>' +
+        // and where the space is in nowrap text too, none
+        '<div id="b" class="nowrap"><span class="nowrap">12345 </span> ' +
+        '67890</div>' +
+        // and a space after it collapses still
+        '<div id="c" style="width:20ch"><span class="nowrap">12345 </span> ' +
+        '<span> </span>67890</div>',
+    );
+    const el = view(node);
+    const lines = (id: string) =>
+      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+    assert.deepStrictEqual(lines('a'), ['12345', '67890']);
+    assert.deepStrictEqual(lines('b'), ['12345 67890']);
+    // the space of no advance that stands for it is no space a line shows
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
+      ['12345 67890'],
+    );
   },
 );
 
@@ -1779,6 +1886,30 @@ metric('a paragraph of more than six lines is not balanced', async () => {
   assert.ok(widths('a').length > 6);
   assert.deepStrictEqual(widths('b'), widths('a'));
 });
+
+metric(
+  "a paragraph whose spaces are kept, its own or a span's, is not balanced",
+  async () => {
+    // Chromium's bisect, which balances, is off where kept spaces hang or not
+    // by where a line ends (WebVTT's white-space_pre-wrap_wrapped)
+    const heading =
+      'Build desktop interfaces in React and ship them to every platform today';
+    const { node } = await render(
+      '<style>body{margin:0}h2{width:360px;font-size:24px;margin:0}</style>' +
+        `<h2 id="ragged">${heading}</h2>` +
+        `<h2 id="own" style="text-wrap:balance;white-space:pre-wrap">${heading}</h2>` +
+        `<h2 id="span" style="text-wrap:balance"><span style="white-space:pre-wrap">${heading}</span></h2>`,
+    );
+    const el = view(node);
+    const widths = (id: string) =>
+      (boxOf(el, id) as unknown as { lines: { width: number }[] }).lines.map(
+        (l) => Math.round(l.width),
+      );
+    assert.ok(widths('ragged').length > 1);
+    assert.deepStrictEqual(widths('own'), widths('ragged'));
+    assert.deepStrictEqual(widths('span'), widths('ragged'));
+  },
+);
 
 // `text-wrap: pretty` is Chrome's: its score line breaker, over a
 // paragraph's last four lines, where they end on a short word alone. Each
@@ -3105,7 +3236,12 @@ metric(
     const el = view(node);
     const [a] = linesOf(el, 'a');
     for (const text of a.texts) {
-      const [from, to] = extentOf(text);
+      // what is drawn of it, where the cut is made where it is drawn
+      const [from, to] = text.shown
+        ? text.shown.map(
+            (x) => text.drawX + text.layout.lines[text.layoutLine].x + x,
+          )
+        : extentOf(text);
       assert.ok(from >= -0.01 && to <= 111.01, `in the box: ${from}, ${to}`);
     }
   },

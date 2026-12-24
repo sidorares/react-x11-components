@@ -6,11 +6,11 @@
 // rest; what each case expects is what Chromium answers.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitForPixel } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -106,6 +106,31 @@ test('a set and a colour animation are what a computed style reads, inherited to
     'rgb(255, 0, 0)',
     'rgb(255, 0, 0)',
     'rgb(128, 128, 128)',
+  ]);
+});
+
+test('a paint in currentColor reads the colour an animation of color has come to', async () => {
+  const out = await atLoad(
+    `<rect id="r" width="10" height="10" fill="currentColor" color="red">
+       <animate attributeName="color" from="red" to="green" dur="3s" fill="freeze"/>
+     </rect>
+     <rect id="s" width="10" height="10" style="stroke: currentcolor" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>
+     <rect id="b" width="10" height="10" color="#000">
+       <animate attributeName="color" from="#000" to="#fff" dur="2s"/>
+     </rect>`,
+    `var out = [];
+     at(1.5);
+     out.push(getComputedStyle($('r')).fill);
+     at(1);
+     out.push(getComputedStyle($('s')).stroke, getComputedStyle($('b')).fill);
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'rgb(128, 64, 0)',
+    'rgb(128, 128, 128)',
+    'rgb(0, 0, 0)',
   ]);
 });
 
@@ -246,4 +271,33 @@ test("an event named `end` runs no `onend`, which is `endEvent`'s", async () => 
      }).then(function () { seen.push(window.ran || 0); return seen; });`,
   );
   assert.deepEqual(out, [0, 'function', 'idl', 0]);
+});
+
+test("an inline drawing is drawn with what the page's SMIL sets, a use of an animated symbol in another drawing too", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's svg/animations reftests: what a page's SMIL set was read back
+  // through animVal, getComputedStyle and getCTM, and the drawing was drawn
+  // at rest
+  const page = await scriptedPage(
+    `<svg width="20" height="20" style="display:block">
+       <rect width="20" height="20" fill="#ff0000">
+         <set attributeName="fill" to="#008000" begin="0s" fill="freeze"/>
+       </rect>
+     </svg>
+     <svg width="20" height="20" style="display:block"><use href="#s"/></svg>
+     <svg style="display:none"><symbol id="s">
+       <rect width="20" height="20" fill="#ff0000">
+         <set attributeName="fill" to="#008000" begin="0s" fill="freeze"/>
+       </rect>
+     </symbol></svg>`,
+  );
+  await waitForPixel(page.result.ctx, 10, 10, '#008000', {
+    message: 'the set fill',
+    tolerance: 2,
+  });
+  await waitForPixel(page.result.ctx, 10, 30, '#008000', {
+    message: "the symbol's set fill, through the use",
+    tolerance: 2,
+  });
+  page.result.unmount();
 });

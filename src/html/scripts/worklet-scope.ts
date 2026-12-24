@@ -19,7 +19,11 @@
 // posts waits in its outbox for the host to take.
 
 /** The worklet's kind, and an audio worklet's context's sample rate. */
-export function workletScope(kind: string, sampleRate: number): void {
+export function workletScope(
+  kind: string,
+  sampleRate: number,
+  quantum: number,
+): void {
   'use strict';
   type Any = any;
   const G: Any = globalThis;
@@ -47,9 +51,18 @@ export function workletScope(kind: string, sampleRate: number): void {
   const weakGet = WeakMap.prototype.get;
   const weakSet = WeakMap.prototype.set;
   const apply = Reflect.apply;
+  /** WebAssembly's module constructor as the scope begins, which a message
+   *  makes a module again with, and the bytes of each module made so: what
+   *  a module crosses a port as, since nothing reads a module's bytes back
+   *  (\`serializeClone\`'s \`J\`). */
+  const WasmModule: Any = G.WebAssembly?.Module;
+  const MODULE_BYTES = new WeakMapOf<object, Uint8Array>();
   const resolved = Promise.resolve();
   const then = Promise.prototype.then;
   const later = (fn: () => void): void => void apply(then, resolved, [fn]);
+  const dateNow = Date.now;
+  /** The scope's time origin, which an event's time stamp counts from. */
+  const origin = dateNow();
 
   const define = (name: string, value: Any): void =>
     void defineProperty(G, name, {
@@ -298,6 +311,14 @@ export function workletScope(kind: string, sampleRate: number): void {
         return { i, t: 'B', b: base64(new Uint8Array(v)) };
       }
       if (tag === 'SharedArrayBuffer') throw cloneError('A SharedArrayBuffer');
+      if (tag === 'WebAssembly.Module') {
+        // one the scope made itself crosses with no bytes, which is a
+        // \`messageerror\` where it lands, as the page has one it cannot make
+        const bytes = apply(weakGet, MODULE_BYTES, [v]);
+        return bytes
+          ? { i, t: 'J', b: base64(bytes), c: 'w' }
+          : { i, t: 'J', c: 'w' };
+      }
       if (isView(v)) {
         const view: Any = v;
         return {
@@ -384,6 +405,17 @@ export function workletScope(kind: string, sampleRate: number): void {
         case 'B':
           out = unbase64(String_(v.b)).buffer;
           break;
+        case 'J': {
+          // a module made again from its bytes, in the page's agent cluster
+          // the scope is of (WebAssembly JS API, deserialization steps)
+          if (typeof v.b !== 'string' || typeof WasmModule !== 'function') {
+            throw cloneError('A WebAssembly.Module');
+          }
+          const bytes = unbase64(v.b);
+          out = new WasmModule(bytes);
+          apply(weakSet, MODULE_BYTES, [out, bytes]);
+          break;
+        }
         case 'V': {
           made[v.i] = null;
           const buffer = make(v.b);
@@ -445,17 +477,90 @@ export function workletScope(kind: string, sampleRate: number): void {
     return stringify(out);
   });
 
-  class MessageEvent {
+  /** An event (DOM 2.2), which a worklet's global has as any global does:
+   *  its type, its flags, its time stamp in milliseconds from the scope's
+   *  time origin, and what stops or cancels it. */
+  const EVENT_STATE = new WeakMapOf<object, Any>();
+  const eventState = (event: Any): Any => {
+    const s = apply(weakGet, EVENT_STATE, [event]);
+    if (!s) throw new TypeError('Illegal invocation');
+    return s;
+  };
+  class Event {
     constructor(type: Any, init: Any = undefined) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'Event': 1 argument required, but only 0 present.",
+        );
+      }
+      apply(weakSet, EVENT_STATE, [
+        this,
+        {
+          type: String_(type),
+          bubbles: !!init?.bubbles,
+          cancelable: !!init?.cancelable,
+          composed: !!init?.composed,
+          canceled: false,
+          stopped: false,
+          timeStamp: dateNow() - origin,
+        },
+      ]);
+    }
+    get type(): string {
+      return eventState(this).type;
+    }
+    get bubbles(): boolean {
+      return eventState(this).bubbles;
+    }
+    get cancelable(): boolean {
+      return eventState(this).cancelable;
+    }
+    get composed(): boolean {
+      return eventState(this).composed;
+    }
+    get defaultPrevented(): boolean {
+      return eventState(this).canceled;
+    }
+    get timeStamp(): number {
+      return eventState(this).timeStamp;
+    }
+    get isTrusted(): boolean {
+      return false;
+    }
+    get eventPhase(): number {
+      return 0;
+    }
+    get cancelBubble(): boolean {
+      return eventState(this).stopped;
+    }
+    set cancelBubble(value: Any) {
+      if (value) eventState(this).stopped = true;
+    }
+    preventDefault(): void {
+      const s = eventState(this);
+      if (s.cancelable) s.canceled = true;
+    }
+    stopPropagation(): void {
+      eventState(this).stopped = true;
+    }
+    stopImmediatePropagation(): void {
+      eventState(this).stopped = true;
+    }
+    composedPath(): Any[] {
+      return [];
+    }
+  }
+  define('Event', Event);
+
+  class MessageEvent extends Event {
+    constructor(type: Any, init: Any = undefined) {
+      super(type, init);
       const state = {
         type: String_(type),
         data: init?.data ?? null,
         target: null as Any,
       };
       apply(weakSet, EVENTS, [this, state]);
-    }
-    get type(): string {
-      return apply(weakGet, EVENTS, [this]).type;
     }
     get data(): Any {
       return apply(weakGet, EVENTS, [this]).data;
@@ -512,12 +617,30 @@ export function workletScope(kind: string, sampleRate: number): void {
     constructor() {
       throw new TypeError('Illegal constructor');
     }
-    postMessage(message: Any): void {
+    postMessage(message: Any, transfer: Any = undefined): void {
       const s = portState(this);
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.",
         );
+      }
+      // what it moves may be buffers alone, each once: an Array, a typed
+      // array or anything else is no transferable object (HTML 2.7.3)
+      const list =
+        transfer === undefined || transfer === null
+          ? []
+          : typeof transfer === 'object' && !(iterator in transfer)
+            ? (transfer.transfer ?? [])
+            : transfer;
+      const moved = new SetOf<Any>();
+      for (const item of list) {
+        if (
+          apply(objectToString, item, []) !== '[object ArrayBuffer]' ||
+          moved.has(item)
+        ) {
+          throw cloneError('A value in the transfer list');
+        }
+        moved.add(item);
       }
       const text = serialize(message);
       if (!s.closed) outbox.push([s.id, text]);
@@ -581,6 +704,8 @@ export function workletScope(kind: string, sampleRate: number): void {
    *  `AudioWorkletProcessor` in one construction, or one made outside
    *  any, is a `TypeError`. */
   let pending: Any = null;
+  /** Each processor made, by its port's number. */
+  const instances = new MapOf<number, Any>();
   const PROCESSORS = new WeakMapOf<object, Any>();
   class AudioWorkletProcessor {
     constructor() {
@@ -601,6 +726,8 @@ export function workletScope(kind: string, sampleRate: number): void {
   }
   define('AudioWorkletProcessor', AudioWorkletProcessor);
   define('sampleRate', Number_(sampleRate) || 0);
+  // its context's render quantum size (Web Audio 1, AudioWorkletGlobalScope)
+  define('renderQuantumSize', Number_(quantum) || 128);
   /** The context's frame the scope was last told of, which nothing renders
    *  past. */
   let frame = 0;
@@ -638,7 +765,7 @@ export function workletScope(kind: string, sampleRate: number): void {
     }
     pending = { port: portOf(Number_(id)) };
     try {
-      construct(ctor, [opts]);
+      apply(mapSet, instances, [Number_(id), construct(ctor, [opts])]);
     } catch (error: Any) {
       pending = null;
       return stringify(described(error));
@@ -669,6 +796,76 @@ export function workletScope(kind: string, sampleRate: number): void {
       }
     } catch {}
     return out;
+  };
+  /**
+   * A quantum of a processor's (Web Audio 1, 1.32.4.3, "process"; `__args`:
+   * its port's number, the context's frame, and what it is handed as JSON:
+   * `i` each input's channels, `p` each parameter's values, `o` how many
+   * channels each output has). Its `process` is looked up and called with
+   * frozen arrays of new `Float32Array`s, and the answer is JSON of what it
+   * wrote to each output, `a` whether it asked to be kept, and `e` what it
+   * threw, or that what it has is no function. Once it is done, the scope's
+   * frame is where the next quantum starts, which is the context's, so a
+   * message handled before then reads the frame its context is at.
+   */
+  hook('__process', () => {
+    const [id, at, given] = args;
+    frame = Number_(at) || 0;
+    try {
+      return processOne(id, given);
+    } finally {
+      frame = (Number_(at) || 0) + (Number_(quantum) || 128);
+    }
+  });
+  const processOne = (id: Any, given: Any): Any => {
+    const made = apply(mapGet, instances, [Number_(id)]);
+    if (!made) return stringify({ e: { message: 'No processor.' } });
+    let ask: Any;
+    try {
+      ask = parse(String_(given));
+    } catch {
+      return stringify({ e: { message: 'Nothing to process.' } });
+    }
+    const F32 = Float32Array;
+    const freeze = Object.freeze;
+    const inputs = freeze(
+      ask.i.map((channels: Any) =>
+        freeze(channels.map((data: Any) => new F32(data))),
+      ),
+    );
+    const outputs = freeze(
+      ask.o.map((count: Any) => {
+        const out: Any[] = [];
+        for (let k = 0; k < count; k += 1) out.push(new F32(ask.n ?? 128));
+        return freeze(out);
+      }),
+    );
+    const parameters: Any = {};
+    for (const name of keys(ask.p)) {
+      parameters[name] = new F32(ask.p[name]);
+    }
+    freeze(parameters);
+    let alive: Any;
+    try {
+      const process = made.process;
+      if (typeof process !== 'function') {
+        throw new TypeError("The processor's process is not a function.");
+      }
+      alive = apply(process, made, [inputs, outputs, parameters]);
+    } catch (error: Any) {
+      return stringify({ e: described(error) });
+    }
+    const written: Any[] = [];
+    for (const output of outputs) {
+      const channels: Any[] = [];
+      for (const data of output) {
+        const list: number[] = [];
+        for (let k = 0; k < data.length; k += 1) list.push(data[k]);
+        channels.push(list);
+      }
+      written.push(channels);
+    }
+    return stringify({ o: written, a: !!alive });
   };
   /** A message to a port of the scope's (`__args`: its number and the
    *  message as a string). */

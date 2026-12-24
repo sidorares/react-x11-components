@@ -15,6 +15,10 @@
 //   delegated trail is the compositor's to draw ahead of the pointer, and
 //   this engine draws none, so a presenter checks what it is handed and
 //   draws nothing.
+// - **Web Serial** (WICG): `navigator.serial`, in a window and a dedicated
+//   worker of a secure context, behind the `serial` policy feature, with no
+//   ports: `getPorts()` answers none, and `requestPort()`, once its filters
+//   and the user's activation are checked, finds none to pick.
 // - **Region Capture** (W3C): `CropTarget.fromElement()`, an opaque token
 //   that only a captured tab's track would crop to.
 // - **Capture Handle** (W3C): `navigator.mediaDevices.setCaptureHandleConfig()`,
@@ -900,6 +904,148 @@ export function installPeripheralApis(
   }
   Object.defineProperty(setCaptureHandleConfig, 'length', { value: 0 });
 
+  // --- Web Serial -----------------------------------------------------------
+
+  /** `navigator.serial` (Web Serial, 3): no port is ever found. */
+  class Serial extends EventTarget {
+    constructor() {
+      illegal();
+      super();
+      slots.set(this, { kind: 'serial', nav: serialNav });
+    }
+    /** `getPorts()` (3.2): none, where the policy lets the document ask. */
+    getPorts(): Any {
+      return rejecting(() => {
+        const s = slot(this, 'serial');
+        const doc = docOf(s.nav);
+        if (!allowed('serial', doc)) {
+          throw new DOMException(
+            "Failed to execute 'getPorts' on 'Serial': Access to the feature \"serial\" is disallowed by permissions policy.",
+            'SecurityError',
+          );
+        }
+        if (doc && !active(doc)) {
+          throw new DOMException(
+            "Failed to execute 'getPorts' on 'Serial': The document is not fully active.",
+            'InvalidStateError',
+          );
+        }
+        return P.resolve([]);
+      });
+    }
+    /** `requestPort()` (3.1): its filters checked, then the policy and the
+     *  user's activation, then a chooser with nothing in it. */
+    requestPort(): Any {
+      const options = arguments[0];
+      return rejecting(() => {
+        const s = slot(this, 'serial');
+        const doc = docOf(s.nav);
+        const where = "Failed to execute 'requestPort' on 'Serial': ";
+        const o = dictionary(options, 'SerialPortRequestOptions');
+        const filters =
+          o.filters === undefined
+            ? []
+            : sequenceOf(o.filters, (f) => dictionary(f, 'SerialPortFilter'));
+        for (const f of filters) {
+          const vendor = f.usbVendorId !== undefined;
+          const product = f.usbProductId !== undefined;
+          const service = f.bluetoothServiceClassId !== undefined;
+          if (!vendor && !service) {
+            throw new TypeError(
+              `${where}A filter must provide a property to filter by.`,
+            );
+          }
+          if (product && !vendor) {
+            throw new TypeError(
+              `${where}A filter containing a usbProductId must also contain a usbVendorId.`,
+            );
+          }
+        }
+        if (!allowed('serial', doc)) {
+          throw new DOMException(
+            `${where}Access to the feature "serial" is disallowed by permissions policy.`,
+            'SecurityError',
+          );
+        }
+        if (doc && !active(doc)) {
+          throw new DOMException(
+            `${where}The document is not fully active.`,
+            'InvalidStateError',
+          );
+        }
+        if (!D.hasTransientActivation()) {
+          throw new DOMException(
+            `${where}Must be handling a user gesture to show a permission request.`,
+            'SecurityError',
+          );
+        }
+        D.consumeActivation();
+        return P.reject(
+          new DOMException(
+            `${where}No port selected by the user.`,
+            'NotFoundError',
+          ),
+        );
+      });
+    }
+  }
+  let serialNav: Any = null;
+  handlerProperty(Serial.prototype, 'connect');
+  handlerProperty(Serial.prototype, 'disconnect');
+  expose(Serial, ANY_SECURE);
+  /** A port, of which none is ever made here (Web Serial, 4). */
+  class SerialPort extends EventTarget {
+    constructor() {
+      illegal();
+      super();
+    }
+    get connected(): boolean {
+      slot(this, 'port');
+      return false;
+    }
+    get readable(): null {
+      slot(this, 'port');
+      return null;
+    }
+    get writable(): null {
+      slot(this, 'port');
+      return null;
+    }
+    getInfo(): Any {
+      slot(this, 'port');
+      return {};
+    }
+    open(options: Any): Any {
+      void options;
+      return gonePort(this);
+    }
+    setSignals(): Any {
+      return gonePort(this);
+    }
+    getSignals(): Any {
+      return gonePort(this);
+    }
+    close(): Any {
+      return gonePort(this);
+    }
+    forget(): Any {
+      return rejecting(() => {
+        slot(this, 'port');
+        return P.resolve(undefined);
+      });
+    }
+  }
+  /** What every port method comes to: there is no port. */
+  const gonePort = (self: Any): Any =>
+    rejecting(() => {
+      slot(self, 'port');
+      throw new DOMException('The port is gone.', 'NetworkError');
+    });
+  handlerProperty(SerialPort.prototype, 'connect');
+  handlerProperty(SerialPort.prototype, 'disconnect');
+  idlAttributes(SerialPort);
+  expose(SerialPort, ANY_SECURE);
+
   // --- the navigator's members -----------------------------------------------
 
   type Member = { e: Exposure; get?: (nav: Any) => Any; value?: Any };
@@ -909,6 +1055,18 @@ export function installPeripheralApis(
       get: (nav) => once(nav, 'presentation', () => make(Presentation)),
     },
     requestMIDIAccess: { e: WINDOW_SECURE, value: requestMIDIAccess },
+    serial: {
+      e: ANY_SECURE,
+      get: (nav) =>
+        once(nav, 'serial', () => {
+          serialNav = nav;
+          try {
+            return make(Serial);
+          } finally {
+            serialNav = null;
+          }
+        }),
+    },
     ink: { e: WINDOW, get: (nav) => once(nav, 'ink', () => make(Ink)) },
   };
   Object.defineProperty(requestMIDIAccess, 'length', { value: 0 });
@@ -926,6 +1084,8 @@ export function installPeripheralApis(
     names: [...exposed.keys()],
     place(proto: object, worker: boolean, secure: boolean): void {
       const target = proto as Any;
+      // `[Exposed=Window] requestPort()`
+      if (worker) delete (Serial.prototype as Any).requestPort;
       const parent = worker ? Object.getPrototypeOf(target) : null;
       for (const name of memberNames) {
         delete target[name];

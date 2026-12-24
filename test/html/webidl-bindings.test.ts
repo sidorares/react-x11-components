@@ -84,3 +84,70 @@ test('a DOMException is made and read with no builtin a page replaced', async ()
     ]),
   );
 });
+
+test("each copy of an attribute is its own accessor functions: a mixin's on each interface it is in, an event handler's on each that has it", async () => {
+  assert.equal(
+    await said(`
+      const accessor = (Kind, name, part) => Object.getOwnPropertyDescriptor(Kind.prototype, name)[part];
+      const el = document.createElement('div');
+      el.append(document.createElement('span'));
+      const children = accessor(Element, 'children', 'get');
+      const out = [
+        children !== accessor(Document, 'children', 'get'),
+        children !== accessor(DocumentFragment, 'children', 'get'),
+        accessor(HTMLElement, 'onclick', 'set') !== accessor(Document, 'onclick', 'set'),
+        children.name, children.length, accessor(HTMLElement, 'onclick', 'set').length,
+        String(children).includes('[native code]'),
+        children.call(el).length,
+      ];
+      console.log('out', JSON.stringify(out));
+    `),
+    JSON.stringify([true, true, true, 'get children', 0, 1, true, 1]),
+  );
+});
+
+test("the window's named properties object is between Window.prototype and EventTarget.prototype, takes nothing, and a frame's window of this realm finds none of the page's names through it", async () => {
+  const s = await scriptedPage(
+    `<iframe></iframe><div id="0"></div><form name="f"></form><script>
+      const wp = Object.getPrototypeOf(Window.prototype);
+      const tried = (f) => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+      const out = [
+        Object.getPrototypeOf(window) === Window.prototype,
+        Object.getPrototypeOf(wp) === EventTarget.prototype,
+        Object.prototype.toString.call(wp),
+        wp.f === document.forms.f, window.f === document.forms.f,
+        Object.getOwnPropertyDescriptor(wp, 'f').enumerable,
+        Object.getOwnPropertyDescriptor(wp, 'addEventListener') === undefined,
+        String(Window.prototype[0]), window[0] === frames[0],
+        tried(() => Object.preventExtensions(wp)), Object.isExtensible(wp),
+        Reflect.defineProperty(wp, 'g', { value: 1 }), Reflect.set(wp, 'g', 1),
+        Reflect.setPrototypeOf(wp, {}), Reflect.setPrototypeOf(wp, EventTarget.prototype),
+        frames[0].f === undefined, frames[0].document.body !== null,
+      ];
+      console.log('out', JSON.stringify(out));
+    </script>`,
+    10000,
+  );
+  assert.equal(
+    await s.until('out'),
+    JSON.stringify([
+      true,
+      true,
+      '[object WindowProperties]',
+      true,
+      true,
+      false,
+      true,
+      '[object HTMLDivElement]',
+      true,
+      'TypeError',
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]),
+  );
+});

@@ -26,6 +26,23 @@ scripted(
 );
 
 scripted(
+  'a <style> a policy refuses hears error, once a text, and an allowed one load',
+  async () => {
+    // WPT's style-src/style-src-error-event-fires: a refused one was in no
+    // list the element told `load` or `error` from, so it heard nothing
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-n'">
+      <script>window.heard = [];</script>
+      <style onerror="heard.push('refused error')" onload="heard.push('refused load')">p { color: red }</style>
+      <style nonce="n" onerror="heard.push('allowed error')" onload="heard.push('allowed load')">p { color: blue }</style>`,
+      `<script>setTimeout(function () { console.log('out ' + heard.sort().join('|')); }, 200);</script>`,
+    );
+    assert.equal(await page.until('out'), 'allowed load|refused error');
+    page.unmount();
+  },
+);
+
+scripted(
   'a <meta> policy holds back the inline style the parser meets after it, and none it met before',
   async () => {
     const page = await policed(

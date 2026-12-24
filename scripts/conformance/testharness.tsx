@@ -103,6 +103,17 @@ import {
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import {
+  VirtualAuthenticator,
+  base64url,
+  fromBase64url,
+} from '../../src/html/webauthn.js';
+import type {
+  AuthenticatorProtocol,
+  AuthenticatorTransport,
+  VirtualCredential,
+} from '../../src/html/webauthn.js';
 import type {
   HtmlDocumentHop,
   FakeMediaDevices,
@@ -129,6 +140,7 @@ import './wpt-hosts.js';
 import { mkdtempSync } from 'node:fs';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
+import { isCrashtestName } from './test-kind.js';
 import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
@@ -286,6 +298,8 @@ interface Current {
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
+  /** Its network, whose `globalPrivacyControl` WebDriver sets. */
+  network: HtmlNetwork;
   /** Its devices, which `set_permission` changes. */
   media: FakeMediaDevices;
   /** What it may do, which `set_permission` changes: whatever it has not
@@ -318,6 +332,9 @@ interface Current {
   orientation: HtmlScreenOrientation | null;
   /** The virtual sensors `create_virtual_sensor` made, by type. */
   sensors: Map<string, VirtualSensor>;
+  /** The virtual authenticators `add_virtual_authenticator` made, first
+   *  made first (WebAuthn 3, 11.3). */
+  authenticators: VirtualAuthenticator[];
   /** The virtual pressure sources `create_virtual_pressure_source` made,
    *  and what watches each source, made or not. */
   pressure: Map<
@@ -359,15 +376,18 @@ function testStorage(): HtmlStorage {
 }
 
 /** A storage with `sessionStorage` of its own over `base`: a top-level
- *  window's, which a tab a page opened with no opener is too. */
+ *  window's, which a tab a page opened with no opener is too. Its IndexedDB
+ *  is the test's, every document's of an origin as a browser's is, where
+ *  `base` keeps none past a document. */
 function ownSession(base: HtmlStorage): HtmlStorage {
   const session = memoryStorage();
+  const indexedDB = base.indexedDB ?? new MemoryIndexedDB();
   return {
     local: (origin) => base.local(origin),
     session: (origin) => session.session(origin),
     ...(base.tell && { tell: (change) => base.tell!(change) }),
     ...(base.watch && { watch: (listener) => base.watch!(listener) }),
-    ...(base.indexedDB && { indexedDB: base.indexedDB }),
+    indexedDB,
     ...(base.caches && { caches: base.caches }),
   };
 }
@@ -404,6 +424,8 @@ interface Loaded {
   prefetched?: boolean;
   /** What its fetch was timed at, for its navigation entry. */
   timing?: ResourceClock;
+  /** Its navigation's Early Hints (`HtmlScripts.earlyHints`). */
+  earlyHints?: [string, string][];
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
 }
@@ -780,6 +802,7 @@ function Tab(props: {
       redirects: HtmlDocumentHop[];
       prefetched: boolean;
       timing?: ResourceClock;
+      earlyHints?: [string, string][];
     } = {
       source: '',
       url,
@@ -824,6 +847,7 @@ function Tab(props: {
                 redirects: doc.redirects,
                 prefetched: doc.prefetched,
                 timing: doc.timing,
+                earlyHints: doc.earlyHints,
                 sentBy: source,
               },
               number,
@@ -903,10 +927,16 @@ function Tab(props: {
       headers: doc.headers,
       redirects: doc.redirects,
       prefetched: doc.prefetched,
+      ...(doc.earlyHints && { earlyHints: doc.earlyHints }),
       ...(doc.timing && { navigationTiming: doc.timing }),
       sentBy: doc.sentBy,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
       serviceWorkers: network.serviceWorkers ?? false,
+      // what WebDriver's Set Global Privacy Control set, which the network
+      // sends as `Sec-GPC`
+      get globalPrivacyControl() {
+        return network.globalPrivacyControl;
+      },
       session,
       navigate: (url, how, post, name, source) => {
         // a window of its own, beside this one
@@ -1012,6 +1042,8 @@ function Tab(props: {
             return () => void page.geolocationWatches.delete(listener);
           },
         },
+        // none, until `add_virtual_authenticator` attaches one
+        authenticators: () => page.authenticators,
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1353,6 +1385,122 @@ const MEDIA_PERMISSIONS: Record<string, 'camera' | 'microphone' | 'display'> = {
   'display-capture': 'display',
 };
 
+/** Bytes of what WebDriver's WebAuthn commands write as base64url, which
+ *  some tests write as plain base64 (`btoa`). */
+const wdBytes = (v: unknown): Uint8Array => {
+  if (typeof v !== 'string') throw new Error('invalid argument');
+  const bytes = fromBase64url(v.replace(/\+/g, '-').replace(/\//g, '_'));
+  if (!bytes) throw new Error('invalid argument');
+  return bytes;
+};
+
+/** WebAuthn's WebDriver commands (WebAuthn 3, 11.3–11.11), on a page's
+ *  virtual authenticators. */
+async function webauthnCommand(
+  authenticators: VirtualAuthenticator[],
+  ask: Record<string, any>, // eslint-disable-line @typescript-eslint/no-explicit-any
+): Promise<string> {
+  if (ask.op === 'add') {
+    const c = ask.config ?? {};
+    const protocols = ['ctap1/u2f', 'ctap2', 'ctap2_1'];
+    const transports = [
+      'usb',
+      'nfc',
+      'ble',
+      'smart-card',
+      'hybrid',
+      'internal',
+    ];
+    if (!protocols.includes(c.protocol) || !transports.includes(c.transport)) {
+      throw new Error('invalid argument');
+    }
+    const a = new VirtualAuthenticator({
+      protocol: c.protocol as AuthenticatorProtocol,
+      transport: c.transport as AuthenticatorTransport,
+      hasResidentKey: c.hasResidentKey === true,
+      hasUserVerification: c.hasUserVerification === true,
+      isUserConsenting: c.isUserConsenting !== false,
+      isUserVerified: c.isUserVerified === true,
+      extensions: Array.isArray(c.extensions) ? c.extensions.map(String) : [],
+      defaultBackupEligibility: c.defaultBackupEligibility === true,
+      defaultBackupState: c.defaultBackupState === true,
+    });
+    authenticators.push(a);
+    return JSON.stringify(a.id);
+  }
+  const a = authenticators.find((x) => x.id === ask.authenticator);
+  if (!a) throw new Error('invalid argument: no such authenticator');
+  if (ask.op === 'remove') {
+    authenticators.splice(authenticators.indexOf(a), 1);
+    return '{}';
+  }
+  if (ask.op === 'addCredential') {
+    const c = ask.credential ?? {};
+    const credential: VirtualCredential = {
+      credentialId: wdBytes(c.credentialId),
+      isResidentCredential: c.isResidentCredential === true,
+      rpId: String(c.rpId ?? ''),
+      privateKey: wdBytes(c.privateKey),
+      userHandle: c.userHandle ? wdBytes(c.userHandle) : null,
+      signCount: Number(c.signCount ?? 0),
+      largeBlob: c.largeBlob ? wdBytes(c.largeBlob) : null,
+      backupEligibility: c.backupEligibility ?? a.defaultBackupEligibility,
+      backupState: c.backupState ?? a.defaultBackupState,
+      userName: String(c.userName ?? ''),
+      userDisplayName: String(c.userDisplayName ?? ''),
+    };
+    try {
+      await a.addCredential(credential);
+    } catch (error) {
+      throw new Error(`invalid argument: ${(error as Error).message}`);
+    }
+    return '{}';
+  }
+  if (ask.op === 'getCredentials') {
+    return JSON.stringify(
+      a.credentials().map((c) => ({
+        credentialId: base64url(c.credentialId),
+        isResidentCredential: c.isResidentCredential,
+        rpId: c.rpId,
+        privateKey: base64url(c.privateKey),
+        ...(c.userHandle ? { userHandle: base64url(c.userHandle) } : {}),
+        signCount: c.signCount,
+        ...(c.largeBlob ? { largeBlob: base64url(c.largeBlob) } : {}),
+        backupEligibility: c.backupEligibility,
+        backupState: c.backupState,
+        userName: c.userName,
+        userDisplayName: c.userDisplayName,
+      })),
+    );
+  }
+  if (ask.op === 'removeCredential') {
+    if (!a.removeCredential(wdBytes(ask.credentialId))) {
+      throw new Error('invalid argument: no such credential');
+    }
+    return '{}';
+  }
+  if (ask.op === 'removeAllCredentials') {
+    a.removeAllCredentials();
+    return '{}';
+  }
+  if (ask.op === 'setUserVerified') {
+    a.isUserVerified = ask.isUserVerified === true;
+    return '{}';
+  }
+  if (ask.op === 'setCredentialProperties') {
+    if (
+      !a.setCredentialProperties(
+        wdBytes(ask.credentialId),
+        ask.properties ?? {},
+      )
+    ) {
+      throw new Error('invalid argument: no such credential');
+    }
+    return '{}';
+  }
+  throw new Error('invalid argument');
+}
+
 async function driver(what: string, body: string | null): Promise<string> {
   if (what === 'minimize' || what === 'restore') {
     // a driver is across a socket, and a page's next microtask is before it
@@ -1366,6 +1514,15 @@ async function driver(what: string, body: string | null): Promise<string> {
   }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
+    return '{}';
+  }
+  if (what === 'storage-access') {
+    const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
+      origin?: string;
+      embedding?: string;
+      blocked?: boolean;
+    };
+    current?.cookies.setThirdParty(!blocked, origin || '*', embedding || '*');
     return '{}';
   }
   if (what === 'cookies') {
@@ -1484,6 +1641,20 @@ async function driver(what: string, body: string | null): Promise<string> {
       return '{}';
     }
     throw new Error('invalid argument');
+  }
+  if (what === 'gpc') {
+    if (!current) throw new Error('no document');
+    // WebDriver's Get and Set Global Privacy Control (GPC, 5)
+    const ask = JSON.parse(body ?? '{}') as { gpc?: unknown };
+    if (ask.gpc !== undefined) {
+      if (typeof ask.gpc !== 'boolean') throw new Error('invalid argument');
+      current.network.globalPrivacyControl = ask.gpc;
+    }
+    return JSON.stringify({ gpc: current.network.globalPrivacyControl });
+  }
+  if (what === 'webauthn') {
+    if (!current) throw new Error('no document');
+    return webauthnCommand(current.authenticators, JSON.parse(body ?? '{}'));
   }
   if (what === 'sensor') {
     const ask = JSON.parse(body ?? '{}') as {
@@ -1723,6 +1894,7 @@ const keysDown = new Set<number>();
 
 function releaseActions(): void {
   touching = false;
+  contact = {};
   const server = harness?.server;
   if (!server) return;
   for (const button of buttonsDown) server.injectButton(button, false);
@@ -1747,6 +1919,10 @@ type Server = NonNullable<RenderX11Result['server']>;
  * turn as the pixels it was asked to scroll.
  */
 let touching = false;
+/** What the finger's action says of its contact (WebDriver's pointer
+ *  action `width`, `height` and `pressure`), which its events carry as a
+ *  backend's do. */
+let contact: { width?: number; height?: number; pressure?: number } = {};
 const TAGGED = new Set(['mousedown', 'mouseup', 'mousemove']);
 /** The pixels the turn just injected is to say it scrolled, which the
  *  window's next `wheel` carries in notches of core's 48px
@@ -1764,7 +1940,7 @@ function tagInput(win: unknown): void {
   const emit = w.emit;
   w.emit = function (name: string, ev: unknown, ...rest: unknown[]) {
     if (touching && TAGGED.has(name) && ev && typeof ev === 'object') {
-      Object.assign(ev, { pointerType: 'touch', touchId: 1 });
+      Object.assign(ev, { pointerType: 'touch', touchId: 1, ...contact });
     }
     if (name === 'wheel' && wheelOwed && ev && typeof ev === 'object') {
       Object.assign(ev, {
@@ -1825,6 +2001,10 @@ async function perform(
       if (isFinger(source) && type !== 'pause') {
         touching = true;
         if (type === 'pointerUp') lifted = true;
+        contact = {};
+        for (const key of ['width', 'height', 'pressure'] as const) {
+          if (typeof a[key] === 'number') contact[key] = a[key] as number;
+        }
       }
       if (type === 'pause') {
         await wait(Math.min(Number(a.duration ?? 0), 2000));
@@ -2022,6 +2202,7 @@ async function render(
     errors: [],
     loaded: false,
     cookies,
+    network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
     media: fakeMediaDevices({ permission: 'prompt' }),
@@ -2038,6 +2219,7 @@ async function render(
     orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
+    authenticators: [],
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2062,6 +2244,7 @@ async function render(
         redirects: doc.redirects,
         prefetched: doc.prefetched,
         timing: doc.timing,
+        earlyHints: doc.earlyHints,
       },
       network,
       page,
@@ -2295,6 +2478,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     errors: [],
     loaded: false,
     cookies,
+    network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
     media: fakeMediaDevices({ permission: 'prompt' }),
@@ -2311,6 +2495,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
+    authenticators: [],
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2341,6 +2526,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
         redirects: doc.redirects,
         prefetched: doc.prefetched,
         timing: doc.timing,
+        earlyHints: doc.earlyHints,
       },
       network,
       page,
@@ -2406,8 +2592,10 @@ for (const test of tests) {
   try {
     const head = await new HtmlNetwork().html(urlFor(test));
     const source = head.source;
-    if (referencesOf(source).length) outcome = await runReftest(test, source);
-    else if (/testharness\.js/.test(source)) {
+    if (isCrashtestName(test)) outcome = await runCrashtest(test);
+    else if (referencesOf(source).length) {
+      outcome = await runReftest(test, source);
+    } else if (/testharness\.js/.test(source)) {
       outcome = await runTestharness(test, source);
     } else outcome = await runCrashtest(test);
   } catch (error) {

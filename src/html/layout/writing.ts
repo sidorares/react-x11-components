@@ -718,10 +718,18 @@ function turnedPrimitive(p: Primitive, up: boolean): Primitive {
 function negated(len: Len): Len {
   if (typeof len === 'number') return -len;
   if (len === AUTO) return len;
+  if (len.of?.text !== undefined) {
+    return { ...len, of: { ...len.of, text: `calc(-1 * (${len.of.text}))` } };
+  }
   if (len.of) {
     return {
       ...len,
-      of: { max: !len.of.max, args: len.of.args.map(negated) },
+      of: {
+        ...len.of,
+        // a weighted sum is negated term by term, and keeps its weights
+        max: len.of.weights ? len.of.max : !len.of.max,
+        args: len.of.args.map(negated),
+      },
     };
   }
   return len.px === undefined
@@ -911,8 +919,13 @@ export function reflectFrame(
   /** Whether a box is a formatting context of its own, which its floats
    *  are put back across (`establishesBFC`). */
   formattingRoot: (box: Box) => boolean = () => false,
+  /** Whether the frame's own flow runs left to right. A `vertical-rl`
+   *  frame's does not: only the blocks in it that run left to right — a
+   *  `vertical-lr` flex item in a `vertical-rl` box — have what is in them
+   *  put back, each across its own content box. */
+  frameLeftToRight = true,
 ): void {
-  const floats = floatsPutBack(frame, extent, formattingRoot);
+  const floats = floatsPutBack(frame, extent, formattingRoot, frameLeftToRight);
   const stack: Box[] = [frame];
   while (stack.length) {
     const box = stack.pop()!;
@@ -940,7 +953,7 @@ export function reflectFrame(
     // (WPT's css-writing-modes/available-size-020, its reference), where
     // what is in it that runs left to right is still put back
     const leftToRight =
-      box === frame ||
+      (box === frame && frameLeftToRight) ||
       box.style.writingMode === 'vertical-lr' ||
       box.style.writingMode === 'sideways-lr';
     if (
@@ -1026,6 +1039,7 @@ function floatsPutBack(
   frame: Box,
   extent: number,
   formattingRoot: (box: Box) => boolean,
+  frameLeftToRight: boolean,
 ): { float: Box; root: Box; y: number }[] {
   const out: { float: Box; root: Box; y: number }[] = [];
   const walk = (box: Box, root: Box | null): void => {
@@ -1057,7 +1071,12 @@ function floatsPutBack(
       walk(child, own);
     }
   };
-  walk(frame, REFLECTED.get(frame) !== frame.layoutSerial ? frame : null);
+  walk(
+    frame,
+    frameLeftToRight && REFLECTED.get(frame) !== frame.layoutSerial
+      ? frame
+      : null,
+  );
   return out;
 }
 
