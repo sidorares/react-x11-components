@@ -43616,8 +43616,14 @@ export function installDom(
           'blob',
           kind,
           false,
-          (bytes: Uint8Array) =>
-            new Blob([bytes], { type: this.headers.get('content-type') ?? '' }),
+          // its type is the MIME type its headers come to (Fetch 5, "package
+          // data", "get the MIME type"), serialized, where it took the
+          // header's values as they were joined: `, text/plain` for an empty
+          // one and `text/plain` (WPT's fetch/content-type/response)
+          (bytes: Uint8Array) => {
+            const mime = extractMime(this.headers.get('content-type') ?? null);
+            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+          },
         );
       },
       bytes(this: Any) {
