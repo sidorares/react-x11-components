@@ -8734,6 +8734,33 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("innerHTML in an XML document takes the default namespace in scope, an ancestor's where the context element has a prefix", async () => {
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       const xml = new DOMParser().parseFromString(
+         '<r xmlns="urn:d" xmlns:h="http://www.w3.org/1999/xhtml"><h:span/><i/></r>',
+         'application/xml',
+       );
+       const [prefixed, plain] = xml.documentElement.children;
+       prefixed.innerHTML = '<b/><h:b/>';
+       plain.innerHTML = '<b/>';
+       document.getElementById('out').textContent = [
+         prefixed.firstChild.namespaceURI,
+         String(prefixed.firstChild.prefix),
+         prefixed.lastChild.namespaceURI,
+         plain.firstChild.namespaceURI,
+       ].join('|');
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    'urn:d|null|http://www.w3.org/1999/xhtml|urn:d',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a table a written script puts straight in the document fosters no text and no second element there', async () => {
   const doc = await hosted(
     `<p id=out></p><iframe id=f></iframe>
