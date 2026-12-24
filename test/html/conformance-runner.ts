@@ -44,9 +44,17 @@ export async function runTests(
    *  a resource that lands after the script that wants it, as a server's
    *  does. */
   delays: Record<string, number> = {},
+  /** Where each request is written as it comes: its host, its path and its
+   *  `Cookie` header. */
+  seen?: { host: string; path: string; cookie: string }[],
 ): Promise<Outcome[]> {
   const server = createServer((request, response) => {
     const path = (request.url ?? '').slice(1);
+    seen?.push({
+      host: String(request.headers.host ?? ''),
+      path,
+      cookie: String(request.headers.cookie ?? ''),
+    });
     const body = pages[path];
     const answer = () => {
       response.writeHead(body === undefined ? 404 : 200, {
