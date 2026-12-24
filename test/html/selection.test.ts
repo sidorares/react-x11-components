@@ -1384,3 +1384,21 @@ metric(
     assert.strictEqual(at(10, 8), true);
   },
 );
+
+metric(
+  "a frame's selection reads as the text its view draws, leaving out what a modal dialog makes inert",
+  async () => {
+    // Selection.toString() asked the view only for the page's own document,
+    // so a frame's read its range's raw text, inert text and all
+    // (WPT's inertness-with-modal-dialogs-and-iframes)
+    const page = await scriptedPage(
+      '<iframe id="f" srcdoc="<div id=w>(outer)<dialog id=d>(dialog)</dialog></div>"></iframe>' +
+        '<script>f.onload = () => {' +
+        '  const w = f.contentWindow, s = w.getSelection();' +
+        '  w.d.showModal(); s.selectAllChildren(w.w);' +
+        '  console.log("R " + JSON.stringify(s.toString().trim()));' +
+        '};</script>',
+    );
+    assert.strictEqual(await page.until('R'), '"(dialog)"');
+  },
+);
