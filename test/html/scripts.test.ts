@@ -25597,7 +25597,7 @@ test('a host the page took every range from edits nothing on a key, and a focus 
   assert.equal(doc.text('ed'), 'ab');
   doc.run(
     'ed.blur(); ed.focus(); var s = getSelection();' +
-      'log("again:" + s.rangeCount + ":" + (s.anchorNode === ed) + ":" + s.anchorOffset);',
+      'log("again:" + s.rangeCount + ":" + (s.anchorNode === ed.firstChild) + ":" + s.anchorOffset);',
   );
   await settle();
   await act(async () => fireEvent.char('x'));
