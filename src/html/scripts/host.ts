@@ -2347,6 +2347,10 @@ const CONTENT_FRAGMENTS = new WeakSet<AnyNode>();
  *  inclusive ancestor" goes on through it, so nothing holding a template is
  *  put in its content, however many boundaries apart). */
 const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
+/** Each document's inert template document, and the documents that are
+ *  one (`_inertDocumentOf`). By the node, as the templates are. */
+const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();
+const INERT_TEMPLATE_DOCUMENTS = new WeakSet<Document>();
 
 /**
  * A `<template>`'s content (HTML 4.12.3): a fragment over the template's own
@@ -5192,6 +5196,54 @@ export class DomHost {
 
   /** An event `<Html>` told of, dispatched in the page; whether its default
    *  goes on. */
+  /** `__event` for `dispatch`, its event as the realm reads it. */
+  private _dispatchEvent(
+    event: HtmlDomEvent,
+    activated: number[] | null,
+  ): unknown {
+    return this.entries?.call('__event', {
+      type: event.type,
+      target: this.idOf(event.target),
+      activated,
+      x: event.x,
+      y: event.y,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      samples: event.samples,
+      pointerType: event.pointerType,
+      width: event.width,
+      height: event.height,
+      pressure: event.pressure,
+      locks: event.locks,
+      button: event.button,
+      buttons: event.buttons,
+      deltaX: event.deltaX,
+      deltaY: event.deltaY,
+      detail: event.detail,
+      key: event.key,
+      code: event.code,
+      repeat: event.repeat,
+      data: event.data,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      metaKey: event.metaKey,
+      submitter: event.submitter ? this.idOf(event.submitter) : 0,
+      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
+      pseudo: event.pseudo,
+      oldState: event.oldState,
+      newState: event.newState,
+      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
+      drag: event.drag && {
+        entries: event.drag.entries,
+        hasFiles: event.drag.hasFiles,
+        files: event.drag.files?.map((file) => this._toldFile(file)),
+        effectAllowed: event.drag.effectAllowed,
+        dropEffect: event.drag.dropEffect,
+      },
+    });
+  }
+
   dispatch(event: HtmlDomEvent): boolean {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
@@ -5263,47 +5315,22 @@ export class DomHost {
       this._activatedAt = Date.now();
       activated = this._notifyActivation(this._ownerOf(event.target));
     }
-    const answer = this.entries?.call('__event', {
-      type: event.type,
-      target: this.idOf(event.target),
-      activated,
-      x: event.x,
-      y: event.y,
-      screenX: event.screenX,
-      screenY: event.screenY,
-      samples: event.samples,
-      pointerType: event.pointerType,
-      width: event.width,
-      height: event.height,
-      pressure: event.pressure,
-      locks: event.locks,
-      button: event.button,
-      buttons: event.buttons,
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
-      detail: event.detail,
-      key: event.key,
-      code: event.code,
-      repeat: event.repeat,
-      data: event.data,
-      shiftKey: event.shiftKey,
-      ctrlKey: event.ctrlKey,
-      altKey: event.altKey,
-      metaKey: event.metaKey,
-      submitter: event.submitter ? this.idOf(event.submitter) : 0,
-      relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
-      pseudo: event.pseudo,
-      oldState: event.oldState,
-      newState: event.newState,
-      clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
-      drag: event.drag && {
-        entries: event.drag.entries,
-        hasFiles: event.drag.hasFiles,
-        files: event.drag.files?.map((file) => this._toldFile(file)),
-        effectAllowed: event.drag.effectAllowed,
-        dropEffect: event.drag.dropEffect,
-      },
-    });
+    // what had the focus hears `blur` and `focusout` with the viewport its
+    // document's focused area (HTML 6.6.3, the focus update steps), though
+    // core moved its focus on before it tells of it: `activeElement` is the
+    // body while they run
+    const unfocusing =
+      event.type === 'focusout' && event.target instanceof Element
+        ? this._ownerOf(event.target)
+        : null;
+    const wasUnfocusing = this._unfocusing;
+    if (unfocusing) this._unfocusing = unfocusing;
+    let answer: unknown;
+    try {
+      answer = this._dispatchEvent(event, activated);
+    } finally {
+      if (unfocusing) this._unfocusing = wasUnfocusing;
+    }
     // a press the page let go on takes the focus to the document it is in,
     // whatever it lands on, as the frame a press is in is focused in every
     // engine: a frame's editor loses it to a press on the page around it
@@ -8438,6 +8465,24 @@ export class DomHost {
     );
   }
 
+  /** A template's document's inert template document (HTML 4.12.3,
+   *  "appropriate template contents owner document"): one a document, made
+   *  as its first template's content is asked for, of no browsing context,
+   *  and its own where it is one. */
+  private _inertDocumentOf(owner: Document): Document {
+    if (INERT_TEMPLATE_DOCUMENTS.has(owner)) return owner;
+    let inert = TEMPLATE_DOCUMENTS.get(owner);
+    if (!inert) {
+      inert = new Document([]);
+      this._documents.add(inert);
+      INERT_TEMPLATE_DOCUMENTS.add(inert);
+      TEMPLATE_DOCUMENTS.set(owner, inert);
+      // an HTML document's is HTML, and an XML document's XML
+      if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
+    }
+    return inert;
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -8463,8 +8508,15 @@ export class DomHost {
     if (this._custom && old !== doc) {
       this._customLog('a', node, [this.idOf(old), this.idOf(doc)]);
     }
-    // what it holds follows it, shadow trees and all (shadow-including)
+    // what it holds follows it, shadow trees and all (shadow-including),
+    // and a template's content goes to the new document's inert template
+    // document (HTML 4.12.3, the template's adopting steps)
     const forget = (at: AnyNode): void => {
+      const content =
+        old !== doc && at instanceof Element
+          ? TEMPLATE_CONTENTS.get(at)
+          : undefined;
+      if (content) this._owners.set(content, this._inertDocumentOf(doc));
       for (const kid of (at as ParentNode).children ?? []) {
         this._owners.delete(kid);
         this._adoptedAlone.delete(kid);
@@ -11428,7 +11480,19 @@ export class DomHost {
     [
       'content',
       function (op, a, b, c, d) {
-        return this.idOf(templateContent(this._element(a)));
+        const template = this._element(a);
+        const made = !TEMPLATE_CONTENTS.has(template);
+        const content = templateContent(template);
+        // its node document is its template's document's inert one (HTML
+        // 4.12.3, "appropriate template contents owner document"), which a
+        // page may then adopt it out of
+        if (made) {
+          this._owners.set(
+            content,
+            this._inertDocumentOf(this._ownerOf(template)),
+          );
+        }
+        return this.idOf(content);
       },
     ],
 
@@ -12950,6 +13014,7 @@ export class DomHost {
         return (
           !!doc &&
           this._initialBlank.has(doc) &&
+          !this._openedBlank.has(doc) &&
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
@@ -13488,15 +13553,23 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         this._writtenRealms.delete(this._node(a) as Document);
+        // no initial `about:blank` from here on (HTML 8.4.2, step 10), so
+        // the next document its frame shows has a window of its own
+        this._openedBlank.add(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
         const frame = this._frameOf.get(this._node(a) as Document);
+        // whether its frame was navigating: fetching the next document
+        // (`frameAbort`), which stops this one loading (HTML 8.4.2, step 11)
+        let navigating = false;
         if (frame) {
-          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          const serial = this._frameLoads.get(frame) ?? 0;
+          navigating = this._frameFetches.get(frame) === serial;
+          this._frameLoads.set(frame, serial + 1);
           this._frameDone(frame);
         }
-        return null;
+        return navigating;
       },
     ],
     // the realm's own document made again of what it wrote between
@@ -15532,6 +15605,7 @@ export class DomHost {
         // container where the focus is in the navigable)
         const frame = this._frameToFocus(doc);
         if (frame) return this.idOf(frame);
+        if (this._unfocusing === doc) return 0;
         const waiting = this._focusing;
         const active =
           waiting?.parent && this._ownerOf(waiting) === doc
@@ -16472,6 +16546,20 @@ export class DomHost {
       'sandboxed',
       function (op, a, b, c, d) {
         return this.sandbox !== 0;
+      },
+    ],
+    // whether a document's sandbox takes away what happens by itself, a
+    // refresh among it (HTML 4.2.5.3, the shared declarative refresh steps:
+    // the sandboxed automatic features flag), of the document the pragma
+    // is in now, wherever it was made
+    [
+      'refreshSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) !== 0
+        );
       },
     ],
     // whether a document's sandbox takes its scripts away, which disables
@@ -18124,10 +18212,20 @@ export class DomHost {
     for (const select of selects) {
       if (!this._inDocument(select)) continue;
       if (contents.has(select) || selectionMoved(select)) {
-        this._selectedUpdate(select);
+        // in an insert, at the post-connection steps of what brought it —
+        // the selectedcontent put in, else the option — which run in tree
+        // order with a script's (HTML 4.10.17 and 4.10.10, whatwg/html#12096)
+        const trigger = this._selectedAtSteps
+          ? stepOfSelect(added, select, contents.has(select))
+          : null;
+        if (trigger) this._selectedAtSteps!.set(trigger, select);
+        else this._selectedUpdate(select);
       }
     }
   }
+  /** In an insert, the selects to update and the element at whose
+   *  post-connection steps each is (`_connected`), null outside one. */
+  private _selectedAtSteps: Map<Element, Element> | null = null;
 
   /**
    * An option put into a select's list of options with its selectedness
@@ -18201,6 +18299,7 @@ export class DomHost {
       else DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, index, nodes.length);
+    this._selectedAtSteps = new Map();
     this._childList(parent, nodes, [], previous, before);
     this._connected(nodes, parent);
   }
@@ -18310,6 +18409,7 @@ export class DomHost {
       DomUtils.appendChild(parent, node);
     }
     this._ranges.inserted(parent, 0, nodes.length);
+    this._selectedAtSteps = new Map();
     if (removed.length || nodes.length) {
       this._childList(parent, nodes, removed, null, null);
     }
@@ -20431,6 +20531,14 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** The document whose focused element is hearing its `focusout` and
+   *  `blur` as the focus moves on (`dispatch`), which `active` answers the
+   *  body for. */
+  private _unfocusing: Document | null = null;
+  /** The initial `about:blank` documents a `document.open()` made no
+   *  longer so (`frameInitialBlank`), which keep the rest of what being
+   *  one says: the encoding they take, among others. */
+  private _openedBlank = new WeakSet<Document>();
 
   /** What a frame sent to `about:blank` takes of the document that sent it
    *  (`navigateFrame`), until its new blank is made (`_loadFrame`). */
@@ -20773,10 +20881,18 @@ export class DomHost {
       this._objectFailed(frame);
       return;
     }
-    // a frame is never its own document's address again, which would hold
-    // the page in itself without end (HTML 7.8.1, the iframe's "process the
-    // iframe attributes", an ancestor's URL)
-    if (src && src.split('#')[0] === this.url.split('#')[0]) src = null;
+    // a frame is never the address of a document above the one it is in,
+    // which would hold the page in itself without end (HTML 4.8.5, "shared
+    // attribute processing steps": an ancestor navigable of the element's
+    // node navigable). Not of that document itself, which a page may hold
+    // once, as Chromium has it (WPT's location-ancestor-origins, a frame
+    // sent to its parent's own address)
+    if (src) {
+      const bare = src.split('#')[0];
+      if (this._urlsAbove(frame).some((url) => url.split('#')[0] === bare)) {
+        src = null;
+      }
+    }
     // sent securely where its document's policies upgrade insecure requests,
     // a frame's navigation as much as a subresource (Upgrade Insecure
     // Requests, 4.1: a nested browsing context's)
@@ -21272,6 +21388,24 @@ export class DomHost {
   /** Whether a document that is not this one's to read is loaded for a frame:
    *  one of the network's, a `data:` URL, which is its own body, and a `file:`
    *  one for a `file:` page, which the host's network has the say over. */
+  /** The addresses of the documents above the one a frame is in, nearest
+   *  first: those of this realm's frames it is in, and this document's
+   *  where it is in one of them, then each realm's above this one. */
+  private _urlsAbove(frame: Element): string[] {
+    const out: string[] = [];
+    let doc: Document | undefined = this._ownerOf(frame);
+    for (let depth = 0; doc && doc !== this.document && depth < 64; depth++) {
+      const holder = this._frameOf.get(doc);
+      if (!holder) break;
+      doc = this._ownerOf(holder);
+      out.push(this._documentUrl(doc));
+    }
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      out.push(host.url);
+    }
+    return out;
+  }
+
   private _framed(src: string): boolean {
     return (
       /^(?:https?|data):/i.test(src) ||
@@ -22207,14 +22341,23 @@ export class DomHost {
   private _wroteFrame(doc: Document): void {
     const frame = this._frameOf.get(doc);
     if (!frame || this._frames.get(frame) !== doc) return;
-    const serial = (this._frameLoads.get(frame) ?? 0) + 1;
-    this._frameLoads.set(frame, serial);
+    // a count of its own, never the frame's loads': moved, it would take a
+    // navigation on its way to the frame for one that went on from it, and
+    // a page that sent its frame elsewhere from inside the writing (WPT's
+    // throw-on-dynamic-markup-insertion-counter-construct) had it dropped
+    const serial = (this._writtenLoads.get(frame) ?? 0) + 1;
+    this._writtenLoads.set(frame, serial);
+    const loads = this._frameLoads.get(frame);
     setTimeout(() => {
       if (this._disposed || !this.entries) return;
-      if (this._frameLoads.get(frame) !== serial) return;
+      if (this._writtenLoads.get(frame) !== serial) return;
+      if (this._frames.get(frame) !== doc) return;
+      // and none where the frame was taken out since (`_discardNavigable`)
+      if (this._frameLoads.get(frame) !== loads && !frame.parent) return;
       this.entries.call('__fire', [this.idOf(frame), 'load']);
     }, 0);
   }
+  private readonly _writtenLoads = new WeakMap<Element, number>();
 
   /** Markup read as a document is, by the parser `<Html>` reads one with,
    *  and made a document's tree; its scripts never run where it goes. */
@@ -22388,9 +22531,16 @@ export class DomHost {
     this._noteAutofocus(nodes, true);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
-    if (this._moving) return;
+    const atSteps = this._selectedAtSteps;
+    this._selectedAtSteps = null;
+    if (this._moving) {
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
+      return;
+    }
     const found = DomUtils.findAll(
       (el) =>
+        !!atSteps?.has(el) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
@@ -22401,7 +22551,11 @@ export class DomHost {
     );
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
-    if (found.length) this._renderBlocking.connected(found);
+    if (found.length) {
+      this._renderBlocking.connected(
+        atSteps?.size ? found.filter((el) => !atSteps.has(el)) : found,
+      );
+    }
     // a script a node was put in, connected and not started, is prepared
     // by its children changed steps, which run before the post-connection
     // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;
@@ -22434,6 +22588,12 @@ export class DomHost {
     }
     try {
       for (const el of steps) {
+        const select = atSteps?.get(el);
+        if (select) {
+          atSteps!.delete(el);
+          this._selectedUpdate(select);
+          if (el.name !== 'script' && el.name !== 'style') continue;
+        }
         if (el.name === 'style') {
           this._contextlessStyle(el);
           continue;
@@ -22484,6 +22644,9 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      // what no step reached, a select in a shadow tree among it
+      for (const select of atSteps?.values() ?? [])
+        this._selectedUpdate(select);
     }
   }
 
@@ -28707,4 +28870,24 @@ function inUsedFallback(el: Element): boolean {
     if (root && root.assignedTo(at).length) return true;
   }
   return false;
+}
+
+/** The element of what an insert put in at whose post-connection steps a
+ *  select's selectedcontent elements are updated: the first selectedcontent
+ *  put in, where one was, else the first option. */
+function stepOfSelect(
+  added: readonly AnyNode[],
+  select: Element,
+  content: boolean,
+): Element | null {
+  const name = content ? 'selectedcontent' : 'option';
+  return (
+    DomUtils.findOne(
+      (el) => el.name === name && el !== select,
+      added.filter((n): n is Element => n instanceof Element),
+      true,
+    ) ??
+    added.find((n): n is Element => n instanceof Element && n.name === name) ??
+    null
+  );
 }
