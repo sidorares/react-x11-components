@@ -394,9 +394,11 @@ function firstAfter(
  * and then the flat tree's order, and the rest in the flat tree's order; a
  * scope's owner stands among its parent scope's items by its own `tabindex`,
  * a host or a slot with none at 0, and what it holds follows straight after
- * it. A popover is the exception, placed straight after its invoker and what
- * that holds, wherever the popover is in the document — an open menu is the
- * next stop after the button that opened it.
+ * it. A popover is the exception, placed straight after its invoker,
+ * before what the invoker holds and wherever the popover is in the
+ * document — an open menu is the next stop after the button that opened it
+ * (whatwg/html#12871). An invoker that is no stop has it after all it
+ * holds.
  *
  * What an owner with a negative `tabindex` holds is in the order, where a
  * place inside it is found, and Tab passes over all of it; so it does over a
@@ -471,6 +473,9 @@ export function tabOrder(stops: readonly FocusStop[]): {
   }
   const items = new Map<Element | null, Item[]>();
   const listed = new Set<Element>();
+  /** The popovers each invoker that is a stop leads to, emitted straight
+   *  after it and before what it holds (whatwg/html#12871). */
+  const invoked = new Map<Element, Element[]>();
   const add = (scope: Element | null, item: Item): void => {
     const list = items.get(scope);
     if (list) list.push(item);
@@ -481,8 +486,18 @@ export function tabOrder(stops: readonly FocusStop[]): {
     for (let at: Element | null = owner; at && !listed.has(at);) {
       listed.add(at);
       const invoker = popovers.get(at);
+      if (invoker && rank.has(invoker)) {
+        // straight after its invoker, which leads to it before what the
+        // invoker holds, a shadow tree's or its children
+        const list = invoked.get(invoker);
+        if (list) list.push(at);
+        else invoked.set(invoker, [at]);
+        at = scopeOf(invoker);
+        continue;
+      }
       if (invoker) {
-        // after its invoker and what that holds, by the invoker's tabindex
+        // after an invoker that is no stop and what that holds, by the
+        // invoker's tabindex
         const parent = scopeOf(invoker);
         const after = firstAfter(
           stops,
@@ -571,6 +586,7 @@ export function tabOrder(stops: readonly FocusStop[]): {
         if (passing || shadowRootOf(el)?.delegatesFocus) {
           (skipped ??= new Set()).add(item.stop);
         }
+        for (const popover of invoked.get(el) ?? []) emit(popover, passing);
       }
       if (el !== scope && items.has(el)) emit(el, passing || item.index < 0);
     }
