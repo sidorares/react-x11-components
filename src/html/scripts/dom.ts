@@ -20278,6 +20278,10 @@ export function installDom(
     'OfflineAudioContext',
     // what it parses is at its own document's URL (DOM Parsing 2.1)
     'DOMParser',
+    // the URL it is made with, or redirects to, is parsed against its own
+    // document's base (Fetch 6.4, 6.5)
+    'Request',
+    'Response',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -20299,7 +20303,13 @@ export function installDom(
     'AudioContext',
     'OfflineAudioContext',
     'DOMParser',
+    'Request',
+    'Response',
   ];
+  /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
+   *  URL, which a frame window's own runs with its document as the current
+   *  settings object's. */
+  const BASED_STATICS: Record<string, string[]> = { Response: ['redirect'] };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -20322,6 +20332,26 @@ export function installDom(
     Object.defineProperty(OfWindow, 'name', { value: name });
     Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
     Object.setPrototypeOf(OfWindow, Ctor);
+    for (const key of BASED_STATICS[name] ?? []) {
+      const of = Ctor[key];
+      const own = {
+        [key](this: Any, ...args: Any[]): Any {
+          const was = constructingIn;
+          constructingIn = docOf();
+          try {
+            return Reflect.apply(of, this === OfWindow ? Ctor : this, args);
+          } finally {
+            constructingIn = was;
+          }
+        },
+      }[key];
+      markNative(own);
+      Object.defineProperty(OfWindow, key, {
+        value: own,
+        writable: true,
+        configurable: true,
+      });
+    }
     OfWindow.prototype = Object.create(Ctor.prototype, {
       constructor: { value: OfWindow, writable: true, configurable: true },
     });
@@ -43373,7 +43403,11 @@ export function installDom(
       });
     }
     static redirect(url: Any, status: Any = 302): Any {
-      const to = new URL(str(url), location.href).href;
+      // parsed against the current settings object's API base URL: a frame
+      // window's own `Response`'s is that window's document
+      // (`windowConstructor`)
+      const to = new URL(str(url), str((constructingIn ?? document).baseURI))
+        .href;
       const code = Number(status);
       if (![301, 302, 303, 307, 308].includes(code)) {
         throw new RangeError(
@@ -44053,10 +44087,12 @@ export function installDom(
       // the API base URL: a worker's, or the document's, which an initial
       // `about:blank` has of whoever made it (HTML 4.2.3, "fallback base
       // URL"), as the host resolves a window's URLs (`windowBase`)
+      // a frame window's own `Request` resolves against that window's
+      // document, the current settings object's (`windowConstructor`)
       let base = workerLocation
         ? str(workerLocation.href)
-        : str(document.baseURI);
-      if (!workerLocation && /^about:/i.test(base)) {
+        : str((constructingIn ?? document).baseURI);
+      if (!workerLocation && !constructingIn && /^about:/i.test(base)) {
         base = str(call('windowBase'));
       }
       // every member of the dictionary is read once, as Web IDL converts
