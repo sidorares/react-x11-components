@@ -3517,7 +3517,10 @@ The host's `nav` check asks the running realm's policies first
 (`incumbentEntries`), where its violation is told, then the window's own,
 and the window's realm asks it whatever policies it has itself. **Anything
 new that checks a navigation's CSP from the realm of the window navigated
-asks whose code is running.**
+asks whose code is running.** And whether it runs at all is same
+origin-domain, not same origin (`_javascriptSent`): a frame of another
+origin whose document set the `document.domain` the page set is one the
+page's `javascript:` URL runs in.
 
 **A frame's first `javascript:` URL holds its `about:blank`'s `load` until
 it has run** (`_javascriptLoads`, `javascriptRan`, HTML 4.8.5), and runs in
