@@ -2228,7 +2228,9 @@ export function makeHtmlHandle(
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
-      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
+      nodeRef.current?.fieldIndexAt(element, x, y) ??
+      null,
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
