@@ -2090,6 +2090,8 @@ test('two frames of one origin behind a page of another reach each other through
   // by its parent of another origin (WPT's document_domain_access_details)
   const s = await scene(
     page(`
+      // frame one reads frame two once two has loaded, which tells the page
+      addEventListener('message', () => frames.one.postMessage('ready', '*'));
       for (const name of ['one', 'two']) {
         const f = document.createElement('iframe');
         f.src = '${PROVIDER}' + name;
@@ -2109,12 +2111,13 @@ test('two frames of one origin behind a page of another reach each other through
           console.log('sibling', before, read());
         });
       `),
-      [`${PROVIDER}two`]: page(
-        `${VICTIM} parent.one.postMessage('ready', '*');`,
-      ),
+      [`${PROVIDER}two`]: page(`${VICTIM} parent.postMessage('two', '*');`),
     },
   );
-  assert.equal(await s.until('sibling'), 'victim-secret SecurityError');
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}one] sibling`),
+    'victim-secret SecurityError',
+  );
 });
 
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {

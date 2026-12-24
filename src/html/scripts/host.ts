@@ -15882,6 +15882,20 @@ export class DomHost {
         return this.handSibling?.(Number(a)) ?? false;
       },
     ],
+    // the first frame of the parent's document its navigable's name says,
+    // by its index among them, else -1 (`named` of a parent of another
+    // origin's)
+    [
+      'parentFrameNamed',
+      function (op, a) {
+        const name = text(a);
+        const parent = this.frameParent;
+        if (!name || !parent) return -1;
+        return this._parentFrames().findIndex(
+          (frame) => parent.frameName(frame) === name,
+        );
+      },
+    ],
     [
       'parentFrame',
       function (op, a, b, c, d) {

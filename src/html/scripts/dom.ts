@@ -74084,6 +74084,10 @@ export function installDom(
     go: (url: Any, replace?: boolean) => void;
     length: () => number;
     at?: (index: number) => Any;
+    /** A frame of its document's by its name, which a window of another
+     *  origin answers too (HTML 7.2.3.3, its child navigables' target
+     *  names); undefined for none. */
+    named?: (name: string) => Any;
     up: (key: 'parent' | 'top', self: Any) => Any;
     /** Its `opener`, where it is the window this realm's frames are in;
      *  null else. */
@@ -74146,6 +74150,10 @@ export function installDom(
             key === Symbol.isConcatSpreadable
           ) {
             return undefined;
+          }
+          if (opts.named && typeof key === 'string') {
+            const found = opts.named(key);
+            if (found !== undefined) return found;
           }
           throw blocked();
         },
@@ -74211,6 +74219,10 @@ export function installDom(
         // its frames, this one's among them (`parentFrames`)
         length: () => Number(call('parentFrames')),
         at: siblingAt,
+        named: (name) => {
+          const index = Number(call('parentFrameNamed', name));
+          return index >= 0 ? siblingAt(index) : undefined;
+        },
         up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
         // where it is the top, the window that opened it
         opener: () => (topWindow === window ? topOpener() : null),
