@@ -10495,7 +10495,7 @@ export function intrinsicWidth(
   let left = 0;
   let right = 0;
   /** In a multicol container, the widest box that spans its columns. */
-  const spanning = box.style.columns !== 0 && box.kind === 'block';
+  const spanning = isMulticol(box);
   let spanned = 0;
   for (const child of box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
@@ -10647,10 +10647,20 @@ export function intrinsicWidth(
     widest = Math.max(widest, lined);
   }
   // and no narrower than a box that spans them
-  if (box.style.columns && box.kind === 'block') {
+  if (isMulticol(box)) {
     return Math.max(columnsWide(box, widest), spanned);
   }
   return widest;
+}
+
+/** Whether a box is a multicol container: a block container with columns,
+ *  a table's cell among them (CSS Multi-column 1, 2; WPT's css-multicol/
+ *  table/table-cell-as-multicol). */
+export function isMulticol(box: Box): boolean {
+  return (
+    box.style.columns !== 0 &&
+    (box.kind === 'block' || box.kind === 'table-cell')
+  );
 }
 
 /** How wide a multicol container is whose content is `widest`: as its columns
@@ -10659,7 +10669,7 @@ export function intrinsicWidth(
  *  `NGColumnLayoutAlgorithm::ComputeMinMaxSizes`). Any other box's content. */
 function columnsWide(box: Box, widest: number): number {
   const style = box.style;
-  if (!style.columns || box.kind !== 'block') return widest;
+  if (!isMulticol(box)) return widest;
   const count = style.columnCount ?? 1;
   const gap = style.columnGapNormal
     ? style.fontSize
