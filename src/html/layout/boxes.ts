@@ -52,7 +52,7 @@ import {
   placeholderSize,
   mediaCues,
 } from '../dom.js';
-import { XML_DOCUMENTS, isForeign } from '../dom.js';
+import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
@@ -5446,7 +5446,7 @@ class Builder {
     // what an element counts is in scope for it and what it holds, and for
     // what follows it where its parent has no such counter
     // (`CounterScopes`)
-    this._scopes.open(style.display === 'contents');
+    this._scopes.open(style.display === 'contents', tag === 'slot');
     // style containment keeps what the element's subtree does to counters
     // and quotes in it (CSS Containment 2, 3.4)
     const contains =
@@ -5666,7 +5666,15 @@ class Builder {
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
-    const box = new Box(kind, el, style);
+    // an image that renders its alt text is no replaced box, and its `width`
+    // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
+    // img-aspect-ratio-alt-text): its box is its text's
+    let own = style;
+    if (brokenAlt !== null && style.aspectRatio) {
+      own = copyStyle(style);
+      own.aspectRatio = null;
+    }
+    const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
@@ -7714,6 +7722,9 @@ class CounterScopes {
   private _contained: number[] = [];
   /** The levels of the open `display: contents` elements. */
   private _boxless: number[] = [];
+  /** The levels of the open `<slot>`s among them, which a reset in one
+   *  reaches past (`reset`). */
+  private _slots: number[] = [];
   /**
    * A subtree's build, apart from the document around it (`runSubtree`,
    * `runTail`), knows none of the counters in scope where it starts. So it
@@ -7817,8 +7828,9 @@ class CounterScopes {
 
   /** An element's or a pseudo-element's level; `boxless` where it makes no
    *  box, which a counter used with none in scope is not made in. */
-  open(boxless = false): void {
+  open(boxless = false, slot = false): void {
     if (boxless) this._boxless.push(this._made.length);
+    if (boxless && slot) this._slots.push(this._made.length);
     this._made.push(null);
     if (this._detached) this._ids.push(this._nextId++);
   }
@@ -7837,6 +7849,8 @@ class CounterScopes {
     if (contained[contained.length - 1] === level) contained.pop();
     const boxless = this._boxless;
     if (boxless[boxless.length - 1] === level) boxless.pop();
+    const slots = this._slots;
+    if (slots[slots.length - 1] === level) slots.pop();
   }
 
   /** The element whose level is open has style containment. */
@@ -7889,6 +7903,10 @@ class CounterScopes {
     if (implied && !own) {
       while (level > 0 && this._boxless.includes(level)) level -= 1;
     }
+    // a reset in a `<slot>` reaches what follows the slot, as Blink's
+    // counters go by the boxes and a slot makes none (WPT's css-lists/
+    // counter-slot-order-scoping)
+    if (!own) while (level > 0 && this._slots.includes(level)) level -= 1;
     let stack = this._instances.get(name);
     if (!stack) {
       stack = [];

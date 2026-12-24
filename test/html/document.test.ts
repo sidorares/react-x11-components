@@ -1864,6 +1864,30 @@ test('a <table> between a table’s parts ends that table, and in a cell or a ca
   ]);
 });
 
+test('a form a fragment parse made owns no control the parser makes outside it, where one a document parse made does', () => {
+  // HTML 13.2.6.1 (whatwg/html#12257; WPT's fragment-parse-form-owner-001)
+  const markup = '<div><form></div><input type=text></form>';
+  const find = (nodes: ChildNode[], name: string): Element | null => {
+    for (const node of nodes) {
+      if ((node as Element).name === name) return node as Element;
+      const deeper = find(
+        ((node as Element).children ?? []) as ChildNode[],
+        name,
+      );
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  const context = createElement('div');
+  const kids = parseFragment(markup, false, context);
+  for (const kid of kids) appendChild(context, kid);
+  assert.equal(formOwner(find(kids, 'input')!), null);
+  const source = new HtmlSource();
+  source.setSource(markup, true);
+  const nodes = source.document.children as ChildNode[];
+  assert.equal(formOwner(find(nodes, 'input')!), find(nodes, 'form'));
+});
+
 test('a <form> goes by the form pointer, and its end tag leaves what it holds open', () => {
   holds([
     ['<form><form></form>x</form>y', 'form() xy'],
@@ -2428,6 +2452,28 @@ test('the parse waits at no <script> a <math> holds, which no one runs, and at o
     false,
   );
   assert.strictEqual(blocksParser(findById(source.document, 's')!, true), true);
+});
+
+test("what HTML's parser makes in an element of no namespace, or of one not SVG's or MathML's, is HTML's", () => {
+  // WPT's setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`
+  const root = createElement('root');
+  (root as Element & { namespace?: string }).namespace = '';
+  const [p] = parseFragment('<p><foo>x</foo></p>', false, root) as Element[];
+  appendChild(root, p);
+  assert.equal(namespaceOf(p), 'http://www.w3.org/1999/xhtml');
+  assert.equal(
+    namespaceOf(p.children[0] as Element),
+    'http://www.w3.org/1999/xhtml',
+  );
+  // and an `<html>` of another namespace is no `<html>` to the parser
+  const html = createElement('html');
+  (html as Element & { namespace?: string }).namespace =
+    'http://fake-namespace';
+  const kids = parseFragment('<body><p>', false, html) as Element[];
+  assert.deepEqual(
+    kids.map((kid) => kid.name),
+    ['p'],
+  );
 });
 
 test('what a script makes in a namespace is what it was made as, wherever it is put', () => {

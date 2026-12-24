@@ -1609,6 +1609,30 @@ test("a <picture>'s sources: a media that does not hold, a source after the <img
   assert.deepStrictEqual(asked, ['a.png', 'b.png', 'any.png', 'd.png']);
 });
 
+test('a broken image that renders its alt text takes no ratio from its width and height attributes', async () => {
+  // HTML 15.4.3 (WPT's img-aspect-ratio-alt-text): its box is its text's,
+  // where the attributes' ratio made one 420 wide 236 tall
+  const { node } = await render(
+    '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
+      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
+    500,
+    { onResource: () => null },
+  );
+  for (let i = 0; i < 20; i += 1) {
+    await act(() => new Promise((done) => setTimeout(done, 10)));
+  }
+  const doc = view(node);
+  const s = boxOf(doc, 's') as unknown as {
+    kind: string;
+    width: number;
+    height: number;
+  };
+  const n = boxOf(doc, 'n') as unknown as { height: number };
+  assert.equal(s.kind, 'block', 'its alt text');
+  assert.equal(s.width, 420);
+  assert.equal(s.height, n.height, "its text's height, not the ratio's");
+});
+
 test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
   // WPT's img-empty-alt-replaced, and HTML 15.4.2: one that says what it
   // is draws it, one that says nothing is a broken image's icon, as

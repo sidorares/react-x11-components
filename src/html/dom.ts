@@ -595,9 +595,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
       (name === 'svg' || name === 'math' ? rootNamespace(at, name) : undefined);
     if (namespace === SVG_NS) return svgPoint ? undefined : namespace;
     if (namespace === MATHML_NS) return mathPoint ? undefined : namespace;
-    if (namespace !== undefined) {
-      return namespace === HTML_NAMESPACE ? undefined : namespace;
-    }
+    // an element of any other namespace, or of none, holds what HTML's
+    // parser makes as HTML's: only an element the XML parser made, which
+    // says its namespace itself, is in its parent's (WPT's
+    // setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`)
+    if (namespace !== undefined) return undefined;
     // what broke out of a fragment's context still stands in it
     if (BREAKS_OUT.has(name)) return undefined;
   }
@@ -3092,12 +3094,27 @@ export class HtmlSource {
   }
 
   takeMade(): readonly ChildNode[] {
+    // what grew that no one asked for before this goes, or it is kept for
+    // the parse's life (`takeGrown` is asked first where it is told)
+    if (this._handler.grew.length) this._handler.grew = [];
     const made = this._made;
     if (!made?.length) return NO_NODES;
     this._made = [];
     this._handler.inserted = this._made;
     this._handler.replaced = this._replaced = [];
     return made;
+  }
+
+  /** The texts the parser flushed runs of characters into since `takeMade`
+   *  was last asked, a run a record, with what each held before and its
+   *  place among what `takeMade` hands over: ask it before `takeMade`. */
+  takeGrown(): readonly { text: Text; old: string; at: number }[] {
+    const grew = this._handler.grew;
+    // and the run being read ends with what reads it
+    this._handler.textRun = null;
+    if (!grew.length) return grew;
+    this._handler.grew = [];
+    return grew;
   }
 
   /** Note what the parser puts in the tree from here on, for `takeMade`,
@@ -3822,6 +3839,14 @@ class TreeHandler extends DomHandler {
    *  put there: what a step of a parse that waits for scripts made,
    *  which the page's mutation observers and custom elements hear of. */
   inserted: ChildNode[] | null = null;
+  /** The texts written on to while `inserted` is set, a run of characters
+   *  at a time, with their data before and how many nodes `inserted` held
+   *  then: HTML's "insert a character" flushes a run into a text that is
+   *  there by "replace data", which its observers hear (`takeGrown`). */
+  grew: { text: Text; old: string; at: number }[] = [];
+  /** The text the run of characters being read goes into, which any other
+   *  token ends (HTML 13.2.6.1, "flush pending text"): null between runs. */
+  textRun: Text | null = null;
   /** What the parser replaced a selectedcontent's children with, and where
    *  in `inserted` it did, for the page's observers (`takeReplaced`). */
   replaced: ParsedReplace[] | null = null;
@@ -3922,7 +3947,14 @@ class TreeHandler extends DomHandler {
       record.grown.push(last);
       record.grownSet.add(last);
     }
+    // and a run flushed into a text already there, for the page's observers
+    if (this.inserted && last instanceof Text && this.textRun !== last) {
+      this.grew.push({ text: last, old: last.data, at: this.inserted.length });
+    }
     super.ontext(data);
+    if (this.inserted) {
+      this.textRun = this.lastNode instanceof Text ? this.lastNode : null;
+    }
   }
 }
 
@@ -3976,6 +4008,10 @@ class Handler extends TreeHandler {
    *  last, which outlives its end on the stack, and until its own end tag
    *  turns another away and owns the controls that come. */
   form: Element | null = null;
+  /** Whether `form` is connected, which a form a fragment parse made is
+   *  not: only a connected one owns the controls the parser makes outside
+   *  it (HTML 13.2.6.1, "create an element for the token"; whatwg/html#12257). */
+  formConnected = true;
 
   /** The formatting elements of the parser's list that are open, which
    *  saves the list's every reconstruction a walk of the stack. */
@@ -4047,6 +4083,7 @@ class Handler extends TreeHandler {
     }
     if (
       this.form &&
+      this.formConnected &&
       (FORM_CONTROLS.has(name) || name === 'img') &&
       !isForeign(opened) &&
       (!this.tagStack.includes(this.form) ||
@@ -5795,6 +5832,10 @@ class DocumentParser extends Parser {
     this._holder = holder;
     this._contextual = true;
     self.cbs.form = form;
+    // the context's form owns them where it is in a document
+    let top: AnyNode | null = form;
+    while (top?.parent) top = top.parent;
+    self.cbs.formConnected = top instanceof DomDocument;
     if (holder === 'template') this._templateModes.push(IN_TEMPLATE);
     this._resetMode();
   }
@@ -5912,6 +5953,7 @@ class DocumentParser extends Parser {
 
   override onopentagend(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(false);
     self.startIndex = endIndex + 1;
@@ -5919,6 +5961,7 @@ class DocumentParser extends Parser {
 
   override onselfclosingtag(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(true);
     self.startIndex = endIndex + 1;
@@ -5974,6 +6017,7 @@ class DocumentParser extends Parser {
   override onclosetag(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
     const name = self.readTagName(start, endIndex);
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // the script this pops first, if any, is the one it ends
@@ -6132,6 +6176,7 @@ class DocumentParser extends Parser {
 
   override ondeclaration(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // a fragment with nothing in it yet is a document from its doctype on
     if (this._fragment && this._mode === IN_BODY && this._atStart()) {
@@ -6680,7 +6725,10 @@ class DocumentParser extends Parser {
         if (cbs.form && !this._inTemplate()) return;
         this._closeParagraph();
         this._insert(name, attribs);
-        if (!this._inTemplate()) cbs.form = this._current();
+        if (!this._inTemplate()) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         return;
       case 'li':
       case 'dd':
@@ -6975,7 +7023,10 @@ class DocumentParser extends Parser {
         const template = this._inTemplate();
         if (cbs.form && !template) return true;
         this._insert(name, attribs);
-        if (!template) cbs.form = this._current();
+        if (!template) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         this._pop();
         return true;
       }
@@ -8179,7 +8230,7 @@ export function parseFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
       namespaceOf(context) !== HTML_NAMESPACE,
     );
@@ -8375,7 +8426,7 @@ export function streamingFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
       namespaceOf(context) !== HTML_NAMESPACE,
     );
@@ -8408,6 +8459,19 @@ export function streamingFragment(
 
 /** The nearest `<form>` at or around an element, which `innerHTML` reads with
  *  the form pointer on (HTML 13.4). */
+/** Whether an element is in a namespace of its own, or none, and not
+ *  HTML's, SVG's or MathML's: as a fragment's context it is no element the
+ *  parser knows by its name, an `<html>` of another namespace among them. */
+function otherNamespace(el: Element): boolean {
+  const said = el.namespace;
+  return (
+    said !== undefined &&
+    said !== HTML_NAMESPACE &&
+    said !== SVG_NS &&
+    said !== MATHML_NS
+  );
+}
+
 function formAround(context: Element): Element | null {
   for (let at: ParentNode | null = context; at; at = at.parent) {
     if (at instanceof Element && at.name === 'form') return at;
