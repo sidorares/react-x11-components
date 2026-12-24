@@ -2875,6 +2875,10 @@ an option walk and choose (`pickerKey`, from the stops' `keyDown`), and a
 picker that shuts with the focus in it gives it back to its select. The
 option has no stop yet as the picker opens, so the focus is owed to it
 (`FormsOptions.focus`, as a dialog's is) until the boxes mount one.
+**A press on the picker itself, and not on an option in it, shuts nothing**
+(`pressableAt`'s `inside`, through `pseudoAtPoint`'s `'picker'`): the picker
+box is generated from the select, so the point is the select's, and its
+release toggled the picker as a press on the button does.
 **An auto popover or a dialog a page shows shuts the picker that is down**
 (HTML's "hide all popovers until", which a customizable select's picker is
 one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
