@@ -21951,13 +21951,14 @@ export function installDom(
       if (typeof url === 'symbol') {
         throw new TypeError('Cannot convert a Symbol value to a string');
       }
-      // against the frame's address, not the page's: `?1` on a blank
-      // frame is that blank's query, as a browser resolves a frame's
-      // `location` — and encoding-parsed, in the encoding of the document
-      // whose script sets it, the entry settings object's (HTML 7.2.4)
+      // relative to the entry settings object, the document whose script
+      // sets it, and encoding-parsed in its encoding (HTML 7.2.4): against
+      // the frame's own address, `resources/redirect.py` from a frame at
+      // `/common/blank.html` went to `/common/resources/` (WPT's
+      // redirect-to-about, multiple-globals/context-for-location)
       let href: string;
       try {
-        href = encodingParse(str(url), at(), document);
+        href = encodingParse(str(url), str(document.baseURI), document);
       } catch {
         href = String(call('resolve', str(url)));
       }
