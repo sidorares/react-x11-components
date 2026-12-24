@@ -693,6 +693,7 @@ import {
   svgDraws,
   topLayerBoxes,
 } from './paint.js';
+import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
@@ -30823,6 +30824,32 @@ const TABLE_PARTS_UNHIT = new Set([
 ]);
 
 /** The deepest element box containing a document-space point. */
+/** Whether a point in a box's border box is in a corner its radii round
+ *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
+ *  hit testing asks. A corner of another shape is taken as round. */
+function outsideCorners(box: Box, x: number, y: number): boolean {
+  const corners = boxCorners(box.style, box.width, box.height);
+  if (!corners) return false;
+  const lx = x - box.x;
+  const ly = y - box.y;
+  const w = box.width;
+  const h = box.height;
+  // each corner's centre and radii, from the top left round
+  const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
+    if (rx <= 0 || ry <= 0) return false;
+    const dx = (lx - cx) / rx;
+    const dy = (ly - cy) / ry;
+    return dx * dx + dy * dy > 1;
+  };
+  const [x0, x1, x2, x3] = corners.x;
+  const [y0, y1, y2, y3] = corners.y;
+  if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
+  if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
+  if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
+  if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  return false;
+}
+
 function deepestAt(
   tree: BoxTree,
   x: number,
@@ -31149,7 +31176,9 @@ function deepestAt(
         x < child.x + child.width &&
         y >= child.y &&
         y < child.y + child.height;
-    const own = inside && hasRect(child);
+    // and not in a corner its `border-radius` rounds off, which neither
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
+    const own = inside && hasRect(child) && !outsideCorners(child, x, y);
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
