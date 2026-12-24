@@ -11738,9 +11738,6 @@ export function installDom(
     readsAttributes = false,
     Proto: Any = NodeList,
   ): Any => listMade(Proto, [], read, readsAttributes, null);
-  /** An `HTMLCollection` that holds what it was made with. */
-  const collection = (items: Any[]): Any =>
-    listMade(HTMLCollection, items, null, false, NAMED);
   /** An `HTMLCollection` that holds what `read` answers now. */
   const liveCollection = (
     read: () => Any[],
@@ -70108,6 +70105,14 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** Of what a name finds in a document, what the window answers by it as
+   *  elements: a frame only where its id is the name. */
+  const namedElements = (found: Any[], key: string): Any[] =>
+    found.filter(
+      (el) =>
+        !(el.localName === 'iframe' || el.localName === 'frame') ||
+        el.id === key,
+    );
   /** What `childTargetNames` answered, for the task it was asked in: a
    *  name a frame's window set comes from another realm, which moves no
    *  count of this one's. */
@@ -70190,13 +70195,17 @@ export function installDom(
       // a frame is a name only as a navigable's target name: one that holds
       // none, as in a document its frame was taken out of, is no name of
       // the window's, but where its id is the name
-      const elements = found.filter(
-        (el) =>
-          !(el.localName === 'iframe' || el.localName === 'frame') ||
-          el.id === key,
-      );
+      const elements = namedElements(found, key);
       if (!elements.length) return undefined;
-      return elements.length === 1 ? elements[0] : collection(elements);
+      if (elements.length === 1) return elements[0];
+      // and more than one is a collection that stays live, as the page holds
+      // it, its document's tree as it changes (HTML 7.2.3.3; WPT's
+      // live-collection)
+      return liveCollection(() => {
+        const at = docOf();
+        if (!at) return [];
+        return namedElements(idList(call('named', key, at._id)).map(wrap), key);
+      }, true);
     };
     // what these touch runs for every name a script looks up that the window
     // has not got, another origin's among them, so the builtins are this
