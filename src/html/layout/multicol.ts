@@ -2054,6 +2054,50 @@ function linesAbout(groups: Group[], i: number): number[] {
 }
 
 /**
+ * The least height balanced columns can be where forced breaks part the
+ * strip: each run between two of them takes whole columns of its own, so
+ * the columns are no shorter than the least height at which the runs fit
+ * in as many columns as there are (WPT's css-multicol/multicol-fill-
+ * balance-025). Started from the strip over the count alone, the balancing
+ * stepped past it.
+ */
+function forcedLeast(
+  groups: Group[],
+  from: number,
+  strip: number,
+  count: number,
+): number {
+  const at: number[] = [];
+  for (let i = 1; i < groups.length; i += 1) {
+    const forced = groups[i].forced;
+    if (forced !== undefined) at.push(Math.min(forced, groups[i].top));
+  }
+  if (!at.length) return 0;
+  const runs: number[] = [];
+  let start = from;
+  for (const y of at.sort((a, b) => a - b)) {
+    runs.push(Math.max(0, y - start));
+    start = y;
+  }
+  runs.push(Math.max(0, from + strip - start));
+  if (runs.length > count) return 0;
+  const fits = (h: number): boolean => {
+    let used = 0;
+    for (const run of runs) used += Math.max(1, Math.ceil(run / h - 1e-9));
+    return used <= count;
+  };
+  // the least of the heights at which some run fills whole columns
+  let least = Infinity;
+  for (const run of runs) {
+    for (let k = 1; k <= count; k += 1) {
+      const h = run / k;
+      if (h > 0 && h < least && fits(h)) least = h;
+    }
+  }
+  return Number.isFinite(least) ? least : 0;
+}
+
+/**
  * The tallest thing in the strip no break may fall inside, which a column
  * is no shorter than: a box that goes whole, a line, and the lines of a
  * block that `orphans` keeps together at its start and `widows` at its end
@@ -2560,7 +2604,11 @@ export function layoutColumns(
     // in, until the columns there are hold it all
     height = Math.min(
       limit,
-      Math.max(strip / columns.count, tallestOf(groups)),
+      Math.max(
+        strip / columns.count,
+        tallestOf(groups),
+        forcedLeast(groups, from, strip, columns.count),
+      ),
     );
     filled = fill(groups, from, height, height >= limit, clones?.edges);
     for (let pass = 0; pass < 4096; pass += 1) {
