@@ -230,7 +230,9 @@ code, kbd, listing, plaintext, pre, samp, textarea, tt, xmp {
   text-autospace: no-autospace;
 }
 
-b, strong { font-weight: bold; }
+/* bolder than what holds it (HTML 15.3.4): a \`<b>\` in a \`<b>\` is bolder
+   again, and one in thin text is normal weight */
+b, strong { font-weight: bolder; }
 i, em, cite, var, dfn, address { font-style: italic; }
 u, ins { text-decoration: underline; }
 s, strike, del { text-decoration: line-through; }
