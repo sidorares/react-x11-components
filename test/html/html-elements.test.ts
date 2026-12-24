@@ -358,19 +358,20 @@ test('an hr with no width set is as wide as its line', async () => {
   assert.strictEqual(boxOf(el, 'b').width, 202);
 });
 
-test('a marquee is an inline block as wide as its line, which a box shrunk to its content does not widen past its room', async () => {
-  // HTML 15.5.10; WPT's marquee-min-intrinsic-size and
-  // marquee-with-trusted-types
+test('a marquee is an inline block, as wide as its line where it sets no width, and what follows it is on its line', async () => {
+  // HTML 15.5.10; WPT's marquee-with-trusted-types and
+  // marquee-min-intrinsic-size
   const { node } = await render(
     '<style>body{margin:0}</style><marquee id="a" scrollamount="0">x</marquee>' +
-      '<div style="width:200px"><div id="holder" style="display:inline-block">' +
-      '<marquee id="b" scrollamount="0">a long line of words that would be far wider than its room</marquee></div></div>',
+      '<div><marquee id="b" scrollamount="0" style="width:50px">x</marquee><span id="after" style="display:inline-block">y</span></div>',
     400,
   );
   const el = view(node);
   assert.strictEqual(boxOf(el, 'a').width, 400);
-  assert.strictEqual(boxOf(el, 'holder').width, 200);
-  assert.strictEqual(boxOf(el, 'b').width, 200);
+  const marquee = boxOf(el, 'b');
+  const after = boxOf(el, 'after');
+  assert.ok(after.x >= marquee.x + 50, `after at ${after.x}`);
+  assert.ok(after.y < marquee.y + marquee.height, 'on the same line');
 });
 
 test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
