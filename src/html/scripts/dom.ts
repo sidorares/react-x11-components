@@ -1123,6 +1123,14 @@ export function installDom(
   /** The window a message posted now is from: this realm's, but where a
    *  frame's handler runs (`HANDLER_WINDOWS`). */
   let incumbentWindow: Any = null;
+  /** The frame's document, of no realm of its own, whose script runs here
+   *  now (`__frameScript`, `runInFrame`): the entry settings object's
+   *  document, which a URL a script hands a `Location` resolves against. */
+  let entryFrameDocument: Any = null;
+  /** The document of the entry settings object (HTML 8.1.3.4): this
+   *  realm's, but where a frame's script or handler runs here. */
+  const entryDocument = (): Any =>
+    entryFrameDocument ?? incumbentWindow?.document ?? document;
   /** Whether this realm is a dedicated worker's, whose errors its `Worker`
    *  hears (`__becomeWorker`). */
   let workerRealm = false;
@@ -20917,6 +20925,8 @@ export function installDom(
   const runInFrame = (doc: Any, code: string): Any => {
     const win = windowOfDocument(doc);
     if (!win) return undefined;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       return new NativeFunction(
         'window',
@@ -20945,6 +20955,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return undefined;
+    } finally {
+      entryFrameDocument = was;
     }
   };
   /** The window that sent each frame where it is, by the frame's name. */
@@ -22454,13 +22466,15 @@ export function installDom(
       if (typeof url === 'symbol') {
         throw new TypeError('Cannot convert a Symbol value to a string');
       }
-      // against the frame's address, not the page's: `?1` on a blank
-      // frame is that blank's query, as a browser resolves a frame's
-      // `location` — and encoding-parsed, in the encoding of the document
-      // whose script sets it, the entry settings object's (HTML 7.2.4)
+      // relative to the entry settings object, the document whose script
+      // sets it, and encoding-parsed in its encoding (HTML 7.2.4): against
+      // the frame's own address, `resources/redirect.py` from a frame at
+      // `/common/blank.html` went to `/common/resources/` (WPT's
+      // redirect-to-about, multiple-globals/context-for-location)
       let href: string;
       try {
-        href = encodingParse(str(url), at(), document);
+        const entry = entryDocument();
+        href = encodingParse(str(url), str(entry.baseURI), entry);
       } catch {
         href = String(call('resolve', str(url)));
       }
@@ -75096,6 +75110,8 @@ export function installDom(
     const win = windowOfDocument(doc);
     if (!win) return false;
     const own = FRAME_OWN;
+    const was = entryFrameDocument;
+    entryFrameDocument = doc;
     try {
       new NativeFunction(
         'window',
@@ -75120,6 +75136,8 @@ export function installDom(
     } catch (error) {
       report(error);
       return false;
+    } finally {
+      entryFrameDocument = was;
     }
   });
 
