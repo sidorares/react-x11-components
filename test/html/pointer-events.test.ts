@@ -792,3 +792,20 @@ test('an access key’s chord clicks its element as the keyboard does, at no poi
   await p.step();
   assert.deepEqual(p.log, ['click true -1 0 0 0']);
 });
+
+test("a disabled customizable drop-down's picker does not open on a press", async () => {
+  // its button is the document's to draw, and its press opened the picker
+  // whatever (WPT's select-disabled)
+  const p = await page(
+    '<style>body{margin:0}select{appearance:base-select;width:120px;height:40px}</style>' +
+      '<select id="s" disabled><option>one</option><option>two</option></select><script>' +
+      'const s = document.getElementById("s");' +
+      'document.addEventListener("pointerup", () => setTimeout(() => console.log("open " + s.matches(":open")), 50));' +
+      '</script>',
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  for (let i = 0; i < 20 && !p.log.length; i++) await p.step();
+  assert.deepEqual(p.log, ['open false']);
+});
