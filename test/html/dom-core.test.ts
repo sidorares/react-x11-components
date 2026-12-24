@@ -330,6 +330,27 @@ test('a range counts a processing instruction’s data, and surrounds nothing in
   assert.deepEqual(out, [4, 'IndexSizeError', 'HierarchyRequestError']);
 });
 
+test('a processing instruction’s target is an XML Name, and its data has no ?>', async () => {
+  const out = await inPage(
+    `var made = function (t, d) {
+       try { document.createProcessingInstruction(t, d); return 'made'; }
+       catch (e) { return e.name; }
+     };
+     return [made('-A', 'x'), made('0A', 'x'), made('A B', 'x'), made('\\u00b7A', 'x'),
+       made('A', '?>'), made('xml:fail', 'x'), made('A\\u00b7A', 'x'), made('_0', 'x')];`,
+  );
+  assert.deepEqual(out, [
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'made',
+    'made',
+    'made',
+  ]);
+});
+
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
   // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
   const out = await inPage(
@@ -386,6 +407,16 @@ test('a document made by a script is at about:blank', async () => {
        document.URL === 'about:blank'];`,
   );
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
+});
+
+test('new Document() is an XML document whose interface is Document, and no XMLDocument', async () => {
+  const out = await inPage(
+    `var d = new Document();
+     return [d instanceof XMLDocument, Object.getPrototypeOf(d) === Document.prototype,
+       d.contentType, d.createElement('DIV').localName,
+       document.implementation.createDocument(null, 'x') instanceof XMLDocument];`,
+  );
+  assert.deepEqual(out, [false, true, 'application/xml', 'DIV', true]);
 });
 
 test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
@@ -1387,6 +1418,39 @@ test('a <base> whose URL is data: or javascript: is none, and the document’s o
   );
   const page = 'https://example.test/blah';
   assert.deepEqual(out, [page, page, 'https://example.com/blah']);
+});
+
+test('a document’s clone is at its URL, with its base URL where it has no <base>, and only an HTML <base> counts', async () => {
+  const out = await inPage(
+    `var B = 'http://example.com/foo/bar';
+     var d = new DOMParser().parseFromString('<!DOCTYPE html><base href="' + B + '">', 'text/html');
+     var shallow = d.cloneNode(false);
+     d.querySelector('base').remove();
+     var rel = new DOMParser().parseFromString('<!DOCTYPE html><base href="sub/">', 'text/html');
+     var sub = new URL('sub/', rel.URL).href;
+     var xml = new DOMParser().parseFromString('<root><base href="' + B + '"/></root>', 'application/xml');
+     var blank = document.implementation.createHTMLDocument('');
+     var inserted = shallow.cloneNode(false);
+     var base = inserted.createElement('base');
+     base.setAttribute('href', 'http://example.org/other/');
+     inserted.appendChild(base);
+     return [
+       shallow.URL === d.URL, shallow.baseURI === B,
+       rel.cloneNode(true).baseURI === sub, rel.cloneNode(false).baseURI === sub,
+       xml.baseURI === xml.URL, xml.cloneNode(true).baseURI === xml.URL,
+       blank.cloneNode(false).baseURI, inserted.baseURI,
+     ];`,
+  );
+  assert.deepEqual(out, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    'about:blank',
+    'http://example.org/other/',
+  ]);
 });
 
 test('an element named for a property of Object.prototype is an element like any', async () => {
