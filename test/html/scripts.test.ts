@@ -4754,6 +4754,25 @@ test('registerProtocolHandler checks the scheme, then the %s, then the URL, and 
   );
 });
 
+test("registerProtocolHandler and unregisterProtocolHandler are a secure context's alone", async () => {
+  // WPT's the-navigator-object/secure_context: Navigator's `[SecureContext]`
+  // operations were there over http too
+  const probe =
+    '<p id="out"></p><script>document.getElementById("out").textContent =' +
+    ' ["registerProtocolHandler" in navigator, "unregisterProtocolHandler" in navigator,' +
+    ' isSecureContext].join(" ");</script>';
+  const insecure = await hosted(probe, {
+    url: 'http://insecure.test/page.html',
+  });
+  assert.equal(
+    await settled(insecure, 'out', (t) => t !== ''),
+    'false false false',
+  );
+  cleanup();
+  const secure = await hosted(probe);
+  assert.equal(await settled(secure, 'out', (t) => t !== ''), 'true true true');
+});
+
 test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
   // WPT's navigator/007 and 008.worker: as own data properties, an
   // assignment changed what every script read after it

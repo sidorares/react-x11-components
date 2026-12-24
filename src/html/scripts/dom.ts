@@ -68224,10 +68224,37 @@ export function installDom(
     }
     placeStorage();
   };
+  /** `registerProtocolHandler` and `unregisterProtocolHandler`, Navigator's
+   *  `[SecureContext]` operations (HTML 8.9.1.3): where each was defined,
+   *  taken the first time, and put back only in a secure context. */
+  let protocolMethods: [Any, string, PropertyDescriptor][] | null = null;
+  const placeProtocolHandlers = (secure: boolean): void => {
+    if (!protocolMethods) {
+      protocolMethods = [];
+      const proto = Object.getPrototypeOf(navigator);
+      for (const name of [
+        'registerProtocolHandler',
+        'unregisterProtocolHandler',
+      ]) {
+        for (const on of [proto, navigator]) {
+          const d = Object.getOwnPropertyDescriptor(on, name);
+          if (d) {
+            protocolMethods.push([on, name, d]);
+            break;
+          }
+        }
+      }
+    }
+    for (const [on, name, d] of protocolMethods) {
+      delete on[name];
+      if (secure) Object.defineProperty(on, name, d);
+    }
+  };
   /** What only a secure context has, which a worker asks again of its own
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
+    placeProtocolHandlers(secure);
     locksSecure = secure;
     placeLocks();
     UI_EVENTS.secure(secure);
