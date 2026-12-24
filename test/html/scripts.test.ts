@@ -8521,6 +8521,28 @@ test('URL.parse is the constructor answering null where it would throw, as URL.c
   );
 });
 
+test("a run of characters a frame's parser flushes into a text already there is told as replace data", async () => {
+  // HTML 13.2.6.1, "insert a character" (WPT's
+  // parser-text-node-coalescing-and-mutations)
+  const doc = await hosted(
+    '<p id=out></p><iframe id=f></iframe><script>' +
+      'var d = document.getElementById("f").contentDocument; d.open(); d.write("<!DOCTYPE html><div id=t>");' +
+      'var t = d.getElementById("t"), recs = [];' +
+      'var o = new MutationObserver(function (l) { recs.push.apply(recs, l); });' +
+      'o.observe(t, {childList: true, characterData: true, characterDataOldValue: true, subtree: true});' +
+      // an ignored end tag flushes the run before it, as a write's end does
+      'd.write("one"); d.write(" two</span> three"); d.write(" four</div>"); d.close();' +
+      'recs.push.apply(recs, o.takeRecords());' +
+      'document.getElementById("out").textContent = recs.map(function (r) { return r.type + ":" + r.oldValue; }).join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'childList:null|characterData:one|characterData:one two|characterData:one two three',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
