@@ -208,6 +208,21 @@ test('a colour run past its ends is clipped, and currentColor runs as the colour
     'rgb(77, 50, 0)',
   ]);
 });
+test('a colour change starts no transition of a property whose value is currentColor before and after', async () => {
+  // CSS Color 4, 4.5: such a property's computed value is `currentColor`
+  // both times, and a transition runs on computed values, though the colour
+  // it is drawn in moved (WPT's css-transitions/currentcolor-animation-001)
+  const out = await inPage(
+    `var cs = getComputedStyle(e);
+     e.style.color = 'red';
+     e.style.backgroundColor = 'currentcolor';
+     cs.backgroundColor;
+     e.style.transition = 'background-color linear 50s -10s';
+     e.style.color = 'blue';
+     return [cs.backgroundColor, e.getAnimations().length];`,
+  );
+  assert.deepEqual(out, ['rgb(0, 0, 255)', 0]);
+});
 
 test('an element an effect no longer targets reads its own style at once', async () => {
   const out = await inPage(
