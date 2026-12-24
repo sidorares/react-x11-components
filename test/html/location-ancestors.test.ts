@@ -46,3 +46,29 @@ test("a frame's location lists the origins around it, an iframe's no-referrer hi
     true,
   ]);
 });
+
+test("an iframe's referrerpolicy is read as its navigation began, whatever it is set to before the document comes", async () => {
+  // HTML 7.4.2.2, "beginning navigation", step 16 (WPT's
+  // location-ancestor-origins-referrerpolicy-snapshot)
+  const page = await scriptedPage(
+    `<script>
+      var r = [], left = 2;
+      var done = function () { if (--left === 0) console.log("out " + JSON.stringify(r)); };
+      var hid = document.createElement("iframe");
+      hid.referrerPolicy = "no-referrer";
+      hid.srcdoc = "<p>hid</p>";
+      hid.onload = function () { r[0] = Array.from(hid.contentWindow.location.ancestorOrigins); done(); };
+      document.body.append(hid);
+      hid.referrerPolicy = "";
+      var shown = document.createElement("iframe");
+      shown.srcdoc = "<p>shown</p>";
+      shown.onload = function () { r[1] = Array.from(shown.contentWindow.location.ancestorOrigins); done(); };
+      document.body.append(shown);
+      shown.referrerPolicy = "no-referrer";
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as string[][];
+  page.result.unmount();
+  assert.deepEqual(out[0], ['null']);
+  assert.notDeepEqual(out[1], ['null']);
+});

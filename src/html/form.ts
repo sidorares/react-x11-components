@@ -114,6 +114,9 @@ export interface SubmittedEntry {
   name: string;
   value: string;
   file: boolean;
+  /** A file the page made, which no control chose: what goes in its part,
+   *  where no file a control chose has its name. */
+  made?: HtmlFile;
 }
 
 // --- which controls, in which form ---------------------------------------------
@@ -822,7 +825,20 @@ export function controlValue(
     case 'url':
       return stripped(raw.replace(/[\r\n]/g, ''));
     case 'number':
-      return FLOAT.test(raw) ? raw : '';
+      if (FLOAT.test(raw)) return raw;
+      // what the user typed that a number parses from though it is no
+      // valid floating-point number, a `1.`, is the number it parses to,
+      // as Chromium and Gecko convert it (HTML 4.10.5.1.12's "convert a
+      // string to a number" being the user agent's to make of input);
+      // what a script set is sanitized away
+      if (
+        typed !== undefined &&
+        !SET_BY_SCRIPT.has(el) &&
+        /^-?\d+\.$/.test(raw)
+      ) {
+        return String(Number(raw));
+      }
+      return '';
     case 'range': {
       const value = rangeValue(el, raw);
       // what its `max` took from it stays taken, as a browser has it, whose
@@ -1110,8 +1126,11 @@ function madeByScript(
   own: readonly Entry[],
 ): Entry[] {
   const files = own.filter((e) => e.file && e.chosen);
-  return entries.map(({ name, value, file }) => {
+  return entries.map(({ name, value, file, made }) => {
     if (!file) return { name, value, file: false };
+    // a file the page made — a custom element's `setFormValue` — is its
+    // own, its type and its bytes
+    if (made) return { name, value, file: true, chosen: made };
     const at = files.findIndex((e) => e.value === value);
     const chosen = at < 0 ? undefined : files.splice(at, 1)[0].chosen;
     return { name, value, file: true, chosen };
@@ -1383,6 +1402,14 @@ function enctypeOf(raw: string | undefined): FormEnctype {
     : 'application/x-www-form-urlencoded';
 }
 
+/** A target as HTML's "get an element's target" ends (4.6.5, step 3): one
+ *  that holds an ASCII tab or newline and a `<` is `_blank`, since it is
+ *  markup a page left open for a name to read on to (WPT's
+ *  dangling-markup-window-name). */
+export function targetChecked(target: string): string {
+  return /[\t\n\r]/.test(target) && target.includes('<') ? '_blank' : target;
+}
+
 /** The first `<base target>` in the document, or empty. */
 function baseTarget(root: AnyNode): string {
   for (const el of elementsIn(root, NON_RENDERED)) {
@@ -1427,7 +1454,9 @@ export function formSubmission(
       )
     : documentUrl;
   const enctype = enctypeOf(pick('formenctype', 'enctype'));
-  const target = pick('formtarget', 'target') ?? baseTarget(rootOf(form));
+  const target = targetChecked(
+    pick('formtarget', 'target') ?? baseTarget(rootOf(form)),
+  );
 
   const encoding = formEncoding(form, context.encoding);
   const own = entriesOf(form, submitter, context.live, context.point, encoding);
@@ -1703,7 +1732,8 @@ export function constraintErrors(
       !isMultiple(el) &&
       selected.length === 1 &&
       selected[0] === optionElements(el)[0] &&
-      selected[0].parent === el &&
+      // in no optgroup, whatever it is wrapped in (whatwg/html#12892)
+      !optionPlace(selected[0]).optgroup &&
       optionValue(selected[0]) === '';
     return !selected.length || placeholder
       ? wrong('valueMissing', 'Please select an item in the list.')
@@ -1739,7 +1769,16 @@ export function constraintErrors(
     typed.trim() &&
     !value
   ) {
-    return wrong('badInput', 'Please enter a number.');
+    // and missing where it is required: its value is empty (HTML
+    // 4.10.5.3.4), whatever the user typed
+    out.push({ flag: 'badInput', message: 'Please enter a number.' });
+    if (required && !isDisabled(el) && attr(el, 'readonly') === undefined) {
+      out.push({
+        flag: 'valueMissing',
+        message: 'Please fill out this field.',
+      });
+    }
+    return out;
   }
   if (!value) {
     return required && !isDisabled(el) && attr(el, 'readonly') === undefined

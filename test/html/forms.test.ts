@@ -6155,6 +6155,45 @@ test("a field the page left its look draws no background an animation gives it, 
   }
 });
 
+test("new FormData takes a form of a same-origin frame's own realm", async () => {
+  // a frame whose document runs scripts has a realm of its own, whose
+  // HTMLFormElement no class of the page's knows; the frame's realm makes
+  // the list. It threw a TypeError (WPT's form-data-set-usv)
+  const page = await scriptedPage(
+    '<iframe id="f" srcdoc="<form><input name=a value=1><input name=b value=two></form><script>window.ready = 1</script>"></iframe>' +
+      '<script>f.onload = () => {' +
+      '  let r;' +
+      '  try {' +
+      '    const data = new FormData(f.contentWindow.document.querySelector("form"));' +
+      '    r = [...data].map(([n, v]) => n + "=" + v).join("&");' +
+      '  } catch (e) { r = "threw " + e.name; }' +
+      '  console.log("R " + r);' +
+      '};</script>',
+  );
+  assert.strictEqual(await page.until('R'), 'a=1&b=two');
+});
+
+test("showPicker() in a frame of another origin is refused, but for a file's and a colour's", async () => {
+  // HTML 4.10.5.4 and 4.10.7 (WPT's show-picker-cross-origin-iframe): before
+  // the gesture is asked about. Every one of them asked for the gesture
+  const page = await scriptedPage(
+    '<iframe sandbox="allow-scripts" srcdoc="<script>' +
+      'const r = [];' +
+      "for (const t of ['text', 'date', 'file', 'color']) {" +
+      "  const i = document.createElement('input'); i.type = t;" +
+      "  try { i.showPicker(); } catch (e) { r.push(t + ':' + e.name); }" +
+      '}' +
+      "try { document.createElement('select').showPicker(); } catch (e) { r.push('select:' + e.name); }" +
+      "parent.postMessage(r.join(','), '*');" +
+      '</script>"></iframe>' +
+      '<script>onmessage = (e) => console.log("R " + e.data);</script>',
+  );
+  assert.strictEqual(
+    await page.until('R'),
+    'text:SecurityError,date:SecurityError,file:NotAllowedError,color:NotAllowedError,select:SecurityError',
+  );
+});
+
 test("an option is :checked by its selectedness: a list box's first is not, and a drop-down's first in a <div> is", async () => {
   // WPT's customizable-select/select-size-multiple-new-content: css-select
   // took the first of a select's own children wherever it has no
