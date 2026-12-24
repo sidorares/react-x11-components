@@ -16038,6 +16038,27 @@ test("a slot's fallback has no computed style while the slot is assigned somethi
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '["","block"]');
 });
 
+test('what an <audio> or a <video> holds has no computed style and draws nothing: their shadow trees have no slot', async () => {
+  // HTML 15.5.11 (WPT's html/rendering/widgets/shadow-dom): it had both,
+  // and an <audio controls> drew its child
+  const doc = await hosted(
+    '<p id="out"></p><audio id="a" controls></audio><video id="v"></video>' +
+      '<div id="d"></div><script>' +
+      'const got = [];' +
+      'for (const id of ["a", "v", "d"]) {' +
+      '  const c = document.getElementById(id).appendChild(document.createElement("span"));' +
+      '  c.textContent = "x";' +
+      '  got.push(getComputedStyle(c).length > 0, c.getClientRects().length);' +
+      '}' +
+      'document.getElementById("out").textContent = JSON.stringify(got);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '[false,0,false,0,true,1]',
+  );
+});
+
 test('popovers show and hide as their kind has them: auto ones nested or closing the others, manual ones alone, hints under them, with beforetoggle and toggle', async () => {
   const doc = await hosted(
     '<div id="a" popover>A<div id="a-child" popover>child</div></div>' +

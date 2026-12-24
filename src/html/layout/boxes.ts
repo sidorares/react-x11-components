@@ -50,7 +50,7 @@ import {
   placeholderSize,
   mediaCues,
 } from '../dom.js';
-import { XML_DOCUMENTS } from '../dom.js';
+import { XML_DOCUMENTS, isForeign } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
@@ -5779,7 +5779,11 @@ class Builder {
       }
       this._pseudo(el, 'before', style, box);
       if (brokenAlt) this._textNode(brokenAlt, box, style, el);
-      else this._children(el, box, style, childInFlex, el, key);
+      // an `<audio>`'s shadow tree has no slot, so nothing it holds is
+      // drawn (HTML 15.5.11): its controls, where it shows them, are all
+      else if (tag !== 'audio' || isForeign(el)) {
+        this._children(el, box, style, childInFlex, el, key);
+      }
       this._pseudo(el, 'after', style, box);
       this._scrollButtons(el, style, into);
       this._scrollMarkers(el, style, box, into);
