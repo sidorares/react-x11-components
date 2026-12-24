@@ -3553,6 +3553,10 @@ sends its target frame to a `javascript:` URL goes to the link's `href`,
 and **anything new that starts a navigation of a session to another
 document counts in `leftFor`**, as `navigateTo` does. Another `javascript:`
 URL takes no place: a form's and a link's, one after the other, both run.
+**An `<iframe srcdoc>` has no first `javascript:` URL**: its srcdoc is what
+it shows, and its `src` waits until the attribute goes (HTML 4.8.5). Sent
+at insertion, the URL's script ran before the srcdoc document came in
+(WPT's iframe_javascript_url_remove_srcdoc).
 
 **What arrives late is answered by what it changes.** A stylesheet the head
 links to, or one it imports, holds the first rendering until it is in

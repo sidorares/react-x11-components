@@ -31703,6 +31703,30 @@ test("a frame's first javascript: URL runs with the frame for its frameElement, 
   );
 });
 
+test("an iframe's javascript: src waits while it has a srcdoc, and runs in a task once the srcdoc is taken away", async () => {
+  // HTML 4.8.5: the srcdoc is what an iframe with one shows, and its `src`
+  // is not navigated to (WPT's iframe_javascript_url_remove_srcdoc)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>window.ran = false;</script>' +
+      '<iframe srcdoc="srcdoc" src="javascript:void (parent.ran = true)"></iframe><script>' +
+      'onload = function () {' +
+      '  var r = [String(ran)];' +
+      '  document.querySelector("iframe").removeAttribute("srcdoc");' +
+      '  r.push(String(ran));' +
+      '  setTimeout(function () { r.push(String(ran)); document.getElementById("out").textContent = r.join("|"); }, 200);' +
+      '};</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false|false|true',
+    logs.join('\n'),
+  );
+});
+
 test('a step back from the page takes a frame whose documents run in realms of their own back to the one it showed before its src changed, which unloads the one it leaves', async () => {
   // WPT's beforeunload-on-history-back: the frame's push is a step of the
   // joint history the page keeps no session of the frame's for, and a step
