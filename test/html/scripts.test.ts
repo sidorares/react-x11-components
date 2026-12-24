@@ -23992,6 +23992,30 @@ test('a media query list hears a change only where its answer moved, through eac
   );
 });
 
+test('media query lists hear their changes in the order they were made, whatever order their listeners were added in', async () => {
+  // HTML 8.1.7.3; WPT's cssom-view/MediaQueryList-addListener-removeListener
+  const doc = await hosted(
+    '<style>body{margin:0}iframe{display:block;border:0;width:200px;height:100px}</style>' +
+      '<iframe id="f"></iframe><p id="heard"></p><script>' +
+      'var f = document.getElementById("f"), w = f.contentWindow, heard = [];' +
+      'var one = w.matchMedia("(min-width: 250px)"), two = w.matchMedia("(min-width: 250px)");' +
+      'two.addListener(function () { heard.push("two"); });' +
+      'one.addListener(function () { heard.push("one"); });' +
+      'setTimeout(function () {' +
+      '  f.style.width = "300px";' +
+      '  w.requestAnimationFrame(function () { setTimeout(function () {' +
+      '    document.getElementById("heard").textContent = heard.join("|") + "|done";' +
+      '  }, 0); });' +
+      '}, 30);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'heard', (t) => t.endsWith('done')),
+    'one|two|done',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a form whose target names a frame posts into the frame, and the tab stays where it is', async () => {
   // Facebook's pixel: a hidden form posting into a frame inside it, named
   // as the form's target, submitted once the frame has loaded, and taken
