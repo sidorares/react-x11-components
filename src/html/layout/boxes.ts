@@ -52,7 +52,7 @@ import {
   placeholderSize,
   mediaCues,
 } from '../dom.js';
-import { XML_DOCUMENTS, isForeign } from '../dom.js';
+import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { optionShown, selectedOptions } from '../form.js';
