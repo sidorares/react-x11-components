@@ -30,6 +30,21 @@ async function inPage(code: string): Promise<unknown> {
   return out;
 }
 
+/** What an async function of the page's comes to, through JSON. */
+async function laterInPage(code: string): Promise<unknown> {
+  const page = await scriptedPage(
+    `<div id="box"></div><script>
+     var task = function () { return new Promise(function (r) { setTimeout(r); }); };
+     (async function () {${code}})().then(
+       function (out) { console.log('out ' + JSON.stringify(out)); },
+       function (e) { console.log('out ' + JSON.stringify('threw ' + e)); });
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  return out;
+}
+
 const name = (f: string): string =>
   `(function () { try { ${f}; return 'none'; } catch (e) { return e.name; } })()`;
 
@@ -203,6 +218,71 @@ test('replaceChild and a fragment each make the records a browser makes', async 
       [false, 2, 0],
     ],
     [[1, 3]],
+  ]);
+});
+
+test('a subtree removed from an observed one is observed until the observers are notified, takeRecords or not', async () => {
+  const out = await laterInPage(
+    `var box = document.getElementById('box');
+     var child = document.createElement('i'), grand = document.createElement('b');
+     child.append(grand); box.append(child);
+     var said = function (records) {
+       return records.map(function (r) {
+         return r.type + ' ' + r.target.localName + ' +' + r.addedNodes.length +
+           ' -' + r.removedNodes.length + (r.attributeName ? ' ' + r.attributeName : '');
+       });
+     };
+     var mo = new MutationObserver(function () {});
+     mo.observe(box, { childList: true, attributes: true, subtree: true });
+     child.remove();
+     child.append(document.createElement('u'));
+     var first = said(mo.takeRecords());
+     grand.setAttribute('data-x', '');
+     var taken = said(mo.takeRecords());
+     await task();
+     child.append(document.createElement('s'));
+     var after = said(mo.takeRecords());
+     // observed again, the registration's transient observers go with it
+     var p = document.createElement('p'), q = document.createElement('q');
+     p.append(q); box.append(p); await task();
+     q.remove();
+     mo.observe(box, { childList: true, subtree: true });
+     q.append(document.createElement('a'));
+     var again = said(mo.takeRecords());
+     return [first, taken, after, again];`,
+  );
+  assert.deepEqual(out, [
+    ['childList div +0 -1', 'childList i +1 -0'],
+    ['attributes b +0 -0 data-x'],
+    [],
+    ['childList p +0 -1'],
+  ]);
+});
+
+test('the observers’ microtask is queued as a record is, or a removed node is observed, and not before', async () => {
+  const out = await laterInPage(
+    `var order = [];
+     var t = document.createElement('div');
+     var mo = new MutationObserver(function () { order.push('observer'); });
+     mo.observe(t, { attributes: true });
+     document.createElement('div').append('text');
+     Promise.resolve().then(function () { order.push('promise'); });
+     t.setAttribute('data-x', '');
+     await task();
+     var first = order.splice(0);
+     var p = document.createElement('p'), c = document.createElement('i');
+     p.append(c);
+     var mo2 = new MutationObserver(function () { order.push('observer'); });
+     mo2.observe(p, { attributes: true, subtree: true });
+     c.remove();
+     Promise.resolve().then(function () { order.push('promise'); });
+     c.setAttribute('data-y', '');
+     await task();
+     return [first, order];`,
+  );
+  assert.deepEqual(out, [
+    ['promise', 'observer'],
+    ['observer', 'promise'],
   ]);
 });
 

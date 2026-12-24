@@ -87,11 +87,38 @@ listed here so this page is the one index.
   #1928 deletes `insideHas`, and one that fixes #1930 and #1931 deletes
   `compileHoisted`. See "What a `:has()` holds that compiles a selector of
   its own".
+- **css-select** fb55/css-select#1929: a descendant combinator after an
+  `:is()` or a `:not()` with a combinator in it kept the answers it found
+  above an element for as long as the matcher lived. Fixed on css-select's
+  master in December 2026, and in no release yet (7.0.0 is the latest).
+  `compileSelector` and `_query` pass `cacheResults: false` to every matcher
+  that outlives a change, and that stays after the release: it is what
+  css-select's README asks of a document that changes between queries, and
+  the cache is not narrowed away. When the release ships, move the
+  `css-select` range to it and keep the option. See "A matcher that
+  outlives a change is told to keep no answers".
+- **fontkit** foliojs/fontkit#419: fontkit reads `vhea`'s version as 16
+  bits where it is a Fixed, so every vertical advance it answers is 0.
+  windowkit/fontkit's master has the fix, and its v2.0.4-windowkit.5, the
+  release ntk vendors, does not, so `verticalAdvanceOf` (`font-tables.ts`)
+  reads `vhea` and `vmtx` from their bytes. Once ntk vendors a fontkit
+  release with it, read `advanceHeight` and drop the reach. See "What a
+  vertical line sets upright".
 - **Node** nodejs/node#63323: a worker thread terminated during the
   CommonJS lexer aborts the process, so a worker is terminated only once it
   says its modules are in. Go back to terminating at once when `engines`
   leaves out 24.14–24.18, 25.7–25.9 and 26.0–26.3. See "A worker is a
   thread".
+- **undici** nodejs/undici#5169, #5751, #5873: before 8.3.0 undici's
+  `fetch` over HTTP/2 never ended a request whose body it knew was empty,
+  and before 8.11.2 a WebSocket over HTTP/2 that the server refused hung
+  rather than failing. Both are released, and the guards stay because npm
+  only warns of a peer out of range: `fixedVersion` keeps the network on
+  HTTP/1.1 under an undici older than 8.3.0, and `socketsVersion` keeps a
+  page's `wss:` sockets on the runtime's under one older than 8.11.2
+  (`undici.ts`). When the peer range's floor reaches 8.11.2, the two can be
+  one check; neither goes while an older undici can be installed. See
+  "`src/html/undici.ts` is the fifth" and "A page's WebSocket".
 - **typescript-eslint**: no release supports TypeScript 7, so eslint covers
   the JavaScript alone. Add it back when one does. See "Linting".
 - **werift**: `recycleAnyKind`, `dataFirst` and `restartsWithIceChars` reach
