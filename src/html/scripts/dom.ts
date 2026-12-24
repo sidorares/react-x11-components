@@ -71861,7 +71861,12 @@ export function installDom(
       outerScripts.length = 0;
       outerMuted.length = 0;
     }
-    document._current = script ? wrap(script) : null;
+    // a script whose root is a shadow root, as it runs, is no document's
+    // `currentScript` (HTML 4.12.1.1, "execute the script element"), and one
+    // taken out of its shadow tree before it ran is
+    const el = script ? wrap(script) : null;
+    document._current =
+      el && !(el.getRootNode() instanceof ShadowRoot) ? el : null;
     namesUnheard = muted === true;
     return true;
   });
