@@ -3164,11 +3164,15 @@ export function leastWidth(
   const style = box.style;
   const margins = marginsInNoRoom(box) + item.before + item.after;
   measure(item);
-  // `fit-content` is a width of no size yet, as `auto` and a percentage are
+  // a keyword is a size of its own, `fit-content` among them, whose
+  // minimum contribution is its min-content contribution, as Chromium has
+  // it (WPT's grid-item-min-contribution-fit-content-001); `auto` and a
+  // percentage are no size yet
   if (
     (style.width !== AUTO && !isPct(style.width)) ||
     style.widthKeyword === 'min-content' ||
-    style.widthKeyword === 'max-content'
+    style.widthKeyword === 'max-content' ||
+    style.widthKeyword === 'fit-content'
   ) {
     return item.min;
   }
