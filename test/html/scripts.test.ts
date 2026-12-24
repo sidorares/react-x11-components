@@ -24335,6 +24335,32 @@ test('a link and window.open aimed at a frame are the frame’s navigations, whi
   assert.deepEqual(doc.links, []);
 });
 
+test('window.open from a frame names a frame beside it, in the document above, which it sends there', async () => {
+  // HTML 7.3.1.7, "find a navigable by target name": the whole tree's
+  // navigables, where only the frame's own document's were looked in, and
+  // a new tab was opened (WPT's choose-existing-001)
+  const { text, logs } = await hostedFrames(
+    '<iframe src="opener.html"></iframe><iframe name="iExist"></iframe>' +
+      '<p id="out"></p><script>' +
+      'addEventListener("message", function (e) {' +
+      '  document.getElementById("out").textContent = e.data; });' +
+      '</script>',
+    {
+      'opener.html': '<script>window.open("post.html", "iExist");</script>',
+      'post.html':
+        '<script>top.postMessage("from " + window.name, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'from iExist',
+    logs.join('\n'),
+  );
+});
+
 test('a link whose target is empty goes where its document’s first <base target> says, as one with none does', async () => {
   // WPT's base_multiple: the frame's link, `target=""`, was followed in its
   // own frame, where all three engines take the first `<base target>`
