@@ -3962,6 +3962,11 @@ interface ObserveOptions {
 interface Observer {
   on: Map<AnyNode, ObserveOptions>;
   queue: Mutation[];
+  /** Its transient registered observers (DOM 4.3): a node removed from a
+   *  subtree it observes is observed with the same options until the
+   *  observers are next notified, `source` the node of the registration
+   *  it came of. */
+  transient: { node: AnyNode; options: ObserveOptions; source: AnyNode }[];
 }
 
 /** How many changes a task may make before `<Html>` is told to restyle
@@ -4592,6 +4597,9 @@ export class DomHost {
   /** The page's `MutationObserver`s, by id in the order they were made: the
    *  nodes each watches and how, and the records queued for it. */
   private _observers = new Map<number, Observer>();
+  /** Whether the realm was told a record or a transient observer was
+   *  queued since the observers were last notified (`__moQueued`). */
+  private _moSignalled = false;
   /** The names the page's custom elements were defined under, and what has
    *  happened since the facade last asked to the elements that may be
    *  theirs (`_custom…`): null until the first definition, so a page that
@@ -16263,11 +16271,19 @@ export class DomHost {
       function (op, a, b, c, d) {
         let observer = this._observers.get(Number(a));
         if (!observer) {
-          observer = { on: new Map(), queue: [] };
+          observer = { on: new Map(), queue: [], transient: [] };
           this._observers.set(Number(a), observer);
         }
         const raw = JSON.parse(text(c)) as Partial<ObserveOptions>;
-        observer.on.set(this._node(b), {
+        const node = this._node(b);
+        // observed again, its registration's transient observers go (DOM
+        // 4.3.1, `observe()`, step 7.1)
+        if (observer.on.has(node) && observer.transient.length) {
+          observer.transient = observer.transient.filter(
+            (t) => t.source !== node,
+          );
+        }
+        observer.on.set(node, {
           childList: !!raw.childList,
           attributes: !!raw.attributes,
           characterData: !!raw.characterData,
@@ -16291,6 +16307,12 @@ export class DomHost {
     [
       'observed',
       function (op, a, b, c, d) {
+        // the observers are being notified: each one's transient observers
+        // go, records or none (DOM 4.3, "notify mutation observers", 5.3)
+        this._moSignalled = false;
+        for (const observer of this._observers.values()) {
+          observer.transient = [];
+        }
         // the observers with records, in the order they were made
         return [...this._observers]
           .filter(([, o]) => o.queue.length)
@@ -19035,28 +19057,96 @@ export class DomHost {
    *  target, or an ancestor with `subtree`, for what it asked to see — with
    *  the old value only where it asked for that (DOM 4.3.2). */
   private _queue(target: AnyNode, record: Mutation): void {
+    if (record.type === 'childList' && record.removed.length) {
+      this._observeRemoved(target, record.removed);
+    }
     const interested = new Map<Observer, string | null>();
     for (let at: AnyNode | null = target; at; at = at.parent) {
       for (const observer of this._observers.values()) {
-        const options = observer.on.get(at);
-        if (!options || (at !== target && !options.subtree)) continue;
-        if (record.type === 'attributes') {
-          if (!options.attributes) continue;
-          const filter = options.attributeFilter;
-          if (filter && !filter.includes(record.attributeName!)) continue;
-        } else if (record.type === 'characterData') {
-          if (!options.characterData) continue;
-        } else if (!options.childList) continue;
-        const old =
-          (record.type === 'attributes' && options.attributeOldValue) ||
-          (record.type === 'characterData' && options.characterDataOldValue);
-        if (old) interested.set(observer, record.oldValue);
-        else if (!interested.has(observer)) interested.set(observer, null);
+        const given = observer.on.get(at);
+        const regs = observer.transient.length
+          ? [
+              ...(given ? [given] : []),
+              ...observer.transient
+                .filter((t) => t.node === at)
+                .map((t) => t.options),
+            ]
+          : given
+            ? [given]
+            : [];
+        for (const options of regs)
+          this._interest(observer, options, at, target, record, interested);
       }
     }
     for (const [observer, oldValue] of interested) {
       observer.queue.push({ ...record, oldValue });
     }
+    if (interested.size) this._moQueued();
+  }
+
+  /** Tell the realm, once until the observers are next notified, that a
+   *  record or a transient observer was queued: its mutation observer
+   *  microtask, queued then and not before (DOM 4.3, "queue a mutation
+   *  observer microtask"). */
+  private _moQueued(): void {
+    if (this._moSignalled || this._disposed) return;
+    this._moSignalled = true;
+    this.entries?.call('__moQueued', []);
+  }
+
+  /** Nodes removed from `parent`: each observed, until the observers are
+   *  next notified, by every observer of a subtree they were in (DOM 4.2.3,
+   *  "remove", step 15). */
+  private _observeRemoved(parent: AnyNode, removed: readonly AnyNode[]): void {
+    let added = false;
+    for (const observer of this._observers.values()) {
+      const made: Observer['transient'] = [];
+      for (let at: AnyNode | null = parent; at; at = at.parent) {
+        const given = observer.on.get(at);
+        if (given?.subtree) {
+          for (const node of removed) {
+            made.push({ node, options: given, source: at });
+          }
+        }
+        for (const t of observer.transient) {
+          if (t.node !== at) continue;
+          for (const node of removed) {
+            made.push({ node, options: t.options, source: t.source });
+          }
+        }
+      }
+      if (made.length) {
+        observer.transient.push(...made);
+        added = true;
+      }
+    }
+    if (added) this._moQueued();
+  }
+
+  /** Whether `observer`, registered at `at` with `options`, is interested
+   *  in `record` at `target`, noted in `interested` with the old value
+   *  where it asked for that. */
+  private _interest(
+    observer: Observer,
+    options: ObserveOptions,
+    at: AnyNode,
+    target: AnyNode,
+    record: Mutation,
+    interested: Map<Observer, string | null>,
+  ): void {
+    if (at !== target && !options.subtree) return;
+    if (record.type === 'attributes') {
+      if (!options.attributes) return;
+      const filter = options.attributeFilter;
+      if (filter && !filter.includes(record.attributeName!)) return;
+    } else if (record.type === 'characterData') {
+      if (!options.characterData) return;
+    } else if (!options.childList) return;
+    const old =
+      (record.type === 'attributes' && options.attributeOldValue) ||
+      (record.type === 'characterData' && options.characterDataOldValue);
+    if (old) interested.set(observer, record.oldValue);
+    else if (!interested.has(observer)) interested.set(observer, null);
   }
 
   /** A `<style>`'s rules as CSSOM has them: read from its text the first
@@ -23293,8 +23383,13 @@ export class DomHost {
       }
       const base =
         own ?? (this._pageBase ??= this._documentBase(this.document));
-      // a query is in the document's encoding (URL's "encoding-parse")
-      const encoding = outputEncoding(this._encodingOf(doc ?? this.document));
+      // a query is in the document's encoding (URL's "encoding-parse"): the
+      // node's own document's, one no frame shows among them, a `new
+      // Document()`'s UTF-8 in a page of another encoding
+      const owner = doc ?? (node ? this._ownerOf(node) : null);
+      const encoding = outputEncoding(
+        this._encodingOf(owner instanceof Document ? owner : this.document),
+      );
       return encoding === 'UTF-8'
         ? new URL(url, base).href
         : encodingCodecs.urlInEncoding(encoding, url, base);
