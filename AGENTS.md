@@ -2633,7 +2633,14 @@ options are selected goes through `setSelectedness`**, which keeps the
 defaults, deselects the rest of a drop-down and returns the change records to
 tell; written to `attribs.selected` directly, a page's `getAttribute` reads
 the choice and a reset leaves it. The realm asks the host what is selected
-(`selectedness`), never `hasAttribute('selected')`.
+(`selectedness`), never `hasAttribute('selected')`. **And `:checked` of an option is that selectedness**
+(`optionChecked`, through `CONTROL_PSEUDOS`): its attribute, or else a
+drop-down box's first enabled option where none is marked, kept once a tree,
+since the UA sheet asks `option:checked` of every option. css-select's own
+took the first of a select's own children wherever it had no `multiple`,
+which drew a list box's first row selected and no option a `<div>` wraps.
+**Anything that answers whether an option is selected for a selector goes
+through `optionChecked`.**
 
 **A `<selectedcontent>` is a copy the host and the parser make by one rule**
 (`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
