@@ -110,6 +110,70 @@ metric(
 );
 
 metric(
+  "a ::cue() rule's container query is its video's, as ::cue's is",
+  async () => {
+    // the stand-in a cue's object is matched as is in no tree, and its
+    // rule's `@container` is asked of the video (WPT's container-for-cue)
+    const { cues } = await shown(
+      [cue({ nodes: [{ t: 'a ' }, { n: 'b', k: [{ t: 'b' }] }] })],
+      'video { container-type: size } @container (width = 320px) {' +
+        ' ::cue { color: rgb(0, 128, 0) } ::cue(b) { color: rgb(0, 0, 255) } }',
+    );
+    const root = cues[0].inner;
+    assert.equal(root.style.color, '#008000');
+    const bold = root.children.find(
+      (c: { kind: string }) => c.kind === 'inline',
+    );
+    assert.equal(bold.style.color, '#0000ff');
+  },
+);
+
+metric("::cue's outline is round the cue box, and not its text", async () => {
+  // as Chromium draws it, WPT's selectors/cue/outline_properties and
+  // cue_function/outline_properties: round the cue, the video's width
+  const { video, cues } = await shown(
+    [cue({})],
+    '::cue { outline: 2px solid rgb(0, 0, 255) }',
+  );
+  assert.equal(video.children[0].style.outlineStyle, 'solid');
+  assert.equal(video.children[0].style.outlineWidth, 2);
+  assert.equal(cues[0].width, 320);
+  assert.equal(cues[0].inner.style.outlineStyle, 'none');
+});
+
+metric("a cue's text is a twentieth of its video's shorter side", async () => {
+  // 5vmin, as Firefox and Safari have it and w3c/webvtt#529 asks, where
+  // WebVTT 7.4 says 5vh: WPT's portrait.tentative, a video 180 wide and 320
+  // tall, sets its text at 9px, where 5vh made it 16
+  const { node } = await render(
+    '<style>body { margin: 0 } video { display: block }</style>' +
+      '<video id="v" style="width: 180px; height: 320px"></video>' +
+      '<video id="w" style="width: 320px; height: 180px"></video>',
+  );
+  const el = view(node);
+  const sizes: number[] = [];
+  for (const id of ['v', 'w']) {
+    const video = findById(el.document, id)!;
+    Object.defineProperty(video, MEDIA_CUES, {
+      value: [cue({})],
+      configurable: true,
+    });
+    await act(() =>
+      el.touchDocument([
+        { type: 'attributes', target: video, attributeName: '-rx-cues' },
+      ]),
+    );
+    await act();
+    type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const find = (box: Any): Any =>
+      box.el === video ? box : box.children.map(find).find(Boolean);
+    const box = find((el as unknown as { _tree: { root: Any } })._tree.root);
+    sizes.push(box.children[0].style.fontSize);
+  }
+  assert.deepEqual(sizes, [9, 9]);
+});
+
+metric(
   ':past and :future match an object by the timestamp before it, against the clock',
   async () => {
     // what the realm hands over for `<00:01><b>a</b><00:05><b>b</b>` at 3s

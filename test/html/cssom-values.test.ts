@@ -1525,3 +1525,99 @@ test('a calculation where an <integer> is taken is rounded to one, and a number 
   );
   assert.deepEqual(out, ['10', '10', '11', 'steps(10)', 'ease']);
 });
+
+test('a media rule and a supports rule say whether their condition holds, and CSS.supports() takes one argument', async () => {
+  // CSS Conditional 5, 6 (WPT's css-conditional/idlharness): neither had
+  // a `matches`, and `supports` was a function of no parameters
+  const out = await inPage(
+    '<style id="s">@media all { a {} } @media not all { b {} } @supports (color: red) { c {} } @supports (display: nonsense) { d {} }</style>',
+    `var rules = document.querySelector('style#s').sheet.cssRules;
+     return [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches, 'matches' in CSSMediaRule.prototype, CSS.supports.length];`,
+  );
+  assert.deepEqual(out, [true, false, true, false, true, 1]);
+});
+
+test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {
+  // CSSOM 6.7.2 (WPT's variable-reference-shorthands, border-shorthand-
+  // keyword): it read back its var() whatever came after it
+  const out = await inPage(
+    '<div id="a" style="margin: var(--p); margin-top: 10px"></div><div id="b" style="margin: var(--p) !important; margin-top: 10px"></div><div id="c"></div>',
+    `var c = document.getElementById('c');
+     c.style.borderBottom = 'var(--w, 1px)';
+     c.style.borderColor = 'rgba(117,117,117,1)';
+     return [document.getElementById('a').style.margin, document.getElementById('b').style.margin, c.style.borderBottom, c.style.borderColor];`,
+  );
+  assert.deepEqual(out, ['', 'var(--p)', '', 'rgb(117, 117, 117)']);
+});
+
+test('scroll-state(scrolled) keeps the way an axis went last through a scroll along the other', async () => {
+  // CSS Conditional 5, 3.2.6 (WPT's scroll-state-scrolled-hv): a scroll
+  // down cleared that the container had been scrolled right
+  const page = await scriptedPage(
+    `<style>
+       #s { width: 100px; height: 100px; overflow: scroll; container-type: scroll-state }
+       #f { width: 400px; height: 400px }
+       #t { --x: no; @container scroll-state(scrolled: right) { --x: yes } }
+     </style>
+     <div id="s"><div id="f"><div id="t"></div></div></div>
+     <script>(async () => {
+       const frames = () => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)));
+       const s = document.getElementById('s');
+       s.scrollBy(50, 0);
+       await frames();
+       s.scrollBy(0, 50);
+       await frames();
+       console.log('out ' + getComputedStyle(document.getElementById('t')).getPropertyValue('--x'));
+     })();</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.strictEqual(out.trim(), 'yes');
+});
+
+test('a property no browser has is no declaration of a style attribute, whatever its value', async () => {
+  // CSS Syntax 3, 5.4.6 (WPT's variable-cssText, style-set-cssText): it
+  // was kept, with a var() or not
+  const out = await inPage(
+    `<div id="a" style="expando: red; width: 1px"></div>
+     <div id="b" style="expando: var(--p); --x: 1"></div>`,
+    `return [
+       document.getElementById('a').style.cssText,
+       document.getElementById('b').style.cssText,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['width: 1px;', '--x: 1;']);
+});
+
+test('an SVG element that declares itself a size container is the container a size query finds, and never matches', async () => {
+  // CSS Conditional 5 (WPT's never-match-container): a drawing's elements
+  // have no style of their own, and the query went past the <g> to the
+  // div around the drawing
+  const out = await inPage(
+    `<style>
+       #o { width: 100px; container-type: inline-size }
+       #g { container-type: inline-size }
+       @container (width >= 0px) { #a, #b { fill: red } }
+     </style>
+     <div id="o"><svg><g id="g"><text id="a">x</text></g><g><text id="b">y</text></g></svg></div>`,
+    `return [
+       getComputedStyle(document.getElementById('a')).fill,
+       getComputedStyle(document.getElementById('b')).fill,
+     ];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 0, 0)', 'rgb(255, 0, 0)']);
+});
+
+test("a var() in a size query's length is the container's, its fallback taken where it is invalid", async () => {
+  // w3c/csswg-drafts#8088 (WPT's var-evaluation): the length was read as
+  // written, and no length
+  const out = await inPage(
+    `<style>
+       #c { container-type: size; width: 200px; height: 50px; --query: 100px; --invalid: initial }
+       @container (width > var(--invalid, var(--query, 500px))) { #t { color: rgb(0, 128, 0) } }
+     </style>
+     <div id="c"><div id="t">x</div></div>`,
+    `return [getComputedStyle(document.getElementById('t')).color];`,
+  );
+  assert.deepStrictEqual(out, ['rgb(0, 128, 0)']);
+});

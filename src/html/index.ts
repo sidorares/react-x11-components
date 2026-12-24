@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { useForms } from './widgets.js';
+import { madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -136,6 +136,8 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { fontAllowed } from './scripts/script-origin.js';
+import { embedderPolicyOf } from './scripts/coop.js';
+import { trustworthy } from './fetch-metadata.js';
 import type {
   ConsoleProperty,
   ConsoleResult,
@@ -751,6 +753,17 @@ export interface HtmlProps {
    */
   earlyHints?: [string, string][];
   /**
+   * Which links the user has visited: asked of each `<a>` and `<area>` with
+   * an `href`, given its URL resolved against the document's base, and true
+   * where it is in the user's history. A visited link, and what is inside
+   * one, is drawn in the colours its `:visited` rules give it, and in those
+   * alone (Selectors 4, 8.2). Nothing a page can read differs:
+   * `getComputedStyle`, `matches(':visited')` and every other answer to a
+   * script are those of an unvisited link, as in every browser. Default:
+   * none is visited, since this component keeps no history of its own.
+   */
+  visitedLinks?: (url: string) => boolean;
+  /**
    * Whether the host runs the document's scripts: an application that
    * brings an engine says so, and the document is drawn as a browser draws
    * one that runs JavaScript — a `<noscript>` is drawn as nothing, nothing
@@ -1095,6 +1108,8 @@ export interface HtmlHandle {
       | 'file-selector-button'
       | 'placeholder'
       | 'picker(select)'
+      | 'checkmark'
+      | 'picker-icon'
       | HighlightPseudo
       | `view-transition${string}`
       | null,
@@ -1260,6 +1275,14 @@ export interface HtmlHandle {
     end: number,
     direction?: FieldSelection['direction'],
   ): boolean;
+  /**
+   * Scroll a text area as a page's `scrollLeft` and `scrollTop` do, in its
+   * own pixels from its start, each axis left where it is undefined: its
+   * widget scrolls, a line across only where it does not wrap, and a line
+   * scrolled to its end is cut by no `text-overflow` mark. False where no
+   * widget that scrolls is mounted for it.
+   */
+  scrollControl(element: Element, x?: number, y?: number): boolean;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -1340,6 +1363,8 @@ function deriveLook(
     mutedColor: String(theme.textMuted ?? '#7f8c8d'),
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
+    selection:
+      props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
     ...(((props as InternalHtmlProps)._preferredScheme ??
       props.preferredColorScheme) && {
@@ -1408,6 +1433,7 @@ const REFERRING = new Set(['img', 'script', 'link']);
  * </box>
  * ```
  */
+
 export function Html(props: HtmlProps): ReactElement {
   if (props.scripts) return h(ScriptedHtml, props);
   // what a document's own policy takes from it, whether or not anything runs
@@ -1478,6 +1504,13 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     if (!given) return given;
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
+    // what its response's `Cross-Origin-Embedder-Policy` says of its
+    // subresources' cookies (HTML 7.1.4), in a secure context alone
+    const embedder =
+      headers && baseUrl
+        ? embedderPolicyOf(headers, trustworthy(baseUrl))
+        : 'unsafe-none';
+    const credentialless = embedder === 'credentialless';
     return (resource: ResourceRequest) => {
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
@@ -1496,7 +1529,18 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       const request = policy
         ? { ...resource, referrerPolicy: policy }
         : resource;
-      const asked = opaque ? { ...request, opaqueOrigin: true } : request;
+      const marked = opaque ? { ...request, opaqueOrigin: true } : request;
+      // a `no-cors` request alone: a CORS one, a sheet's or a script's
+      // whose element says how (`crossorigin`), goes by its own mode
+      const noCors =
+        !request.cors && attr(request.element, 'crossorigin') === undefined;
+      const asked = !noCors
+        ? marked
+        : credentialless
+          ? { ...marked, credentialless: true }
+          : embedder === 'require-corp'
+            ? { ...marked, requireCorp: true }
+            : marked;
       if (
         request.kind !== 'font' ||
         origin === null ||
@@ -1602,6 +1646,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.fontFamily,
       props.monoFamily,
       props.defaultColorScheme,
+      props.selectionColor,
       (props as InternalHtmlProps)._preferredScheme,
       props.preferredColorScheme,
     ],
@@ -1668,13 +1713,16 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     topLayer,
     // owed until its stop is mounted, which an option of a picker just
     // opened has none of yet
-    focus: (el) => {
-      if (!interactive.focus(el) && focusableElement(el)) interactive.told(el);
+    focus: (el, visible) => {
+      if (!interactive.focus(el, visible) && focusableElement(el)) {
+        interactive.told(el);
+      }
     },
     touch: (changes) => {
       if (changes) viewNode.current?.touchDocument(changes);
       else setDomRevision((n) => n + 1);
     },
+    hold: () => live.current?.stops.hold(),
   });
 
   // The keyboard's way through what the document draws: a box that takes
@@ -1790,8 +1838,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [lifecycle.imageHeld],
   );
 
-  const selectionColor =
-    props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35);
+  const selectionColor = look.selection!;
 
   const viewProps: HtmlViewProps & {
     ref?: React.Ref<unknown>;
@@ -1805,6 +1852,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     charset,
     headers: props.headers,
     earlyHints: props.earlyHints,
+    ...(props.visitedLinks && { visitedLinks: props.visitedLinks }),
     baseUrl,
     look,
     selectionColor,
@@ -1942,12 +1990,21 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       // what the page hears first, before anything in the document — a
       // widget included — does what it does (`useDocumentEvents`)
       onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        // core's press for Space or Enter on a widget, which it makes a
+        // mouse's: a keyboard's click tells a page of no pointer (UI Events,
+        // WPT's keyboard-click-event), and dismisses no popover
+        if (madeUpByCore(ev)) return;
         events.onMouseDownCapture(ev);
         lightDismiss('down', ev);
       },
       onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
+        if (madeUpByCore(ev)) return;
+        // what the release lands on is taken before the page hears of it,
+        // as a browser hit-tests a release before it dispatches anything:
+        // a click listener that makes the label inert still has the label
+        // check its radio (WPT's inert-form-control)
+        forms.noteRelease(ev);
         events.onMouseUpCapture(ev);
-        if (topLayer) forms.noteRelease(ev);
         lightDismiss('up', ev);
       },
       onContextMenuCapture: events.onContextMenuCapture,
@@ -2120,6 +2177,8 @@ export function makeHtmlHandle(
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,
+    skippedContent: (element: Element) =>
+      nodeRef.current?.skippedContent(element) ?? false,
     isHovered: (element: Element) =>
       nodeRef.current?.isHovered(element) ?? false,
     drawnAtViewport: (element: Element) =>
@@ -2137,6 +2196,7 @@ export function makeHtmlHandle(
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
+    textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
     scrollGestureOwed: (element: Element | null) =>
       nodeRef.current?.scrollGestureOwed(element) ?? false,
@@ -2191,10 +2251,18 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
+    viewless: (document, size, baseUrl, charset) => {
+      const page = nodeRef.current;
+      if (!page) return null;
+      const node = page.viewlessOf(document, size, baseUrl, charset);
+      return makeHtmlHandle({ current: node }, () => {});
+    },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
     controlIndexAt: (element: Element, x: number, y: number) =>
-      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
+      nodeRef.current?.fieldIndexAt(element, x, y) ??
+      null,
     controlRangeRects: (element: Element, start: number, end: number) =>
       nodeRef.current?.interactive?.controlRangeRects(element, start, end) ??
       null,
@@ -2382,6 +2450,7 @@ export function makeHtmlHandle(
       run?: (inline: Element) => void,
     ) => nodeRef.current?.parserWrite(script, markup, run) ?? false,
     parserResume: (script: Element) => nodeRef.current?.parserResume(script),
+    loadHeldAgain: () => nodeRef.current?.loadHeldAgain() ?? false,
     parserMade: () => nodeRef.current?.parserMade() ?? [],
     parserReplaced: () => nodeRef.current?.parserReplaced() ?? [],
     controlValue: (element: Element) =>
@@ -2406,6 +2475,8 @@ export function makeHtmlHandle(
             ? direction
             : 'none',
       }) ?? false,
+    scrollControl: (element: Element, x?: number, y?: number) =>
+      nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2425,7 +2496,9 @@ export function makeHtmlHandle(
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
+    scriptsBlocked: () => nodeRef.current?.scriptsBlocked() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
+    focusOwed: () => nodeRef.current?.interactive?.focusOwed() ?? null,
     focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
     get activeElement() {
@@ -2597,6 +2670,8 @@ function documentInteraction(
       live.current?.forms.rangeRects(el, start, end) ?? null,
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
+    scrollControl: (el, x, y) =>
+      live.current?.forms.scrollField(el, x, y) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
@@ -2693,6 +2768,7 @@ function documentInteraction(
     activeElement: () =>
       live.current?.forms.owed() ?? owner(focusedNode(view.current)),
     focusLost: () => live.current?.forms.lost() ?? null,
+    focusOwed: () => live.current?.forms.owed() ?? null,
     // a stop's element, where the page's focus is the stop's: not the
     // stand-in's, whose element is a focus owed, nor a widget's
     focusHeld: () => {
@@ -3339,13 +3415,14 @@ function useDocumentEvents(
       if (!onDomEvent || !down || !up) return true;
       const target = sharedAncestor(down, up);
       if (!target) return true;
-      // a disabled control hears no click (HTML 4.10.18.5)
-      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
-      // the others' click is a click of no default (UI Events 3.5)
+      // the others' click is a click of no default (UI Events 3.5), which
+      // a disabled control hears too, as in every engine
       if (ev.button !== 1) {
         fire('auxclick', target, mouse(ev));
         return true;
       }
+      // a disabled control hears no click (HTML 4.10.18.5)
+      if (CONTROLS.has(tagOf(target)) && isDisabled(target)) return true;
       // a checkbox's, a radio's and a button's widget tell their own click
       // as they tick or press (`widgets.ts`)
       if (

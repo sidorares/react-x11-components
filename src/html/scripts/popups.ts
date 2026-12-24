@@ -44,14 +44,17 @@ import type {
 import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
-import { reportEndpointsOf } from './csp-host.js';
+import { reportEndpointsOf, runningScriptAt } from './csp-host.js';
 import { determineReferrer, type ReferrerPolicy } from '../referrer.js';
 import {
   groupSwitchReports,
   leavesGroup,
   openerPolicyOf,
   openerReportingOf,
+  accessReports,
+  type AccessSide,
   type CoopReport,
+  reportOnlyRequiresSwitch,
   refusedAt,
   type DocumentHop,
   type EmbedderPolicy,
@@ -187,6 +190,11 @@ export interface WindowOps {
   topOpener(): number;
   /** How many frames a window has. */
   lengthOf(id: number): number;
+  /** A script of this document reached a property of a window whose
+   *  top-level window is in another virtual browsing context group (HTML
+   *  7.1.3.3): its reports are sent, and the body this document's observers
+   *  are handed, as JSON, is answered, or '' where there is none. */
+  access(id: number, key: string, set: boolean): string;
   /** A document of the page set `document.domain`: every realm of it is
    *  linked again with those it is now of one origin-domain with, and
    *  unlinked from those it is no longer (`relinkFrames`). */
@@ -218,11 +226,18 @@ const SLOTS = new WeakMap<object, WindowSlot>();
  *  mounts its windows by it, and a window that left its group is still one of
  *  the host's. No realm can reach anything by it outside its own group. */
 let nextWindow = 1;
+/** The next virtual browsing context group's number (HTML, "virtual
+ *  browsing context group ID"). */
+let nextVirtualGroup = 1;
 
 /** A browsing context group: the windows that can reach each other, over
  *  one tree of nodes. */
 export class WindowGroup {
   readonly slots = new Set<WindowSlot>();
+  /** A document of the group has a report-only opener policy: every realm
+   *  of it tells the host of what it reaches of another window
+   *  (`WindowSlot.access`), and none does until then. */
+  coopWatched = false;
 
   constructor(readonly shared: DomShared) {
     shared.windows = this;
@@ -266,6 +281,17 @@ export class WindowSlot {
   /** The group switch reports the last `arrives` made, which the document
    *  that came sends (`takeReports`). */
   reports: CoopReport[] = [];
+  /** Its virtual browsing context group: its opener's as it is made, and a
+   *  new one where its report-only policy would have taken it out of the
+   *  group (HTML 7.1.3.3). An access between two windows of two is
+   *  reported. */
+  virtualGroup: number;
+  /** The address its first navigation from its initial `about:blank` asked
+   *  for (HTML, "initial URL"), before any redirect. */
+  initialUrl: string | null = null;
+  /** Its opener's document's origin as it was made (HTML, "opener origin
+   *  at creation"). */
+  readonly openerOrigin: string | null;
 
   /** The referrer the first request of a navigation of the window went
    *  with: its opener's, under its opener's policy, for its first
@@ -315,6 +341,9 @@ export class WindowSlot {
     this.id = id;
     this.opener = opener;
     this.auxiliary = !!opener;
+    this.virtualGroup = opener?.virtualGroup ?? nextVirtualGroup++;
+    this.openerOrigin =
+      opener?.runner?.host.origin ?? opener?.active?.origin ?? null;
     group.slots.add(this);
   }
 
@@ -346,7 +375,16 @@ export class WindowSlot {
         ]) ?? this.name,
       ) || this.name;
     if (this.popup && this._shown) {
-      runner.host.referrer = this.popup.takeReferrer();
+      // its opener's address under its opener's policy, as the request
+      // for it went: an origin alone across origins
+      const from = this.popup.takeReferrer();
+      runner.host.referrer = from
+        ? (determineReferrer(
+            from,
+            runner.host.url,
+            this.popup.creatorReferrerPolicy,
+          ) ?? '')
+        : '';
     } else if (this.popup && this.popup.referrer) {
       // its initial `about:blank`, whose referrer is its creator's URL,
       // unredacted by any policy (HTML 7.3.1.2, "create a new browsing
@@ -366,6 +404,20 @@ export class WindowSlot {
       ...(reporting ? { reporting } : {}),
     };
     for (const other of this.group.slots) this._linkWith(other, false);
+    // a report-only policy makes every realm of the group tell what it
+    // reaches of another window, from now on
+    const group = this.group;
+    if (
+      !group.coopWatched &&
+      reporting &&
+      reporting.reportOnly !== 'unsafe-none'
+    ) {
+      group.coopWatched = true;
+      for (const slot of group.slots) {
+        if (slot !== this) slot.runner?.engine.call('__coopWatch', []);
+      }
+    }
+    if (group.coopWatched) runner.engine.call('__coopWatch', []);
     if (was !== runner) {
       runner.host.windowCame(
         was?.host ?? null,
@@ -534,6 +586,38 @@ export class WindowSlot {
       );
     }
     const last = read.at(-1) ?? active;
+    // its first navigation's address (HTML, "enforce a response's opener
+    // policy", step 3), and a virtual group of its own where its report-only
+    // policies would have switched groups (HTML, "obtain a browsing context
+    // to use for a navigation response", step 9.1)
+    if (this.initial && this.initialUrl === null && !LOCAL.test(url)) {
+      this.initialUrl = redirects[0]?.url ?? url;
+    }
+    if (!leaves) {
+      let current = active;
+      for (const response of read) {
+        if (reportOnlyRequiresSwitch(this.initial, current, response)) {
+          this.virtualGroup = nextVirtualGroup++;
+          break;
+        }
+        current = response;
+      }
+    }
+    // a top-level window with no opener and that opened none it is still
+    // the opener of, going from a document to one of another origin, comes
+    // to it with no name (HTML 7.4.2.3, the browsing context name cleared as
+    // a cross-origin navigation commits), but for one leaving its initial
+    // `about:blank`, whose name was given as it was opened
+    if (
+      !leaves &&
+      !this.initial &&
+      !this.opener &&
+      ![...this.group.slots].some((slot) => slot.opener === this) &&
+      !LOCAL.test(url) &&
+      last.origin !== active.origin
+    ) {
+      this.name = '';
+    }
     this.initial = false;
     this.initiator = null;
     const slot = leaves ? this._sever(key) : this;
@@ -588,6 +672,24 @@ export class WindowSlot {
     seams.navigate(url, how, post, undefined, source);
   }
 }
+
+/** The cross-origin accessible window property names (HTML 7.2.3.1,
+ *  CrossOriginProperties of a Window). */
+const CROSS_ORIGIN_NAMES = new Set([
+  'window',
+  'self',
+  'location',
+  'close',
+  'closed',
+  'focus',
+  'blur',
+  'frames',
+  'length',
+  'top',
+  'opener',
+  'parent',
+  'postMessage',
+]);
 
 /** Whether two documents are of one origin-domain (HTML 7.1.1), as the
  *  host says (`DomHost.sameOriginDomainWith`): what one realm reaches of
@@ -679,6 +781,9 @@ function slotOf(runner: ScriptRunner): WindowSlot {
   const shared = runner.host.shared;
   const group = shared.windows ?? new WindowGroup(shared);
   const slot = new WindowSlot(group, null, null);
+  // a frame's window is in its top-level window's virtual group
+  const top = runner.topmost.slot;
+  if (top && top !== slot) slot.virtualGroup = top.virtualGroup;
   SLOTS.set(runner.windowKey, slot);
   slot.adopt(runner);
   return slot;
@@ -1196,7 +1301,21 @@ export function windowOps(
       const popups = runner.seams.popups;
       if (!popups || allowed(popups, ask.url)) apart(ask);
     },
-    find: (name) => find(name)?.id ?? 0,
+    find: (name) => {
+      const slot = find(name);
+      if (!slot) return 0;
+      // a frame's realm is no window of the group, so nothing linked it to
+      // the window it finds by name, as `topOpener` links its top's opener:
+      // handed its global where the two are of one origin-domain (WPT's
+      // duplicate-name-order)
+      const there = slot.runner;
+      if (!runner.slot && there) {
+        if (sameOriginDomain(runner, there)) {
+          runner.engine.linkWindow(slot.id, there.engine);
+        } else runner.engine.unlinkWindow(slot.id, false);
+      }
+      return slot.id;
+    },
     close(id) {
       const slot = slotById(id);
       if (!slot || slot.closing) return;
@@ -1316,6 +1435,116 @@ export function windowOps(
       return opener.id;
     },
     lengthOf: (id) => slotById(id)?.runner?.host.frames().length ?? 0,
+    access(id, key, set) {
+      // the accessor is the realm whose code is running, which reached the
+      // window through this realm's proxy of it: `openee.other` is the
+      // openee's proxy of a window the opener's script reaches
+      const accessor = incumbentRunner(runner) ?? runner;
+      const top = accessor.topmost;
+      // HTML 7.1.3.3, step 7: nothing of a frame whose ancestors are of
+      // another origin than its top-level document
+      for (let at: ScriptRunner | null = accessor; at && at !== top;) {
+        if (at.host.origin !== top.host.origin) return '';
+        at = at.parentRealm?.runner ?? null;
+      }
+      const from = top.slot;
+      const to = slotById(id);
+      const there = to?.runner;
+      if (!from || !to || !there || to === from) return '';
+      if (from.virtualGroup === to.virtualGroup) return '';
+      // the cross-origin accessible window property names (HTML 7.2.3.1),
+      // a frame by its index or its name, and of a set, `location` alone
+      let property = '';
+      if (set) property = key === 'location' ? key : '';
+      else if (CROSS_ORIGIN_NAMES.has(key)) property = key;
+      else if (/^(?:0|[1-9]\d*)$/.test(key)) {
+        if (Number(key) < there.host.frames().length) property = 'indexed';
+      } else if (
+        there.host
+          .frames()
+          .some((f) => f.frame.attribs.name === key && key !== '')
+      ) {
+        property = 'named';
+      } else if (
+        sameOriginDomain(accessor, there) &&
+        there.host.hasNamedElement(key)
+      ) {
+        // of the window's own origin-domain, an element its named
+        // properties find, which another origin's reaches nothing of
+        property = 'named';
+      }
+      if (!property) return '';
+      const topOf = (slot: WindowSlot | null): ScriptRunner | null =>
+        slot?.runner?.topmost ?? null;
+      // an opener a frame of a top-level window is, is that window
+      const relation =
+        topOf(from.opener) === there.topmost
+          ? 'openee'
+          : topOf(to.opener) === top
+            ? 'opener'
+            : 'other';
+      const sideOf = (
+        doc: ScriptRunner,
+        topDoc: ScriptRunner,
+        slot: WindowSlot,
+      ): AccessSide => ({
+        url: doc.host.url,
+        origin: doc.host.origin,
+        reporting: slot.active?.reporting ?? null,
+        referrer: topDoc.host.referrer ?? '',
+        initialUrl: slot.initialUrl,
+        openerOrigin: slot.openerOrigin,
+      });
+      const where = runningScriptAt() ?? {};
+      const made = accessReports(
+        relation,
+        property,
+        sideOf(accessor, top, from),
+        sideOf(there, there, to),
+        where,
+      );
+      const send = (doc: ScriptRunner, report: typeof made.from): void => {
+        if (!report?.endpoint) return;
+        doc.host.sendReport(
+          report.endpoint,
+          JSON.stringify([
+            {
+              type: 'coop',
+              age: 0,
+              url: report.url,
+              user_agent: '',
+              body: report.body,
+            },
+          ]),
+          'application/reports+json',
+        );
+      };
+      send(top, made.from);
+      send(there, made.to);
+      // the accessed document's observers hear of it in a task of their
+      // own, and so do the accessor's where it is not this realm, which
+      // queues its own as the access is made
+      const later = (doc: ScriptRunner, report: typeof made.from): void => {
+        if (!report) return;
+        void Promise.resolve().then(() =>
+          doc.engine.call('__queueReport', [
+            'coop-access-violation',
+            report.url,
+            JSON.stringify(report.body),
+          ]),
+        );
+      };
+      later(there, made.to);
+      // a report from a top-level document's frame is that document's, as
+      // Chromium has it
+      if (accessor !== runner || accessor !== top) {
+        later(top, made.from);
+        return '';
+      }
+      return made.from
+        ? JSON.stringify({ url: made.from.url, body: made.from.body })
+        : '';
+    },
     follow(url, target, noopener, noreferrer, post) {
       // what comes of it may be no window at all, and is never a tab
       const flags = runner.host.popupSandbox;

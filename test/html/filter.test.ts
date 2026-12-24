@@ -403,6 +403,28 @@ test('a filter makes a box the containing block of the absolute and the fixed bo
   assert.ok(boxOf(el, 'd').x > 70, 'the inline box holds it');
 });
 
+test('a transform or a perspective on an inline box makes it the containing block of nothing', async () => {
+  // an inline box is not transformable (CSS Transforms 1, 3), so neither
+  // applies to it, and an absolute box in it is placed in the block
+  // around it (WPT's filter-cb-abspos-inline-003)
+  const { node } = await render(
+    '<style>body { margin: 0 }' +
+      '.at { position: absolute; right: 0; top: 0; width: 4px; height: 4px }' +
+      '</style>' +
+      '<p style="margin: 0 0 0 70px">x <span style="perspective: 100px">y' +
+      '<span id="a" class="at"></span></span></p>' +
+      '<p style="margin: 0 0 0 70px">x <span style="transform: scale(1)">y' +
+      '<span id="b" class="at"></span></span></p>',
+  );
+  const el = view(node);
+  const right = el.abs.width;
+  for (const id of ['a', 'b']) {
+    const box = boxOf(el, id);
+    assert.equal(box.x + box.width, right, `${id} is at the right edge`);
+    assert.equal(box.y, 0, `${id} is at the top`);
+  }
+});
+
 test('a filter makes a box a stacking context, which paints a box with a negative z-index in it over its background', async (t) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   const result = await drawn(
@@ -1848,6 +1870,21 @@ test('a share of the effect is no more than all of it, and a math function below
   assert.strictEqual(parseFilter('contrast(-10)', ctx), undefined);
 });
 
+test("a filter's amount and turn take a length of the element's units in a calculation", () => {
+  // CSS Values 4, 10.11: `sign(1em - 1px)` is a number, whose lengths are
+  // the element's; read with no units, the function was no filter (WPT's
+  // filter-effects/filter-sign-function)
+  const ctx = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+  assert.deepStrictEqual(
+    parseFilter('contrast(calc(sign(1em - 1px) * 2))', ctx),
+    [{ fn: 'contrast', amount: 2 }],
+  );
+  assert.deepStrictEqual(
+    parseFilter('hue-rotate(calc(sign(1em - 1px) * 2deg))', ctx),
+    [{ fn: 'hue-rotate', angle: 2 }],
+  );
+});
+
 test('none run to a filter list is that list at nothing at either end', () => {
   // Filter Effects 1, 10.4: `contrast(0)` to `none` is `contrast(1)` at its
   // end, where the end was taken as written, `none`
@@ -2010,6 +2047,48 @@ test("a <filter>'s region is a tenth of the box past it each way, and nothing pa
     'none',
     'nor one in units of a box that has none',
   );
+});
+
+test("feOffset and feDropShadow move by the user space's turn, not its scale alone", () => {
+  // a user space turned half round about the box's middle: user (x, y) is
+  // device (100 - x, 100 - y), so the red user half is on the device right
+  const turned: FilterSpace = { ...SPACE, matrix: [-1, 0, 0, -1, 100, 100] };
+  for (const markup of [
+    '<filter id="f" color-interpolation-filters="sRGB"><feOffset dx="20"/></filter>',
+    '<filter id="f" color-interpolation-filters="sRGB"><feDropShadow dx="20" dy="0" stdDeviation="0" flood-color="blue"/></filter>',
+  ]) {
+    const { el, lookup } = filterIn(markup);
+    const compiled = compileFilter(el, turned, lookup);
+    assert.ok(compiled && compiled !== 'none');
+    const { x: rx, y: ry, width: W, height: H } = compiled.region;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const dx = x + rx;
+        const dy = y + ry;
+        if (dx < 0 || dx >= 100 || dy < 0 || dy >= 100) continue;
+        const i = (y * W + x) * 4;
+        if (dx >= 50) data[i] = 255;
+        else data[i + 1] = 128;
+        data[i + 3] = 255;
+      }
+    }
+    const out = runFilter(compiled, { width: W, height: H, data }).data;
+    const at = (x: number, y: number) => {
+      const i = ((y - ry) * W + (x - rx)) * 4;
+      return [...out.slice(i, i + 4)];
+    };
+    // 20 user units right is 20 device pixels left
+    if (markup.includes('feOffset')) {
+      // the red half reaches device 30
+      assert.deepStrictEqual(at(35, 50).slice(0, 2), [255, 0], markup);
+      assert.deepStrictEqual(at(25, 50).slice(0, 2), [0, 128], markup);
+    } else {
+      // the shadow falls past the box's left, and nothing past its right
+      assert.deepStrictEqual(at(-5, 50), [0, 0, 255, 255], markup);
+      assert.deepStrictEqual(at(105, 50), [0, 0, 0, 0], markup);
+    }
+  }
 });
 
 test('feFlood, feOffset and feColorMatrix, in sRGB and in linearRGB', () => {

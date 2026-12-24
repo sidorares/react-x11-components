@@ -54,6 +54,7 @@ import { rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_BOXES,
   GRID_TRACKS,
   COLUMN_LINES,
@@ -510,12 +511,16 @@ function reachOf(box: Box): number {
 function floatUnit(float: Box, from: Box, into: Gathered): void {
   if (columned.any) COLUMN_PIECES.delete(float);
   into.loose.add(from);
-  if (sliceable(float)) return;
+  // one `break-inside: avoid` cannot keep whole, taller than a column, is
+  // cut where it stands (WPT's css-break/float-007 and -008)
+  const tall = into.tall?.has(float) ?? false;
+  const cut = sliceable(float, !tall);
+  if (cut && !tall) return;
   const unit: Unit = {
     top: float.y - Math.max(0, float.marginTop),
     bottom: float.y + float.height + Math.max(0, float.marginBottom),
     block: null,
-    sliced: false,
+    sliced: cut,
     size: 0,
     end: 0,
     group: NO_GROUP,
@@ -733,6 +738,19 @@ function gather(
       under = Math.max(under, child.y + child.height);
     }
     if (child.isFloat && !child.outOfFlow) {
+      // the room a float pushed to the next column left above it, which
+      // the box it is in starts with, and not with the float
+      const pushedFrom = PUSHED_FROM.get(child);
+      if (pushedFrom !== undefined) {
+        const top = child.y - Math.max(0, child.marginTop);
+        if (top - pushedFrom > EPS) {
+          const room = space(pushedFrom, top, null, into);
+          if (!parallel) {
+            first ??= room;
+            last ??= room;
+          }
+        }
+      }
       if (!floatBreaks(box, child)) {
         floatUnit(child, box, into);
         continue;
@@ -3385,6 +3403,19 @@ interface StripPlace {
   height: number;
 }
 const STRIP = new WeakMap<Box, StripPlace>();
+
+/** The size a box the columns took apart had in the strip, before they
+ *  cut it: what a page reads as its used width and height (CSSOM 9, as
+ *  Chrome answers for a fragmented box), which its border box, the union
+ *  of its pieces, is not. Undefined for a box no columns cut. */
+export function stripSize(
+  box: Box,
+): { width: number; height: number } | undefined {
+  const pieces = COLUMN_PIECES.get(box);
+  if (!pieces || pieces.length < 2) return undefined;
+  const p = STRIP.get(box);
+  return p && { width: p.width, height: p.height };
+}
 
 /** Note where the strip of `geometry`'s columns had a box the columns took
  *  apart some other way than `place` does: a block a spanner breaks, its

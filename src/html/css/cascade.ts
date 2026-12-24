@@ -83,6 +83,7 @@ import {
   treeGeneration,
   treesChanged,
   isRootElement,
+  isDocumentElementOf,
   isXmlDocument,
   localNameOf,
   namespaceOf,
@@ -93,6 +94,7 @@ import {
   XML_NS,
   attributeNamespaceOf,
   isQuirksDocument,
+  EXTRA_ATTRIBUTES,
 } from '../dom.js';
 import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
@@ -116,6 +118,12 @@ import {
   systemColorTable,
   usedColorScheme,
 } from './color.js';
+import {
+  VISITED_PAINT,
+  VISITED_STYLE,
+  visitedPaintStyle,
+  visitedSeen,
+} from './visited.js';
 import {
   asciiLower,
   escapeEnd,
@@ -312,6 +320,10 @@ const FONT_PARENT_UNITS = new Set([
   'font-size-adjust',
   'font-feature-settings',
   'font-variation-settings',
+  // and what names a palette or an alternate, as an `ident()` in it reads
+  // its lengths (WPT's using-font-relative-units-in-font-properties)
+  'font-palette',
+  'font-variant-alternates',
 ]);
 
 /** Where a declaration came from. Higher wins before specificity is asked. */
@@ -1227,6 +1239,13 @@ interface KeptPart {
   from: ComputedStyle;
   key: string;
   style: ComputedStyle;
+}
+
+/** What a highlight rule at a shadow tree's edge is filed as among its
+ *  tree's lists, by the highlight's name (`highlightKey`): no pseudo-element
+ *  of `PseudoElement`'s has a space or a colon in it, so no two meet. */
+function highlightTarget(name: string): PseudoTarget {
+  return `highlight:${name}` as PseudoTarget;
 }
 
 /** A selector's trailing `::before`, `::after`, `::first-letter`,
@@ -2911,6 +2930,14 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
       }
       if (namespace !== null && found.namespace !== namespace) continue;
       held = el.attribs[key];
+      if (test(el)) return true;
+    }
+    // and those `attribs` cannot hold, which only a selector in a namespace,
+    // or of any, can reach (`EXTRA_ATTRIBUTES`)
+    for (const x of EXTRA_ATTRIBUTES.get(el) ?? []) {
+      if (x.name.slice(x.name.indexOf(':') + 1) !== name) continue;
+      if (namespace !== null && x.ns !== namespace) continue;
+      held = x.value;
       if (test(el)) return true;
     }
     return false;
@@ -6872,7 +6899,10 @@ export class Cascade {
             el.name.endsWith(':svg') ? tagOf(el) : typeNameOf(el),
       isHovered: (el: Element) => now.cascade._pointer.hovered.has(el),
       isActive: (el: Element) => now.cascade._pointer.active.has(el),
-      isVisited: () => false,
+      // true only in the pass that works out a visited style
+      // (`_withVisited`), and only of a link the host says is visited
+      isVisited: (el: Element) =>
+        now.cascade._visitedMode && el === now.cascade._visitedFor,
     };
     this._copyAdapter = {
       ...this._adapter,
@@ -8798,13 +8828,23 @@ export class Cascade {
    */
   private _addScoped(rule: StyleRule, rules: TreeRules): boolean | 'also' {
     const pseudo = splitPseudoElement(rule);
-    // a custom highlight's is the document's, by its name, wherever it is,
-    // and a scroll button's is filed by its directions, as the document's
-    if (pseudo?.which === 'highlight' || pseudo?.which === 'scroll-button') {
+    // a highlight's is the document's, by its name, wherever it is — but
+    // a part's or a slotted element's, which no index matches, is filed
+    // with them by its name (`highlightTarget`) — and a scroll button's is
+    // filed by its directions, as the document's
+    if (
+      pseudo?.which === 'scroll-button' ||
+      (pseudo?.which === 'highlight' &&
+        readPart(pseudo.rule.selector) === undefined &&
+        readSlotted(pseudo.rule.selector) === undefined)
+    ) {
       return false;
     }
     if (pseudo) this._restated.push(pseudo.rule, rule);
-    const which: PseudoTarget = pseudo?.which ?? '';
+    const which: PseudoTarget =
+      pseudo?.which === 'highlight'
+        ? highlightTarget(pseudo.name!)
+        : (pseudo?.which ?? '');
     const subject = pseudo?.rule ?? rule;
     const selector = subject.selector;
     const shadow = rules !== this._document;
@@ -9473,6 +9513,11 @@ export class Cascade {
     return key;
   }
 
+  /** An element that stands for another while it is matched, and that
+   *  other, which its rules' container queries are asked of: a cue's
+   *  object for its video (`cueNodeStyleFor`). */
+  private _containerStand: [Element, Element] | null = null;
+
   /** Whether a rule's `@container` blocks all hold for `el`: one query of
    *  each block's list. */
   private _containersHold(
@@ -9480,6 +9525,8 @@ export class Cascade {
     el: Element,
     self: boolean,
   ): boolean {
+    const stand = this._containerStand;
+    if (stand && stand[0] === el) el = stand[1];
     for (const queries of blocks) {
       let any = false;
       for (const query of queries) {
@@ -9557,6 +9604,13 @@ export class Cascade {
       size,
       (name) => style.custom?.get(name),
       (text) => {
+        // a `var()` in a length it compares with is the container's too
+        // (WPT's var-evaluation, w3c/csswg-drafts#8088)
+        if (hasVar(text)) {
+          const out = substitute(text, style.custom ?? this._registeredBase);
+          if (out === null) return null;
+          text = out;
+        }
         // a query's relative lengths are the container's (3.2), and its
         // lengths at the container's zoom, since its size is: a query is
         // in the container's CSS pixels (CSS Viewport 1, 5)
@@ -9676,7 +9730,14 @@ export class Cascade {
     if (!stylesOf) return null;
     for (let at = self ? el : flatParentOf(el); at; at = flatParentOf(at)) {
       const style = stylesOf(at);
-      if (!style) continue;
+      if (!style) {
+        // an element of a drawing has no style of its own here, and one
+        // that declares itself a size container is the container a size
+        // query finds, which takes no size containment and never matches
+        // (WPT's never-match-container)
+        if (query.axes && this._drawingContainer(at, query)) return null;
+        continue;
+      }
       if (
         query.name !== null &&
         !` ${style.containerName} `.includes(` ${query.name} `)
@@ -9696,6 +9757,28 @@ export class Cascade {
       return [at, style];
     }
     return null;
+  }
+
+  /** Whether an element with no style, an SVG one in a drawing, declares
+   *  itself a container a size query would find: its last `container-type`
+   *  or `container` declaration a size one, and its name the query's. */
+  private _drawingContainer(el: Element, query: ContainerQuery): boolean {
+    if (namespaceOf(el) !== SVG_NS) return false;
+    let type = 'normal';
+    let names = '';
+    for (const d of this.declarationsOf(el).normal) {
+      const prop = d.prop.toLowerCase();
+      const v = d.value.trim().toLowerCase();
+      if (prop === 'container-type') type = v;
+      else if (prop === 'container-name') names = v;
+      else if (prop === 'container') {
+        const [n, t] = v.split('/');
+        names = n.trim();
+        type = t?.trim() ?? 'normal';
+      }
+    }
+    if (type !== 'size' && type !== 'inline-size') return false;
+    return query.name === null || ` ${names} `.includes(` ${query.name} `);
   }
 
   /** Whether any rule styles a `::scroll-button()`, whose state the
@@ -10187,18 +10270,93 @@ export class Cascade {
     parentKey: number,
     inFlexContainer: boolean,
   ): SharedStyle {
-    const shared = this._sharedStyleFor(
+    let shared = this._sharedStyleFor(
       el,
       parentStyle,
       parentKey,
       inFlexContainer,
     );
+    if (this.visitedLink) {
+      shared = this._withVisited(el, parentStyle, inFlexContainer, shared);
+    }
     if (!this.transitionScopes?.has(el)) return shared;
     // a transition's scope: its own style, and a key nothing else has
     const style = copyStyle(shared.style);
     style.viewTransitionScope = 'all';
     style.contain |= CONTAIN_LAYOUT;
     return { style, key: this._nextShareKey++ };
+  }
+
+  /**
+   * Which links the host says are visited (`HtmlProps.visitedLinks`), asked
+   * of an `<a>` or an `<area>` with an `href`, resolved. Null, which is the
+   * default, is none: no visited style is worked out at all.
+   */
+  visitedLink: ((el: Element) => boolean) | null = null;
+  /** Set while a visited style is worked out, which is the only time
+   *  `:visited` matches anything. */
+  private _visitedMode = false;
+  /** The one link `:visited` matches while it does: the nearest one at or
+   *  around the element styled, where it is visited, as Blink matches it.
+   *  A link around that one matches neither `:visited` nor `:link`. */
+  private _visitedFor: Element | null = null;
+  private _nearestLink(el: Element): Element | null {
+    for (let at: Element | null = el; at; at = flatParentOf(at)) {
+      const tag = tagOf(at);
+      if ((tag === 'a' || tag === 'area') && at.attribs.href !== undefined) {
+        return at;
+      }
+    }
+    return null;
+  }
+  private _isVisitedLink(el: Element): boolean {
+    const tag = tagOf(el);
+    return (
+      (tag === 'a' || tag === 'area') &&
+      el.attribs.href !== undefined &&
+      this.visitedLink !== null &&
+      this.visitedLink(el)
+    );
+  }
+
+  /**
+   * An element in a visited link, or one itself, with its visited style
+   * (`css/visited.ts`): worked out with `:visited` matching, from its
+   * parent's visited style, and kept beside a copy of its style that is its
+   * own, which no other element shares. Paint reads that style's colours
+   * and nothing else does.
+   */
+  private _withVisited(
+    el: Element,
+    parentStyle: ComputedStyle,
+    inFlexContainer: boolean,
+    shared: SharedStyle,
+  ): SharedStyle {
+    if (VISITED_STYLE.has(shared.style)) return shared;
+    const parentVisited = VISITED_STYLE.get(parentStyle);
+    if (!parentVisited && !this._isVisitedLink(el)) return shared;
+    let visited: ComputedStyle;
+    const link = this._nearestLink(el);
+    this._visitedMode = true;
+    this._visitedFor = link && this._isVisitedLink(link) ? link : null;
+    try {
+      visited = this._computeStyle(
+        el,
+        parentVisited ?? parentStyle,
+        inFlexContainer,
+        this._candidates(el),
+        true,
+        null,
+      );
+    } finally {
+      this._visitedMode = false;
+    }
+    const style = copyStyle(shared.style);
+    VISITED_STYLE.set(style, visited);
+    visitedSeen.any = true;
+    const paint = visitedPaintStyle(style, visited, copyStyle);
+    if (paint) VISITED_PAINT.set(style, paint);
+    return { style, key: shared.key };
   }
 
   private _sharedStyleFor(
@@ -10847,6 +11005,24 @@ export class Cascade {
    * fade in as the dialog opens, run on no clock here.
    */
   /**
+   * The style of the slot a `<select>`'s children are in, in the user
+   * agent's shadow tree (HTML 15.5.15, whatwg/html#3748): `display:
+   * contents`, the select's inherited properties and the rest initial,
+   * which is what a child takes with `inherit`. One for each style of the
+   * select, so what is kept by a parent's style finds it again.
+   */
+  selectSlotStyle(selectStyle: ComputedStyle): ComputedStyle {
+    let slot = this._selectSlots.get(selectStyle);
+    if (!slot) {
+      slot = inherit(selectStyle, this.initial);
+      slot.display = 'contents';
+      this._selectSlots.set(selectStyle, slot);
+    }
+    return slot;
+  }
+  private _selectSlots = new WeakMap<ComputedStyle, ComputedStyle>();
+
+  /**
    * The style of a `<details>`'s `::details-content` (CSS Pseudo 4, 3.4):
    * the box all it holds but its summary is in, which inherits from it —
    * the UA sheet's `display: block`, and `content-visibility: hidden` while
@@ -10979,13 +11155,14 @@ export class Cascade {
     const generated = which !== 'picker';
     if (generated && !candidates.some(setsContent)) return null;
     candidates.sort(byCascade);
+    // its animations run as a `::before`'s do, a script's among them
     const style = this._computeStyle(
       el,
       elementStyle,
       generated && holdsItems(elementStyle),
       candidates,
       false,
-      null,
+      which,
     );
     if (!generated) return style;
     if (style.content === 'normal' || style.content === 'none') return null;
@@ -11140,7 +11317,15 @@ export class Cascade {
     try {
       const index = this._pseudo['cue-node'];
       const candidates: Candidate[] = [];
-      if (index.size > 0) this._matchInto(index, node, candidates);
+      // the stand-in for the cue's object is in no tree, and its rule's
+      // container queries are the video's, as `::cue`'s are (WPT's
+      // container-for-cue)
+      this._containerStand = [node, el];
+      try {
+        if (index.size > 0) this._matchInto(index, node, candidates);
+      } finally {
+        this._containerStand = null;
+      }
       if (styles.length) this._embeddedInto(styles, node, false, candidates);
       candidates.sort(byCascade);
       return this._computeStyle(
@@ -11498,6 +11683,28 @@ export class Cascade {
     name: string,
     parent: SelectionStyle | null,
   ): SelectionStyle | null {
+    // a highlight is painted and read by nothing else, so a visited link's
+    // is its visited style's, `:visited` matching (`css/visited.ts`)
+    const visited = VISITED_STYLE.get(style);
+    if (!visited || this._visitedMode) {
+      return this._highlightStyle(el, style, name, parent);
+    }
+    const link = this._nearestLink(el);
+    this._visitedMode = true;
+    this._visitedFor = link && this._isVisitedLink(link) ? link : null;
+    try {
+      return this._highlightStyle(el, visited, name, parent);
+    } finally {
+      this._visitedMode = false;
+    }
+  }
+
+  private _highlightStyle(
+    el: Element,
+    style: ComputedStyle,
+    name: string,
+    parent: SelectionStyle | null,
+  ): SelectionStyle | null {
     let candidates: Candidate[] = [];
     if (!this._matchHighlight(name, el, candidates)) return parent;
     // the UA sheet's look, `::target-text`'s, is where the chain starts and
@@ -11553,15 +11760,13 @@ export class Cascade {
       this._matchInto(index, el, out);
       reached = true;
     }
-    // a `::part()`'s or a `::slotted()`'s `::selection`, at a shadow tree's
-    // edges, which no index holds
-    if (
-      key === SELECTION &&
-      this._scoped &&
-      this._scopedPseudos.has('selection')
-    ) {
+    // a `::part()`'s or a `::slotted()`'s highlight, at a shadow tree's
+    // edges, which no index holds (CSS Shadow 1, 4.2.1: WPT's
+    // pseudo-elements-after-part)
+    const edge = key === SELECTION ? 'selection' : highlightTarget(key);
+    if (this._scoped && this._scopedPseudos.has(edge)) {
       const before = out.length;
-      this._scopedInto(el, 'selection', out);
+      this._scopedInto(el, edge, out);
       if (out.length > before) reached = true;
     }
     // a custom highlight's, which `::highlight(*)` names: none of the
@@ -13067,6 +13272,10 @@ export class Cascade {
     // went, once its depth is known (MathML Core, 4.5)
     style.fontSizeMath = sizeIsMath;
     if (sizeIsMath && style.mathDepth !== parentStyle.mathDepth) {
+      // the parent's face's MATH table, which a web font that arrives later
+      // changes: noted, so the style is computed again then (`readsFace`;
+      // WPT's math-script-level-004)
+      this._faceRead = true;
       style.fontSize =
         parentStyle.fontSize *
         mathFontScale(
@@ -13183,11 +13392,20 @@ export class Cascade {
     // the tree whose rule named the animations, where it is a shadow tree
     let animationTree: ShadowRoot | null = null;
     const scoped = this._scoped;
+    // the colour scheme the first pass settled, which every `light-dark()`
+    // and system colour in the declarations is read by, wherever its own
+    // declaration stands among them: applied again in its place, a `*`
+    // rule's `color-scheme: initial` held a `color: CanvasText` before an
+    // id's `color-scheme: dark` to the light scheme (WPT's color-scheme-
+    // table-border-currentcolor-responsive)
+    const schemeAhead = style.colorScheme;
+    const schemeWords = style.colorSchemeKeywords;
     for (const c of candidates) {
       if (roll) roll.at = c;
       authored = !fromUserAgent(c.origin);
       for (const d of pick(c)) {
         if (d.prop === 'font-size' || d.custom) continue;
+        if (d.prop === 'color-scheme') continue;
         // the one that wins is in force already, the writing mode as much
         // as the direction: applied again in its place, an author's
         // `writing-mode` held the element's logical properties to itself
@@ -13206,6 +13424,10 @@ export class Cascade {
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
+        }
+        if (d.prop === 'all') {
+          style.colorScheme = schemeAhead;
+          style.colorSchemeKeywords = schemeWords;
         }
         if (scoped && ANIMATION_NAMES.has(d.prop)) animationTree = c.tree;
         if (scoped && TREE_SCOPED.has(d.prop)) noteTree(style, d, c.tree);
@@ -13438,7 +13660,7 @@ export class Cascade {
       });
       style.positionTryRules = rules;
     }
-    decorate(style);
+    decorate(style, parentStyle);
     return style;
   }
 
@@ -15612,7 +15834,11 @@ const PSEUDOS = {
   root: (el: Element) => {
     const parent = el.parent;
     if (parent && isTag(parent as Element)) return false;
-    return el.name === 'html' || isXmlDocument(parent);
+    return (
+      el.name === 'html' ||
+      isXmlDocument(parent) ||
+      (!!parent && isDocumentElementOf(el, parent))
+    );
   },
   // the top of a shadow tree, where `:host > .x`'s `.x` is (`readHost`)
   '-rx-top': (el: Element) => el.parent instanceof ShadowRoot,
@@ -16044,8 +16270,13 @@ function attributeIn(
   // one `setAttributeNS` gave a namespace and no prefix is kept under its
   // bare name (`ATTRIBUTE_SPACES`)
   if (!namespace) {
+    // an HTML element's is lowercased whatever the tree keeps, so
+    // `attr(RESULT)` is no attribute `setAttributeNS` kept as `RESULT`
+    // (WPT's attr-case-sensitivity-002); a drawing's keeps its case, its
+    // `viewBox` among it
     const key =
-      inXmlDocument(el!) || attribs[name] !== undefined
+      inXmlDocument(el!) ||
+      (attribs[name] !== undefined && namespaceOf(el!) !== HTML_NAMESPACE)
         ? name
         : asciiLower(name);
     const value = attribs[key];

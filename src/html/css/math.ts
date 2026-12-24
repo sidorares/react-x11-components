@@ -94,6 +94,10 @@ class Parser {
   /** How many `progress()`s the text read is in, where a word no
    *  calculation reads is an error and not a keyword of something else. */
   inProgress = 0;
+  /** Whether a word no calculation reads is an error wherever it is: a
+   *  property's value of one math function, which holds no keyword of
+   *  another's (`mathAs`; WPT's calc-invalid-parsing, `calc(7px * up)`). */
+  wordsAreErrors = false;
   constructor(readonly text: string) {}
 
   space(): void {
@@ -290,7 +294,7 @@ class Parser {
       default:
         // a keyword of a function (`size`, an `anchor()`'s side), or
         // nothing: in a `progress()`, which takes none, nothing
-        if (this.inProgress) return null;
+        if (this.inProgress || this.wordsAreErrors) return null;
         throw new Unknown(word[0]);
     }
   }
@@ -661,6 +665,11 @@ function evaluate(
 }
 
 /** CSS Values 4, 10.10, as far as values that need no layout go. */
+/** Whether a percentage is a fraction of nothing, as `opacity`'s is, so
+ *  that percentages compare as numbers do (`mathAs`): of a length, one is
+ *  of a base that may be negative, which turns a comparison round. */
+let percentsCompare = false;
+
 function simplify(node: Node): Node {
   switch (node.t) {
     case 'num':
@@ -697,7 +706,8 @@ function simplify(node: Node): Node {
         // a trigonometric function of a turn, which is the same in any unit
         const angles = ['sin', 'cos', 'tan'].includes(node.name);
         // and a progress of percentages, the same whatever they are of
-        const share = node.name === 'progress' && unit === '%';
+        const share =
+          (node.name === 'progress' || percentsCompare) && unit === '%';
         if (
           (unit !== '%' || share) &&
           nums.every((a) => a.unit === unit) &&
@@ -1123,6 +1133,7 @@ function mathAs(
   if (!STARTS_WITH_MATH.test(value)) return undefined;
   const text = value.replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
   const parser = new Parser(text);
+  parser.wordsAreErrors = !!expected;
   let node: Node | null;
   try {
     node = parser.math();
@@ -1162,7 +1173,13 @@ function mathAs(
     (expected.orNumber && same(type, NUMBER));
   if (!fits) return null;
   // a function no comparison is, unresolved, keeps the `calc()` around it
-  const simplified = simplify(node);
+  percentsCompare = !expected.pct;
+  let simplified: Node;
+  try {
+    simplified = simplify(node);
+  } finally {
+    percentsCompare = false;
+  }
   if (
     simplified.t === 'fn' &&
     node.t === 'fn' &&

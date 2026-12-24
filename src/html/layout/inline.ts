@@ -48,7 +48,11 @@ import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
-import { unitsPerEmOf, verticalAdvanceOf } from '../font-tables.js';
+import {
+  metricDeltaOf,
+  unitsPerEmOf,
+  verticalAdvanceOf,
+} from '../font-tables.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
 import type { SettledText } from './settled.js';
@@ -99,6 +103,7 @@ import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
   DICTIONARY_LETTERS,
+  quotedEastAsian,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -1141,10 +1146,8 @@ function plaintextDirection(block: Box): 'ltr' | 'rtl' | null {
     const box = stack.pop()!;
     if (box.outOfFlow || box.isFloat) continue;
     if (box.kind === 'text') {
-      for (const char of box.text) {
-        if (STRONG_RTL.test(char)) return 'rtl';
-        if (STRONG_LTR.test(char)) return 'ltr';
-      }
+      const found = strongDirection(box.text);
+      if (found) return found;
       continue;
     }
     if (box.kind !== 'inline') continue;
@@ -1212,17 +1215,12 @@ function plaintextParagraphs(
     // one with none is left to right (UAX #9 P3), whatever the block's
     // direction, which its first paragraph may have given it
     let direction: 'ltr' | 'rtl' = 'ltr';
-    find: for (const item of group) {
+    for (const item of group) {
       if (item.kind !== 'text' || item.control) continue;
-      for (const char of item.run.text) {
-        if (STRONG_RTL.test(char)) {
-          direction = 'rtl';
-          break find;
-        }
-        if (STRONG_LTR.test(char)) {
-          direction = 'ltr';
-          break find;
-        }
+      const found = strongDirection(item.run.text);
+      if (found) {
+        direction = found;
+        break;
       }
     }
     if (direction !== own) differs = true;
@@ -1309,14 +1307,19 @@ function layoutParagraphs(
   return cut ? { lines, height: y, width, cut } : { lines, height: y, width };
 }
 
-/** A letter of a right-to-left script: Hebrew, Arabic and their kin (UAX
- *  #9's R and AL), and a letter of any other script, which reads left to
- *  right (L) — and the marks that are strong and no letter, RIGHT-TO-LEFT
- *  MARK and LEFT-TO-RIGHT MARK, which a `dir=auto` paragraph starts with to
- *  say its direction (WPT's text-align-start-009). */
-const STRONG_RTL =
-  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
-const STRONG_LTR = /[\p{L}\u200e]/u;
+/** The direction a text's first strong letter gives, by its bidi class
+ *  (UAX #9 P2): L, or R or AL, and null where it has none. A neutral of
+ *  an Arabic or a Hebrew block, U+06E9's place of sajdah among them, is no
+ *  strong letter, where a range of the blocks took it for one. */
+function strongDirection(text: string): 'ltr' | 'rtl' | null {
+  const { getBidiCharTypeName } = bidiJs();
+  for (const letter of text) {
+    const type = getBidiCharTypeName(letter);
+    if (type === 'L') return 'ltr';
+    if (type === 'R' || type === 'AL') return 'rtl';
+  }
+  return null;
+}
 
 function layoutInlineIn(block: Box, options: InlineOptions): InlineResult {
   const result = layoutLines(block, options);
@@ -3242,8 +3245,28 @@ function linesOf(
     }
     const forced = breakBefore(segment.runs, first.end);
     if (forced && hung.total) holdHung();
-    close(forced);
     const advanced = advance(items, index, offset, first.end);
+    // the end of an inline box that closes right after a forced break is on
+    // the line the break ends, its padding and border with it, as Blink and
+    // Gecko place a close tag there (WPT's CSS2 content-175)
+    if (forced && advanced.offset === 0) {
+      while (advanced.index < items.length) {
+        const next = items[advanced.index];
+        if (next.kind !== 'edge' || next.side !== 'end') break;
+        placePending(band.left);
+        const placed: EdgePlacement = {
+          box: next.box,
+          side: 'end',
+          x: band.left + open.x,
+          width: next.width,
+        };
+        open.edges.push(placed);
+        open.order.push({ kind: 'edge', at: open.x, item: placed });
+        open.x += next.width;
+        advanced.index += 1;
+      }
+    }
+    close(forced);
     index = advanced.index;
     offset = advanced.offset;
   }
@@ -4064,7 +4087,8 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
-      DICTIONARY_LETTERS.test(item.run.text)
+      DICTIONARY_LETTERS.test(item.run.text) ||
+      quotedEastAsian(item.run.text)
     ) {
       return true;
     }
@@ -4217,6 +4241,7 @@ function layoutOwnBreaks(
     ) &&
     // a dictionary's words, which the engine finds none of
     !DICTIONARY_LETTERS.test(text) &&
+    !quotedEastAsian(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -6196,9 +6221,17 @@ function atomicRaise(
       if (!vertical || !centralBaseline(parent)) return 0;
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
-      return ownBaseline(box) === null
-        ? centred(fonts, box, parent)
-        : centralLift(fonts, parent) - centralLift(fonts, box.style);
+      {
+        const own = ownBaseline(box);
+        if (own === null) return centred(fonts, box, parent);
+        // an inline flex box or grid whose baseline its item made up, by
+        // that item's middle (WPT's synthesize-vrl-baseline)
+        const middle = middleBaseline(box);
+        if (middle !== null && middle !== own) {
+          return centralLift(fonts, parent) - own + middle;
+        }
+        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+      }
     case 'top':
     case 'bottom':
       return 0;
@@ -6613,7 +6646,23 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + item.height;
+  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+}
+
+/** Whether an item with no baseline makes one up in its middle, as one in
+ *  a vertical line's central baseline does, while `middleBaseline` asks. */
+let madeUpMiddles = false;
+
+/** An atomic's baseline with what its items make up made up in their
+ *  middles: the central baseline a vertical line lines it up by, where
+ *  the baseline it has is an item's made up (CSS Box Alignment 3, 9.1). */
+function middleBaseline(box: Box): number | null {
+  madeUpMiddles = true;
+  try {
+    return ownBaseline(box);
+  } finally {
+    madeUpMiddles = false;
+  }
 }
 
 /** The text engine a line's baseline is read with as its dominant one,
@@ -7267,6 +7316,15 @@ function collect(
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
           if (run.underline && fonts) underlineFromFont(run, child, fonts);
+          if (
+            (run.underline || run.overline) &&
+            fonts &&
+            (child.style.writingMode === 'vertical-rl' ||
+              child.style.writingMode === 'vertical-lr') &&
+            child.style.textOrientation !== 'sideways'
+          ) {
+            sideRules(run, child, fonts);
+          }
           if (child.style.wordSpacing) {
             wordSpaced(out, child, run, child.style.wordSpacing);
           } else {
@@ -10269,6 +10327,65 @@ export function runFor(
 }
 
 /**
+ * A vertical run's underline and overline on the sides of the line
+ * `text-underline-position` puts them (CSS Text Decoration 3, 2.4): an
+ * underline goes on the line's right where it says `right`, or says neither
+ * side in Japanese, Korean or Mongolian, whose underline is set on the
+ * right, and an overline then goes on the side it leaves. Only where the
+ * line's typography is vertical: set sideways, its underline is under it.
+ * The right is a vertical line's over side, so the underline is drawn where
+ * an overline is and the overline where an underline is: the frame draws
+ * both from the line's under and over sides (WPT's
+ * text-underline-position-vertical, -vertical-ja and -auto-001). Read from
+ * the element that set each, as `decorate` takes them.
+ */
+function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
+  const setter = (line: string): Box | null => {
+    let at: Box | null = text.parent;
+    while (at && !at.style.textDecorationLine.split(' ').includes(line)) {
+      at = at.parent;
+    }
+    return at;
+  };
+  const decorating = setter(run.underline ? 'underline' : 'overline');
+  if (!decorating) return;
+  const said = passiveValue(
+    decorating.style.passiveInherited,
+    'text-underline-position',
+  );
+  let right = said.includes('right');
+  if (!right && !said.includes('left')) {
+    let el: Box | null = decorating;
+    while (el && !el.el) el = el.parent;
+    right = !!el?.el && /^(?:ja|ko|mn)(?:-|$)/i.test(languageOf(el.el));
+  }
+  if (!right) return;
+  const { underline, underlineStyle, underlineThickness, overline } = run;
+  const { overlineStyle, overlineThickness } = run;
+  delete run.underline;
+  delete run.underlineStyle;
+  delete run.underlineThickness;
+  delete run.underlineOffset;
+  delete run.overline;
+  delete run.overlineStyle;
+  delete run.overlineThickness;
+  delete run.overlineAscent;
+  if (underline) {
+    run.overline = underline;
+    run.overlineStyle = underlineStyle;
+    run.overlineThickness = underlineThickness;
+    const at = setter('underline');
+    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+  }
+  if (overline) {
+    run.underline = overline;
+    run.underlineStyle = overlineStyle;
+    const band = overlineThickness ?? 1;
+    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+  }
+}
+
+/**
  * Where a run's overline is: on the ascent of the face of the element that
  * set it (CSS Text Decoration 3, 2.1), the nearest around the text that
  * names one, as `decorate` takes it. A smaller font inside that element
@@ -10330,14 +10447,14 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
   if (!position && !thick) return;
   let file: { unitsPerEm?: number; post?: Record<string, unknown> } | undefined;
+  let face: unknown;
   try {
-    file = (
-      fonts.match(style.fontFamily, {
-        size: style.textSize,
-        weight: style.fontWeight,
-        style: style.fontStyle,
-      }) as { fk?: typeof file }
-    ).fk;
+    face = fonts.match(style.fontFamily, {
+      size: style.textSize,
+      weight: style.fontWeight,
+      style: style.fontStyle,
+    });
+    file = (face as { fk?: typeof file }).fk;
   } catch {
     return;
   }
@@ -10345,13 +10462,20 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   const said = file?.post;
   if (!(typeof em === 'number' && em > 0) || !said) return;
   const scale = style.textSize / em;
-  const fromPosition = said.underlinePosition;
-  const fromThickness = said.underlineThickness;
+  // a variable face's at the axis values its text is set at, which MVAR
+  // moves its default instance's by (`metricDeltaOf`)
+  const axes = style.fontVariationSettings;
+  const moved = (value: unknown, tag: string): unknown =>
+    typeof value === 'number' && axes
+      ? value + metricDeltaOf(face, tag, axes)
+      : value;
+  const fromPosition = moved(said.underlinePosition, 'undo');
+  const fromThickness = moved(said.underlineThickness, 'unds');
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))
-      : (style.underlineThickness ?? 1)
-    : (style.underlineThickness ?? 1);
+      : (style.underlineThickness ?? autoThickness(style))
+    : (style.underlineThickness ?? autoThickness(style));
   let top: number;
   if (position && typeof fromPosition === 'number') {
     top = Math.round(-fromPosition * scale + (style.underlineOffset ?? 0));
@@ -10364,6 +10488,12 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
   placeUnderline(run, band, top);
 }
 
+/** A rule's `auto` thickness, as the text it is drawn under has it: a
+ *  tenth of its font size, a pixel at the least (`usedThickness`). */
+function autoThickness(style: ComputedStyle): number {
+  return Math.max(1, style.fontSize / 10);
+}
+
 /** A run's rules, as `style` draws its text with them: an underline and a
  *  line through, each with its colour, style, thickness and place. A
  *  custom highlight's lines are drawn from them too, over the text it
@@ -10373,13 +10503,14 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     run.underline = style.underline;
     run.underlineStyle = ruleStyle(style.underlineStyle);
     // The band the rule is drawn in: as thick as the box that set it made
-    // it (`usedThickness`), and as far under the baseline as that box said.
+    // it (`usedThickness`), or for `auto` as this text's font has it
+    // (`autoThickness`), and as far under the baseline as that box said.
     // `auto` leaves how far to the user agent, at or under the baseline
     // (CSS Text Decoration 4, 2.7 and 2.8), and it is half the rule's
     // thickness, a pixel at the least — Blink's gap, which keeps a thick
     // rule as clear of its letters as a thin one. A length is from the
     // baseline itself.
-    const band = style.underlineThickness ?? 1;
+    const band = style.underlineThickness ?? autoThickness(style);
     const top =
       style.underlineOffset === null
         ? Math.max(1, Math.ceil(band / 2))
@@ -10393,7 +10524,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     // underline's is: a solid rule fills the ones it covers, and dots and
     // dashes are the nearest whole pixel wide. Where it is drawn is each
     // run's own face's to say (`paintRunRules`).
-    const band = style.lineThroughThickness ?? 1;
+    const band = style.lineThroughThickness ?? autoThickness(style);
     run.strikeThickness =
       run.strikeStyle === 'dotted' || run.strikeStyle === 'dashed'
         ? Math.round(band)
@@ -10404,7 +10535,7 @@ export function ruleRun(run: TextRun, style: ComputedStyle): void {
     run.overlineStyle = ruleStyle(style.overlineStyle);
     // as thick as the box that set it made it, on whole pixels as the
     // line through's is; where it is drawn is each run's face's to say
-    const band = style.overlineThickness ?? 1;
+    const band = style.overlineThickness ?? autoThickness(style);
     run.overlineThickness =
       run.overlineStyle === 'dotted' || run.overlineStyle === 'dashed'
         ? Math.round(band)

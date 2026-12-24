@@ -23,6 +23,7 @@
 import type { Element } from 'domhandler';
 
 import { attr, blockedByModal, tagOf } from './dom.js';
+import { codeUnitOffsets } from '../internal/text.js';
 import {
   controlValue,
   inputType,
@@ -53,6 +54,7 @@ import type { WidgetPart } from './css/cascade.js';
 import { invert, mapRect, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
+import { transformText } from './layout/boxes.js';
 import { lineHeightMultiplier, lineHeightOf } from './layout/inline.js';
 import { frameOf } from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
@@ -189,6 +191,10 @@ export interface ControlRect {
    * it is not being edited, as a browser's field does.
    */
   textOverflow?: 'ellipsis' | `"${string}"`;
+  /** A `<select>`'s `text-transform`, which its options' labels are shown
+   *  and sized in (WPT's select-capitalize-sizing), where it is not
+   *  `none`. */
+  textTransform?: ComputedStyle['textTransform'];
   /** A text area's whose lines do not wrap: core's `textWrap: 'nowrap'`. */
   noWrap?: boolean;
   /** A text area's that draws no scrollbar: one whose `overflow-y` is
@@ -197,6 +203,11 @@ export interface ControlRect {
   noScrollbar?: true;
   /** A file input's: its `::file-selector-button`'s, over the button. */
   buttonCursor?: string;
+  /** A file input's: what its `::file-selector-button` gives its button
+   *  where the page styled it, a background or a border, which the button
+   *  is drawn with in place of the palette's (CSS Pseudo 4, 5.3). Lengths
+   *  in logical pixels. */
+  buttonLook?: ButtonLook;
   /** A range's: what its widget is handed (`rangeLook`). */
   range?: RangeLook;
   /** A `<meter>`'s or a `<progress>`'s: how full it is (`gaugeOf`). */
@@ -454,13 +465,16 @@ export function controlRectsOf(
         (box.style.overflowY === 'hidden' ||
           box.style.overflowY === 'clip' ||
           box.style.scrollbarWidth === 'none') && { noScrollbar: true }),
-      ...(box.replaced === 'file' && {
-        buttonCursor: shownCursor(
-          (partOf?.(box.el, box.style, 'file-selector-button') ?? box.style)
-            .cursor,
-          box.replaced,
-        ),
-      }),
+      ...(box.replaced === 'select' &&
+        box.style.textTransform !== 'none' && {
+          textTransform: box.style.textTransform,
+        }),
+      ...(box.replaced === 'file' &&
+        fileButton(
+          partOf?.(box.el, box.style, 'file-selector-button') ?? null,
+          box.style,
+          scale,
+        )),
       ...(drawnAtViewport(box) && { atViewport: true as const }),
     };
     // one in a vertical flow is mounted where the flow's turn draws its box,
@@ -623,6 +637,39 @@ function shownCursor(cursor: string | null, kind: ReplacedKind): string {
 }
 
 /** What a range's widget is told of it. */
+/** What a file input's button takes from its `::file-selector-button`. */
+export interface ButtonLook {
+  backgroundColor?: string;
+  color?: string;
+  borderColor?: string;
+  borderWidth?: number;
+}
+
+/** A file input's button's cursor and, where the page styled its
+ *  `::file-selector-button` with a background or a border, its look. */
+function fileButton(
+  part: ComputedStyle | null,
+  style: ComputedStyle,
+  scale: number,
+): Pick<ControlRect, 'buttonCursor' | 'buttonLook'> {
+  const own = part ?? style;
+  const out: Pick<ControlRect, 'buttonCursor' | 'buttonLook'> = {
+    buttonCursor: shownCursor(own.cursor, 'file'),
+  };
+  if (!part) return out;
+  const look: ButtonLook = {};
+  if (part.backgroundColor) {
+    look.backgroundColor = part.backgroundColor;
+    look.color = part.color;
+  }
+  if (part.borderTopStyle !== 'none' && part.borderTopWidth > 0) {
+    look.borderColor = part.borderTopColor;
+    look.borderWidth = part.borderTopWidth / (scale || 1);
+  }
+  if (look.backgroundColor || look.borderColor) out.buttonLook = look;
+  return out;
+}
+
 function rangeLook(box: Box, scale: number, partOf?: PartStyles): RangeLook {
   const el = box.el!;
   const { style } = box;
@@ -1144,7 +1191,9 @@ export function measureControl(
           : Math.round(fieldLine(style, fonts));
       if (byContent && !empty) {
         const [option] = selectedOptions(el);
-        const label = option ? optionShown(option) : '';
+        const label = option
+          ? transformText(optionShown(option), style.textTransform)
+          : '';
         const text = textWidth(label, style, fonts, ch);
         if (styledField(kind, style)) {
           const arrow = Math.max(em * 1.6, 16 * scale + Math.ceil(em * 0.72));
@@ -1234,8 +1283,8 @@ export function measureControl(
           : caretWidth(style, scale);
         if (styledField(kind, style)) {
           const line = Math.max(
-            fieldLine(style, fonts),
-            set === style ? 0 : fieldLine(set, fonts),
+            entryLine(style, fonts),
+            set === style ? 0 : entryLine(set, fonts),
           );
           return { width: inner, height: Math.round(line) };
         }
@@ -1252,7 +1301,7 @@ export function measureControl(
       if (styledField(kind, style)) {
         return {
           width: Math.round(ch * size),
-          height: Math.round(fieldLine(style, fonts)),
+          height: Math.round(entryLine(style, fonts)),
         };
       }
       return {
@@ -1356,6 +1405,72 @@ export function textAreaContent(
 }
 
 /**
+ * Where a press at a point would put a text area's caret, as an offset in
+ * UTF-16 units into what it holds: its lines laid out as its widget sets
+ * them, wrapped at `at`, its content width, and spaced by its line. `x` and
+ * `y` are device pixels from its content box's corner. A page's script asks
+ * this of a text area it has just put in, before any widget is mounted over
+ * it to answer (`caretPositionFromPoint`, WPT's
+ * shadow-dom/Document-caretPositionFromPoint). Null where there are no fonts
+ * to lay it out with.
+ */
+export function textAreaIndexAt(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+  look: ControlChrome,
+  x: number,
+  y: number,
+  at: number,
+): number | null {
+  if (!fonts) return null;
+  const em = style.fontSize;
+  const styled = styledField('textarea', style);
+  const padding = Math.round(em * 0.5);
+  const chrome = look.controlPadY * 2 + look.controlBorder * 2;
+  // the palette's widget sets its text inside its padding and its frame,
+  // which a text area the page styled draws itself
+  const insetX = styled ? 0 : padding + chrome / 2;
+  const insetY = styled ? 0 : chrome / 2;
+  const line = styled ? fieldLine(style, fonts) : Math.round(em * 1.35);
+  const wraps = style.whiteSpace !== 'nowrap' && style.whiteSpace !== 'pre';
+  const room = wraps ? Math.max(0, at - insetX * 2) : Infinity;
+  const held = controlValue(el, typedText);
+  const value = typeof held === 'string' ? held : '';
+  const run = runOf(style);
+  let row = Math.max(0, Math.floor((y - insetY) / Math.max(line, 1)));
+  let base = 0;
+  for (const text of value.split('\n')) {
+    if (!text) {
+      if (row === 0) return base;
+      row--;
+      base += 1;
+      continue;
+    }
+    let layout;
+    try {
+      layout = fonts.layout(
+        [{ text, ...run }],
+        run,
+        room === Infinity ? {} : { maxWidth: room, overflowWrap: 'break-word' },
+      );
+    } catch {
+      return null;
+    }
+    const lines = layout.lines;
+    if (row < lines.length) {
+      const hit = lines[row];
+      const point = layout.indexAt(x - insetX, hit.y + hit.height / 2);
+      const offsets = codeUnitOffsets(text);
+      return base + offsets[Math.max(0, Math.min(point, offsets.length - 1))];
+    }
+    row -= Math.max(1, lines.length);
+    base += text.length + 1;
+  }
+  return value.length;
+}
+
+/**
  * How thick the page's rules make a range, in device pixels, or null where
  * they leave it the widget's. Blink's box holds its track and the track its
  * thumb, so it is as thick as the track says, and else, at `appearance: none`,
@@ -1408,6 +1523,22 @@ function fieldLine(style: ComputedStyle, fonts: FontsLike | null): number {
   return style.lineHeightIsLength
     ? style.lineHeight
     : style.lineHeight * style.fontSize;
+}
+
+/**
+ * A single-line text field's line: its `line-height`, but no less than
+ * `normal` (HTML 15.5.x, the text entry widgets' rendering: a smaller
+ * `line-height` is used as `normal`; WPT's input-line-height), as every
+ * engine draws it.
+ */
+function entryLine(style: ComputedStyle, fonts: FontsLike | null): number {
+  const own = fieldLine(style, fonts);
+  if (style.lineHeight === 'normal') return own;
+  const normal = fieldLine(
+    { ...style, lineHeight: 'normal', lineHeightIsLength: false },
+    fonts,
+  );
+  return Math.max(own, normal);
 }
 
 /** The text fields `field-sizing: content` sizes by what they hold: those
@@ -1598,6 +1729,10 @@ function widestOf(
 ): number | null {
   if (!fonts) return null;
   const run = runOf(style);
+  // in the element's `text-transform`, as they are shown
+  if (style.textTransform !== 'none') {
+    texts = texts.map((text) => transformText(text, style.textTransform));
+  }
   try {
     let widest = 0;
     for (const text of texts) {

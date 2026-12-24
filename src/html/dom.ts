@@ -306,12 +306,6 @@ const UNENDED_SCRIPTS = new WeakSet<Element>();
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
 }
-/** A script `createContextualFragment` parsed, which is started by none of
- *  that (DOM's Range, "unmark all scripts in fragment as already
- *  started"). */
-export function forgetUnended(el: Element): void {
-  UNENDED_SCRIPTS.delete(el);
-}
 
 /** Whether a classic script's `for` and `event` say it is for something
  *  other than the window's `load`, which it then is not run for (HTML
@@ -601,9 +595,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
       (name === 'svg' || name === 'math' ? rootNamespace(at, name) : undefined);
     if (namespace === SVG_NS) return svgPoint ? undefined : namespace;
     if (namespace === MATHML_NS) return mathPoint ? undefined : namespace;
-    if (namespace !== undefined) {
-      return namespace === HTML_NAMESPACE ? undefined : namespace;
-    }
+    // an element of any other namespace, or of none, holds what HTML's
+    // parser makes as HTML's: only an element the XML parser made, which
+    // says its namespace itself, is in its parent's (WPT's
+    // setHTMLUnsafe-xml: a `<p>` parsed into an XML document's `<root>`)
+    if (namespace !== undefined) return undefined;
     // what broke out of a fragment's context still stands in it
     if (BREAKS_OUT.has(name)) return undefined;
   }
@@ -618,6 +614,21 @@ export const MADE_AS_HTML = new WeakSet<Element>();
  *  were given (HTML 4.13.7.6), by the attribute each stands for — `role`,
  *  `aria-label` — which an attribute of the element's own goes over. */
 export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
+
+/** The elements a page's script set as an element's ARIA references
+ *  (`ariaLabelledByElements` and its kin, HTML 2.6.1, "reflecting content
+ *  attributes in IDL attributes"), by the attribute each stands for, whose
+ *  own value is then `''` and names no id. */
+export const ARIA_ELEMENTS = new WeakMap<Element, Map<string, Element[]>>();
+
+/** The elements a custom element's `ElementInternals` were given as its
+ *  ARIA references (HTML 4.13.7.6), by the attribute each stands for: its
+ *  default semantics, which an attribute of the element's own, or the
+ *  elements set on it (`ARIA_ELEMENTS`), go over. */
+export const ARIA_DEFAULT_ELEMENTS = new WeakMap<
+  Element,
+  Map<string, Element[]>
+>();
 
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
@@ -811,6 +822,100 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
       ? ADJUSTED_PREFIXES.get(prefix)!
       : null)
   );
+}
+
+/**
+ * An attribute an element has that `attribs` cannot hold beside the others
+ * (DOM 4.9 keeps an ordered list, where two attributes may share a qualified
+ * name in two namespaces): one in a namespace but XLink's, XML's and
+ * XMLNS's with no prefix — `setAttributeNS(ns, 'slot')` — and any second of
+ * a qualified name `attribs` holds. Only the DOM's attribute API, its
+ * serialization and a clone read these: HTML's attributes are in no
+ * namespace, and every reader of `attribs` reads them as HTML's, so a
+ * namespaced `style`, `id` or `slot` does nothing there. `after` is the
+ * `attribs` key it was set after, which places it in the list.
+ */
+export interface ExtraAttribute {
+  name: string;
+  ns: string;
+  value: string;
+  after: string | null;
+}
+export const EXTRA_ATTRIBUTES = new WeakMap<Element, ExtraAttribute[]>();
+/** Whether the process has made one, which a clone asks before it walks a
+ *  tree for them (`copyExtraAttributes`). */
+export const EXTRAS_MADE = { any: false };
+
+/** Whether an attribute set in `ns` under the qualified name `name` is one
+ *  `attribs` keeps, or one `EXTRA_ATTRIBUTES` does. */
+export function attributeIsExtra(
+  el: Element,
+  ns: string | null,
+  name: string,
+): boolean {
+  if (name in el.attribs) return attributeNamespaceOf(el, name) !== ns;
+  return (
+    ns !== null &&
+    ns !== XLINK_NS &&
+    ns !== XML_NS &&
+    ns !== XMLNS_NS &&
+    !name.includes(':')
+  );
+}
+
+/** A copy's attributes `attribs` could not hold, its original's (DOM 4.4,
+ *  "clone a node": the attributes copied), and its descendants' where the
+ *  copy is deep: the two trees are alike, element for element. */
+export function copyExtraAttributes(
+  from: AnyNode,
+  to: AnyNode,
+  deep: boolean,
+): void {
+  if (!EXTRAS_MADE.any) return;
+  const stack: [AnyNode, AnyNode][] = [[from, to]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const extras = a instanceof Element ? EXTRA_ATTRIBUTES.get(a) : undefined;
+    if (extras?.length && b instanceof Element) {
+      EXTRA_ATTRIBUTES.set(
+        b,
+        extras.map((x) => ({ ...x })),
+      );
+    }
+    if (!deep) continue;
+    const kidsA = (a as { children?: AnyNode[] }).children ?? [];
+    const kidsB = (b as { children?: AnyNode[] }).children ?? [];
+    for (let i = 0; i < kidsA.length && i < kidsB.length; i += 1) {
+      stack.push([kidsA[i], kidsB[i]]);
+    }
+  }
+}
+
+/** An element's attributes in DOM order: each its qualified name, its
+ *  namespace, its value, and whether `EXTRA_ATTRIBUTES` holds it. */
+export function attributeEntries(
+  el: Element,
+): [string, string | null, string, boolean][] {
+  const extras = EXTRA_ATTRIBUTES.get(el) ?? [];
+  const out: [string, string | null, string, boolean][] = [];
+  const place = (after: string | null) => {
+    for (const x of extras) {
+      if (x.after === after) out.push([x.name, x.ns, x.value, true]);
+    }
+  };
+  place(null);
+  const keys = Object.keys(el.attribs);
+  for (const key of keys) {
+    out.push([key, attributeNamespaceOf(el, key), el.attribs[key], false]);
+    place(key);
+  }
+  // one set after an attribute since taken away goes at the end
+  for (const x of extras) {
+    if (x.after !== null && !(x.after in el.attribs)) {
+      out.push([x.name, x.ns, x.value, true]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1137,13 +1242,41 @@ export function indicatedElement(
     index.ids.get(name) ?? index.names.get(name) ?? null;
   const found = find(fragment);
   if (found) return found;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(fragment);
-  } catch {
-    return null;
-  }
+  const decoded = decodeFragment(fragment);
   return decoded === fragment ? null : find(decoded);
+}
+
+declare const TextDecoder: new (
+  label?: string,
+  options?: { ignoreBOM?: boolean },
+) => { decode(bytes: Uint8Array): string };
+
+/**
+ * A fragment as an element's id is matched against (HTML 7.4.6.3, "find a
+ * potential indicated element", step 2): percent-decoded to bytes and those
+ * read as UTF-8 without a BOM taken off, a byte that is no UTF-8 coming to
+ * U+FFFD. `decodeURIComponent` throws there, and `#%C2` named nothing.
+ */
+export function decodeFragment(fragment: string): string {
+  if (!fragment.includes('%')) return fragment;
+  let ascii: string;
+  try {
+    // what is no ASCII stands as its UTF-8 bytes, as a URL keeps it
+    ascii = fragment.replace(/[^\x00-\x7f]+/g, encodeURIComponent);
+  } catch {
+    return fragment;
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i < ascii.length; i++) {
+    const hex = ascii.charCodeAt(i) === 0x25 ? ascii.slice(i + 1, i + 3) : '';
+    if (/^[0-9a-f]{2}$/i.test(hex)) {
+      bytes.push(parseInt(hex, 16));
+      i += 2;
+    } else bytes.push(ascii.charCodeAt(i));
+  }
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+    new Uint8Array(bytes),
+  );
 }
 
 /** A document's ids, and the names of its `<a>`s, as `indicatedElement`
@@ -1579,9 +1712,11 @@ const RESERVED_NAMES = new Set([
 ]);
 
 /** Whether an element can host a shadow root: one of `SHADOW_HOSTS`, or an
- *  autonomous custom element's. */
-export function canHostShadow(el: Element): boolean {
-  return SHADOW_HOSTS.has(el.name) || isCustomElementName(el.name);
+ *  autonomous custom element's, by its local name, which is its name with
+ *  no prefix: an `xhtml:div` an XML document wrote hosts one (DOM 4.9,
+ *  "valid shadow host name"). */
+export function canHostShadow(el: Element, local = el.name): boolean {
+  return SHADOW_HOSTS.has(local) || isCustomElementName(local);
 }
 
 /** Whether a name is a valid custom element name — a lower-case ASCII
@@ -2202,9 +2337,13 @@ export function attachShadow(
     clonable?: boolean;
     serializable?: boolean;
     slotAssignment?: 'named' | 'manual';
+    /** Its local name, where a prefix may be in its name. */
+    localName?: string;
   },
 ): ShadowRoot | null {
-  if (SHADOW_ROOTS.has(host) || !canHostShadow(host)) return null;
+  if (SHADOW_ROOTS.has(host) || !canHostShadow(host, init.localName)) {
+    return null;
+  }
   const root = new ShadowRoot(host, init.mode, init.delegatesFocus ?? false);
   root.slotAssignment = init.slotAssignment ?? 'named';
   root.clonable = !!init.clonable;
@@ -2453,6 +2592,13 @@ export class HtmlSource {
    *  no page code may run, and its custom elements are upgraded after. */
   set custom(custom: ParserCustom | null) {
     this._handler.custom = custom;
+  }
+
+  /** `read` with the page's custom elements constructed as the parse meets
+   *  them (`custom`), for a parse that a page's op drives: a frame's
+   *  document a script opened and writes into (`DomHost._frameWrite`). */
+  constructing<T>(read: () => T): T {
+    return this._constructing(read);
   }
 
   /** `read` with the page's custom elements constructed as the parse meets
@@ -2948,12 +3094,27 @@ export class HtmlSource {
   }
 
   takeMade(): readonly ChildNode[] {
+    // what grew that no one asked for before this goes, or it is kept for
+    // the parse's life (`takeGrown` is asked first where it is told)
+    if (this._handler.grew.length) this._handler.grew = [];
     const made = this._made;
     if (!made?.length) return NO_NODES;
     this._made = [];
     this._handler.inserted = this._made;
     this._handler.replaced = this._replaced = [];
     return made;
+  }
+
+  /** The texts the parser flushed runs of characters into since `takeMade`
+   *  was last asked, a run a record, with what each held before and its
+   *  place among what `takeMade` hands over: ask it before `takeMade`. */
+  takeGrown(): readonly { text: Text; old: string; at: number }[] {
+    const grew = this._handler.grew;
+    // and the run being read ends with what reads it
+    this._handler.textRun = null;
+    if (!grew.length) return grew;
+    this._handler.grew = [];
+    return grew;
   }
 
   /** Note what the parser puts in the tree from here on, for `takeMade`,
@@ -3678,6 +3839,14 @@ class TreeHandler extends DomHandler {
    *  put there: what a step of a parse that waits for scripts made,
    *  which the page's mutation observers and custom elements hear of. */
   inserted: ChildNode[] | null = null;
+  /** The texts written on to while `inserted` is set, a run of characters
+   *  at a time, with their data before and how many nodes `inserted` held
+   *  then: HTML's "insert a character" flushes a run into a text that is
+   *  there by "replace data", which its observers hear (`takeGrown`). */
+  grew: { text: Text; old: string; at: number }[] = [];
+  /** The text the run of characters being read goes into, which any other
+   *  token ends (HTML 13.2.6.1, "flush pending text"): null between runs. */
+  textRun: Text | null = null;
   /** What the parser replaced a selectedcontent's children with, and where
    *  in `inserted` it did, for the page's observers (`takeReplaced`). */
   replaced: ParsedReplace[] | null = null;
@@ -3697,6 +3866,10 @@ class TreeHandler extends DomHandler {
    *  the `<html>` or the document, for a comment after the body (HTML
    *  13.2.6.1, "the appropriate place for inserting a node"). */
   place: { parent: ParentNode; before: ChildNode | null } | null = null;
+  /** Whether the parse is a document's (`DocumentParser` says so), where
+   *  foster parenting puts nothing in the document a document cannot
+   *  hold, and not a fragment's, whose root holds anything. */
+  inDocument: () => boolean = () => false;
 
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
@@ -3720,6 +3893,14 @@ class TreeHandler extends DomHandler {
     }
     const place = this.place;
     if (place) {
+      // a table a script put straight in the document fosters nothing there
+      // that a document cannot hold: no text, and no second element (HTML
+      // 13.2.6.1, "insert an element at the adjusted insertion location":
+      // only where it is possible)
+      if (this.inDocument() && !fitsIn(place.parent, node)) {
+        this.lastNode = null;
+        return;
+      }
       putNode(place.parent, node, place.before);
       // foster parented, which no record of a chunk says
       if (record && place.before) record.unknown = true;
@@ -3766,7 +3947,14 @@ class TreeHandler extends DomHandler {
       record.grown.push(last);
       record.grownSet.add(last);
     }
+    // and a run flushed into a text already there, for the page's observers
+    if (this.inserted && last instanceof Text && this.textRun !== last) {
+      this.grew.push({ text: last, old: last.data, at: this.inserted.length });
+    }
     super.ontext(data);
+    if (this.inserted) {
+      this.textRun = this.lastNode instanceof Text ? this.lastNode : null;
+    }
   }
 }
 
@@ -3820,6 +4008,10 @@ class Handler extends TreeHandler {
    *  last, which outlives its end on the stack, and until its own end tag
    *  turns another away and owns the controls that come. */
   form: Element | null = null;
+  /** Whether `form` is connected, which a form a fragment parse made is
+   *  not: only a connected one owns the controls the parser makes outside
+   *  it (HTML 13.2.6.1, "create an element for the token"; whatwg/html#12257). */
+  formConnected = true;
 
   /** The formatting elements of the parser's list that are open, which
    *  saves the list's every reconstruction a walk of the stack. */
@@ -3891,9 +4083,11 @@ class Handler extends TreeHandler {
     }
     if (
       this.form &&
+      this.formConnected &&
       (FORM_CONTROLS.has(name) || name === 'img') &&
       !isForeign(opened) &&
-      !this.tagStack.includes(this.form)
+      (!this.tagStack.includes(this.form) ||
+        outsideButBeside(opened, this.form))
     ) {
       PARSED_FORMS.set(opened, this.form);
       parsedFormsMade = true;
@@ -4158,6 +4352,8 @@ class Handler extends TreeHandler {
     data: string,
   ): void {
     const { parent, before } = place;
+    // nothing is put in a document as text (13.2.6.1, "insert a character")
+    if (parent instanceof DomDocument && this.inDocument()) return;
     const prev = before
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
@@ -4177,6 +4373,45 @@ class Handler extends TreeHandler {
 export const XML_DOCUMENTS = new WeakMap<Document, string>();
 
 /** Whether any has been made in this process, which most never see. */
+/** A document made to show what is no markup — an image, a media file —
+ *  by the type it was served as (HTML 7.5.5, 7.5.6, "read-media"), which
+ *  `document.contentType` reads. */
+export const MEDIA_DOCUMENTS = new WeakMap<Document, string>();
+
+/** The types a document shows an image or a media file for, rather than its
+ *  bytes as text: an image that is no XML, and audio and video. */
+export function showsMedia(type: string): boolean {
+  const t = type.split(';')[0].trim().toLowerCase();
+  return (
+    (t.startsWith('image/') && !isXmlType(t)) ||
+    /^(?:audio|video)\/./.test(t) ||
+    t === 'application/ogg'
+  );
+}
+
+/**
+ * The markup of a document that shows an image or a media file (HTML 7.5.5
+ * and 7.5.6): one `<img>` in the body for an image, and one `<video>` that
+ * plays a media file, as Chromium's are.
+ */
+export function mediaDocumentHtml(url: string, type: string): string {
+  const attr = (v: string): string =>
+    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const t = type.split(';')[0].trim().toLowerCase();
+  if (t.startsWith('image/')) {
+    return `<!doctype html><html><head></head><body><img src="${attr(url)}"></body></html>`;
+  }
+  return (
+    '<!doctype html><html><head><meta name="viewport" ' +
+    'content="width=device-width"></head>' +
+    '<body style="margin: 0px; background: black;">' +
+    '<video controls autoplay name="media" style="position: absolute; ' +
+    'inset: 0px; margin: auto; max-width: 100%; max-height: 100%;">' +
+    `<source src="${attr(url)}" type="${attr(t)}">` +
+    '</video></body></html>'
+  );
+}
+
 let xmlDocumentsMade = false;
 export function anyXmlDocuments(): boolean {
   return xmlDocumentsMade;
@@ -4204,9 +4439,42 @@ export function isXmlDocument(document: AnyNode | null): boolean {
  *  the one styled before it, and in a restyle in place of the last there is. */
 export function isRootElement(el: Element): boolean {
   const parent = el.parent;
-  if (el.name !== 'html')
-    return parent?.type === 'root' && isXmlDocument(parent);
+  if (el.name !== 'html') {
+    return (
+      parent?.type === 'root' &&
+      (isXmlDocument(parent) || isDocumentElementOf(el, parent))
+    );
+  }
   return !parent || (parent.type === 'root' && !(parent instanceof ShadowRoot));
+}
+
+/**
+ * Whether an element at the top of a tree is its document's element though
+ * it is no `<html>`: a doctype before it says the tree is a document, whose
+ * element a script made a `<div>` (WPT's color-scheme-should-apply-to-root),
+ * where a fragment's top elements stand in a body and are no root. Asked up
+ * to the first element, which is a fragment's first child as a rule.
+ */
+export function isDocumentElementOf(el: Element, parent: AnyNode): boolean {
+  if (parent instanceof ShadowRoot) return false;
+  let doctype = false;
+  for (const child of (parent as ParentNode).children) {
+    if (child === el) return doctype;
+    if (
+      child.type === 'tag' ||
+      child.type === 'script' ||
+      child.type === 'style'
+    ) {
+      return false;
+    }
+    if (
+      child.type === 'directive' &&
+      (child as { name?: string }).name?.[0] === '!'
+    ) {
+      doctype = true;
+    }
+  }
+  return false;
 }
 
 /** The `<link>` a style sheet's processing instruction stands for, by the
@@ -5020,6 +5288,24 @@ const FORM_CONTROLS = new Set([
   'textarea',
 ]);
 
+/**
+ * Whether a control the parser made is out of the form element pointer's
+ * form and in the same tree as it (HTML 13.2.6.1, "create an element for
+ * the token", step 12): a script moved an element still open around it out
+ * of the form. Such a control is the form's all the same, and one in a
+ * tree of its own, taken out of the document, is none's.
+ */
+const outsideButBeside = (el: Element, form: Element): boolean => {
+  let top: AnyNode = el;
+  for (let at = el.parent; at; at = at.parent) {
+    if (at === form) return false;
+    top = at;
+  }
+  let formTop: AnyNode = form;
+  for (let at = form.parent; at; at = at.parent) formTop = at;
+  return top === formTop;
+};
+
 /** The controls HTML's parser gave the `<form>` it met last, which they are
  *  not in: `<table><form><tr><td><input>` closes the form as it opens. */
 const PARSED_FORMS = new WeakMap<Element, Element>();
@@ -5357,9 +5643,59 @@ export const BREAKS_OUT = new Set([
  * no `<html>`, no `<head>`, and a `<body>` written in it takes in what came
  * before it.
  */
+/** How far before a slice it reads `DocumentParser` keeps the input it was
+ *  handed: past the character before a comment, which is read again. */
+const SLICE_LOOKBACK = 64;
+
 class DocumentParser extends Parser {
   constructor(...args: ConstructorParameters<typeof Parser>) {
     super(...args);
+    // whether what it reads is a document's, whose root takes no text and
+    // one element, or a fragment's, whose root takes anything (`fitsIn`)
+    const cbs = (this as unknown as ParserInternals).cbs as unknown;
+    if (cbs instanceof TreeHandler) cbs.inDocument = () => !this._fragment;
+    // htmlparser2's `getSlice` lets go of every buffer before the one it
+    // reads from, so a range read again, or one starting a character before
+    // it — a doctype read for its quirks and then by the parser itself, `<?`
+    // and `<![CDATA[` looked for before a comment is read — comes back cut
+    // where the input came a character at a time (`html5lib_write_single`).
+    // Read here without moving on, and let go only of what ends well before
+    const reader = this as unknown as {
+      getSlice(start: number, end: number): string;
+      buffers: string[];
+      bufferOffset: number;
+      writeIndex: number;
+    };
+    reader.getSlice = (start: number, end: number): string => {
+      if (start === end) return '';
+      const buffers = reader.buffers;
+      while (
+        buffers.length > 1 &&
+        reader.bufferOffset + buffers[0].length <= start - SLICE_LOOKBACK
+      ) {
+        reader.bufferOffset += buffers[0].length;
+        reader.writeIndex -= 1;
+        buffers.shift();
+      }
+      let text = '';
+      let at = reader.bufferOffset;
+      for (const buffer of buffers) {
+        if (at >= end) break;
+        const from = Math.max(start - at, 0);
+        const to = Math.min(end - at, buffer.length);
+        if (to > from) text += buffer.slice(from, to);
+        at += buffer.length;
+      }
+      return text;
+    };
+    const slice = reader.getSlice;
+    let last: { start: number; end: number; text: string } | null = null;
+    reader.getSlice = (start: number, end: number): string => {
+      if (last && last.start === start && last.end === end) return last.text;
+      const text = slice.call(this, start, end);
+      last = { start, end, text };
+      return text;
+    };
     // a doctype the input ends in is emitted, in quirks mode (HTML
     // 13.2.5.54 to 13.2.5.67, EOF), where htmlparser2's tokenizer drops it:
     // `<!DOCTYPE` and `<!DOCTYPE html pu` are doctypes. Its states are none
@@ -5434,6 +5770,26 @@ class DocumentParser extends Parser {
   private _lineStarts: number[] = [0];
   private _read = 0;
 
+  /** Whether the fragment's context element is itself not HTML's
+   *  (`readIn`), which is the adjusted current node while nothing is open. */
+  private _contextForeign = false;
+
+  /**
+   * Whether a CDATA section is one, and not a bogus comment: where the
+   * adjusted current node is an element not in HTML's namespace (13.2.5.42,
+   * "markup declaration open state"), whatever its content is. An
+   * integration point's content is HTML, and it is SVG's or MathML's.
+   */
+  private _cdataAllowed(): boolean {
+    const self = this as unknown as ParserInternals;
+    const T = self.cbs.openNodes;
+    if (T.length <= 1) return this._contextual && this._contextForeign;
+    const current = T[T.length - 1];
+    return (
+      current instanceof Element && namespaceOf(current) !== HTML_NAMESPACE
+    );
+  }
+
   override isInForeignContext(): boolean {
     return (
       (this as unknown as ParserInternals).foreignContext[0] !== NOT_FOREIGN
@@ -5460,8 +5816,12 @@ class DocumentParser extends Parser {
     namespace: string | undefined,
     holder: string,
     form: Element | null,
+    /** Whether the context element is itself SVG's or MathML's, an
+     *  integration point among them, whose content is HTML. */
+    foreign = false,
   ): void {
     const self = this as unknown as ParserInternals;
+    this._contextForeign = foreign;
     this._context =
       namespace === SVG_NS
         ? IN_SVG
@@ -5472,6 +5832,10 @@ class DocumentParser extends Parser {
     this._holder = holder;
     this._contextual = true;
     self.cbs.form = form;
+    // the context's form owns them where it is in a document
+    let top: AnyNode | null = form;
+    while (top?.parent) top = top.parent;
+    self.cbs.formConnected = top instanceof DomDocument;
     if (holder === 'template') this._templateModes.push(IN_TEMPLATE);
     this._resetMode();
   }
@@ -5589,6 +5953,7 @@ class DocumentParser extends Parser {
 
   override onopentagend(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(false);
     self.startIndex = endIndex + 1;
@@ -5596,6 +5961,7 @@ class DocumentParser extends Parser {
 
   override onselfclosingtag(endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     this._tag(true);
     self.startIndex = endIndex + 1;
@@ -5651,6 +6017,7 @@ class DocumentParser extends Parser {
   override onclosetag(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
     const name = self.readTagName(start, endIndex);
+    self.cbs.textRun = null;
     self.endIndex = endIndex;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // the script this pops first, if any, is the one it ends
@@ -5710,10 +6077,10 @@ class DocumentParser extends Parser {
     // not `<!--`
     if (
       offset === 0 &&
-      this.isInForeignContext() &&
+      this._cdataAllowed() &&
       this._cdataAtEnd(start, endIndex)
     ) {
-      super.oncdata(start + CDATA_OPEN.length, endIndex, 0);
+      this.oncdata(start + CDATA_OPEN.length, endIndex, 0);
       return;
     }
     if (offset === 0 && this._markerAt(start, endIndex)) return;
@@ -5764,8 +6131,18 @@ class DocumentParser extends Parser {
   }
 
   override oncdata(start: number, endIndex: number, offset: number): void {
-    // in HTML it is a comment, and in SVG or MathML text
-    if (this.isInForeignContext()) super.oncdata(start, endIndex, offset);
+    // in HTML it is a comment, and in SVG or MathML text; and where the
+    // adjusted current node is an integration point, whose content is HTML,
+    // text as well, which the tree builder takes as its characters
+    if (this._cdataAllowed() && !this.isInForeignContext()) {
+      const self = this as unknown as ParserInternals & {
+        getSlice(start: number, end: number): string;
+      };
+      const data = self.getSlice(start, endIndex - offset);
+      self.endIndex = endIndex;
+      if (data) this._characters(data);
+      self.startIndex = endIndex + 1;
+    } else if (this._cdataAllowed()) super.oncdata(start, endIndex, offset);
     else this._comment(() => super.oncdata(start, endIndex, offset));
   }
 
@@ -5799,6 +6176,7 @@ class DocumentParser extends Parser {
 
   override ondeclaration(start: number, endIndex: number): void {
     const self = this as unknown as ParserInternals;
+    self.cbs.textRun = null;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     // a fragment with nothing in it yet is a document from its doctype on
     if (this._fragment && this._mode === IN_BODY && this._atStart()) {
@@ -6347,7 +6725,10 @@ class DocumentParser extends Parser {
         if (cbs.form && !this._inTemplate()) return;
         this._closeParagraph();
         this._insert(name, attribs);
-        if (!this._inTemplate()) cbs.form = this._current();
+        if (!this._inTemplate()) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         return;
       case 'li':
       case 'dd':
@@ -6642,7 +7023,10 @@ class DocumentParser extends Parser {
         const template = this._inTemplate();
         if (cbs.form && !template) return true;
         this._insert(name, attribs);
-        if (!template) cbs.form = this._current();
+        if (!template) {
+          cbs.form = this._current();
+          cbs.formConnected = !this._contextual;
+        }
         this._pop();
         return true;
       }
@@ -7846,8 +8230,9 @@ export function parseFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
+      namespaceOf(context) !== HTML_NAMESPACE,
     );
   } else {
     // nothing says what it is the content of, so it is a `<template>`'s
@@ -8041,8 +8426,9 @@ export function streamingFragment(
     const namespace = namespaceIn(context);
     parser.readIn(
       namespace,
-      namespace === undefined ? context.name : '',
+      namespace === undefined && !otherNamespace(context) ? context.name : '',
       formAround(context),
+      namespaceOf(context) !== HTML_NAMESPACE,
     );
   } else {
     parser.readIn(undefined, 'template', null);
@@ -8073,6 +8459,19 @@ export function streamingFragment(
 
 /** The nearest `<form>` at or around an element, which `innerHTML` reads with
  *  the form pointer on (HTML 13.4). */
+/** Whether an element is in a namespace of its own, or none, and not
+ *  HTML's, SVG's or MathML's: as a fragment's context it is no element the
+ *  parser knows by its name, an `<html>` of another namespace among them. */
+function otherNamespace(el: Element): boolean {
+  const said = el.namespace;
+  return (
+    said !== undefined &&
+    said !== HTML_NAMESPACE &&
+    said !== SVG_NS &&
+    said !== MATHML_NS
+  );
+}
+
 function formAround(context: Element): Element | null {
   for (let at: ParentNode | null = context; at; at = at.parent) {
     if (at instanceof Element && at.name === 'form') return at;
@@ -8084,4 +8483,16 @@ function formAround(context: Element): Element | null {
  *  `<textarea>`'s value comes from it rather than from a child box. */
 export function isRawText(tag: string): boolean {
   return RAW_TEXT.has(tag);
+}
+
+/** Whether the parser may put `node` in `parent`: anything but a document,
+ *  which takes no text and only one element (DOM's pre-insertion validity,
+ *  as the parser's foster parenting asks it). */
+function fitsIn(parent: ParentNode, node: ChildNode): boolean {
+  if (!(parent instanceof DomDocument)) return true;
+  if (node instanceof Text) return false;
+  if (node instanceof Element) {
+    return !parent.children.some((kid) => kid instanceof Element);
+  }
+  return true;
 }

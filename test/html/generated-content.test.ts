@@ -397,6 +397,15 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     await markersOf('<ol reversed><li>a<ol reversed><li>x<li>y</ol><li>b</ol>'),
     ['2.', '2.', '1.', '1.'],
   );
+  // and it starts from the items it holds, whatever list item comes after
+  // it (HTML 4.4.5; WPT's grouping-ol-rev-reftest-001): it started at 4
+  assert.deepStrictEqual(
+    await markersOf(
+      '<span><ol reversed><li>a<li>b<li>c</ol>' +
+        '<p style="display:list-item">p</p></span>',
+    ),
+    ['3.', '2.', '1.', '•'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
@@ -1105,6 +1114,26 @@ metric(
 );
 
 metric(
+  'an item with no line of its own holding a float sets its outside marker off its own edge, not past the float',
+  async () => {
+    // Chrome sets such a marker before what the item holds is laid out, so
+    // its own floats do not move it (WPT's display-flow-root-list-item-001)
+    const { node } = await render(
+      '<style>body{margin:0}.f{float:left;width:20px;height:40px}</style>' +
+        '<ul style="margin:0;padding:0 0 0 100px">' +
+        '<li id="a" style="display:flow-root list-item"><div class="f"></div></li>' +
+        '<li id="b"></li></ul>',
+      400,
+    );
+    const el = view(node);
+    type Marked = LaidBox & { marker: { x: number } | null };
+    const x = (id: string) => (boxOf(el, id) as Marked).marker!.x;
+    assert.ok(x('a') < 100, `${x('a')}`);
+    assert.ok(Math.abs(x('a') - x('b')) < 0.5, `${x('a')} ${x('b')}`);
+  },
+);
+
+metric(
   'a relatively positioned ::before moves, in a document where nothing else does',
   async () => {
     // the pass that moves relative boxes runs only where the build found
@@ -1160,6 +1189,31 @@ metric(
     assert.strictEqual(at?.attribs?.id, 'held');
   },
 );
+
+metric("a point over an outside marker is its item's", async () => {
+  // drawn past its item's box, which is all the walk named (CSS Pseudo 4,
+  // 3.2; WPT's css-pseudo/marker-hit-testing)
+  const { node } = await render(
+    '<style>ol { padding-left: 100px; margin: 0 } li { font-size: 40px; width: 50px }' +
+      '.s { list-style-type: "XX" } .m::marker { content: "XX" }</style>' +
+      '<ol id="ol"><li id="a" class="s">a</li><li id="b" class="m">b</li></ol>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const box = boxOf(el, id) as unknown as {
+      y: number;
+      height: number;
+      marker: { x: number } | null;
+    };
+    const hit = el.elementAtPoint(
+      box.marker!.x + 4,
+      box.y + box.height / 2,
+    ) as { attribs?: { id?: string } } | null;
+    return hit?.attribs?.id;
+  };
+  assert.strictEqual(at('a'), 'a');
+  assert.strictEqual(at('b'), 'b');
+});
 
 metric("a list item's marker goes where its item is moved", async () => {
   // a table cell is laid out at the origin and then placed; the marker was
@@ -1608,7 +1662,8 @@ test('an element whose content is one image is replaced by it, and what it holds
     '<div id="a" class="r">text<span id="in">x</span></div>' +
     '<img id="b" class="r" src="large.png" alt="Alt">' +
     '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
-    '<input id="d" class="r">';
+    '<input id="d" class="r">' +
+    '<input id="e" class="r" type="image">';
   const { asked, el } = await renderAsking(source, {
     'small.png': SMALL,
     'large.png': LARGE,
@@ -1631,6 +1686,11 @@ test('an element whose content is one image is replaced by it, and what it holds
     (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
     'image',
   );
+  // but for an image button, which Blink lays out as the image it shows
+  // (WPT's html/rendering/replaced-elements/images/input-image-content)
+  const e = boxOf(el, 'e') as LaidBox & { replaced: string };
+  assert.strictEqual(e.replaced, 'image');
+  assert.deepStrictEqual([e.width, e.height], [20, 10]);
 });
 
 metric(
@@ -3102,6 +3162,32 @@ test('a ::before that is a list item has a marker, which ::before::marker styles
   assert.ok(drawnText(el).includes('3. x'), drawnText(el));
 });
 
+test("a ::before's marker is set as its ::before::marker content, and none is no marker", async () => {
+  // as an element's ::marker is (WPT's css-lists/nested-marker-styling)
+  const { node } = await render(
+    '<style>' +
+      'div::before{content:"x";display:list-item;list-style-position:inside}' +
+      'div::after{content:"y";display:list-item}' +
+      '#a::before::marker{content:"m"}' +
+      '#a::after::marker{content:"n"}' +
+      '#b::before::marker{content:none}' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const text = drawnText(el);
+  assert.ok(text.includes('mx'), text);
+  type Laid = {
+    pseudo?: string;
+    marker: { text: string } | null;
+    children: Laid[];
+  };
+  const after = (boxOf(el, 'a') as unknown as Laid).children.find(
+    (c) => c.pseudo === 'after',
+  )!;
+  assert.strictEqual(after.marker?.text, 'n');
+  assert.ok(!/\d|\u2022/.test(text.replace(/[mnxy]/g, '')), text);
+});
+
 test('content takes an alternative text after a slash, which draws nothing and reads back after the content', async () => {
   // CSS Content 3, 2: `<content-list> / [ <string> | <counter> | attr() ]+`,
   // what the UA sheet gives a customizable select's `::checkmark`; read as
@@ -3315,4 +3401,32 @@ test('a light-dark() branch of none is an image of transparency where an image g
     ).style.listStyleImage;
   assert.strictEqual(image('a')?.text, 'image(transparent)');
   assert.strictEqual(image('b'), null);
+});
+
+test('a counter-reset in a slot reaches what follows the slot', async () => {
+  // a slot makes no box, and Blink's counters go by the boxes (WPT's
+  // css-lists/counter-slot-order-scoping)
+  const { node } = await render(
+    '<style>.c{counter-increment:n}.c::before{content:counter(n)}</style>' +
+      '<div><template shadowrootmode="open">' +
+      '<style>.c{counter-increment:n}.c::before{content:counter(n)}</style>' +
+      '<div class="c">a</div><slot name="r"></slot><div class="c">b</div>' +
+      '</template><div slot="r" style="counter-reset:n">r</div></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(text.includes('1b'), text);
+});
+
+test('a content with counter(c, none) in it is no value, and generates nothing', async () => {
+  // `none` is no counter style's name (CSS Lists 3, 4.1), so the cascade
+  // drops the declaration as el.style does (WPT's CSS2 content-counter-001)
+  const { node } = await render(
+    '<style>#t{counter-reset:c} #t span{counter-increment:c}' +
+      '#t span::before{content:counter(c, none) "z"}' +
+      '#t span::after{content:counter(c, lower-roman) "y"}</style>' +
+      '<div id="t"><span></span><span></span></div>',
+  );
+  const text = drawnText(view(node));
+  assert.ok(!text.includes('z'), text);
+  assert.ok(text.includes('iy'), text);
 });

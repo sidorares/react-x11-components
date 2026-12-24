@@ -112,8 +112,15 @@ export function movesBreaks(
         r.lineBreak === 'loose' ||
         (r.lineBreak !== 'strict' &&
           SMALL_KANA.test(text.slice(r.start, r.end))) ||
-        DICTIONARY_LETTERS.test(text.slice(r.start, r.end))),
+        DICTIONARY_LETTERS.test(text.slice(r.start, r.end)) ||
+        quotedEastAsian(text.slice(r.start, r.end))),
   );
+}
+
+/** Whether text holds a quotation mark between East Asian characters. */
+export function quotedEastAsian(text: string): boolean {
+  QUOTED_EAST_ASIAN.lastIndex = 0;
+  return QUOTED_EAST_ASIAN.test(text);
 }
 
 /**
@@ -134,6 +141,25 @@ const DICTIONARY_RUN =
   /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u19E0-\u19FF\uA9E0-\uA9FF\uAA60-\uAA7F\p{M}\u200C\u200D]+/gu;
 
 let words: Intl.Segmenter | null = null;
+
+/** Characters of East Asian width wide, full or half: the ideographs, kana,
+ *  Hangul, the CJK punctuation and the fullwidth forms, as ranges. */
+const EAST_ASIAN =
+  '\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF' +
+  '\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFE6';
+
+/**
+ * A quotation mark between two East Asian characters, which UAX #14 lets a
+ * line break beside (LB19a), and which `linebreak` breaks beside nowhere,
+ * as UAX #14 did before Unicode 15.1. A browser breaks before an opening
+ * quote and after a closing one there: `中“中` in two characters' room is
+ * `中` and `“中`, and `中”中` is `中”` and `中` (WPT's
+ * line-break-quotation-double-cjk-001 and -002).
+ */
+export const QUOTED_EAST_ASIAN = new RegExp(
+  `[${EAST_ASIAN}][\u2018\u2019\u201C\u201D](?=[${EAST_ASIAN}])`,
+  'g',
+);
 
 /**
  * UAX #14's CJ: small kana and the prolonged sound marks, which `linebreak`
@@ -245,6 +271,24 @@ export function breakOpportunities(
   for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
     out.set(bk.position, bk.required);
   }
+  // `break-all` breaks between typographic letter units, which are
+  // grapheme clusters (CSS Text 3, 5.2): read as ideographs, a consonant,
+  // its virama and the consonant after them, or a Hangul syllable's jamo,
+  // took a break inside the cluster they make (WPT's
+  // word-break-break-all-008 and -032)
+  if (rules.some((r) => r.wordBreak === 'break-all')) {
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const starts = new Set<number>();
+    for (const { index } of graphemes.segment(text)) starts.add(index);
+    for (const [at, required] of out) {
+      if (required || at >= text.length || starts.has(at)) continue;
+      const a = ruleAt(at - 1);
+      const b = ruleAt(at);
+      if (a?.wordBreak === 'break-all' || b?.wordBreak === 'break-all') {
+        out.delete(at);
+      }
+    }
+  }
   // keep-all keeps a word whole where a closing bracket or quote is inside
   // it, which UAX #14 breaks after: Chromium, Firefox and WebKit set
   // `（普通席）は` and `"라고` on one line, and still break after `、`
@@ -289,6 +333,20 @@ export function breakOpportunities(
         out.set(at, false);
       }
     }
+  }
+  // beside a quotation mark between East Asian characters: before an
+  // opening one and after a closing one (`QUOTED_EAST_ASIAN`)
+  QUOTED_EAST_ASIAN.lastIndex = 0;
+  for (const quoted of text.matchAll(QUOTED_EAST_ASIAN)) {
+    const quote = quoted.index + 1;
+    const opens = text[quote] === '\u2018' || text[quote] === '\u201C';
+    const at = opens ? quote : quote + 1;
+    if (out.has(at)) continue;
+    const a = ruleAt(at - 1);
+    const b = ruleAt(at);
+    if (!a?.wraps || !b?.wraps) continue;
+    if (a.wordBreak === 'keep-all' || b.wordBreak === 'keep-all') continue;
+    out.set(at, false);
   }
   // anywhere: between grapheme clusters
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });

@@ -3,9 +3,9 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { act, cleanup, pixelAt, waitFor } from 'react-x11/test';
+import { act, cleanup, fireEvent, pixelAt, waitFor } from 'react-x11/test';
 import { CLAMPED, COLUMN_ROWS } from '../../src/html/layout/boxes.js';
-import type { FontsLike } from '../../src/html/layout/inline.js';
+import { lineRuns, type FontsLike } from '../../src/html/layout/inline.js';
 import { prettyBreaks } from '../../src/html/layout/pretty.js';
 import type {
   PrettyLine,
@@ -13,6 +13,7 @@ import type {
 } from '../../src/html/layout/pretty.js';
 import type { TextRun } from '../../src/richtext/index.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { metricDeltaOf } from '../../src/html/font-tables.js';
 import { textOverflowMarkOf } from '../../src/html/css/style.js';
 import {
   boxOf,
@@ -670,6 +671,73 @@ metric(
   },
 );
 
+test("a variable face's underline offset and size move with its axes as its MVAR table says", () => {
+  // OpenType's MVAR: `undo` and `unds` are moved by an item variation store
+  // at the text's axis values, which fontkit applies to no `post` table
+  // (WPT's css-text-decor/text-decoration-thickness-from-font-variable)
+  const bytes = (n: number, write: (v: DataView) => void): Uint8Array => {
+    const b = new Uint8Array(n);
+    write(new DataView(b.buffer));
+    return b;
+  };
+  const tag = (v: DataView, at: number, t: string): void => {
+    for (let i = 0; i < 4; i++) v.setUint8(at + i, t.charCodeAt(i));
+  };
+  // one axis, UNDS, from 1 to 1000, at 1 by default
+  const fvar = bytes(16 + 20, (v) => {
+    v.setUint16(4, 16);
+    v.setUint16(8, 1);
+    v.setUint16(10, 20);
+    tag(v, 16, 'UNDS');
+    v.setInt32(20, 1 * 65536);
+    v.setInt32(24, 1 * 65536);
+    v.setInt32(28, 1000 * 65536);
+  });
+  // `unds` moved by 200 at the axis's top, in one region peaking there
+  const store = 20;
+  const mvar = bytes(store + 32, (v) => {
+    v.setUint16(6, 8);
+    v.setUint16(8, 1);
+    v.setUint16(10, store);
+    tag(v, 12, 'unds');
+    v.setUint16(store, 1);
+    v.setUint32(store + 2, 12);
+    v.setUint16(store + 6, 1);
+    v.setUint32(store + 8, 22);
+    // region list: one axis, one region from 0 through 1
+    v.setUint16(store + 12, 1);
+    v.setUint16(store + 14, 1);
+    v.setInt16(store + 16, 0);
+    v.setInt16(store + 18, 16384);
+    v.setInt16(store + 20, 16384);
+    // item data: one item, one word delta, region 0, delta 200
+    v.setUint16(store + 22, 1);
+    v.setUint16(store + 24, 1);
+    v.setUint16(store + 26, 1);
+    v.setUint16(store + 28, 0);
+    v.setInt16(store + 30, 200);
+  });
+  const tables: Record<string, Uint8Array> = { fvar, MVAR: mvar };
+  const face = {
+    fk: {
+      unitsPerEm: 1000,
+      directory: {
+        tables: Object.fromEntries(
+          Object.entries(tables).map(([k, t]) => [k, { length: t.length }]),
+        ),
+      },
+      _getTableStream: (t: string) =>
+        tables[t] ? { buffer: tables[t], pos: 0 } : null,
+    },
+  };
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1000 }), 200);
+  assert.ok(
+    Math.abs(metricDeltaOf(face, 'unds', { UNDS: 500.5 }) - 100) < 0.01,
+  );
+  assert.strictEqual(metricDeltaOf(face, 'unds', { UNDS: 1 }), 0);
+  assert.strictEqual(metricDeltaOf(face, 'undo', { UNDS: 1000 }), 0);
+});
+
 test('text-decoration with a word it does not know is ignored, and draws every line it names', async () => {
   // CSS 2.1 4.2: the whole declaration goes, not the words after it
   const { node } = await render(
@@ -775,7 +843,12 @@ metric(
         '<p id="a"><u>sixteen</u></p>' +
         '<p id="b" style="font-size:40px"><u>forty ' +
         '<small style="font-size:10px">ten</small></u></p>' +
-        '<p id="c" style="font-size:9px"><u>nine</u></p>',
+        '<p id="c" style="font-size:9px"><u>nine</u></p>' +
+        // a block's line is drawn on the anonymous inline box around each
+        // block's own text, of that block's font, a span in it among it
+        // (WPT's text-decoration-subelements-004)
+        '<div style="font-size:40px;text-decoration:underline #ff0000">' +
+        '<p id="d" style="font-size:20px"><span>twenty</span> twenty</p></div>',
       600,
     );
     const el = view(node);
@@ -793,6 +866,84 @@ metric(
     assert.ok(forty.length >= 1, 'the underline is drawn');
     for (const rule of forty) assert.deepStrictEqual(rule, [2, 4]);
     assert.deepStrictEqual(rules('c'), [[1, 1]], 'never under a pixel');
+    const twenty = rules('d');
+    assert.ok(twenty.length >= 1, 'the block underline is drawn');
+    for (const rule of twenty) {
+      assert.deepStrictEqual(
+        rule,
+        [1, 2],
+        'the paragraph’s, not the 40px box’s',
+      );
+    }
+  },
+);
+
+metric(
+  'a vertical underline goes on the side text-underline-position names, and an overline on the side it leaves',
+  async () => {
+    // a vertical line's under side is its left, where its underline was
+    // drawn whatever `left` or `right` said, and so was a Japanese line's,
+    // which is underlined on the right; an overline goes on the side its
+    // underline leaves (CSS Text Decoration 3, 2.4: WPT's
+    // text-underline-position-vertical and -vertical-ja). Drawn as the
+    // other line is, the frame drawing both from the line's two sides
+    const { node } = await render(
+      '<style>body{margin:0;font:16px sans-serif;writing-mode:vertical-rl}' +
+        '.u{text-decoration:underline red}.o{text-decoration:overline red}' +
+        '</style>' +
+        '<div id="a" class="o" style="text-underline-position:right">abc</div>' +
+        '<div id="b" class="u" style="text-underline-position:left">abc</div>' +
+        '<div id="c" class="u" style="text-underline-position:right">abc</div>' +
+        '<div id="d" class="o" lang="ja">abc</div>' +
+        '<div id="e" class="u" lang="ja" style="text-underline-position:under left">abc</div>' +
+        '<div id="f" class="u" lang="ja">abc</div>' +
+        '<div id="g" class="u" lang="ja" style="writing-mode:horizontal-tb">abc</div>' +
+        '<div id="h" class="u" style="writing-mode:sideways-rl;text-underline-position:right">abc</div>' +
+        '<div id="i" class="u" style="text-orientation:sideways;text-underline-position:right">abc</div>' +
+        '<div id="j" class="u" lang="mn">abc</div>',
+      600,
+    );
+    const el = view(node);
+    // the one run each block sets, wherever its frame holds its lines
+    const runOf = (id: string): TextRun => {
+      const walk = (box: {
+        lines?: { texts: { layout: object; layoutLine: number }[] }[];
+        children: unknown[];
+      }): TextRun | null => {
+        for (const line of box.lines ?? []) {
+          for (const text of line.texts) {
+            const runs = lineRuns(text.layout as never, text.layoutLine);
+            if (runs?.length) return runs[0];
+          }
+        }
+        for (const child of box.children) {
+          const found = walk(child as never);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(boxOf(el, id) as never)!;
+    };
+    const sides = (id: string) => {
+      const run = runOf(id);
+      return [!!run.underline, !!run.overline];
+    };
+    assert.deepStrictEqual(
+      sides('a'),
+      [true, false],
+      'an overline to the left',
+    );
+    assert.deepStrictEqual(sides('b'), [true, false], 'an underline left');
+    assert.deepStrictEqual(sides('c'), [false, true], 'an underline right');
+    assert.deepStrictEqual(sides('d'), [true, false], 'Japanese overline');
+    assert.deepStrictEqual(sides('e'), [true, false], 'Japanese, left');
+    assert.deepStrictEqual(sides('f'), [false, true], 'Japanese underline');
+    assert.ok(runOf('f').overlineAscent! > 0, 'on the face that set it');
+    assert.deepStrictEqual(sides('g'), [true, false], 'across, its own side');
+    // set sideways, a line is underlined under it whatever the side
+    assert.deepStrictEqual(sides('h'), [true, false], 'sideways-rl');
+    assert.deepStrictEqual(sides('i'), [true, false], 'text set sideways');
+    assert.deepStrictEqual(sides('j'), [false, true], 'Mongolian underline');
   },
 );
 
@@ -1104,9 +1255,10 @@ metric(
       a.some((line) => line.includes('aaa bbb')),
       `aaa and bbb on one line: ${JSON.stringify(a)}`,
     );
-    // the space the element ends on is its block's to break after
+    // the space the element ends on is its block's to break after, at the
+    // space of no advance that stands for the one after it
     assert.deepStrictEqual(
-      lineTextsOf(el, 'b').map((line) => line.trim()),
+      lineTextsOf(el, 'b').map((line) => line.replace(/\u200b/g, '').trim()),
       ['AA', 'BB'],
     );
   },
@@ -1159,11 +1311,78 @@ metric(
       '<style>p{margin:0;font:10px monospace}</style>' +
         `<p id="a" style="width:100px">${spans.join(' ')}</p>`,
     );
-    const lines = lineTextsOf(view(node), 'a').map((line) => line.trim());
+    // the space of no advance a line may break at, where a space after
+    // the element's own collapsed, is none a line shows
+    const lines = lineTextsOf(view(node), 'a').map((line) =>
+      line.replace(/\u200b/g, '').trim(),
+    );
     assert.ok(lines.length > 1, JSON.stringify(lines));
     for (const line of lines) {
       assert.match(line, /^w\d(\sw\d)*$/, JSON.stringify(lines));
     }
+  },
+);
+
+metric(
+  'a space that collapses after a nowrap element’s own space is a break where it wraps',
+  async () => {
+    // the space after a `nowrap` element's `12345 ` goes, and a line may
+    // still break where it was, as the white space of the element it is in
+    // says (CSS Text 3, 4.1.1 and 5.1): it was dropped, and `12345 67890`
+    // in ten characters' room ran on as one word (WPT's
+    // white-space-wrap-after-nowrap-001)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}' +
+        '.normal{white-space:normal}.nowrap{white-space:nowrap}</style>' +
+        '<div id="a" class="nowrap"><span class="normal">' +
+        '<span class="nowrap">12345 </span> </span>67890</div>' +
+        // and where the space is in nowrap text too, none
+        '<div id="b" class="nowrap"><span class="nowrap">12345 </span> ' +
+        '67890</div>' +
+        // and a space after it collapses still
+        '<div id="c" style="width:20ch"><span class="nowrap">12345 </span> ' +
+        '<span> </span>67890</div>',
+    );
+    const el = view(node);
+    const lines = (id: string) =>
+      lineTextsOf(el, id).map((line) => line.replace(/[\s\u200b]+$/, ''));
+    assert.deepStrictEqual(lines('a'), ['12345', '67890']);
+    assert.deepStrictEqual(lines('b'), ['12345 67890']);
+    // the space of no advance that stands for it is no space a line shows
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'c').map((line) => line.replace(/\u200b/g, '')),
+      ['12345 67890'],
+    );
+  },
+);
+
+metric(
+  'a copy across a collapsed space after nowrap text takes the space alone',
+  async () => {
+    // the space of no advance a line breaks at, where the space after a
+    // `nowrap` element's own collapsed, is the engine's: what the document
+    // holds, and a copy of all of it, is the text as written, with no
+    // U+200B (WPT's white-space-wrap-after-nowrap-001 breaks there)
+    const { node } = await render(
+      '<style>div{margin:0;font:10px monospace;width:10ch}</style>' +
+        '<div id="a" style="white-space:nowrap"><span style="white-space:normal">' +
+        '<span style="white-space:nowrap">12345 </span> </span>67890</div>',
+    );
+    const el = view(node);
+    assert.deepStrictEqual(
+      lineTextsOf(el, 'a').map((line) => line.replace(/[\s\u200b]+$/, '')),
+      ['12345', '67890'],
+      'still a break',
+    );
+    assert.strictEqual(el.textContent(), '12345 67890');
+    await act(async () => {
+      fireEvent.mouseDown(node, {});
+      fireEvent.mouseUp(node, {});
+    });
+    await act(async () => {
+      fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+    });
+    assert.strictEqual(node.selectedText(), '12345 67890', 'a copy');
   },
 );
 
@@ -1288,6 +1507,23 @@ metric(
     );
   },
 );
+
+metric('tabs a pre-wrap line ends on hang past it', async () => {
+  // each kept tab is a space spaced out to its stop, in a run of its own,
+  // and the engine hung only the last run's white space: the first of two
+  // tabs took room, and `X<wbr>X` broke at the `<wbr>` though `XX` fits
+  // (WPT's pre-wrap-tab-005 and -006, over ntk 8.30.6)
+  const { node } = await render(
+    '<style>body{margin:0}div{margin:0;font:10px monospace;width:12.5px;' +
+      'white-space:pre-wrap}</style>' +
+      '<div id="a">X<wbr>X\t\tXX</div><div id="b">X<wbr>X\t  \t\t XX</div>',
+  );
+  const el = view(node);
+  for (const id of ['a', 'b']) {
+    const lines = lineTextsOf(el, id).map((line) => line.replace(/[\s​]/g, ''));
+    assert.deepStrictEqual(lines, ['XX', 'XX'], id);
+  }
+});
 
 metric('text set at no size keeps its forced breaks and its tabs', async () => {
   // a `<pre>` at `font-size: 0` with its text in spans of their own sizes:
@@ -1457,6 +1693,42 @@ metric('text casts its shadows under it, the last first', async () => {
     `to the span and its blur: ${clip.x}..${clip.x + clip.w}, ${from}..${to}`,
   );
 });
+
+metric(
+  "each stretch of a text's runs casts its shadow where it falls alone",
+  async () => {
+    // a shadow in each run's colour is cast a stretch at a time, clipped
+    // to where that stretch's shadow falls: the stretch moved by the
+    // offset. Clipped to the stretch and its shadow together, the second
+    // run's clip took in the shadow the first run's last glyph casts
+    // across it, drawn red (WPT's decorations-multiple-zorder)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font-size:20px}</style>' +
+        '<p id="p" style="text-shadow:6px 2px;color:blue">blue' +
+        '<span style="color:red">red</span></p>',
+    );
+    const el = view(node);
+    const ops: PaintOp[] = [];
+    await fillsOf(el, ops);
+    const clips = ops.filter(
+      (op, i) =>
+        op.op === 'clip' &&
+        ops[i + 1]?.op === 'text' &&
+        (ops[i + 1] as { shadow?: unknown }).shadow,
+    ) as Extract<PaintOp, { op: 'clip' }>[];
+    const text = el.textContent();
+    const from = el.textCaretRect(text.indexOf('red'))!.x;
+    const to = el.textCaretRect(text.indexOf('red') + 3)!.x;
+    const red = clips.find((c) => Math.abs(c.x - (from + 6)) < 1.5);
+    assert.ok(
+      red,
+      `the red stretch clipped from its shadow on: ${JSON.stringify(
+        clips.map((c) => [c.x, c.w]),
+      )}, ${from}..${to}`,
+    );
+    assert.ok(Math.abs(red.w - (to - from)) < 2, 'as wide as the stretch');
+  },
+);
 
 metric(
   'a repaint of the rows a text shadow falls in below its line draws the shadow',

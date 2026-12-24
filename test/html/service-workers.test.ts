@@ -47,6 +47,8 @@ interface Site {
   asked: string[];
   /** The headers each path was last asked for with. */
   headers: Map<string, IncomingMessage['headers']>;
+  /** The headers each path was first asked for with. */
+  first: Map<string, IncomingMessage['headers']>;
   pages: Map<string, Page>;
   /** The server gone, as a network that is off. */
   down(): Promise<void>;
@@ -66,6 +68,7 @@ async function serve(
     url: (path) => `http://localhost:${port}${path}`,
     asked: [],
     headers: new Map(),
+    first: new Map(),
     pages: new Map(Object.entries(pages)),
     down: () =>
       new Promise((done) => {
@@ -82,6 +85,7 @@ async function serve(
       const path = (request.url ?? '/').split('?')[0];
       site.asked.push(path);
       site.headers.set(path, request.headers);
+      if (!site.first.has(path)) site.first.set(path, request.headers);
       const page = site.pages.get(path);
       if (page === undefined) {
         response.writeHead(404, { 'content-type': 'text/plain' });
@@ -492,6 +496,51 @@ new Worker('/w.js').onmessage = function (e) {
   assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
 });
 
+test("a page's JSON, CSS and text modules reach its worker as their types' destinations, and a script's as a script's", async (t) => {
+  // WPT's fetch/api/request/destination/fetch-destination: every module
+  // went to the controller as a script, so a worker that answers by
+  // destination refused the JSON, the CSS and the text one
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+Promise.all([['/m?j', 'json'], ['/m?c', 'css'], ['/m?x', 'text'], ['/s.js']].map(
+  function (a) {
+    return import(a[0], a[1] ? { with: { type: a[1] } } : undefined).then(
+      function (m) { return a[1] === 'css' ? m.default.cssRules[0].cssText : m.default; },
+      function (e) { return 'failed'; });
+  })).then(function (all) {
+  document.getElementById('out').textContent = all.join(' | ');
+});
+</script>`,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        var u = new URL(e.request.url);
+        var d = e.request.destination;
+        if (u.pathname === '/m') {
+          var body = d === 'json' ? JSON.stringify(d)
+            : d === 'style' ? 'p { color: red }'
+            : d;
+          var type = d === 'json' ? 'application/json'
+            : d === 'style' ? 'text/css' : 'text/plain';
+          e.respondWith(new Response(body, { headers: { 'content-type': type } }));
+        } else if (u.pathname === '/s.js') {
+          e.respondWith(new Response('export default ' + JSON.stringify(d),
+            { headers: { 'content-type': 'text/javascript' } }));
+        }
+      });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'json | p { color: red; } | text | script',
+  );
+});
+
 test("a worker's script is referred by the page that registered it, and a controlled page's request reaches its worker with the referrer its policy made", async (t) => {
   // WPT's referrer-toplevel-script-fetch and fetch-event-referrer-policy: a
   // worker's script was referred by its scope's page, and a request's
@@ -749,11 +798,14 @@ test('a module worker imports a JSON and a text module statically, and nothing w
     'hi there TypeError',
     page.logs.join('\n'),
   );
+  // the static imports' requests, which come first: what asks for the
+  // same URL after them, the refused `import()` and an update's check of
+  // the worker's scripts, asks with Accept of its own
   assert.equal(
-    site.headers.get('/data.json')?.accept,
+    site.first.get('/data.json')?.accept,
     'application/json,*/*;q=0.5',
   );
-  assert.equal(site.headers.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
+  assert.equal(site.first.get('/note.txt')?.accept, 'text/plain,*/*;q=0.5');
 });
 
 test('what a frame left behind as it was taken out asks the registry nothing, and posts nothing', async (t) => {

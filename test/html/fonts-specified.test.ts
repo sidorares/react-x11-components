@@ -96,6 +96,31 @@ test('a font is no value where a longhand says what it cannot', () => {
   );
 });
 
+test('a font writes a width as its keyword, and a block keeps a percentage as the longhand it was', () => {
+  // as every engine has it (WPT's font-shorthand-serialization-font-stretch):
+  // `font` reads a percentage, or a calculation that is only one, as the
+  // keyword it is, and none that is no keyword's; and a block whose width
+  // is a percentage is not folded into `font`, where it would read back as
+  // the keyword
+  const sets = new Map(expandShorthand('font', '12px serif')!);
+  const font = (width: string) => {
+    sets.set('font-width', width);
+    return composeShorthand('font', (n) => sets.get(n) ?? null);
+  };
+  assert.equal(font('50%'), 'ultra-condensed 12px serif');
+  assert.equal(font('calc(50%)'), 'ultra-condensed 12px serif');
+  assert.equal(font('50.01%'), '');
+  assert.equal(font('calc(50% + 1%)'), '');
+  sets.set('font-width', '50%');
+  const out = collapseFonts(
+    [...sets].map(([prop, value]) => ({ prop, value, important: false })),
+  );
+  assert.ok(
+    out.some((d) => d.prop === 'font-width' && d.value === '50%'),
+    out.map((d) => d.prop).join(' '),
+  );
+});
+
 test('a block of all the longhands reads as the shorthand', () => {
   const longhands = expandShorthand('font', 'bold 12px serif')!;
   const out = collapseFonts(

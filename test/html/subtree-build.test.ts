@@ -2967,12 +2967,13 @@ metric(
       '<!doctype html><html><head><style>body { margin: 0 }' +
         '.r { writing-mode: vertical-rl; height: 60px }' +
         // a subgrid in a vertical mode makes no frame, its tracks being
-        // its grid's (a flex box was the case, before it made one)
+        // its grid's (a flex box was the case, before it made one), and
+        // holds nothing, since text in it is an item with a frame
         '.s { display: grid; grid-template-columns: 30px }' +
         '.g { display: grid; grid-template-columns: subgrid; width: 30px;' +
         ' writing-mode: vertical-lr }' +
         '</style></head><body><section><p id="p" class="r">x</p>' +
-        '<div class="s"><div class="g">one two three</div></div></section>' +
+        '<div class="s"><div class="g"></div></div></section>' +
         '</body></html>',
       320,
     );

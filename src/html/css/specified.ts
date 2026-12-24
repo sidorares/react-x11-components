@@ -5,6 +5,7 @@
 // kept as it was written, as it always was here, so a value a page sets and
 // reads back is never lost to a grammar this has not got.
 
+import { maskComposed, maskLonghands, maskTakes } from './mask-shorthand.js';
 import {
   backgroundComposed,
   backgroundLonghands,
@@ -17,7 +18,11 @@ import {
   gapRuleSpecified,
 } from './gap-rule-specified.js';
 import { colorLayersText, colorValid } from './color-syntax.js';
-import { GRAMMARS } from './grammars.js';
+import {
+  GRAMMARS,
+  textDecorationParts,
+  textDecorationText,
+} from './grammars.js';
 import {
   fontLonghands,
   fontShorthandComposed,
@@ -26,6 +31,8 @@ import {
 import {
   OVERSCROLL_KEYWORDS,
   PASSIVE,
+  interestDelayComposed,
+  interestDelayLonghands,
   offsetComposed,
   offsetLonghands,
 } from './passive-properties.js';
@@ -35,6 +42,8 @@ import { parseFilter } from './filter.js';
 import {
   borderImageTakes,
   cascadeTakes,
+  containerNamesOf,
+  containerTypeOf,
   maskShorthandTakes,
   standardName,
 } from './style.js';
@@ -85,7 +94,12 @@ import {
   triggerSpecified,
 } from './triggers-specified.js';
 import { parseShapeFunction } from './shape-function.js';
-import { SYSTEM_COLOR, specifiedColorText } from './color.js';
+import {
+  SYSTEM_COLOR,
+  colorSchemeKeywords,
+  specifiedColorText,
+  usedColorScheme,
+} from './color.js';
 import { parseObjectViewBox } from './object-view-box.js';
 import {
   basicShapeSpecified,
@@ -424,6 +438,30 @@ function intrinsicHalves(value: string): [string, string] | null {
   return halves.length === 2 ? [halves[0], halves[1]] : null;
 }
 
+/** A `container` as `el.style` keeps it: its names, or `none`, and its
+ *  type after a slash where it is no `normal`. Null where it is none. */
+function containerSpecified(value: string): string | null {
+  const slash = value.indexOf('/');
+  const names = containerNamesOf(slash < 0 ? value : value.slice(0, slash));
+  if (names === null) return null;
+  const type =
+    slash < 0
+      ? 'normal'
+      : value
+          .slice(slash + 1)
+          .trim()
+          .toLowerCase();
+  const read = containerTypeOf(type);
+  if (read === null) return null;
+  const words = type.split(/\s+/).join(' ');
+  return (
+    (names || 'none') +
+    (read.type === 'normal' && !read.scroll && !read.anchored
+      ? ''
+      : ` / ${words}`)
+  );
+}
+
 export function specifiedValue(
   prop: string,
   value: string,
@@ -488,6 +526,18 @@ export function specifiedValue(
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;
+  // `color-scheme` by its grammar, with `only` last and `light` and `dark`
+  // lower-cased, as Chrome keeps it (WPT's color-scheme-valid): `only
+  // light` is `light only`, and `light normal` no value
+  if (name === 'color-scheme' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return usedColorScheme(value) ? colorSchemeKeywords(value) : null;
+  }
+  // `container` by its grammar, as its longhands come to and with its type
+  // left out where it is `normal` (CSS Conditional 5, 3.3; WPT's
+  // container-parsing): `foo / normal` is `foo`, `FOO/size` `FOO / size`
+  if (name === 'container' && !CSS_WIDE.test(value.trim().toLowerCase())) {
+    return containerSpecified(value);
+  }
   // a value that is one math function, typed against what the property
   // takes and simplified (`math.ts`), where that can be said
   const math = specifiedMath(name, value);
@@ -550,6 +600,15 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     const font = fontSpecified(name, word);
     if (font !== undefined) return font;
+  }
+  // `interest-delay`, read as its two longhands and written back from them
+  if (name === 'interest-delay') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const longhands = interestDelayLonghands(word);
+    if (!longhands) return null;
+    const of = new Map(longhands);
+    return interestDelayComposed((part) => of.get(part) ?? null);
   }
   // `offset`, read as its five longhands and written back from them
   // (`offsetLonghands`, `offsetComposed`)
@@ -774,7 +833,10 @@ export function specifiedValue(
     if (MATH_IN.test(word)) {
       return undefined;
     }
-    return maskShorthandTakes(word, CHECK) ? undefined : null;
+    if (!maskShorthandTakes(word, CHECK)) return null;
+    // kept as its longhands where the layers' grammar reads it
+    // (`mask-shorthand.ts`), and as written where it does not
+    return name === 'mask' && maskTakes(word) ? word : undefined;
   }
   // `clip` (CSS Masking 1, 6.1): `auto`, or `rect()` of four lengths or
   // `auto`, with commas between all of them or none
@@ -1778,6 +1840,15 @@ function snapComposed(
   return shortestSides(v).join(' ');
 }
 
+/** The longhands `text-decoration` sets, in the order its parts are read
+ *  (`textDecorationParts`). */
+const TEXT_DECORATION_LONGHANDS = [
+  'text-decoration-line',
+  'text-decoration-thickness',
+  'text-decoration-style',
+  'text-decoration-color',
+];
+
 /** What `el.style` keeps for a shorthand it expands (CSSOM 6.7, "set a
  *  CSS declaration" of a shorthand): each longhand and its value, from
  *  the shorthand's canonical value; null for one this does not expand. */
@@ -1820,6 +1891,37 @@ export function expandShorthand(
     ];
   }
   if (name === 'background') return backgroundLonghands(value);
+  if (name === 'mask') return maskLonghands(value);
+  if (name === 'text-box') {
+    // its trim and its edge as each computes (CSS Inline 3, 5.3)
+    const v = value.trim();
+    const wide = v.toLowerCase();
+    const box = CSS_WIDE.test(wide)
+      ? { trim: wide, edge: wide }
+      : (parseTextBox(v) ?? { trim: value, edge: value });
+    return [
+      ['text-box-trim', box.trim],
+      ['text-box-edge', box.edge],
+    ];
+  }
+  if (name === 'text-decoration') {
+    // its lines, thickness, style and colour, each as it is written back
+    // (CSS Text Decoration 4, 2.6)
+    const v = value.trim();
+    const wide = v.toLowerCase();
+    const parts = CSS_WIDE.test(wide)
+      ? { line: wide, thickness: wide, style: wide, color: wide }
+      : (textDecorationParts(v) ?? {
+          line: value,
+          thickness: value,
+          style: value,
+          color: value,
+        });
+    return TEXT_DECORATION_LONGHANDS.map((longhand, i) => [
+      longhand,
+      [parts.line, parts.thickness, parts.style, parts.color][i],
+    ]);
+  }
   const box = boxLonghands(name, value, specifiedValue);
   if (box) return box;
   const list = listStyleLonghands(
@@ -1836,6 +1938,7 @@ export function expandShorthand(
   const rule = gapRuleLonghands(name, value);
   if (rule) return rule;
   if (name === 'offset') return offsetLonghands(value);
+  if (name === 'interest-delay') return interestDelayLonghands(value);
   if (name === 'animation') return animationLonghandsOf(value);
   if (name === 'animation-range') {
     // `none` is no range, and is asked here only for the longhands' names,
@@ -1974,6 +2077,28 @@ export function composeShorthand(
     return x === y ? x : `${x} ${y}`;
   }
   if (name === 'background') return backgroundComposed(longhand);
+  if (name === 'mask') return maskComposed(longhand);
+  if (name === 'text-box') {
+    const t = longhand('text-box-trim');
+    const e = longhand('text-box-edge');
+    if (t === null || e === null) return '';
+    if (/var\(/i.test(t) || /var\(/i.test(e)) return '';
+    if (CSS_WIDE.test(t) || CSS_WIDE.test(e)) return t === e ? t : '';
+    const trim = parseTextBoxTrim(t);
+    const edge = parseTextBoxEdge(e);
+    return trim && edge ? textBoxText(trim, edge) : '';
+  }
+  if (name === 'text-decoration') {
+    const values = TEXT_DECORATION_LONGHANDS.map(longhand);
+    if (values.some((v) => v === null)) return '';
+    const v = values as string[];
+    if (v.some((x) => /var\(/i.test(x))) return '';
+    if (v.some((x) => CSS_WIDE.test(x))) {
+      return v.every((x) => x === v[0]) ? v[0] : '';
+    }
+    const [line, thickness, style, color] = v;
+    return textDecorationText({ line, thickness, style, color });
+  }
   const box = boxShorthand(name, longhand);
   if (box !== null) return box;
   const border = borderComposed(name, longhand);
@@ -1988,6 +2113,7 @@ export function composeShorthand(
     return sides.every((v) => v === sides[0]) ? sides[0] : '';
   }
   if (name === 'offset') return offsetComposed(longhand);
+  if (name === 'interest-delay') return interestDelayComposed(longhand);
   if (name === 'position-try') {
     const order = longhand('position-try-order');
     const fallbacks = longhand('position-try-fallbacks');

@@ -1354,7 +1354,10 @@ export class HtmlNetwork {
    */
   private _objectFetches = new Map<
     string,
-    { held: Promise<HeldObject | null>; timer: ReturnType<typeof setTimeout> }
+    {
+      held: Promise<(HeldObject & { stamps: ResourceHop[] }) | null>;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
 
   private _exchange(
@@ -1398,13 +1401,25 @@ export class HtmlNetwork {
       return kept.held.then((held) => {
         if (!held) return once();
         if (hops) hops.push(...held.hops);
+        // and its timing, each hop as the first asker's was stamped, so that
+        // its entry tells of the redirects it went through (Resource Timing
+        // 2): stamped with the final hop alone, an `<object>` redirected
+        // through another origin said its status where it is 0
+        init.clock?.hops.push(...held.stamps.map((hop) => ({ ...hop })));
+        // and a caller that times the redirects itself is told of each,
+        // as `_exchangeOnce` tells it as it follows them
+        for (const hop of held.stamps.slice(1)) nextHop?.(hop.url);
         return held.copy();
       });
     }
     const own: HtmlDocumentHop[] = hops ?? [];
+    // stamped on a clock of its own where its asker keeps none, for the
+    // asker who takes the copy
+    const stamping = init.clock ?? { start: timingNow(), hops: [] };
+    const from = stamping.hops.length;
     const made = this._exchangeOnce(
       url,
-      init,
+      init.clock ? init : { ...init, clock: stamping },
       cookies,
       manual,
       hops ? own : null,
@@ -1413,8 +1428,19 @@ export class HtmlNetwork {
       nextHop,
       authenticate,
     );
+    // a download is no resource to share, and is read as it is cancelled
+    // or not: read whole, a sandbox's refusal came after the server had
+    // sent all of it (WPT's iframe_sandbox_navigation_download_block_downloads)
     const held = made.then(
-      (response) => holdObject(response, own),
+      async (response) =>
+        /^\s*attachment/i.test(
+          response.headers.get('content-disposition') ?? '',
+        )
+          ? null
+          : {
+              ...(await holdObject(response, own)),
+              stamps: stamping.hops.slice(from),
+            },
       () => null,
     );
     const timer = setTimeout(() => {
@@ -1673,6 +1699,17 @@ export class HtmlNetwork {
           throw new TypeError('Failed to fetch: a redirect to a named URL.');
         }
         headers.origin = tainted ? 'null' : cors.origin;
+      } else if (
+        headers.origin !== undefined &&
+        metadata?.origin &&
+        metadata.origin !== 'null' &&
+        redirectTainted([...before, at, next], metadata.origin)
+      ) {
+        // a request outside CORS that says its origin — a form's POST — is
+        // asked of the next in nobody's name the same way, once its way has
+        // come through an origin not its own (Fetch 3.1, "serializing a
+        // request origin")
+        headers.origin = 'null';
       }
       // and goes on with no name in it: a URL's credentials are for an
       // authentication fetch (Fetch 4.5, step 13), which no transport here
@@ -2134,7 +2171,8 @@ export class HtmlNetwork {
     const key =
       this._cacheKey(url, page) +
       (cors ? ` cors ${cors.origin} ${cors.mode}` : '') +
-      (opaque ? ' opaque' : '');
+      (opaque ? ' opaque' : '') +
+      (asker.credentialless && !cors ? ' credentialless' : '');
     // only what goes to a server is sent with header fields, and a
     // `data:` URL of megabytes is not parsed again to make them
     // under the policy its element or its document says (Referrer Policy)
@@ -2194,6 +2232,9 @@ export class HtmlNetwork {
                 origin: opaque ? 'null' : originOf(asker.client ?? page),
                 referrer,
                 referrerPolicy: policy,
+                ...(asker.credentialless && !cors
+                  ? { credentialless: true }
+                  : null),
               },
               asker.nextHop,
               clock,
@@ -2279,6 +2320,9 @@ export class HtmlNetwork {
         answer.fetched.url,
         answer.fetched.headers,
         (host) => this._siteOf(`https://${host}/`) ?? host,
+        // the document's embedder policy stands in where the response
+        // names none (Fetch 3.7, step 4)
+        asker.requireCorp ? 'require-corp' : 'unsafe-none',
       )
         ? { refused: true }
         : answer,
@@ -3462,6 +3506,7 @@ export class HtmlNetwork {
           kind,
           request.quirks ? page : null,
           sniffed,
+          !!request.markup,
         );
       });
     };
@@ -3674,8 +3719,13 @@ export class HtmlNetwork {
       // request does (credentials mode `include`); one asked for by CORS, as
       // a module is, only as far as it says, at every hop of its way
       const { cors } = options;
+      // and under a `credentialless` embedder policy a `no-cors` one only
+      // while it has not left the page's origin, as `same-origin` has it
       const credentials =
-        cors?.mode === 'anonymous' ? 'same-origin' : 'include';
+        cors?.mode === 'anonymous' ||
+        (!cors && options.metadata?.credentialless)
+          ? 'same-origin'
+          : 'include';
       const hops: HtmlDocumentHop[] = [];
       const response = await this._exchange(
         url,
@@ -4300,6 +4350,9 @@ export function resourceResult(
    *  `<img>`'s and a style's are (HTML 4.8.4.3: an image is sniffed), where
    *  only an `<object>` or an `<embed>` holds a document. */
   sniffed = false,
+  /** Whether markup is read as a document whatever its type says, as the
+   *  one a `<use>` names an element of is (`ResourceRequest.markup`). */
+  markup = false,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
     if (!sheetTypeAllowed(fetched, quirksPage)) return null;
@@ -4337,6 +4390,7 @@ export function resourceResult(
   // drawing's own type: markup served as anything else is a broken image
   if (
     sniffed &&
+    !markup &&
     fetched.type !== 'image/svg+xml' &&
     startsAsMarkup(fetched.bytes)
   ) {

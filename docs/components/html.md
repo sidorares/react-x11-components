@@ -50,6 +50,7 @@ a document's scripts on. See [The seams](#the-seams) and
 | `onParsed`             | `() => void`                                     | The parse has ended and core has laid the element out. Once a document.                                                                                                                                                                                                                                        |
 | `onLoaded`             | `() => void`                                     | Everything the document asked for has arrived or failed, counted from its first complete layout, but for a [lazy image](#lazy-images). Once a document.                                                                                                                                                        |
 | `onLink`               | `(href, ev) => void`                             | A link was activated — clicked, or Enter on it — see [Focus and the keyboard](#focus-and-the-keyboard). Absent, nothing follows it: this never navigates by itself.                                                                                                                                            |
+| `visitedLinks`         | `(url) => boolean`                               | Which links the user has visited, asked of each link's resolved URL. A visited link is drawn in the colours its `:visited` rules give it and in no others, and nothing a script reads differs from an unvisited link's, as in every browser. Absent, no link is visited: this keeps no history.                |
 | `onDocument`           | `(document: Document) => void`                   | The parsed DOM, each time it is re-parsed.                                                                                                                                                                                                                                                                     |
 | `onControlChange`      | `(element, value) => void`                       | A form control changed, or a `<button>` was pressed, with its `value`. The element is the one in the DOM.                                                                                                                                                                                                      |
 | `onSubmit`             | `(submission: FormSubmission) => void`           | A form was submitted, handed over as the request it makes — see [Forms](#forms). Absent, submitting does nothing.                                                                                                                                                                                              |
@@ -2236,6 +2237,9 @@ them, and to another peer the host can reach.
   loops, offsets and durations, gains, delays, biquad and IIR filters,
   stereo panners, wave shapers, channel splitters and mergers, and each
   `AudioParam`'s automation with what is connected to it added.
+  A buffer source starts at the frame its start falls in to within a hair,
+  and past its last frame goes on along the line through its last two, as
+  browsers have it, so buffers played one after another meet.
   A cycle with no delay in it is silent, and a delay in a cycle reads what
   it holds a quantum back at least.
   A delay puts out the channels of what it is putting out, one of silence
@@ -2248,17 +2252,35 @@ them, and to another peer the host can reach.
   A realtime `AudioContext` that holds a worklet node renders the same way
   as its clock goes, heard nowhere, so a processor a page waits on runs.
   A source not started, or played out, is no input of what it feeds, so it
-  adds no channels, as Web Audio 1, 1.8 has a node actively processing.
+  adds no channels, as Web Audio 1, 1.8 has a node actively processing; nor
+  is a merger nothing actively processing reaches, or a convolver once its
+  response's tail has gone by.
   An analyser in an offline render analyses what reaches it, down-mixed to
   mono, whether or not it reaches the destination; a realtime context's
-  analyser hears its streams, as above.
+  analyser hears its streams, as above, a stream source's being the audio
+  track whose id sorts first, kept for the source's life.
+  A stream source renders its track into its context's graph a quantum at
+  a time, what the host's source gives taken to the context's rate, so a
+  worklet or a script processor after it hears it as an analyser does.
+  It holds a few hundredths of a second of what the host has given before
+  it plays, and more each time it runs dry, up to a quarter of a second,
+  so it does not go silent and sound by turns as the host's timers run.
+  A `MediaStreamTrackAudioSourceNode` renders the audio track it is handed
+  the same way, and takes nothing that is no audio track.
   A script processor is told `audioprocess` with each block of its input
   as the render reaches it, and what the handler writes plays two blocks
   after that input began, as browsers have it; a realtime context runs one
-  as its clock goes.
+  as its clock goes, connected to anything or to nothing.
+  A media element source plays its element's audio where that is a WAV,
+  from where the element was as it began to play and at its volume, and is
+  silence for anything else and for another origin's audio the page may not
+  read, which is fetched again as the element's `crossorigin` says; a
+  realtime context renders it as its clock goes.
   A panner pans by the source's azimuth from the listener with equal
-  power, `HRTF` the same way since no head-related responses are here, at
-  the gains of its distance model and its cone.
+  power, at the gains of its distance model and its cone; `HRTF` the same
+  way, since no measured head-related responses are here, and then through
+  each ear's pinna as Brown and Duda's structural model has it, so a source
+  above sounds other than one below.
   A compressor puts out silence there yet.
   It renders a task after `startRendering`, with `complete`, stopping where
   `suspend(time)` asked it to until `resume()`.
@@ -3073,7 +3095,9 @@ one of the document shown now, which goes there itself, as `history.go`
 would. The entry's `source` is the document that sent the window to the
 entry's document, as `navigate` was handed it (`sentBy`), with no press
 behind it: a host loads a step back as from that document again, so its
-`Sec-Fetch-Site` is what the first request's was, not `none`. `session.reload()` and `session.replace()` say the next document is
+`Sec-Fetch-Site` is what the first request's was, not `none`.
+A reload is no step back, and goes without it: it is the document's own, and from another site it would carry none of its strict cookies.
+`session.reload()` and `session.replace()` say the next document is
 a reload of the current entry, or takes its place, and `session.push()`
 that it is a new entry whatever the page planned and did not go through
 with — an address typed. `entries`, `index` and `current` are the history
@@ -3194,6 +3218,20 @@ checked, as a detached frame's are. Its scripts stop with its engine, so a
 timer it sets as it goes never fires. Not yet: `navigator.sendBeacon`,
 whose request would have to outlive the document, and a page in a tab the
 host puts behind another, which stays `visible`.
+
+**A step back to a document made again, or a reload of it, puts back
+what its controls held** (HTML 7.4.1, "persisted user state").
+As the page's document leaves for another, what each control holds that
+its markup does not goes with its entries: a field's text, a range's
+value, a box's or a radio button's check, a select's choice.
+A document a traversal or a reload makes again takes it back as its parse
+ends, as Chrome and Firefox put a reloaded page's fields back, and no
+`input` or `change` is told of it.
+A step or a reload the host takes itself, by `session.go` or
+`session.reload`, keeps them as well: the session tells the document shown
+before it goes.
+A password, a file, a hidden input, a button and a control whose
+`autocomplete` is `off` are not kept.
 
 **A session with a back-forward cache keeps the documents a tab left, and
 a step back shows one again as it was** (HTML 7.4.1, "bfcache"). Made with
@@ -4193,7 +4231,7 @@ The active cues of a video's showing subtitles and captions are drawn over it, a
 - one whose lines do not snap stands at its percentage by its line alignment, inside the video, and moves to the nearest place it overlaps nothing;
 - a cue still shown keeps its place as others come and go, until its settings or the video's size change.
 
-`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vh`, a twentieth of the video's height, and an italic, bold and underline object what it is.
+`::cue` styles a cue's text and `::cue(selector)` its objects (`c`, `i`, `b`, `u`, `v[voice]`, `lang`, with classes) and the cue itself as their root, which `*`, `:root` and `#id` of the cue's identifier match, with only the properties WebVTT 8.2.1 lets them take, and an object no `opacity`, as no engine gives it one, its ground's images drawn as any box's are; the UA's makes text white on a dark ground at `5vmin`, a twentieth of the video's shorter side, as Firefox and Safari have it where WebVTT says `5vh`, and an italic, bold and underline object what it is.
 A WebVTT file's STYLE blocks style its own track's cues, over the page's rules, normal and `!important` alike; the element under `::cue` is matched as one with no name, namespace, attribute or parent, so `video::cue` styles nothing, and a URL in one that is no `data:` URL is none. A STYLE line in the header, with no blank line before it, starts one too, as Chromium reads it.
 `::cue(:past)` and `::cue(:future)` match an object by the last timestamp before it in the cue's text, which side of the clock it is, and the cue is drawn again as playback crosses one.
 A cue in a region is laid out in it: a box its width wide and its lines tall, at Chromium's 5.33vh a line where WebVTT has 6vh, its region anchor on its viewport anchor, holding its cues from its bottom up with their lines broken greedily; the video cuts off what of a region is past it.
@@ -5224,17 +5262,18 @@ browser would send and hands it over, sending nothing: whether a POST goes
 anywhere is the host's to decide, as whether an image loads is. Without
 `onSubmit` a form submits nothing, and is not checked either.
 
-| Member        | What it is                                                                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `form`        | The `<form>` element.                                                                                                                                                                               |
-| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                            |
-| `method`      | `'get'` or `'post'`.                                                                                                                                                                                |
-| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this. |
-| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                         |
-| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                |
-| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                              |
-| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                       |
-| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                          |
+| Member        | What it is                                                                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `form`        | The `<form>` element.                                                                                                                                                                                                   |
+| `submitter`   | The button that submitted it, or null for Enter in a form that has none.                                                                                                                                                |
+| `method`      | `'get'` or `'post'`.                                                                                                                                                                                                    |
+| `url`         | The `action`, resolved as `onLink`'s `href` is — against the document's base, and an empty one is the document's own URL. A GET's has the entries as its query, so a GET is a link to exactly this.                     |
+| `enctype`     | `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`.                                                                                                                                             |
+| `entries`     | The `[name, value]` pairs, in tree order, unencoded.                                                                                                                                                                    |
+| `body`        | A POST's body, encoded as `enctype` says: bytes where a file is in it; null for a GET.                                                                                                                                  |
+| `contentType` | The `Content-Type` for the body — `multipart/form-data`'s names its boundary; null for a GET.                                                                                                                           |
+| `target`      | `formtarget`, `target` or `<base target>`: `'_blank'` asks for a new browsing context, empty for this one.                                                                                                              |
+| `source`      | Where a page's scripts run and the form opens a window of no opener: the document that sent it, as `navigate`'s `source` is, which the new window is referred by. No `referrer` in it where the form said `noreferrer`. |
 
 What goes in `entries` is HTML's entry list (HTML 4.10.21.4): every control
 the form owns — inside it, or anywhere with a `form` attribute naming it —
@@ -5813,6 +5852,12 @@ takes a press on all of its box and a thumb that stands out of it, and a
 `mousedown` or a `keydown` a page cancels moves nothing. Page Up and Page Down
 go a tenth of the way, and `step=any` makes a hundredth of it an arrow's step. A
 press focuses it with no ring, and Tab with the element's own `outline`.
+
+**A range with a `list` draws a tick at each suggestion**: under the track, at
+the point its thumb's centre takes for the value, for each enabled option of the
+`<datalist>` it names whose value is a number between `min` and `max`.
+The ticks are read as the widget renders, so a script's change to the list
+shows at the range's next render.
 
 **It runs as the writing mode runs.** In a vertical writing mode its box is 16 by
 129 and its value grows down the page, or up it at `direction: rtl` and in
@@ -9888,6 +9933,9 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+What animates in what it skips is not updated, as Chromium has it: a CSS
+animation's or transition's events wait, and its `finished` holds, until the
+box is shown again, while a seek and `getComputedStyle` still answer for it.
 `hidden="until-found"` is `content-visibility: hidden`, as HTML's rendering
 section has it, and not `display: none`: a menu that keeps the panels it has
 not opened so, under a `display: block` of its own, draws the box each has and
@@ -10685,6 +10733,9 @@ has its header row at the left with the rows under it.
   element in it that asks has its every word cut, and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- a quotation mark between two East Asian characters, which UAX #14 lets a
+  line break beside (LB19a): before an opening quote and after a closing one,
+  as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
 - `vertical-align`
@@ -10730,6 +10781,12 @@ glyphs as the underline is.
 Its bottom is the top of the ascent of the face of the element that set it,
 and a thick one grows up from there, away from the letters, so one line runs
 over whatever smaller or raised text is inside.
+A vertical line's underline goes on its right where `text-underline-position`
+says `right`, or names no side and the element is in Japanese, Korean or
+Mongolian, and on its left otherwise; its overline goes on the side the
+underline leaves (CSS Text Decoration 3, 2.4).
+A line set sideways, by its writing mode or its `text-orientation`, keeps its
+underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out
 of an underline and a line through: by its initial `start end`, the spaces at
 a line's start and end, one run of them whichever elements they are in; under

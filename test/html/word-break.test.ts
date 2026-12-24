@@ -48,6 +48,21 @@ test('break-all keeps a mark with what it marks', () => {
     // between grapheme clusters only: हिं and दी
     [3, 5],
   );
+  // and a conjunct, a consonant, its virama and the consonant after, is
+  // one cluster, as Hangul jamo are one syllable (WPT's
+  // word-break-break-all-008 and -032)
+  const conjunct = 'हिन्दी';
+  assert.deepEqual(
+    places(conjunct, [rule(conjunct, { wordBreak: 'break-all' })]),
+    [2, 6],
+    'हि and न्दी',
+  );
+  const jamo = '\u110B\u1162\u1100\u1175\u1111\u1161\u11AB\u1103\u1161';
+  assert.deepEqual(
+    places(jamo, [rule(jamo, { wordBreak: 'break-all' })]),
+    [2, 4, 7, 9],
+    'a syllable at a time',
+  );
 });
 
 test('break-all reads its own letters as ideographs, and nowrap text none', () => {
@@ -137,6 +152,28 @@ test('a line breaks between the words of Thai, Lao, Khmer and Myanmar a dictiona
   assert.deepEqual(places(thai, [rule(thai, { wordBreak: 'keep-all' })]), [14]);
   assert.deepEqual(places(thai, [rule(thai, { wraps: false })]), [14]);
   assert.deepEqual(places('hello', [rule('hello')]), [5]);
+});
+
+test('a line breaks before an opening quote and after a closing one between East Asian characters', () => {
+  // UAX #14 lets a line break beside a quotation mark between two East
+  // Asian characters (LB19a, Unicode 15.1), which `linebreak` predates:
+  // `中“中` and `中”中` had no place to break at all (WPT's
+  // line-break-quotation-double-cjk-001 and -002)
+  for (const [text, at] of [
+    ['中”中', 2],
+    ['中“中', 1],
+    ['中’中', 2],
+    ['中‘中', 1],
+  ] as const) {
+    assert.deepEqual(places(text, [rule(text)]), [at, 3], text);
+  }
+  // and nowhere beside one with a letter on either side, nor under
+  // keep-all or in nowrap text
+  assert.deepEqual(places('中”X', [rule('中”X')]), [3]);
+  assert.deepEqual(places('X“中', [rule('X“中')]), [3]);
+  const kept = '中”中';
+  assert.deepEqual(places(kept, [rule(kept, { wordBreak: 'keep-all' })]), [3]);
+  assert.deepEqual(places(kept, [rule(kept, { wraps: false })]), [3]);
 });
 
 metric('a run of Thai wraps at its words, at no width too', async () => {

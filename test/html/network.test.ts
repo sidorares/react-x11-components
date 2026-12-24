@@ -630,6 +630,43 @@ test('with a jar, a login’s cookies are kept from its redirect and sent on eve
   assert.equal(network.cookies, jar);
 });
 
+test("a credentialless document's no-cors request of another origin carries no cookies, and one of its own does", async (t) => {
+  // HTML 7.1.4, Fetch's "Cross-Origin-Embedder-Policy allows credentials":
+  // the page is another port of the cookies' host, so another origin of
+  // the same site, which would carry them (WPT's credentialless/image)
+  const { origin, seen } = await cookieSite(t);
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const signal = new AbortController().signal;
+  await readText(
+    (
+      await network.document(`${origin}/login`, signal, {
+        body: 'user=alice',
+        contentType: 'application/x-www-form-urlencoded',
+        from: `${origin}/form`,
+      })
+    ).body,
+  );
+  const page = 'http://127.0.0.1:1/page';
+  const resources = network.resources(page);
+  seen.length = 0;
+  for (const [name, credentialless] of [
+    ['plain', false],
+    ['credentialless', true],
+  ] as const) {
+    await resources({
+      url: `${origin}/${name}.png`,
+      kind: 'image',
+      element: new Element('img', {}),
+      ...(credentialless && { credentialless: true }),
+    });
+  }
+  assert.deepEqual(seen, [
+    'GET /plain.png session=alice; theme=dark',
+    'GET /credentialless.png -',
+  ]);
+});
+
 test('a page’s fetch carries cookies as its credentials mode says, and a redirect’s Set-Cookie is kept', async (t) => {
   const { origin, seen } = await cookieSite(t);
   const jar = new CookieJar();
@@ -2170,9 +2207,9 @@ test('a head the runtime refused is read leniently, and refused still where a br
   const refused: [string, string][] = [
     ['a NUL in a value', 'HTTP/1.1 200 OK\r\nX: a\0b\r\n\r\n'],
     ['a NUL in the reason', 'HTTP/1.1 200 O\0K\r\n\r\n'],
-    ['a CR that ends no line', 'HTTP/1.1 200 OK\r\nX: a\rb\r\n\r\n'],
+    ['a CR that ends no line in the status line', 'HTTP/1.1 200\rOK\r\n\r\n'],
+    ['a CR in a name', 'HTTP/1.1 200 OK\r\nX\r: a\r\n\r\n'],
     ['a CR at the end', 'HTTP/1.1 200 OK\nX: a\n\r'],
-    ['a CRLF after an LF', 'HTTP/1.1 200 OK\nX: a\r\n\n'],
     ['a CR alone after CRLFs', 'HTTP/1.1 200 OK\r\nX: a\n\rY: b\r\n\r\n'],
     ['a tab after the version', 'HTTP/1.1\t200 OK\r\n\r\n'],
     ['two spaces before the code', 'HTTP/1.1  200 OK\r\n\r\n'],
@@ -2194,6 +2231,19 @@ test('a head the runtime refused is read leniently, and refused still where a br
     assert.ok(parsed, JSON.stringify(head));
     return [parsed.status, parsed.statusText, [...parsed.headers.entries()]];
   };
+  // a CR that ends no line in a value is a space (RFC 9110, 5.5), as
+  // Chrome and Firefox read it: WPT's trusted-types tests serve a CSP
+  // header with one
+  assert.deepEqual(read('HTTP/1.1 200 OK\r\nX: a\r b\r\n\r\n'), [
+    200,
+    'OK',
+    [['x', 'a  b']],
+  ]);
+  assert.deepEqual(read('HTTP/1.1 200 OK\nX: a\r\n\n'), [
+    200,
+    'OK',
+    [['x', 'a']],
+  ]);
   // every line ending in LF, and the connection's end for its blank line,
   // as WPT's status-code.py answers
   assert.deepEqual(read('HTTP/1.1 077 77\nheader-parsing: is sad\n'), [
@@ -2268,6 +2318,40 @@ test('a head the runtime refused is read leniently, and refused still where a br
     'hi',
     'a control byte in a head of bare LFs is read',
   );
+});
+
+test('a 101 to a request that asked for no upgrade is the response, with no body, and another 1xx then the end is a network error', async (t) => {
+  // whatwg/fetch#1397, as Chrome has it: WPT's fetch/security/1xx-response.
+  // undici's client asserts it never meets a 101 it did not ask for, and
+  // its `fetch` fails, so a safe request goes to `lenient-http.ts`
+  const { createServer: createNetServer } = await import('node:net');
+  const server = createNetServer((socket) => {
+    let head = '';
+    socket.on('data', (chunk) => {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const status = head.split(' ')[1].slice(1);
+      socket.end(
+        `HTTP/1.1 ${status} Odd\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello`,
+        'latin1',
+      );
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const get = (path: string) =>
+    network.request(
+      { url: `${base}${path}`, method: 'GET', headers: [], body: null },
+      `${base}/`,
+      new AbortController().signal,
+    );
+  const switched = await get('/101');
+  assert.equal(switched.status, 101);
+  assert.equal(Buffer.from(switched.bytes ?? []).toString('latin1'), '');
+  await assert.rejects(get('/103'), 'a 103 and then no response');
 });
 
 test("a redirect's Location is read as bytes, each past ASCII percent-encoded as it is", async (t) => {
@@ -2432,6 +2516,29 @@ test("an <img>'s image the server says is a page is an image, and an <object>'s 
   assert.equal(await as('object'), 'document');
 });
 
+test("a document a <use> names an element of is read whatever type its markup is served as, where an <img>'s is a broken image", async (t) => {
+  // WPT's use-external-html-resource: a sprite in an HTML page
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<html><svg xmlns="http://www.w3.org/2000/svg"></svg></html>');
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const as = async (markup: boolean) =>
+    (
+      await network.resources(`${origin}/`)({
+        url: `${origin}/sprite.html`,
+        kind: 'image',
+        element: new Element('svg', {}),
+        ...(markup && { markup: true as const }),
+      })
+    )?.kind ?? null;
+  assert.equal(await as(true), 'image');
+  assert.equal(await as(false), null);
+});
+
 test("another origin's image it labels a page or JSON under nosniff is blocked, as CORB has it", async (t) => {
   const server = createServer((req, res) => {
     const type = new URL(req.url!, 'http://x').searchParams.get('type')!;
@@ -2499,6 +2606,44 @@ test("a document's no-cors load of another origin's resource is refused where it
   assert.equal(await got(`${mine}/c?p=cross-origin`), true, 'cross-origin');
   assert.equal(await got(`${mine}/d`), true, 'none said');
   assert.equal(await got(`${other}/e?p=same-origin`), true, 'its own');
+});
+
+test("under a require-corp embedder policy a document's no-cors load of another origin's resource that names no Cross-Origin-Resource-Policy is refused", async (t) => {
+  // Fetch 3.7, step 4: the document's embedder policy stands in for the
+  // response's own (WPT's require-corp-cached-images)
+  const server = createServer((req, res) => {
+    const policy = new URL(req.url ?? '/', 'http://x').searchParams.get('p');
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      ...(policy && { 'cross-origin-resource-policy': policy }),
+    });
+    res.end();
+  });
+  await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const mine = `http://127.0.0.1:${port}`;
+  const other = `http://localhost:${port}`;
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const got = async (url: string, requireCorp: boolean) =>
+    'fetched' in
+    (await network.load(
+      url,
+      'image',
+      `${other}/page`,
+      undefined,
+      undefined,
+      undefined,
+      requireCorp ? { requireCorp: true } : {},
+    ));
+  assert.equal(await got(`${mine}/a`, false), true, 'none said, no policy');
+  assert.equal(await got(`${mine}/b`, true), false, 'none said, require-corp');
+  assert.equal(
+    await got(`${mine}/c?p=cross-origin`, true),
+    true,
+    'cross-origin said',
+  );
+  assert.equal(await got(`${other}/d`, true), true, 'its own');
 });
 
 test("a subresource's URL credentials go as Basic where a 401 asks for them, and what got past it is sent for that directory from then on", async (t) => {

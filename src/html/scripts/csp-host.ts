@@ -410,22 +410,33 @@ export class PageCsp<T = unknown> {
     target: T | null = null,
     through: readonly string[] = [],
     where: CspWhere = {},
+    /** Which policies are asked: report-only ones of a URL before an
+     *  upgrade makes it secure, enforced ones of what is sent (Fetch 4.1,
+     *  main fetch, steps 4 and 7). */
+    only: 'enforce' | 'report' | null = null,
   ): boolean {
     const effective = effectiveDirective(request.destination);
     if (!effective || !this.policies.length) return true;
     const self = this._seams.origin();
     let allowed = true;
     for (const policy of this.policies) {
+      if (only === 'enforce' && policy.disposition !== 'enforce') continue;
+      if (only === 'report' && policy.disposition === 'enforce') continue;
       const list = directiveFor(policy.directives, effective);
       if (!list) continue;
-      const refused = [request.url, ...through].some(
-        (url) => !requestMatches(list, request, url, self, digest),
-      );
-      if (!refused) continue;
+      const fails = (url: string): boolean =>
+        !requestMatches(list, request, url, self, digest);
+      // a redirect's hop where it is one that fails, else the request
+      const failed =
+        through.find(fails) ?? (fails(request.url) ? request.url : null);
+      if (failed === null) continue;
       this._violate(
         policy,
         effective,
-        frameBlocked(effective, request.url, self) ?? reportedUrl(request.url),
+        // a frame's names the origin of the hop refused, the target of a
+        // redirect as much as the first (WPT's frame-src-redirect); a
+        // subresource's the URL first asked for
+        frameBlocked(effective, failed, self) ?? reportedUrl(request.url),
         '',
         target,
         where,

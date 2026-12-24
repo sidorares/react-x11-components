@@ -32,7 +32,8 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery } from '../../src/html/css/style.js';
+import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
 import { parseAngle } from '../../src/html/css/transform.js';
@@ -1535,6 +1536,40 @@ test('a relative colour computes to its function, and rgb(), hsl() and hwb() to 
   }
 });
 
+test("a relative colour's origin and a mix read a colour past sRGB unclipped, carry its none, and take one colour alone", () => {
+  const cases: [string, string][] = [
+    // Lab at the top of its lightness is white to draw, and its channels
+    // to a relative colour or a mix (WPT's relative-color-out-of-gamut)
+    [
+      'rgb(from lab(100 104.3 -50.9) r g b)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from lab(100 104.3 -50.9) h s l)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    [
+      'hsl(from color(display-p3 0 1 0) h s l / alpha)',
+      'color(srgb -0.511605 1.01827 -0.310675)',
+    ],
+    [
+      'color-mix(in hwb, lab(100 104.3 -50.9) 100%, rgb(0, 0, 0) 0%)',
+      'color(srgb 1.5935 0.587759 1.40555)',
+    ],
+    // a grey a hair off white has no hue to lend a mix
+    ['color-mix(in hsl, lch(100% 0 0), blue)', 'color(srgb 0.625 0.625 0.875)'],
+    // an origin's `none` is the keyword's, in its own space and an analogous one
+    ['hsl(from hsl(none 50% 50%) h s l)', 'hsl(none 50% 50%)'],
+    ['hsl(from hwb(none 25% 25%) h s l)', 'hsl(none 50% 50%)'],
+    // one colour alone, taken into the space
+    ['color-mix(in hwb, hsl(none 50% 50%))', 'hwb(none 25% 25%)'],
+    ['color-mix(in lch, lab(none 10 none))', 'lch(none 10 0)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.strictEqual(colorFormText(value), want, value);
+  }
+});
+
 test('getComputedStyle reads each colour in the space its computed value keeps, through shorthands, inheritance and currentColor', async () => {
   const { node } = await render(
     '<style>' +
@@ -2014,8 +2049,11 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.strictEqual(boxOf(el, 'indexed').width, 12, 'indices it has none of');
   assert.strictEqual(boxOf(el, 'custom').width, 100, 'in a custom property');
   assert.strictEqual(boxOf(el, 'none').width, 400, 'neither: unset');
-  assert.strictEqual(boxOf(el, 'bad').width, 15, 'no name: never parsed');
-  assert.strictEqual(boxOf(el, 'bad2').width, 16, 'a negative index');
+  // what it names is judged as it is substituted (WPT's css-env/syntax,
+  // indexed-env): no name, and a negative index, are invalid at
+  // computed-value time, and unset
+  assert.strictEqual(boxOf(el, 'bad').width, 400, 'no name');
+  assert.strictEqual(boxOf(el, 'bad2').width, 400, 'a negative index');
   assert.strictEqual(style('invalid')['--v'] ?? '', '', 'guaranteed-invalid');
   // what WPT's css-env/at-supports and supports-script ask: a value with an
   // env() in it is not parsed until it is substituted, and is supported
@@ -2024,8 +2062,10 @@ test("env() is the user agent's variable, its fallback where there is none, and 
   assert.notStrictEqual(supportsCondition('(top: env(test 0 1, 1px))'), false);
   assert.notStrictEqual(supportsCondition('(top: env(test,))'), false);
   assert.strictEqual(supportsCondition('(top: env())'), false);
-  assert.strictEqual(supportsCondition('(top: env(test1 test2))'), false);
-  assert.strictEqual(supportsCondition('(top: env(test 0.1))'), false);
+  // and a head no variable can have is judged as it is substituted, as it
+  // is parsed (WPT's indexed-env)
+  assert.notStrictEqual(supportsCondition('(top: env(test1 test2))'), false);
+  assert.notStrictEqual(supportsCondition('(top: env(test 0.1))'), false);
 });
 
 test("a typed attr()'s units are lowercase, and an attr() in a container's style() query reads the container", async () => {
@@ -2617,7 +2657,7 @@ test('a family reaches the text engine as what it names, and one with a comma in
   // Chrome matches no face for `'Courier New, Arial'` and goes on to the next
   // name, which its widths say, where a list split at its commas had handed
   // the engine two families the page never wrote
-  const lists: [string, string][] = [
+  const lists: [string, string, string?][] = [
     ['Foo\\ Bar, serif', 'Foo Bar, serif'],
     ['Foo\\  Bar, serif', 'Foo  Bar, serif'],
     [`'F\\6Fo', serif`, 'Foo, serif'],
@@ -2639,7 +2679,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     // a generic family in any case is the end of a list
     ['BlinkMacSystemFont', 'BlinkMacSystemFont'],
     ['UI-Serif', 'UI-Serif'],
-    [`'serif'`, 'serif, Host Sans'],
+    // and a generic family quoted is a family's name, which no face has here,
+    // so the engine is asked for none: kept for one that comes to answer it,
+    // marked apart from the generic (CSS Fonts 4, 2.1)
+    [`'serif'`, 'Host Sans', '\u0002serif, Host Sans'],
   ];
   const { node } = await render(
     '<style>' +
@@ -2650,10 +2693,10 @@ test('a family reaches the text engine as what it names, and one with a comma in
     { fontFamily: 'Host Sans' },
   );
   const el = view(node);
-  lists.forEach(([list, want], i) => {
+  lists.forEach(([list, want, written = want], i) => {
     const box = boxOf(el, `l${i}`) as unknown as { style: ComputedStyle };
     assert.strictEqual(box.style.fontFamily, want, list);
-    assert.strictEqual(box.style.familyWritten, want, list);
+    assert.strictEqual(box.style.familyWritten, written, list);
   });
 });
 
@@ -3226,10 +3269,9 @@ test('the longhands font cannot say read back as all three engines compute them'
       'font-synthesis',
       'weight style small-caps position',
     ],
-    // `font-width`, `font-stretch`'s own name now, and a calculation held
-    // to nought
+    // `font-width`, `font-stretch`'s own name now, which the page's realm
+    // reads it by, and a calculation held to nought
     ['font-width: ultra-condensed', 'font-width', '50%'],
-    ['font-width: ultra-condensed', 'font-stretch', '50%'],
     ['font-stretch: calc(-100%)', 'font-width', '0%'],
   ];
   const { node } = await render(
@@ -6003,6 +6045,31 @@ test('the anchor positioning properties take their grammars, and anchor() and an
   );
 });
 
+test('el.style keeps text-decoration as its four longhands', () => {
+  // CSSOM 6.7: the shorthand sets its lines, thickness, style and colour,
+  // what it leaves out at its initial value, and reads back from them
+  // (WPT's text-decoration-shorthand)
+  const kept = (value: string) =>
+    new Map(expandShorthand('text-decoration', value));
+  const back = (map: Map<string, string>) =>
+    composeShorthand('text-decoration', (n) => map.get(n) ?? null);
+  const all = kept('overline from-font dotted green');
+  assert.deepStrictEqual(Object.fromEntries(all), {
+    'text-decoration-line': 'overline',
+    'text-decoration-thickness': 'from-font',
+    'text-decoration-style': 'dotted',
+    'text-decoration-color': 'green',
+  });
+  assert.strictEqual(back(all), 'overline from-font dotted green');
+  const lines = kept('double overline underline');
+  assert.strictEqual(lines.get('text-decoration-line'), 'underline overline');
+  assert.strictEqual(lines.get('text-decoration-thickness'), 'auto');
+  assert.strictEqual(lines.get('text-decoration-color'), 'currentcolor');
+  assert.strictEqual(back(lines), 'underline overline double');
+  assert.strictEqual(back(kept('solid')), 'none');
+  assert.strictEqual(back(kept('inherit')), 'inherit');
+});
+
 test('getComputedStyle reads the anchor positioning properties, a logical position-area said with start and end', async () => {
   const { node } = await render(
     '<div id="a" style="position-area: inline-start block-end; anchor-scope: all;' +
@@ -6196,6 +6263,23 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
     style.shapeOutside as unknown as { basic: { r: number; at: number[] } }
   ).basic;
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
+});
+
+test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
+  // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
+  const { node } = await render(
+    '<body style="margin:0"><div style="animation-range: 100px 450px">' +
+      '<div id="z" style="zoom:2;animation-range:inherit"></div></div></body>',
+  );
+  const style = (
+    boxOf(view(node), 'z') as unknown as {
+      style: ComputedStyle;
+    }
+  ).style;
+  assert.deepStrictEqual(
+    [style.animationRangeStart[0].offset, style.animationRangeEnd[0].offset],
+    [200, 900],
+  );
 });
 
 test('an lh in line-height is the parent’s line height, and a container query reads its container unzoomed', async () => {
@@ -6419,18 +6503,25 @@ const readsAsChromiumMeans = (
   Number(read).toPrecision(6) === Number(value).toPrecision(6);
 
 /** What of `expected` a computed style reads otherwise, one line a read. */
+/** A legacy name's longhand, which the host's record holds it under: the
+ *  page's realm reads the alias as it (`COMPUTED_ALIASES`). */
+const RECORD_NAMES: Readonly<Record<string, string>> = {
+  'font-stretch': 'font-width',
+};
+
 function readsApart(
   label: string,
   read: Record<string, string>,
   expected: Readonly<Record<string, string>>,
 ): string[] {
   if (APART_FROM_CHROMIUM.has(label)) return [];
+  const got = (name: string): string => read[RECORD_NAMES[name] ?? name];
   return Object.entries(expected)
     .filter(
       ([name, value]) =>
-        read[name] !== value && !readsAsChromiumMeans(name, value, read[name]),
+        got(name) !== value && !readsAsChromiumMeans(name, value, got(name)),
     )
-    .map(([name, value]) => `${label}: ${name} ${read[name]}, not ${value}`);
+    .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
 
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
@@ -6688,6 +6779,83 @@ test('a registered property of the universal syntax that is invalid at computed-
   );
 });
 
+test("an ident() a custom property's substitution brings together computes to the name it comes to", async () => {
+  // CSS Values 5, 6.2 (WPT's ident-function-taint-animation and
+  // ident-function-substitution): `--d: ident(var(--s))` stayed
+  // `ident(foo)`
+  const { customProperties } = await import('../../src/html/css/vars.js');
+  const parent = customProperties(new Map([['--s', 'foo']]), null);
+  const own = customProperties(
+    new Map([
+      ['--d', 'ident(var(--s))'],
+      ['--n', 'ident("item-" var(--i))'],
+      ['--i', '3'],
+      // with no var() in it, one in another's argument, and one that is
+      // no name, which leaves the property invalid
+      ['--x', 'ident("x")'],
+      ['--m', 'ident(ident("my") ident("name"))'],
+      ['--bad', 'ident(5px)'],
+      // and a var() whose name one makes, which falls back where it is no
+      // custom property's name
+      ['--item-3', 'PASS'],
+      ['--by', 'var(ident("--item-" var(--i)), FAIL)'],
+      ['--nodash', 'var(ident("nodash"), PASS)'],
+    ]),
+    parent,
+  );
+  assert.deepEqual(
+    ['--d', '--n', '--x', '--m', '--bad', '--by', '--nodash'].map((name) =>
+      own.get(name),
+    ),
+    ['foo', 'item-3', 'x', 'myname', undefined, 'PASS', 'PASS'],
+  );
+});
+
+test('a border-radius an animation runs reads its radii down only where they are not its radii across', async () => {
+  // CSSOM 6.7.2: an animation runs a corner of one radius as numbers down
+  // as well as across, which say nothing where they are the same (WPT's
+  // group-children-animations)
+  const { node } = await render(
+    '<!doctype html><style>' +
+      '@keyframes k { to { border-radius: 40px } }' +
+      '@keyframes e { to { border-radius: 10px / 30px } }' +
+      '#a, #b { width: 20px; height: 20px; border-radius: 20px }' +
+      '#a { animation: k 100s paused } #b { animation: e 100s -50s linear paused }' +
+      '</style><div id="a"></div><div id="b"></div>',
+  );
+  const el = view(node);
+  const radius = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['border-radius'];
+  assert.strictEqual(radius('a'), '20px');
+  assert.strictEqual(radius('b'), '15px / 25px');
+});
+
+test('a corner of one radius runs against an elliptical one by its radii, and a length run to a percentage starts as their sum', async () => {
+  // CSS Backgrounds 3, 5.1 (WPT's border-radius-interpolation): the radii
+  // down, kept as null where they are those across, did not run
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const round = { borderRadius: [20, 20, 20, 20], borderRadiusY: null };
+  const oval = {
+    borderRadius: [10, 10, 10, 10],
+    borderRadiusY: [30, 30, 30, 30],
+  };
+  assert.deepEqual(
+    interpolateField(
+      'borderRadiusY',
+      colorEnd(round, 'borderRadiusY'),
+      colorEnd(oval, 'borderRadiusY'),
+      0.5,
+    ),
+    [25, 25, 25, 25],
+  );
+  assert.deepEqual(
+    interpolateField('borderRadius', [10, 0, 0, 0], [{ pct: 100 }, 0, 0, 0], 0),
+    [{ pct: 0, px: 10 }, 0, 0, 0],
+  );
+});
+
 test("a var()'s fallback that comes to revert-layer or revert-rule on a custom property rolls back as one written there", async () => {
   // CSS Cascade 5, 7.3.6 (WPT's revert-layer-in-fallback, revert-rule-in-
   // fallback): it was taken as `unset`, the parent's value
@@ -6714,4 +6882,277 @@ test("a var()'s fallback that comes to revert-layer or revert-rule on a custom p
     ['--x', '--y', '--z'].map((name) => own.get(name)),
     ['PASS', 'PASS', undefined],
   );
+});
+
+test('a declaration value has no bad string or URL, no stray bracket and no top-level ; or !', async () => {
+  // CSS Syntax 3, 4.1 (WPT's register-property-syntax-parsing): what a
+  // registered property's initial value has to be
+  const { isDeclarationValue } = await import('../../src/html/css/vars.js');
+  for (const ok of [
+    'foo',
+    'a (b) [c] {d}',
+    '"x;y!"',
+    'url(a.png)',
+    "url('a b')",
+  ]) {
+    assert.ok(isDeclarationValue(ok), ok);
+  }
+  for (const bad of [
+    ')',
+    '([)]',
+    'whee!',
+    'semi;colon',
+    '"\n',
+    "url(moo '')",
+  ]) {
+    assert.ok(!isDeclarationValue(bad), bad);
+  }
+});
+
+test('a shadow whose colour is no legacy colour runs in Oklab, and is drawn as the sRGB colour that comes to', async () => {
+  // CSS Color 4, 12.4 (WPT's box-shadow-interpolation): a shadow's colour
+  // kept nothing of how it was written, and ran in sRGB
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd, parseColor } = await import('../../src/html/css/values.js');
+  const black = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      { x: 1, y: 1, blur: 1, spread: 1, color: '#000000', inset: false },
+    ],
+  };
+  const white = {
+    color: 'red',
+    colorSource: null,
+    boxShadow: [
+      {
+        x: 1,
+        y: 1,
+        blur: 1,
+        spread: 1,
+        color: parseColor('color(srgb 1 1 1)')!,
+        source: 'color(srgb 1 1 1)',
+        inset: false,
+      },
+    ],
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(white, 'boxShadow'),
+    0.3,
+  ) as { color: string }[];
+  assert.equal(mixed[0].color, '#2e2e2e');
+});
+
+test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {
+  // CSS Environment Variables 1, 3 (WPT's css-env/syntax): what it names
+  // is judged as it is substituted, as a var()'s value is
+  const { validVars } = await import('../../src/html/css/vars.js');
+  assert.equal(validVars('env(10px)'), true);
+  assert.equal(validVars('env(env(test))'), true);
+  assert.equal(validVars('env()'), false);
+  assert.equal(validVars('env({})'), false);
+  assert.equal(validVars('env(--x {--y})'), false);
+  assert.equal(validVars('env(test, {)'), false);
+  assert.equal(validVars('env(test, {})'), true);
+});
+
+test('a shadow in currentColor runs against a shadow of another colour as the colour it is on the element', async () => {
+  // CSS Backgrounds 3, 7.2 (WPT's box-shadow-interpolation): the keyword
+  // mixed with no colour, and the whole list went over at once
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  const { colorEnd } = await import('../../src/html/css/values.js');
+  const shadow = (color: string) => [
+    { x: 10, y: 10, blur: 10, spread: 10, color, inset: false },
+  ];
+  const black = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('#000000'),
+  };
+  const ink = {
+    color: 'rgb(0, 128, 0)',
+    colorSource: null,
+    boxShadow: shadow('currentColor'),
+  };
+  const mixed = interpolateField(
+    'boxShadow',
+    colorEnd(black, 'boxShadow'),
+    colorEnd(ink, 'boxShadow'),
+    0.5,
+  ) as { color: string }[] | undefined;
+  assert.ok(mixed, 'it runs');
+  assert.equal(mixed[0].color, '#004000');
+});
+
+test('initial-letter computes as written, a size and a sink, and normal where it is none', async () => {
+  // CSS Inline 3, 7.2 (WPT's various-values-important): it was no passive
+  // property, and read as nothing
+  const { PASSIVE } = await import('../../src/html/css/passive-properties.js');
+  const take = PASSIVE['initial-letter'].take;
+  assert.equal(PASSIVE['initial-letter'].initial, 'normal');
+  assert.equal(take('123'), '123');
+  assert.equal(take('3 DROP'), '3 drop');
+  assert.equal(take('0.5'), null);
+  // the sink is a whole number of lines (WPT's initial-letter-invalid)
+  assert.equal(take('1 1.5'), null);
+  assert.equal(take('1.5 2'), '1.5 2');
+  // and a math function computes to the number it comes to, the sink
+  // rounded as an integer is (WPT's initial-letter-computed and
+  // initial-letter-sign-function)
+  const computed = PASSIVE['initial-letter'].computed!;
+  const ctx = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
+  assert.equal(computed('1.23 calc(45.6)', ctx), '1.23 46');
+  assert.equal(computed('calc(sign(1rem - 1px) * 1.5)', ctx), '1.5');
+  assert.equal(computed('calc(2 * 1.5) drop', ctx), '3 drop');
+  assert.equal(computed('1.23 raise', ctx), '1.23 raise');
+});
+
+test('a container shorthand is kept as its names and its type after a slash, and none of normal', async () => {
+  // CSS Conditional 5, 3.3 (WPT's container-parsing): it was kept as
+  // written, `/ normal` and all, and took `calc(3px)` for a name
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.equal(specifiedValue('container', 'foo bar / normal'), 'foo bar');
+  assert.equal(specifiedValue('container', '  FOO  /size'), 'FOO / size');
+  assert.equal(specifiedValue('container', 'none / normal'), 'none');
+  assert.equal(specifiedValue('container', 'calc(3px) / inline-size'), null);
+});
+
+test("a word no calculation reads makes a property's math function no value of it", async () => {
+  // CSS Values 4, 10.7 (WPT's calc-invalid-parsing): `calc(7px * up)` was
+  // kept as written, a word in one taken for a keyword of another function
+  const { specifiedValue } = await import('../../src/html/css/specified.js');
+  assert.strictEqual(specifiedValue('width', 'calc(7px * up)'), null);
+  assert.strictEqual(specifiedValue('width', 'min(10px, auto)'), null);
+  assert.strictEqual(
+    specifiedValue('width', 'calc(7px * pi)'),
+    'calc(21.9911px)',
+  );
+  assert.notEqual(
+    specifiedValue('width', 'calc-size(auto, size + 10px)'),
+    null,
+  );
+});
+
+test('a missing component carries into another space as Chrome carries it, in a relative colour and a mix', () => {
+  // CSS Color 4, 12.2's analogous components, and the groups Chrome
+  // carries besides (WPT's color-computed-none)
+  const cases: [string, string][] = [
+    // red, green and blue from one RGB space to another
+    ['rgb(from rgb(none 50 100) r g b)', 'color(srgb none 0.196078 0.392157)'],
+    // a lightness into HSL's, and a hue a grey has none of
+    ['hsl(from lch(20 none 180) h s l)', 'hsl(none none 18.9376%)'],
+    // `a` and `b` both missing are a missing chroma
+    ['hsl(from lab(50 none none) h s l)', 'hsl(none none 46.6327%)'],
+    // HWB's whiteness and blackness are HSL's saturation and lightness
+    ['hsl(from hwb(180 none none) h s l)', 'hsl(180 none none)'],
+    // all missing is all missing
+    ['color-mix(in lab, hsl(none none none))', 'lab(none none none)'],
+    ['lab(from oklab(0.5 none 0.1) l a b)', 'lab(42.2213 none 47.3951)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.strictEqual(colorFormText(value), want, value);
+  }
+});
+
+test("a system colour is read in the element's colour scheme, wherever its color-scheme stands in the cascade", async () => {
+  // the first pass settles the scheme, and the second applies none again:
+  // a `*` rule's `initial` before an id's `dark` held a `color: CanvasText`
+  // declared before the `dark` to the light scheme (WPT's color-scheme-
+  // table-border-currentcolor-responsive)
+  const { node } = await render(
+    '<style>*{color-scheme:initial} #t{color:CanvasText;color-scheme:dark}' +
+      '#u{color-scheme:dark;color:CanvasText}</style>' +
+      '<div id="t">x</div><div id="u">y</div>',
+    400,
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.color;
+  assert.strictEqual(color('t'), color('u'));
+});
+
+test("a b and a strong are bolder than what holds them, as HTML's sheet has them", async () => {
+  // HTML 15.3.4: `font-weight: bolder`, so a `<b>` in thin text is normal
+  // weight and one in a `<b>` heavier again (WPT's b-strong-styles). They
+  // were 700 wherever they were
+  const { node } = await render(
+    '<div style="font-weight:100"><b id="a">x<b id="b">y</b></b></div>' +
+      '<div><strong id="c">x<strong id="d">y</strong></strong></div>',
+  );
+  const el = view(node);
+  const w = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['font-weight'];
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(w), [
+    '400',
+    '700',
+    '700',
+    '900',
+  ]);
+});
+
+test('print-color-adjust is read and inherited, -webkit-print-color-adjust its alias', async () => {
+  // nothing prints, so it adjusts nothing; a page reads it back (WPT's
+  // css-color-adjust/inheritance)
+  const { node } = await render(
+    '<div id="p" style="print-color-adjust: exact"><span id="c">x</span></div>' +
+      '<div id="w" style="-webkit-print-color-adjust: exact"></div><div id="n"></div>',
+    400,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['print-color-adjust'];
+  assert.strictEqual(style('c'), 'exact');
+  assert.strictEqual(style('w'), 'exact');
+  assert.strictEqual(style('n'), 'economy');
+});
+
+test('getComputedStyle reads margin-trim, will-change, a symbols() style and a content alternative as CSS writes them', async () => {
+  const { node } = await render(
+    '<div id="m" style="margin-trim: block-end block-start">x</div>' +
+      '<div id="w" style="will-change: TRANSFORM, Not-A-Property, CONTENTS">x</div>' +
+      '<ol id="l" style="list-style-type: symbols(symbolic \'a\')"><li>x</li></ol>' +
+      "<div id=\"c\" style=\"content: counter(n, symbols(cyclic 'a' 'b')) / 'alt'\">x</div>",
+  );
+  const el = view(node);
+  const at = (id: string, prop: string) =>
+    el.computedStyle(findById(el.document, id)!)?.[prop];
+  assert.strictEqual(at('m', 'margin-trim'), 'block');
+  assert.strictEqual(
+    at('w', 'will-change'),
+    'TRANSFORM, Not-A-Property, contents',
+  );
+  assert.strictEqual(at('l', 'list-style-type'), 'symbols("a")');
+  assert.strictEqual(
+    at('c', 'content'),
+    'counter(n, symbols(cyclic "a" "b")) / "alt"',
+  );
+  // a content and the same with an alternative are two values, which a
+  // restyle that compares them keeps apart
+  const plain = parseContent('open-quote');
+  const alt = parseContent('open-quote / "x"');
+  assert.strictEqual(sameValue(plain, alt), false);
+  assert.strictEqual(sameValue(alt, parseContent('open-quote / "x"')), true);
+});
+
+test("Highlight is the colour the selection is lit in, in the palette's scheme", async () => {
+  // a browser lights a selection in `Highlight`, and a page that paints its
+  // own in it matches (WPT's system-color-hightlights-vs-getSelection)
+  const at = async (props: Record<string, unknown>) => {
+    const { node } = await render(
+      '<div id="h" style="background-color: Highlight">x</div>',
+      400,
+      props,
+    );
+    const el = view(node);
+    return el.computedStyle(findById(el.document, 'h')!)?.['background-color'];
+  };
+  assert.strictEqual(
+    await at({ selectionColor: '#ff8800' }),
+    'rgb(255, 136, 0)',
+  );
+  assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
 });

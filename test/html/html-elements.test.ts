@@ -105,6 +105,39 @@ test('a fieldset is a block container, whatever display it is given', async () =
   assert.strictEqual(displayOf('flex'), 'flex');
 });
 
+test('a fieldset reads back the display it was given, laid out as a block container', async () => {
+  // HTML's rendering section: the used value is a block container's, and
+  // the computed value is what was written, which getComputedStyle reads.
+  // It read the used value, `block` for a table's part or a list item and
+  // `inline-block` for `inline` (fieldset-display.html)
+  const shown = [
+    'table',
+    'table-cell',
+    'list-item',
+    'inline',
+    'inline-table',
+    'ruby',
+    'ruby-text',
+    'block ruby',
+  ];
+  const { node } = await render(
+    shown
+      .map((d) => `<fieldset id="${d}" style="display:${d}">x</fieldset>`)
+      .join('') + '<fieldset id="flow" style="display:flow-root">x</fieldset>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  for (const d of shown) assert.strictEqual(style(d).display, d, d);
+  assert.strictEqual(style('flow').display, 'flow-root');
+  // and the box is still laid out as one
+  const box = (id: string) =>
+    (boxOf(el, id) as unknown as { style: { display: string } }).style.display;
+  assert.strictEqual(box('table'), 'block');
+  assert.strictEqual(box('inline'), 'inline-block');
+  assert.strictEqual(box('ruby'), 'inline-block');
+  assert.strictEqual(box('block ruby'), 'block');
+});
+
 test("a button told to be a table's part is an atomic inline, in no table and no row", async () => {
   // CSS Display 3, 2.4: a layout-internal `display` on a replaced element
   // is handled as `inline`, and a button's box is a widget's, as Blink and
@@ -142,6 +175,25 @@ test("a button told to be a table's part is an atomic inline, in no table and no
     ['row', 'group', 'caption', 'column'].map((id) => boxOf(el, id).x),
     [0, 100, 200, 300],
   );
+});
+
+test('a -webkit-box fieldset is laid out as a block, and reads back -webkit-box', async () => {
+  // only `flex` and `grid` reach a fieldset's content box; Blink lays a
+  // `-webkit-box` one out as a block (WPT's compat/webkit-box-fieldset)
+  const { node } = await render(
+    '<fieldset id="f" style="display: -webkit-box"><div id="c" style="height: 10px"></div></fieldset>' +
+      '<fieldset id="g" style="display: -webkit-inline-box">x</fieldset>',
+  );
+  const el = view(node);
+  const fieldset = el.elementRect(findById(el.document, 'f')!)!;
+  const child = el.elementRect(findById(el.document, 'c')!)!;
+  assert.ok(
+    child.width > fieldset.width - 40,
+    `child ${child.width} of ${fieldset.width}`,
+  );
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('f').display, '-webkit-box');
+  assert.strictEqual(style('g').display, '-webkit-inline-box');
 });
 
 test("a fieldset's first baseline is its content's, past its legend", async () => {
@@ -241,6 +293,39 @@ test("a fieldset's rendered legend is in the room its block-start border takes, 
   assert.strictEqual(at('m1').x - mid.x, 2 + 80, 'centred by its margins');
 });
 
+test("a flex or grid fieldset's rendered legend is in its block-start border, and no item of the rest", async () => {
+  // HTML 15.3.13: the legend is laid out in the border's room whatever the
+  // fieldset's display, and the anonymous fieldset content box is the flex
+  // or grid container. It was laid out as one of the items, beside the
+  // rest (flex-legend-float-abspos.html)
+  const fieldset = (display: string) =>
+    `<fieldset id="${display}" style="display:${display};margin:0;` +
+    'padding:20px;border:10px solid;width:300px">' +
+    `<div id="${display}-div" style="height:16px">div</div>` +
+    `<legend id="${display}-float" style="float:left;height:10px"></legend>` +
+    `<legend id="${display}-legend" style="height:10px;width:40px"></legend>` +
+    '</fieldset>';
+  const { node } = await render(
+    '<style>body{margin:0}legend{padding:0}</style>' +
+      fieldset('flex') +
+      fieldset('grid'),
+  );
+  const el = view(node);
+  for (const d of ['flex', 'grid']) {
+    const box = boxOf(el, d);
+    const legend = boxOf(el, `${d}-legend`);
+    assert.deepStrictEqual(
+      [legend.x - box.x, legend.y - box.y],
+      [30, 0],
+      `${d}: over the border, at the content box's start`,
+    );
+    // the rest laid out past the border, the padding and nothing more
+    assert.strictEqual(boxOf(el, `${d}-div`).y - box.y, 30, d);
+    // a floated legend is an item of the rest
+    assert.strictEqual(boxOf(el, `${d}-float`).y > box.y + 10, true, d);
+  }
+});
+
 test('a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one', async () => {
   // WPT's contain-size-fieldset-002/-003: under size containment the
   // legend counts for nothing, as what else the fieldset holds does; and
@@ -323,6 +408,22 @@ test('an hr with no width set is as wide as its line', async () => {
   assert.strictEqual(boxOf(el, 'a').width, 400);
   // a percentage of its content box, its two 1px borders outside it
   assert.strictEqual(boxOf(el, 'b').width, 202);
+});
+
+test('a marquee is an inline block, as wide as its line where it sets no width, and what follows it is on its line', async () => {
+  // HTML 15.5.10; WPT's marquee-with-trusted-types and
+  // marquee-min-intrinsic-size
+  const { node } = await render(
+    '<style>body{margin:0}</style><marquee id="a" scrollamount="0">x</marquee>' +
+      '<div><marquee id="b" scrollamount="0" style="width:50px">x</marquee><span id="after" style="display:inline-block">y</span></div>',
+    400,
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 400);
+  const marquee = boxOf(el, 'b');
+  const after = boxOf(el, 'after');
+  assert.ok(after.x >= marquee.x + 50, `after at ${after.x}`);
+  assert.ok(after.y < marquee.y + marquee.height, 'on the same line');
 });
 
 test("an hr is HTML's grey inset rule, its size its height or its borders, and beside a float", async () => {
@@ -1024,6 +1125,27 @@ test("a select's ::picker(select) reads its own computed style, not the select's
     el.computedStyle(b, 'picker(select)')!.appearance,
     'base-select',
   );
+});
+
+test('a select drawn as a list box has no ::picker(select), and reads as itself', async () => {
+  // HTML 15.5.15: only a select drawn as a drop-down box has a picker; one
+  // a size or multiple makes a list box reads its own style for it (WPT's
+  // select-picker-pseudo-box-type)
+  const { node } = await render(
+    '<style>select::picker(select){background-color:rgb(1,2,3)}' +
+      'select{background-color:rgb(4,5,6)}</style>' +
+      '<select id="d"><option>x</option></select>' +
+      '<select id="s" size="4"><option>x</option></select>' +
+      '<select id="m" multiple><option>x</option></select>',
+  );
+  const el = view(node);
+  const bg = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'picker(select)')?.[
+      'background-color'
+    ];
+  assert.strictEqual(bg('d'), 'rgb(1, 2, 3)', 'a drop-down has one');
+  assert.strictEqual(bg('s'), 'rgb(4, 5, 6)', 'a list box by its size');
+  assert.strictEqual(bg('m'), 'rgb(4, 5, 6)', 'and by multiple');
 });
 
 test("an element in no top layer still reads a ::backdrop's computed style, inheriting what an attr() sets on it", async () => {

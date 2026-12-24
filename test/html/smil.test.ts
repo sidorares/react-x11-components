@@ -224,6 +224,20 @@ test('seeking tells what began and ended, and nothing it passed over', async () 
   assert.deepEqual(out, ['b beginEvent', '|', 'b endEvent', 'a beginEvent']);
 });
 
+test('a repeatCount past what a double holds is unspecified, and the animation ends', async () => {
+  const out = await atLoad(
+    `<rect width="10" height="10">
+       <animate id="a" attributeName="width" from="10" to="20" dur="1s" fill="freeze" repeatCount="1${'0'.repeat(310)}"/>
+     </rect>`,
+    `var seen = [];
+     $('a').addEventListener('endEvent', function () { seen.push('end'); });
+     var wait = function () { return new Promise(function (go) { setTimeout(go, 50); }); };
+     at(0.5);
+     return wait().then(function () { at(5); return wait(); }).then(function () { return seen; });`,
+  );
+  assert.deepEqual(out, ['end']);
+});
+
 test('the timing methods answer for the interval', async () => {
   const out = await atLoad(
     `<rect><animate id="a" attributeName="x" from="0" to="10" begin="2s" dur="3s"/></rect>`,
@@ -300,4 +314,24 @@ test("an inline drawing is drawn with what the page's SMIL sets, a use of an ani
     tolerance: 2,
   });
   page.result.unmount();
+});
+
+test('a to animation of what does not interpolate is what is under it for its first half, and one in an element conditional processing turns off runs nothing', async () => {
+  // WPT's animate-display-to-none-001 and conditional-processing-01
+  const out = await atLoad(
+    `<rect id="g" width="100" height="10">
+       <animate attributeName="display" to="none" begin="0s" dur="4s"/>
+     </rect>
+     <g systemLanguage="x-xl">
+       <set href="#w" attributeName="width" begin="0s" to="0"/>
+     </g>
+     <rect id="w" width="100" height="10"/>`,
+    `var out = [];
+     [3, 1].forEach(function (t) {
+       at(t); out.push(getComputedStyle($('g')).display);
+     });
+     out.push($('w').width.animVal.value);
+     return out;`,
+  );
+  assert.deepEqual(out, ['none', 'inline', 100]);
 });

@@ -255,7 +255,17 @@ function FrameDocument({
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
     // never the page's (`headers` is the response the page came in)
-    headers: host.responseHeadersOf(document),
+    // a frame of a page that is no secure context is none either, and its
+    // response's `Cross-Origin-Embedder-Policy` says nothing (HTML 7.1.4,
+    // "obtain an embedder policy"; WPT's no-secure-context-https-iframe)
+    headers: host.secure
+      ? host.responseHeadersOf(document)
+      : host
+          .responseHeadersOf(document)
+          .filter(
+            ([name]) =>
+              !/^cross-origin-embedder-policy(-report-only)?$/i.test(name),
+          ),
     // its own fetch, and never the page's, nor the page's prefetch, which
     // its navigation entry would tell of as the frame's
     navigationTiming: host.frameClockOf(document),
@@ -318,6 +328,8 @@ function FrameDocument({
     if (realm) return undefined;
     const { drawn, drawnViewports } = host.shared;
     drawn.set(document, handle);
+    // what stood in for this view until it mounted goes (`_viewless`)
+    host.dropViewless(document);
     // the frame's viewport, as this render's seams have it
     drawnViewports.set(document, () => viewportNow.current());
     host.framesRun.add(document);

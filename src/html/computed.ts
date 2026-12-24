@@ -1016,13 +1016,36 @@ function fontText(
 function listStyleTypeText(type: string): string {
   return type.startsWith('"')
     ? `"${type.slice(1).replace(/[\\"]/g, '\\$&')}"`
-    : type;
+    : counterStyleText(type);
+}
+
+/** A counter style's name as it computes: a `symbols()` as its type and
+ *  strings, written as CSS writes them, its default `symbolic` left out
+ *  (CSS Counter Styles 3, 6.1), where its name keeps them as JSON
+ *  (`symbolsFunction`). */
+function counterStyleText(name: string): string {
+  const m = /^symbols\((\w+) (\[.*\])\)$/.exec(name);
+  if (!m) return name;
+  let strings: string[];
+  try {
+    strings = JSON.parse(m[2]) as string[];
+  } catch {
+    return name;
+  }
+  const type = m[1] === 'symbolic' ? '' : `${m[1]} `;
+  return `symbols(${type}${strings.map(stringText).join(' ')})`;
 }
 
 /** `display` as the author wrote it, where the box tree reads it as
  *  another: a grid and a `flow-root` are kept apart from what they lay
  *  out as. */
 function display(style: ComputedStyle): string {
+  // a fieldset laid out as a block container whatever it was given
+  if (style.displayAsWritten) {
+    return style.flowRoot && style.displayAsWritten === 'list-item'
+      ? 'flow-root list-item'
+      : style.displayAsWritten;
+  }
   if (style.math) return style.display === 'block' ? 'block math' : 'math';
   if (style.grid) {
     const kind = style.gridLanes ? 'grid-lanes' : 'grid';
@@ -1097,7 +1120,7 @@ function clipPathText(path: ClipPath | null, scale: number): string {
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
   if (path.shape === 'basic' && path.basic) {
-    shape = basicShapeText(path.basic, scale);
+    shape = basicShapeText(path.basic, scale, path.atGiven !== false);
   } else if (path.shape === 'polygon' && path.points) {
     const points: string[] = [];
     for (let i = 0; i + 1 < path.points.length; i += 2) {
@@ -1228,9 +1251,25 @@ function objectViewBoxText(view: ObjectViewBox | null, scale: number): string {
 
 /** A basic shape's computed value: `shape()` command by command, the rest
  *  by their lengths and positions. */
-function basicShapeText(basic: BasicShape, scale: number): string | null {
+function basicShapeText(
+  basic: BasicShape,
+  scale: number,
+  /** Whether the value said where a circle or an ellipse is. */
+  said = true,
+): string | null {
   const L = (v: Len) => len(v, scale);
   const at = (c: Coord) => `${L(c[0])} ${L(c[1])}`;
+  if (!said && (basic.kind === 'circle' || basic.kind === 'ellipse')) {
+    const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
+    if (basic.kind === 'circle') {
+      return basic.r === 'closest-side'
+        ? 'circle()'
+        : `circle(${radius(basic.r)})`;
+    }
+    return basic.rx === 'closest-side' && basic.ry === 'closest-side'
+      ? 'ellipse()'
+      : `ellipse(${radius(basic.rx)} ${radius(basic.ry)})`;
+  }
   const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
   switch (basic.kind) {
     case 'shape':
@@ -1649,7 +1688,9 @@ function cssomAt(
       typeof style.verticalAlign === 'string'
         ? style.verticalAlign
         : len(style.verticalAlign, scale),
-    'font-stretch': `${num(style.fontStretch)}%`,
+    // the longhand, which `font-stretch` is a legacy name of (CSS Fonts 4,
+    // 3.3): the alias reads it and is no item of the list
+    'font-width': `${num(style.fontStretch)}%`,
     'view-transition-name': style.viewTransitionName,
     'view-transition-class': style.viewTransitionClass,
     'view-transition-scope': style.viewTransitionScope,
@@ -2262,15 +2303,17 @@ function contentItemsText(content: ContentItem[]): string {
           return stringText(item.text);
         case 'url':
           return urlText(item.url);
+        case 'gradient':
+          return item.image.text;
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
           return item.style === 'decimal'
             ? `counter(${item.name})`
-            : `counter(${item.name}, ${item.style})`;
+            : `counter(${item.name}, ${counterStyleText(item.style)})`;
         case 'counters':
           return `counters(${item.name}, ${stringText(item.separator)}${
-            item.style === 'decimal' ? '' : `, ${item.style}`
+            item.style === 'decimal' ? '' : `, ${counterStyleText(item.style)}`
           })`;
         default:
           return item.kind;
@@ -2872,6 +2915,10 @@ function radiusText(style: ComputedStyle, scale: number): string {
   const across = style.borderRadius.map((r) => len(r, scale));
   if (!style.borderRadiusY) return shortest(across);
   const down = style.borderRadiusY.map((r) => len(r, scale));
+  // radii down that are the radii across say nothing (CSSOM 6.7.2), as an
+  // animation from `20px` makes them where it runs them as numbers (WPT's
+  // group-children-animations)
+  if (down.every((d, i) => d === across[i])) return shortest(across);
   return `${shortest(across)} / ${shortest(down)}`;
 }
 
@@ -3207,8 +3254,6 @@ const SHORTHANDS: Record<string, Composer> = {
   'font-variant-position': (_, style) => fontVariantPartText(style, 'position'),
   // the longhands `font` sets that no text is set by here, at what they
   // computed to (`unsaidText`) or their initial values
-  // CSS Fonts 4's name for `font-stretch`
-  'font-width': (_, style) => `${num(style.fontStretch)}%`,
   'font-variant-east-asian': (_, style) =>
     style.fontUnsaidText['font-variant-east-asian'] ?? 'normal',
   'font-variant-alternates': (_, style) =>

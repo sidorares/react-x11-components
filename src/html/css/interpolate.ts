@@ -136,6 +136,7 @@ export function interpolateField(
     // the offset properties a passive record keeps, an entry at a time
     // (`passive-mix.ts`)
     case 'passive':
+    case 'passiveInherited':
       return mixPassive(
         a as Record<string, string> | undefined,
         b as Record<string, string> | undefined,
@@ -231,12 +232,22 @@ export function interpolateField(
       );
     case 'cornerShape':
       return interpolateCornerShapes(a as CornerShapes, b as CornerShapes, q);
-    case 'clipPath':
-      return interpolateClipPaths(
-        a as ClipPath | null,
-        b as ClipPath | null,
-        q,
-      );
+    case 'clipPath': {
+      // where a circle is said where either end said it, as `shapeOutside`
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+        return interpolateClipPaths(
+          a as ClipPath | null,
+          b as ClipPath | null,
+          q,
+        );
+      }
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && givenX === false && givenY === false
+        ? { ...out, atGiven: false }
+        : out;
+    }
     // a shape as `clip-path`'s goes, an image over at the middle, and
     // where a circle is said where either end said it
     case 'shapeOutside': {
@@ -603,7 +614,32 @@ function interpolateClipPaths(
     if (shape === undefined) return undefined;
     return { ...a!, basic: { kind: 'shape', shape } };
   }
-  return mix(a, b, q);
+  return clampRadii(mix(a, b, q));
+}
+
+/** A circle's or an ellipse's radius run past either end, by an easing that
+ *  overshoots, is no less than nought (CSS Shapes 1, 4.1): a length that
+ *  comes to less is nought, and one with a percentage in it is left to its
+ *  used value, which is clamped where it is drawn. */
+function clampRadii(value: unknown): unknown {
+  const clip = value as ClipPath | undefined;
+  const basic = clip?.shape === 'basic' ? (clip.basic as unknown) : null;
+  const shape = basic as {
+    kind: string;
+    r?: unknown;
+    rx?: unknown;
+    ry?: unknown;
+  } | null;
+  if (!shape || (shape.kind !== 'circle' && shape.kind !== 'ellipse')) {
+    return value;
+  }
+  const floor = (r: unknown): unknown =>
+    typeof r === 'number' && r < 0 ? 0 : r;
+  const next =
+    shape.kind === 'circle'
+      ? { ...shape, r: floor(shape.r) }
+      : { ...shape, rx: floor(shape.rx), ry: floor(shape.ry) };
+  return { ...clip, basic: next };
 }
 
 /** Two basic shapes of `offset-path` between, as `shape-outside` runs
@@ -693,8 +729,18 @@ function interpolateShadows(
     const s = from[i] ?? nothingLike(to[i]);
     const t = to[i] ?? nothingLike(from[i]);
     if (s.inset !== t.inset) return undefined;
-    const color = s.color === t.color ? s.color : blend(s.color, t.color, q);
-    if (color === null) return undefined;
+    // in Oklab where an end is no legacy colour (`colorEnd`), else in sRGB
+    const mixed =
+      s.color === t.color
+        ? s.color
+        : inOklab(s.color) || inOklab(t.color)
+          ? mixInOklab(s.color, t.color, q)
+          : blend(s.color, t.color, q);
+    if (mixed === null) return undefined;
+    // one run in Oklab is drawn and read as the sRGB colour it comes to
+    const color = /^oklab\(/i.test(mixed)
+      ? (clippedColor(mixed) ?? mixed)
+      : mixed;
     out.push({
       x: s.x + (t.x - s.x) * q,
       y: s.y + (t.y - s.y) * q,
@@ -883,6 +929,11 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'rotate',
   'scale',
   'passive',
+  // `hyphenate-limit-chars: 5` is `5 auto` once it runs
+  'passiveInherited',
+  // a length run to a percentage is `calc(0% + 10px)` at its start
+  'borderRadius',
+  'borderRadiusY',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
@@ -1826,6 +1877,7 @@ export function addField(
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
     case 'passive':
+    case 'passiveInherited':
       return prop
         ? addPassive(
             under as Record<string, string>,
@@ -1991,8 +2043,26 @@ function accumulateTransforms(
         { length: n - i },
         (_, k) => list[i + k] ?? identityOf(other[i + k]),
       );
-    const from = pad(u, v);
-    const to = pad(v, u);
+    let from = pad(u, v);
+    let to = pad(v, u);
+    // a translation at the head of either list, a percentage that no box
+    // is there to flatten among them, adds to the translation the matrices
+    // accumulate (CSS Transforms 2, 16): it is kept as it is, in front of
+    // what the rest accumulates to (WPT's translate-matrix-zoom-anim-
+    // accumulated-computed)
+    if (!flatten3(from) || !flatten3(to)) {
+      const lead = (list: readonly TransformFunction[]) => {
+        let k = 0;
+        while (k < list.length && 'by' in list[k]) k += 1;
+        return k;
+      };
+      const ka = lead(from);
+      const kb = lead(to);
+      out.push(...from.slice(0, ka), ...to.slice(0, kb));
+      from = from.slice(ka);
+      to = to.slice(kb);
+      if (!from.length && !to.length) return out;
+    }
     if (from.some(isSolid) || to.some(isSolid)) {
       const m = flatten3(from);
       const n3 = flatten3(to);

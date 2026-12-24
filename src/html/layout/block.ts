@@ -180,6 +180,7 @@ import {
   CLAMP_CUT,
   COLUMN_BOXES,
   CLEARED_FROM,
+  PUSHED_FROM,
   COLUMN_PIECES,
   CUT_BLOCKS,
   CUT_HEAD,
@@ -192,6 +193,7 @@ import {
   GENERATED_FROM,
   INLINE_OFFSETS,
   MOVED_OFF_LINES,
+  FOREIGN_ROOTS,
   LINE_BOX_RAISES,
   RUBY_COLUMNS,
   SHIFTED_LINES,
@@ -2159,6 +2161,12 @@ function layoutDocumentPass(
   if (body) STANDS_FOR_BODY.add(root);
   const own = standInHeight(tree, viewportHeight);
   if (own !== null && own.outer !== null) handPercentBase(root, own.inner);
+  // what a `<foreignObject>` holds is laid out in the object's rectangle,
+  // whose height its percentages are of, as Chromium has it (WPT's
+  // mask-clip-5: a `<div>` of `height: 100%` filled it)
+  else if (FOREIGN_ROOTS.has(root)) {
+    handPercentBase(root, Math.max(0, viewportHeight - root.verticalExtra));
+  }
   if (body || tree.impliedRoot) {
     // and is as wide as that element is, a block in a containing block the
     // viewport wide — the `<html>` implied around a body, with no edges
@@ -3334,7 +3342,11 @@ function layoutChildren(
    *  its margins do not collapse through, whatever adjoins the content's
    *  top edge — the first child's margin, the margins collapsed up into
    *  it, and those of empty blocks before it — is none. */
-  const trim = marginTrimOf(box.style.passive);
+  // a frame lays out what its root holds, so its root's trim is the
+  // frame's (an orthogonal flow's root, `writing.ts`)
+  const trim = marginTrimOf(
+    ((framed.any && FRAME_ROOTS.get(box)) || box).style.passive,
+  );
   let trimStart = (trim & 1) !== 0;
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
@@ -4069,7 +4081,10 @@ function layoutInlineContent(
       ? {
           size: (child: Box) => sizeFloat(child, ctx, contentWidth),
           place: (child: Box, y: number) =>
-            placeFloat(child, floats, y, contentLeft, contentWidth, ctx),
+            // among a line's content, where it is placed beside the lines
+            // and goes on with them, not pushed on its own (WPT's
+            // css-break/float-010)
+            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false),
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
@@ -5286,17 +5301,45 @@ function scrollerUntil(
 function legendToPlace(box: Box): Box | null {
   const style = box.style;
   const legend =
-    box.kind === 'block' &&
-    style.writingMode === 'horizontal-tb' &&
+    (box.kind === 'block' || box.kind === 'flex') &&
+    // laid out horizontally: in the page's writing mode, or in a vertical
+    // flow's frame (`layout/writing.ts`), whose top is a `vertical-rl`
+    // fieldset's block start and its bottom a `vertical-lr` one's
+    // (`legendFlipped`)
+    (style.writingMode === 'horizontal-tb' || (framed.any && inFrame(box))) &&
     !style.columns
       ? renderedLegend(box)
       : null;
   // one whose legend a layout placed before, and none now: its border is
   // its own again, which `resolveEdges` gave the room
-  if (!legend && legendsPlaced.any && LEGEND_PLACE.delete(box)) {
-    box.borderTop = usedBorderTop(style);
+  if (!legend && legendsPlaced.any) {
+    const was = LEGEND_PLACE.get(box);
+    if (was && LEGEND_PLACE.delete(box)) {
+      if (was.flipped) box.borderBottom = usedBorderBottom(style);
+      else box.borderTop = usedBorderTop(style);
+    }
   }
   return legend;
+}
+
+/** Whether a fieldset's legend goes in its frame's bottom border: one that
+ *  runs left to right, whose frame is put back across after it is laid
+ *  out (`LegendPlace.flipped`). */
+function legendFlipped(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    framed.any &&
+    inFrame(box)
+  );
+}
+
+/** A box's block-end border as its style gives it, in its frame. */
+function usedBorderBottom(style: ComputedStyle): number {
+  return style.borderBottomStyle === 'none' ||
+    style.borderBottomStyle === 'hidden'
+    ? 0
+    : style.borderBottomWidth;
 }
 
 /** A box's block-start border as its style gives it. */
@@ -5326,7 +5369,10 @@ function placeLegend(
   ctx: LayoutContext,
   contentWidth: number,
 ): LegendPlace {
-  const border = usedBorderTop(box.style);
+  const flipped = legendFlipped(box);
+  const border = flipped
+    ? usedBorderBottom(box.style)
+    : usedBorderTop(box.style);
   legendsPlaced.any = true;
   RENDERED_LEGENDS.add(legend);
   resolveEdges(legend, contentWidth);
@@ -5355,8 +5401,9 @@ function placeLegend(
   const room = Math.max(border, offset + legend.height + legend.marginBottom);
   const shift =
     legend.height > border ? offset + (legend.height - border) / 2 : 0;
-  box.borderTop = room;
-  const place: LegendPlace = { legend, border, room, shift };
+  if (flipped) box.borderBottom = room;
+  else box.borderTop = room;
+  const place: LegendPlace = { legend, border, room, shift, flipped };
   LEGEND_PLACE.set(box, place);
   // what else it holds takes a percentage of what the legend leaves
   const spill = room - border;
@@ -5390,7 +5437,10 @@ function layoutBoxAt(
   // a fieldset's rendered legend, placed in the room its block-start
   // border takes (`placeLegend`): that border is its own width until then
   const legend = legendToPlace(box);
-  if (legend) box.borderTop = usedBorderTop(box.style);
+  if (legend) {
+    box.borderTop = usedBorderTop(box.style);
+    box.borderBottom = usedBorderBottom(box.style);
+  }
   givePercentBase(box, percentBaseInside(box));
 
   // a formula's root, or a MathML table's cell, laid out by MathML's
@@ -5404,6 +5454,8 @@ function layoutBoxAt(
     }
   }
   if (box.kind === 'flex') {
+    // a flex or grid fieldset's legend, above the items the rest make
+    if (legend) placeLegend(box, legend, ctx, contentWidth);
     if (heldByItsContent(box)) {
       layoutFlexHeld(box, ctx, contentWidth);
       return;
@@ -5442,6 +5494,9 @@ function layoutBoxAt(
     : outerFloats;
   // the line a pass before gave a marker, which this one may not
   if (box.marker) box.lines = null;
+  // the floats there are before what the item holds is laid out: a marker
+  // with no line of the item's to stand before goes past those alone
+  const floatsBefore = floats?.count ?? 0;
   if (box.marker && ctx.fonts) {
     const room = markerRoom(box, box.marker, ctx.fonts);
     if (room) MARKER_ROOM.set(box, room);
@@ -5451,8 +5506,10 @@ function layoutBoxAt(
   }
   // a column wide while its content is laid out, for what reads the box
   // it is in rather than the width it is handed
-  // and about a box that spans them, in rows of columns (`layoutRows`)
-  const spanned = columns && columns.count > 1 ? spannedRows(box) : null;
+  // and about a box that spans them, in rows of columns (`layoutRows`):
+  // one column as much as more, a spanner the end of a set of columns that
+  // holds the floats before it (WPT's css-multicol/multicol-span-float-002)
+  const spanned = columns ? spannedRows(box) : null;
   const rows =
     columns && spanned
       ? layoutRows(box, ctx, columns, contentWidth, borderBoxWidth, spanned)
@@ -5478,6 +5535,10 @@ function layoutBoxAt(
   // of its own face tall: an empty `<li>` is a line tall in a browser, and
   // an inline-block around one sits on its marker's baseline.
   let height = flow.height;
+  // an outside marker is moved by the floats placed before what the item
+  // holds, and not by one of its own content's (WPT's css-lists/outside-
+  // marker-with-float-in-content)
+  const markerFloats = floatsBefore;
   if (box.marker && ctx.fonts && !markerHasLine(box)) {
     const own = strutOf(ctx.fonts, box.style);
     // as tall as the marker on it, as a first line with text is
@@ -5548,9 +5609,15 @@ function layoutBoxAt(
     // such least: as Chromium lays one out (WPT's contain-size-fieldset-002
     // and -003), where since the legend went in the border (#2698) a
     // contained fieldset was as tall as its legend
-    box.borderTop = place.border;
-    finishHeight(box, withFloats + place.room - place.border);
-    box.borderTop = place.room;
+    if (place.flipped) {
+      box.borderBottom = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderBottom = place.room;
+    } else {
+      box.borderTop = place.border;
+      finishHeight(box, withFloats + place.room - place.border);
+      box.borderTop = place.room;
+    }
     if (!contained(box, CONTAIN_SIZE)) {
       box.height = Math.max(box.height, box.verticalExtra);
     }
@@ -5568,7 +5635,7 @@ function layoutBoxAt(
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
   } else box.bottomStrut = null;
-  if (box.marker) layoutMarker(box, box.marker, ctx, floats);
+  if (box.marker) layoutMarker(box, box.marker, ctx, floats, markerFloats);
   if (isButtonBlock(box) || contentAlignment(box)) {
     BUTTON_CONTENT.set(box, { height: withFloats, down: 0 });
     centreButton(box);
@@ -5636,7 +5703,12 @@ export function contentAlignment(
  */
 function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   const mode = frameTurn(frame);
-  const inline = frameInlineSize(box, frame, ctx);
+  const inline = limitedByFrame(
+    box,
+    frame,
+    ctx,
+    frameInlineSize(box, frame, ctx),
+  );
   const across = box.contentWidth;
   // laid out already, at this inline size, for its root's width to be
   // found from (`framedWidth`), and by nothing since
@@ -5892,6 +5964,47 @@ function frameGiven(box: Box): number | null {
     }
   }
   return null;
+}
+
+/**
+ * A frame's inline size within its root's `min-height` and `max-height`
+ * where either is a size of its content (`limitedByContent`): its content
+ * down the page is what the frame holds along its lines, at its narrowest
+ * for `min-content` and at its widest for the rest, which `clampHeight`
+ * has no way to know (WPT's fieldset min-inline-size: a fieldset's UA
+ * `min-inline-size: min-content` is a `min-height` in a vertical one, and
+ * a vertical fieldset `height: 0` came out 0 tall).
+ */
+function limitedByFrame(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  inline: number,
+): number {
+  const style = box.style;
+  if (!limitedByContent(style)) return inline;
+  const of = (keyword: ContentSize): number => {
+    if (keyword === 'min-content') {
+      if (frame.intrinsicMinContent < 0) {
+        frame.intrinsicMinContent = measureIntrinsicWidth(
+          frame,
+          ctx,
+          MIN_CONTENT_PROBE,
+        );
+      }
+      return frame.intrinsicMinContent;
+    }
+    if (frame.intrinsicMaxContent < 0) {
+      frame.intrinsicMaxContent = measureIntrinsicWidth(frame, ctx, Infinity);
+    }
+    return frame.intrinsicMaxContent;
+  };
+  let out = inline;
+  const most = style.maxHeightKeyword;
+  if (most !== null && most !== 'stretch') out = Math.min(out, of(most));
+  const least = style.minHeightKeyword;
+  if (least !== null && least !== 'stretch') out = Math.max(out, of(least));
+  return out;
 }
 
 /** How wide a frame is laid out, which is how tall its root's content box
@@ -6776,6 +6889,11 @@ function layoutMarker(
   ctx: LayoutContext,
   /** The floats beside the item, whose line its marker is set before. */
   floats: FloatContext | null = null,
+  /** How many of them count: where the item has no line of its own, those
+   *  placed before what it holds, its own floats left out, as Chrome sets
+   *  the marker of a list item holding a float alone (WPT's
+   *  display-flow-root-list-item-001). */
+  counted = Infinity,
 ): void {
   const fonts = ctx.fonts;
   if (!fonts) return;
@@ -6793,7 +6911,7 @@ function layoutMarker(
       (style.direction === 'rtl'
         ? box.x + box.width + gap
         : box.x - gap - marker.image.width) +
-      markerPastFloats(box, first, marker.image.height, floats);
+      markerPastFloats(box, first, marker.image.height, floats, counted);
     return;
   }
   // in its own style where a `::marker` rule gives it one — the colour and
@@ -6910,6 +7028,7 @@ function layoutMarker(
       first,
       own?.height ?? style.fontSize,
       floats,
+      counted,
     );
   }
 }
@@ -6969,6 +7088,8 @@ function markerPastFloats(
   /** How tall the marker's line is where the item has none. */
   tall: number,
   floats: FloatContext | null,
+  /** How many of the floats, in the order they were placed, count. */
+  counted = Infinity,
 ): number {
   if (!floats) return 0;
   const top = first ? first.y : box.contentY;
@@ -6978,6 +7099,9 @@ function markerPastFloats(
     first ? first.height : tall,
     box.contentX,
     right,
+    false,
+    false,
+    counted,
   );
   return box.style.direction === 'rtl'
     ? band.right - right
@@ -7880,8 +8004,20 @@ export function itemsTakeHeight(
 function handsHeightOn(box: Box): boolean {
   let found = TAKES_HEIGHT.get(box);
   if (found === undefined) {
-    found = false;
-    if (box.kind !== 'replaced') {
+    // the root of an orthogonal flow is as wide as its frame comes to at
+    // the inline size its height gives it, which a shorter one wraps into
+    // more lines across: its width turns on its height (CSS Writing Modes
+    // 4, 7.3; WPT's css-flexbox/dynamic-orthogonal-flex-item)
+    // Only along a flex box's row: a grid sizes such an item's tracks its
+    // own way, and taken as a height's at each level, a dozen grids around
+    // one laid it out three times as often
+    found =
+      framed.any &&
+      FRAMES.has(box) &&
+      !!box.parent &&
+      flexItems(box.parent) &&
+      !box.parent.style.grid;
+    if (!found && box.kind !== 'replaced') {
       const handsOn =
         box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
@@ -7902,17 +8038,30 @@ function handsHeightOn(box: Box): boolean {
 
 const TAKES_HEIGHT = new WeakMap<Box, boolean>();
 
-/** Whether something in a box takes a percentage of its height and a width
- *  from that (`handsHeightOn`'s `percentOwn` half), which a height of the
- *  box's own that moves changes the content's width by. */
+/** Whether something in a box takes a percentage of its height, or is an
+ *  orthogonal flow stretched down it, and a width from that, which a height
+ *  of the box's own that moves changes the content's width by. */
 function handsPercentOn(box: Box): boolean {
   let found = HANDS_PERCENT.get(box);
   if (found === undefined) {
     found = false;
     if (box.kind !== 'replaced') {
+      // or an orthogonal item a row of it stretches down its height, which
+      // moves with it as a percentage of it does, and whose lines wrap in it
+      // (WPT's css-flexbox/dynamic-orthogonal-flex-item). Not an item with a
+      // ratio: what it is stretched to is worked out with the row, and taken
+      // as a measure moved a generated row's widths off Chromium's
+      const handsOn =
+        box.style.grid || (flexItems(box) && oneLineRow(box.style));
       for (const child of box.children) {
         if (child.kind === 'text' || child.kind === 'break') continue;
-        if (percentOwn(child) && takesHeight(child)) {
+        const down =
+          percentOwn(child) ||
+          (handsOn &&
+            framed.any &&
+            FRAMES.has(child) &&
+            stretchedDown(child, true));
+        if (down && takesHeight(child)) {
           found = true;
           break;
         }
@@ -8453,6 +8602,10 @@ function fitsContent(box: Box): boolean {
   if (blockJustify(box) !== null) return true;
   if (box.el === null) return false;
   const n = box.el.name.length;
+  // and a list box, a `<select>` that shows rows, which is as wide as its
+  // options at any display, as a drop-down, a replaced box, is (WPT's
+  // grid-lanes-contain-intrinsic-size-009)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
   return (n === 6 || n === 5) && isButton(box);
 }
 
@@ -8993,7 +9146,23 @@ export function forgetSizes(box: Box): void {
   for (let at: Box | null = box; at; at = at.parent) forgetOne(at);
 }
 
+/** The boxes whose sizes for their life read their containing block's
+ *  width (`leastWidthInside`): a grid's `repeat()` counted to fill a
+ *  percentage `min-width`. They are forgotten with the box they are in. */
+export const READS_CONTAINING_WIDTH = new WeakSet<Box>();
+let readsContainingAny = false;
+
+export function noteReadsContainingWidth(box: Box): void {
+  readsContainingAny = true;
+  READS_CONTAINING_WIDTH.add(box);
+}
+
 function forgetOne(at: Box): void {
+  if (readsContainingAny) {
+    for (const child of at.children) {
+      if (READS_CONTAINING_WIDTH.has(child)) forgetOne(child);
+    }
+  }
   at.intrinsicMinContent = -1;
   at.intrinsicMaxContent = -1;
   PREFERRED.delete(at);
@@ -9882,7 +10051,13 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     (style.whiteSpace !== 'normal' &&
       style.whiteSpace !== 'pre-wrap' &&
       !whole) ||
-    style.textIndent !== 0
+    style.textIndent !== 0 ||
+    // `break-spaces` keeps its spaces where a line ends and breaks after
+    // each, so they hang nowhere, and the layout a block keeps has them as
+    // no-break spaces (`layoutBreakSpaces`), which read as one word: a
+    // table's cell read so was as wide as its whole text, and its table
+    // with it (WPT's ws-break-spaces-applies-to-006)
+    style.breakSpaces
   ) {
     return null;
   }
@@ -10904,19 +11079,26 @@ function placeFloat(
   containingLeft: number,
   containingWidth: number,
   ctx: LayoutContext,
+  /** Whether it may be pushed to the next column (`pushedToNextColumn`). */
+  pushes = true,
 ): void {
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   const clearance = floats.clearance(box.style.clear);
   const from = Math.max(y, clearance === -Infinity ? y : clearance);
   const left = containingLeft;
   const right = containingLeft + containingWidth;
-  const top = floats.placeAt(
-    from,
-    outerWidth,
-    box.style.float === 'right' ? 'right' : 'left',
-    left,
-    right,
-  );
+  const side = box.style.float === 'right' ? 'right' : 'left';
+  let top = floats.placeAt(from, outerWidth, side, left, right);
+  // a float that does not fit what is left of its column goes to the top
+  // of the next, and what comes after it is laid out as though it were not
+  // here (CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/
+  // tall-float-pushed-to-next-fragmentainer-*): where the columns are of a
+  // height known as the strip is laid out, and the float cannot break
+  const pushed = pushes ? pushedToNextColumn(box, top) : null;
+  if (pushed !== null) {
+    PUSHED_FROM.set(box, top);
+    top = floats.placeAt(pushed, outerWidth, side, left, right);
+  } else PUSHED_FROM.delete(box);
   const band = floats.bandAt(top, 1, left, right);
   const x =
     box.style.float === 'right'
@@ -10943,6 +11125,49 @@ function placeFloat(
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
   });
+}
+
+/**
+ * Where down the strip a float goes that does not fit what is left of the
+ * column it would start in (`placeFloat`): the next column's top, or null
+ * where it stays. Only in columns of a height known as the strip is laid
+ * out (`columnsAround`), and only a float with nothing in it to break
+ * between, which the columns otherwise break as a block (`floatBreaks`).
+ */
+function pushedToNextColumn(box: Box, top: number): number | null {
+  const around = columnsAround.current;
+  if (!around) return null;
+  let inside = false;
+  for (let at = box.parent; at; at = at.parent) {
+    if (at === around.box) {
+      inside = true;
+      break;
+    }
+  }
+  if (!inside) return null;
+  const lines = box.lines?.length ?? 0;
+  const parts = box.children.filter(
+    (c) =>
+      c.kind !== 'text' &&
+      c.kind !== 'break' &&
+      c.kind !== 'inline' &&
+      c.kind !== 'marker' &&
+      !c.outOfFlow &&
+      !c.isFloat,
+  ).length;
+  if (lines > 1 || parts > 1) return null;
+  // and one the columns could cut is cut: a float of a height of its own
+  // with nothing in it is (WPT's css-break/break-float-dynamic-001)
+  if (box.style.breakInside !== 'avoid' && lines === 0) return null;
+  const outer = box.height + box.marginTop + box.marginBottom;
+  // nor is one with nothing in it taller than a column, which breaks
+  // wherever it goes, so it breaks where it is (WPT's css-break/float-007)
+  if (lines === 0 && outer > around.height + 0.01) return null;
+  const into = (top - around.base) % around.height;
+  if (into < 0.01) return null;
+  const room = around.height - into;
+  if (outer <= room + 0.01) return null;
+  return top + room;
 }
 
 /** Whether a box is a form control's: a replaced box for what draws it,
@@ -15149,7 +15374,9 @@ function containingBlockFor(box: Box): Box | null {
 export function containsOutOfFlow(box: Box, fixed: boolean): boolean {
   return (
     (!fixed && box.style.position !== 'static') ||
-    transformed(box.style) ||
+    // a transform and a perspective apply to no inline box, which is not
+    // transformable (CSS Transforms 1, 3; WPT's filter-cb-abspos-inline-003)
+    (box.kind !== 'inline' && transformed(box.style)) ||
     contained(box, CONTAIN_LAYOUT | CONTAIN_PAINT) ||
     holdsOutOfFlow(box, fixed) ||
     holds3d(box)
@@ -15538,7 +15765,11 @@ export function resolveEdges(box: Box, containingWidth: number): void {
   // layout made it (`placeLegend`), which a layout kept from that one keeps
   if (legendsPlaced.any) {
     const place = LEGEND_PLACE.get(box);
-    if (place && place.room > box.borderTop) box.borderTop = place.room;
+    if (place?.flipped) {
+      if (place.room > box.borderBottom) box.borderBottom = place.room;
+    } else if (place && place.room > box.borderTop) {
+      box.borderTop = place.room;
+    }
   }
   // a piece of a box a spanner breaks (`layoutRows`): its top edges in its
   // first row of columns and its bottom ones in its last (CSS
@@ -16559,7 +16790,7 @@ export function relativeOffset(box: Box): [number, number] {
  * `left: 5%` on an item of a 200px column of a 600px grid moved it 30px,
  * where it moves 10.
  */
-function relativeWidthBase(box: Box): number {
+export function relativeWidthBase(box: Box): number {
   const parent = box.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
