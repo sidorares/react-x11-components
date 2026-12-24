@@ -3838,6 +3838,19 @@ test('what an insert puts in takes its post-connection steps in tree order once 
   assert.equal(text, 's1|s2|out|tree|null|0|1|true|3|1|script|connected');
 });
 
+test('a value a script throws uncaught, no error and so no stack, is reported at the document, never at a file of the host', async () => {
+  // WPT's window-onerror-runtime-error-throw
+  const doc = await hosted(
+    '<p id=out></p><script>onerror = function (m, url) { document.getElementById("out").textContent = m + "|" + url; };</script>' +
+      '<script>throw "bar";</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    `Uncaught bar|${PAGE}`,
+    doc.logs.join('\n'),
+  );
+});
+
 test("a global's onerror is handed the error's message, file, line, column and error, and true cancels it", async () => {
   // Closure's handler reads its first argument as the message's string
   const doc = await hosted(
@@ -10567,6 +10580,30 @@ test('a canvas takes a new size, and its frame is read only as it is painted, no
   assert.equal(pixels?.data[0], 200);
   doc.runner()?.host.canvas(doc.byId('far'));
   assert.equal(gl.presented.length, 1, 'and read once, whoever asks again');
+});
+
+test("a 2d context's members and the event handler accessors check what they are called on, as Web IDL's do", async () => {
+  // Web IDL 3.7.6 (WPT's html/dom/idlharness)
+  const doc = await hosted(
+    '<p id=out></p><canvas id=c></canvas><script>' +
+      'var out = [], C = CanvasRenderingContext2D, ctx = document.getElementById("c").getContext("2d");' +
+      'try { new C(); } catch (e) { out.push(e.name); }' +
+      'try { C.prototype.fillStyle; } catch (e) { out.push(e.name); }' +
+      'var fill = Object.getOwnPropertyDescriptor(C.prototype, "fillStyle");' +
+      'out.push(C.length, fill.get.name, Object.getOwnPropertyDescriptor(C.prototype, "save").enumerable);' +
+      'ctx.fillStyle = "#ff0000"; out.push(ctx.fillStyle);' +
+      'var set = Object.getOwnPropertyDescriptor(MathMLElement.prototype, "onclick").set;' +
+      'try { set.call({}, null); } catch (e) { out.push(e.name); }' +
+      'out.push(set === Object.getOwnPropertyDescriptor(HTMLElement.prototype, "onclick").set);' +
+      'var p = document.getElementById("out"); p.onclick = function () {}; out.push(typeof p.onclick);' +
+      'p.textContent = out.join();' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'TypeError,TypeError,0,get fillStyle,true,#ff0000,TypeError,false,function',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a context with no alpha says its canvas lets nothing through', async () => {

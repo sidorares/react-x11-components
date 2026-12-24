@@ -30,6 +30,7 @@ import {
   flatParentOf,
   imageUrlOf,
   isElement,
+  isForeign,
   isCheckable,
   isDropDown,
   baseSelectOf,
@@ -5266,6 +5267,12 @@ class Builder {
     // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
     // but in a customizable select, which shows what it holds
     const rowsOnly = owner !== null && listBoxPart(owner);
+    // what a list box holds is in the slot of its user agent's shadow tree,
+    // whose style is what an element in it inherits (`selectSlotStyle`)
+    const slotted =
+      owner === node && owner.name === 'select' && !isForeign(owner)
+        ? this._options.cascade.selectSlotStyle(parentStyle)
+        : null;
     for (const child of flatChildrenOf(node as Element)) {
       if (mathOnly && (!isElement(child) || !isMathMLElement(child))) {
         continue;
@@ -5288,7 +5295,14 @@ class Builder {
         continue;
       }
       if (!isElement(child)) continue;
-      this._element(child, into, parentStyle, inFlex, parentKey, onlyColumns);
+      this._element(
+        child,
+        into,
+        slotted ?? parentStyle,
+        inFlex,
+        parentKey,
+        onlyColumns,
+      );
     }
     if (held?.length) {
       this._detailsContent(owner!, held, into, parentStyle, inFlex);
@@ -5652,7 +5666,15 @@ class Builder {
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
-    const box = new Box(kind, el, style);
+    // an image that renders its alt text is no replaced box, and its `width`
+    // and `height` attributes give it no ratio (HTML 15.4.3; WPT's
+    // img-aspect-ratio-alt-text): its box is its text's
+    let own = style;
+    if (brokenAlt !== null && style.aspectRatio) {
+      own = copyStyle(style);
+      own.aspectRatio = null;
+    }
+    const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
