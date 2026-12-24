@@ -18157,7 +18157,8 @@ export function installDom(
     call('setSelection', el._id, from, to, direction);
     selectionInField.set(el.ownerDocument, el);
     if (was.start === from && was.end === to && was.dir === direction) return;
-    // and `selectionchange` at the field, bubbling, once however many
+    // and `selectionchange` at the field, bubbling and composed, so that a
+    // field in a shadow tree is heard at the document, once however many
     // changes a task makes (Selection API 4.1, "schedule a selectionchange
     // event"), connected or not
     if (!selectionChangeOwed.has(el)) {
@@ -18167,7 +18168,9 @@ export function installDom(
           selectionChangeOwed.delete(el);
           dispatch(
             el,
-            trusted(new Event('selectionchange', { bubbles: true })),
+            trusted(
+              new Event('selectionchange', { bubbles: true, composed: true }),
+            ),
           );
         },
         0,
@@ -73718,6 +73721,15 @@ export function installDom(
           target,
           trusted(
             new Event('selectstart', { bubbles: true, cancelable: true }),
+          ),
+        );
+      // a field's selection the user moved: at the field, bubbling, as a
+      // script's `setSelectionRange()` tells it (Selection API 4.1)
+      case 'selectionchange':
+        return dispatch(
+          target,
+          trusted(
+            new Event('selectionchange', { bubbles: true, composed: true }),
           ),
         );
       // text the user selected in a field (HTML 4.10.5.2.10)
