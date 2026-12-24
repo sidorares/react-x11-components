@@ -69802,6 +69802,22 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
+  /** What `childTargetNames` answered, for the task it was asked in: a
+   *  name a frame's window set comes from another realm, which moves no
+   *  count of this one's. */
+  let targetNamesKept: { task: number; key: string; names: Any[] } | null =
+    null;
+  const childTargetNames = (frames: Any[]): [string, boolean][] => {
+    const key = frames.map((f: Any) => f._id).join(',');
+    if (targetNamesKept?.task !== taskEpoch || targetNamesKept.key !== key) {
+      targetNamesKept = {
+        task: taskEpoch,
+        key,
+        names: JSON.parse(String(call('childTargetNames', key))),
+      };
+    }
+    return targetNamesKept.names;
+  };
   windowNames = (
     base: Any,
     docOf: () => Any,
@@ -69829,6 +69845,23 @@ export function installDom(
       }
       const doc = docOf();
       if (!doc) return undefined;
+      // a child navigable by its target name first, which its document's
+      // own script may have set: the first of a name decides, and one of
+      // another origin-domain its container does not name so answers
+      // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
+      // child navigable target name property set")
+      const frames = framesOf();
+      if (frames.length) {
+        const names = childTargetNames(frames);
+        for (let i = 0; i < frames.length; i++) {
+          const [name, hidden] = names[i] ?? ['', false];
+          if (name !== key) continue;
+          if (hidden) return undefined;
+          const win = childWindowOfFrame(frames[i]);
+          if (win) return win;
+          break;
+        }
+      }
       const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an
