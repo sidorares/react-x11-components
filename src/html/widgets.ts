@@ -493,6 +493,11 @@ export function useForms(options: FormsOptions): Forms {
       const now = selectionOf(field);
       const was = seen.current.get(el);
       seen.current.set(el, now);
+      // the caret or the selection moved: `selectionchange` at the field,
+      // collapsed or not (Selection API 4.1)
+      if (was && (was.start !== now.start || was.end !== now.end)) {
+        fire('selectionchange', el);
+      }
       if (now.start === now.end) return;
       if (was && was.start === now.start && was.end === now.end) return;
       fire('select', el);
