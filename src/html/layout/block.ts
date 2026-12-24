@@ -6387,7 +6387,11 @@ function layoutRows(
         // (`setStripPlace`): here, before the columns move it
         for (const [b, piece] of broken) {
           if (r < piece.first || r > piece.last) continue;
-          piece.consumed += b.height;
+          // its content's: the edges this row gave it are no part of the
+          // height of its own the rows share (WPT's css-multicol/
+          // multicol-span-all-children-height-006: a top border counted
+          // here took its bottom border off the last row)
+          piece.consumed += Math.max(0, b.height - b.verticalExtra);
           for (const child of b.children) {
             if (child.outOfFlow && child.staticPosition?.from === b) {
               rowStatics.push([child, b, b.y]);
