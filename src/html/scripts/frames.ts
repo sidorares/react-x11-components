@@ -328,6 +328,8 @@ function FrameDocument({
     if (realm) return undefined;
     const { drawn, drawnViewports } = host.shared;
     drawn.set(document, handle);
+    // what stood in for this view until it mounted goes (`_viewless`)
+    host.dropViewless(document);
     // the frame's viewport, as this render's seams have it
     drawnViewports.set(document, () => viewportNow.current());
     host.framesRun.add(document);
