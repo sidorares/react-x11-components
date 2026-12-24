@@ -7018,6 +7018,22 @@ test("a word no calculation reads makes a property's math function no value of i
   );
 });
 
+test('print-color-adjust is read and inherited, -webkit-print-color-adjust its alias', async () => {
+  // nothing prints, so it adjusts nothing; a page reads it back (WPT's
+  // css-color-adjust/inheritance)
+  const { node } = await render(
+    '<div id="p" style="print-color-adjust: exact"><span id="c">x</span></div>' +
+      '<div id="w" style="-webkit-print-color-adjust: exact"></div><div id="n"></div>',
+    400,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['print-color-adjust'];
+  assert.strictEqual(style('c'), 'exact');
+  assert.strictEqual(style('w'), 'exact');
+  assert.strictEqual(style('n'), 'economy');
+});
+
 test('getComputedStyle reads margin-trim, will-change, a symbols() style and a content alternative as CSS writes them', async () => {
   const { node } = await render(
     '<div id="m" style="margin-trim: block-end block-start">x</div>' +

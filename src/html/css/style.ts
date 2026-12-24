@@ -3521,6 +3521,10 @@ export function standardName(name: string): string {
 /** `-webkit-` names that are the multicol properties' own, the
  *  animation's and `user-select`'s. */
 const PREFIXED_ALIASES: Record<string, string> = {
+  // `color-adjust` is a legacy shorthand of `print-color-adjust` alone,
+  // which an alias says the same as
+  '-webkit-print-color-adjust': 'print-color-adjust',
+  'color-adjust': 'print-color-adjust',
   '-webkit-columns': 'columns',
   '-webkit-column-count': 'column-count',
   '-webkit-column-width': 'column-width',
