@@ -123,7 +123,9 @@ import {
   imageUrlOf,
   feImageUrlOf,
   isSvgImage,
+  decodeFragment,
   indicatedElement,
+  isDropDown,
   isElement,
   isForeign,
   isClassicScriptType,
@@ -292,6 +294,7 @@ import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
+  ease,
   easingText,
   overTiming,
   timingAt,
@@ -335,6 +338,7 @@ import {
   physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
+  sameVisited,
   sameValue,
   scrolls,
   scrollsAlong,
@@ -694,6 +698,7 @@ import {
   svgDraws,
   topLayerBoxes,
 } from './paint.js';
+import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
@@ -714,6 +719,7 @@ import {
   sizedByContent,
   styledField,
   textAreaContent,
+  textAreaIndexAt,
 } from './controls.js';
 import {
   focusDelegateOf,
@@ -819,6 +825,8 @@ import {
   LINK_HEADER_ATTRIBUTES,
   linksOf,
 } from './link-header.js';
+import { trustworthy } from './fetch-metadata.js';
+import { embedderPolicyOf } from './scripts/coop.js';
 import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
@@ -877,6 +885,9 @@ export interface HtmlViewProps {
   /** The headers of the 103 response its navigation kept (`HtmlProps`):
    *  its `Link`'s preloads are fetched as Early Hints. */
   earlyHints?: [string, string][];
+  /** Which links are visited (`HtmlProps.visitedLinks`), which paint alone
+   *  reads (`css/visited.ts`). */
+  visitedLinks?: (url: string) => boolean;
   /** The URL the document came from, which its relative URLs resolve
    *  against — see `url.ts`. */
   baseUrl?: string | null;
@@ -2608,6 +2619,55 @@ export class HtmlViewNode extends Node {
     return this.props as unknown as HtmlViewProps;
   }
 
+  /** How many views no window draws were made (`viewlessOf`): a test holds
+   *  a page of frames nothing reads to none. */
+  static viewlessMade = 0;
+
+  /**
+   * A view of `document` that no window draws, for what a page's script
+   * reads of a frame's document before the frame's own view is mounted
+   * (`DomHost._viewless`): laid out at the frame's content box, `width` by
+   * `height` CSS pixels, from its corner, in this view's look and through
+   * this view's resources, and with none of its callbacks, since nothing
+   * it does is drawn or told. Made as it is first read, and kept by the
+   * host only until the frame's view mounts.
+   */
+  viewlessOf(
+    document: Document,
+    size: { width: number; height: number },
+    baseUrl: string | undefined,
+    charset: string | undefined,
+  ): HtmlViewNode {
+    HtmlViewNode.viewlessMade += 1;
+    const own = this._props();
+    const props: HtmlViewProps = {
+      source: '',
+      document,
+      complete: true,
+      baseUrl,
+      charset,
+      look: own.look,
+      selectionColor: own.selectionColor,
+      onResource: own.onResource,
+      animate: false,
+      scripting: false,
+    };
+    const node = new HtmlViewNode(
+      props as unknown as Record<string, unknown>,
+      this.app,
+    );
+    // where core's layout would put it, which no window lays out here:
+    // `abs` is readonly to an element and a plain field core writes
+    const s = node.scale;
+    (node as unknown as { abs: unknown }).abs = {
+      x: 0,
+      y: 0,
+      width: size.width * s,
+      height: size.height * s,
+    };
+    return node;
+  }
+
   // --- units ----------------------------------------------------------------
   //
   // The whole pipeline — the cascade's lengths, the box tree, the paint, the
@@ -4148,6 +4208,32 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * The `hidden="until-found"` element whose text holds where a text
+   * directive not found yet starts, which the page's realm reveals (HTML's
+   * ancestor revealing algorithm, `beforematch` and all) before the search
+   * is asked again: what it holds has no boxes until then, and the search
+   * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
+   * content hidden until found). Null where there is none.
+   */
+  textFragmentHidden(): Element | null {
+    const t = this._targetText;
+    if (!t?.directives.length || t.ranges.every(Boolean)) return null;
+    const wanted = t.directives
+      .filter((_, i) => !t.ranges[i])
+      .map((d) => foldQuery(d.start).trim())
+      .filter(Boolean);
+    if (!wanted.length) return null;
+    const found = findOne(
+      (el) =>
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
+        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+      this._source.document.children,
+      true,
+    );
+    return found ?? null;
+  }
+
+  /**
    * Hand the document's own declarations to the host: every `<script>` once,
    * and every resource that has not been asked for.
    *
@@ -4313,8 +4399,11 @@ export class HtmlViewNode extends Node {
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
         const kind = preloadKind(link);
+        // a preload with no `as`, or one no destination is, preloads
+        // nothing (HTML 4.6.4, "process a link header"), where it went on
+        // to be asked for as a sheet
+        if (!kind) continue;
         if (
-          kind &&
           policies.length &&
           !speculationAllowed(
             policies,
@@ -4339,7 +4428,17 @@ export class HtmlViewNode extends Node {
         links.push(link);
       }
     };
-    if (props.earlyHints) read(props.earlyHints, true);
+    // what a 103 preloads under another embedder policy than the final
+    // response's is let go (HTML 7.4.6): a preload made under one policy
+    // is no answer to a request made under the other
+    const secure = !!base && trustworthy(base);
+    if (
+      props.earlyHints &&
+      embedderPolicyOf(props.earlyHints, secure) ===
+        embedderPolicyOf(props.headers ?? [], secure)
+    ) {
+      read(props.earlyHints, true);
+    }
     read(props.headers ?? [], false);
     this._headerLinksOf = {
       document,
@@ -5969,6 +6068,11 @@ export class HtmlViewNode extends Node {
       };
     }
     this._noteSheetsInForce(read, shadowOwn, all);
+    // the links the host says are visited, resolved as the markup is
+    const visited = props.visitedLinks;
+    this._cascade.visitedLink = visited
+      ? (el: Element) => visited(this._urls.resolve(el.attribs.href ?? ''))
+      : null;
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -10704,7 +10808,7 @@ export class HtmlViewNode extends Node {
     return this._atNow(element, () =>
       cascade.styleFor(
         element,
-        parentStyle,
+        slotStyleAbove(cascade, element, parentStyle),
         tree.styles.get(element)?.inFlex ?? false,
       ),
     );
@@ -11617,6 +11721,30 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where a press at a logical window point would put the caret of a text
+   * area no widget answers for yet, from its lines as the widget will set
+   * them (`textAreaIndexAt`): a script that puts one in and asks
+   * `caretPositionFromPoint` in the same task finds it laid out and its
+   * widget not mounted. Null for anything else.
+   */
+  fieldIndexAt(el: Element, x: number, y: number): number | null {
+    const tree = this._tree;
+    if (!tree || tagOf(el) !== 'textarea') return null;
+    const box = this._firstBoxesOf(tree).get(el);
+    if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
+    const at = this._toDocument(x, y, this._scrolledOrigin());
+    return textAreaIndexAt(
+      el,
+      box.style,
+      this._fonts(),
+      this._deviceLook(),
+      at.x - box.contentX,
+      at.y - box.contentY,
+      box.contentWidth,
+    );
+  }
+
+  /**
    * Where the text between two DOM boundary points is drawn, in
    * `elementRect`'s coordinates: a rectangle a line, across the letters,
    * as `Range.getClientRects` has the text of a range (CSSOM View 6.2).
@@ -12510,7 +12638,8 @@ export class HtmlViewNode extends Node {
   /**
    * The pseudo-element a logical window point is on, as `pseudoElementRect`
    * names it, with the element it is of: a `::before`, an `::after`, a
-   * `::scroll-marker` or a `::scroll-button()`, the innermost around what
+   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
+   * `::picker(select)`, the innermost around what
    * is drawn there. Null where the point is on none.
    */
   pseudoAtPoint(
@@ -12544,7 +12673,8 @@ export class HtmlViewNode extends Node {
         pseudo !== 'before' &&
         pseudo !== 'after' &&
         pseudo !== 'scroll-marker' &&
-        pseudo !== 'scroll-button'
+        pseudo !== 'scroll-button' &&
+        pseudo !== 'picker'
       ) {
         continue;
       }
@@ -13357,12 +13487,29 @@ export class HtmlViewNode extends Node {
       const own = cascade.partStyle(element, style, pseudo);
       return cssomStyle(own ?? style, this._scale, null);
     }
-    // a customizable select's picker (CSS UI 4), of any select, as Chrome
-    // answers it: what its rules make of it, inheriting from the select,
-    // and never the select's own style, whose `appearance` is not its
-    if (pseudo === 'picker(select)') {
+    // a customizable select's picker (CSS UI 4), of a select drawn as a
+    // drop-down, as Chrome answers it: what its rules make of it,
+    // inheriting from the select, and never the select's own style, whose
+    // `appearance` is not its. A list box, by its `size` or `multiple`, has
+    // no picker, and reads as itself (WPT's select-picker-pseudo-box-type)
+    if (pseudo === 'picker(select)' && !isDropDown(element)) {
       if (tagOf(element) !== 'select') return null;
+    } else if (pseudo === 'picker(select)') {
       const own = cascade.selectPartStyleFor(element, 'picker', style);
+      return cssomStyle(
+        own ?? inherit(style, cascade.initial),
+        this._scale,
+        null,
+      );
+    }
+    // an option's `::checkmark` and a drop-down's `::picker-icon`, what
+    // their rules make of them and their animations, a script's among them,
+    // at this moment, inheriting from the element where no rule gives them
+    // a `content`
+    if (pseudo === 'checkmark' || pseudo === 'picker-icon') {
+      const own = this._atNow(element, () =>
+        cascade.selectPartStyleFor(element, pseudo, style),
+      );
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
         this._scale,
@@ -13393,7 +13540,14 @@ export class HtmlViewNode extends Node {
       const own = cascade.backdropStyleFor(element, style);
       return cssomStyle(own, this._scale, null, computed, true);
     }
-    if (pseudo && pseudo !== 'file-selector-button') return null;
+    // a file input's button, and a list box's picker, which it has none
+    // of, read as the element itself
+    if (
+      pseudo &&
+      pseudo !== 'file-selector-button' &&
+      pseudo !== 'picker(select)'
+    )
+      return null;
     let box = this._measuredBoxOf(tree, element)?.box ?? null;
     // a box a script's animation has resized since it was laid out is laid
     // out again first: the box answers its used size, and a page that seeks
@@ -13589,10 +13743,84 @@ export class HtmlViewNode extends Node {
         declare(over, important);
         for (const name in over) out[name] = resolve(name, over[name]);
       }
+      // and its transitions, over everything else (CSS Cascade 5, 6.1)
+      if (style) this._svgTransitions(el, style, out, units.colorText);
       memo.set(el, out);
       return out;
     };
     return of(element);
+  }
+
+  /** What each element's SVG properties came to as a page last read them,
+   *  which a change of one starts a transition from (`_svgTransitions`). */
+  private _svgSeen = new WeakMap<Element, Record<string, string>>();
+  /** The transitions of SVG properties under way, by element and name. */
+  private _svgRuns = new WeakMap<Element, Map<string, SvgTransit>>();
+
+  /**
+   * CSS transitions of SVG's properties (CSS Transitions 1, 3), over `out`.
+   * No computed style keeps one, so the change a transition starts on is
+   * one between what a page read last and what it reads now, worked out
+   * here as `getComputedStyle` reads it. A transition runs between the two
+   * on the document's clock as the property's kind runs, or goes over
+   * half-way under `allow-discrete` where it does not interpolate. What is
+   * drawn of a drawing does not follow it.
+   */
+  private _svgTransitions(
+    el: Element,
+    style: ComputedStyle,
+    out: Record<string, string>,
+    colorText: (value: string) => string,
+  ): void {
+    const list = style.transitions;
+    const seen = this._svgSeen.get(el);
+    let runs = this._svgRuns.get(el);
+    const now = this._timeline.now;
+    const next: Record<string, string> = {};
+    for (const name in SVG_PROPERTIES) {
+      const after = out[name];
+      next[name] = after;
+      let index = list.properties.lastIndexOf(name);
+      if (index < 0) index = list.properties.lastIndexOf('all');
+      const item = <T>(values: readonly T[]): T =>
+        values[index % values.length];
+      let run = runs?.get(name);
+      if (run && run.to !== after) {
+        // a change while one runs starts again from where it has come to
+        const at = svgTransitAt(run, now, colorText);
+        runs!.delete(name);
+        run = undefined;
+        if (seen) seen[name] = at;
+      }
+      if (!run && index >= 0 && seen && seen[name] !== after) {
+        const from = seen[name];
+        const duration = Math.max(0, item(list.durations));
+        const delay = item(list.delays);
+        const discrete = !svgInterpolates(name, from, after, colorText);
+        if (
+          duration + delay > 0 &&
+          (!discrete || item(list.behaviors) === 'allow-discrete')
+        ) {
+          run = {
+            name,
+            from,
+            to: after,
+            start: now + delay,
+            duration,
+            easing: item(list.easings),
+          };
+          (runs ??= new Map()).set(name, run);
+          this._svgRuns.set(el, runs);
+        }
+      }
+      if (!run) continue;
+      if (now >= run.start + run.duration) {
+        runs!.delete(name);
+        continue;
+      }
+      out[name] = svgTransitAt(run, now, colorText);
+    }
+    this._svgSeen.set(el, next);
   }
 
   /**
@@ -14099,7 +14327,11 @@ export class HtmlViewNode extends Node {
     cascade.unrendered = true;
     try {
       for (let i = chain.length - 1; i >= 0; i -= 1) {
-        style = cascade.styleFor(chain[i], style, false);
+        style = cascade.styleFor(
+          chain[i],
+          slotStyleAbove(cascade, chain[i], style),
+          false,
+        );
         unboxed.set(chain[i], style);
       }
     } finally {
@@ -14139,7 +14371,11 @@ export class HtmlViewNode extends Node {
     if (!style) return null;
     for (let i = owed - 1; i >= 0; i -= 1) {
       const inFlex = tree.styles.get(chain[i])?.inFlex ?? false;
-      style = cascade.styleFor(chain[i], style, inFlex);
+      style = cascade.styleFor(
+        chain[i],
+        slotStyleAbove(cascade, chain[i], style),
+        inFlex,
+      );
     }
     return style;
   }
@@ -15907,7 +16143,11 @@ export class HtmlViewNode extends Node {
           !cascade.readsAContainer(el)
         );
       if (parentMoved || flipped(el)) {
-        const made = cascade.styleFor(el, parentStyle, kept.inFlex);
+        const made = cascade.styleFor(
+          el,
+          slotStyleAbove(cascade, el, parentStyle),
+          kept.inFlex,
+        );
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
         // draws nothing: Node's API pages hold a hidden picker
@@ -16346,7 +16586,7 @@ export class HtmlViewNode extends Node {
           texts.push(text);
           let bySpans = relaid.get(text.layout);
           if (bySpans?.has(text.spans)) continue;
-          const again = reinked(text, layouts, next, refaded, lengths);
+          const again = reinked(text, layouts, next, refaded, lengths, box);
           if (again === false) return false;
           if (!bySpans) relaid.set(text.layout, (bySpans = new Map()));
           bySpans.set(text.spans, again);
@@ -21972,7 +22212,11 @@ export class HtmlViewNode extends Node {
         ? tree.styles.get(parent)?.style
         : tree.root.style;
       if (!parentStyle) return true;
-      const made = cascade.styleFor(el, parentStyle, had.inFlex);
+      const made = cascade.styleFor(
+        el,
+        slotStyleAbove(cascade, el, parentStyle),
+        had.inFlex,
+      );
       if (hoverChange(had.style, made) !== null) return true;
       if (pseudoRules !== HOVER_PSEUDO_NONE && generates(el, made)) return true;
       same.add(el);
@@ -27774,7 +28018,7 @@ export class HtmlViewNode extends Node {
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },
-      askImage: (url, box) => {
+      askImage: (url, box, markup) => {
         const element = box.el ?? GENERATED_FROM.get(box);
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
@@ -27787,7 +28031,11 @@ export class HtmlViewNode extends Node {
             this._imagePainted(new Set([element]));
             return;
           }
-          this._resources.request({ url, kind: 'image', element }, true, true);
+          this._resources.request(
+            { url, kind: 'image', element, ...(markup && { markup: true }) },
+            true,
+            true,
+          );
         };
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
@@ -30840,6 +31088,32 @@ function onMarker(marker: Marker, x: number, y: number): boolean {
 }
 
 /** The deepest element box containing a document-space point. */
+/** Whether a point in a box's border box is in a corner its radii round
+ *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
+ *  hit testing asks. A corner of another shape is taken as round. */
+function outsideCorners(box: Box, x: number, y: number): boolean {
+  const corners = boxCorners(box.style, box.width, box.height);
+  if (!corners) return false;
+  const lx = x - box.x;
+  const ly = y - box.y;
+  const w = box.width;
+  const h = box.height;
+  // each corner's centre and radii, from the top left round
+  const out = (rx: number, ry: number, cx: number, cy: number): boolean => {
+    if (rx <= 0 || ry <= 0) return false;
+    const dx = (lx - cx) / rx;
+    const dy = (ly - cy) / ry;
+    return dx * dx + dy * dy > 1;
+  };
+  const [x0, x1, x2, x3] = corners.x;
+  const [y0, y1, y2, y3] = corners.y;
+  if (lx < x0 && ly < y0) return out(x0, y0, x0, y0);
+  if (lx > w - x1 && ly < y1) return out(x1, y1, w - x1, y1);
+  if (lx > w - x2 && ly > h - y2) return out(x2, y2, w - x2, h - y2);
+  if (lx < x3 && ly > h - y3) return out(x3, y3, x3, h - y3);
+  return false;
+}
+
 function deepestAt(
   tree: BoxTree,
   x: number,
@@ -31166,7 +31440,9 @@ function deepestAt(
         x < child.x + child.width &&
         y >= child.y &&
         y < child.y + child.height;
-    const own = inside && hasRect(child);
+    // and not in a corner its `border-radius` rounds off, which neither
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
+    const own = inside && hasRect(child) && !outsideCorners(child, x, y);
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -33335,6 +33611,9 @@ function hoverChange(
   // fields hold as `visible` either way (`sameComputedOverflow`): the build
   // decides what the viewport has (`BoxTree.viewportOverflow`)
   if (!sameComputedOverflow(was, now)) return false;
+  // nor what a visited link is drawn in, which only a build hands its boxes
+  // (`css/visited.ts`)
+  if (!sameVisited(was, now)) return false;
   let change: HoverChange | null = null;
   for (const key in b) {
     // the sets are shared by what made them (`Cascade._customFor`), and
@@ -34396,6 +34675,9 @@ function reinked(
   /** The lengths a layout that follows lays out (`hoverChange`): where it
    *  sets text at a new size, it is set then, whatever else changed. */
   lengths: number,
+  /** The block whose lines hold it, in whose style a run of no box of the
+   *  document's, an ellipsis a cut set (`ellipsized`), is set. */
+  block: Box,
 ): TextLayoutLike | null | false {
   const spans = text.spans;
   const inputs = layouts.inputsOf(text.layout);
@@ -34421,6 +34703,26 @@ function reinked(
     const length = run.text.length;
     const box = length ? spans.boxAt(offset) : null;
     const style = box ? next.get(box) : undefined;
+    // an ellipsis is set in its block's style, and inked again with it
+    // (WPT's compat/webkit-box-clamp-visibility-change, hidden and shown)
+    const blockStyle = length && !box ? next.get(block) : undefined;
+    if (blockStyle) {
+      const was: DocumentRun = runFor(run.text, block.style, block.el);
+      const now: DocumentRun = runFor(run.text, blockStyle, block.el);
+      let inked: Record<string, unknown> | null = null;
+      for (const f of INK_FIELDS) {
+        if (!sameValue(run[f], was[f]) || sameValue(was[f], now[f])) continue;
+        inked ??= { ...run };
+        if (now[f] === undefined) delete inked[f];
+        else inked[f] = now[f];
+      }
+      if (inked) {
+        runs ??= content.slice();
+        runs[i] = inked as unknown as TextRun;
+      }
+      offset += length;
+      continue;
+    }
     // A `<br>`'s run is its line feed and its face alone (`collect`), and
     // draws no ink: only a face it is set in otherwise lays it out again.
     // Read as any run, it was never what its style makes, and every
@@ -35139,12 +35441,7 @@ function targetMayMove(
   target: Element | null,
 ): boolean {
   if (!fragment) return false;
-  let decoded = fragment;
-  try {
-    decoded = decodeURIComponent(fragment);
-  } catch {
-    // and a fragment that does not decode names only itself
-  }
+  const decoded = decodeFragment(fragment);
   const names = (el: Element): boolean => {
     const id = el.attribs.id;
     if (id === fragment || id === decoded) return true;
@@ -35302,4 +35599,92 @@ function slottingHost(
     if (parent && isElement(parent) && shadowRootOf(parent)) return parent;
   }
   return null;
+}
+
+/** A transition of an SVG property under way (`_svgTransitions`). */
+interface SvgTransit {
+  name: string;
+  from: string;
+  to: string;
+  start: number;
+  duration: number;
+  easing: Parameters<typeof ease>[0];
+}
+
+/** What a transition of an SVG property comes to at `now`: where it starts
+ *  before its delay is over, and as its kind runs, eased, after. */
+function svgTransitAt(
+  run: SvgTransit,
+  now: number,
+  colorText: (value: string) => string,
+): string {
+  const t =
+    run.duration > 0
+      ? Math.min(1, Math.max(0, (now - run.start) / run.duration))
+      : now >= run.start
+        ? 1
+        : 0;
+  return animateSvgValue(
+    run.name,
+    run.from,
+    run.from,
+    'replace',
+    run.to,
+    'replace',
+    ease(run.easing, t),
+    colorText,
+  );
+}
+
+/** Whether an SVG property runs between two values rather than going over
+ *  at once: its kind interpolates them, and half-way is neither end. */
+function svgInterpolates(
+  name: string,
+  from: string,
+  to: string,
+  colorText: (value: string) => string,
+): boolean {
+  if (!SVG_PROPERTIES[name]?.kind) return false;
+  const mid = animateSvgValue(
+    name,
+    from,
+    from,
+    'replace',
+    to,
+    'replace',
+    0.5,
+    colorText,
+  );
+  return mid !== from && mid !== to;
+}
+
+/**
+ * The style an element with no box inherits from its parent's: the slot of
+ * the user agent's shadow tree it is in, where its parent is an HTML
+ * `<select>` or `<details>` (HTML 15.5.15 and 15.3.13, whatwg/html#3748).
+ * A select's slot is `display: contents`, inheriting from the select, and
+ * a details' content slot is its `::details-content`, for all it holds but
+ * its first summary. So what such a child takes with `inherit` is the
+ * slot's, as WPT's rendering/widgets/shadow-dom asks of `all: inherit`.
+ * The box builder gives a details' children the same parent style
+ * (`_detailsContent`); a select's children have no boxes but a
+ * customizable select's.
+ */
+function slotStyleAbove(
+  cascade: Cascade,
+  element: Element,
+  parentStyle: ComputedStyle,
+): ComputedStyle {
+  const parent = flatParentOf(element);
+  if (!parent || isForeign(parent)) return parentStyle;
+  const tag = tagOf(parent);
+  if (tag === 'select') return cascade.selectSlotStyle(parentStyle);
+  if (tag !== 'details') return parentStyle;
+  for (const child of parent.children) {
+    if (isElement(child) && tagOf(child) === 'summary') {
+      if (child === element) return parentStyle;
+      break;
+    }
+  }
+  return cascade.detailsContentStyleFor(parent, parentStyle);
 }
