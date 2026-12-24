@@ -9140,7 +9140,23 @@ export function forgetSizes(box: Box): void {
   for (let at: Box | null = box; at; at = at.parent) forgetOne(at);
 }
 
+/** The boxes whose sizes for their life read their containing block's
+ *  width (`leastWidthInside`): a grid's `repeat()` counted to fill a
+ *  percentage `min-width`. They are forgotten with the box they are in. */
+export const READS_CONTAINING_WIDTH = new WeakSet<Box>();
+let readsContainingAny = false;
+
+export function noteReadsContainingWidth(box: Box): void {
+  readsContainingAny = true;
+  READS_CONTAINING_WIDTH.add(box);
+}
+
 function forgetOne(at: Box): void {
+  if (readsContainingAny) {
+    for (const child of at.children) {
+      if (READS_CONTAINING_WIDTH.has(child)) forgetOne(child);
+    }
+  }
   at.intrinsicMinContent = -1;
   at.intrinsicMaxContent = -1;
   PREFERRED.delete(at);
@@ -16768,7 +16784,7 @@ export function relativeOffset(box: Box): [number, number] {
  * `left: 5%` on an item of a 200px column of a 600px grid moved it 30px,
  * where it moves 10.
  */
-function relativeWidthBase(box: Box): number {
+export function relativeWidthBase(box: Box): number {
   const parent = box.parent;
   if (!parent) return 0;
   if (parent.style.grid || parent.style.gridLanes) {
