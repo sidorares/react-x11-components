@@ -2353,6 +2353,17 @@ function templateContent(template: Element): Document {
 /** The entry list a page's realm sent with a submission, as JSON of
  *  `[name, value, file]` triples: what the page wrote is no reason to
  *  throw, so anything else sends none. */
+/** The submissions of forms in a frame's document no view draws yet, sent
+ *  as its view mounts (`DomHost.frameDrawn`). */
+const SUBMITS_OWED = new WeakMap<
+  Document,
+  {
+    form: Element;
+    submitter: Element | null;
+    entries: SubmittedEntry[] | undefined;
+  }[]
+>();
+
 function submittedEntries(json: string): SubmittedEntry[] | undefined {
   try {
     const list: unknown = JSON.parse(json);
@@ -15327,13 +15338,29 @@ export class DomHost {
       'submit',
       function (op, a, b, c, d) {
         this.flush();
+        const form = this._element(a);
+        const submitter = b ? this._element(b) : null;
         // the entry list the page's `formdata` listeners added to, where
         // the page made one
-        this._handle.submitForm(
-          this._element(a),
-          b ? this._element(b) : null,
-          typeof c === 'string' ? submittedEntries(c) : undefined,
-        );
+        const entries = typeof c === 'string' ? submittedEntries(c) : undefined;
+        // a frame's document of this realm's whose view has not mounted yet,
+        // as a frame put in at a test's `onload` before the page lays it
+        // out: sent once its view is there (`frameDrawn`), where the page's
+        // view, which does not have the form, sent nothing
+        const doc = treeRootOf(form);
+        if (
+          !this._opView &&
+          doc !== this.document &&
+          doc instanceof Document &&
+          this._s.frameOf.has(doc) &&
+          !this._s.drawn.has(doc)
+        ) {
+          const owed = SUBMITS_OWED.get(doc) ?? [];
+          owed.push({ form, submitter, entries });
+          SUBMITS_OWED.set(doc, owed);
+          return null;
+        }
+        this._handle.submitForm(form, submitter, entries);
         return null;
       },
     ],
@@ -22246,6 +22273,17 @@ export class DomHost {
    *  own: a candidate of the top-level document's that waited for one may
    *  take the focus now (`_autofocusFlush`). */
   frameDrawn(doc: Document): void {
+    const owed = SUBMITS_OWED.get(doc);
+    if (owed) {
+      SUBMITS_OWED.delete(doc);
+      void Promise.resolve().then(() => {
+        const view = this._s.drawn.get(doc);
+        if (!view || this._disposed) return;
+        for (const { form, submitter, entries } of owed) {
+          view.submitForm(form, submitter, entries);
+        }
+      });
+    }
     const top = this._realmOf(this._topOf(doc));
     if (top && !top._autofocused && top._autofocus?.length) {
       top._wakeForAutofocus();
