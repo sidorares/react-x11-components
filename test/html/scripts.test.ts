@@ -19852,6 +19852,31 @@ test('document.currentScript is the script through the microtasks it queued, and
   assert.equal(doc.text('out'), 's s null');
 });
 
+test('a script in a shadow tree, inline or from a file, is no document.currentScript, and one taken out of its tree before it runs is', async () => {
+  // HTML 4.12.1.1, "execute the script element": currentScript is set only
+  // where the script's root is not a shadow root as it runs (WPT's
+  // shadow-dom/Document-prototype-currentScript)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var seen = [], tests = [["inline", false], ["file", false], ["taken out", true]];' +
+      'window.report = function () { seen.push(document.currentScript ? document.currentScript.id : "null"); next(); };' +
+      'function next() {' +
+      '  var t = tests.shift();' +
+      "  if (!t) { document.getElementById('out').textContent = seen.join(' '); return; }" +
+      '  var host = document.createElement("div"), root = host.attachShadow({ mode: "closed" });' +
+      '  var s = document.createElement("script"); s.id = t[0].replace(" ", "-");' +
+      '  if (t[0] === "inline") s.textContent = "report()"; else s.src = "report.js";' +
+      '  root.appendChild(s); document.body.appendChild(host);' +
+      '  if (t[1]) s.remove();' +
+      '}' +
+      'next();' +
+      '</script>',
+    { scripts: { 'https://example.test/dir/report.js': 'report();' } },
+  );
+  await settle(80);
+  assert.equal(doc.text('out'), 'null null taken-out');
+});
+
 test('a promise nothing catches is told as unhandledrejection and reported with its reason', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
