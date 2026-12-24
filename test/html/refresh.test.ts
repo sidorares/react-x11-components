@@ -8416,3 +8416,26 @@ test('a change that cannot move the fragment’s element keeps it, and one that 
   await snapshot(result, el);
   assert.strictEqual(el.computedStyle(again)?.color, 'rgb(255, 0, 0)');
 });
+
+test("an absolute box that was a block and is inline before it is made one is placed as an inline box's static position", async () => {
+  // a build that put in only boxes out of the flow takes each one's static
+  // position from the box it replaced, where both were the same kind before
+  // they were made blocks (WPT's CSS2 abspos/hypothetical-box-dynamic)
+  const { node, result } = await render(
+    '<style>body{margin:0} div{font:16px/1 monospace;text-align:center;' +
+      'position:relative;min-height:30px} span{position:absolute}' +
+      '.block{display:block}</style>' +
+      '<div><span id="s" class="block">Foo</span></div>',
+    400,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const s = findById(el.document, 's')!;
+  const oldValue = s.attribs.class;
+  s.attribs.class = '';
+  el.touchDocument([
+    { type: 'attributes', target: s, attributeName: 'class', oldValue },
+  ]);
+  const drawn = await snapshot(result, el);
+  assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+});
