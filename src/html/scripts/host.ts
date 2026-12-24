@@ -10087,6 +10087,18 @@ export class DomHost {
       },
     ],
     [
+      // the realm's microtasks run now, from inside an op of a host's entry
+      // whose page code has returned: `__drain` called from inside an op is
+      // run as a script, and every script run in the context ends in a
+      // checkpoint (`ScriptEngine.call`). Asked only where HTML's checkpoint
+      // falls between two dispatches of one host task (`takeCapture`)
+      'microtaskCheckpoint',
+      function (op, a, b, c, d) {
+        this.entries?.call('__drain', []);
+        return null;
+      },
+    ],
+    [
       // an element's attributes in DOM order, where it has any `attribs`
       // cannot hold (`EXTRA_ATTRIBUTES`), and '' where all are there
       'attrEntries',
@@ -15835,6 +15847,18 @@ export class DomHost {
           }
         }
         return id;
+      },
+    ],
+    // whether this document's origin is the top-level document's
+    // (`showPicker()`'s cross-origin check, HTML 4.10.5.4): an opaque one is
+    // no other's
+    [
+      'sameOriginTop',
+      function (op, a, b, c, d) {
+        // the top-level document is itself, a `file:` page's too
+        if (!this.frameParent) return true;
+        const own = this._origin();
+        return own !== 'null' && own === originOf(this.top);
       },
     ],
     [

@@ -18155,6 +18155,15 @@ export function installDom(
     'reset',
     'submit',
   ]);
+  /** The input types whose activation shows a picker (HTML 6.5.5). */
+  const PICKER_TYPES = new Set([
+    'color',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+  ]);
   /**
    * `showPicker()` (HTML 4.10.5.4, and 4.10.7 for a `<select>`): a control
    * that is not mutable is refused, so is a call no press or key of the
@@ -18178,6 +18187,18 @@ export function installDom(
       throw refused(
         `${iface}::showPicker() cannot be used on immutable controls.`,
         'InvalidStateError',
+      );
+    }
+    // in a frame of another origin than the top-level document's, none but
+    // a file's and a colour's (HTML 4.10.5.4, 4.10.7), before the gesture
+    // is asked about
+    if (
+      !(el._name === 'input' && (el.type === 'file' || el.type === 'color')) &&
+      call('sameOriginTop') !== true
+    ) {
+      throw refused(
+        `${iface}::showPicker() called from cross-origin iframe.`,
+        'SecurityError',
       );
     }
     if (!hasTransientActivation()) {
@@ -34701,9 +34722,21 @@ export function installDom(
       // calls `click()` for
       if (input?.type === 'file') {
         if (!isDisabled(input) && hasTransientActivation()) {
+          consumeActivation();
           call('pickFiles', input._id);
         }
         return true;
+      }
+      // and the others with a picker spend the activation as theirs shows
+      // (HTML 6.5.5, "show the picker, if applicable", step 3)
+      if (
+        input &&
+        PICKER_TYPES.has(input.type) &&
+        !isDisabled(input) &&
+        !input.hasAttribute('readonly') &&
+        hasTransientActivation()
+      ) {
+        consumeActivation();
       }
       // a submit button submits its form and a reset button resets it
       // (HTML 4.10.6, 4.10.5.1.19): here, since a button the page made a
