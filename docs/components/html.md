@@ -3095,7 +3095,9 @@ one of the document shown now, which goes there itself, as `history.go`
 would. The entry's `source` is the document that sent the window to the
 entry's document, as `navigate` was handed it (`sentBy`), with no press
 behind it: a host loads a step back as from that document again, so its
-`Sec-Fetch-Site` is what the first request's was, not `none`. `session.reload()` and `session.replace()` say the next document is
+`Sec-Fetch-Site` is what the first request's was, not `none`.
+A reload is no step back, and goes without it: it is the document's own, and from another site it would carry none of its strict cookies.
+`session.reload()` and `session.replace()` say the next document is
 a reload of the current entry, or takes its place, and `session.push()`
 that it is a new entry whatever the page planned and did not go through
 with — an address typed. `entries`, `index` and `current` are the history
