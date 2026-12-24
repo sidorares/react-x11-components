@@ -8479,7 +8479,9 @@ closes a way out a DOM binding opens by accident:
   URL made in a sandbox is `blob:null`, since a worker's host has its address to
   go by and nothing else, and `workerStart` holds an address to the document's
   origin, or a worker comes out at the page's. **What a frame
-  loads asks `_frameSandbox` as it loads**, and of the document the frame is in
+  loads asks `_frameSandbox` as its navigation begins** (`sandboxed` in
+  `_loadFrame`, which all after the response reads, so a `sandbox` set once
+  the frame went in changes nothing of what it brings), and of the document the frame is in
   (`_ownerOf`), never of `this`: a frame's document with no realm has its frames
   loaded by a host that is no sandbox's. **A request a sandbox makes says so**
   (`opaqueOrigin`), since a frame's `client` is its address, which `HtmlNetwork`
