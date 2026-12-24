@@ -63305,7 +63305,14 @@ export function installDom(
     get(name: Any): Any {
       return stateOf(this).definitions.get(str(name))?.ctor;
     }
+    /** HTML 4.13.4, `getName()`: its argument a `CustomElementConstructor`,
+     *  which Web IDL refuses where it is not callable. */
     getName(ctor: Any): string | null {
+      if (typeof ctor !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'getName' on 'CustomElementRegistry': parameter 1 is not of type 'Function'.",
+        );
+      }
       return stateOf(this).byCtor.get(ctor)?.name ?? null;
     }
     whenDefined(name: Any): Promise<Any> {
