@@ -13502,7 +13502,7 @@ export class Cascade {
       });
       style.positionTryRules = rules;
     }
-    decorate(style);
+    decorate(style, parentStyle);
     return style;
   }
 
