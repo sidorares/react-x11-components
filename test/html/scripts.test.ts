@@ -14812,6 +14812,30 @@ test('an access key focuses its element as a key does, ringed, and clicks what h
   assert.equal(doc.text('out'), 'click b solid', doc.logs.join('\n'));
 });
 
+test('an access key reaches a button in a shadow tree, closed or open', async () => {
+  // HTML 6.7.3: the document's elements are found in shadow-including tree
+  // order, as Chromium assigns them (WPT's shadow-dom/accesskey.tentative)
+  const doc = await hosted(
+    `<input id="c"><div id="h"></div>
+     <p id="out"></p><script>
+       const r = [];
+       document.getElementById('c').focus();
+       const root = document.getElementById('h').attachShadow({ mode: 'closed' });
+       root.innerHTML = '<button accesskey="g">b</button>';
+       root.firstChild.onclick = () => r.push('click');
+       window.show = () => {
+         document.getElementById('out').textContent = r.join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await userEvent.key(0x67 /* g */, { modifiers: ['Shift', 'Alt'] });
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'click', doc.logs.join('\n'));
+});
+
 test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
   // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
   // from react-x11 3.9.0: before, a page heard nothing of either, and its
