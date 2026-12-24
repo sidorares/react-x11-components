@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.75.2](https://github.com/sidorares/react-x11-components/compare/v0.75.1...v0.75.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** quico's peer range admits 0.10, the release the suite runs against ([#3991](https://github.com/sidorares/react-x11-components/issues/3991)) ([ae327ed](https://github.com/sidorares/react-x11-components/commit/ae327edff40650a1d5a575b06a689f82a7bda123))
+* **html:** a credentialless document's no-cors subresource of another origin carries no cookies ([#3967](https://github.com/sidorares/react-x11-components/issues/3967)) ([6e49310](https://github.com/sidorares/react-x11-components/commit/6e493101fe3d78263b5fe180fa240772e600ad1b))
+* **html:** a document's clone is at its URL and keeps its base URL, and only an HTML &lt;base&gt; sets a document's base ([#3985](https://github.com/sidorares/react-x11-components/issues/3985)) ([f13ec29](https://github.com/sidorares/react-x11-components/commit/f13ec29d1a6db9419ffb5c021e59e77d000534dd))
+* **html:** a fieldset reads back the display it was given, a table's part, a list item, inline or ruby, laid out as a block container still, where getComputedStyle read the block it was laid out as ([#3982](https://github.com/sidorares/react-x11-components/issues/3982)) ([5c055ea](https://github.com/sidorares/react-x11-components/commit/5c055ea1420e4c1e4a893286afcd7658d9541d44))
+* **html:** a fragment navigation focuses what it scrolled to, or the viewport ([#3975](https://github.com/sidorares/react-x11-components/issues/3975)) ([9136a2c](https://github.com/sidorares/react-x11-components/commit/9136a2c3b1fdda9111132e31da68e41e71364f83))
+* **html:** a frame in a scriptless frame's document is referred by that document ([#3977](https://github.com/sidorares/react-x11-components/issues/3977)) ([f018817](https://github.com/sidorares/react-x11-components/commit/f018817c0ae1accefbe4ecffef41a56f2a4635a5))
+* **html:** a frame window's DOMParser makes documents at its own document's URL ([#3971](https://github.com/sidorares/react-x11-components/issues/3971)) ([c9e22c1](https://github.com/sidorares/react-x11-components/commit/c9e22c12e8c009b117f8031ddee9dd349c768deb))
+* **html:** a javascript: URL navigation gives way to a later navigation to another document ([#3951](https://github.com/sidorares/react-x11-components/issues/3951)) ([d12b619](https://github.com/sidorares/react-x11-components/commit/d12b6192a422ca4775c0e8ae9d7c7c4f230bef3f))
+* **html:** a line breaks before an opening quote and after a closing one between East Asian characters ([#3972](https://github.com/sidorares/react-x11-components/issues/3972)) ([22db6d5](https://github.com/sidorares/react-x11-components/commit/22db6d5732589c0079c3bf75032cb3129ec94514))
+* **html:** a line may break where a space after one in nowrap text collapsed, as its own white space says ([#3976](https://github.com/sidorares/react-x11-components/issues/3976)) ([6165801](https://github.com/sidorares/react-x11-components/commit/61658010174b049a88027fc739c638ad4cdf1505))
+* **html:** a page's scroll of the viewport there and back in one task is told its scroll and scrollend ([#3973](https://github.com/sidorares/react-x11-components/issues/3973)) ([f2d3b4a](https://github.com/sidorares/react-x11-components/commit/f2d3b4acf44fdeaf5f0086fda3af1e851223db57))
+* **html:** a removed subtree is observed until the observers are notified, and their microtask is queued as a record is ([#3984](https://github.com/sidorares/react-x11-components/issues/3984)) ([ecd3489](https://github.com/sidorares/react-x11-components/commit/ecd3489f9863941ff93573e6020496723cca3d2c))
+* **html:** a require-corp document's no-cors subresource of another origin needs a Cross-Origin-Resource-Policy ([#3981](https://github.com/sidorares/react-x11-components/issues/3981)) ([6bee762](https://github.com/sidorares/react-x11-components/commit/6bee7623dbaa8edb8b7f2bbc11cef1e05d66f7cd))
+* **html:** a retyped control keeps its focus, and a keyboard's click on a widget is no pointer's ([#3956](https://github.com/sidorares/react-x11-components/issues/3956)) ([dcf3d08](https://github.com/sidorares/react-x11-components/commit/dcf3d0812e13f2c8e4256d41f4375de1ee0f16d0))
+* **html:** a script a fragment parse leaves with no end tag stays started, and setHTMLUnsafe takes runScripts ([#3980](https://github.com/sidorares/react-x11-components/issues/3980)) ([4b2fc9a](https://github.com/sidorares/react-x11-components/commit/4b2fc9a314d01a049f2b536e49f97dd34a9ad50f))
+* **html:** a style sheet that blocks scripts holds the autofocus candidates ([#3968](https://github.com/sidorares/react-x11-components/issues/3968)) ([6ba7da8](https://github.com/sidorares/react-x11-components/commit/6ba7da8eec6666a19722d3aec3af449fdaace659))
+* **html:** a vertical flex column's item whose lines run along it makes its baseline up in its middle ([#3958](https://github.com/sidorares/react-x11-components/issues/3958)) ([19f68a9](https://github.com/sidorares/react-x11-components/commit/19f68a98283fdaf6cbfe59b233dec4aad0c80d3e))
+* **html:** a vertical underline goes on the side text-underline-position names, and an overline on the side it leaves ([#3969](https://github.com/sidorares/react-x11-components/issues/3969)) ([42fb56c](https://github.com/sidorares/react-x11-components/commit/42fb56c8c4c673f5ee2f5a002643c61932fa246b))
+* **html:** an element broken across columns reads its width and height as the strip had them ([#3965](https://github.com/sidorares/react-x11-components/issues/3965)) ([0f1187b](https://github.com/sidorares/react-x11-components/commit/0f1187bfa9d8426a49912ecc3d6e87c9adf8b43c))
+* **html:** an image or a media file served at the top is a document that shows it ([#3978](https://github.com/sidorares/react-x11-components/issues/3978)) ([a157c41](https://github.com/sidorares/react-x11-components/commit/a157c4152493675c81e5d23b2d45ae08958cc178))
+* **html:** new Document() is no XMLDocument, and a link in a document no frame shows resolves its query in that document's encoding ([#3988](https://github.com/sidorares/react-x11-components/issues/3988)) ([c7f9e8d](https://github.com/sidorares/react-x11-components/commit/c7f9e8dd900d4a2a5f009aa84f7d3baff59b5cbb))
+* **html:** scroll-state(scrolled) keeps the way an axis went last through a scroll along the other ([#3966](https://github.com/sidorares/react-x11-components/issues/3966)) ([de86237](https://github.com/sidorares/react-x11-components/commit/de86237d18df401fb13dac006cc404172626c915))
+
 ## [0.75.1](https://github.com/sidorares/react-x11-components/compare/v0.75.0...v0.75.1) (2026-12-23)
 
 
