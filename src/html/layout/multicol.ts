@@ -4713,6 +4713,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       !toRowEnd &&
       !clone &&
       !to.breaks &&
+      // nor what a box around it that clips its overflow holds in the
+      // column that box ends in (WPT's css-break/overflow-clip-014)
+      !(span && span[1].stays) &&
       end > foot + EPS
     ) {
       const geometry = to.geometry;
