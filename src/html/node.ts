@@ -2338,7 +2338,7 @@ export class HtmlViewNode extends Node {
   /** The animations the page's scripts made (`setScriptAnimation`), which
    *  run on the timeline's clock as a CSS animation does. The page's to
    *  make and end, so they outlive a timeline made again. */
-  private _scripts = new ScriptAnimations();
+  private _scripts = new ScriptAnimations(() => this._urls.base);
   /** The timer for the next frame of an animation, and when it is due. */
   private _frameTimer: unknown = null;
   private _frameAt = Infinity;
@@ -7699,6 +7699,7 @@ export class HtmlViewNode extends Node {
     cascade.autoSkipped = this._autoSkipped;
     cascade.frameElement = this._props().frameElement ?? null;
     cascade.hintUrl = this._hintUrl;
+    cascade.urlBase = this._urls.base;
     // An image chosen for this viewport (`_choose`) that shows another
     // candidate, or the same one at another density, is another size: its
     // box takes the size in place and the document is laid out again

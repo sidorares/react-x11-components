@@ -177,6 +177,32 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test('what a box the columns cut holds past its last piece is clipped in each column it runs on into, as its pieces clip it', async () => {
+  // WPT's css-break/overflow-clip-008: an `overflow-x: clip` box 200px
+  // tall, cut into two of four columns of 25px, around a box 100px wide
+  // whose child, 25px wide and 400px tall, runs on into all four. The clip
+  // was the box's own rectangle, its first two columns, and what ran on
+  // into the other two was cut away, where the box clips it in each
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:4;width:100px;column-gap:0;column-fill:auto;' +
+      'height:100px"><div style="overflow-x:clip;height:200px">' +
+      '<div style="width:100px;background:#ff0000">' +
+      '<div style="width:25px;height:400px;background:#00ff00"></div>' +
+      '</div></div></div>',
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  for (const x of [5, 30, 55, 80]) {
+    const [r, g, b] = await pixelsIn(result.ctx, {
+      x: abs.x + x,
+      y: abs.y + 50,
+      width: 1,
+      height: 1,
+    });
+    assert.deepStrictEqual([r, g, b], [0, 255, 0], `green at ${x}`);
+  }
+});
+
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
   // two columns of 80px, 40px apart: the rule on the gap's middle, 300,
   // as tall as the columns
@@ -225,6 +251,22 @@ test('column-rule is drawn down the gaps between the columns that hold something
     ),
     [],
   );
+});
+
+test('a multicol flex item a row stretches has columns as tall as the row', async () => {
+  // WPT's css-multicol/multicol-fill-balance-029: one column, 50px wide, in
+  // a flex row 100px tall, holding two boxes of 100px a break is avoided
+  // in. Stretched, the container is 100px tall, and so is its column: the
+  // second box goes on in a column beside the first, past the container
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;width:100px;height:100px">' +
+      '<div style="columns:1;width:50px;gap:0">' +
+      '<div style="break-inside:avoid;height:100px"></div>' +
+      '<div id="b" style="break-inside:avoid;height:100px"></div></div></div>',
+  );
+  const b = boxOf(view(node), 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 0]);
 });
 
 test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
@@ -403,6 +445,34 @@ metric(
     );
   },
 );
+
+test('what overflows a box past the last column the flow came to goes on at the top of the columns after it', async () => {
+  // WPT's css-break/flexbox/multi-line-row-flex-fragmentation-093: the
+  // flow's columns stop where its content does, and an item's overflow
+  // runs on in the columns after, as a browser makes columns for it
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;width:100px;height:100px;gap:0;column-fill:auto">' +
+      '<div style="display:flex;flex-wrap:wrap">' +
+      '<div style="width:25px"></div>' +
+      '<div style="width:25px;height:50px"><div id="p" style="height:210px"></div></div>' +
+      '<div style="width:25px;height:100px"></div>' +
+      '<div style="width:25px;height:50px"></div>' +
+      '</div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'p') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [25, 0, 100],
+      [75, 0, 100],
+      [125, 0, 10],
+    ],
+  );
+});
 
 metric('a box that cannot break goes to the next column whole', async () => {
   // a paragraph that says `break-inside: avoid`, and a box that clips
@@ -1385,6 +1455,118 @@ test('a block with a height of its own that spanners break takes in each row onl
   );
 });
 
+test('a forced break at a spanner in a multicol container in the columns around it breaks those columns', async () => {
+  // WPT's css-multicol/spanner-fragmentation-009 to -012: a column break
+  // before or after a spanner of the inner container is a break of the
+  // outer columns, the inner container's own where the spanner is its
+  // first box or its last, and before what comes after it otherwise
+  const top = async (inner: string, before: string, after = '') => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+        before +
+        '<div id="m" style="columns:2;column-gap:0">' +
+        inner +
+        '</div>' +
+        after +
+        '</div>',
+      300,
+    );
+    const el = view(node);
+    return [boxOf(el, 's').x, boxOf(el, 's').y];
+  };
+  const tall = (h: number) => `<div style="height:${h}px"></div>`;
+  // first in the container: it goes to the second column
+  assert.deepStrictEqual(
+    await top(
+      '<div id="s" style="column-span:all;break-before:column;height:60px"></div>',
+      tall(50),
+    ),
+    [50, 0],
+  );
+  // after what the container holds before it
+  assert.deepStrictEqual(
+    await top(
+      tall(40) +
+        '<div id="s" style="column-span:all;break-before:column;height:50px"></div>',
+      tall(30),
+    ),
+    [50, 0],
+  );
+  // a break after the spanner sends what follows it on: the spanner stays
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      tall(50) +
+      '<div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;break-after:column;height:20px"></div>' +
+      '<div id="t" style="height:100px"></div></div></div>',
+    300,
+  );
+  const t = boxOf(view(node), 't');
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(t as never) ?? []).map((p) => [p.x, p.y]),
+    [
+      [50, 0],
+      [75, 0],
+    ],
+  );
+});
+
+test('a bordered block with a height of its own that a spanner breaks keeps its bottom border in its last row', async () => {
+  // WPT's css-multicol/multicol-span-all-children-height-006: the 250px
+  // block's top border is in its first row and its bottom border in its
+  // last, which takes the 50px its first row left and the 20px border.
+  // The top border counted as height taken left the last row 50px, with
+  // no border
+  const { node } = await render(
+    '<style>body{margin:0}.b{width:100px;height:200px}</style>' +
+      '<div style="column-count:2;width:400px">' +
+      '<div id="c" style="height:250px;border:20px solid purple">' +
+      '<div class="b"></div><div style="column-span:all;height:50px"></div>' +
+      '<div class="b"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'c') as never)?.map((p) => [p.y, p.height]),
+    [
+      [0, 110],
+      [0, 110],
+      [160, 70],
+    ],
+  );
+});
+
+test('a row of columns after a spanner in a multicol container in the columns around it is cut where those columns end', async () => {
+  // WPT's css-multicol/spanner-fragmentation-005 and multicol-nested-017:
+  // after a spanner 60px tall, 120px in two inner columns has 40px left of
+  // the outer column, so 80px of it is set in two columns of 40px there
+  // and the 40px left in two of 20px at the next outer column's top. The
+  // row after a spanner went on past the outer column's foot uncut
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;' +
+      'height:100px"><div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:60px"></div>' +
+      '<div id="g" style="height:120px"></div></div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'g') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]),
+    [
+      [0, 60, 25, 40],
+      [25, 60, 25, 40],
+      [50, 0, 25, 20],
+      [75, 0, 25, 20],
+    ],
+  );
+});
+
 test('what is positioned after a spanner in a block it breaks stands where that row of columns starts', async () => {
   // the block is in the strip as its first row has it, and the box out of
   // the flow in its second row stood from where that row had the block:
@@ -1659,6 +1841,42 @@ metric(
     );
   },
 );
+
+test('what overflows a positioned box past its containing block in the columns hangs out of a column whole where it cannot break, and what follows starts the next', async () => {
+  // WPT's css-break/tall-content-inside-constrained-block-004: a box
+  // positioned in a block 25px tall at the first column's foot, holding
+  // two boxes that cannot break, 50px and 100px. What it holds past the
+  // block is overflow: the first stays in the first column, hanging out of
+  // it, the second starts the second column, and the box, which its
+  // content sets the height of, ends there
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;column-fill:auto;height:75px;' +
+      'width:100px"><div style="height:50px"></div>' +
+      '<div style="position:relative;height:25px">' +
+      '<div id="a" style="position:absolute;width:100%">' +
+      '<div id="c1" style="contain:size;height:50px"></div>' +
+      '<div id="c2" style="contain:size;height:100px"></div></div></div></div>',
+  );
+  const el = view(node);
+  const c1 = boxOf(el, 'c1');
+  const c2 = boxOf(el, 'c2');
+  assert.deepStrictEqual(
+    [c1.x, c1.y, c1.height, c2.x, c2.y, c2.height],
+    [0, 50, 50, 50, 0, 100],
+  );
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(boxOf(el, 'a') as never) ?? []).map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 50, 25],
+      [50, 0, 75],
+    ],
+  );
+});
 
 test('an absolutely positioned box whose containing block is broken across columns is laid out unbroken and cut into them, and sees an anchor in them unbroken', async () => {
   // CSS Fragmentation 3; CSS Anchor Positioning 1, 2: a box inside the
