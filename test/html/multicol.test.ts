@@ -203,6 +203,36 @@ test('what a box the columns cut holds past its last piece is clipped in each co
   }
 });
 
+test('what is positioned in a box that clips down the columns holds no columns past it, and draws no rule in them', async () => {
+  // WPT's css-break/overflow-clip-024: an \`overflow: clip\` multicol box
+  // two columns of 100px tall around a box positioned 4600px tall. What
+  // the box holds past the clip is cut away, so the outer columns it would
+  // run on into are none: held for it, the outer container drew its red
+  // rule down the gaps between them, to the right of its own box
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;' +
+      'column-rule:solid #ff0000;width:100px;height:100px">' +
+      '<div style="columns:2;column-fill:auto;position:relative;' +
+      'overflow:clip;height:200px"><div style="position:absolute;width:100%">' +
+      '<div style="height:400px"></div><div style="height:200px"></div>' +
+      '<div style="break-before:column;height:4000px"></div></div></div></div>',
+    400,
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  const strip = await pixelsIn(result.ctx, {
+    x: abs.x + 100,
+    y: abs.y + 50,
+    width: 250,
+    height: 1,
+  });
+  let red = 0;
+  for (let i = 0; i < strip.length; i += 4) {
+    if (strip[i] === 255 && strip[i + 1] === 0) red += 1;
+  }
+  assert.strictEqual(red, 0, 'no rule past the container');
+});
+
 test('column-rule is drawn down the gaps between the columns that hold something', async () => {
   // two columns of 80px, 40px apart: the rule on the gap's middle, 300,
   // as tall as the columns
