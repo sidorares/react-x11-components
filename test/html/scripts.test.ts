@@ -23852,6 +23852,22 @@ test('an <object> or <embed> in a media element, or in an <object> that shows wh
   assert.deepEqual([...asked].sort(), wanted);
 });
 
+test("a window's child frames are in the order their frames were put in, not in tree order", async () => {
+  // every browser has them so (WPT's indexed-browsing-contexts-01)
+  const doc = await hostedFrames(
+    '<p id="out"></p>' +
+      '<table id="t"><tr><td><iframe id="a"></iframe></td></tr><iframe id="b"></iframe></table>' +
+      '<script>onload = function () {' +
+      '  var c = document.createElement("iframe"); c.id = "c";' +
+      '  document.body.insertBefore(c, document.getElementById("t"));' +
+      '  var r = []; for (var i = 0; i < window.length; i++) r.push(window[i].frameElement.id);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};</script>',
+    {},
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), 'a|b|c'));
+});
+
 test('an <object> whose data is no URL hears error and no load', async () => {
   const doc = await hostedFrames(
     '<p id="out">-</p><script>var o = document.createElement("object");' +

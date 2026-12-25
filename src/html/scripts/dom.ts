@@ -600,6 +600,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'frameOrders',
     'framePending',
     'scriptsSandboxed',
     'refreshSandboxed',
@@ -40208,7 +40209,18 @@ export function installDom(
   /** The frames of a list that hold a navigable: all of them, but those
    *  whose post-connection steps have yet to run (`holdsNavigable`). */
   const navigableFrames = (list: Any): Any[] => {
-    const all: Any[] = Array.from(list);
+    let all: Any[] = Array.from(list);
+    // in the order their frames were put in, as browsers have them
+    // (`frameInserted`), not in tree order
+    if (all.length > 1) {
+      const orders = String(
+        call('frameOrders', all.map((f) => f._id).join(',')),
+      )
+        .split(',')
+        .map(Number);
+      const at = new Map(all.map((f, i) => [f, orders[i]]));
+      all = all.slice().sort((x, y) => at.get(x)! - at.get(y)!);
+    }
     if (call('framePending', 0) !== true) return all;
     const out: Any[] = [];
     for (const frame of all) {
