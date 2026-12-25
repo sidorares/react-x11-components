@@ -23754,6 +23754,23 @@ test('an <object> or <embed> in a media element, or in an <object> that shows wh
   assert.deepEqual([...asked].sort(), wanted);
 });
 
+test("an <object> showing its fallback has no window, and one's window keeps the name it was made with", async () => {
+  // HTML 4.8.7 (WPT's object-attributes)
+  const doc = await hostedFrames(
+    '<p id="out"></p>' +
+      '<object id="a" data="shown.html" name="o"></object>' +
+      '<object id="b" data="missing.html"></object>' +
+      '<script>onload = function () {' +
+      '  var a = document.getElementById("a"), b = document.getElementById("b");' +
+      '  var r = [a.contentWindow !== null, b.contentWindow === null, a.contentWindow.name];' +
+      '  a.setAttribute("name", "o1"); r.push(a.contentWindow.name);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};</script>',
+    { 'shown.html': '<p>shown</p>' },
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), 'true|true|o|o'));
+});
+
 test('an <object> whose data is no URL hears error and no load', async () => {
   const doc = await hostedFrames(
     '<p id="out">-</p><script>var o = document.createElement("object");' +
