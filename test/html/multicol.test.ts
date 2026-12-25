@@ -2383,6 +2383,51 @@ test('what a box of no height holds past its bottom takes no part in where the c
   );
 });
 
+test('an item of a column flex box of no height grows to hold what it holds where the columns break it', async () => {
+  // WPT's css-break/flexbox/single-line-column-flex-fragmentation-054: an
+  // item that flexes to 10px around 50px and 100px that cannot break, in
+  // two columns of 100px, grows to hold them: the 100px goes on into the
+  // second column, and the item with it. It stayed 10px, and what it held
+  // was overflow that made no break
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-gap:0">' +
+      '<div style="display:flex;flex-direction:column">' +
+      '<div id="i" style="flex-basis:10px;min-height:10px">' +
+      '<div style="contain:size;width:50px;height:50px"></div>' +
+      '<div id="b" style="contain:size;width:50px;height:100px"></div>' +
+      '</div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'i') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 0, 100],
+      [50, 0, 100],
+    ],
+  );
+  assert.deepStrictEqual([boxOf(el, 'b').x, boxOf(el, 'b').y], [50, 0]);
+  // and to its children's boxes, not what they let overflow: a box of no
+  // height in it around 100px adds nothing, so the item after it, 40px,
+  // starts where the second 60px child ends, at the second column's 60px
+  // (WPT's single-line-column-flex-fragmentation-072)
+  const { node: other } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="width:100px;height:100px;columns:2;column-gap:0;' +
+      'column-fill:auto"><div style="display:flex;flex-direction:column">' +
+      '<div><div style="height:60px;break-inside:avoid"></div>' +
+      '<div style="height:60px;break-inside:avoid"></div>' +
+      '<div style="height:0"><div style="height:100px"></div></div></div>' +
+      '<div id="n" style="height:40px"></div></div></div>',
+  );
+  const next = boxOf(view(other), 'n');
+  assert.deepStrictEqual([next.x, next.y], [50, 60]);
+});
+
 test('what overflows a flex item is cut into the columns it reaches, and makes no break', async () => {
   // single-line-row-flex-fragmentation-002: an item 10px tall whose content
   // runs 190px past it, in a flex box of a height of its own. The content

@@ -621,7 +621,8 @@ function gather(
   // and grow it where a break pushes something of theirs on (WPT's
   // css-break/flexbox/multi-line-row-flex-fragmentation-008)
   if (!box.style.columns && box.parent?.kind === 'flex') {
-    clip = Math.min(clip, box.y + box.height);
+    if (growsInColumns(box)) growToContent(box);
+    else clip = Math.min(clip, box.y + box.height);
   }
   // and what one leaf runs on out of a block of a height of its own, over
   // the box after the block in its flow: the flow goes on from the block's
@@ -5144,6 +5145,58 @@ function heightOwn(box: Box): boolean {
     box.style.boxDecorationBreak !== 'clone' &&
     !box.style.columns
   );
+}
+
+/**
+ * Whether an item of a flex box of columns grows to hold what it holds
+ * where the columns break it: one of no height of its own, in a flex box
+ * of none, whose flexing left it shorter than its content, as Blink
+ * expands an item of an indefinite size (WPT's css-break/flexbox/
+ * single-line-column-flex-fragmentation-054: \`flex-basis: 10px;
+ * min-height: 10px` around 150px).
+ */
+function growsInColumns(box: Box): boolean {
+  const parent = box.parent!;
+  return (
+    flexColumns(parent) &&
+    !heightOwn(box) &&
+    box.style.height === AUTO &&
+    !box.style.heightSize &&
+    box.style.maxHeight === 'none' &&
+    parent.style.height === AUTO &&
+    !parent.style.heightSize &&
+    parent.style.maxHeight === 'none'
+  );
+}
+
+/** Grow an item `growsInColumns` to what it holds, moving the items after
+ *  it down by as much and growing its flex box with them. */
+function growToContent(box: Box): void {
+  const parent = box.parent!;
+  // to its children's boxes in its flow, and not what they let overflow,
+  // which is no part of it (WPT's css-break/flexbox/single-line-column-
+  // flex-fragmentation-072)
+  let reach = box.y + box.height;
+  for (const child of box.children) {
+    if (!flows(child) || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    reach = Math.max(
+      reach,
+      child.y + child.height + Math.max(0, child.marginBottom),
+    );
+  }
+  const by = reach - (box.y + box.height);
+  if (!(by > EPS)) return;
+  box.height += by;
+  let after = false;
+  for (const sibling of parent.children) {
+    if (sibling === box) after = true;
+    else if (after && !sibling.outOfFlow) {
+      moveTo(sibling, sibling.x, sibling.y + by);
+    }
+  }
+  parent.height += by;
 }
 
 /** Whether a box is a flex box of columns. */
