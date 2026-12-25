@@ -16679,6 +16679,7 @@ export class HtmlViewNode extends Node {
     // box it is in, which take it in
     for (const box of resizedBoxes) forgetLayout(box);
     this._resizedInPlace = resizedBoxes;
+    let shrunk: Set<Box> | null = null;
     for (const [box, style] of restyled) {
       const was = box.style;
       box.style = style;
@@ -16697,6 +16698,11 @@ export class HtmlViewNode extends Node {
         style.motion !== was.motion
       ) {
         forgetExtentsAround(box);
+        // and a scroll container it reached past may be scrolled past
+        // where what it holds ends now: clamped once the restyle is done
+        for (let at = box.parent; at; at = at.parent) {
+          if (isScroller(at)) (shrunk ??= new Set()).add(at);
+        }
       }
       if (kept) this._restyledSprites(box, was, style);
       // a box turned into the plane or out of it is a still part to offer
@@ -16868,6 +16874,11 @@ export class HtmlViewNode extends Node {
     // `position-visibility` keeps to it (CSS Anchor Positioning 1, 5.4)
     if (tree.anchors) this._revisit(tree, inks);
     this._repaintInk(inks);
+    // a scroll offset what it holds no longer reaches is kept within it
+    // (CSSOM View 7): a transform that took a box back in shrinks the
+    // scrollable overflow with no layout to clamp it (WPT's scroll-clamp-
+    // after-transform-shrinks-overflow)
+    if (shrunk) this._clampScrolls(shrunk);
     // a snap area's alignment, or its container's type, that changed
     // without a layout: what a container was snapped to may be no snap
     // position now (CSS Scroll Snap 1, 5.4)
@@ -25849,6 +25860,23 @@ export class HtmlViewNode extends Node {
    * scrollport repainted, and what is mounted beside the document told
    * where its element went. Answers where it came to.
    */
+  /** Each scroll container scrolled past how far it can go now, scrolled
+   *  back to as far as it can (`scrollContent` clamps). */
+  private _clampScrolls(boxes: ReadonlySet<Box>): void {
+    const s = this._scale;
+    for (const box of boxes) {
+      if (!box.el) continue;
+      const state = scrollStateOf(box);
+      if (
+        state.x <= maxScroll(state, 'x') &&
+        state.y <= maxScroll(state, 'y')
+      ) {
+        continue;
+      }
+      this._scrollBox(box, state.x / s, state.y / s);
+    }
+  }
+
   private _scrollBox(box: Box, x: number, y: number): ScrollOffset {
     this._geometry += 1;
     this._scrollBumps += 1;
