@@ -6604,6 +6604,21 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   );
 });
 
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('queueMicrotask is a TypeError for what is no function, where it failed later, as an uncaught error in the task after', async () => {
   // and a service worker whose script did that at evaluation was no worker
   const doc = await hosted(

@@ -70476,13 +70476,15 @@ export function installDom(
     if (own?.reportError) own.reportError(error);
     else report(error);
   });
-  define('alert', (message?: Any) =>
+  // undefined, whatever the log answers (HTML 8.8.1): a sandboxed frame
+  // posts what it comes to (WPT's iframe_sandbox_block_modals-1)
+  define('alert', (message?: Any) => {
     bridge(
       'log',
       'info',
       `alert: ${message === undefined ? '' : str(message)}`,
-    ),
-  );
+    );
+  });
   define('confirm', (message?: Any) => {
     bridge(
       'log',
