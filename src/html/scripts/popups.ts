@@ -489,10 +489,12 @@ export class WindowSlot {
   left(runner: ScriptRunner): void {
     if (this.runner !== runner) return;
     this.runner = null;
+    // the other windows go on reaching the window it had, as a WindowProxy
+    // does until the next document's window takes its place (HTML 7.2.3,
+    // [[Window]]), which `_linkWith` does as that document comes: a window
+    // a COOP switch takes to another group never has one, and its opener
+    // still reads the document it left (WPT's coop-csp-sandbox-navigate)
     this._unlinked();
-    for (const other of this.group.slots) {
-      if (other !== this) other.runner?.engine.unlinkWindow(this.id, false);
-    }
   }
 
   /** The realm the window's `closed` is read in, and every other, is told
