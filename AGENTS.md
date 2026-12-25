@@ -8677,6 +8677,11 @@ closes a way out a DOM binding opens by accident:
   prop and would hold the links its `send` opens a window for. And **a
   window opened so keeps its flags in its slot** (`startWindow`), which every
   document it shows is given, the second as much as the first.
+- **A document sandboxed from scripts sends no window to a `javascript:` URL**
+  (`scriptsSandboxed`, asked as a link is followed): the window opens at
+  `about:blank`, though its flags, escaped with `allow-popups-to-escape-sandbox`,
+  would let it run the script. **Anything new that sends a window to a URL a
+  document gave asks the same of that document**, not of the realm that runs it.
 - **What a document loads is asked for as that document's** (`ResourceAsker`:
   `client`, `opaqueOrigin`). A frame's `<Html>` marks its `client`, and every
   `<Html>` with `_sandbox` its `opaqueOrigin`, which `HtmlNetwork` sends
