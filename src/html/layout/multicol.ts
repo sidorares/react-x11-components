@@ -50,7 +50,7 @@ import {
   forgetOwnLayout,
   moveTo,
 } from './block.js';
-import { rowSubgrid } from './css-grid.js';
+import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
@@ -171,6 +171,9 @@ interface Parallel {
   top: number;
   bottom: number;
   lanes: Unit[][];
+  /** Whether each lane is items one under another, a line of a column
+   *  flex box or a lane of grid lanes down the page (`laneSets`). */
+  lines?: true;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -1036,7 +1039,15 @@ function gather(
     const lead = flexRoom(into, unitsFrom, box);
     if (lead && first) first = lead;
   }
-  if (laning) laneSets(itemsAt, into, lined, areas);
+  // — and grid lanes down the page, whose items stand one under another
+  // in each lane, which they break in as one (WPT's css-break/grid/
+  // grid-lanes/column-early-breaks-001)
+  // — each item in one lane, or the lanes are not a column's each
+  const stacked =
+    box.style.gridLanes &&
+    !lanesAreRows(box.style) &&
+    itemsAt.every(([b]) => Math.abs(b.width - itemsAt[0][0].width) < EPS);
+  if (laning) laneSets(itemsAt, into, lined || stacked, areas);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
@@ -1127,10 +1138,14 @@ function laneSets(
     if (!flows(box) || to <= from) continue;
     // an item a break is forced or avoided before or after has the rows
     // go as their units do, where `fill` weighs those rules
+    // — but for one a break is only avoided before or after in a grid's
+    // lanes, which its lane weighs itself (`laneFill`; WPT's css-break/
+    // grid/grid-lanes/column-early-breaks-001)
     const rules = box.style.passive;
+    const lanesOwn = box.parent?.style.gridLanes ?? false;
     for (const side of ['break-before', 'break-after'] as const) {
       const v = rules[side];
-      if (v !== undefined && v !== 'auto') return;
+      if (v !== undefined && v !== 'auto' && !(lanesOwn && avoids(v))) return;
     }
     // and so does one whose content starts with a forced break, which is
     // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
@@ -1168,6 +1183,7 @@ function laneSets(
       bottom: end,
       lanes,
       stretched: lanes.map(() => false),
+      lines: true,
     });
     return;
   }
@@ -1875,6 +1891,21 @@ function fill(
             if (j > 0 && j < kk && !force.has(run[j])) {
               return { own, column, top, bottom, instead: run[j] };
             }
+          }
+        }
+        // a break avoided before it goes before the unit ahead of it in
+        // its lane instead, where that is in this column after something
+        // (CSS Fragmentation 3, 4.4)
+        if (unit.avoid && n > 0) {
+          const ahead = sorted[n - 1];
+          const at = own.get(ahead);
+          if (
+            at &&
+            at.first === column &&
+            !force.has(ahead) &&
+            (n > 1 || column > k || before)
+          ) {
+            return { own, column, top, bottom, instead: ahead };
           }
         }
         on(unit.top);
@@ -4443,6 +4474,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   const stretched =
     laned !== undefined &&
     gathered.boxes.get(box)?.sliced !== false &&
+    // an item of grid lanes down the page, one under another in its lane,
+    // with a height of its own is as tall as it is, which nothing
+    // stretches to where its row ends
+    !(
+      laned.set.lines &&
+      box.parent?.style.gridLanes &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
     box.y + box.height >= laned.set.bottom - EPS;
   if (stretched) last = Math.max(last, laned.end);
   if (span && first === last && !gathered.loose.has(box)) {

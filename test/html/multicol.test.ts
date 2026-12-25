@@ -2587,6 +2587,38 @@ test('an item too tall to keep whole starts a column, and the row it is in goes 
   assert.deepStrictEqual(at(el, 'p', 'm').slice(0, 2), [160, 40]);
 });
 
+test('items one under another in a lane of grid lanes break in it as one, a break avoided before one going before the one ahead', async () => {
+  // grid-lanes/column-early-breaks-001: in the first of two lanes, a box
+  // 20px tall, a blue one 40px and an orange one 60px that a break is
+  // avoided before; in the second, a purple one 150px. Orange does not fit
+  // the first column and the break before it is avoided, so it goes
+  // before blue, and both start the second column. Purple breaks on its
+  // own account, 100px and 50px. Each item was a lane of its own, which
+  // the break rule turned off: blue stayed, and purple was cut 100px,
+  // 100px and 30px
+  const { node } = await render(
+    '<style>body{margin:0}.m{columns:2;column-gap:0;column-fill:auto;' +
+      'width:80px;height:100px}.m>div>div{break-inside:avoid}</style>' +
+      '<div class="m" id="m"><div style="display:grid-lanes;' +
+      'grid-template-columns:repeat(2,20px);width:40px">' +
+      '<div style="grid-column:1;height:20px"></div>' +
+      '<div id="b" style="grid-column:1;height:40px"></div>' +
+      '<div id="o" style="grid-column:1;height:60px;break-before:avoid"></div>' +
+      '<div id="p" style="grid-column:2;height:150px"></div></div></div>',
+    300,
+  );
+  const el = view(node);
+  assert.deepStrictEqual(at(el, 'b', 'm').slice(0, 2), [40, 0]);
+  assert.deepStrictEqual(at(el, 'o', 'm').slice(0, 2), [40, 40]);
+  assert.deepStrictEqual(
+    piecesAt(el, 'p', 'm').map((p) => [p[0], p[1], p[3]]),
+    [
+      [20, 0, 100],
+      [60, 0, 50],
+    ],
+  );
+});
+
 test("a subgrid's items are broken in their parent's rows, each on its own account", async () => {
   // subgrid-gap-decorations-fragmentation-007: rows of 20px 10px apart in
   // columns 72px tall, the subgrid in rows 2 to 4; its row 60px down is
