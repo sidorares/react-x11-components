@@ -2057,6 +2057,24 @@ test("an HTML element made with a prefix has its local name's interface, and a t
   );
 });
 
+test("an element HTML parsing makes of a name SVG has too, outside a drawing, is HTML's", async () => {
+  // a cell closed from inside a drawing's integration point ends the drawing
+  // (html5lib's pending-spec-changes and webkit01)
+  const doc = await hosted(
+    '<p id="out"></p><table><tr><td><svg><desc><td></desc><circle id="c"></table><script>' +
+      'var c = document.getElementById("c"), r = [c.namespaceURI, c instanceof HTMLUnknownElement, c.parentNode.localName];' +
+      'var p = new DOMParser().parseFromString("<circle>", "text/html").querySelector("circle");' +
+      'r.push(p.namespaceURI);' +
+      'r.push(document.createElementNS("http://www.w3.org/2000/svg", "circle") instanceof SVGCircleElement);' +
+      'document.getElementById("out").textContent = r.join(" ");</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'http://www.w3.org/1999/xhtml true td http://www.w3.org/1999/xhtml true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an attribute the parser adjusts on SVG is in its namespace, with its prefix and local name', async () => {
   const doc = await hosted(
     '<!doctype html><svg xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b"><use xlink:href="#t"/></svg>' +
