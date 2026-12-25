@@ -18522,6 +18522,30 @@ test("an intercepted traversal's popstate comes in a task of its own, after the 
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
 });
 
+test("an intercepted traversal's popstate comes before a task its handler queues", async () => {
+  // the step's task is queued before the handlers run (WPT's
+  // precommitHandler-traverse)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  history.pushState(1, "", "#a"); history.pushState(2, "", "#b");' +
+      '  var popped = false; onpopstate = function () { popped = true; };' +
+      '  var seen;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ handler: async function () {' +
+      '    await new Promise(function (go) { setTimeout(go, 0); }); seen = popped;' +
+      '  } }); };' +
+      '  await navigation.back().finished;' +
+      '  document.getElementById("out").textContent = String(seen);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {
   const doc = await hosted(
     '<p id="out"></p><button id="a">a</button><button id="b">b</button><script>' +
