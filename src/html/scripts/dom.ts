@@ -15834,7 +15834,8 @@ export function installDom(
         focusedIn(doc) === this &&
         this.namespaceURI === HTML_NS &&
         (this.localName === 'textarea' ||
-          (this.localName === 'input' && TYPED_INPUTS.has(this.type))) &&
+          (this.localName === 'input' &&
+            TYPED_INPUTS.has((this as Any).type))) &&
         this.parentNode
       ) {
         // the user agent's own, which focuses no editing host it lands in,
