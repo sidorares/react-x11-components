@@ -22452,6 +22452,20 @@ metric(
   },
 );
 
+test('a block an inline box was broken around has that box for its offsetParent, where it is positioned', async () => {
+  // the tree has the block beside the inline box's pieces, and it is in
+  // the box (WPT's cssom-view/offsetParent-block-in-inline); a static one
+  // is passed over to the body
+  const doc = await hosted(
+    '<span id="rel" style="position: relative"><div id="a"></div></span>' +
+      '<span><div id="b"></div></span><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = ["a", "b"].map(function (id) {' +
+      '  var p = document.getElementById(id).offsetParent; return p && (p.id || p.tagName); }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'rel BODY');
+});
+
 test('checkVisibility asks whether an element has a box, and where told to, its opacity up the flat tree and its own visibility', async () => {
   // what Chrome answers of the same elements (CSSOM View 6.1), with no
   // options, checkOpacity, checkVisibilityCSS, and the newer names of both
