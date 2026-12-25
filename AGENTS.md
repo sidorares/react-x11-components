@@ -3911,7 +3911,9 @@ before the page does, as in every browser, and one below holds nothing; sent
 on while in view, it was loaded at once, and a frame scrolled away in the same
 task went where it was sent eagerly. **Anything new that sends a frame
 somewhere goes through `_loadFrame`**, which asks first, and what a
-`location` sends it to is no attribute's and does not wait. And a frame's
+`location` sends it to is no attribute's and does not wait, but for a
+reload of the `about:blank` it waits in, which leaves the wait as it is
+(`frameNavigate`), as every engine has it. And a frame's
 document with no realm of its own has a view of its own, which the page's
 cannot speak for, so its frames load as they did.
 
