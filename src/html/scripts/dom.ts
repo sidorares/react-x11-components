@@ -60341,6 +60341,15 @@ export function installDom(
       // each handler, then what the navigation does after them — a
       // traversal's `popstate` (HTML, "update document for history step
       // application") — then the end of all of them (`navigatesuccess`)
+      // an intercepted traversal's in a task of its own, after the method's
+      // `finished` has settled where no handler holds it: HTML queues
+      // "update document for history step application" after the
+      // `navigate` event (WPT's intercept-popstate-no-handler). Queued
+      // before a handler runs, so it comes before a task a handler queues
+      // (WPT's precommitHandler-traverse)
+      const queued =
+        !!after && event._intercepted && params.type === 'traverse';
+      if (queued) setTimer(after as () => void, 0, [], false);
       const results: Any[] = [];
       for (const handler of event._intercepts) {
         try {
@@ -60349,13 +60358,7 @@ export function installDom(
           results.push(Promise.reject(error));
         }
       }
-      // an intercepted traversal's in a task of its own, after the method's
-      // `finished` has settled where no handler holds it: HTML queues
-      // "update document for history step application" after the
-      // `navigate` event (WPT's intercept-popstate-no-handler)
-      if (after && event._intercepted && params.type === 'traverse') {
-        setTimer(after, 0, [], false);
-      } else after?.();
+      if (!queued) after?.();
       waitForAll(
         results,
         () => {
