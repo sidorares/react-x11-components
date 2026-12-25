@@ -1526,6 +1526,44 @@ test('a frame may be sent to the address of the document it is in once, and no d
   );
 });
 
+test("a frame's window and its child's have no parent once the frame is taken out, and keep none once it is put back", async () => {
+  // HTML 7.3.3: the frame's navigable is destroyed, and putting it back makes
+  // a new one, with a new WindowProxy (WPT's window-parent-null)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = [], f = document.createElement("iframe"), f2;' +
+      'function nest() {' +
+      '  f.removeEventListener("load", nest);' +
+      '  f2 = f.contentDocument.createElement("iframe"); f2.src = "b.html";' +
+      '  f2.addEventListener("load", go); f.contentDocument.body.appendChild(f2);' +
+      '}' +
+      'function go() {' +
+      '  f2.removeEventListener("load", go);' +
+      '  var w = f.contentWindow, w2 = f2.contentWindow;' +
+      '  r.push(w.parent === window, w2.parent === w);' +
+      '  document.body.removeChild(f);' +
+      '  r.push(w.parent, w2.parent, w2.top);' +
+      '  f.addEventListener("load", function () {' +
+      '    r.push(f.contentWindow.parent === window, w.parent, w2.parent, w2.top);' +
+      "    document.getElementById('out').textContent = r.join('|');" +
+      '  });' +
+      '  document.body.appendChild(f);' +
+      '}' +
+      'f.addEventListener("load", nest); document.body.appendChild(f);' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    // `join` writes each `null` as nothing
+    'true|true||||true|||',
+    logs.join('\n'),
+  );
+});
+
 test("a window held across its frame's removal is still the window of the document it had", async () => {
   // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
   // window it was (WPT's the-window-object/document-attribute.window)
@@ -2409,6 +2447,33 @@ test("document.open() sets a frame document's URL to the entry document's, its f
     await settled(doc, 'out', (t) => t !== ''),
     PAGE,
     doc.logs.join('\n'),
+  );
+});
+
+test("document.open() of a frame realm's own document, called by the page's code, sets its URL to the page's", async () => {
+  // HTML 8.4.2, step 12: the entry document is the page's, whose code
+  // called the frame's function (WPT's url-entry-document-sync-call.window)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="f.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var before = f.contentDocument.URL.split("/").pop();' +
+      '  f.contentWindow.callOpen();' +
+      "  document.getElementById('out').textContent = [before, f.contentDocument.URL === document.URL, f.contentWindow.location.href === document.URL].join('|');" +
+      '};' +
+      '</script>',
+    {
+      'f.html':
+        '<script>window.callOpen = function () { document.open(); document.close(); };</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'f.html|true|true',
+    logs.join('\n'),
   );
 });
 
@@ -6585,6 +6650,21 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'AbortError TypeError TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
     doc.logs.join('\n'),
   );
 });
@@ -25629,6 +25709,23 @@ test('a key typed in an editing host the page focused is an edit of it at the se
   );
 });
 
+test('a text field focused collapses the selection to just before it, a button leaves it, and an editing host takes the caret in its first text', async () => {
+  const doc = await hosted(
+    '<div id="box"><button id="b">b</button><input id="t"><div id="ed" contenteditable>foo</div></div><p id="out"></p>',
+  );
+  doc.run(
+    'var box = document.getElementById("box"), s = getSelection(), r = [];' +
+      's.collapse(box, 0);' +
+      'document.getElementById("b").focus(); r.push((s.anchorNode === box) + ":" + s.anchorOffset);' +
+      'document.getElementById("t").focus(); r.push((s.anchorNode === box) + ":" + s.anchorOffset);' +
+      'var ed = document.getElementById("ed"); ed.focus(); r.push((s.anchorNode === ed.firstChild) + ":" + s.anchorOffset);' +
+      'document.getElementById("out").textContent = r.join("|");',
+  );
+  await settle();
+  // before the field: its index among the div's children, past the button
+  assert.equal(doc.text('out'), 'true:0|true:1|true:0');
+});
+
 test('a host the page took every range from edits nothing on a key, and a focus puts the caret back in it', async () => {
   const doc = await hosted(
     '<div id="ed" contenteditable>ab</div><p id="out"></p><script>' +
@@ -25647,7 +25744,7 @@ test('a host the page took every range from edits nothing on a key, and a focus 
   assert.equal(doc.text('ed'), 'ab');
   doc.run(
     'ed.blur(); ed.focus(); var s = getSelection();' +
-      'log("again:" + s.rangeCount + ":" + (s.anchorNode === ed) + ":" + s.anchorOffset);',
+      'log("again:" + s.rangeCount + ":" + (s.anchorNode === ed.firstChild) + ":" + s.anchorOffset);',
   );
   await settle();
   await act(async () => fireEvent.char('x'));
@@ -27914,6 +28011,19 @@ test('window.resizeTo changes innerWidth at once, fires resize at the next frame
     'true|true|false|true|finished',
     doc.logs.join('\n'),
   );
+});
+
+test('window.resizeTo and resizeBy keep the window a pixel at least, whatever they are asked', async () => {
+  // CSSOM View lets a browser keep a window from getting too small, and
+  // every browser keeps it positive (WPT's resizeTo-negative)
+  const doc = await hosted(
+    '<!DOCTYPE html><html><body><p id="out"></p><script>' +
+      'resizeTo(-1, -1); var r = [innerWidth, innerHeight, outerWidth, outerHeight];' +
+      'resizeTo(300, 200); resizeBy(-500, -500); r.push(innerWidth, innerHeight);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1|1|1|1|1');
 });
 
 test("waitUntil holds a view transition's finished until its promise settles, and a removed frame's transition is skipped as it is made", async () => {

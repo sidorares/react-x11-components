@@ -6449,6 +6449,12 @@ each styled all of the page again. Six things are load-bearing:
   has it for every document's window: the `load` told again reached the
   `onload` the page set for the document it replaced, which wrote it again
   (WPT's reload_document_open_write).
+  Its URL is the entry document's where another realm's code opened it
+  (`openEntryUrl`, HTML 8.4.2, step 12): the window around it, by
+  `openAllowed`'s rule. **Anything new that asks whose code reached into
+  this realm goes by that rule**; a callback of the page's that this realm's
+  timer runs is this realm's to it, which is what is left of
+  url-entry-document.window.
 
 **The parser constructs a custom element its page defined as it meets the
 start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
@@ -10416,9 +10422,12 @@ not before. Three things are load-bearing:
   or a frame** (`_watchSeats`, `incumbentEngine`). **Anything new that asks
   a frame's document of a frame that may be out of the document asks
   `holdsNavigable` in the realm**, which is also what a window's `parent`
-  and `top` go by. The realm's window proxies are by frame and not by
-  navigable, so a window held across a move is the new document's: the
-  engines hand out a new one.
+  and `top` go by. **A window proxy, and the window a frame's documents
+  share, are of the frame's navigable** (`frameNavigable`, which
+  `_discardNavigable` counts): a frame put back hands out a new proxy and a
+  new window, and the ones a page held stay the window they were, with no
+  parent and no top. Kept by the frame alone, a window held across a move
+  was the new document's.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
