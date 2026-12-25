@@ -157,7 +157,12 @@ import {
   translationOf,
   ownBackShown,
 } from './layout/block.js';
-import { clipShifts, containingParent, REPEATED } from './layout/multicol.js';
+import {
+  clipShifts,
+  containingParent,
+  cutClipColumns,
+  REPEATED,
+} from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
@@ -10766,6 +10771,35 @@ function flowClip(box: Box, options: PaintOptions): ClipEdge | null {
     };
   }
   const clip = clipEdge(box, options);
+  // a box the columns cut that clips only across clips what it holds in
+  // every column it runs on into, a strip its pieces' width in each
+  // (`cutClipColumns`)
+  if (
+    columned.any &&
+    box.style.overflowY === 'visible' &&
+    !clip.radii &&
+    !clip.shape
+  ) {
+    const lefts = cutClipColumns(box);
+    const first = COLUMN_PIECES.get(box)?.[0];
+    if (lefts && first) {
+      const { x, y, h } = clip.rect;
+      const w = Math.min(
+        clip.rect.w,
+        first.width - box.borderLeft - box.borderRight,
+      );
+      const polys = lefts.map((left) => {
+        const l = x + (left - first.x);
+        return [l, y, l + w, y, l + w, y + h, l, y + h];
+      });
+      const right = x + (lefts[lefts.length - 1] - first.x) + w;
+      return {
+        rect: { x, y, w: Math.max(clip.rect.w, right - x), h },
+        radii: null,
+        shape: { polys, rule: 'nonzero' },
+      };
+    }
+  }
   const { w, h } = clip.rect;
   return (w <= 0 || h <= 0) && !holdsAbsolute(box) ? null : clip;
 }
