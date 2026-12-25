@@ -20987,7 +20987,22 @@ export function installDom(
       // last entry it left stands for (`__frameStepped`)
       const self = arrival ? undefined : selfArrivals.get(frame);
       selfArrivals.delete(frame);
-      if (self) {
+      // or a step back to an entry kept apart, which it takes the place of
+      const steppedTo = apartTraversals.get(frame);
+      apartTraversals.delete(frame);
+      const back =
+        steppedTo && forgottenEntries.get(frame)?.includes(steppedTo)
+          ? steppedTo
+          : null;
+      if (back) {
+        steppedBackDocs.add(doc);
+        first.key = back.key;
+        first.state = back.state;
+        first.navState = back.navState;
+        first.scroll = back.scroll;
+        if (back.manual) first.manual = true;
+        first.step = back.step;
+      } else if (self) {
         first.step = unseen?.length
           ? unseen[unseen.length - 1]
           : childStartStep(frame);
@@ -21011,10 +21026,20 @@ export function installDom(
             ? before.slice(0, -1)
             : before;
         first.doc = kept.reduce((most, e) => Math.max(most, e.doc ?? 0), 0) + 1;
-        made.session.entries = [...kept, first];
-        made.session.index = kept.length;
-        if (made.session.arrived) {
-          made.session.arrived.fromIndex = kept.length - 1;
+        const at = back ? kept.indexOf(back) : -1;
+        if (at >= 0) {
+          made.session.entries = [
+            ...kept.slice(0, at),
+            first,
+            ...kept.slice(at + 1),
+          ];
+          made.session.index = at;
+        } else {
+          made.session.entries = [...kept, first];
+          made.session.index = kept.length;
+          if (made.session.arrived) {
+            made.session.arrived.fromIndex = kept.length - 1;
+          }
         }
       }
       made.owner = owner;
@@ -59311,6 +59336,13 @@ export function installDom(
    *  step through the history finds to load, and what the Navigation API
    *  shows none of across the gap (`navEntriesOf`). */
   const forgottenEntries = new WeakMap<object, SessionEntry[]>();
+  /** The entry kept apart that a step sent a frame back to
+   *  (`forgottenEntries`), which the document it brings stands for: its key,
+   *  state, scroll and scroll restoration mode are that entry's. */
+  const apartTraversals = new WeakMap<object, SessionEntry>();
+  /** The documents a step back to an entry kept apart brought, whose
+   *  fragment is scrolled to only where that entry's mode is `auto`. */
+  const steppedBackDocs = new WeakSet<object>();
   /** How a frame whose document runs in a realm of its own sent itself to
    *  another document (`__frameStepped`): a push, whose step and entry the
    *  document it comes to is, or a replace of its last entry. */
@@ -61741,7 +61773,7 @@ export function installDom(
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
     const frames: Any[] = [];
-    const apartSteps: [Any, string][] = [];
+    const apartSteps: [Any, SessionEntry][] = [];
     for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
@@ -61757,7 +61789,7 @@ export function installDom(
             if ((e.step ?? 0) <= step) to = e;
             if ((e.step ?? 0) <= jointStep) now = e;
           }
-          if (to && to !== now && to.url) apartSteps.push([frame, to.url]);
+          if (to && to !== now && to.url) apartSteps.push([frame, to]);
         }
         continue;
       }
@@ -61787,8 +61819,9 @@ export function installDom(
     // them
     for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
-    for (const [frame, url] of apartSteps) {
-      call('frameNavigate', frame._id, url, '', 'traverse');
+    for (const [frame, to] of apartSteps) {
+      apartTraversals.set(frame, to);
+      call('frameNavigate', frame._id, to.url, '', 'traverse');
     }
   };
   /**
@@ -76825,7 +76858,19 @@ export function installDom(
   entry('__fragment', () => {
     const [id, url] = input();
     const doc = wrap(id);
-    if (doc) scrollToFragment(doc, String(url));
+    if (!doc) return true;
+    // one a step back brought into an entry of manual scroll restoration
+    // stays where it is, as it is restored nothing (HTML 7.4.6.3; WPT's
+    // scroll-restoration-fragment-scrolling-cross-origin)
+    const frame = wrap(Number(call('frameElement', doc._id)));
+    const made = frameSessions.get(doc);
+    if (
+      (frame && apartTraversals.get(frame)?.manual) ||
+      (made && steppedBackDocs.has(doc) && currentOf(made.session).manual)
+    ) {
+      return true;
+    }
+    scrollToFragment(doc, String(url));
     return true;
   });
 
