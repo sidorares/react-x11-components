@@ -23912,6 +23912,34 @@ test('an <object> whose data is no URL hears error and no load', async () => {
   assert.equal(doc.text('page', 'out'), '-error');
 });
 
+test("the window's [[PreventExtensions]] answers false, and other objects are frozen and sealed as ever", async () => {
+  // HTML 7.2.3.6 (WPT's windowproxy-prevent-extensions)
+  assert.deepEqual(
+    await reads(
+      '<p>p</p>',
+      'var r = [];' +
+        'for (var f of [Object.preventExtensions, Object.freeze, Object.seal]) {' +
+        '  try { f(window); r.push("no"); } catch (e) { r.push(e instanceof TypeError); } }' +
+        'r.push(Reflect.preventExtensions(window), Object.isExtensible(window));' +
+        'var o = Object.freeze({ a: 1 }); r.push(Object.isFrozen(o), Reflect.preventExtensions({}),' +
+        '  Object.isSealed(Object.seal({})), Reflect.preventExtensions.name, Object.freeze.name);' +
+        'return r',
+    ),
+    [
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      'preventExtensions',
+      'freeze',
+    ],
+  );
+});
+
 test('a frame’s document reads no sheet from a <style> a <math> holds', async () => {
   // what Chromium, Firefox and WebKit each answer
   assert.deepEqual(
