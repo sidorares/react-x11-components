@@ -2866,6 +2866,34 @@ test('a box’s bottom padding goes with its last content, which no break comes 
   );
 });
 
+test('the last line of a box goes on with its end padding where the padding does not fit, rather than the padding hanging out', async () => {
+  // WPT's css-break/break-at-end-container-edge-000: two lines of 50px
+  // and a bottom padding of 50px, in columns of 100px. The padding goes
+  // with the last line, so that line starts the second column. The
+  // padding hung out of the first column under both lines, as it may for
+  // what has nothing before it in its column (multicol-fill-balance-008)
+  const { node } = await render(
+    '<style>body{margin:0}.c{display:inline-block;vertical-align:top;' +
+      'width:100%;height:50px;line-height:50px}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;' +
+      'height:100px;orphans:1;widows:1"><div id="b" style="padding-bottom:50px">' +
+      '<div class="c"></div><div id="l" class="c"></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual([boxOf(el, 'l').x, boxOf(el, 'l').y], [50, 0]);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'b') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 0, 100],
+      [50, 0, 100],
+    ],
+  );
+});
+
 test('a box that clones its edges at a break has them in every column, and they take room', async () => {
   const { node } = await render(
     '<style>body{margin:0}.m{columns:2;column-fill:auto;gap:0;' +

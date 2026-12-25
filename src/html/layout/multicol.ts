@@ -2022,7 +2022,11 @@ function fill(
         // break falls between the two, and one before them gains nothing
         // in the next column (WPT's multicol-fill-balance-008 has them
         // make the columns taller where they are balanced)
-        (bare(i, false) || group.end < group.bottom - EPS))
+        // — where nothing with a height is before it in the column: one
+        // after something goes on with its edges to the next column, as
+        // Blink breaks before the last line rather than in the box's end
+        // padding (WPT's css-break/break-at-end-container-edge-000)
+        bare(i, false))
     ) {
       // first in its column, or after nothing that takes any room, where
       // it stays however tall; or all of it fits but the bottom edge of a
