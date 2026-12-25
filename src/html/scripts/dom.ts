@@ -62170,9 +62170,11 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      const serialized = serializeClone(options.state);
+      // the entry current as it is called, which serializing the state may
+      // navigate from (HTML 7.2.6.4; WPT's reentrancy-on-serialize)
       const entry = currentOf(s);
       const from = apiEntryOf(s, entry);
+      const serialized = serializeClone(options.state);
       entry.navState = serialized;
       persist(s);
       entryChanged(s, null, from);
