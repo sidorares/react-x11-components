@@ -6639,6 +6639,13 @@ function columnsHeightOf(
 }
 
 function columnLimit(box: Box): number {
+  // a flex or grid item stretched to a height it is given has columns that
+  // tall, as one of a height of its own has (CSS Flexbox 9.8, definite
+  // after stretching; WPT's css-multicol/multicol-fill-balance-029)
+  if (specifiedHeight(box) === null) {
+    const given = heightGiven(box);
+    if (given !== null) return Math.max(0, given - box.verticalExtra);
+  }
   const height = box.height;
   finishHeight(box, specifiedHeight(box) === null ? Infinity : 0);
   const limit = box.height - box.verticalExtra;
