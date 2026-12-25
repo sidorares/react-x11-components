@@ -5157,7 +5157,14 @@ export class DomHost {
     if (node instanceof Element) {
       // a namespace the element was made in, where it says one: `~`
       // for none
-      const ns = node.namespace ?? foreignNamespace(node);
+      // and HTML's where it stands in a tree that says so, which an HTML
+      // element of a name SVG has too needs said: the facade takes such a
+      // name with no namespace for SVG's, as one out of every tree is
+      // (html5lib's `<td><svg><desc><td></desc><circle>`)
+      const ns =
+        node.namespace ??
+        foreignNamespace(node) ??
+        (node.parent && !node.name.includes(':') ? XHTML_NS : undefined);
       return ns === undefined
         ? `1|${node.name}`
         : `1|${node.name}\u0000${ns || '~'}`;
