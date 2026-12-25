@@ -1564,6 +1564,19 @@ test('a box in a spanner of a multicol container the columns around it cut is cu
   );
 });
 
+test('a spanner comes up by the negative bottom margin of the spanner before it', async () => {
+  // WPT's css-multicol/spanner-fragmentation-007: a spanner 100px tall
+  // with `margin-bottom: -30px`, then one 130px tall, which starts at 70px.
+  // The two margins came to the larger, 0, and the second started at 100px
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-gap:0;width:100px">' +
+      '<div style="column-span:all;margin-bottom:-30px;height:100px"></div>' +
+      '<div id="s" style="column-span:all;height:130px"></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 's').y, 70);
+});
+
 test('a row of columns after a spanner in a multicol container in the columns around it is cut where those columns end', async () => {
   // WPT's css-multicol/spanner-fragmentation-005 and multicol-nested-017:
   // after a spanner 60px tall, 120px in two inner columns has 40px left of
