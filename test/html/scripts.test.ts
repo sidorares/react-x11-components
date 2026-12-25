@@ -32821,6 +32821,25 @@ test('a refresh pragma a script puts in once its document has loaded runs from t
   );
 });
 
+test("a push on a frame's initial about:blank replaces its entry, which history.length does not count", async () => {
+  // HTML 7.4.4, "URL and history update steps" (WPT's
+  // iframe-src-204-pushState-replaceState)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'window.onload = function () { setTimeout(function () {' +
+      '  var before = history.length;' +
+      '  var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      '  f.contentWindow.history.pushState({}, "", "about:blank#foo");' +
+      '  document.getElementById("out").textContent = [history.length - before, f.contentWindow.location.href].join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {},
+  );
+  await waitFor(() =>
+    assert.equal(text('page', 'out'), '0|about:blank#foo', logs.join('\n')),
+  );
+});
+
 test("a frame in a realm of its own is one with the page's history too: its pushState and the link it follows are each a step `history.length` counts", async () => {
   // WPT's replace-before-load: what the frame's own realm pushes is a step
   // of the traversable above it, whichever realm keeps it

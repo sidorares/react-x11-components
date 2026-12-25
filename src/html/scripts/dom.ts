@@ -20953,6 +20953,7 @@ export function installDom(
         },
         // its initial `about:blank` keeps no entries the API shows
         disabled: () => call('frameInitialBlank', frame._id) === true,
+        initial: () => call('frameInitialBlank', frame._id) === true,
         // a `javascript:` URL's script, with the frame's window and document
         // for its globals, as a script of the frame's runs here
         evaluate: (source) => {
@@ -59093,6 +59094,8 @@ export function installDom(
      *  being fully active (`entriesDisabled`): being its frame's initial
      *  `about:blank`, or of an opaque origin. Absent, false. */
     disabled?(): boolean;
+    /** Whether the document is its navigable's initial `about:blank`. */
+    initial?(): boolean;
     /** Whether the session is a top-level traversable's, where a traversal
      *  in the document can be canceled. Absent, false: a frame's. */
     topLevel?(): boolean;
@@ -61942,6 +61945,9 @@ export function installDom(
     }
     // once the state and the URL are found good, and not before
     if (rateLimited(s)) return;
+    // a push on the initial `about:blank` replaces it (HTML 7.4.4, "URL and
+    // history update steps"; WPT's iframe-src-204-pushState-replaceState)
+    if (mode === 'push' && s.ctx.initial?.()) mode = 'replace';
     // the new entry has no Navigation API state, whichever of the two
     // made it (HTML 7.4.4, "URL and history update steps")
     navigateWith(
@@ -62580,6 +62586,7 @@ export function installDom(
         (documentOrigin() === 'null' &&
           !/^file:/i.test(String(call('location')))) ||
         WINDOWS?.blank() === true,
+      initial: () => WINDOWS?.blank() === true,
       topLevel: () => call('topLevel') === true,
       get target() {
         return windowTarget;
