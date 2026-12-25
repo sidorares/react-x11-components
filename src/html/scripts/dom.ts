@@ -70650,6 +70650,8 @@ export function installDom(
     const running = s.ongoing;
     if (running?.event?._dispatching) running.event.preventDefault();
     abortOngoing(s);
+    // and what its frames are loading, each keeping what it has
+    call('stopFrames', document._id);
     // and the document's fetches: an `XMLHttpRequest` under way hears
     // `abort` in a task of its own, which an `open()` before it takes back
     // (XHR 3.6.6, "handle errors", over Fetch's aborted network error)

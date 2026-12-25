@@ -23899,6 +23899,22 @@ test('an <object> or <embed> in a media element, or in an <object> that shows wh
   assert.deepEqual([...asked].sort(), wanted);
 });
 
+test('window.stop() aborts what a frame is loading, and the frame keeps the document a script wrote into', async () => {
+  // HTML 7.4.2.4, "abort a document and its descendants" (WPT's
+  // iframe-initially-empty-is-updated)
+  const doc = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="empty.html"></iframe><script>' +
+      'window[0].document.body.appendChild(document.createElement("div")).appendChild(document.createTextNode("Hello"));' +
+      'window.stop();' +
+      'setTimeout(function () { var f = document.getElementById("f"); document.getElementById("out").textContent = [String(f.contentWindow.location), f.contentDocument.body.textContent].join("|"); }, 300);' +
+      '</script>',
+    { 'empty.html': '<p>empty</p>' },
+  );
+  await waitFor(() =>
+    assert.equal(doc.text('page', 'out'), 'about:blank|Hello'),
+  );
+});
+
 test('an <object> whose data is no URL hears error and no load', async () => {
   const doc = await hostedFrames(
     '<p id="out">-</p><script>var o = document.createElement("object");' +
