@@ -528,6 +528,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
     'codec',
@@ -21671,6 +21672,16 @@ export function installDom(
         enumerable: true,
       });
     }
+    // its own `status`, which does nothing but keep what is set (HTML 7.2.2.1)
+    let status = '';
+    Object.defineProperty(win, 'status', {
+      get: () => status,
+      set: (v: Any) => {
+        status = str(v);
+      },
+      configurable: true,
+      enumerable: true,
+    });
     // what opened it, where a window of a name sent it here (HTML 7.2.2.2)
     Object.defineProperty(win, 'opener', {
       get: () => frameOpeners.get(frame) ?? null,
@@ -62170,9 +62181,11 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      const serialized = serializeClone(options.state);
+      // the entry current as it is called, which serializing the state may
+      // navigate from (HTML 7.2.6.4; WPT's reentrancy-on-serialize)
       const entry = currentOf(s);
       const from = apiEntryOf(s, entry);
+      const serialized = serializeClone(options.state);
       entry.navState = serialized;
       persist(s);
       entryChanged(s, null, from);
@@ -62646,6 +62659,14 @@ export function installDom(
    *  is where one goes while the document still loads (HTML 7.2.4,
    *  "Location-object navigate"; nothing here has transient activation). */
   const navigateDocument = (url: string, replace: boolean): void => {
+    // a sandboxed frame of this origin's may not send this window anywhere
+    // but as its flags let it (HTML 7.4.2.2, "navigate", step 5)
+    if (call('sandboxRefusesNavigation') === true) {
+      throw new DOMException(
+        `Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '${url}'.`,
+        'SecurityError',
+      );
+    }
     const s = pageSession.session;
     // a document not yet completely loaded replaces, but where a user just
     // acted (HTML 7.2.4, "Location-object navigate")
@@ -70476,13 +70497,15 @@ export function installDom(
     if (own?.reportError) own.reportError(error);
     else report(error);
   });
-  define('alert', (message?: Any) =>
+  // undefined, whatever the log answers (HTML 8.8.1): a sandboxed frame
+  // posts what it comes to (WPT's iframe_sandbox_block_modals-1)
+  define('alert', (message?: Any) => {
     bridge(
       'log',
       'info',
       `alert: ${message === undefined ? '' : str(message)}`,
-    ),
-  );
+    );
+  });
   define('confirm', (message?: Any) => {
     bridge(
       'log',
@@ -70603,8 +70626,11 @@ export function installDom(
    *  step for it, as the snapshot containing block changed size (CSS View
    *  Transitions 1, 7.4 and 7.9, `sizeMoved`). */
   const resizeWindow = (width: number, height: number): void => {
-    const w = Math.max(0, Math.floor(width));
-    const h = Math.max(0, Math.floor(height));
+    // a window too small to show anything is kept at a pixel (CSSOM View,
+    // "resizeTo": the user agent may keep it from getting too small), as
+    // every browser keeps it positive (WPT's resizeTo-negative)
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
     const was = windowSize ?? [viewport().width, viewport().height];
     windowSize = [w, h];
     call('windowResizeTo', w, h);

@@ -1564,6 +1564,30 @@ test("a frame's window and its child's have no parent once the frame is taken ou
   );
 });
 
+test("a frame's window has a status of its own, which keeps what is set and stays once the frame is taken out", async () => {
+  // HTML 7.2.2.1 (WPT's document-domain-removed-iframe)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var w = f.contentWindow, r = [JSON.stringify(w.status)];' +
+      '  w.status = 5; r.push(JSON.stringify(w.status), JSON.stringify(window.status));' +
+      '  f.remove(); r.push(JSON.stringify(w.status));' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '};' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '""|"5"|""|"5"',
+    logs.join('\n'),
+  );
+});
+
 test("a window held across its frame's removal is still the window of the document it had", async () => {
   // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
   // window it was (WPT's the-window-object/document-attribute.window)
@@ -2473,6 +2497,56 @@ test("document.open() of a frame realm's own document, called by the page's code
       (t) => t !== '',
     ),
     'f.html|true|true',
+    logs.join('\n'),
+  );
+});
+
+test("a sandboxed frame of the page's origin may not send the top window anywhere through its location", async () => {
+  // HTML 7.4.2.1, "allowed by sandboxing to navigate": the frame holds the
+  // page's own `location`, whose setter runs in the page's realm (WPT's
+  // iframe_sandbox_navigate_other_frame_popup, the same check)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe sandbox="allow-scripts allow-same-origin" src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      'f.html':
+        '<script>try { top.location.href = "b.html"; parent.postMessage("went", "*"); } catch (e) { parent.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
+    logs.join('\n'),
+  );
+});
+
+test('a sandboxed frame below a frame may not send the top window anywhere', async () => {
+  // HTML 7.4.2.1: its flags hold it whatever its depth (WPT's
+  // sandbox-top-navigation-grandchild-sandboxed)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      // with a script of its own, so a realm of its own between the two
+      'f.html':
+        '<script>var mid = 1;</script><iframe sandbox="allow-scripts" src="g.html"></iframe>',
+      'g.html':
+        '<script>try { top.location.href = "b.html"; top.postMessage("went", "*"); } catch (e) { top.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
     logs.join('\n'),
   );
 });
@@ -6600,6 +6674,43 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'AbortError TypeError TypeError',
+    doc.logs.join('\n'),
+  );
+});
+
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
+    doc.logs.join('\n'),
+  );
+});
+
+test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
+  // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = async function () {' +
+      '  var key = navigation.currentEntry.key, went;' +
+      '  var navigated = new Promise(function (go) { went = go; });' +
+      '  navigation.updateCurrentEntry({ state: { get nav() { navigation.navigate("#elsewhere").finished.then(went); return "nav"; } } });' +
+      '  await navigated;' +
+      '  var there = navigation.currentEntry.getState();' +
+      '  await navigation.traverseTo(key).finished;' +
+      '  document.getElementById("out").textContent = [there === undefined, navigation.currentEntry.getState().nav].join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|nav',
     doc.logs.join('\n'),
   );
 });
@@ -11835,6 +11946,35 @@ test('a resize observer told several targets at once measures each as it would a
   );
   assert.deepEqual(Object.keys(together).sort(), ['a', 'b', 'c', 'd', 'e']);
   assert.deepEqual(together, alone);
+});
+
+test('a scroll container a transition took its overflow back from is scrolled back within it', async () => {
+  // A frame of the transition laid out clamps the offset to how far the
+  // box reached then, and the frames after, restyles in place, clamped
+  // nothing: 218 of a container whose overflow is gone (CSSOM View 7;
+  // css-overflow/scroll-clamp-after-transform-shrinks-overflow)
+  const doc = await hosted(
+    '<style>#c { position: relative; width: 240px; height: 240px; overflow: hidden }' +
+      '#r { height: 240px }' +
+      '#e { position: absolute; top: 0; width: 240px; height: 240px;' +
+      ' transform: translateY(240px); will-change: transform }</style>' +
+      '<div id="c"><div id="r"></div><div id="e"></div></div><p id="out"></p><script>' +
+      'var c = document.getElementById("c"), e = document.getElementById("e");' +
+      'requestAnimationFrame(function () {' +
+      '  c.scrollTop = c.scrollHeight; var at = [c.scrollHeight, c.scrollTop];' +
+      '  requestAnimationFrame(function () {' +
+      '    e.addEventListener("transitionend", function () {' +
+      '      setTimeout(function () {' +
+      '        document.getElementById("out").textContent = at.concat([c.scrollHeight, c.scrollTop]).join("|");' +
+      '      }, 150);' +
+      '    });' +
+      '    e.style.transition = "transform 300ms linear";' +
+      '    e.style.transform = "translateY(0px)";' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '480|240|240|0');
 });
 
 test('a scroll tells a resize observer nothing and a later change of size still is told (a scroll is no change of size)', async () => {
@@ -27946,6 +28086,19 @@ test('window.resizeTo changes innerWidth at once, fires resize at the next frame
     'true|true|false|true|finished',
     doc.logs.join('\n'),
   );
+});
+
+test('window.resizeTo and resizeBy keep the window a pixel at least, whatever they are asked', async () => {
+  // CSSOM View lets a browser keep a window from getting too small, and
+  // every browser keeps it positive (WPT's resizeTo-negative)
+  const doc = await hosted(
+    '<!DOCTYPE html><html><body><p id="out"></p><script>' +
+      'resizeTo(-1, -1); var r = [innerWidth, innerHeight, outerWidth, outerHeight];' +
+      'resizeTo(300, 200); resizeBy(-500, -500); r.push(innerWidth, innerHeight);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1|1|1|1|1');
 });
 
 test("waitUntil holds a view transition's finished until its promise settles, and a removed frame's transition is skipped as it is made", async () => {
