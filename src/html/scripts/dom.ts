@@ -30830,8 +30830,13 @@ export function installDom(
     getSVGDocument(): Any {
       return this.contentDocument;
     }
+    // a navigable only once it is answered a document it shows: none while
+    // it loads, shows its fallback or an image (HTML 4.8.7; WPT's
+    // object-attributes)
     get contentWindow(): Any {
-      return this.hasAttribute('data') && this.isConnected
+      return this.hasAttribute('data') &&
+        this.isConnected &&
+        call('holdsDocument', this._id) === true
         ? frameProxyOf(this)
         : null;
     }
@@ -36348,6 +36353,9 @@ export function installDom(
     _pageShowing = false;
     _hidden = false;
     _unloadCounter = 0;
+    /** The timer of a refresh of no delay it queued and has yet to take,
+     *  which a `document.open()` cancels (`declarativeRefresh`). */
+    _refreshTimer: number | undefined = undefined;
     /** HTML's ignore-opens-during-unload counter, raised on every document
      *  of a tree while any of it unloads or hears `beforeunload`, which
      *  only `open()` reads. */
@@ -37281,7 +37289,16 @@ export function installDom(
         }
         // what its frame was on its way to goes no further (HTML 8.4.2),
         // and a navigation under way stops the document loading (step 11)
-        if (call('openDocument', this._id) === true) stopLoading(this);
+        // and so does a refresh of no delay it queued and has yet to take,
+        // which goes no further (whatwg/html#4003, WPT's abort-refresh-*)
+        const refreshQueued = this._refreshTimer !== undefined;
+        if (refreshQueued) {
+          clearTimer(this._refreshTimer);
+          this._refreshTimer = undefined;
+        }
+        if (call('openDocument', this._id) === true || refreshQueued) {
+          stopLoading(this);
+        }
         // and it is no initial `about:blank` any more (step 10): the next
         // document its frame shows has a window of its own
         if (frame) {
@@ -59978,10 +59995,15 @@ export function installDom(
         params.type = history;
         event.navigationType = history;
       }
+      // serialized whatever it is for, and kept only for a navigation of the
+      // API's own, which has a method tracker to keep it with (Navigation
+      // API, `redirect()`; WPT's precommitHandler-redirect-non-api-navigation)
       if (options?.state !== undefined) {
         const state = serializeClone(options.state);
-        params.navState = state;
-        event.destination._state = state;
+        if (s.ongoing?.tracker) {
+          params.navState = state;
+          event.destination._state = state;
+        }
       }
       params.url = to;
       event.destination.url = to;
@@ -60367,7 +60389,20 @@ export function installDom(
         entryNow = apiEntryOf(s, currentOf(s));
         if (event._intercepted) {
           event._state = 'committed';
-          event._scroller = () => processScroll(s, params.type, params.url);
+          // a traversal restores nothing where the document was scrolled
+          // since it committed: a handler's scroll stands (HTML 7.2.6.9,
+          // "restore scroll position data"; WPT's
+          // after-transition-skips-restore-when-scrolled)
+          const scrolledAt = String(s.ctx.scroll());
+          event._scroller = () => {
+            if (
+              params.type === 'traverse' &&
+              String(s.ctx.scroll()) !== scrolledAt
+            ) {
+              return;
+            }
+            processScroll(s, params.type, params.url);
+          };
         }
         // the method's, then the transition's
         tracker?.commit(entryNow);
@@ -60787,8 +60822,12 @@ export function installDom(
     const refresh = (found: { seconds: number; url: string }): void => {
       doc._refreshing = true;
       if (JAVASCRIPT_URL.test(found.url)) return;
-      setTimer(
+      // one of no delay kept by the document, which a `document.open()`
+      // cancels as a navigation it queued (`open`): a later one is no
+      // navigation yet, and the document goes on loading
+      const timer = setTimer(
         () => {
+          if (doc._refreshTimer === timer) doc._refreshTimer = undefined;
           if (!s.ctx.active() || s.ctx.owner() !== doc) return;
           if (found.url === s.ctx.url()) {
             refreshing = doc;
@@ -60803,6 +60842,7 @@ export function installDom(
         [],
         false,
       );
+      if (found.seconds === 0) doc._refreshTimer = timer;
     };
     // a `Refresh` header the document's response came with, which is read
     // as the document is made and so comes before any `<meta>` of its

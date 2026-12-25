@@ -13293,22 +13293,6 @@ export class DomHost {
     // a frame put in whose post-connection steps have yet to run, which
     // holds no navigable until they do (`_connected`)
     // (0: whether any is)
-    // a document's loading stopped (`window.stop()`): the navigations of its
-    // frames still loading are aborted, and each keeps the document it has
-    // (HTML 7.4.2.4, "abort a document and its descendants"; WPT's
-    // iframe-initially-empty-is-updated)
-    [
-      'stopFrames',
-      function (op, a, b, c, d) {
-        const doc = this._node(Number(a));
-        for (const frame of [...this._framesLoading]) {
-          if (this._ownerOf(frame) !== doc) continue;
-          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
-          this._frameDone(frame);
-        }
-        return null;
-      },
-    ],
     [
       'framePending',
       function (op, a, b, c, d) {
@@ -13329,6 +13313,22 @@ export class DomHost {
           !this._initialBlank.has(doc) &&
           !this._s.mediaTypes.get(doc)?.startsWith('image/')
         );
+      },
+    ],
+    // a document's loading stopped (`window.stop()`): the navigations of its
+    // frames still loading are aborted, and each keeps the document it has
+    // (HTML 7.4.2.4, "abort a document and its descendants"; WPT's
+    // iframe-initially-empty-is-updated)
+    [
+      'stopFrames',
+      function (op, a, b, c, d) {
+        const doc = this._node(Number(a));
+        for (const frame of [...this._framesLoading]) {
+          if (this._ownerOf(frame) !== doc) continue;
+          this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
+          this._frameDone(frame);
+        }
+        return null;
       },
     ],
     // the referrer policy of a document of this tree's, which a frame's
@@ -21554,7 +21554,14 @@ export class DomHost {
           }
           return;
         }
-        if (frame.name === 'object') this._objectShown(frame, 'content');
+        if (frame.name === 'object') {
+          this._objectShown(frame, 'content');
+          // its navigable's name is the element's as the navigable is made,
+          // and a later `name` changes none of it (HTML 4.8.7)
+          if (!this._s.frameNames.has(frame)) {
+            this._s.frameNames.set(frame, frame.attribs.name ?? '');
+          }
+        }
         let doc: Document;
         let scripts = true;
         /** The type a document made to show what is no HTML says it is. */
