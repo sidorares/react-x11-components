@@ -4282,6 +4282,16 @@ test('features read as HTML reads them', () => {
   assert.equal(parseWindowFeatures('noopener=abc').noopener, false);
 });
 
+test('a size of 0 asks for no size, as an absent one does, where a small one is held at 100', () => {
+  // WPT's open-features-non-integer-width and -height, which every browser
+  // passes: a size of 0 is the window an absent one opens
+  assert.equal(parseWindowFeatures('width=0,height=0').width, undefined);
+  assert.equal(parseWindowFeatures('width=0,height=0').height, undefined);
+  assert.equal(parseWindowFeatures('width=1').width, 100);
+  assert.equal(parseWindowFeatures('height=-5').height, 100);
+  assert.equal(parseWindowFeatures('width=/404').width, undefined);
+});
+
 test('a window a page opens takes the focus from it, and gives it back as it closes, to what it had focused', async () => {
   // a browser focuses the window `window.open()` makes: the opener's window
   // and its focused element hear `blur`, and `hasFocus()` is false there,
