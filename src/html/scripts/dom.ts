@@ -38538,9 +38538,26 @@ export function installDom(
      *  document lays it out (CSSOM View 6.2); where it holds no text the
      *  document draws, the box of the element it is in. */
     getClientRects(): Any {
+      // a range collapsed where no text is selects nothing (CSSOM View 6.2):
+      // one at a shadow root, after a boundary point set across trees
+      // collapsed it there (WPT's range-bounding-client-rect-with-shadow-dom);
+      // one collapsed in a text is a caret, which Blink and Gecko measure
+      if (this.collapsed && this.startContainer.nodeType !== 3) {
+        return listMade(DOMRectList, [], null, false, null);
+      }
       const flat = String(call('rangeRects', this._id));
       if (!flat) {
-        return listMade(DOMRectList, [this._elementRect()], null, false, null);
+        // and none where that is no element in the document: a range in a
+        // detached tree, or one at a shadow root, which no element holds
+        // (CSSOM View 6.2; WPT's range-bounding-client-rect-with-shadow-dom)
+        const el = this._rectElement();
+        return listMade(
+          DOMRectList,
+          el ? [el.getBoundingClientRect()] : [],
+          null,
+          false,
+          null,
+        );
       }
       const n = flat.split(',').map(Number);
       const v = viewport();
@@ -38573,10 +38590,12 @@ export function installDom(
       }
       return new DOMRect(left, top, right - left, bottom - top);
     }
-    _elementRect(): Any {
+    /** The element a range that holds no text drawn measures as: the one
+     *  around it, where that is in the document. */
+    _rectElement(): Any {
       let at = this.commonAncestorContainer;
       while (at && !(at instanceof Element)) at = at.parentNode;
-      return at ? at.getBoundingClientRect() : new DOMRect();
+      return at && at.isConnected ? at : null;
     }
     createContextualFragment(html: Any): Any {
       // its one argument is required (Web IDL 3.6.8)
