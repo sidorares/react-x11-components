@@ -4185,9 +4185,46 @@ function moveNested(box: Box, to: Moving): void {
   }
   for (const child of box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
+    // a box in a spanner with nothing in it to break between, which runs
+    // on past a column's foot, is cut there, as the spanner is
+    // (`cutRowsNested`; WPT's css-multicol/spanner-fragmentation-006)
+    if (
+      !child.outOfFlow &&
+      !child.isFloat &&
+      box.style.columnSpan &&
+      !COLUMN_PIECES.has(child) &&
+      !child.children.length &&
+      !child.lines?.length
+    ) {
+      cutAtTops(child, to.tops);
+    }
     moveOne(child, to);
     moveNested(child, to);
   }
+}
+
+/** Cut a box with nothing in it at each column top down the strip it runs
+ *  on past (`moveNested`). */
+function cutAtTops(child: Box, tops: number[]): void {
+  const top = child.y;
+  const end = top + child.height;
+  const cuts = tops.filter((t) => t > top + EPS && t < end - EPS);
+  if (!cuts.length) return;
+  const pieces: ColumnPiece[] = [];
+  let y = top;
+  for (const t of [...cuts, end]) {
+    pieces.push({
+      x: child.x,
+      y,
+      width: child.width,
+      height: t - y,
+      wholeY: top,
+      wholeHeight: child.height,
+    });
+    y = t;
+  }
+  COLUMN_PIECES.set(child, pieces);
+  columned.any = true;
 }
 
 /** Whether a multicol container these columns gathered whole, whose

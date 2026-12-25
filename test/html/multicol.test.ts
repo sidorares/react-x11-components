@@ -1568,6 +1568,32 @@ test('a bordered block with a height of its own that a spanner breaks keeps its 
   );
 });
 
+test('a box in a spanner of a multicol container the columns around it cut is cut where those columns end, as the spanner is', async () => {
+  // WPT's css-multicol/spanner-fragmentation-006: a spanner 100px tall,
+  // 10px down a column of 100px, around a box as tall, cut into the 90px
+  // left there and 10px at the next column's top. The spanner was cut and
+  // the box in it went whole, its last 10px past the column's foot
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;' +
+      'height:100px"><div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:10px"></div>' +
+      '<div style="column-span:all;height:100px">' +
+      '<div id="g" style="height:100px"></div></div></div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'g') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 10, 90],
+      [50, 0, 10],
+    ],
+  );
+});
+
 test('a spanner comes up by the negative bottom margin of the spanner before it', async () => {
   // WPT's css-multicol/spanner-fragmentation-007: a spanner 100px tall
   // with `margin-bottom: -30px`, then one 130px tall, which starts at 70px.
