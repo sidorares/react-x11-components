@@ -1148,6 +1148,61 @@ test('document.open() on a navigating frame document aborts its fetches', async 
   );
 });
 
+test('document.open() aborts the fetches of a frame document whose refresh of no delay is queued, and not of one whose refresh waits', async () => {
+  // whatwg/html#4003 (WPT's abort-refresh-immediate, abort-refresh-multisecond-*)
+  const page = (body: string): FetchResponse => ({
+    url: '',
+    status: 200,
+    statusText: 'OK',
+    redirected: false,
+    headers: [['content-type', 'text/html']],
+    body,
+  });
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function opened(f, name) {' +
+      '  f.onload = null; var w = f.contentWindow;' +
+      '  w.fetch("held.txt").then(function () { r.push(name + " loaded"); }, function (e) { r.push(name + " " + e.name); });' +
+      '  f.contentDocument.open();' +
+      '  setTimeout(function () { r.push(name + " waited");' +
+      '    if (r.length === 3) document.getElementById("out").textContent = r.sort().join("|"); }, 50);' +
+      '}</script>' +
+      '<iframe src="now.html" onload="opened(this, \'now\')"></iframe>' +
+      '<iframe src="later.html" onload="opened(this, \'later\')"></iframe>',
+    {},
+    false,
+    {},
+    {},
+    {
+      // the frame's documents, and what its window fetches held for good
+      fetch: async (request) => {
+        if (request.url.endsWith('held.txt')) return new Promise(() => {});
+        if (request.url.endsWith('later.html')) {
+          return {
+            ...page('<meta http-equiv=refresh content=60>'),
+            url: request.url,
+          };
+        }
+        if (request.url.endsWith('now.html')) {
+          return {
+            ...page('<meta http-equiv=refresh content=0>'),
+            url: request.url,
+          };
+        }
+        throw new Error('no answer');
+      },
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'later waited|now AbortError|now waited',
+    logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
