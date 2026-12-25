@@ -18294,6 +18294,30 @@ test('a same-document navigation commits before currententrychange, a transition
   );
 });
 
+test("a precommit handler's redirect keeps no state for a navigation that is not the API's", async () => {
+  // only an API navigation has a method tracker to keep it with
+  // (Navigation API, redirect(); WPT's precommitHandler-redirect-non-api-navigation)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) {' +
+      '    c.redirect("#redirected", { state: { baz: 1 } });' +
+      '  } }); };' +
+      '  location.hash = "#hash-target";' +
+      '  await navigation.transition.finished;' +
+      '  var plain = [location.hash, navigation.currentEntry.getState()];' +
+      '  await navigation.navigate("#api").finished;' +
+      '  document.getElementById("out").textContent = [plain[0], plain[1] === undefined, location.hash, navigation.currentEntry.getState().baz].join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '#redirected|true|#redirected|1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a precommit handler runs before the commit, may redirect it or add a handler, and a rejection aborts it before anything of it is done', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
