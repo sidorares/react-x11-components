@@ -110,6 +110,24 @@ test("a break in a box's last child's bottom margin truncates it, and the box en
   assert.deepStrictEqual([b.x, b.y], [50, 0], 'what follows it');
 });
 
+test("a box of a height of its own whose last child's bottom margin a break falls in goes on with its height", async () => {
+  // the room under its content is its height's, which goes on into the
+  // next column: no margin a break truncates (WPT's css-multicol/
+  // multicol-fill-auto-block-children-001)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      '<div style="height:50px"></div>' +
+      '<div id="a" style="display:flow-root;height:60px">' +
+      '<div style="height:40px;margin-bottom:30px"></div></div>' +
+      '<div id="b" style="height:20px"></div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 10], 'what follows it');
+});
+
 test('the blocks of a multicol container are set in its columns, as tall as balances them', async () => {
   // Five blocks of 20px, 10px of margin about each: 160px of content, its
   // first and last margins in it, over two columns is 80px a column. The
