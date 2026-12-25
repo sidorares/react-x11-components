@@ -2444,7 +2444,9 @@ test('a sandboxed frame below a frame may not send the top window anywhere', asy
       "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
       '</script>',
     {
-      'f.html': '<iframe sandbox="allow-scripts" src="g.html"></iframe>',
+      // with a script of its own, so a realm of its own between the two
+      'f.html':
+        '<script>var mid = 1;</script><iframe sandbox="allow-scripts" src="g.html"></iframe>',
       'g.html':
         '<script>try { top.location.href = "b.html"; top.postMessage("went", "*"); } catch (e) { top.postMessage(e.name, "*"); }</script>',
       'b.html': '<p>b</p>',
