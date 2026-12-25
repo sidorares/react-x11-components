@@ -128,6 +128,8 @@ import {
   shadowRootOf,
   streamingFragment,
   notePreferredSet,
+  frameInserted,
+  frameOrderOf,
 } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -13300,6 +13302,20 @@ export class DomHost {
     // a frame put in whose post-connection steps have yet to run, which
     // holds no navigable until they do (`_connected`)
     // (0: whether any is)
+    // when each of these frames was last put in a tree, which orders a
+    // window's child navigables (`frameInserted`)
+    [
+      'frameOrders',
+      function (op, a, b, c, d) {
+        return text(a)
+          .split(',')
+          .map((id) => {
+            const el = this._node(Number(id));
+            return el instanceof Element ? frameOrderOf(el) : 0;
+          })
+          .join(',');
+      },
+    ],
     [
       'framePending',
       function (op, a, b, c, d) {
@@ -23017,6 +23033,7 @@ export class DomHost {
         else if (el.name === 'link') this._preloadLink(el);
         else {
           this._framesPending.delete(el);
+          frameInserted(el);
           this._frameIn(el, true);
         }
       }

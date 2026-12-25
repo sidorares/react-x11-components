@@ -564,6 +564,22 @@ export function isSvgRoot(el: Element): boolean {
  * script puts in a drawing is a sheet, and one the parser made there, moved to
  * the `<head>`, is not.
  */
+/** When each frame, `<object>` and `<embed>` was last put in a tree, by the
+ *  parser or by a script: a window's child navigables go in that order, as
+ *  every browser has them, and not in tree order (WPT's
+ *  indexed-browsing-contexts-01). */
+const FRAME_ORDER = new WeakMap<Element, number>();
+let framesPut = 0;
+const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
+/** A frame put in a tree now. */
+export function frameInserted(el: Element): void {
+  if (FRAME_TAGS.has(el.name)) FRAME_ORDER.set(el, ++framesPut);
+}
+/** When a frame was last put in a tree, or 0 where it has not been. */
+export function frameOrderOf(el: Element): number {
+  return FRAME_ORDER.get(el) ?? 0;
+}
+
 export function isForeign(el: Element): boolean {
   const { namespace } = el;
   return namespace !== undefined && namespace !== HTML_NAMESPACE;
@@ -3944,6 +3960,7 @@ class TreeHandler extends DomHandler {
    */
   protected override addNode(node: ChildNode): void {
     this.inserted?.push(node);
+    if (node instanceof Element) frameInserted(node);
     const record = this.recording;
     if (record) {
       record.added.push(node);
