@@ -61255,8 +61255,18 @@ export function installDom(
         return false;
       }
       if (!framed) {
+        // a document that may run no script sends no window to a
+        // `javascript:` URL, whatever the window may run: it opens at
+        // `about:blank` (WPT's sandbox-disallow-scripts-via-unsandboxed-popup)
+        let to = address();
+        if (
+          /^javascript:/i.test(to) &&
+          call('scriptsSandboxed', anchor.ownerDocument._id) === true
+        ) {
+          to = 'about:blank';
+        }
         return !WINDOWS!.follow(
-          address(),
+          to,
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
