@@ -70603,8 +70603,11 @@ export function installDom(
    *  step for it, as the snapshot containing block changed size (CSS View
    *  Transitions 1, 7.4 and 7.9, `sizeMoved`). */
   const resizeWindow = (width: number, height: number): void => {
-    const w = Math.max(0, Math.floor(width));
-    const h = Math.max(0, Math.floor(height));
+    // a window too small to show anything is kept at a pixel (CSSOM View,
+    // "resizeTo": the user agent may keep it from getting too small), as
+    // every browser keeps it positive (WPT's resizeTo-negative)
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
     const was = windowSize ?? [viewport().width, viewport().height];
     windowSize = [w, h];
     call('windowResizeTo', w, h);
