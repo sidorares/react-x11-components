@@ -6693,6 +6693,29 @@ test('alert() returns undefined', async () => {
   );
 });
 
+test('a traversal whose entry a push pruned before it commits aborts, and fires no navigateerror', async () => {
+  // HTML 7.4.6.1 (WPT's forward-to-pruned-entry)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  var r = [];' +
+      '  await navigation.navigate("#foo").finished; await navigation.back().finished;' +
+      '  navigation.onnavigateerror = function () { r.push("navigateerror"); };' +
+      '  var f = navigation.forward();' +
+      '  await navigation.navigate("#clobber").finished;' +
+      '  await f.committed.then(function () { r.push("committed"); }, function (e) { r.push(e.name); });' +
+      '  await f.finished.then(function () { r.push("finished"); }, function (e) { r.push(e.name); });' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'AbortError|AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
   // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
   const doc = await hosted(
