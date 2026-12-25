@@ -253,6 +253,22 @@ test('column-rule is drawn down the gaps between the columns that hold something
   );
 });
 
+test('a multicol flex item a row stretches has columns as tall as the row', async () => {
+  // WPT's css-multicol/multicol-fill-balance-029: one column, 50px wide, in
+  // a flex row 100px tall, holding two boxes of 100px a break is avoided
+  // in. Stretched, the container is 100px tall, and so is its column: the
+  // second box goes on in a column beside the first, past the container
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:flex;width:100px;height:100px">' +
+      '<div style="columns:1;width:50px;gap:0">' +
+      '<div style="break-inside:avoid;height:100px"></div>' +
+      '<div id="b" style="break-inside:avoid;height:100px"></div></div></div>',
+  );
+  const b = boxOf(view(node), 'b');
+  assert.deepStrictEqual([b.x, b.y], [50, 0]);
+});
+
 test('a multicol container with a column-width is no wider than that at its narrowest', async () => {
   // WPT's css-multicol/multicol-width-004, as Chromium has it: a column at
   // its narrowest is the least of its content and its column-width, and at
@@ -1436,6 +1452,64 @@ test('a block with a height of its own that spanners break takes in each row onl
   assert.deepStrictEqual(
     [boxOf(el, 's1').y - top, boxOf(el, 's2').y - top],
     [100, 250],
+  );
+});
+
+test('a forced break at a spanner in a multicol container in the columns around it breaks those columns', async () => {
+  // WPT's css-multicol/spanner-fragmentation-009 to -012: a column break
+  // before or after a spanner of the inner container is a break of the
+  // outer columns, the inner container's own where the spanner is its
+  // first box or its last, and before what comes after it otherwise
+  const top = async (inner: string, before: string, after = '') => {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+        before +
+        '<div id="m" style="columns:2;column-gap:0">' +
+        inner +
+        '</div>' +
+        after +
+        '</div>',
+      300,
+    );
+    const el = view(node);
+    return [boxOf(el, 's').x, boxOf(el, 's').y];
+  };
+  const tall = (h: number) => `<div style="height:${h}px"></div>`;
+  // first in the container: it goes to the second column
+  assert.deepStrictEqual(
+    await top(
+      '<div id="s" style="column-span:all;break-before:column;height:60px"></div>',
+      tall(50),
+    ),
+    [50, 0],
+  );
+  // after what the container holds before it
+  assert.deepStrictEqual(
+    await top(
+      tall(40) +
+        '<div id="s" style="column-span:all;break-before:column;height:50px"></div>',
+      tall(30),
+    ),
+    [50, 0],
+  );
+  // a break after the spanner sends what follows it on: the spanner stays
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;height:100px">' +
+      tall(50) +
+      '<div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;break-after:column;height:20px"></div>' +
+      '<div id="t" style="height:100px"></div></div></div>',
+    300,
+  );
+  const t = boxOf(view(node), 't');
+  assert.deepStrictEqual(
+    (COLUMN_PIECES.get(t as never) ?? []).map((p) => [p.x, p.y]),
+    [
+      [50, 0],
+      [75, 0],
+    ],
   );
 });
 
