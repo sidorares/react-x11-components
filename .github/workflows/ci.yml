@@ -67,6 +67,12 @@ jobs:
         if: matrix.files != ''
         env:
           FILES: ${{ matrix.files }}
+          # scripts.test.ts runs in one process and has grown past Node 20's
+          # default old-space limit (~2 GB): its shard died with "JavaScript
+          # heap out of memory" on a dozen PRs. The runners have 16 GB, and
+          # tsx --test's per-file children inherit this. Splitting the file
+          # by subject is the real fix, once the open branches have landed.
+          NODE_OPTIONS: --max-old-space-size=6144
 
   lint:
     runs-on: ubuntu-latest

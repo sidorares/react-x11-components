@@ -528,6 +528,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'frameNavigable',
     'gpu',
     'codec',
     'info',
@@ -15823,7 +15824,33 @@ export function installDom(
       // no-beforeinput-when-no-selection)
       if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
         const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) selection.collapse(this, 0);
+        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      }
+      // a text field focused collapses its document's selection to just
+      // before it, in its parent, as Chromium and Firefox have it: what is
+      // selected is the field's own, and the document's is let go of. A
+      // button and a box leave it where it was
+      if (
+        !had &&
+        focusedIn(doc) === this &&
+        this.namespaceURI === HTML_NS &&
+        (this.localName === 'textarea' ||
+          (this.localName === 'input' &&
+            TYPED_INPUTS.has((this as Any).type))) &&
+        this.parentNode
+      ) {
+        // the user agent's own, which focuses no editing host it lands in,
+        // as a page's would (`_set`'s `byPage`)
+        const parent = this.parentNode;
+        const sel = selectionOf(doc);
+        if (sel?._holds(parent)) {
+          const range = document.createRange();
+          range.setStart(
+            parent,
+            Array.prototype.indexOf.call(parent.childNodes, this),
+          );
+          sel._set(range, false, null, false);
+        }
       }
       // the focusing steps bring it into view, through the scroll
       // containers around it, where something else had it before (HTML
@@ -21090,12 +21117,16 @@ export function installDom(
       win: Any;
       doc: Any;
       initial: boolean;
+      /** The frame's navigable it is of (`frameNavigable`). */
+      navigable: number;
       setDoc: (doc: Any, fresh: boolean) => void;
     }
   >();
   /** Each frame's WindowProxy, and the frame each is of. */
   const frameProxies = new WeakMap<object, Any>();
   const proxiedFrames = new WeakMap<object, Any>();
+  /** The navigable each frame's proxy is of (`frameNavigable`). */
+  const proxyNavigables = new WeakMap<object, number>();
   /** Every window proxy this realm made (`windowProxy`), which `Origin`
    *  extracts an origin from as it does from the global. */
   const windowProxies = new WeakSet<object>();
@@ -21161,7 +21192,13 @@ export function installDom(
     // `about:blank` replaces that blank's empty history; every later one
     // keeps the entries `navigateTo` already wrote, or pushes where the
     // navigation came from outside that (a parent setting `src`).
-    const last = keptFrameWindows.get(frame);
+    let last = keptFrameWindows.get(frame);
+    // a window is of its navigable: a frame put back has a new one, whose
+    // documents keep nothing of the window a page may still hold (HTML 7.3.3)
+    if (last && last.navigable !== Number(call('frameNavigable', frame._id))) {
+      keptFrameWindows.delete(frame);
+      last = undefined;
+    }
     if (last && last.doc !== doc) {
       const wasInitial = last.initial;
       const previous = last.doc;
@@ -21874,6 +21911,7 @@ export function installDom(
       win,
       doc,
       initial,
+      navigable: Number(call('frameNavigable', frame._id)),
       setDoc: (d: Any, fresh: boolean) => {
         if (fresh) {
           basedFor.doc = current;
@@ -22152,15 +22190,30 @@ export function installDom(
     return loc;
   };
   const frameProxyOf = (frame: Any): Any => {
+    // of the frame's navigable: one put back has a new navigable, and a new
+    // proxy, where the one held from before stays the window it was (HTML
+    // 7.3.3; WPT's window-parent-null)
+    // asked again only once the tree has changed, which a frame leaving it
+    // or coming back does: a read through the proxy asks it each time
+    let askedAt = -1;
+    let asked = 0;
+    const navigable = (): number => {
+      if (askedAt !== treeEpoch) {
+        askedAt = treeEpoch;
+        asked = Number(call('frameNavigable', frame._id));
+      }
+      return asked;
+    };
     let proxy = frameProxies.get(frame);
-    if (proxy) return proxy;
+    if (proxy && proxyNavigables.get(proxy) === navigable()) return proxy;
+    const mine = navigable();
     // a frame taken out of the document discards its navigable, and the
     // proxy stays the window it was (HTML 7.2.3): asked of the host, a frame
     // with no document was given a new `about:blank`, whose window the
     // proxy then was (WPT's document-attribute.window)
     let last: Any = null;
     const current = (): Any => {
-      if (!frame.isConnected) return last;
+      if (!frame.isConnected || navigable() !== mine) return last;
       if (crossLinked.has(frame._id)) return (last = null);
       const linked = linkedFrames.get(frame._id);
       if (linked) return (last = linked);
@@ -22197,6 +22250,7 @@ export function installDom(
     });
     frameProxies.set(frame, proxy);
     proxiedFrames.set(proxy, frame);
+    proxyNavigables.set(proxy, mine);
     // the window it is now, kept for after the frame goes: a proxy taken
     // and the frame taken out before anything was read through it was
     // none, which read as another origin's (WPT's settimeout-detached-iframe)
@@ -65487,6 +65541,13 @@ export function installDom(
   }
   const selection = new Selection(document);
   selections.add(selection);
+  /** The caret at an editing host's start, as its focus puts it: in its
+   *  first text where it begins with one, where Chromium and Firefox put it
+   *  (WPT's focus-selection), and else before its first child. */
+  const caretAtStart = (host: Any): void => {
+    const first = host.firstChild;
+    selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
+  };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
    *  (`frameWindowOf`): each document has one (Selection API 2), and a
@@ -70415,13 +70476,15 @@ export function installDom(
     if (own?.reportError) own.reportError(error);
     else report(error);
   });
-  define('alert', (message?: Any) =>
+  // undefined, whatever the log answers (HTML 8.8.1): a sandboxed frame
+  // posts what it comes to (WPT's iframe_sandbox_block_modals-1)
+  define('alert', (message?: Any) => {
     bridge(
       'log',
       'info',
       `alert: ${message === undefined ? '' : str(message)}`,
-    ),
-  );
+    );
+  });
   define('confirm', (message?: Any) => {
     bridge(
       'log',
@@ -70542,8 +70605,11 @@ export function installDom(
    *  step for it, as the snapshot containing block changed size (CSS View
    *  Transitions 1, 7.4 and 7.9, `sizeMoved`). */
   const resizeWindow = (width: number, height: number): void => {
-    const w = Math.max(0, Math.floor(width));
-    const h = Math.max(0, Math.floor(height));
+    // a window too small to show anything is kept at a pixel (CSSOM View,
+    // "resizeTo": the user agent may keep it from getting too small), as
+    // every browser keeps it positive (WPT's resizeTo-negative)
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
     const was = windowSize ?? [viewport().width, viewport().height];
     windowSize = [w, h];
     call('windowResizeTo', w, h);
@@ -73942,9 +74008,7 @@ export function installDom(
         // after, and a key then edits nothing (`editRange`)
         if (editingHostOf(target) === target) {
           const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) {
-            selection.collapse(target, 0);
-          }
+          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
         }
         return go;
       }
