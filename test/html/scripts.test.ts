@@ -17468,6 +17468,30 @@ test('a dialog open by its attribute is one of the open dialogs, and of its wind
   assert.equal(doc.byId('c').attribs.open, '');
 });
 
+test("a frame stepped back to an entry from before another origin's document keeps that entry's scroll restoration mode", async () => {
+  // the document a step back brings stands for the entry it went to (HTML
+  // 7.4.6.2; WPT's scroll-restoration-fragment-scrolling-cross-origin)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html#x"></iframe><script>' +
+      'var f = document.getElementById("f"), n = 0, r = [];' +
+      'f.onload = function () { n++;' +
+      '  if (n === 1) { f.contentWindow.history.scrollRestoration = "manual"; r.push(f.contentWindow.history.scrollRestoration); setTimeout(function () { f.src = "https://other.test/c.html"; }, 0); }' +
+      '  else if (n === 2) { setTimeout(function () { history.back(); }, 0); }' +
+      '  else { r.push(f.contentWindow.location.href.split("/").pop(), f.contentWindow.history.scrollRestoration, history.length); document.getElementById("out").textContent = r.join("|"); }' +
+      '};' +
+      '</script>',
+    { 'b.html': '<p id="x">b</p>', 'c.html': '<p>c</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'manual|b.html#x|manual|2',
+    logs.join('\n'),
+  );
+});
+
 test('a page keeps its own session history: pushState and replaceState, a fragment, and traversal with popstate and hashchange', async () => {
   const doc = await hosted(
     '<p id="out"></p><div id="x"></div><script>' +
