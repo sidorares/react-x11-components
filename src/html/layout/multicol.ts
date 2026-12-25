@@ -784,8 +784,14 @@ function gather(
       REPEATED.delete(child);
     }
     const takes = pending && (!beside || child.y >= pendingBelow - EPS);
+    // — and a multicol container's first box's, which it propagates to
+    // the container whatever context that box breaks in (CSS
+    // Fragmentation 3, 3.1.1; WPT's css-multicol/spanner-fragmentation-009)
     const before =
-      takes || (!heading && forces(child.style.passive['break-before']));
+      takes ||
+      (!heading &&
+        (forces(child.style.passive['break-before']) ||
+          (!!child.style.columns && startsWithForcedBreak(child))));
     heading = false;
     if (takes || !beside) {
       pending = false;
@@ -805,7 +811,10 @@ function gather(
         const at = child.y - Math.max(0, child.marginTop);
         unit.forced = Math.min(unit.forced ?? Infinity, at);
       }
-      if (forces(child.style.passive['break-after'])) {
+      if (
+        forces(child.style.passive['break-after']) ||
+        (!!child.style.columns && endsWithForcedBreak(child))
+      ) {
         pending = true;
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
       } else if (!beside) pending = false;
@@ -1224,6 +1233,25 @@ function laneSets(
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
+}
+
+/** Whether a box's content ends with a forced break: a `break-after`
+ *  that forces one on its last box in the flow, or on that box's last,
+ *  and so on down (CSS Fragmentation 3, 3.1.1). */
+function endsWithForcedBreak(box: Box): boolean {
+  let at: Box | undefined = box;
+  for (let depth = 0; at && depth < 64; depth += 1) {
+    if (at.lines?.length) return false;
+    let last: Box | undefined;
+    for (let i = at.children.length - 1; i >= 0 && !last; i -= 1) {
+      const c = at.children[i];
+      if (flows(c) && c.kind !== 'text' && c.kind !== 'break') last = c;
+    }
+    if (!last) return false;
+    if (forces(last.style.passive['break-after'])) return true;
+    at = last;
+  }
+  return false;
 }
 
 /** Whether a box's content starts with a forced break: a `break-before`

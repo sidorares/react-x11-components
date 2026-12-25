@@ -6381,6 +6381,21 @@ function layoutRows(
           y += margin;
           margin = null;
         }
+        // a forced break after the spanner before, in another's columns, is
+        // a break of those: the row starts the next (WPT's css-multicol/
+        // spanner-fragmentation-012)
+        const around = columnsAround.current;
+        if (
+          set &&
+          r > 0 &&
+          around &&
+          around.height >= 1 &&
+          forcedBreak(spanners[r - 1].style.passive['break-after'])
+        ) {
+          const k = Math.floor((y - around.base + 0.01) / around.height);
+          const head = around.base + k * around.height;
+          if (y > head + 0.01) y = head + around.height;
+        }
         // the row's content as a strip a column wide, and then in columns,
         // no taller than the container has left
         box.children = row;
@@ -6441,6 +6456,24 @@ function layoutRows(
       if (trim & 1 && margin === null && y === top) child.marginTop = 0;
       y +=
         margin === null ? child.marginTop : Math.max(margin, child.marginTop);
+      // in another's columns, a forced break before a spanner, or after
+      // the one before it, is a break of those columns: the spanner starts
+      // the next (CSS Fragmentation 3, 3.1.1; WPT's css-multicol/
+      // spanner-fragmentation-010)
+      const around = columnsAround.current;
+      // — but not one first in the container, whose break the container
+      // took for its own (`startsWithForcedBreak`)
+      if (
+        around &&
+        around.height >= 1 &&
+        (r > 0 || (slices.get(box)!.rows[0]?.length ?? 0) > 0) &&
+        (forcedBreak(child.style.passive['break-before']) ||
+          (r > 0 && forcedBreak(spanners[r - 1].style.passive['break-after'])))
+      ) {
+        const k = Math.floor((y - around.base + 0.01) / around.height);
+        const head = around.base + k * around.height;
+        if (y > head + 0.01) y = head + around.height;
+      }
       layoutBlockLevel(
         child,
         ctx,
@@ -9978,6 +10011,17 @@ function softWrapped(box: Box): boolean {
     if (child.style.width === AUTO && softWrapped(child)) return true;
   }
   return false;
+}
+
+/** Whether a `break-before` or `break-after` value forces a break in
+ *  columns (CSS Fragmentation 3, 3.1). */
+function forcedBreak(value: string | undefined): boolean {
+  return (
+    value !== undefined &&
+    value !== 'auto' &&
+    value !== 'avoid' &&
+    !value.startsWith('avoid-')
+  );
 }
 
 /** Whether an inline formatting context holds a forced line break. */
