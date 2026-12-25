@@ -147,6 +147,8 @@ export interface WindowOps {
   close(id: number): void;
   focus(id: number): void;
   navigate(id: number, url: string, replace: boolean): void;
+  /** The host of the document that opened this window, else null. */
+  openedBy(): object | null;
   /** The next document of this one's window takes the place of its entry:
    *  a `location.replace()` of it from a frame of another origin's in it,
    *  whose realm plans nothing in this one's session (`navigateTop`). */
@@ -834,6 +836,9 @@ export class Popup implements HtmlPopup {
   readonly post: FramePost | null;
   /** What opened it, which its `about:blank` is the origin and the base of. */
   readonly creator: string;
+  /** The host of the document that opened it, its one permitted sandboxed
+   *  navigator where that is sandboxed (HTML 7.4.2.1). */
+  readonly openedBy: object | null;
   slot!: WindowSlot;
   /** The document it opened with, until the first it navigates to. */
   initial: ScriptRunner | null = null;
@@ -866,6 +871,7 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
+    this.openedBy = opener?.host ?? null;
     const source = opener?.host.navigationSource(ask.url);
     this._source =
       source && typeof ask.user === 'boolean'
@@ -1297,6 +1303,7 @@ export function windowOps(
   };
   return {
     open,
+    openedBy: () => runner.slot?.popup?.openedBy ?? null,
     apart(ask) {
       const popups = runner.seams.popups;
       if (!popups || allowed(popups, ask.url)) apart(ask);

@@ -1564,6 +1564,30 @@ test("a frame's window and its child's have no parent once the frame is taken ou
   );
 });
 
+test("a frame's window has a status of its own, which keeps what is set and stays once the frame is taken out", async () => {
+  // HTML 7.2.2.1 (WPT's document-domain-removed-iframe)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html"></iframe><script>' +
+      'var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  var w = f.contentWindow, r = [JSON.stringify(w.status)];' +
+      '  w.status = 5; r.push(JSON.stringify(w.status), JSON.stringify(window.status));' +
+      '  f.remove(); r.push(JSON.stringify(w.status));' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '};' +
+      '</script>',
+    { 'b.html': '<p>b</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '""|"5"|""|"5"',
+    logs.join('\n'),
+  );
+});
+
 test("a window held across its frame's removal is still the window of the document it had", async () => {
   // HTML 7.2.3: discarding the navigable leaves the WindowProxy at the
   // window it was (WPT's the-window-object/document-attribute.window)
@@ -2473,6 +2497,56 @@ test("document.open() of a frame realm's own document, called by the page's code
       (t) => t !== '',
     ),
     'f.html|true|true',
+    logs.join('\n'),
+  );
+});
+
+test("a sandboxed frame of the page's origin may not send the top window anywhere through its location", async () => {
+  // HTML 7.4.2.1, "allowed by sandboxing to navigate": the frame holds the
+  // page's own `location`, whose setter runs in the page's realm (WPT's
+  // iframe_sandbox_navigate_other_frame_popup, the same check)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe sandbox="allow-scripts allow-same-origin" src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      'f.html':
+        '<script>try { top.location.href = "b.html"; parent.postMessage("went", "*"); } catch (e) { parent.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
+    logs.join('\n'),
+  );
+});
+
+test('a sandboxed frame below a frame may not send the top window anywhere', async () => {
+  // HTML 7.4.2.1: its flags hold it whatever its depth (WPT's
+  // sandbox-top-navigation-grandchild-sandboxed)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="f.html"></iframe><script>' +
+      "onmessage = function (e) { document.getElementById('out').textContent = e.data; };" +
+      '</script>',
+    {
+      // with a script of its own, so a realm of its own between the two
+      'f.html':
+        '<script>var mid = 1;</script><iframe sandbox="allow-scripts" src="g.html"></iframe>',
+      'g.html':
+        '<script>try { top.location.href = "b.html"; top.postMessage("went", "*"); } catch (e) { top.postMessage(e.name, "*"); }</script>',
+      'b.html': '<p>b</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SecurityError',
     logs.join('\n'),
   );
 });
