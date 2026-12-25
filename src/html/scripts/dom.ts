@@ -15824,7 +15824,33 @@ export function installDom(
       // no-beforeinput-when-no-selection)
       if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
         const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) selection.collapse(this, 0);
+        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      }
+      // a text field focused collapses its document's selection to just
+      // before it, in its parent, as Chromium and Firefox have it: what is
+      // selected is the field's own, and the document's is let go of. A
+      // button and a box leave it where it was
+      if (
+        !had &&
+        focusedIn(doc) === this &&
+        this.namespaceURI === HTML_NS &&
+        (this.localName === 'textarea' ||
+          (this.localName === 'input' &&
+            TYPED_INPUTS.has((this as Any).type))) &&
+        this.parentNode
+      ) {
+        // the user agent's own, which focuses no editing host it lands in,
+        // as a page's would (`_set`'s `byPage`)
+        const parent = this.parentNode;
+        const sel = selectionOf(doc);
+        if (sel?._holds(parent)) {
+          const range = document.createRange();
+          range.setStart(
+            parent,
+            Array.prototype.indexOf.call(parent.childNodes, this),
+          );
+          sel._set(range, false, null, false);
+        }
       }
       // the focusing steps bring it into view, through the scroll
       // containers around it, where something else had it before (HTML
@@ -65515,6 +65541,13 @@ export function installDom(
   }
   const selection = new Selection(document);
   selections.add(selection);
+  /** The caret at an editing host's start, as its focus puts it: in its
+   *  first text where it begins with one, where Chromium and Firefox put it
+   *  (WPT's focus-selection), and else before its first child. */
+  const caretAtStart = (host: Any): void => {
+    const first = host.firstChild;
+    selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
+  };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
    *  (`frameWindowOf`): each document has one (Selection API 2), and a
@@ -73970,9 +74003,7 @@ export function installDom(
         // after, and a key then edits nothing (`editRange`)
         if (editingHostOf(target) === target) {
           const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) {
-            selection.collapse(target, 0);
-          }
+          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
         }
         return go;
       }
