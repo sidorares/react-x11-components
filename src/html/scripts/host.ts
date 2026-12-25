@@ -13338,6 +13338,18 @@ export class DomHost {
         return this.idOf(frame);
       },
     ],
+    // how many navigables a frame has had, each destroyed as it left the
+    // document (`_discardNavigable`): a window proxy is of one, and a frame
+    // put back has a new one (HTML 7.3.3)
+    [
+      'frameNavigable',
+      function (op, a, b, c, d) {
+        const frame = this._node(a);
+        return frame instanceof Element
+          ? (this._navigablesGone.get(frame) ?? 0)
+          : 0;
+      },
+    ],
     // where a frame's document is from, read only of this one's origin: the
     // page may set another origin's window's `location`, and not read it
     [
@@ -22763,11 +22775,15 @@ export class DomHost {
     this._frameDocument(frame, true);
   }
 
+  /** How many navigables each frame has had destroyed (`frameNavigable`). */
+  private _navigablesGone = new WeakMap<Element, number>();
+
   /** A frame's navigable, gone with the frame from the document (HTML 4.8.5,
    *  "destroy a child navigable"): its document unloads, anything still on
    *  its way to it answers nothing, and it holds no document until it is
    *  put back. */
   private _discardNavigable(frame: Element): void {
+    this._navigablesGone.set(frame, (this._navigablesGone.get(frame) ?? 0) + 1);
     this._unloadFrameDocument(frame);
     this._framesShown.delete(frame);
     this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);

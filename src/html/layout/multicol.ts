@@ -784,8 +784,14 @@ function gather(
       REPEATED.delete(child);
     }
     const takes = pending && (!beside || child.y >= pendingBelow - EPS);
+    // — and a multicol container's first box's, which it propagates to
+    // the container whatever context that box breaks in (CSS
+    // Fragmentation 3, 3.1.1; WPT's css-multicol/spanner-fragmentation-009)
     const before =
-      takes || (!heading && forces(child.style.passive['break-before']));
+      takes ||
+      (!heading &&
+        (forces(child.style.passive['break-before']) ||
+          (!!child.style.columns && startsWithForcedBreak(child))));
     heading = false;
     if (takes || !beside) {
       pending = false;
@@ -805,7 +811,10 @@ function gather(
         const at = child.y - Math.max(0, child.marginTop);
         unit.forced = Math.min(unit.forced ?? Infinity, at);
       }
-      if (forces(child.style.passive['break-after'])) {
+      if (
+        forces(child.style.passive['break-after']) ||
+        (!!child.style.columns && endsWithForcedBreak(child))
+      ) {
         pending = true;
         pendingBelow = Math.max(pendingBelow, child.y + child.height);
       } else if (!beside) pending = false;
@@ -1224,6 +1233,25 @@ function laneSets(
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
+}
+
+/** Whether a box's content ends with a forced break: a `break-after`
+ *  that forces one on its last box in the flow, or on that box's last,
+ *  and so on down (CSS Fragmentation 3, 3.1.1). */
+function endsWithForcedBreak(box: Box): boolean {
+  let at: Box | undefined = box;
+  for (let depth = 0; at && depth < 64; depth += 1) {
+    if (at.lines?.length) return false;
+    let last: Box | undefined;
+    for (let i = at.children.length - 1; i >= 0 && !last; i -= 1) {
+      const c = at.children[i];
+      if (flows(c) && c.kind !== 'text' && c.kind !== 'break') last = c;
+    }
+    if (!last) return false;
+    if (forces(last.style.passive['break-after'])) return true;
+    at = last;
+  }
+  return false;
 }
 
 /** Whether a box's content starts with a forced break: a `break-before`
@@ -2290,7 +2318,8 @@ export function layoutColumns(
   // column-height-027): one whose columns wrap, or with no height of its
   // own to fill, or one whose own height reaches past the foot of the
   // column it starts in, whose rows end where that height does (WPT's
-  // multicol-breaking-000), and outside rows a spanner makes
+  // multicol-breaking-000) — a row a spanner makes among them (WPT's
+  // css-multicol/spanner-fragmentation-005, multicol-nested-017)
   const outer = columnsAround.current;
   /** Where the outer column a point down the strip is in ends. */
   const outerEnd = (y: number): number =>
@@ -2301,7 +2330,6 @@ export function layoutColumns(
   const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
   let nested =
     outer !== null &&
-    !row &&
     // a block in the flow: a float, an item and what is out of the flow
     // are placed some other way, which moves none of what it holds
     box.parent?.kind === 'block' &&
@@ -3077,6 +3105,45 @@ export function cutRowsNested(
     COLUMN_PIECES.set(spanner, pieces);
     columned.any = true;
   }
+}
+
+/**
+ * The left of each column a box the columns cut clips in, across, where it
+ * clips only across: its own pieces' columns, and the columns after its
+ * last that what it holds runs on into, where it is a fragment of no
+ * height that clips as its pieces do (WPT's css-break/overflow-clip-008:
+ * an `overflow-x: clip` box 200px tall around a box 400px tall, in four
+ * columns of 100px). Each is where the box's first piece would be in that
+ * column. Null where what it holds reaches no column past its own.
+ */
+export function cutClipColumns(clipper: Box): number[] | null {
+  if (!columned.any) return null;
+  const own = COLUMN_PIECES.get(clipper);
+  if (!own?.length) return null;
+  const lefts = own.map((p) => p.x);
+  const first = own[0].x;
+  // the pieces of what it holds, each moved back to where it would be in
+  // the box's first column, by how far its first piece is from the box's
+  const stack = [...clipper.children];
+  let more = false;
+  for (let n = 0; stack.length && n < 4096; n += 1) {
+    const at = stack.pop()!;
+    if (at.outOfFlow) continue;
+    const pieces = COLUMN_PIECES.get(at);
+    if (!pieces) {
+      for (const child of at.children) stack.push(child);
+      continue;
+    }
+    const offset = pieces[0].x - first;
+    for (const piece of pieces) {
+      const left = piece.x - offset;
+      if (!lefts.some((l) => Math.abs(l - left) < EPS)) {
+        lefts.push(left);
+        more = true;
+      }
+    }
+  }
+  return more ? lefts.sort((a, b) => a - b) : null;
 }
 
 /**
