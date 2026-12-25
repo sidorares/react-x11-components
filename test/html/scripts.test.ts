@@ -6693,6 +6693,29 @@ test('alert() returns undefined', async () => {
   );
 });
 
+test('a traversal whose entry a push pruned before it commits aborts, and fires no navigateerror', async () => {
+  // HTML 7.4.6.1 (WPT's forward-to-pruned-entry)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  var r = [];' +
+      '  await navigation.navigate("#foo").finished; await navigation.back().finished;' +
+      '  navigation.onnavigateerror = function () { r.push("navigateerror"); };' +
+      '  var f = navigation.forward();' +
+      '  await navigation.navigate("#clobber").finished;' +
+      '  await f.committed.then(function () { r.push("committed"); }, function (e) { r.push(e.name); });' +
+      '  await f.finished.then(function () { r.push("finished"); }, function (e) { r.push(e.name); });' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'AbortError|AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
   // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
   const doc = await hosted(
@@ -18392,6 +18415,30 @@ test('a same-document navigation commits before currententrychange, a transition
   );
 });
 
+test("a precommit handler's redirect keeps no state for a navigation that is not the API's", async () => {
+  // only an API navigation has a method tracker to keep it with
+  // (Navigation API, redirect(); WPT's precommitHandler-redirect-non-api-navigation)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) {' +
+      '    c.redirect("#redirected", { state: { baz: 1 } });' +
+      '  } }); };' +
+      '  location.hash = "#hash-target";' +
+      '  await navigation.transition.finished;' +
+      '  var plain = [location.hash, navigation.currentEntry.getState()];' +
+      '  await navigation.navigate("#api").finished;' +
+      '  document.getElementById("out").textContent = [plain[0], plain[1] === undefined, location.hash, navigation.currentEntry.getState().baz].join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '#redirected|true|#redirected|1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a precommit handler runs before the commit, may redirect it or add a handler, and a rejection aborts it before anything of it is done', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -18497,6 +18544,30 @@ test("an intercepted traversal's popstate comes in a task of its own, after the 
       '</script>',
   );
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
+});
+
+test("an intercepted traversal's popstate comes before a task its handler queues", async () => {
+  // the step's task is queued before the handlers run (WPT's
+  // precommitHandler-traverse)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  history.pushState(1, "", "#a"); history.pushState(2, "", "#b");' +
+      '  var popped = false; onpopstate = function () { popped = true; };' +
+      '  var seen;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ handler: async function () {' +
+      '    await new Promise(function (go) { setTimeout(go, 0); }); seen = popped;' +
+      '  } }); };' +
+      '  await navigation.back().finished;' +
+      '  document.getElementById("out").textContent = String(seen);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {
@@ -22380,6 +22451,20 @@ metric(
     ]);
   },
 );
+
+test('a block an inline box was broken around has that box for its offsetParent, where it is positioned', async () => {
+  // the tree has the block beside the inline box's pieces, and it is in
+  // the box (WPT's cssom-view/offsetParent-block-in-inline); a static one
+  // is passed over to the body
+  const doc = await hosted(
+    '<span id="rel" style="position: relative"><div id="a"></div></span>' +
+      '<span><div id="b"></div></span><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = ["a", "b"].map(function (id) {' +
+      '  var p = document.getElementById(id).offsetParent; return p && (p.id || p.tagName); }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'rel BODY');
+});
 
 test('checkVisibility asks whether an element has a box, and where told to, its opacity up the flat tree and its own visibility', async () => {
   // what Chrome answers of the same elements (CSSOM View 6.1), with no

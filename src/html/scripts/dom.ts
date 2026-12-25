@@ -59978,10 +59978,15 @@ export function installDom(
         params.type = history;
         event.navigationType = history;
       }
+      // serialized whatever it is for, and kept only for a navigation of the
+      // API's own, which has a method tracker to keep it with (Navigation
+      // API, `redirect()`; WPT's precommitHandler-redirect-non-api-navigation)
       if (options?.state !== undefined) {
         const state = serializeClone(options.state);
-        params.navState = state;
-        event.destination._state = state;
+        if (s.ongoing?.tracker) {
+          params.navState = state;
+          event.destination._state = state;
+        }
       }
       params.url = to;
       event.destination.url = to;
@@ -60384,6 +60389,15 @@ export function installDom(
       // each handler, then what the navigation does after them — a
       // traversal's `popstate` (HTML, "update document for history step
       // application") — then the end of all of them (`navigatesuccess`)
+      // an intercepted traversal's in a task of its own, after the method's
+      // `finished` has settled where no handler holds it: HTML queues
+      // "update document for history step application" after the
+      // `navigate` event (WPT's intercept-popstate-no-handler). Queued
+      // before a handler runs, so it comes before a task a handler queues
+      // (WPT's precommitHandler-traverse)
+      const queued =
+        !!after && event._intercepted && params.type === 'traverse';
+      if (queued) setTimer(after as () => void, 0, [], false);
       const results: Any[] = [];
       for (const handler of event._intercepts) {
         try {
@@ -60392,13 +60406,7 @@ export function installDom(
           results.push(Promise.reject(error));
         }
       }
-      // an intercepted traversal's in a task of its own, after the method's
-      // `finished` has settled where no handler holds it: HTML queues
-      // "update document for history step application" after the
-      // `navigate` event (WPT's intercept-popstate-no-handler)
-      if (after && event._intercepted && params.type === 'traverse') {
-        setTimer(after, 0, [], false);
-      } else after?.();
+      if (!queued) after?.();
       waitForAll(
         results,
         () => {
@@ -61255,8 +61263,18 @@ export function installDom(
         return false;
       }
       if (!framed) {
+        // a document that may run no script sends no window to a
+        // `javascript:` URL, whatever the window may run: it opens at
+        // `about:blank` (WPT's sandbox-disallow-scripts-via-unsandboxed-popup)
+        let to = address();
+        if (
+          /^javascript:/i.test(to) &&
+          call('scriptsSandboxed', anchor.ownerDocument._id) === true
+        ) {
+          to = 'about:blank';
+        }
         return !WINDOWS!.follow(
-          address(),
+          to,
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
@@ -61666,10 +61684,12 @@ export function installDom(
       // and fires no `navigate`; its promises were rejected as it went
       if (!s.ctx.active() || tracker?.aborted || pageSession.session.leaving)
         return;
+      // pruned since by a push, as a traversal it was asked before: aborted,
+      // before any `navigate` (HTML 7.4.6.1; WPT's forward-to-pruned-entry)
       const target = s.entries.find((e) => e.key === key);
       if (!target) {
         tracker?.fail(
-          new DOMException('The entry is gone.', 'InvalidStateError'),
+          new DOMException('The navigation was aborted.', 'AbortError'),
         );
         return;
       }
