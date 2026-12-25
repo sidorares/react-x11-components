@@ -538,7 +538,10 @@ function floatUnit(float: Box, from: Box, into: Gathered): void {
   into.boxes.set(float, unit);
 }
 
-/** The floats in an inline box, and in the inline boxes in it. */
+/** The floats in an inline box, and in the inline boxes in it: none where
+ *  a block is in it too, a spanner or a block in an inline, whose floats
+ *  go with the flow that block breaks (WPT's css-multicol/
+ *  multicol-span-float-003). */
 function floatsIn(inline: Box): Box[] {
   const out: Box[] = [];
   const stack = [inline];
@@ -547,6 +550,13 @@ function floatsIn(inline: Box): Box[] {
     for (const child of at.children) {
       if (child.isFloat && !child.outOfFlow) out.push(child);
       else if (child.kind === 'inline') stack.push(child);
+      else if (
+        flows(child) &&
+        child.kind !== 'text' &&
+        child.kind !== 'break'
+      ) {
+        return [];
+      }
     }
   }
   return out;
@@ -785,7 +795,9 @@ function gather(
       // a float in an inline box, where the box sets no lines to go with
       // it: one as the box's own (WPT's css-multicol/multicol-fill-balance-
       // 035, a float in a `<span>` with nothing else in it)
-      if (child.kind === 'inline' && !box.lines?.length) {
+      // — an element's own box, not an anonymous block a block in an
+      // inline box split it into, whose floats go with that flow
+      if (child.kind === 'inline' && !box.lines?.length && box.el) {
         for (const float of floatsIn(child)) floatUnit(float, box, into);
       }
       continue;
