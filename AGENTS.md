@@ -10425,7 +10425,11 @@ not before. Three things are load-bearing:
   host is disposed** (`DomHost.dispose` clears `runs` and the style gate, a
   runner's dispose its session arrival's closure), and **no closure a
   runner hands something longer-lived is made in a scope that holds a seat
-  or a frame** (`_watchSeats`, `incumbentEngine`). **Anything new that asks
+  or a frame** (`_watchSeats`, `incumbentEngine`). **A window's child navigables are in the order their frames were put
+  in** (`frameInserted`, stamped by the parser's `addNode` and by a
+  script's insertion in `_connected`), as every browser has them, and not
+  in tree order: anything new that puts a frame in a tree stamps it.
+  **Anything new that asks
   a frame's document of a frame that may be out of the document asks
   `holdsNavigable` in the realm**, which is also what a window's `parent`
   and `top` go by. **A window proxy, and the window a frame's documents
