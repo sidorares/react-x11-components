@@ -171,6 +171,9 @@ interface Parallel {
   top: number;
   bottom: number;
   lanes: Unit[][];
+  /** Whether each lane is items one under another, a line of a column
+   *  flex box or a lane of grid lanes down the page (`laneSets`). */
+  lines?: true;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -1171,6 +1174,7 @@ function laneSets(
       bottom: end,
       lanes,
       stretched: lanes.map(() => false),
+      lines: true,
     });
     return;
   }
@@ -4332,8 +4336,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   const stretched =
     laned !== undefined &&
     gathered.boxes.get(box)?.sliced !== false &&
-    // an item of grid lanes is as tall as it is, which nothing stretches
-    !box.parent?.style.gridLanes &&
+    // an item of grid lanes down the page, one under another in its lane,
+    // with a height of its own is as tall as it is, which nothing
+    // stretches to where its row ends
+    !(
+      laned.set.lines &&
+      box.parent?.style.gridLanes &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
     box.y + box.height >= laned.set.bottom - EPS;
   if (stretched) last = Math.max(last, laned.end);
   if (span && first === last && !gathered.loose.has(box)) {
