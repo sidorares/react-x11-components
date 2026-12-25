@@ -2088,7 +2088,16 @@ function fill(
         // break falls between the two, and one before them gains nothing
         // in the next column (WPT's multicol-fill-balance-008 has them
         // make the columns taller where they are balanced)
-        (bare(i, false) || group.end < group.bottom - EPS))
+        // — where nothing with a height is before it in the column, or only
+        // the edges of boxes are, before which no break may fall: what
+        // comes after content goes on with its edges to the next column,
+        // as Blink breaks before the last line or box rather than in the
+        // box's end padding (WPT's css-break/break-at-end-container-edge-
+        // 000, fieldset-005), where a box with no valid break before it
+        // lets its edges go (block-in-inline-008)
+        (bare(i, false) ||
+          (group.end < group.bottom - EPS &&
+            (i === 0 || groups[i - 1].empty || groups[i - 1].sliced))))
     ) {
       // first in its column, or after nothing that takes any room, where
       // it stays however tall; or all of it fits but the bottom edge of a
