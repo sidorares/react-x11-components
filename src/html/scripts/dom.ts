@@ -76542,7 +76542,11 @@ export function installDom(
       from < 0
         ? WINDOWS!.proxyOf(-from)
         : from === 0
-          ? (parentLink?.window ?? null)
+          ? // the page's global itself where that is this realm's `parent`
+            // (`__linkParent`), so `e.source === parent`
+            parentLink?.global && parentWindow === parentLink.global
+            ? parentLink.global
+            : (parentLink?.window ?? null)
           : from >= SIBLING
             ? siblingOf(from - SIBLING)
             : from === TOP_REALM
