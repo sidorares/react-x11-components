@@ -21671,6 +21671,16 @@ export function installDom(
         enumerable: true,
       });
     }
+    // its own `status`, which does nothing but keep what is set (HTML 7.2.2.1)
+    let status = '';
+    Object.defineProperty(win, 'status', {
+      get: () => status,
+      set: (v: Any) => {
+        status = str(v);
+      },
+      configurable: true,
+      enumerable: true,
+    });
     // what opened it, where a window of a name sent it here (HTML 7.2.2.2)
     Object.defineProperty(win, 'opener', {
       get: () => frameOpeners.get(frame) ?? null,
