@@ -11799,6 +11799,35 @@ test('a resize observer told several targets at once measures each as it would a
   assert.deepEqual(together, alone);
 });
 
+test('a scroll container a transition took its overflow back from is scrolled back within it', async () => {
+  // A frame of the transition laid out clamps the offset to how far the
+  // box reached then, and the frames after, restyles in place, clamped
+  // nothing: 218 of a container whose overflow is gone (CSSOM View 7;
+  // css-overflow/scroll-clamp-after-transform-shrinks-overflow)
+  const doc = await hosted(
+    '<style>#c { position: relative; width: 240px; height: 240px; overflow: hidden }' +
+      '#r { height: 240px }' +
+      '#e { position: absolute; top: 0; width: 240px; height: 240px;' +
+      ' transform: translateY(240px); will-change: transform }</style>' +
+      '<div id="c"><div id="r"></div><div id="e"></div></div><p id="out"></p><script>' +
+      'var c = document.getElementById("c"), e = document.getElementById("e");' +
+      'requestAnimationFrame(function () {' +
+      '  c.scrollTop = c.scrollHeight; var at = [c.scrollHeight, c.scrollTop];' +
+      '  requestAnimationFrame(function () {' +
+      '    e.addEventListener("transitionend", function () {' +
+      '      setTimeout(function () {' +
+      '        document.getElementById("out").textContent = at.concat([c.scrollHeight, c.scrollTop]).join("|");' +
+      '      }, 150);' +
+      '    });' +
+      '    e.style.transition = "transform 300ms linear";' +
+      '    e.style.transform = "translateY(0px)";' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '480|240|240|0');
+});
+
 test('a scroll tells a resize observer nothing and a later change of size still is told (a scroll is no change of size)', async () => {
   const doc = await hosted(
     '<style>#box{width:100px;height:20px}</style>' +
