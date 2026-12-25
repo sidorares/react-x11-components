@@ -13390,6 +13390,10 @@ export class DomHost {
           typeof d === 'number' && d ? this._node(Math.abs(d)) : null;
         const source =
           asked instanceof Document && asked === shown ? asked : null;
+        // a reload of a lazy frame's initial `about:blank` while it waits
+        // for the viewport leaves what it waits to load as it is, as every
+        // engine has it (WPT's iframe-loading-lazy-reload-location-reload)
+        if (how === 'reload' && this._lazyFrames.has(frame)) return null;
         // a reload or a step of a frame whose document is this realm's;
         // anything else this document asks of a frame, whatever runs there
         if (how === 'reload' || how === 'traverse') {

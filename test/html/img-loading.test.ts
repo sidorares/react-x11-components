@@ -939,6 +939,21 @@ test("a lazy iframe waits to be near the viewport, holds the page's load only wh
   assert.deepEqual((await logged(page, 4)).slice(3), ['load far far']);
 });
 
+test("a lazy iframe's location.reload() before it loads leaves what it waits to load", async () => {
+  // a reload of its initial about:blank, which every engine leaves the lazy
+  // load beside (WPT's iframe-loading-lazy-reload-location-reload)
+  const page = await show(
+    FAR +
+      '<iframe id="f" loading="lazy" srcdoc="lazy"></iframe>' +
+      '<script>f.contentWindow.location.reload();' +
+      'f.onload = function () { log("load", f.contentDocument.body.textContent); };' +
+      '</script>',
+  );
+  await turns();
+  await page.scroll(4500);
+  assert.deepEqual(await logged(page, 1), ['load lazy']);
+});
+
 test('a lazy image holds no load: not one in the viewport, whatever it comes to', async () => {
   const bytes = held<Uint8Array | null>();
   const page = await show(
