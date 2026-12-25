@@ -1568,6 +1568,32 @@ test('a bordered block with a height of its own that a spanner breaks keeps its 
   );
 });
 
+test('a box in a spanner of a multicol container the columns around it cut is cut where those columns end, as the spanner is', async () => {
+  // WPT's css-multicol/spanner-fragmentation-006: a spanner 100px tall,
+  // 10px down a column of 100px, around a box as tall, cut into the 90px
+  // left there and 10px at the next column's top. The spanner was cut and
+  // the box in it went whole, its last 10px past the column's foot
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:0;width:100px;' +
+      'height:100px"><div style="columns:2;column-gap:0">' +
+      '<div style="column-span:all;height:10px"></div>' +
+      '<div style="column-span:all;height:100px">' +
+      '<div id="g" style="height:100px"></div></div></div></div>',
+  );
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(view(node), 'g') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 10, 90],
+      [50, 0, 10],
+    ],
+  );
+});
+
 test('a spanner comes up by the negative bottom margin of the spanner before it', async () => {
   // WPT's css-multicol/spanner-fragmentation-007: a spanner 100px tall
   // with `margin-bottom: -30px`, then one 130px tall, which starts at 70px.
@@ -1884,6 +1910,36 @@ metric(
     );
   },
 );
+
+test('what cannot break inside a positioned box in the columns goes on whole to the next column, which the box grows to hold', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-012: a box positioned by
+  // its bottom, its height its content's 190px, in two columns of 100px.
+  // Its second child, 50px `break-inside: avoid` at 90px, goes on whole at
+  // the second column's top, pushing the third after it, and the box grows
+  // to 200px to hold them. The child was cut 10px and 40px
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;width:100px;height:100px;column-fill:auto;' +
+      'column-gap:0"><div style="position:relative;height:190px;width:50px">' +
+      '<div id="a" style="position:absolute;bottom:0;width:50px">' +
+      '<div style="height:90px"></div>' +
+      '<div id="v" style="height:50px;break-inside:avoid"></div>' +
+      '<div style="height:50px"></div></div></div></div>',
+  );
+  const el = view(node);
+  assert.deepStrictEqual([boxOf(el, 'v').x, boxOf(el, 'v').y], [50, 0]);
+  assert.deepStrictEqual(
+    COLUMN_PIECES.get(boxOf(el, 'a') as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.height,
+    ]),
+    [
+      [0, 0, 100],
+      [50, 0, 100],
+    ],
+  );
+});
 
 test('what overflows a positioned box past its containing block in the columns hangs out of a column whole where it cannot break, and what follows starts the next', async () => {
   // WPT's css-break/tall-content-inside-constrained-block-004: a box

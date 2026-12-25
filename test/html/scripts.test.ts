@@ -6619,27 +6619,25 @@ test('alert() returns undefined', async () => {
   );
 });
 
-test("a frame stepped back to an entry from before another origin's document keeps that entry's scroll restoration mode", async () => {
-  // the document a step back brings stands for the entry it went to (HTML
-  // 7.4.6.2; WPT's scroll-restoration-fragment-scrolling-cross-origin)
-  const { text, logs } = await hostedFrames(
-    '<p id="out"></p><iframe id="f" src="b.html#x"></iframe><script>' +
-      'var f = document.getElementById("f"), n = 0, r = [];' +
-      'f.onload = function () { n++;' +
-      '  if (n === 1) { f.contentWindow.history.scrollRestoration = "manual"; r.push(f.contentWindow.history.scrollRestoration); setTimeout(function () { f.src = "https://other.test/c.html"; }, 0); }' +
-      '  else if (n === 2) { setTimeout(function () { history.back(); }, 0); }' +
-      '  else { r.push(f.contentWindow.location.href.split("/").pop(), f.contentWindow.history.scrollRestoration, history.length); document.getElementById("out").textContent = r.join("|"); }' +
+test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
+  // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = async function () {' +
+      '  var key = navigation.currentEntry.key, went;' +
+      '  var navigated = new Promise(function (go) { went = go; });' +
+      '  navigation.updateCurrentEntry({ state: { get nav() { navigation.navigate("#elsewhere").finished.then(went); return "nav"; } } });' +
+      '  await navigated;' +
+      '  var there = navigation.currentEntry.getState();' +
+      '  await navigation.traverseTo(key).finished;' +
+      '  document.getElementById("out").textContent = [there === undefined, navigation.currentEntry.getState().nav].join("|");' +
       '};' +
       '</script>',
-    { 'b.html': '<p id="x">b</p>', 'c.html': '<p>c</p>' },
   );
-  assert.equal(
-    await until(
-      () => text('page', 'out'),
-      (t) => t !== '',
-    ),
-    'manual|b.html#x|manual|2',
-    logs.join('\n'),
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|nav',
+    doc.logs.join('\n'),
   );
 });
 
@@ -17347,6 +17345,30 @@ test('a dialog open by its attribute is one of the open dialogs, and of its wind
   assert.equal(doc.text('out'), 'b|a');
   assert.equal(doc.byId('a').attribs.open, undefined);
   assert.equal(doc.byId('c').attribs.open, '');
+});
+
+test("a frame stepped back to an entry from before another origin's document keeps that entry's scroll restoration mode", async () => {
+  // the document a step back brings stands for the entry it went to (HTML
+  // 7.4.6.2; WPT's scroll-restoration-fragment-scrolling-cross-origin)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html#x"></iframe><script>' +
+      'var f = document.getElementById("f"), n = 0, r = [];' +
+      'f.onload = function () { n++;' +
+      '  if (n === 1) { f.contentWindow.history.scrollRestoration = "manual"; r.push(f.contentWindow.history.scrollRestoration); setTimeout(function () { f.src = "https://other.test/c.html"; }, 0); }' +
+      '  else if (n === 2) { setTimeout(function () { history.back(); }, 0); }' +
+      '  else { r.push(f.contentWindow.location.href.split("/").pop(), f.contentWindow.history.scrollRestoration, history.length); document.getElementById("out").textContent = r.join("|"); }' +
+      '};' +
+      '</script>',
+    { 'b.html': '<p id="x">b</p>', 'c.html': '<p>c</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'manual|b.html#x|manual|2',
+    logs.join('\n'),
+  );
 });
 
 test('a page keeps its own session history: pushState and replaceState, a fragment, and traversal with popstate and hashchange', async () => {

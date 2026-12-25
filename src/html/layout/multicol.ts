@@ -4048,13 +4048,39 @@ export function cutIntoColumns(
         if (dx || dy) move(child, dx, dy);
         continue;
       }
+    } else if (
+      (whole(child) || child.style.breakInside === 'avoid') &&
+      child.height > 0
+    ) {
+      // and one inside it that a column's foot would cut goes on whole at
+      // the next column's top, where it fits one, pushing what comes after
+      // it and growing a box whose content sets its height (WPT's
+      // css-break/out-of-flow-in-multicolumn-012)
+      let k = 0;
+      while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(child.y) + EPS) {
+        k += 1;
+      }
+      const end = endOf(k);
+      if (
+        child.y > topOf(k) + EPS &&
+        child.y + child.height > end + EPS &&
+        child.height <= end - topOf(k) + EPS
+      ) {
+        const push = end - child.y;
+        move(child, 0, push);
+        lift -= push;
+      }
     }
     cutIntoColumns(child, geometry, move, clip);
   }
   // and a box whose content sets its height ends where its content does,
   // which what hung out of its columns lifted (WPT's css-break/
   // tall-content-inside-constrained-block-004)
-  if (lift > EPS && box.style.height === AUTO && !box.style.heightSize) {
+  if (
+    Math.abs(lift) > EPS &&
+    box.style.height === AUTO &&
+    !box.style.heightSize
+  ) {
     cutAt(Math.max(0, was.height - lift));
   }
   COLUMN_PIECES.set(box, pieces);
@@ -4185,9 +4211,46 @@ function moveNested(box: Box, to: Moving): void {
   }
   for (const child of box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
+    // a box in a spanner with nothing in it to break between, which runs
+    // on past a column's foot, is cut there, as the spanner is
+    // (`cutRowsNested`; WPT's css-multicol/spanner-fragmentation-006)
+    if (
+      !child.outOfFlow &&
+      !child.isFloat &&
+      box.style.columnSpan &&
+      !COLUMN_PIECES.has(child) &&
+      !child.children.length &&
+      !child.lines?.length
+    ) {
+      cutAtTops(child, to.tops);
+    }
     moveOne(child, to);
     moveNested(child, to);
   }
+}
+
+/** Cut a box with nothing in it at each column top down the strip it runs
+ *  on past (`moveNested`). */
+function cutAtTops(child: Box, tops: number[]): void {
+  const top = child.y;
+  const end = top + child.height;
+  const cuts = tops.filter((t) => t > top + EPS && t < end - EPS);
+  if (!cuts.length) return;
+  const pieces: ColumnPiece[] = [];
+  let y = top;
+  for (const t of [...cuts, end]) {
+    pieces.push({
+      x: child.x,
+      y,
+      width: child.width,
+      height: t - y,
+      wholeY: top,
+      wholeHeight: child.height,
+    });
+    y = t;
+  }
+  COLUMN_PIECES.set(child, pieces);
+  columned.any = true;
 }
 
 /** Whether a multicol container these columns gathered whole, whose
