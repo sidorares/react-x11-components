@@ -50,7 +50,7 @@ import {
   forgetOwnLayout,
   moveTo,
 } from './block.js';
-import { rowSubgrid } from './css-grid.js';
+import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
 import {
   CLEARED_FROM,
@@ -171,6 +171,9 @@ interface Parallel {
   top: number;
   bottom: number;
   lanes: Unit[][];
+  /** Whether each lane is items one under another, a line of a column
+   *  flex box or a lane of grid lanes down the page (`laneSets`). */
+  lines?: true;
   /** Whether each lane's box has no height of its own, which the row
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
@@ -618,7 +621,8 @@ function gather(
   // and grow it where a break pushes something of theirs on (WPT's
   // css-break/flexbox/multi-line-row-flex-fragmentation-008)
   if (!box.style.columns && box.parent?.kind === 'flex') {
-    clip = Math.min(clip, box.y + box.height);
+    if (growsInColumns(box)) growToContent(box);
+    else clip = Math.min(clip, box.y + box.height);
   }
   // and what one leaf runs on out of a block of a height of its own, over
   // the box after the block in its flow: the flow goes on from the block's
@@ -1036,7 +1040,15 @@ function gather(
     const lead = flexRoom(into, unitsFrom, box);
     if (lead && first) first = lead;
   }
-  if (laning) laneSets(itemsAt, into, lined, areas);
+  // — and grid lanes down the page, whose items stand one under another
+  // in each lane, which they break in as one (WPT's css-break/grid/
+  // grid-lanes/column-early-breaks-001)
+  // — each item in one lane, or the lanes are not a column's each
+  const stacked =
+    box.style.gridLanes &&
+    !lanesAreRows(box.style) &&
+    itemsAt.every(([b]) => Math.abs(b.width - itemsAt[0][0].width) < EPS);
+  if (laning) laneSets(itemsAt, into, lined || stacked, areas);
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
@@ -1127,10 +1139,14 @@ function laneSets(
     if (!flows(box) || to <= from) continue;
     // an item a break is forced or avoided before or after has the rows
     // go as their units do, where `fill` weighs those rules
+    // — but for one a break is only avoided before or after in a grid's
+    // lanes, which its lane weighs itself (`laneFill`; WPT's css-break/
+    // grid/grid-lanes/column-early-breaks-001)
     const rules = box.style.passive;
+    const lanesOwn = box.parent?.style.gridLanes ?? false;
     for (const side of ['break-before', 'break-after'] as const) {
       const v = rules[side];
-      if (v !== undefined && v !== 'auto') return;
+      if (v !== undefined && v !== 'auto' && !(lanesOwn && avoids(v))) return;
     }
     // and so does one whose content starts with a forced break, which is
     // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
@@ -1168,6 +1184,7 @@ function laneSets(
       bottom: end,
       lanes,
       stretched: lanes.map(() => false),
+      lines: true,
     });
     return;
   }
@@ -1875,6 +1892,21 @@ function fill(
             if (j > 0 && j < kk && !force.has(run[j])) {
               return { own, column, top, bottom, instead: run[j] };
             }
+          }
+        }
+        // a break avoided before it goes before the unit ahead of it in
+        // its lane instead, where that is in this column after something
+        // (CSS Fragmentation 3, 4.4)
+        if (unit.avoid && n > 0) {
+          const ahead = sorted[n - 1];
+          const at = own.get(ahead);
+          if (
+            at &&
+            at.first === column &&
+            !force.has(ahead) &&
+            (n > 1 || column > k || before)
+          ) {
+            return { own, column, top, bottom, instead: ahead };
           }
         }
         on(unit.top);
@@ -3839,6 +3871,18 @@ function holdColumns(container: Box, last: number): void {
   if (row.every.count < row.lefts.length) row.every.count = row.lefts.length;
 }
 
+/** Whether a box between a box and the multicol container it is cut into
+ *  the columns of clips its overflow down the strip, which cuts what the
+ *  box shows in columns past its own: those hold no columns
+ *  (`holdColumns`; WPT's css-break/overflow-clip-024). One that clips only
+ *  across lets it run on into them (out-of-flow-in-multicolumn-109). */
+function clippedWithin(box: Box, container: Box): boolean {
+  for (let at = box.parent; at && at !== container; at = at.parent) {
+    if (at.style.overflowY !== 'visible') return true;
+  }
+  return false;
+}
+
 /** Drops the pieces a box, and what it holds in its flow, were cut into. */
 function forgetPieces(box: Box): void {
   COLUMN_PIECES.delete(box);
@@ -3898,7 +3942,9 @@ export function cutIntoColumns(
     const dy = geometry.dy(c);
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
     if (dx || dy) move(box, dx, dy);
-    if (box.outOfFlow) holdColumns(geometry.container, c);
+    if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
+      holdColumns(geometry.container, c);
+    }
     return;
   }
   const pieces: ColumnPiece[] = [];
@@ -3939,7 +3985,9 @@ export function cutIntoColumns(
     }
   };
   cutAt(was.height);
-  if (box.outOfFlow) holdColumns(geometry.container, c + pieces.length - 1);
+  if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
+    holdColumns(geometry.container, c + pieces.length - 1);
+  }
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
   // out of the flow in it is laid out after it, and cut by itself)
@@ -4427,6 +4475,14 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   const stretched =
     laned !== undefined &&
     gathered.boxes.get(box)?.sliced !== false &&
+    // an item of grid lanes down the page, one under another in its lane,
+    // with a height of its own is as tall as it is, which nothing
+    // stretches to where its row ends
+    !(
+      laned.set.lines &&
+      box.parent?.style.gridLanes &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
     box.y + box.height >= laned.set.bottom - EPS;
   if (stretched) last = Math.max(last, laned.end);
   if (span && first === last && !gathered.loose.has(box)) {
@@ -5089,6 +5145,58 @@ function heightOwn(box: Box): boolean {
     box.style.boxDecorationBreak !== 'clone' &&
     !box.style.columns
   );
+}
+
+/**
+ * Whether an item of a flex box of columns grows to hold what it holds
+ * where the columns break it: one of no height of its own, in a flex box
+ * of none, whose flexing left it shorter than its content, as Blink
+ * expands an item of an indefinite size (WPT's css-break/flexbox/
+ * single-line-column-flex-fragmentation-054: \`flex-basis: 10px;
+ * min-height: 10px` around 150px).
+ */
+function growsInColumns(box: Box): boolean {
+  const parent = box.parent!;
+  return (
+    flexColumns(parent) &&
+    !heightOwn(box) &&
+    box.style.height === AUTO &&
+    !box.style.heightSize &&
+    box.style.maxHeight === 'none' &&
+    parent.style.height === AUTO &&
+    !parent.style.heightSize &&
+    parent.style.maxHeight === 'none'
+  );
+}
+
+/** Grow an item `growsInColumns` to what it holds, moving the items after
+ *  it down by as much and growing its flex box with them. */
+function growToContent(box: Box): void {
+  const parent = box.parent!;
+  // to its children's boxes in its flow, and not what they let overflow,
+  // which is no part of it (WPT's css-break/flexbox/single-line-column-
+  // flex-fragmentation-072)
+  let reach = box.y + box.height;
+  for (const child of box.children) {
+    if (!flows(child) || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    reach = Math.max(
+      reach,
+      child.y + child.height + Math.max(0, child.marginBottom),
+    );
+  }
+  const by = reach - (box.y + box.height);
+  if (!(by > EPS)) return;
+  box.height += by;
+  let after = false;
+  for (const sibling of parent.children) {
+    if (sibling === box) after = true;
+    else if (after && !sibling.outOfFlow) {
+      moveTo(sibling, sibling.x, sibling.y + by);
+    }
+  }
+  parent.height += by;
 }
 
 /** Whether a box is a flex box of columns. */

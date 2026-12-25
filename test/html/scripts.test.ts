@@ -6628,6 +6628,21 @@ test('pipeTo takes an AbortSignal, and what only looks like one is a TypeError',
   );
 });
 
+test('alert() returns undefined', async () => {
+  // HTML 8.8.1: a frame sandboxed without allow-modals posts what alert()
+  // returns, which arrived null (WPT's iframe_sandbox_block_modals-1)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'document.getElementById("out").textContent = String(alert("x")) + " " + String(window.print());' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'undefined undefined',
+    doc.logs.join('\n'),
+  );
+});
+
 test('queueMicrotask is a TypeError for what is no function, where it failed later, as an uncaught error in the task after', async () => {
   // and a service worker whose script did that at evaluation was no worker
   const doc = await hosted(
@@ -27970,6 +27985,19 @@ test('window.resizeTo changes innerWidth at once, fires resize at the next frame
     'true|true|false|true|finished',
     doc.logs.join('\n'),
   );
+});
+
+test('window.resizeTo and resizeBy keep the window a pixel at least, whatever they are asked', async () => {
+  // CSSOM View lets a browser keep a window from getting too small, and
+  // every browser keeps it positive (WPT's resizeTo-negative)
+  const doc = await hosted(
+    '<!DOCTYPE html><html><body><p id="out"></p><script>' +
+      'resizeTo(-1, -1); var r = [innerWidth, innerHeight, outerWidth, outerHeight];' +
+      'resizeTo(300, 200); resizeBy(-500, -500); r.push(innerWidth, innerHeight);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script></body></html>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1|1|1|1|1');
 });
 
 test("waitUntil holds a view transition's finished until its promise settles, and a removed frame's transition is skipped as it is made", async () => {
