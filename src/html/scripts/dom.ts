@@ -59978,10 +59978,15 @@ export function installDom(
         params.type = history;
         event.navigationType = history;
       }
+      // serialized whatever it is for, and kept only for a navigation of the
+      // API's own, which has a method tracker to keep it with (Navigation
+      // API, `redirect()`; WPT's precommitHandler-redirect-non-api-navigation)
       if (options?.state !== undefined) {
         const state = serializeClone(options.state);
-        params.navState = state;
-        event.destination._state = state;
+        if (s.ongoing?.tracker) {
+          params.navState = state;
+          event.destination._state = state;
+        }
       }
       params.url = to;
       event.destination.url = to;
