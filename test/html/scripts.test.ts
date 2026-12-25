@@ -17347,6 +17347,29 @@ test('a dialog open by its attribute is one of the open dialogs, and of its wind
   assert.equal(doc.byId('c').attribs.open, '');
 });
 
+test('a traversal whose entry a push pruned before it commits aborts, and fires no navigateerror', async () => {
+  // HTML 7.4.6.1 (WPT's forward-to-pruned-entry)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  var r = [];' +
+      '  await navigation.navigate("#foo").finished; await navigation.back().finished;' +
+      '  navigation.onnavigateerror = function () { r.push("navigateerror"); };' +
+      '  var f = navigation.forward();' +
+      '  await navigation.navigate("#clobber").finished;' +
+      '  await f.committed.then(function () { r.push("committed"); }, function (e) { r.push(e.name); });' +
+      '  await f.finished.then(function () { r.push("finished"); }, function (e) { r.push(e.name); });' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'AbortError|AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page keeps its own session history: pushState and replaceState, a fragment, and traversal with popstate and hashchange', async () => {
   const doc = await hosted(
     '<p id="out"></p><div id="x"></div><script>' +

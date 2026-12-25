@@ -61623,10 +61623,12 @@ export function installDom(
       // and fires no `navigate`; its promises were rejected as it went
       if (!s.ctx.active() || tracker?.aborted || pageSession.session.leaving)
         return;
+      // pruned since by a push, as a traversal it was asked before: aborted,
+      // before any `navigate` (HTML 7.4.6.1; WPT's forward-to-pruned-entry)
       const target = s.entries.find((e) => e.key === key);
       if (!target) {
         tracker?.fail(
-          new DOMException('The entry is gone.', 'InvalidStateError'),
+          new DOMException('The navigation was aborted.', 'AbortError'),
         );
         return;
       }
