@@ -742,6 +742,26 @@ test('an inline element broken around a block reads its fragments in the order t
   assert.strictEqual(block.height, 10);
 });
 
+test('an inline element broken around a block with nothing else in it reads an empty fragment at each of its edges', async () => {
+  // a piece with nothing on a line is a fragment of no size where the block
+  // starts, and where it ends, as Blink and Gecko measure it (WPT's
+  // cssom-view/getClientRects-inline-with-block-child)
+  const { node } = await render(
+    '<style>body{margin:0}</style><section><span id="s">' +
+      '<div style="height:50px"></div></span></section>',
+  );
+  const el = view(node);
+  const rects = el.elementRects(findById(el.document, 's') as never)!;
+  assert.deepStrictEqual(
+    rects.map((r) => [r.x, r.y, r.width, r.height]),
+    [
+      [0, 0, 0, 0],
+      [0, 0, rects[1].width, 50],
+      [0, 50, 0, 0],
+    ],
+  );
+});
+
 test('a <col> of a table columns cut is a client rect a piece of the table', async () => {
   // CSSOM View 6.1's fragments; WPT's css-multicol/getclientrects-005: in
   // each piece, across its column as its cells are set there and down the
