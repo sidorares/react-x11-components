@@ -354,6 +354,28 @@ const page = (code: string): string =>
 const pressed = (code: string): string =>
   page(`addEventListener('mousedown', () => { ${code} });`);
 
+test('a document sandboxed from scripts sends no window to a javascript: URL, though the window may run scripts', async () => {
+  // its popups escape the sandbox, and the URL ran in the popup (WPT's
+  // sandbox-disallow-scripts-via-unsandboxed-popup)
+  const s = await scene(
+    page(`
+      addEventListener('message', (e) => console.log('heard', e.data));
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+      f.srcdoc = '<a target="_blank" rel="opener" href="javascript:window.opener.top.postMessage(\\'FAIL\\', \\'*\\')">a</a>' +
+        '<a target="_blank" rel="opener" href="${APP}done">b</a>';
+      f.onload = () => {
+        f.contentDocument.querySelectorAll('a')[0].click();
+        f.contentDocument.querySelectorAll('a')[1].click();
+      };
+      document.body.append(f);
+    `),
+    { [`${APP}done`]: page(`opener.postMessage('DONE', '*');`) },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('heard'), 'DONE');
+});
+
 test('a press opens a window, and it is the same object through every document it shows', async () => {
   const s = await scene(
     pressed(`
