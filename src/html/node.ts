@@ -28733,8 +28733,10 @@ function offsetParentOf(box: Box, element: Element): Box | null {
   const fixed = position === 'fixed';
   if (fixed && !containingBlockOf(box)) return null;
   // up its containing blocks, as Blink goes: what is in a spanner has the
-  // multicol container it spans next, past the boxes it is laid out through
-  for (let at: Box | null = box.parent; at; at = containingParent(at)) {
+  // multicol container it spans next, past the boxes it is laid out through,
+  // and a block an inline box was broken around has that box, which the
+  // tree has beside it (WPT's offsetParent-block-in-inline)
+  for (let at = containingParent(box); at; at = containingParent(at)) {
     const el = at.el;
     if (!el) continue;
     if (containsOutOfFlow(at, fixed)) return at;

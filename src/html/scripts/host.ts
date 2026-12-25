@@ -21554,7 +21554,14 @@ export class DomHost {
           }
           return;
         }
-        if (frame.name === 'object') this._objectShown(frame, 'content');
+        if (frame.name === 'object') {
+          this._objectShown(frame, 'content');
+          // its navigable's name is the element's as the navigable is made,
+          // and a later `name` changes none of it (HTML 4.8.7)
+          if (!this._s.frameNames.has(frame)) {
+            this._s.frameNames.set(frame, frame.attribs.name ?? '');
+          }
+        }
         let doc: Document;
         let scripts = true;
         /** The type a document made to show what is no HTML says it is. */

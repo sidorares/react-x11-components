@@ -282,6 +282,16 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       // a window reads as this realm's name for it: one object for a window,
       // which `popup.opener === window` compares, and never another realm's
       seen(key, value, win) {
+        // a window discarded has no navigable, so no name, no opener, parent
+        // or top and no frames (HTML 7.2.2.1 and 7.2.2.3), whatever its last
+        // document set
+        if (gone.has(id) && typeof key === 'string') {
+          if (key === 'name') return '';
+          if (key === 'opener' || key === 'parent' || key === 'top') {
+            return null;
+          }
+          if (key === 'length') return 0;
+        }
         if (
           typeof key !== 'string' ||
           !SELF_NAMED.includes(key) ||
@@ -294,7 +304,9 @@ export function installWindows(deps: WindowDeps): WindowInternals {
         const number = Number(win.__windowId(value));
         return number ? windowOf(number) : value;
       },
-      quiet: () => gone.has(id),
+      // and one of another origin's is still another origin's, which throws
+      // where it is read past what crosses origins
+      quiet: () => false,
       reached(key, set) {
         if (!coopWatched || typeof key !== 'string') return;
         const said = call('coopAccess', id, key, set);
@@ -545,7 +557,12 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   // its document went, and the next is yet to come, or it was discarded
   entry('__unlinkWindow', () => {
     const [id, discarded] = input();
-    links.delete(Number(id));
+    // a window discarded is still its last window to its WindowProxy (HTML
+    // 7.2.3, [[Window]]): one of this origin's goes on answering for the
+    // document it had, as Chromium and Firefox have it (WPT's
+    // coop-csp-sandbox-navigate). Only a document that went for the next of
+    // the same window lets it go
+    if (!discarded) links.delete(Number(id));
     if (discarded) {
       closing.add(Number(id));
       gone.add(Number(id));

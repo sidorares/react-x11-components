@@ -1148,6 +1148,61 @@ test('document.open() on a navigating frame document aborts its fetches', async 
   );
 });
 
+test('document.open() aborts the fetches of a frame document whose refresh of no delay is queued, and not of one whose refresh waits', async () => {
+  // whatwg/html#4003 (WPT's abort-refresh-immediate, abort-refresh-multisecond-*)
+  const page = (body: string): FetchResponse => ({
+    url: '',
+    status: 200,
+    statusText: 'OK',
+    redirected: false,
+    headers: [['content-type', 'text/html']],
+    body,
+  });
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'function opened(f, name) {' +
+      '  f.onload = null; var w = f.contentWindow;' +
+      '  w.fetch("held.txt").then(function () { r.push(name + " loaded"); }, function (e) { r.push(name + " " + e.name); });' +
+      '  f.contentDocument.open();' +
+      '  setTimeout(function () { r.push(name + " waited");' +
+      '    if (r.length === 3) document.getElementById("out").textContent = r.sort().join("|"); }, 50);' +
+      '}</script>' +
+      '<iframe src="now.html" onload="opened(this, \'now\')"></iframe>' +
+      '<iframe src="later.html" onload="opened(this, \'later\')"></iframe>',
+    {},
+    false,
+    {},
+    {},
+    {
+      // the frame's documents, and what its window fetches held for good
+      fetch: async (request) => {
+        if (request.url.endsWith('held.txt')) return new Promise(() => {});
+        if (request.url.endsWith('later.html')) {
+          return {
+            ...page('<meta http-equiv=refresh content=60>'),
+            url: request.url,
+          };
+        }
+        if (request.url.endsWith('now.html')) {
+          return {
+            ...page('<meta http-equiv=refresh content=0>'),
+            url: request.url,
+          };
+        }
+        throw new Error('no answer');
+      },
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'later waited|now AbortError|now waited',
+    logs.join('\n'),
+  );
+});
+
 test('document.open starts a document again from nothing, and what a page builds in it stays through close', async () => {
   // an analytics loader on tldraw makes a frame, and `open()`, an `<html>`,
   // `appendChild` and `close()` in its document: the `<html>` about:blank
@@ -6689,6 +6744,29 @@ test('alert() returns undefined', async () => {
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'undefined undefined',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a traversal whose entry a push pruned before it commits aborts, and fires no navigateerror', async () => {
+  // HTML 7.4.6.1 (WPT's forward-to-pruned-entry)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  var r = [];' +
+      '  await navigation.navigate("#foo").finished; await navigation.back().finished;' +
+      '  navigation.onnavigateerror = function () { r.push("navigateerror"); };' +
+      '  var f = navigation.forward();' +
+      '  await navigation.navigate("#clobber").finished;' +
+      '  await f.committed.then(function () { r.push("committed"); }, function (e) { r.push(e.name); });' +
+      '  await f.finished.then(function () { r.push("finished"); }, function (e) { r.push(e.name); });' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'AbortError|AbortError',
     doc.logs.join('\n'),
   );
 });
@@ -18392,6 +18470,30 @@ test('a same-document navigation commits before currententrychange, a transition
   );
 });
 
+test("a precommit handler's redirect keeps no state for a navigation that is not the API's", async () => {
+  // only an API navigation has a method tracker to keep it with
+  // (Navigation API, redirect(); WPT's precommitHandler-redirect-non-api-navigation)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  navigation.onnavigate = function (e) { e.intercept({ precommitHandler: function (c) {' +
+      '    c.redirect("#redirected", { state: { baz: 1 } });' +
+      '  } }); };' +
+      '  location.hash = "#hash-target";' +
+      '  await navigation.transition.finished;' +
+      '  var plain = [location.hash, navigation.currentEntry.getState()];' +
+      '  await navigation.navigate("#api").finished;' +
+      '  document.getElementById("out").textContent = [plain[0], plain[1] === undefined, location.hash, navigation.currentEntry.getState().baz].join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '#redirected|true|#redirected|1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a precommit handler runs before the commit, may redirect it or add a handler, and a rejection aborts it before anything of it is done', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -18499,6 +18601,30 @@ test("an intercepted traversal's popstate comes in a task of its own, after the 
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
 });
 
+test("an intercepted traversal's popstate comes before a task its handler queues", async () => {
+  // the step's task is queued before the handlers run (WPT's
+  // precommitHandler-traverse)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  history.pushState(1, "", "#a"); history.pushState(2, "", "#b");' +
+      '  var popped = false; onpopstate = function () { popped = true; };' +
+      '  var seen;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ handler: async function () {' +
+      '    await new Promise(function (go) { setTimeout(go, 0); }); seen = popped;' +
+      '  } }); };' +
+      '  await navigation.back().finished;' +
+      '  document.getElementById("out").textContent = String(seen);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {
   const doc = await hosted(
     '<p id="out"></p><button id="a">a</button><button id="b">b</button><script>' +
@@ -18549,6 +18675,31 @@ test('an intercepted navigation resets focus after the transition, unless focusR
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'TypeError|a|body|kept|moved|err',
+  );
+});
+
+test('a traversal restores no scroll where a handler scrolled the document since it committed', async () => {
+  // HTML 7.2.6.9, "restore scroll position data" (WPT's
+  // after-transition-skips-restore-when-scrolled)
+  const doc = await hosted(
+    '<div style="height:2000px"></div><div id="frag"></div><p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  await navigation.navigate("#frag").finished;' +
+      '  var there = scrollY;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "after-transition", handler: async function () { scrollTo(0, 50); } }); };' +
+      '  await navigation.back().finished;' +
+      '  var kept = scrollY;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "after-transition" }); };' +
+      '  await navigation.forward().finished;' +
+      '  document.getElementById("out").textContent = [there > 0, kept, scrollY === there].join("|");' +
+      '}, 0); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|50|true',
+    doc.logs.join('\n'),
   );
 });
 
@@ -22381,6 +22532,20 @@ metric(
   },
 );
 
+test('a block an inline box was broken around has that box for its offsetParent, where it is positioned', async () => {
+  // the tree has the block beside the inline box's pieces, and it is in
+  // the box (WPT's cssom-view/offsetParent-block-in-inline); a static one
+  // is passed over to the body
+  const doc = await hosted(
+    '<span id="rel" style="position: relative"><div id="a"></div></span>' +
+      '<span><div id="b"></div></span><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = ["a", "b"].map(function (id) {' +
+      '  var p = document.getElementById(id).offsetParent; return p && (p.id || p.tagName); }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'rel BODY');
+});
+
 test('checkVisibility asks whether an element has a box, and where told to, its opacity up the flat tree and its own visibility', async () => {
   // what Chrome answers of the same elements (CSSOM View 6.1), with no
   // options, checkOpacity, checkVisibilityCSS, and the newer names of both
@@ -23866,6 +24031,23 @@ test("a window's child frames are in the order their frames were put in, not in 
     {},
   );
   await waitFor(() => assert.equal(doc.text('page', 'out'), 'a|b|c'));
+});
+
+test("an <object> showing its fallback has no window, and one's window keeps the name it was made with", async () => {
+  // HTML 4.8.7 (WPT's object-attributes)
+  const doc = await hostedFrames(
+    '<p id="out"></p>' +
+      '<object id="a" data="shown.html" name="o"></object>' +
+      '<object id="b" data="missing.html"></object>' +
+      '<script>onload = function () {' +
+      '  var a = document.getElementById("a"), b = document.getElementById("b");' +
+      '  var r = [a.contentWindow !== null, b.contentWindow === null, a.contentWindow.name];' +
+      '  a.setAttribute("name", "o1"); r.push(a.contentWindow.name);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};</script>',
+    { 'shown.html': '<p>shown</p>' },
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), 'true|true|o|o'));
 });
 
 test('an <object> whose data is no URL hears error and no load', async () => {
