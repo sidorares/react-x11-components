@@ -30833,8 +30833,13 @@ export function installDom(
     getSVGDocument(): Any {
       return this.contentDocument;
     }
+    // a navigable only once it is answered a document it shows: none while
+    // it loads, shows its fallback or an image (HTML 4.8.7; WPT's
+    // object-attributes)
     get contentWindow(): Any {
-      return this.hasAttribute('data') && this.isConnected
+      return this.hasAttribute('data') &&
+        this.isConnected &&
+        call('holdsDocument', this._id) === true
         ? frameProxyOf(this)
         : null;
     }
@@ -60467,7 +60472,20 @@ export function installDom(
         entryNow = apiEntryOf(s, currentOf(s));
         if (event._intercepted) {
           event._state = 'committed';
-          event._scroller = () => processScroll(s, params.type, params.url);
+          // a traversal restores nothing where the document was scrolled
+          // since it committed: a handler's scroll stands (HTML 7.2.6.9,
+          // "restore scroll position data"; WPT's
+          // after-transition-skips-restore-when-scrolled)
+          const scrolledAt = String(s.ctx.scroll());
+          event._scroller = () => {
+            if (
+              params.type === 'traverse' &&
+              String(s.ctx.scroll()) !== scrolledAt
+            ) {
+              return;
+            }
+            processScroll(s, params.type, params.url);
+          };
         }
         // the method's, then the transition's
         tracker?.commit(entryNow);

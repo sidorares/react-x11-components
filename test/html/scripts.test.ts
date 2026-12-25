@@ -18678,6 +18678,31 @@ test('an intercepted navigation resets focus after the transition, unless focusR
   );
 });
 
+test('a traversal restores no scroll where a handler scrolled the document since it committed', async () => {
+  // HTML 7.2.6.9, "restore scroll position data" (WPT's
+  // after-transition-skips-restore-when-scrolled)
+  const doc = await hosted(
+    '<div style="height:2000px"></div><div id="frag"></div><p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  await navigation.navigate("#frag").finished;' +
+      '  var there = scrollY;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "after-transition", handler: async function () { scrollTo(0, 50); } }); };' +
+      '  await navigation.back().finished;' +
+      '  var kept = scrollY;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ scroll: "after-transition" }); };' +
+      '  await navigation.forward().finished;' +
+      '  document.getElementById("out").textContent = [there > 0, kept, scrollY === there].join("|");' +
+      '}, 0); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true|50|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('Tab goes on from the body after an intercepted navigation resets the focus there, not from what had it', async () => {
   // HTML 7.2.6.10.5: the focusing steps for the body move the sequential
   // focus navigation starting point to it, so Tab reaches the first button
@@ -23990,6 +24015,23 @@ test('an <object> or <embed> in a media element, or in an <object> that shows wh
   await waitFor(() => assert.deepEqual([...asked].sort(), wanted));
   await settle(30);
   assert.deepEqual([...asked].sort(), wanted);
+});
+
+test("an <object> showing its fallback has no window, and one's window keeps the name it was made with", async () => {
+  // HTML 4.8.7 (WPT's object-attributes)
+  const doc = await hostedFrames(
+    '<p id="out"></p>' +
+      '<object id="a" data="shown.html" name="o"></object>' +
+      '<object id="b" data="missing.html"></object>' +
+      '<script>onload = function () {' +
+      '  var a = document.getElementById("a"), b = document.getElementById("b");' +
+      '  var r = [a.contentWindow !== null, b.contentWindow === null, a.contentWindow.name];' +
+      '  a.setAttribute("name", "o1"); r.push(a.contentWindow.name);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};</script>',
+    { 'shown.html': '<p>shown</p>' },
+  );
+  await waitFor(() => assert.equal(doc.text('page', 'out'), 'true|true|o|o'));
 });
 
 test('an <object> whose data is no URL hears error and no load', async () => {
