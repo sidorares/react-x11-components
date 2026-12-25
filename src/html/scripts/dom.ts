@@ -77428,10 +77428,47 @@ export function installDom(
         reflectApply(protoSetOwn, this, [proto]);
       },
     };
+    // and a window's [[PreventExtensions]] answers false (HTML 7.2.3.6), so
+    // `Object.preventExtensions`, `freeze` and `seal` throw on the window
+    // and `Reflect.preventExtensions` answers false; a worker's global is
+    // no window, and takes them (WPT's windowproxy-prevent-extensions)
+    const preventOwn: Any = Object.preventExtensions;
+    const reflectPreventOwn: Any = Reflect.preventExtensions;
+    const freezeOwn: Any = Object.freeze;
+    const sealOwn: Any = Object.seal;
+    const isWindow = (o: Any): boolean => o === G && !workerGlobal;
+    const cannot = (): never => {
+      throw new TypeError('Cannot prevent extensions on a WindowProxy');
+    };
+    const sealing = {
+      preventExtensions(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return preventOwn(o);
+      },
+      reflectPrevent(o: Any): boolean {
+        if (isWindow(o)) return false;
+        return reflectPreventOwn(o);
+      },
+      freeze(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return freezeOwn(o);
+      },
+      seal(o: Any): Any {
+        if (isWindow(o)) cannot();
+        return sealOwn(o);
+      },
+    };
+    Object.defineProperty(sealing.reflectPrevent, 'name', {
+      value: 'preventExtensions',
+    });
     const setter = Object.getOwnPropertyDescriptor(made, '__proto__')!.set;
     for (const [holder, key, value] of [
       [Object, 'setPrototypeOf', made.setPrototypeOf],
       [Reflect, 'setPrototypeOf', made.reflect.setPrototypeOf],
+      [Object, 'preventExtensions', sealing.preventExtensions],
+      [Reflect, 'preventExtensions', sealing.reflectPrevent],
+      [Object, 'freeze', sealing.freeze],
+      [Object, 'seal', sealing.seal],
     ] as [Any, string, Any][]) {
       Object.defineProperty(holder, key, {
         value,
