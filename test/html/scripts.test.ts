@@ -34920,6 +34920,26 @@ test('a frame of another origin runs at its own origin, and the two reach each o
   assert.equal(text('f', 'got'), '1:https://example.test');
 });
 
+test("a frame in a realm of its own has the page's own window for its parent and top, and what it posts there is from the frame", async () => {
+  // HTML 7.2.3.3 (WPT's window-open-noopener ?_parent and ?_top)
+  const doc = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'window.rep = function (p, t, o) { r.push(p === window, t === window, o === window); };' +
+      'addEventListener("message", function (e) {' +
+      '  r.push(e.source === document.getElementById("f").contentWindow, e.data);' +
+      '  document.getElementById("out").textContent = r.join("|"); });' +
+      '</script><iframe id="f" src="a.html"></iframe>',
+    {
+      'a.html':
+        '<script>parent.rep(parent, top, window.open("", "_parent", "noopener"));' +
+        'parent.postMessage("hi", "*");</script>',
+    },
+  );
+  await waitFor(() =>
+    assert.equal(doc.text('page', 'out'), 'true|true|true|true|hi'),
+  );
+});
+
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {
   const lifecycle =
     'var tell = function (s) { parent.r.push(s); };' +

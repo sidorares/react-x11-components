@@ -600,6 +600,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'incumbentFrame',
     'framePending',
     'scriptsSandboxed',
     'refreshSandboxed',
@@ -70789,6 +70790,15 @@ export function installDom(
   // a message to a window, this one's or a frame's: a task of its own,
   // after this one, where the origin it is meant for is this one's (HTML
   // 9.4.3), from the page, whose code is all that runs here
+  /** The window of the frame whose realm of its own is running the code
+   *  that posts through this window, as this realm names it: its `parent`
+   *  is this window itself (`__linkParent`). */
+  const linkedIncumbent = (): Any => {
+    const id = Number(call('incumbentFrame'));
+    if (!id) return null;
+    const frame = wrap(id);
+    return frame ? frameProxyOf(frame) : null;
+  };
   const postTo = (
     to: Any,
     message: Any,
@@ -70802,7 +70812,7 @@ export function installDom(
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
     if (!allowed) return;
-    const source = incumbentWindow ?? G;
+    const source = incumbentWindow ?? linkedIncumbent() ?? G;
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
@@ -76437,9 +76447,13 @@ export function installDom(
     parentLink = { global, window, frame };
     const top = Reflect.get(global, 'top', global);
     // the window of the document its element is in, which is not the parent
-    // realm's own where it is a frame's that runs no realm of its own
-    parentWindow = global.__frameParent?.(frame) ?? window;
-    topWindow = top === global ? window : top;
+    // realm's own where it is a frame's that runs no realm of its own. The
+    // parent realm's own window is its global itself, which the page calls
+    // `window`, so `parent === top` and `window.open("", "_parent")` are the
+    // page's window there (WPT's window-open-noopener); a message posted
+    // through it says it is from this frame (`linkedIncumbent`)
+    parentWindow = global.__frameParent?.(frame) ?? global;
+    topWindow = top === global ? global : top;
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });

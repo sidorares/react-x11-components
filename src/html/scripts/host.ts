@@ -13301,6 +13301,21 @@ export class DomHost {
           : this._framesPending.has(this._element(a));
       },
     ],
+    // the frame of this document's whose realm's code is running, where it
+    // is one: a message its code posts through the page's own `window`,
+    // which is its `parent`, is from that frame (HTML 9.4.3, the incumbent)
+    [
+      'incumbentFrame',
+      function (op, a, b, c, d) {
+        const running = incumbentEntries();
+        const host = running && ENTRY_HOSTS.get(running);
+        if (!host || host === this || host._disposed) return 0;
+        const frame = this._frameOf.get(host.document);
+        return frame && this._ownerOf(frame) === this.document
+          ? this.idOf(frame)
+          : 0;
+      },
+    ],
     [
       'holdsDocument',
       function (op, a, b, c, d) {

@@ -7167,7 +7167,10 @@ closes a way out a DOM binding opens by accident:
   `source`): with the page for its global, a srcdoc's `onerror` posted as
   the page, and a listener that checks `e.source` never heard it.
   **Anything new that answers who is calling reads `incumbentWindow`**
-  before `G`.
+  before `G`, and then `linkedIncumbent`: a same-origin frame in a realm of
+  its own has the page's global itself for its `parent` (and its `top`
+  where the parent is the top), so a message it posts there is from it only
+  by the host's word (`incumbentFrame`).
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
