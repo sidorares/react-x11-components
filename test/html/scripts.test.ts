@@ -6693,6 +6693,29 @@ test('alert() returns undefined', async () => {
   );
 });
 
+test('a traversal whose entry a push pruned before it commits aborts, and fires no navigateerror', async () => {
+  // HTML 7.4.6.1 (WPT's forward-to-pruned-entry)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  var r = [];' +
+      '  await navigation.navigate("#foo").finished; await navigation.back().finished;' +
+      '  navigation.onnavigateerror = function () { r.push("navigateerror"); };' +
+      '  var f = navigation.forward();' +
+      '  await navigation.navigate("#clobber").finished;' +
+      '  await f.committed.then(function () { r.push("committed"); }, function (e) { r.push(e.name); });' +
+      '  await f.finished.then(function () { r.push("finished"); }, function (e) { r.push(e.name); });' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'AbortError|AbortError',
+    doc.logs.join('\n'),
+  );
+});
+
 test('updateCurrentEntry() keeps the state for the entry current as it was called, where serializing it navigated', async () => {
   // HTML 7.2.6.4 (WPT's reentrancy-on-serialize)
   const doc = await hosted(
@@ -17450,6 +17473,30 @@ test('a dialog open by its attribute is one of the open dialogs, and of its wind
   assert.equal(doc.byId('c').attribs.open, '');
 });
 
+test("a frame stepped back to an entry from before another origin's document keeps that entry's scroll restoration mode", async () => {
+  // the document a step back brings stands for the entry it went to (HTML
+  // 7.4.6.2; WPT's scroll-restoration-fragment-scrolling-cross-origin)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="b.html#x"></iframe><script>' +
+      'var f = document.getElementById("f"), n = 0, r = [];' +
+      'f.onload = function () { n++;' +
+      '  if (n === 1) { f.contentWindow.history.scrollRestoration = "manual"; r.push(f.contentWindow.history.scrollRestoration); setTimeout(function () { f.src = "https://other.test/c.html"; }, 0); }' +
+      '  else if (n === 2) { setTimeout(function () { history.back(); }, 0); }' +
+      '  else { r.push(f.contentWindow.location.href.split("/").pop(), f.contentWindow.history.scrollRestoration, history.length); document.getElementById("out").textContent = r.join("|"); }' +
+      '};' +
+      '</script>',
+    { 'b.html': '<p id="x">b</p>', 'c.html': '<p>c</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'manual|b.html#x|manual|2',
+    logs.join('\n'),
+  );
+});
+
 test('a page keeps its own session history: pushState and replaceState, a fragment, and traversal with popstate and hashchange', async () => {
   const doc = await hosted(
     '<p id="out"></p><div id="x"></div><script>' +
@@ -18473,6 +18520,30 @@ test("an intercepted traversal's popstate comes in a task of its own, after the 
       '</script>',
   );
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true|foo');
+});
+
+test("an intercepted traversal's popstate comes before a task its handler queues", async () => {
+  // the step's task is queued before the handlers run (WPT's
+  // precommitHandler-traverse)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () { setTimeout(async function () {' +
+      '  history.pushState(1, "", "#a"); history.pushState(2, "", "#b");' +
+      '  var popped = false; onpopstate = function () { popped = true; };' +
+      '  var seen;' +
+      '  navigation.onnavigate = function (e) { e.intercept({ handler: async function () {' +
+      '    await new Promise(function (go) { setTimeout(go, 0); }); seen = popped;' +
+      '  } }); };' +
+      '  await navigation.back().finished;' +
+      '  document.getElementById("out").textContent = String(seen);' +
+      '}, 0); };' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an intercepted navigation resets focus after the transition, unless focusReset is manual or focus moved during it', async () => {

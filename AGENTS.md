@@ -8687,6 +8687,11 @@ closes a way out a DOM binding opens by accident:
   prop and would hold the links its `send` opens a window for. And **a
   window opened so keeps its flags in its slot** (`startWindow`), which every
   document it shows is given, the second as much as the first.
+- **A document sandboxed from scripts sends no window to a `javascript:` URL**
+  (`scriptsSandboxed`, asked as a link is followed): the window opens at
+  `about:blank`, though its flags, escaped with `allow-popups-to-escape-sandbox`,
+  would let it run the script. **Anything new that sends a window to a URL a
+  document gave asks the same of that document**, not of the realm that runs it.
 - **What a document loads is asked for as that document's** (`ResourceAsker`:
   `client`, `opaqueOrigin`). A frame's `<Html>` marks its `client`, and every
   `<Html>` with `_sandbox` its `opaqueOrigin`, which `HtmlNetwork` sends
@@ -8900,7 +8905,11 @@ scroll at a document's load does not yet.
   (`frameStepped`'s `from`), kept as the entry before it, and a step of the
   page's (`applyStep`) sends such a frame to its kept entry at the step, as a
   traversal, where it is not the one it shows: the page keeps no session for
-  it, and skipped, a step back left the frame where it was. So **anything new by which a
+  it, and skipped, a step back left the frame where it was. The document that
+  step brings stands for the kept entry, in its place, with its key, state,
+  scroll and scroll restoration mode (`apartTraversals`), and its fragment is
+  scrolled to only where that mode is `auto` (`__fragment`): appended as a
+  push, the entry's `manual` was lost. So **anything new by which a
   frame's realm writes its history goes through one of those two**, or
   `history.length` above it does not count it. A step in its document reaches
   the realm above a task later, so a realm linked to it is told at once that
