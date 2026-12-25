@@ -476,6 +476,32 @@ metric(
   },
 );
 
+test('what a box that clips its overflow holds past the last column stays in the column that box ends in', async () => {
+  // WPT's css-break/overflow-clip-014: an \`overflow-y: clip\` box two columns
+  // of 100px tall around a block 1000px tall. What runs on past the clip
+  // is cut away, and makes no columns after the last. Carried on past the
+  // last column the flow came to, it drew its red past the container
+  const { node, result } = await render(
+    '<style>body{margin:0;background:#ffffff}</style>' +
+      '<div style="columns:2;gap:0;width:100px;height:100px;column-fill:auto">' +
+      '<div style="overflow-y:clip;height:200px">' +
+      '<div style="height:1000px;background:#ff0000"></div></div></div>',
+    400,
+  );
+  const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+  const strip = await pixelsIn(result.ctx, {
+    x: abs.x + 100,
+    y: abs.y + 50,
+    width: 250,
+    height: 1,
+  });
+  let red = 0;
+  for (let i = 0; i < strip.length; i += 4) {
+    if (strip[i] === 255 && strip[i + 1] === 0) red += 1;
+  }
+  assert.strictEqual(red, 0, 'nothing past the container');
+});
+
 test('what overflows a box past the last column the flow came to goes on at the top of the columns after it', async () => {
   // WPT's css-break/flexbox/multi-line-row-flex-fragmentation-093: the
   // flow's columns stop where its content does, and an item's overflow
