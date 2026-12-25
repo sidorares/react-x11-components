@@ -1172,6 +1172,21 @@ test('a float that outlasts the flow beside it is cut where the column ends', as
   assert.deepStrictEqual(at(el, 'b', 'm'), [120, 0, 80, 40], 'and the box');
 });
 
+test('a float in an inline box, in a box that sets no lines, is balanced as one of the box', async () => {
+  // WPT's css-multicol/multicol-fill-balance-035: a float 20px tall with
+  // margins of 40px, its margin box 100px, in a span with nothing else in
+  // it, in two balanced columns. The float cannot break, so the columns
+  // are as tall as its margin box. The gather went past the span and never
+  // came to the float, and balanced the columns as though empty, 50px
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="m" style="columns:2;width:100px;line-height:20px"><span>' +
+      '<div style="float:left;width:100%;contain:size;height:20px;' +
+      'margin:40px 0"></div></span></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'm').height, 100);
+});
+
 test('a float that holds something to break between, in a box that sets no lines, is broken as a block is', async () => {
   // css-break/float-001: a float 200px tall holding a block 160px tall,
   // which went whole and ran past the first column's foot

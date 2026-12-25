@@ -541,6 +541,30 @@ function floatUnit(float: Box, from: Box, into: Gathered): void {
   into.boxes.set(float, unit);
 }
 
+/** The floats in an inline box, and in the inline boxes in it: none where
+ *  a block is in it too, a spanner or a block in an inline, whose floats
+ *  go with the flow that block breaks (WPT's css-multicol/
+ *  multicol-span-float-003). */
+function floatsIn(inline: Box): Box[] {
+  const out: Box[] = [];
+  const stack = [inline];
+  for (let n = 0; stack.length && n < 4096; n += 1) {
+    const at = stack.pop()!;
+    for (const child of at.children) {
+      if (child.isFloat && !child.outOfFlow) out.push(child);
+      else if (child.kind === 'inline') stack.push(child);
+      else if (
+        flows(child) &&
+        child.kind !== 'text' &&
+        child.kind !== 'break'
+      ) {
+        return [];
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Whether a float is broken as a block in the flow is, its content gathered
  * as a block's: one that holds something to break between, and nothing that
@@ -771,7 +795,17 @@ function gather(
         floatUnit(child, box, into);
         continue;
       }
-    } else if (!flows(child)) continue;
+    } else if (!flows(child)) {
+      // a float in an inline box, where the box sets no lines to go with
+      // it: one as the box's own (WPT's css-multicol/multicol-fill-balance-
+      // 035, a float in a `<span>` with nothing else in it)
+      // — an element's own box, not an anonymous block a block in an
+      // inline box split it into, whose floats go with that flow
+      if (child.kind === 'inline' && !box.lines?.length && box.el) {
+        for (const float of floatsIn(child)) floatUnit(float, box, into);
+      }
+      continue;
+    }
     // what overflows a grid item's area takes no part in where the columns
     // break: the grid breaks between its rows, and an item that reaches
     // past the row it is in is cut into the columns after as overflow is,
