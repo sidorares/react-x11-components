@@ -30830,8 +30830,13 @@ export function installDom(
     getSVGDocument(): Any {
       return this.contentDocument;
     }
+    // a navigable only once it is answered a document it shows: none while
+    // it loads, shows its fallback or an image (HTML 4.8.7; WPT's
+    // object-attributes)
     get contentWindow(): Any {
-      return this.hasAttribute('data') && this.isConnected
+      return this.hasAttribute('data') &&
+        this.isConnected &&
+        call('holdsDocument', this._id) === true
         ? frameProxyOf(this)
         : null;
     }
