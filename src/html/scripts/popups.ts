@@ -173,6 +173,11 @@ export interface WindowOps {
   post(name: number, text: string, targetOrigin: string): void;
   /** A port's message to another realm. */
   wire(name: number, text: string): void;
+  /** The realm whose code is running, where it is another of this one's
+   *  origin-domain, which posts through this one's window itself: handed to
+   *  this realm, with what this one calls it and what it calls this one,
+   *  `from,name`; '' where there is none. */
+  poster(): string;
   /**
    * A frame of this document, by its id here, sent to an address by this
    * document where the frame's own runs in a realm of its own: told to that
@@ -1394,6 +1399,14 @@ export function windowOps(
         from,
         by.host.opaqueKey ?? '',
       ]);
+    },
+    poster() {
+      const there = incumbentRunner(runner);
+      if (!there || !sameOriginDomain(runner, there)) return '';
+      const from = nameFor(runner, there);
+      const name = nameFor(there, runner);
+      if (from === null || name === null) return '';
+      return runner.engine.handOver(there.engine) ? `${from},${name}` : '';
     },
     wire(name, text) {
       const to = realmAt(name);

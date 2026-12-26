@@ -35040,23 +35040,31 @@ test('a frame of another origin runs at its own origin, and the two reach each o
 });
 
 test("a frame in a realm of its own has the page's own window for its parent and top, and what it posts there is from the frame", async () => {
-  // HTML 7.2.3.3 (WPT's window-open-noopener ?_parent and ?_top)
+  // HTML 7.2.3.3 (WPT's window-open-noopener ?_parent and ?_top); and what
+  // it posts is of its realm's making, which the page's own copy of a blob
+  // and a port refused
   const doc = await hostedFrames(
-    '<p id="out"></p><script>var r = [];' +
+    '<p id="out"></p><p id="said"></p><script>var r = [], f = function (id) {' +
+      '  return document.getElementById(id).contentWindow; };' +
       'window.rep = function (p, t, o) { r.push(p === window, t === window, o === window); };' +
+      'window.say = function (s) { document.getElementById("said").textContent = s; };' +
       'addEventListener("message", function (e) {' +
-      '  r.push(e.source === document.getElementById("f").contentWindow, e.data);' +
-      '  document.getElementById("out").textContent = r.join("|"); });' +
+      '  r.push(e.source === f("f"), e.data[0], e.data[1] instanceof Blob);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '  e.ports[0].postMessage("back"); });' +
       '</script><iframe id="f" src="a.html"></iframe>',
     {
       'a.html':
         '<script>parent.rep(parent, top, window.open("", "_parent", "noopener"));' +
-        'parent.postMessage("hi", "*");</script>',
+        'var c = new MessageChannel();' +
+        'c.port1.onmessage = function (e) { parent.say(e.data) };' +
+        'parent.postMessage(["hi", new Blob(["b"])], "*", [c.port2]);</script>',
     },
   );
-  await waitFor(() =>
-    assert.equal(doc.text('page', 'out'), 'true|true|true|true|hi'),
-  );
+  await waitFor(() => {
+    assert.equal(doc.text('page', 'out'), 'true|true|true|true|hi|true');
+    assert.equal(doc.text('page', 'said'), 'back');
+  });
 });
 
 test('a frame in a realm of its own is shown after its load, and the document it leaves for another is asked first and unloads in that realm as it goes', async () => {

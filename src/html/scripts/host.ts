@@ -13324,19 +13324,13 @@ export class DomHost {
           : this._framesPending.has(this._element(a));
       },
     ],
-    // the frame of this document's whose realm's code is running, where it
-    // is one: a message its code posts through the page's own `window`,
-    // which is its `parent`, is from that frame (HTML 9.4.3, the incumbent)
+    // the realm of the page's whose code is running, where it is another
+    // than this one's and of its origin-domain: handed to this one, and
+    // what each of the two calls the other (`WindowOps.poster`)
     [
-      'incumbentFrame',
+      'posterRealm',
       function (op, a, b, c, d) {
-        const running = incumbentEntries();
-        const host = running && ENTRY_HOSTS.get(running);
-        if (!host || host === this || host._disposed) return 0;
-        const frame = this._frameOf.get(host.document);
-        return frame && this._ownerOf(frame) === this.document
-          ? this.idOf(frame)
-          : 0;
+        return this.windows?.poster() ?? '';
       },
     ],
     [

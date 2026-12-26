@@ -7166,11 +7166,15 @@ closes a way out a DOM binding opens by accident:
   while it runs (`incumbentWindow`, which `postTo` reads for a message's
   `source`): with the page for its global, a srcdoc's `onerror` posted as
   the page, and a listener that checks `e.source` never heard it.
-  **Anything new that answers who is calling reads `incumbentWindow`**
-  before `G`, and then `linkedIncumbent`: a same-origin frame in a realm of
-  its own has the page's global itself for its `parent` (and its `top`
-  where the parent is the top), so a message it posts there is from it only
-  by the host's word (`incumbentFrame`).
+  **Anything new that answers who is calling reads `incumbentWindow`
+  before `G`**.
+  A same-origin frame in a realm of its own has the page's global itself for
+  its `parent` (and its `top` where the parent is the top), so what it posts
+  there is the page's `postMessage` run by the frame's code: the host says so
+  (`posterRealm`) and the page hands the message back to the frame's realm to
+  post (`__postInto`), whose classes its streams and its ports are. Copied in
+  the page's, a frame's `parent.postMessage(stream, '*', [stream])` was a
+  `DataCloneError`, and `e.source` the page.
 - **A custom element's state is the facade's; what happens to it in the
   tree is the host's.** The registry, and each element's state, definition
   and reaction queue by its wrapper (`customOf`), are in the page's realm,
