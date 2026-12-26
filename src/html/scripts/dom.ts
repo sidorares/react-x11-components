@@ -44086,6 +44086,79 @@ export function installDom(
     Object.prototype.toString.call(
       ArrayBuffer.isView(init) ? init.buffer : init,
     ) === '[object SharedArrayBuffer]';
+  /** A body another realm of the page's made — the page's handed to its
+   *  frame's `fetch`, or a frame's to the page's — as this realm's own: Web
+   *  IDL asks a platform object's brand and never its realm, and it is of no
+   *  class here, where it was sent as `[object ReadableStream]`. */
+  const bodyHere = (init: Any): Any => {
+    if (!init || typeof init !== 'object' || ArrayBuffer.isView(init)) {
+      return init;
+    }
+    const fileHere = (blob: Any): Any =>
+      typeof blob.name === 'string'
+        ? new File([Uint8Array.from(blob._bytes)], blob.name, {
+            type: blob.type,
+            lastModified: blob.lastModified,
+          })
+        : new Blob([Uint8Array.from(blob._bytes)], { type: blob.type });
+    switch (Object.prototype.toString.call(init)) {
+      case '[object ReadableStream]': {
+        if (
+          init instanceof ReadableStream ||
+          typeof init.getReader !== 'function' ||
+          init.locked
+        ) {
+          return init;
+        }
+        const reader = init.getReader();
+        const made: Any = streamInternals.readable(
+          () => undefined,
+          async () => {
+            const { done, value } = await reader.read();
+            const controller = streamInternals.controllerOf(made) as Any;
+            if (done) controller.close();
+            // a view of its realm's is none of this one's either
+            else {
+              controller.enqueue(
+                ArrayBuffer.isView(value)
+                  ? new Uint8Array(value as Any)
+                  : value,
+              );
+            }
+          },
+          (reason) => reader.cancel(reason),
+          0,
+        );
+        return made;
+      }
+      case '[object Blob]':
+      case '[object File]':
+        return init instanceof Blob || !('_bytes' in init)
+          ? init
+          : fileHere(init);
+      case '[object ArrayBuffer]':
+        return init instanceof ArrayBuffer
+          ? init
+          : new Uint8Array(init).slice().buffer;
+      case '[object FormData]': {
+        if (init instanceof FormData || typeof init.entries !== 'function') {
+          return init;
+        }
+        const form = new FormData();
+        for (const [name, value] of init.entries()) {
+          form.append(
+            name,
+            typeof value === 'string' ? value : fileHere(value),
+          );
+        }
+        return form;
+      }
+      case '[object URLSearchParams]':
+        return PARAMS.has(init) ? init : new URLSearchParams(str(init));
+      default:
+        return init;
+    }
+  };
   const extractBody = (
     init: Any,
     on = "Failed to construct 'Response'",
@@ -44095,6 +44168,7 @@ export function installDom(
         `${on}: The provided ArrayBufferView value must not be shared.`,
       );
     }
+    init = bodyHere(init);
     if (init instanceof ReadableStream) {
       // a stream a reader holds, or one read from, is no body (Fetch 5,
       // "extract a body")
