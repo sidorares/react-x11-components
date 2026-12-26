@@ -10593,9 +10593,12 @@ export function intrinsicWidth(
   /** In a multicol container, the widest box that spans its columns. */
   const spanning = isMulticol(box);
   let spanned = 0;
-  for (const child of box.children) {
+  for (const child of spanning ? withSpanners(box) : box.children) {
     if (child.kind === 'text' || child.kind === 'break') continue;
     if (child.outOfFlow) continue;
+    // one that spans the columns of a container around this box is measured
+    // with that container's (`withSpanners`)
+    if (!spanning && child.style.columnSpan && isSpanner(child)) continue;
     // what sits in the lines is measured with them, indent and all: an
     // inline-block after a negative `text-indent` ends where its line does
     if (lines && (isInlineLevel(child) || child.isFloat)) continue;
@@ -10760,9 +10763,8 @@ export function isMulticol(box: Box): boolean {
 }
 
 /** How wide a multicol container is whose content is `widest`: as its columns
- *  side by side, each as wide as that or as `column-width` where that is
- *  wider, and the gaps between them (as Blink measures one,
- *  `NGColumnLayoutAlgorithm::ComputeMinMaxSizes`). Any other box's content. */
+ *  side by side, each as wide as that or as `column-width` says, and the gaps
+ *  between them. Any other box's content. */
 function columnsWide(box: Box, widest: number, least = false): number {
   const style = box.style;
   if (!isMulticol(box)) return widest;
@@ -10770,14 +10772,21 @@ function columnsWide(box: Box, widest: number, least = false): number {
   const gap = style.columnGapNormal
     ? style.fontSize
     : gapOf(style.columnGap, NaN);
-  // at its narrowest a column is no wider than `column-width`, which its
-  // content may overflow (WPT's css-multicol/multicol-width-004, as
-  // Chromium has it)
-  const column =
-    least && style.columnWidth !== null
-      ? Math.min(widest, style.columnWidth)
-      : Math.max(widest, style.columnWidth ?? 0);
-  return column * count + gap * (count - 1);
+  // `column-width` is how wide a column is, whatever it holds, which may
+  // overflow it (WPT's css-multicol/multicol-width-005); and at its narrowest
+  // the container is one column, no wider than that: with less room it has
+  // fewer of them (multicol-width-004), as Chromium and Firefox have both
+  if (least && style.columnWidth !== null) {
+    return Math.min(widest, style.columnWidth);
+  }
+  return (style.columnWidth ?? widest) * count + gap * (count - 1);
+}
+
+/** What a multicol container's width is measured from: its children, and the
+ *  boxes that span its columns from inside them (`isSpanner`). */
+function withSpanners(box: Box): Box[] {
+  const inside = spannedRows(box)?.spanners.filter((s) => s.parent !== box);
+  return inside?.length ? [...box.children, ...inside] : box.children;
 }
 
 /**
