@@ -9921,39 +9921,6 @@ export function installDom(
       configurable: true,
     });
   }
-  // Web Animations' interfaces as Web IDL shapes them, which a page lists
-  // the members of (WPT's style-change-events)
-  for (const Interface of [
-    AnimationTimeline,
-    AnimationEffect,
-    KeyframeEffect,
-    Animation,
-    AnimationPlaybackEvent,
-  ]) {
-    idlAttributes(Interface);
-  }
-  idlOperations(AnimationEffect);
-  idlOperations(KeyframeEffect, { setKeyframes: 1 });
-  idlOperations(Animation, { updatePlaybackRate: 1 });
-  // `constructor(KeyframeEffect source)` is the shorter of the two
-  Object.defineProperty(KeyframeEffect, 'length', { value: 1 });
-  Object.defineProperty(AnimationPlaybackEvent, 'length', { value: 1 });
-  Object.defineProperty(Animation, 'length', { value: 0 });
-  // an attribute that is a promise rejects where another's would throw
-  // (Web IDL 3.7.6)
-  for (const name of ['ready', 'finished']) {
-    const d = Object.getOwnPropertyDescriptor(Animation.prototype, name)!;
-    const get = d.get!;
-    const settled = function (this: Any): Any {
-      try {
-        return get.call(this);
-      } catch (error) {
-        return Promise.reject(error);
-      }
-    };
-    Object.defineProperty(settled, 'name', { value: `get ${name}` });
-    Object.defineProperty(Animation.prototype, name, { ...d, get: settled });
-  }
   /** An attachment range's end as `rangeStart` and `rangeEnd` read it:
    *  `normal`, or a `TimelineRangeOffset`, its name left out where it has
    *  none. */
@@ -37484,6 +37451,39 @@ export function installDom(
   /** A document made of XML's rules: `createDocument`'s. */
   class XMLDocument extends Document {}
   Object.defineProperty(Document.prototype, 'nodeType', nodeTypeOf(9));
+  // Web Animations' interfaces as Web IDL shapes them, which a page lists
+  // the members of (WPT's style-change-events)
+  for (const Interface of [
+    AnimationTimeline,
+    AnimationEffect,
+    KeyframeEffect,
+    Animation,
+    AnimationPlaybackEvent,
+  ]) {
+    idlAttributes(Interface);
+  }
+  idlOperations(AnimationEffect);
+  idlOperations(KeyframeEffect, { setKeyframes: 1 });
+  idlOperations(Animation, { updatePlaybackRate: 1 });
+  // `constructor(KeyframeEffect source)` is the shorter of the two
+  Object.defineProperty(KeyframeEffect, 'length', { value: 1 });
+  Object.defineProperty(AnimationPlaybackEvent, 'length', { value: 1 });
+  Object.defineProperty(Animation, 'length', { value: 0 });
+  // an attribute that is a promise rejects where another's would throw
+  // (Web IDL 3.7.6)
+  for (const name of ['ready', 'finished']) {
+    const d = Object.getOwnPropertyDescriptor(Animation.prototype, name)!;
+    const get = d.get!;
+    const settled = function (this: Any): Any {
+      try {
+        return get.call(this);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    Object.defineProperty(settled, 'name', { value: `get ${name}` });
+    Object.defineProperty(Animation.prototype, name, { ...d, get: settled });
+  }
   // Web Animations' operations on others' interfaces, enumerable (Web IDL
   // 3.7.7)
   for (const [Interface, names] of [
