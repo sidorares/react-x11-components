@@ -181,3 +181,97 @@ test("a name more than one element of the window's document has is a collection 
     JSON.stringify([true, 2, 1, true, 0, 1, true]),
   );
 });
+
+test('a [PutForwards] attribute is set on whatever the page reads there: a style, a class list and a token list', async () => {
+  assert.equal(
+    await said(`
+      const out = [];
+      const el = document.createElement('div');
+      const style = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'style');
+      const fake = { cssText: '' };
+      let given = fake;
+      Object.defineProperty(el, 'style', { get: () => given, set: style.set });
+      el.style = 'color: green';
+      out.push(fake.cssText, el.getAttribute('style'));
+      given = null;
+      try { el.style = 'x'; out.push('none'); } catch (e) { out.push(e.name); }
+      const own = document.createElement('div');
+      own.style = 'color: green';
+      out.push(own.getAttribute('style'));
+      for (const [tag, name, attr] of [
+        ['p', 'classList', 'class'], ['p', 'part', 'part'],
+        ['a', 'relList', 'rel'], ['output', 'htmlFor', 'for'],
+        ['iframe', 'sandbox', 'sandbox'],
+      ]) {
+        const made = document.createElement(tag);
+        made[name] = 'one two';
+        out.push(made.getAttribute(attr) + made[name].length);
+        const list = { value: '' };
+        let at = made;
+        while (!Object.getOwnPropertyDescriptor(at, name)) at = Object.getPrototypeOf(at);
+        Object.defineProperty(made, name, {
+          get: () => list, set: Object.getOwnPropertyDescriptor(at, name).set });
+        made[name] = 'three';
+        out.push(list.value, made.getAttribute(attr));
+      }
+      console.log('out ' + out.join('|'));
+    `),
+    'color: green||TypeError|color: green;' +
+      '|one two2|three|one two'.repeat(5),
+  );
+});
+
+test('NodeFilter is a function that is no constructor, with the constants on it', async () => {
+  assert.equal(
+    await said(`
+      const tried = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+      const d = Object.getOwnPropertyDescriptor(NodeFilter, 'SHOW_ELEMENT');
+      console.log('out ' + [
+        typeof NodeFilter, Object.getPrototypeOf(NodeFilter) === Function.prototype,
+        NodeFilter.name, NodeFilter.length, 'prototype' in NodeFilter,
+        tried(() => NodeFilter()), tried(() => new NodeFilter()),
+        tried(() => 5 instanceof NodeFilter), tried(() => ({}) instanceof NodeFilter),
+        d.value, d.writable, d.enumerable, d.configurable,
+        document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT,
+          () => NodeFilter.FILTER_ACCEPT).nextNode().localName,
+      ].join('|'));
+    `),
+    'function|true|NodeFilter|0|false|TypeError|TypeError|false|TypeError|1|false|true|false|html',
+  );
+});
+
+test('Image, Option and Audio are extended by a class, and throw where they are only called', async () => {
+  assert.equal(
+    await said(`
+      const out = [];
+      for (const [F, I] of [[Image, HTMLImageElement], [Option, HTMLOptionElement], [Audio, HTMLAudioElement]]) {
+        class Mine extends F { more() { return this.localName; } }
+        const mine = new Mine();
+        out.push(Object.getPrototypeOf(mine) === Mine.prototype, mine instanceof I, mine.more(),
+          Object.getPrototypeOf(new F()) === I.prototype);
+        try { F(); out.push('called'); } catch (e) { out.push(e.name); }
+      }
+      console.log('out ' + out.join('|'));
+    `),
+    'true|true|img|true|TypeError|true|true|option|true|TypeError|true|true|audio|true|TypeError',
+  );
+});
+
+test("adoptedStyleSheets hands its list to no trap a page leaves on Object.prototype, and a document's body set to nothing is a HierarchyRequestError", async () => {
+  assert.equal(
+    await said(`
+      let leaked = null;
+      const sheets = document.adoptedStyleSheets;
+      Object.defineProperty(Object.prototype, 'getPrototypeOf', {
+        configurable: true, get() { leaked = this; return undefined; } });
+      const proto = Object.getPrototypeOf(sheets);
+      delete Object.prototype.getPrototypeOf;
+      const out = [leaked, proto === Array.prototype];
+      for (const value of [null, undefined, 1]) {
+        try { document.body = value; } catch (e) { out.push(e.name); }
+      }
+      console.log('out ' + out.join('|'));
+    `),
+    '|true|HierarchyRequestError|HierarchyRequestError|TypeError',
+  );
+});

@@ -14042,9 +14042,10 @@ export function installDom(
     get classList(): Any {
       return (this._classList ??= tokenList(this, 'class'));
     }
-    // `[PutForwards=value]`: the list's value, which is the attribute
+    // `[PutForwards=value]`: set on whatever the page reads as its list
+    // (Web IDL 3.7.6, an attribute setter's steps)
     set classList(v: Any) {
-      this._setAttr('class', str(v));
+      this.classList.value = v;
     }
     /** The names it is exposed by outside its shadow tree (CSS Shadow 1,
      *  4.1), which `::part()` matches. */
@@ -14052,7 +14053,7 @@ export function installDom(
       return (this._partList ??= tokenList(this, 'part'));
     }
     set part(v: Any) {
-      this._setAttr('part', str(v));
+      this.part.value = v;
     }
     get attributes(): Any {
       return namedNodeMapOf(this);
@@ -15556,8 +15557,9 @@ export function installDom(
     get style(): Any {
       return (this._style ??= styleOf(this));
     }
+    // `[PutForwards=cssText]`: set on whatever the page reads as its style
     set style(v: Any) {
-      this.setAttribute('style', v);
+      this.style.cssText = v;
     }
     get attributeStyleMap(): Any {
       return styleMapOf(this.style);
@@ -16517,7 +16519,7 @@ export function installDom(
   const orTrusted = (v: Any, convert: (v: Any) => string): Any =>
     v !== null && typeof v === 'object' && ttOf?.isTrusted(v) ? v : convert(v);
   /** What an IDL attribute is given the content attribute it reflects. */
-  type Reflection = (attr: string) => PropertyDescriptor;
+  type Reflection = (attr: string, property: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
    *  replaced; and one `[LegacyNullToEmptyString]`, where null is "". */
   const TEXT: Reflection = (attr) =>
@@ -16802,8 +16804,8 @@ export function installDom(
   /** One of these reflecting an attribute of another name than its own. */
   const named =
     (attr: string, reflection: Reflection): Reflection =>
-    () =>
-      reflection(attr);
+    (_name, property) =>
+      reflection(attr, property);
   /** A CORS settings attribute (HTML 2.5.4): null where there is none, and
    *  `anonymous` for any value but `use-credentials`. */
   const CORS = keyword(['anonymous', 'use-credentials'], null, 'anonymous', {
@@ -17250,7 +17252,7 @@ export function installDom(
    *  `relList`, `blocking` and `sizes`. */
   const tokens =
     (supported: readonly string[] | null): Reflection =>
-    (attr) =>
+    (attr, property) =>
       accessor(
         function () {
           const lists = (this._tokenLists ??= new Map<string, Any>());
@@ -17262,7 +17264,7 @@ export function installDom(
           return list;
         },
         function (v) {
-          this._setAttr(attr, str(v));
+          this[property].value = v;
         },
       );
   // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
@@ -34934,8 +34936,15 @@ export function installDom(
   };
   /** An `adoptedStyleSheets`: the array a page edits `sheets` in, which
    *  says so as it changes. */
-  const adoptedArray = (sheets: Any[], on: string, changed: () => void): Any =>
-    new Proxy(sheets, {
+  const adoptedArray = (
+    sheets: Any[],
+    on: string,
+    changed: () => void,
+  ): Any => {
+    // of no prototype, or a trap it has not got is looked for on the page's
+    // `Object.prototype`, which would be handed the list itself
+    const traps: Any = {
+      __proto__: null,
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
           adoptable(value, on);
@@ -34949,7 +34958,9 @@ export function installDom(
         changed();
         return true;
       },
-    });
+    };
+    return new Proxy(sheets, traps);
+  };
   /** `sheets` set whole, as `value` holds them. */
   const setAdopted = (
     sheets: Any[],
@@ -36424,6 +36435,13 @@ export function installDom(
         v instanceof HTMLElement &&
         (v.localName === 'body' || v.localName === 'frameset') &&
         v.namespaceURI === HTML_NS;
+      // it is nullable, and null is no body element either (HTML 3.1.3)
+      if (v === null || v === undefined) {
+        throw new DOMException(
+          "Failed to set the 'body' property on 'Document': No new body element was provided.",
+          'HierarchyRequestError',
+        );
+      }
       if (!(v instanceof HTMLElement)) {
         throw new TypeError(
           "Failed to set the 'body' property on 'Document': The provided value is not of type 'HTMLElement'.",
@@ -38173,7 +38191,7 @@ export function installDom(
       Object.defineProperty(
         Interface.prototype,
         name,
-        reflected[name](name.toLowerCase()),
+        reflected[name](name.toLowerCase(), name),
       );
     }
   }
@@ -46795,7 +46813,15 @@ export function installDom(
 
   // --- traversal (DOM 6) ---------------------------------------------------
 
-  const NodeFilter = {
+  /** The legacy callback interface object (Web IDL 3.11.1): a function that
+   *  cannot be called or constructed, with no `prototype`, holding the
+   *  interface's constants. */
+  const NodeFilter: Any = {
+    NodeFilter(): never {
+      throw new TypeError('Illegal constructor');
+    },
+  }.NodeFilter;
+  for (const [key, value] of Object.entries({
     FILTER_ACCEPT: 1,
     FILTER_REJECT: 2,
     FILTER_SKIP: 3,
@@ -46812,7 +46838,14 @@ export function installDom(
     SHOW_DOCUMENT_TYPE: 0x200,
     SHOW_DOCUMENT_FRAGMENT: 0x400,
     SHOW_NOTATION: 0x800,
-  };
+  })) {
+    Object.defineProperty(NodeFilter, key, {
+      value,
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  }
 
   /** What a traversal's `whatToShow` and `filter` say of a node (DOM 6.1,
    *  "filter"): shown or not by its type, and then the filter's answer. */
@@ -70479,20 +70512,49 @@ export function installDom(
   }
   // `new Image()`, `new Option()` and `new Audio()`: the elements, made
   // as `createElement` makes them (HTML 4.8.4.1, 4.10.10, 4.8.10)
-  const Image = function (width?: Any, height?: Any): Any {
-    const img = document.createElement('img');
+  /** What a legacy factory function hands back (Web IDL 3.7.2): `made`, an
+   *  instance of the class that was constructed, which may be a page's
+   *  that extends it. */
+  const factoryMade = (made: Any, newTarget: Any, name: string): Any => {
+    if (!newTarget) {
+      throw new TypeError(
+        `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+      );
+    }
+    const el = made();
+    const proto = newTarget.prototype;
+    if (
+      proto !== Object.getPrototypeOf(el) &&
+      ((typeof proto === 'object' && proto !== null) ||
+        typeof proto === 'function')
+    ) {
+      Object.setPrototypeOf(el, proto);
+    }
+    return el;
+  };
+  const Image = function (this: Any, width?: Any, height?: Any): Any {
+    const img = factoryMade(
+      () => document.createElement('img'),
+      new.target,
+      'Image',
+    );
     if (width !== undefined) img.setAttribute('width', str(width));
     if (height !== undefined) img.setAttribute('height', str(height));
     return img;
   } as Any;
   Image.prototype = HTMLImageElement.prototype;
   const Option = function (
+    this: Any,
     text?: Any,
     value?: Any,
     defaultSelected?: Any,
     selected?: Any,
   ): Any {
-    const option = document.createElement('option');
+    const option = factoryMade(
+      () => document.createElement('option'),
+      new.target,
+      'Option',
+    );
     if (text !== undefined) option.textContent = str(text);
     if (value !== undefined) option.setAttribute('value', str(value));
     if (defaultSelected) option.setAttribute('selected', '');
@@ -70503,14 +70565,11 @@ export function installDom(
   } as Any;
   Option.prototype = HTMLOptionElement.prototype;
   const Audio = function (this: Any, src?: Any): Any {
-    // a constructor, as `[LegacyFactoryFunction]` makes it: called without
-    // `new` it throws
-    if (!new.target) {
-      throw new TypeError(
-        "Failed to construct 'Audio': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-      );
-    }
-    const audio = document.createElement('audio');
+    const audio = factoryMade(
+      () => document.createElement('audio'),
+      new.target,
+      'Audio',
+    );
     audio.setAttribute('preload', 'auto');
     if (src !== undefined) audio.setAttribute('src', str(src));
     return audio;
