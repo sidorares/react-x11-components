@@ -5687,6 +5687,7 @@ export class DomHost {
       samples: event.samples,
       pointerType: event.pointerType,
       swiped: event.swiped,
+      touchGoesOn: event.touchGoesOn,
       width: event.width,
       height: event.height,
       pressure: event.pressure,

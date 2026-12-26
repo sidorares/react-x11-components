@@ -7162,9 +7162,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
-  One that goes as far and pans nothing, for `touch-action` or for want of
-  anything to scroll that way, is the page's to its `pointerup`, and is no
-  tap: no mouse's events and no `click` follow.
+  One `touch-action` keeps from panning is the page's to its `pointerup`,
+  and is no tap: no mouse's events and no `click` follow.
+  One that goes a way nothing can scroll has its pointer cancelled all the
+  same, as in every engine, and its `touchmove`s and `touchend` told.
   A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
@@ -13050,6 +13051,8 @@ surface keeps its finger; its zooms are nothing here, so `manipulation` is
 `auto`.
 The way the finger set off decides: one that set off across what pans down
 alone pans nothing until it lifts.
+`pan-left`, `pan-right`, `pan-up` and `pan-down` say the way it may set off,
+and it may come back from there.
 A range keeps a finger along it, which drags its thumb, and a scroll bar is
 the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
