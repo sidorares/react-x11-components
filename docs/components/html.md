@@ -10866,6 +10866,9 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`text-underline-position: under` puts it a pixel under the element's content
+area, or as far under as `text-underline-offset` says, and `auto` does so on a
+vertical line.
 Each element that decorates a text draws its own lines through it, the
 outermost's under the rest: an underlined word in an underlined paragraph is
 underlined twice, the paragraph's line on the paragraph's own baseline.
@@ -10889,7 +10892,9 @@ over whatever smaller or raised text is inside.
 A vertical line's underline goes on its right where `text-underline-position`
 says `right`, or names no side and the element is in Japanese, Korean or
 Mongolian, and on its left otherwise; its overline goes on the side the
-underline leaves (CSS Text Decoration 3, 2.4).
+underline leaves (CSS Text Decoration 3, 2.4), `text-underline-offset` counting
+from the text on either side.
+A ruby's annotation takes no decoration from around it.
 A line set sideways, by its writing mode or its `text-orientation`, keeps its
 underline under it.
 `text-decoration-skip-spaces` (CSS Text Decoration 4, 2.4) leaves spaces out

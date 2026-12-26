@@ -7457,14 +7457,24 @@ function collect(
           // with no edge among them, as the engine takes it
           if (apart) run.shapeApart = true;
           if (run.overline && fonts) overlineOn(run, child, fonts);
-          if (run.underline && fonts) underlineFromFont(run, child, fonts);
-          if (
-            (run.underline || run.overline) &&
-            fonts &&
+          const upright =
             (child.style.writingMode === 'vertical-rl' ||
               child.style.writingMode === 'vertical-lr') &&
-            child.style.textOrientation !== 'sideways'
-          ) {
+            child.style.textOrientation !== 'sideways';
+          if (run.underline && fonts) {
+            underlineFromFont(run, child, fonts, upright);
+          }
+          // and what a highlight's underline of this text is placed by
+          // there, since paint has no font engine to ask
+          const position =
+            child.style.passiveInherited['text-underline-position'];
+          if (fonts && (upright || position)) {
+            if (underneath(position ?? 'auto', upright)) {
+              const { descent } = faceExtent(fonts, child.style);
+              UNDER_DESCENTS.set(child, descent);
+            } else UNDER_DESCENTS.delete(child);
+          }
+          if ((run.underline || run.overline) && fonts && upright) {
             sideRules(run, child, fonts);
           }
           if (child.style.wordSpacing) {
@@ -10737,14 +10747,21 @@ function sideRules(run: TextRun, text: Box, fonts: FontsLike): void {
     run.overline = underline;
     run.overlineStyle = underlineStyle;
     run.overlineThickness = underlineThickness;
+    // as far from the text as `text-underline-offset` says, on this side
+    // as on the other
     const at = setter('underline');
-    if (at) run.overlineAscent = faceExtent(fonts, at.style).ascent;
+    if (at) {
+      run.overlineAscent =
+        faceExtent(fonts, at.style).ascent + (at.style.underlineOffset ?? 0);
+    }
   }
   if (overline) {
     run.underline = overline;
     run.underlineStyle = overlineStyle;
-    const band = overlineThickness ?? 1;
-    placeUnderline(run, band, Math.max(1, Math.ceil(band / 2)));
+    // where an underline on this side is (`underlineFromFont`)
+    const at = setter('overline');
+    const { descent } = faceExtent(fonts, (at ?? text).style);
+    placeUnderline(run, overlineThickness ?? 1, Math.round(descent) + 1);
   }
 }
 
@@ -10812,6 +10829,31 @@ function placeUnderline(run: TextRun, band: number, top: number): void {
   }
 }
 
+/** Whether a `text-underline-position` puts an underline under the content
+ *  area: `under`, and `auto` in an `upright` vertical line. */
+const underneath = (said: string, upright: boolean): boolean =>
+  said.includes('under') || (upright && !said.includes('from-font'));
+
+/** A run's underline as `style` has it, under a content area that ends
+ *  `descent` under the baseline: `text-underline-offset` from there, and
+ *  `auto` a pixel clear of it. */
+export function underlineUnder(
+  run: TextRun,
+  style: ComputedStyle,
+  descent: number,
+): void {
+  placeUnderline(
+    run,
+    style.underlineThickness ?? autoThickness(style),
+    Math.round(descent + (style.underlineOffset ?? 1)),
+  );
+}
+
+/** How far under its baseline the content area of a text box ends, where an
+ *  underline of it goes under that: what a highlight's is placed by
+ *  (`highlightRuled`). */
+export const UNDER_DESCENTS = new WeakMap<Box, number>();
+
 /**
  * A run's underline where the element that set it takes it from its font
  * (CSS Text Decoration 4, 2.7 and 2.4): `text-underline-position:
@@ -10822,19 +10864,30 @@ function placeUnderline(run: TextRun, band: number, top: number): void {
  * underline, so it is read off the file an ntk face carries (fontkit's),
  * of the face the element's own first family comes to; a face that reads
  * out no file keeps `ruleRun`'s place and thickness (WPT's
- * text-decoration-thickness-fixed and its kin).
+ * text-decoration-thickness-fixed and its kin). `under` puts it under the
+ * element's content area instead, `text-underline-offset` from there and
+ * `auto` a pixel clear of it, and so does `auto` on a vertical line, whose
+ * letters stand on no baseline (`upright`): half its thickness from the
+ * alphabetic one, a thick rule was drawn over the text's edge.
  */
-function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
+function underlineFromFont(
+  run: TextRun,
+  text: Box,
+  fonts: FontsLike,
+  upright: boolean,
+): void {
   let at: Box | null = text.parent;
   while (at && !at.style.textDecorationLine.split(' ').includes('underline')) {
     at = at.parent;
   }
   if (!at) return;
   const style = at.style;
-  const position = passiveValue(
-    style.passiveInherited,
-    'text-underline-position',
-  ).includes('from-font');
+  const said = passiveValue(style.passiveInherited, 'text-underline-position');
+  const position = said.includes('from-font');
+  if (underneath(said, upright)) {
+    underlineUnder(run, style, faceExtent(fonts, style).descent);
+    return;
+  }
   const thick =
     style.textDecorationThickness === null &&
     style.textDecorationThicknessPct === THICKNESS_FROM_FONT;
@@ -10852,8 +10905,8 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     return;
   }
   const em = file?.unitsPerEm;
-  const said = file?.post;
-  if (!(typeof em === 'number' && em > 0) || !said) return;
+  const post = file?.post;
+  if (!(typeof em === 'number' && em > 0) || !post) return;
   const scale = style.textSize / em;
   // a variable face's at the axis values its text is set at, which MVAR
   // moves its default instance's by (`metricDeltaOf`)
@@ -10862,8 +10915,8 @@ function underlineFromFont(run: TextRun, text: Box, fonts: FontsLike): void {
     typeof value === 'number' && axes
       ? value + metricDeltaOf(face, tag, axes)
       : value;
-  const fromPosition = moved(said.underlinePosition, 'undo');
-  const fromThickness = moved(said.underlineThickness, 'unds');
+  const fromPosition = moved(post.underlinePosition, 'undo');
+  const fromThickness = moved(post.underlineThickness, 'unds');
   const band = thick
     ? typeof fromThickness === 'number'
       ? Math.max(1, Math.round(fromThickness * scale))
