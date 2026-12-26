@@ -4014,7 +4014,12 @@ export class HtmlViewNode extends Node {
         without === url ? null : { document: doc, url, without };
     } else this._directiveUrl = null;
     const hash = url ? url.indexOf('#') : -1;
-    const given = url && hash >= 0 ? url.slice(0, hash) : url;
+    let given = url && hash >= 0 ? url.slice(0, hash) : url;
+    // where its script has moved it since the host said (`addressMoved`)
+    const now = this._movedTo;
+    if (now?.document === doc && now.from === this._props().baseUrl) {
+      given = now.url;
+    }
     const href = this._source.facts().base;
     // a query is in the document's encoding, `<base href>`'s as much as any
     const charset = this._props().charset;
@@ -4060,6 +4065,30 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /** Where the document's own script moved its address to
+   *  (`addressMoved`), and the `baseUrl` prop it moved it from. */
+  private _movedTo: {
+    document: Document;
+    from: string | undefined;
+    url: string;
+  } | null = null;
+
+  /**
+   * The page's script moved the document's address (`history.pushState`),
+   * which is its base where no `<base>` says another (HTML 2.4.1), from then
+   * on: what the script puts in next is resolved against it, and a host that
+   * follows says so only once it has rendered. The `baseUrl` prop is the
+   * document's again when it changes.
+   */
+  addressMoved(url: string): void {
+    this._movedTo = {
+      document: this._source.document,
+      from: this._props().baseUrl,
+      url: url.split('#')[0],
+    };
+    this._updateBase();
   }
 
   /**

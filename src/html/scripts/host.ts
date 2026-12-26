@@ -1158,6 +1158,8 @@ export interface HandleInternals {
    *  directive and all: what `:target` and `::target-text` go by from now
    *  on (`HtmlViewNode.fragmentShown`). */
   fragmentShown?(url: string): void;
+  /** The document's script moved its address (`HtmlViewNode.addressMoved`). */
+  addressMoved?(url: string): void;
   /** The page's script made a canvas, which may draw an `<img>` of an SVG
    *  image (`HtmlViewNode.canvasSeen`). */
   canvasSeen?(): void;
@@ -16233,6 +16235,17 @@ export class DomHost {
             'SecurityError',
             "A document's history stays in its origin.",
           );
+        }
+        // its base goes with it, before what the script puts in next; a
+        // `srcdoc` document's is its container's, wherever it goes (HTML
+        // 2.4.1, "fallback base URL")
+        const frame = this._frameOf.get(this.document);
+        if (
+          to.split('#')[0] !== this.url.split('#')[0] &&
+          !/^about:/i.test(to) &&
+          !(frame && this._frameAt.get(frame) === 'about:srcdoc')
+        ) {
+          this._seams.handle.addressMoved?.(to);
         }
         this.url = to;
         // what the document's rules resolve against may have moved
