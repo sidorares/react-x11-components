@@ -444,6 +444,26 @@ test('a press on the bar of a box that is scaled, turned, fixed or in a vertical
   }
 });
 
+test('a text area wraps its lines whatever the white space of the text around it, and has no bar along them', async () => {
+  // HTML's 15.3.10, as every browser's sheet has it
+  const { node } = await render(
+    '<style>div{white-space:nowrap}</style>' +
+      '<textarea id="out" cols="3" rows="1"></textarea>' +
+      '<div><textarea id="in" cols="3" rows="1"></textarea>' +
+      '<textarea id="off" wrap="off" cols="3" rows="1"></textarea></div>',
+    600,
+    CLASSIC,
+  );
+  const el = view(node);
+  const style = (id: string) =>
+    el.computedStyle(findById(el.document, id) as never)!.whiteSpace;
+  assert.equal(style('in'), 'pre-wrap');
+  assert.equal(style('off'), 'pre');
+  const [out, inside, off] = ['out', 'in', 'off'].map((id) => boxOf(el, id));
+  assert.equal(inside.height, out.height);
+  assert.equal(off.height, out.height + BAR);
+});
+
 test("a text area's cols and rows leave room for its classic bars, along its lines and down them", async () => {
   // WPT's textarea-scrollbar-sizing-001 and -002
   const areas = (css: string) =>
