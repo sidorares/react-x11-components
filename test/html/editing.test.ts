@@ -1005,7 +1005,7 @@ test('a line the caret is in is not cut for its ellipsis, and is again once the 
   // what the user types past an ellipsis they could not see (CSS Overflow 3,
   // 5.1; WPT's css-overflow/text-overflow-ellipsis-editable-div-with-caret)
   if (!FONTS) return t.skip('no fonts');
-  const drawn = async (cut: string, does: string) => {
+  const drawn = async (cut: string, does: string, first = '') => {
     const page = await scriptedPage(
       '<style>div{font:20px/30px sans-serif;width:100px;white-space:nowrap;' +
         `overflow:hidden;outline:none;caret-color:transparent;${cut}}</style>` +
@@ -1013,7 +1013,7 @@ test('a line the caret is in is not cut for its ellipsis, and is again once the 
         '<div contenteditable="true" id="b">And so is this one here</div>' +
         `<script>function caret(id) { var el = document.getElementById(id);` +
         '  el.focus(); getSelection().collapse(el.firstChild, 3); }' +
-        `setTimeout(function () { ${does};` +
+        `${first};setTimeout(function () { ${does};` +
         '  setTimeout(function () { console.log("done"); }, 80); }, 30);</script>',
     );
     await page.until('done');
@@ -1045,4 +1045,6 @@ test('a line the caret is in is not cut for its ellipsis, and is again once the 
     [false, true, false, true],
     'and both with the focus gone',
   );
+  const [early] = await drawn(ellipsis, '', 'caret("a")');
+  assert.ok(early === wholeA, 'put there before the page was laid out');
 });

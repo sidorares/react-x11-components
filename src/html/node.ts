@@ -8547,6 +8547,10 @@ export class HtmlViewNode extends Node {
           this._forgetOwed = null;
         } else {
           this._forgetMade();
+          // a caret a page's script put before there were boxes, in the
+          // block it is in now that there are
+          if (!this._caretBlock && this._caretPoint)
+            this._caretBlockMoved(true);
           result = layoutDocument(
             this._tree,
             this._layoutFonts(),
@@ -12785,9 +12789,10 @@ export class HtmlViewNode extends Node {
    * for an ellipsis only while the caret is in none of them, so both are
    * laid out again where `text-overflow` cuts them. Whether the window has
    * the keyboard is no part of it, which would lay a line out again each
-   * time the user looked at another window.
+   * time the user looked at another window. `laying` where the document is
+   * about to be laid out as it is.
    */
-  private _caretBlockMoved(): void {
+  private _caretBlockMoved(laying = false): void {
     const tree = this._tree;
     let to: Element | null = null;
     if (tree && this._caretHeld()) {
@@ -12810,7 +12815,7 @@ export class HtmlViewNode extends Node {
       forgetSizes(box);
       cut = true;
     }
-    if (cut) this._invalidate(Stale.Layout);
+    if (cut && !laying) this._invalidate(Stale.Layout);
   }
 
   /**
