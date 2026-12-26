@@ -31,6 +31,7 @@ import type {
   ConsoleProperty,
   ConsoleResult,
   ConsoleValue,
+  DocumentFetches,
   RemoteAsk,
 } from './scripted.js';
 import type { Element } from 'domhandler';
@@ -169,6 +170,9 @@ export interface ScriptsOptions extends Omit<
      *  script its response names none for is decoded in
      *  (`HtmlScripts.load`). */
     encoding?: string,
+    /** What the document it is in fetches with, where that is not the
+     *  page's: a frame's (`DocumentFetches`). */
+    by?: DocumentFetches,
   ): Promise<LoadedScript | null>;
   /** The headers of the response the document came in
    *  (`HtmlScripts.headers`). */

@@ -508,6 +508,52 @@ test('a frame’s document’s navigation entry tells of the fetch that brought 
   );
 });
 
+test('what a frame’s document asks for is an entry of its own and none of its container’s, and its scripts take what its own preloads fetched', async () => {
+  const frame =
+    '<link rel=stylesheet href="s.css"><link rel=preload as=script href="p.js">' +
+    '<body><img src="i.png"><script src="a.js"></script>' +
+    '<script>onload = function () {' +
+    "var s = document.createElement('script'); s.src = 'p.js'; s.onload = function () { setTimeout(function () {" +
+    "var of = function (w) { return w.performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).sort().join(',') };" +
+    "console.log('own:' + of(window) + ' page:' + of(parent)) }, 20) }; document.body.append(s) }</script>";
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<iframe src="f.html"></iframe>',
+    (url) => ({
+      ...ok(url, [
+        ['content-type', 'text/html'],
+        ['link', '<h.js>;rel=preload;as=script'],
+      ]),
+      body: frame,
+    }),
+    ({ url, kind }) => {
+      asked.push(url.split('/').pop()!);
+      if (kind === 'script') return { kind, text: '' };
+      if (kind === 'stylesheet') return { kind, text: '' };
+      return null;
+    },
+  );
+  const said = await doc.until((l) => l.includes('page:'));
+  assert.equal(
+    said.slice(said.indexOf('own:')),
+    'own:link:h.js,link:p.js,link:s.css,script:a.js page:iframe:f.html',
+  );
+  assert.equal(asked.filter((name) => name === 'p.js').length, 1);
+});
+
+test('a frame’s document draws what its own blob URL holds, which no host could fetch', async () => {
+  const doc = await hosted('<iframe src="f.html"></iframe>', (url) => ({
+    ...ok(url, [['content-type', 'text/html']]),
+    body:
+      '<img id=i><script>' +
+      `var url = URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>'], { type: 'image/svg+xml' }));` +
+      "i.onload = function () { console.log('drew ' + i.naturalWidth + 'x' + i.naturalHeight) };" +
+      "i.onerror = function () { console.log('drew nothing') }; i.src = url;</script>",
+  }));
+  const said = await doc.until((l) => l.includes('drew'));
+  assert.match(said, /drew 30x20/);
+});
+
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
   const doc = await hosted(
     '<iframe id=f src="never.html"></iframe>' +

@@ -275,6 +275,175 @@ async function timedResource<T>(
   return result;
 }
 
+/** What a document's own fetches are made with (`DocumentFetches`). */
+export interface DocumentFetchSeams {
+  /** The document, null until its handle has one. */
+  document(): object | null;
+  /** Its realm's host, null until its engine is up, or for good where it has
+   *  none. */
+  host(): Pick<DomHost, 'resourceTimed' | 'rendersBlockedBy'> | null;
+  baseUrl(): string | undefined;
+  /** What a blob URL a realm of the page made holds. */
+  blobBytes(url: string): Uint8Array | null;
+}
+
+/**
+ * What a document fetches, as its page reads it: each fetch a resource timing
+ * entry of the document's, and a preload its preloaded resource, which the
+ * request it is for takes. One for each document, a frame's as much as the
+ * page's: handed the page's, a frame's scripts were entries of the page's,
+ * what else it asked for none at all, and its preloads were fetched twice.
+ */
+export class DocumentFetches {
+  seams: DocumentFetchSeams;
+
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  scripts and the fonts `<Html>` asks for itself: each by its preload key
+   *  until a request of the same key takes it (`_preloaded`), with the
+   *  integrity metadata its link named. Its document is null until the
+   *  handle has one, which a speculative parse is ahead of: the map is that
+   *  document's once it does, and a new document's is a new map. */
+  private _preloads: {
+    doc: object | null;
+    map: Map<
+      string,
+      { made: Promise<unknown>; integrity: string; speculative: boolean }
+    >;
+  } | null = null;
+
+  constructor(seams: DocumentFetchSeams) {
+    this.seams = seams;
+  }
+
+  /** A request of the document's, made with `ask` where no preload answers
+   *  it, and told to its page. */
+  load<T>(
+    request: ResourceRequest,
+    ask: (request: ResourceRequest) => T | Promise<T>,
+  ): Promise<T> {
+    return this._preloaded(request, () =>
+      timedResource(
+        // where it is told, once the engine is up
+        () => {
+          const host = this.seams.host();
+          return host
+            ? (clock, context) => host.resourceTimed(clock, context)
+            : null;
+        },
+        request,
+        ask,
+        (element) => this.seams.host()?.rendersBlockedBy(element) ?? false,
+      ),
+    );
+  }
+
+  /**
+   * What `<Html>` asks its host for, but for a blob URL: that is the page's
+   * own, and no host could fetch it, so what a page draws of a `File` it was
+   * given, before it uploads it, is answered here.
+   */
+  async resource(
+    request: ResourceRequest,
+    ask: (request: ResourceRequest) => unknown,
+  ): Promise<ResourceResult | null> {
+    if (!request.url.startsWith('blob:')) {
+      return this.load(
+        request,
+        (timed) => ask(timed) as Promise<ResourceResult | null>,
+      );
+    }
+    // a turn on, since this is asked from inside the page's own ops
+    await Promise.resolve();
+    const bytes = this.seams.blobBytes(request.url);
+    if (!bytes) throw new Error(`${request.url} holds nothing.`);
+    const { kind } = request;
+    return kind === 'image' || kind === 'font' || kind === 'stylesheet'
+      ? ({ kind, bytes } as ResourceResult)
+      : null;
+  }
+
+  /**
+   * A script's or a font's request, answered by a preload of its key the
+   * document made, which it takes, once (HTML 4.6.7.12, "consume a preloaded
+   * resource"): no fetch and no resource timing entry of its own, the
+   * preload's being the one. Only a request that names no integrity, or the
+   * preload's, takes it. A preload is kept for the request that takes it,
+   * and a second preload of the same key, the speculative parse's and then
+   * the element's, finds the first and leaves it there. One that came to
+   * nothing hands the request that takes it nothing, a network error as it
+   * is in HTML; one that threw leaves the request its own fetch.
+   */
+  private async _preloaded<T>(
+    request: ResourceRequest,
+    fetch: () => Promise<T>,
+  ): Promise<T> {
+    const key = preloadKeyOf(request);
+    if (!key) return fetch();
+    const doc = this.seams.document();
+    let kept = this._preloads;
+    if (kept?.doc && doc && kept.doc !== doc) kept = this._preloads = null;
+    if (kept && !kept.doc && doc) kept.doc = doc;
+    const preload = isPreloadRequest(request);
+    if (!kept) {
+      if (!preload) return fetch();
+      kept = this._preloads = { doc, map: new Map() };
+    }
+    const { map } = kept;
+    const held = map.get(key);
+    if (held) {
+      // what the speculative parse asked for and came to nothing — refused
+      // until the realm is up, or by a policy — is no preload: the element,
+      // or what takes it, asks for its own
+      const own = async (): Promise<T> => {
+        if (map.get(key) === held) map.delete(key);
+        return preload ? this._preloaded(request, fetch) : fetch();
+      };
+      if (preload) {
+        if (!held.speculative) return held.made as Promise<T>;
+        return held.made.then((result) => (result ?? own()) as T, own);
+      }
+      const integrity = integrityOf(request);
+      if (integrity && integrity !== held.integrity) return fetch();
+      map.delete(key);
+      let result: T;
+      try {
+        result = (await held.made) as T;
+      } catch {
+        return fetch();
+      }
+      return result || !held.speculative ? result : fetch();
+    }
+    if (!preload) return fetch();
+    const integrity = integrityOf(request);
+    // what fails the link's `integrity` is a network error, to the link and
+    // to what takes it (SRI 3.3.5), and an opaque body fails any metadata
+    // that names a hash: a link of another origin with no `crossorigin`
+    const made = integrity
+      ? fetch().then(async (result) => {
+          const own =
+            !!preloadCors(request.element!) ||
+            sameOrigin(request.url, this.seams.baseUrl());
+          return result &&
+            (await sriMatches(integrity, answeredBytes(result), own))
+            ? result
+            : (null as T);
+        })
+      : fetch();
+    const speculative = !!request.speculative;
+    const entry = { made, integrity, speculative };
+    map.set(key, entry);
+    made.then(
+      (result) => {
+        if (!result && speculative && map.get(key) === entry) map.delete(key);
+      },
+      () => {
+        if (map.get(key) === entry) map.delete(key);
+      },
+    );
+    return made;
+  }
+}
+
 const h = React.createElement;
 
 const NO_HEADERS: [string, string][] = [];
@@ -978,110 +1147,16 @@ export function useScriptedHtml(
     (handle.ref as React.RefObject<PaneNode | null>).current;
 
   const frames = config.frames ?? true;
-  /** Where a resource the document fetched is told to its page, once the
-   *  engine is up (`DomHost.resourceTimed`). */
-  const timingReport = () => {
-    const host = scripts.runner?.()?.host;
-    return host
-      ? (clock: ResourceClock, context: Omit<ResourceContext, 'origin'>) =>
-          host.resourceTimed(clock, context)
-      : null;
+  const fetches = useRef<DocumentFetches | null>(null);
+  const seamsOf: DocumentFetchSeams = {
+    document: () => handle.document,
+    host: () => scripts.runner?.()?.host ?? null,
+    baseUrl: () => latest.current.props.baseUrl,
+    blobBytes: (url) => scripts.runner?.()?.blobBytes(url) ?? null,
   };
-  const renderBlockingOf = (element: Element): boolean =>
-    scripts.runner?.()?.host.rendersBlockedBy(element) ?? false;
-  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
-   *  scripts and the fonts `<Html>` asks for itself: each by its preload key
-   *  until a request of the same key takes it (`preloaded`), with the
-   *  integrity metadata its link named. Its document is null until the
-   *  handle has one, which a speculative parse is ahead of: the map is that
-   *  document's once it does, and a new document's is a new map. */
-  const preloads = useRef<{
-    doc: object | null;
-    map: Map<
-      string,
-      { made: Promise<unknown>; integrity: string; speculative: boolean }
-    >;
-  } | null>(null);
-  /**
-   * A script's or a font's request, answered by a preload of its key the
-   * document made, which it takes, once (HTML 4.6.7.12, "consume a preloaded
-   * resource"): no fetch and no resource timing entry of its own, the
-   * preload's being the one. Only a request that names no integrity, or the
-   * preload's, takes it. A preload is kept for the request that takes it,
-   * and a second preload of the same key, the speculative parse's and then
-   * the element's, finds the first and leaves it there. One that came to
-   * nothing hands the request that takes it nothing, a network error as it
-   * is in HTML; one that threw leaves the request its own fetch.
-   */
-  const preloaded = async <T>(
-    request: ResourceRequest,
-    fetch: () => Promise<T>,
-  ): Promise<T> => {
-    const key = preloadKeyOf(request);
-    if (!key) return fetch();
-    const doc = handle.document;
-    let kept = preloads.current;
-    if (kept?.doc && doc && kept.doc !== doc) kept = preloads.current = null;
-    if (kept && !kept.doc && doc) kept.doc = doc;
-    const preload = isPreloadRequest(request);
-    if (!kept) {
-      if (!preload) return fetch();
-      kept = preloads.current = { doc, map: new Map() };
-    }
-    const { map } = kept;
-    const held = map.get(key);
-    if (held) {
-      // what the speculative parse asked for and came to nothing — refused
-      // until the realm is up, or by a policy — is no preload: the element,
-      // or what takes it, asks for its own
-      const own = async (): Promise<T> => {
-        if (map.get(key) === held) map.delete(key);
-        return preload ? preloaded(request, fetch) : fetch();
-      };
-      if (preload) {
-        if (!held.speculative) return held.made as Promise<T>;
-        return held.made.then((result) => (result ?? own()) as T, own);
-      }
-      const integrity = integrityOf(request);
-      if (integrity && integrity !== held.integrity) return fetch();
-      map.delete(key);
-      let result: T;
-      try {
-        result = (await held.made) as T;
-      } catch {
-        return fetch();
-      }
-      return result || !held.speculative ? result : fetch();
-    }
-    if (!preload) return fetch();
-    const integrity = integrityOf(request);
-    // what fails the link's `integrity` is a network error, to the link and
-    // to what takes it (SRI 3.3.5), and an opaque body fails any metadata
-    // that names a hash: a link of another origin with no `crossorigin`
-    const made = integrity
-      ? fetch().then(async (result) => {
-          const own =
-            !!preloadCors(request.element!) ||
-            sameOrigin(request.url, latest.current.props.baseUrl);
-          return result &&
-            (await sriMatches(integrity, answeredBytes(result), own))
-            ? result
-            : (null as T);
-        })
-      : fetch();
-    const speculative = !!request.speculative;
-    const entry = { made, integrity, speculative };
-    map.set(key, entry);
-    made.then(
-      (result) => {
-        if (!result && speculative && map.get(key) === entry) map.delete(key);
-      },
-      () => {
-        if (map.get(key) === entry) map.delete(key);
-      },
-    );
-    return made;
-  };
+  if (fetches.current) fetches.current.seams = seamsOf;
+  else fetches.current = new DocumentFetches(seamsOf);
+  const documentFetches = fetches.current;
   const options: ScriptsOptions = {
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
@@ -1125,7 +1200,15 @@ export function useScriptedHtml(
     network: config.fetch !== undefined,
     load:
       config.load ??
-      (async (url, element, cors, type, asker, encoding) => {
+      (async (
+        url,
+        element,
+        cors,
+        type,
+        asker,
+        encoding,
+        by = documentFetches,
+      ) => {
         // a `no-cors` script is held to the document's embedder policy, as
         // what `<Html>` asks for itself is (`HtmlDocument`'s `onResource`,
         // HTML 7.1.4): asked for past that, a page under `require-corp`
@@ -1164,13 +1247,7 @@ export function useScriptedHtml(
           ...asker,
           ...noCorsEmbedder(cors),
         };
-        return loadedScript(
-          await preloaded(request, () =>
-            timedResource(timingReport, request, ask, renderBlockingOf),
-          ),
-          charset,
-          utf8,
-        );
+        return loadedScript(await by.load(request, ask), charset, utf8);
       }),
     onTimeout: config.onTimeout ?? nothing,
     reserved: config.reserved,
@@ -1418,8 +1495,6 @@ export function useScriptedHtml(
     [scripts.navigateFrame],
   );
 
-  // A blob URL is the page's own, and no host could fetch it: what a page
-  // draws of a `File` it was given, before it uploads it, is answered here.
   const onResource = useCallback(
     async (request: ResourceRequest) => {
       // what a speculative parse found is asked for nowhere where the
@@ -1448,31 +1523,16 @@ export function useScriptedHtml(
         return (latest.current.props.onResource?.(asked) ??
           null) as Promise<ResourceResult | null> | null;
       }
-      if (!request.url.startsWith('blob:')) {
-        return preloaded(request, () =>
-          timedResource(
-            timingReport,
-            request,
-            (timed) =>
-              throughWorker(
-                scripts,
-                timed,
-                latest.current.props.onResource,
-              ) as Promise<ResourceResult | null>,
-            renderBlockingOf,
-          ),
-        );
-      }
-      // a turn on, since this is asked from inside the page's own ops
-      await Promise.resolve();
-      const bytes = scripts.runner?.()?.blobBytes(request.url);
-      if (!bytes) throw new Error(`${request.url} holds nothing.`);
-      const { kind } = request;
-      return kind === 'image' || kind === 'font' || kind === 'stylesheet'
-        ? ({ kind, bytes } as ResourceResult)
-        : null;
+      return documentFetches.resource(request, (timed) =>
+        throughWorker(scripts, timed, latest.current.props.onResource),
+      );
     },
-    [scripts.runner, scripts.workerResource, scripts.controlled],
+    [
+      documentFetches,
+      scripts.runner,
+      scripts.workerResource,
+      scripts.controlled,
+    ],
   );
 
   // the application's own callbacks, called beside the engine's

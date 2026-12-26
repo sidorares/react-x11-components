@@ -42,6 +42,8 @@ import {
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
+import { DocumentFetches } from './scripted.js';
+import type { DocumentFetchSeams } from './scripted.js';
 import { frameSessionOf, showBare } from './session.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
 
@@ -251,6 +253,18 @@ function FrameDocument({
   // a document of the page realm's has its own policies held to its styles,
   // before its view first styles it (`frameStylePolicies`): made once
   if (!realm) host.frameStylePolicies(document);
+  // what it fetches is told to its own page, where it has one
+  const own = useRef<DocumentFetches | null>(null);
+  const fetchSeams: DocumentFetchSeams = {
+    document: () => document,
+    host: () => scripts.runner?.()?.host ?? null,
+    baseUrl: () => base ?? url,
+    blobBytes: (blob) =>
+      scripts.runner?.()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
+  };
+  if (own.current) own.current.seams = fetchSeams;
+  else own.current = new DocumentFetches(fetchSeams);
+  const fetches = own.current;
   const seams: ScriptsOptions = {
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
@@ -302,6 +316,10 @@ function FrameDocument({
       session,
       () => scripts.runner?.() ?? null,
     ),
+    // its scripts as the rest of what it asks for: entries of its own
+    // page's, and its own preloads'
+    load: (loaded, element, cors, type, asker, encoding, by = fetches) =>
+      outer.load(loaded, element, cors, type, asker, encoding, by),
     undrawn,
   };
   // whether the viewport shows scroll bars, as its document's root and the
@@ -484,16 +502,18 @@ function FrameDocument({
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
       onResource: (request: ResourceRequest) =>
-        throughWorker(
-          scripts,
-          asked(request),
-          look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
-        ) as Promise<ResourceResult | null>,
+        fetches.resource(request, (timed) =>
+          throughWorker(
+            scripts,
+            asked(timed),
+            look.onResource,
+            // a local document of no realm of its own has the policies of the
+            // one it is in (CSP 3, 4.2.1)
+            !realm && /^(about:|blob:|data:)/i.test(url)
+              ? context.parent.host
+              : null,
+          ),
+        ),
       onLink: (href, ev) => {
         let link = handle.elementAt(ev.x, ev.y);
         while (link && link.name !== 'a' && link.name !== 'area') {

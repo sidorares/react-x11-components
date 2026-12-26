@@ -307,6 +307,8 @@ when:
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
   fires at `performance` as it fills. A `data:` or a `blob:` URL makes none.
+  What a frame's document asks for is its own page's entries, where that has a
+  realm of its own, and none of its container's.
   - **The times are what the host stamped** (`ResourceRequest.timing`):
     `HtmlNetwork` stamps when each request on the way was sent and
     answered, and when the body ended. A host that stamps nothing makes an
