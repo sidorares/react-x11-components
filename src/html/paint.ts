@@ -193,6 +193,7 @@ import {
 } from './layout/writing.js';
 import type { UprightCell } from './layout/writing.js';
 import {
+  annotated,
   BOX_RAISES,
   LINE_BOX_RAISES,
   PADDED_FACES,
@@ -263,6 +264,8 @@ import {
   layoutOffsetOf,
   layoutOffsets,
   layoutTextOf,
+  decoratingBoxes,
+  OVERLINE_ASCENTS,
   ruleRun,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
@@ -1276,6 +1279,18 @@ function boundsOf(
         const natural = text.layout.lines[text.layoutLine];
         if (!natural) continue;
         const baseline = text.drawY + natural.baseline;
+        // its emphasis marks, which the line makes no room for
+        const marks = annotated.any ? EMPHASIS_MARKS.get(text) : undefined;
+        if (marks) {
+          for (const mark of marks) {
+            const from = text.drawY + mark.y;
+            top = Math.min(top, from - (cast?.top ?? 0));
+            bottom = Math.max(
+              bottom,
+              from + mark.layout.height + (cast?.bottom ?? 0),
+            );
+          }
+        }
         top = Math.min(
           top,
           baseline - (natural.ascent ?? 0) - (cast?.top ?? 0),
@@ -1302,6 +1317,27 @@ function boundsOf(
           const thick = Math.max(1, Math.ceil(span.overlineThickness ?? 1));
           const ascent = span.overlineAscent ?? natural.ascent ?? 0;
           top = Math.min(top, baseline - ascent - 2 * thick - 1);
+        }
+        // and the lines of the elements around those that say them
+        const rules = natural.runs.some(runDecorated)
+          ? coveredRules(text, natural.runs, box)
+          : null;
+        for (const [rule, setter] of rules ?? []) {
+          const on =
+            baseline + (TEXT_RAISES.has(text) ? ruleDrop(text, setter) : 0);
+          if (rule.underline) {
+            const at = on + (rule.underlineOffset ?? 0);
+            top = Math.min(top, at);
+            bottom = Math.max(
+              bottom,
+              at + Math.max(2, Math.ceil(rule.underlineThickness ?? 0)),
+            );
+          }
+          if (rule.overline) {
+            const thick = Math.max(1, Math.ceil(rule.overlineThickness ?? 1));
+            const ascent = rule.overlineAscent ?? natural.ascent ?? 0;
+            top = Math.min(top, on - ascent - 2 * thick - 1);
+          }
         }
         // and a rule a negative `text-decoration-inset` draws past the text
         // at either end (`ruleInsets`), which is ink as the text is: a
@@ -3559,23 +3595,30 @@ function paintThrough(
   // pixel down the page is drawn from a whole one, and turned about where
   // it was laid out it came back off the grid — a square mirrored onto
   // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way.
+  // snaps a transformed box's corner before its transform the same way: the
+  // corner layout gave it, and none of the transform's own translation,
+  // which layout moved the box by (`translationOf`) and which keeps its
+  // fraction here (WPT's svg/coordinate-systems/outer-svg-transform-
+  // attribute-002, a third of a pixel out).
   const left = corner.x + options.originX;
   const top = corner.y + options.originY;
-  let ox = options.originX + Math.round(left) - left;
-  let oy = options.originY + Math.round(top) - top;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
   if (matrix.length === 9) {
     paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
     return;
   }
   const [a, b, c, d] = matrix;
+  const [tx, ty] = translationOf(box);
+  const toX = options.originX + Math.round(left - tx) - (left - tx);
+  const toY = options.originY + Math.round(top - ty) - (top - ty);
   let through: Matrix = [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + toX - (a * ox + c * oy),
+    matrix[5] + toY - (b * ox + d * oy),
   ];
   let within = options;
   // A frame of a writing mode is a quarter turn, which maps whole pixels to
@@ -3690,7 +3733,7 @@ function paintThroughInside(
   // shape-outside-polygon-020, whose reference holds no text)
   const turnedFrame =
     framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d) && a === 0;
-  if (ctx.scalesText !== true && (turnedFrame || !drawnAsPaths(box))) {
+  if (ctx.scalesText !== true && (turnedFrame || !drawnAsPaths(box, options))) {
     const under =
       !options.matrix &&
       blendOf(ctx, box) === null &&
@@ -4584,17 +4627,22 @@ function paintUnfaded(
  * Whether all a box and what it holds draw is paths and flat colour:
  * backgrounds, borders, outlines and inline drawings with no text in them
  * — no text and no list marker, whose glyphs a context may not turn, and
- * no image, gradient, shadow or mask, which one draws through a picture's
+ * no image but a drawing's, gradient, shadow or mask, which one draws through a picture's
  * transform (`paintTransformed`).
  */
-function drawnAsPaths(box: Box): boolean {
+function drawnAsPaths(box: Box, options?: PaintOptions): boolean {
   if (box.subtreeTextEnd > box.subtreeTextStart) return false;
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
     // nor of what a frame's document or a canvas's picture is
-    if (at.marker || at.replaced === 'image' || at.replaced === 'frame') {
-      return false;
+    if (at.marker || at.replaced === 'frame') return false;
+    // an image is its pixels, but one that is a drawing of paths, which was
+    // soft where the raster of it was scaled up (WPT's
+    // svg/coordinate-systems/view-transform-viewBox)
+    if (at.replaced === 'image') {
+      const image = options?.imageFor(at);
+      if (!(image instanceof SvgDrawing && image.pathsAlone())) return false;
     }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
@@ -7844,19 +7892,11 @@ function maskElementImage(
     kept = { generation, drawings: new Map() };
     MASK_DRAWINGS.set(mask, kept);
   }
-  const key = `${width} ${height} ${ox} ${oy} ${type}`;
+  const shapes = typer?.shapes?.(mask) ?? null;
+  const key = `${width} ${height} ${ox} ${oy} ${type} ${shapes?.key ?? ''}`;
   let image = kept.drawings.get(key);
   if (!image) {
-    image = maskDrawing(
-      mask,
-      ids,
-      width,
-      height,
-      type,
-      typer?.shapes?.(mask) ?? null,
-      ox,
-      oy,
-    );
+    image = maskDrawing(mask, ids, width, height, type, shapes, ox, oy);
     kept.drawings.set(key, image);
   }
   return { image, width, height, ratio: width / height };
@@ -23928,8 +23968,11 @@ function drawSideways(
     const stop = start + Math.max(line.width, line.advance ?? 0);
     let from = start - reach;
     for (const cell of cells[i]) {
-      let left = x + cell.x;
-      let right = left + cell.width;
+      // from whole pixel to whole pixel, as the glyphs either side of it
+      // are placed: cut at the fraction it starts at, the last row of the
+      // letter before it was drawn faint, and the first of the one after
+      let left = Math.round(x + cell.x);
+      let right = Math.round(x + cell.x + cell.width);
       if (left <= start + CELL_AT_END) left = start - reach;
       if (right >= stop - CELL_AT_END) right = stop + reach;
       if (left > from) ctx.rect(from, top, left - from, height);
@@ -25090,6 +25133,8 @@ function paintRules(
 interface RuleState {
   whole: Map<Box, number> | null;
   ranges: Map<Box, readonly [number, number]> | null;
+  /** The elements that decorate each text box's text (`decoratingBoxes`). */
+  setters: Map<Box, readonly Box[]>;
 }
 
 function ruleState(): RuleState {
@@ -25097,7 +25142,144 @@ function ruleState(): RuleState {
   return {
     whole: seen ? new Map<Box, number>() : null,
     ranges: seen ? new Map<Box, readonly [number, number]>() : null,
+    setters: new Map(),
   };
+}
+
+/**
+ * The elements that decorate each run of a text, the outermost first, where
+ * any run has two or more: a run says one line of each kind, the innermost
+ * element's, and an underlined word in an underlined paragraph is
+ * underlined twice (CSS Text Decoration 3, 2.1). Null where none has, as
+ * nearly no text has, and where a run's lines are not the ones its elements
+ * set — moved to the other side of a vertical line (`sideRules`) — whose
+ * runs are drawn as they say.
+ */
+function nestedSetters(
+  text: LineText,
+  runs: readonly LaidRun[],
+  setters: Map<Box, readonly Box[]>,
+): (readonly Box[])[] | null {
+  let nested = false;
+  const out: (readonly Box[])[] = [];
+  for (const r of runs) {
+    const box = runDecorated(r) ? text.spans.boxAt?.(r.start) : null;
+    if (!box) {
+      out.push([]);
+      continue;
+    }
+    let boxes = setters.get(box);
+    if (!boxes) setters.set(box, (boxes = decoratingBoxes(box)));
+    out.push(boxes);
+    if (boxes.length < 2) continue;
+    nested = true;
+    const sets = (line: string): boolean =>
+      boxes!.some((b) => b.style.textDecorationLine.includes(line));
+    if (
+      !r.span!.underline === sets('underline') ||
+      !r.span!.overline === sets('overline') ||
+      !r.span!.strike === sets('line-through')
+    ) {
+      return null;
+    }
+  }
+  return nested ? out : null;
+}
+
+/** The lines of a text's elements that its runs do not say, each with the
+ *  element that sets it (`nestedSetters`); null where it has none. */
+function coveredRules(
+  text: LineText,
+  runs: readonly LaidRun[],
+  paragraph: Box,
+): [TextRun, Box][] | null {
+  const nested = nestedSetters(text, runs, new Map());
+  if (!nested) return null;
+  const out: [TextRun, Box][] = [];
+  runs.forEach((run, i) => {
+    for (let k = 0; k + 1 < nested[i].length; k += 1) {
+      out.push([rulesOf(run, nested[i], k, text, paragraph), nested[i][k]]);
+    }
+  });
+  return out;
+}
+
+/**
+ * The lines the `k`th of the elements that decorate a run draws through it.
+ * Of a kind no element inside it sets they are the run's own, which has
+ * what the element's font said of them (`collect`); of a kind one does, the
+ * element's, faded as the run's are.
+ */
+function rulesOf(
+  run: LaidRun,
+  boxes: readonly Box[],
+  k: number,
+  text: LineText,
+  paragraph: Box,
+): TextRun {
+  const out: TextRun = { text: '' };
+  const box = boxes[k];
+  if (!box) return out;
+  const own = run.span!;
+  const { style } = box;
+  const lines = style.textDecorationLine;
+  const covered = (line: string): boolean => {
+    for (let i = k + 1; i < boxes.length; i += 1) {
+      if (boxes[i].style.textDecorationLine.includes(line)) return true;
+    }
+    return false;
+  };
+  const again: Partial<ComputedStyle> = {
+    // an `auto` thickness is of the font of the inline box the line is on:
+    // the element's, or a block's around its paragraph's text (`decorate`)
+    fontSize: box.kind === 'inline' ? style.fontSize : paragraph.style.fontSize,
+  };
+  if (lines.includes('underline')) {
+    if (covered('underline')) {
+      again.underline = style.underline;
+      again.underlineStyle = style.underlineStyle;
+      again.underlineThickness = style.underlineThickness;
+      again.underlineOffset = style.underlineOffset;
+    } else {
+      out.underline = own.underline;
+      out.underlineStyle = own.underlineStyle;
+      out.underlineThickness = own.underlineThickness;
+      out.underlineOffset = own.underlineOffset;
+    }
+  }
+  if (lines.includes('overline')) {
+    if (covered('overline')) {
+      again.overline = style.overline;
+      again.overlineStyle = style.overlineStyle;
+      again.overlineThickness = style.overlineThickness;
+      out.overlineAscent = OVERLINE_ASCENTS.get(style);
+    } else {
+      out.overline = own.overline;
+      out.overlineStyle = own.overlineStyle;
+      out.overlineThickness = own.overlineThickness;
+      out.overlineAscent = own.overlineAscent;
+    }
+  }
+  if (lines.includes('line-through')) {
+    if (covered('line-through')) {
+      again.lineThrough = style.lineThrough;
+      again.lineThroughStyle = style.lineThroughStyle;
+      again.lineThroughThickness = style.lineThroughThickness;
+    } else {
+      out.strike = own.strike;
+      out.strikeStyle = own.strikeStyle;
+      out.strikeThickness = own.strikeThickness;
+    }
+  }
+  if (again.underline || again.overline || again.lineThrough) {
+    const at = text.spans.boxAt?.(run.start);
+    const rule: TextRun = { text: '' };
+    ruleRun(rule, again as ComputedStyle);
+    Object.assign(out, fadeRun(rule, at ? textFade(at) : 1), {
+      text: '',
+    });
+  }
+  return out;
 }
 
 /** One text's run rules, `under` or `over` its glyphs, its draw origin
@@ -25116,10 +25298,20 @@ function paintTextRules(
 ): void {
   const natural = text.layout.lines[text.layoutLine];
   if (!natural) return;
-  const { whole: wholes, ranges } = state;
-  const insets =
+  const { whole: wholes, ranges, setters } = state;
+  // the elements a run's lines are of, where it has more than one
+  const nested = nestedSetters(text, natural.runs, setters);
+  const insetsOf = (owner?: RuleInsets['owner']) =>
     wholes && ranges
-      ? ruleInsets(text, paragraph, lines, wholes, ranges, scale)
+      ? ruleInsets(
+          text,
+          paragraph,
+          lines,
+          wholes,
+          ranges,
+          scale,
+          owner as ((r: LaidRun) => Box | null) | undefined,
+        )
       : undefined;
   const spaces = paragraph.style.passiveInherited
     ? passiveValue(
@@ -25127,10 +25319,10 @@ function paintTextRules(
         'text-decoration-skip-spaces',
       )
     : 'start end';
-  const drop = SHIFTED_LINES.has(line) ? ruleDrop(text) : 0;
+  const shifted = SHIFTED_LINES.has(line);
   // the glyphs' ink, where an underline leaves it out: a rule a raise
   // moved is that much further down the glyphs than its line says
-  const gaps: InkGaps | undefined =
+  const gapsAt = (drop: number): InkGaps | undefined =>
     rules === 'under'
       ? (top, thickness, first, last) =>
           skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
@@ -25151,16 +25343,49 @@ function paintTextRules(
               paragraph.style.whiteSpace !== 'pre-line',
           )
         : whole;
-    paintRunRules(
-      ctx,
-      laid,
-      text.drawX + dx,
-      text.drawY + dy + drop,
-      scale,
-      rules,
-      insets,
-      gaps,
-    );
+    const paint = (
+      of: LaidLine,
+      drop: number,
+      owner?: RuleInsets['owner'],
+    ): void =>
+      paintRunRules(
+        ctx,
+        of,
+        text.drawX + dx,
+        text.drawY + dy + drop,
+        scale,
+        rules,
+        insetsOf(owner),
+        gapsAt(drop),
+      );
+    if (!nested) {
+      paint(laid, shifted ? ruleDrop(text) : 0);
+      continue;
+    }
+    // each element's lines a pass of their own, the outermost's under the
+    // rest: where it has its baseline, and inset at its own ends
+    const boxesAt = (r: LaidRun): readonly Box[] => {
+      const box = runDecorated(r) ? text.spans.boxAt?.(r.start) : null;
+      return (box && setters.get(box)) || [];
+    };
+    const deep = nested.reduce((most, b) => Math.max(most, b.length), 0);
+    for (let k = 0; k < deep; k += 1) {
+      const owner = (r: LaidRun): Box | null => boxesAt(r)[k] ?? null;
+      // a text raised apart is in one box, whose elements all its runs have
+      const setter = shifted ? nested.find((b) => b[k])?.[k] : undefined;
+      paint(
+        {
+          ...laid,
+          runs: laid.runs.map((r) => ({
+            ...r,
+            span: rulesOf(r, boxesAt(r), k, text, paragraph),
+          })),
+        },
+        shifted ? ruleDrop(text, setter) : 0,
+        // by the run as the text has it, whose span says it is decorated
+        (r) => owner(laid.runs.find((o) => o.start === r.start) ?? r),
+      );
+    }
   }
 }
 
@@ -25513,9 +25738,8 @@ function insetReach(
   for (const run of runs) {
     const at = text.spans.boxAt?.(run.start) ?? null;
     if (!at) continue;
-    for (const word of ['underline', 'overline', 'line-through']) {
-      const box = decoratingBox(at, word);
-      if (!box || seen.has(box)) continue;
+    for (const box of decoratingBoxes(at)) {
+      if (seen.has(box)) continue;
       seen.add(box);
       const value = box.style.textDecorationInset;
       if (!value || value === NO_DECORATION_INSET || isAutoInset(value)) {
@@ -25579,6 +25803,9 @@ function ruleInsets(
   whole: Map<Box, number>,
   ranges: Map<Box, readonly [number, number]>,
   scale: number,
+  /** Whose a run's rule is, where it is not the innermost element's that
+   *  sets such a line (`nestedSetters`). */
+  setter?: (r: LaidRun) => Box | null,
 ): RuleInsets {
   const spans = text.spans;
   const word = (rule: RuleKind) =>
@@ -25588,7 +25815,9 @@ function ruleInsets(
         ? 'overline'
         : 'line-through';
   const owner = (r: LaidRun, rule: RuleKind): Box | null =>
-    decoratingBox(spans.boxAt?.(r.start) ?? null, word(rule));
+    setter
+      ? setter(r)
+      : decoratingBox(spans.boxAt?.(r.start) ?? null, word(rule));
   return {
     owner,
     inset(first, last, width, rule, thickness) {
@@ -26029,10 +26258,16 @@ function trailMark<L extends LineText['layout']['lines'][number]>(
  * that decorates it. `vertical-align` moves the text and not the lines an
  * element outside it draws through it, which stay on that element's
  * baseline (CSS Text Decoration 3, 2.1). `position: relative` moves both.
+ * `setter` is that element where the text has several (`nestedSetters`).
  */
-function ruleDrop(text: LineText): number {
+function ruleDrop(text: LineText, setter?: Box): number {
   const raise = TEXT_RAISES.get(text);
   if (!raise) return 0;
+  if (setter) {
+    return (
+      raise - (setter.kind === 'inline' ? (BOX_RAISES.get(setter) ?? 0) : 0)
+    );
+  }
   const owner = text.spans.boxAt?.(text.layoutStart);
   for (let at = owner?.parent; at?.kind === 'inline'; at = at.parent) {
     if (at.style.textDecorationLine !== 'none') {
