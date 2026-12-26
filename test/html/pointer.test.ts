@@ -1287,12 +1287,16 @@ metric(
         h(Html, {
           source:
             '<input type="checkbox" id="c"><input type="checkbox" id="k">' +
-            '<p id="p">press</p>',
+            '<input type="checkbox" id="d"><p id="p">press</p>',
           partial: false,
           'data-testname': 'doc',
           // the page cancels a key at #k
-          onDomEvent: (ev: { type: string; target: DocElement }) =>
-            !(ev.type === 'keydown' && ev.target.attribs.id === 'k'),
+          onDomEvent: (ev: { type: string; target: DocElement }) => {
+            if (ev.type !== 'keydown') return true;
+            // and disables #d
+            if (ev.target.attribs.id === 'd') ev.target.attribs.disabled = '';
+            return ev.target.attribs.id !== 'k';
+          },
         }),
       ),
       { width: 340, height: 200, fonts: FONTS! },
@@ -1300,7 +1304,7 @@ metric(
     await act();
     const el = view(screen.getByTestName('doc') as DrawnNode);
     const by = (id: string) => findById(el.document, id)!;
-    const [c, k] = screen.getAllByRole('checkbox') as DrawnNode[];
+    const [c, k, d] = screen.getAllByRole('checkbox') as DrawnNode[];
     await act(async () => {
       c.focus();
       fireEvent.key(XK_SPACE, { release: false });
@@ -1315,6 +1319,15 @@ metric(
       fireEvent.key(XK_SPACE, { release: false });
     });
     assert.ok(!el.isActive(by('k')), 'a cancelled Space activates nothing');
+    await act(async () => {
+      fireEvent.key(XK_SPACE, { press: false });
+    });
+    // WPT's checkable-active-space-key-being-disabled
+    await act(async () => {
+      d.focus();
+      fireEvent.key(XK_SPACE, { release: false });
+    });
+    assert.ok(!el.isActive(by('d')), 'nor one a keydown listener disabled');
     await act(async () => {
       fireEvent.key(XK_SPACE, { press: false });
     });

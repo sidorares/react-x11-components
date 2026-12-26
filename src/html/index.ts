@@ -3134,7 +3134,8 @@ function useDocumentEvents(
       forms.controlOf(reached) ??
       stops.elementOf(reached) ??
       node.focusedElement;
-    if (!target || !activatedBySpace(target)) return;
+    // and one a `keydown` listener disabled is activated no more
+    if (!target || !activatedBySpace(target) || isDisabled(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
     node.setActive(target, true);
