@@ -3748,7 +3748,7 @@ function scanElements(
 }
 
 /** Whether an element is inside an `<svg>`. */
-function inDrawing(el: Element): boolean {
+export function inDrawing(el: Element): boolean {
   for (let at = el.parent; at && isElement(at); at = at.parent) {
     if (tagOf(at) === 'svg') return true;
   }
