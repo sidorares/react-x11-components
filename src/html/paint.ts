@@ -11523,9 +11523,13 @@ function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
   // length that moves the edge in, cuts further: what lies past the padding
   // box is scrolled to, never shown beside it, so `border-box` and a
   // length out are nothing there (WPT's overflow-clip-margin-018 to -022)
+  // — and a content box is the user agent's for a picture, which an `<img>`
+  // that draws its alternative text is none of: it scrolls to its padding
+  // edge as any box does (overflow-img-scroll-non-replaced)
   const scroller = scrolls(style);
   const narrows =
     scroller &&
+    !(box.replaced === 'none' && box.el?.name === 'img') &&
     style.overflowClipBox !== 'border-box' &&
     (style.overflowClipBox === 'content-box' || style.overflowClipMargin < 0);
   if (
