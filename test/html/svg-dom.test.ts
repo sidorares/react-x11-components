@@ -492,7 +492,9 @@ test('a viewBox, a preserveAspectRatio and the enumerations reflect their attrib
     ),
     [
       '0 0 100 50',
-      '0 0 -10 5',
+      // a negative side is an error, and the attribute is of nothing (WPT's
+      // viewBox-invalid-attribute-baseval, as Firefox and Safari have it)
+      '0 0 0 0',
       '0 0 0 0',
       '0 0 0 0',
       '8|2',
