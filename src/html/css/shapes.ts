@@ -72,6 +72,11 @@ export function useHref(el: Element): string | null {
   return href.length > 1 && href.startsWith('#') ? href.slice(1) : null;
 }
 
+/** What a drawing's element's basic-shape `clip-path` is handed to its
+ *  copy as: `CLIP_PATH`, the fill rule, a space, and the path data in user
+ *  units — or `none` where it cannot be laid down. */
+export const CLIP_PATH = 'rx-clip ';
+
 /** The properties that name another element of the document by a
  *  `url(#…)`: a paint server, a marker, a clip path, a mask, a filter. */
 const REFERRING = [
@@ -217,6 +222,9 @@ const PROPS: Record<string, boolean> = {
   // drawing's copy draws through the document (`DrawingFilter`)
   'mix-blend-mode': false,
   isolation: false,
+  // a stroke as wide on the screen as it says (SVG 2, 13.6), which the copy
+  // works out for the matrix it is drawn through (`nonScalingStroke`)
+  'vector-effect': false,
 };
 
 /** `mix-blend-mode`'s keywords (CSS Compositing 1, 3.2; 2, 3.1). */
@@ -345,6 +353,7 @@ const INITIAL: Record<string, string> = {
   ry: 'auto',
   d: 'none',
   'mask-type': 'luminance',
+  'vector-effect': 'none',
   'font-size': 'medium',
   'font-style': 'normal',
   'font-weight': '400',
@@ -610,6 +619,10 @@ export function shapeValue(
       const v = value.toLowerCase();
       return v === 'auto' || v === 'isolate' ? v : null;
     }
+    case 'vector-effect': {
+      const v = value.toLowerCase();
+      return v === 'none' || v === 'non-scaling-stroke' ? v : null;
+    }
     case 'fill-rule':
     case 'clip-rule': {
       const v = value.toLowerCase();
@@ -699,6 +712,34 @@ const FONT_SIZE_WORDS = new Set([
   'larger',
   'smaller',
 ]);
+
+/** The absolute `font-size` keywords in CSS pixels, as `SvgView` has them. */
+export const FONT_SIZES: Readonly<Record<string, number>> = {
+  'xx-small': 9,
+  'x-small': 10,
+  small: 13,
+  medium: 16,
+  large: 18,
+  'x-large': 24,
+  'xx-large': 32,
+  'xxx-large': 48,
+};
+
+/** A `font-size` as `shapeValue` writes one, or an attribute has it, in
+ *  user units, given the size the element inherits. */
+export function shapeFontSize(value: string, inherited: number): number {
+  const v = value.trim().toLowerCase();
+  if (v in FONT_SIZES) return FONT_SIZES[v];
+  if (v === 'larger') return inherited * 1.2;
+  if (v === 'smaller') return inherited / 1.2;
+  const n = parseFloat(v);
+  if (!(n >= 0)) return inherited;
+  if (v.endsWith('%')) return (n / 100) * inherited;
+  if (v.endsWith('rem')) return n * 16;
+  if (v.endsWith('em')) return n * inherited;
+  if (v.endsWith('ex')) return (n * inherited) / 2;
+  return n;
+}
 
 /** A size in a unit of the font the element inherits, or a percentage of
  *  it. */

@@ -107,7 +107,7 @@ import {
   WILL_STACK_Z,
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
-import { lineAngle, stopOffsets } from './css/style.js';
+import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -156,6 +156,7 @@ import {
   relativeOffset,
   translationOf,
   ownBackShown,
+  firstLineInk,
 } from './layout/block.js';
 import {
   clipShifts,
@@ -252,6 +253,7 @@ import {
 } from './dom.js';
 import {
   CLIPPED_TEXT,
+  ascentOnLine,
   clipBoxOf,
   depthOf,
   fadeRun,
@@ -3715,6 +3717,17 @@ function paintThroughInside(
   ctx.restore();
 }
 
+/** How far below the middle of an upright cell its glyph's baseline is, as
+ *  a horizontal line as tall as the cell is long has it (`ascentOnLine`):
+ *  an em, half of which is there where a punctuation's was trimmed. */
+function baselineFromMiddle(
+  cell: UprightCell,
+  face: { ascent: number; descent: number },
+): number {
+  const em = Math.round(cell.width * (cell.shift ? 2 : 1) * 64) / 64;
+  return ascentOnLine(face.ascent, face.descent, em, false) - em / 2;
+}
+
 /**
  * The characters a vertical flow's frame sets upright (`setUpright`),
  * drawn over the frame once it is drawn, each glyph level with the page and
@@ -3749,8 +3762,8 @@ function paintUpright(
   const draw = (cells: UprightCell[] | undefined, x0: number, y0: number) => {
     for (const cell of cells ?? []) {
       const glyph = cell.glyph;
-      const x = x0 + cell.x + cell.width / 2 + cell.shift + options.originX;
-      const y = y0 + cell.middle + options.originY;
+      const x = x0 + cell.x + cell.width / 2 + cell.shift + ox;
+      const y = y0 + cell.middle + oy;
       const px = a * x + c * y + e - glyph.width / 2;
       const py = b * x + d * y + f - glyph.height / 2;
       if (
@@ -3766,7 +3779,15 @@ function paintUpright(
       // drawn after the frame, it would be over it, so what covers it is
       // cut out of where it is drawn
       const gx = Math.round(px);
-      const gy = Math.round(py);
+      // its baseline where a line an em tall has it, on a whole pixel, as a
+      // horizontal box of one character does: rounded by its top and then by
+      // its baseline, it came a pixel off that (WPT's
+      // text-combine-upright-compression-001)
+      const line = glyph.lines[0];
+      const gy = line
+        ? Math.round(b * x + d * y + f + baselineFromMiddle(cell, line)) -
+          line.baseline
+        : Math.round(py);
       const hit = over.filter(
         (r) =>
           r.x < gx + glyph.width &&
@@ -7248,6 +7269,7 @@ function luminance(r: number, g: number, b: number): number {
  *  the luminance the colours between them have, since it is linear in
  *  them. */
 function luminanceGradient(gradient: Gradient, current: string): Gradient {
+  gradient = gradientInInk(gradient, current);
   const stops = gradient.stops.map((stop) => {
     const rgba = rgbaOf(inkColor(stop.color, current));
     const a = rgba ? luminance(rgba[0], rgba[1], rgba[2]) * rgba[3] : 0;
@@ -9190,7 +9212,8 @@ function paintColumnPieces(
     ctx.clip();
     paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
     if (shadows) paintShadows(ctx, frame, options, true);
-    paintBorders(ctx, frame, options);
+    // a cell's collapsed borders are its table's to draw, along the grid
+    if (!box.bordersCollapsed) paintBorders(ctx, frame, options);
     // the rules in its gaps, as the whole box has them: the piece's part
     // of them, which leaves none at a break (CSS Gap Decorations 1, 3.6)
     if (rules) pieceGapRules(ctx, box, piece, rules, options);
@@ -14187,7 +14210,7 @@ export function paintsApart(box: Box): boolean {
 
 /** The nearest inline box at or around `box` that is painted as a layer
  *  (`paintsApart`): the one what is there goes with. */
-function apartAround(box: Box | null): Box | null {
+export function apartAround(box: Box | null): Box | null {
   for (let at = box; at?.kind === 'inline'; at = at.parent) {
     if (paintsApart(at)) return at;
   }
@@ -16960,6 +16983,7 @@ function unrolled(
   h: number,
   currentColor: string,
 ): Gradient {
+  gradient = gradientInInk(gradient, currentColor);
   if (!gradient.repeating || gradient.kind === 'conic') return gradient;
   let length: number;
   let reach: number;
@@ -18758,6 +18782,7 @@ function fadedGradient(
   currentColor: string,
 ): Gradient {
   if (!(fade < 1)) return gradient;
+  gradient = gradientInInk(gradient, currentColor);
   return {
     ...gradient,
     stops: gradient.stops.map((stop) => ({
@@ -19982,11 +20007,82 @@ function paintCollapsedBorders(
    *  a part painted as a layer of its own (`paintPartBorders`). */
   within: GridPart | null = null,
 ): void {
+  const pieces = !within && columned.any ? COLUMN_PIECES.get(table) : undefined;
+  if (!pieces) {
+    paintGridBorders(ctx, table, options, within, null);
+    return;
+  }
+  if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
+    return;
+  // a table columns broke has each row's in the column the row is in, cut
+  // where the column ends as its cells' backgrounds are (CSS Fragmentation
+  // 3, 5.4)
+  const { rows } = tableGrid(table);
+  const flipped = table.collapsed!.flipped;
+  for (const piece of pieces) {
+    if (!(piece.height > 0 && piece.width > 0)) continue;
+    const right = piece.x + piece.width;
+    const bottom = piece.y + piece.height;
+    const placed = rows.map((row): [number, number] | null => {
+      const parts = COLUMN_PIECES.get(row);
+      const part = parts
+        ? parts.find(
+            (p) =>
+              p.x >= piece.x - 0.5 &&
+              p.x < right &&
+              p.y < bottom &&
+              p.y + p.height > piece.y,
+          )
+        : row.x >= piece.x - 0.5 && row.x < right && row.y < bottom
+          ? row
+          : undefined;
+      if (!part) return null;
+      const y = 'wholeY' in part ? part.wholeY : part.y;
+      const height = 'wholeY' in part ? part.wholeHeight : part.height;
+      // a table put back across has its row lines the other way up
+      return flipped ? [y + height, y] : [y, y + height];
+    });
+    const left = Math.round(piece.x + options.originX);
+    const top = Math.round(piece.y + options.originY);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(
+      left,
+      top,
+      Math.round(right + options.originX) - left,
+      Math.round(bottom + options.originY) - top,
+    );
+    ctx.clip();
+    paintGridBorders(ctx, table, options, null, { x: piece.x, rows: placed });
+    ctx.restore();
+  }
+}
+
+/** Where a table's grid is in one of the columns it is broken into: its left
+ *  edge, and each row's block-start and block-end lines, for a row with a
+ *  piece there. */
+interface GridInColumn {
+  x: number;
+  rows: ([number, number] | null)[];
+}
+
+/** The borders of a table's grid, or of a part of it, or of what of it is in
+ *  a column (`paintCollapsedBorders`). */
+function paintGridBorders(
+  ctx: PaintContext,
+  table: Box,
+  options: PaintOptions,
+  within: GridPart | null,
+  column: GridInColumn | null,
+): void {
   const grid = table.collapsed!;
   const { rows: R, columns: C, lineX, lineY, horizontal, vertical } = grid;
   if (lineX.length !== C + 1 || lineY.length !== R + 1) return;
-  const ox = table.x + options.originX + (within?.dx ?? 0);
-  const oy = table.y + options.originY + (within?.dy ?? 0);
+  const ox = (column?.x ?? table.x) + options.originX + (within?.dx ?? 0);
+  const oy = (column ? 0 : table.y) + options.originY + (within?.dy ?? 0);
+  /** A row's lines, or null for one that is not in the column. */
+  const linesOf = (r: number): readonly [number, number] | null =>
+    column ? (column.rows[r] ?? null) : [lineY[r], lineY[r + 1]];
   const widthOf = (b: CollapsedBorder | null): number => (b ? b.width : 0);
   const h = (line: number, c: number): number =>
     c < 0 || c >= C ? 0 : widthOf(horizontal[line * C + c]);
@@ -20011,6 +20107,8 @@ function paintCollapsedBorders(
   const from = (origin: number, line: number, width: number): number =>
     Math.round(origin + line - width / 2);
   for (let line = 0; line <= R; line += 1) {
+    const y = linesOf(line)?.[0] ?? linesOf(line - 1)?.[1];
+    if (y === undefined) continue;
     for (let c = 0; c < C; c += 1) {
       const border = horizontal[line * C + c];
       if (!border) continue;
@@ -20020,7 +20118,7 @@ function paintCollapsedBorders(
       segments.push({
         border,
         x,
-        y: from(oy, lineY[line], border.width),
+        y: from(oy, y, border.width),
         w: from(ox, lineX[c + 1], end) + end - x,
         h: border.width,
         horizontal: true,
@@ -20030,13 +20128,14 @@ function paintCollapsedBorders(
     }
   }
   for (let r = 0; r < R; r += 1) {
+    const rowLines = linesOf(r);
+    if (!rowLines) continue;
     for (let line = 0; line <= C; line += 1) {
       const border = vertical[r * (C + 1) + line];
       if (!border) continue;
       let start = Math.max(h(r, line - 1), h(r, line));
       let end = Math.max(h(r + 1, line - 1), h(r + 1, line));
-      let top = lineY[r];
-      let bottom = lineY[r + 1];
+      let [top, bottom] = rowLines;
       // a table put back across has its row lines the other way up
       // (`reflectTable`)
       if (bottom < top) {
@@ -21694,9 +21793,8 @@ function drawingClip(
 ): Rect | null {
   const style = box.style;
   if (box.el && isRootElement(box.el)) return null;
-  if (style.overflowX === 'visible' || style.overflowY === 'visible') {
-    return null;
-  }
+  const cut = drawingCut(box);
+  if (!cut.x || !cut.y) return null;
   const [it, ir, ib, il] = edgeInsets(box, style.overflowClipBox);
   const margin = style.overflowClipMargin * (options.scale ?? 1);
   const t = it - box.borderTop - box.padTop;
@@ -21725,12 +21823,16 @@ function drawingClip(
 
 /** The axes an inline drawing is cut to its content box on: those its
  *  `overflow` is not `visible` on, `auto` among them, as every engine cuts
- *  one. A drawing that is its document is cut on both, whatever went to the
- *  viewport (Chrome's `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg
- *  width="100">` at the top shows a hundred pixels of what it draws. */
+ *  one, and both where paint containment cuts it, whatever its `overflow`
+ *  (CSS Containment 2, 3.4; WPT's paint-containment-svg). A drawing that is
+ *  its document is cut on both, whatever went to the viewport (Chrome's
+ *  `LayoutSVGRoot::ShouldApplyViewportClip`): a `<svg width="100">` at the
+ *  top shows a hundred pixels of what it draws. */
 function drawingCut(box: Box): DrawingCut {
   const { style, el } = box;
-  if (el && isRootElement(el)) return CUT_BOTH;
+  if ((el && isRootElement(el)) || contained(box, CONTAIN_PAINT)) {
+    return CUT_BOTH;
+  }
   const x = style.overflowX !== 'visible';
   const y = style.overflowY !== 'visible';
   return x && y ? CUT_BOTH : { x, y };
@@ -21984,7 +22086,10 @@ function drawSvg(
   scheme: 'light' | 'dark',
   options: PaintOptions,
 ): void {
-  const scale = options.scale ?? 1;
+  // a CSS pixel of the image's is the box's, which a `zoom` makes larger: a
+  // stroke in it that does not scale is as wide as the zoomed box has it
+  // (WPT's non-scaling-stroke-009 and -010)
+  const scale = (options.scale ?? 1) * (painting?.style.effectiveZoom ?? 1);
   const filter = svg.rootFilter(w, h, scale, scheme);
   if (
     filter &&
@@ -25423,7 +25528,11 @@ function paintInlineFragment(
     const leftEnds = rtl ? f.end : f.start;
     const rightEnds = rtl ? f.start : f.end;
     const moved = shifted ? offsetOf(box) : null;
-    const style = fragmentStyle(box.style, leftEnds, rightEnds);
+    const style = fragmentStyle(
+      line === lines[0] ? styleOnFirst(box) : box.style,
+      leftEnds,
+      rightEnds,
+    );
     const fragment: Frame = {
       x: f.left + (moved?.x ?? 0),
       y: top + (moved?.y ?? 0),
@@ -25685,6 +25794,27 @@ function stripFor(
   };
 }
 
+/** Each inline box's style in its `::first-line` colour (`styleOnFirst`). */
+const FIRST_LINE_STYLES = new WeakMap<ComputedStyle, ComputedStyle>();
+
+/** An inline box's style on the first line of its block: its own, in the
+ *  `::first-line`'s colour where its text takes that, since what is on the
+ *  line inherits from it (CSS Pseudo 4, 2.1.2). A `linear-gradient()` of
+ *  `currentcolor` was in the block's colour under text in the line's. */
+function styleOnFirst(box: Box): ComputedStyle {
+  let block = box.parent;
+  while (block?.kind === 'inline') block = block.parent;
+  const ink = block && firstLineInk(block, box);
+  if (!ink) return box.style;
+  let out = FIRST_LINE_STYLES.get(box.style);
+  if (out?.color !== ink) {
+    out = copyStyle(box.style);
+    out.color = ink;
+    FIRST_LINE_STYLES.set(box.style, out);
+  }
+  return out;
+}
+
 /** An inline box's style on a line it does not both start and end on: no
  *  rounded corner on a side it goes on from. Made once a style and a pair
  *  of ends, so a repaint copies no style and the layers made of it are
@@ -25932,12 +26062,15 @@ function selectedIn(
       // a highlight's edges each snapped, as its height is, and as an
       // inline box's background's are: a width rounded up from a rounded
       // left ran a column past the background the same text has in a span
-      const left = band.x + text.drawX + options.originX;
+      // — and none over what a `text-overflow` hides of it
+      const shown = shownBand(text, natural, band);
+      if (!shown) continue;
+      const left = shown.x + text.drawX + options.originX;
       const x = Math.round(left);
       out.push({
         x,
         y,
-        width: Math.round(left + band.width) - x,
+        width: Math.round(left + shown.width) - x,
         height,
         style: piece.style,
         fade: piece.fade,
@@ -25947,6 +26080,21 @@ function selectedIn(
       });
     }
   }
+}
+
+/** What of a band of a line's text shows, where a `text-overflow` cut the
+ *  text where it is drawn (`LineText.shown`): the band under the ellipsis
+ *  lit it with the text it hides (WPT's text-overflow-with-selection). Null
+ *  for none of it. */
+function shownBand(
+  text: LineText,
+  natural: LineText['layout']['lines'][number],
+  band: { x: number; width: number },
+): { x: number; width: number } | null {
+  if (!text.shown) return band;
+  const x = Math.max(band.x, natural.x + text.shown[0]);
+  const end = Math.min(band.x + band.width, natural.x + text.shown[1]);
+  return end > x ? { x, width: end - x } : null;
 }
 
 /** A stretch of a line's selected text, in the layout's offsets, that one
@@ -26540,6 +26688,7 @@ export function conicTable(
   gradient: ConicGradient,
   currentColor: string,
 ): Float32Array {
+  gradient = gradientInInk(gradient, currentColor) as ConicGradient;
   const at = stopOffsets(gradient.stops, 360);
   const rgba = gradient.stops.map(
     (stop) => rgbaOf(inkColor(stop.color, currentColor)) ?? [0, 0, 0, 0],
