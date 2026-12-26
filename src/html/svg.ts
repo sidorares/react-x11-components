@@ -4325,6 +4325,9 @@ const REFERRING_ATTRS = [
 /** A `url(#…)` and what follows it in a property's value. */
 const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
+/** Any other `url()`, and what follows it. */
+const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
+
 /** A fragment's id as an element has it: percent-decoded (URL's
  *  "percent-decode"), as a browser looks one up. */
 function decodedId(id: string): string {
@@ -4340,7 +4343,10 @@ function decodedId(id: string): string {
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
  * by the id it decodes to, and one that names none is its fallback, or
  * `none` where it has none. `SvgView` reads neither the fallback nor a
- * percent-encoded id, and drew nothing for either. Null where it is no
+ * percent-encoded id, and drew nothing for either. One of another document
+ * is read by now into the copy's own (`dataRefs`), so one still written so
+ * names nothing: it is not in, or is another origin's, or has no such
+ * element (WPT's url-processing-fetch-properties-002). Null where it is no
  * `url()`.
  */
 function readPaint(
@@ -4348,7 +4354,10 @@ function readPaint(
   find: (id: string) => Element | null,
 ): string | null {
   const m = URL_REF.exec(value);
-  if (!m) return null;
+  if (!m) {
+    const far = FAR_URL_REF.exec(value);
+    return far && (far[1].trim() || 'none');
+  }
   const id = decodedId(m[2]);
   const fallback = m[3].trim();
   const found = find(id);

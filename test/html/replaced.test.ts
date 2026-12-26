@@ -3555,6 +3555,50 @@ metric(
 );
 
 metric(
+  "a paint naming another document's paint server that is not to be had is its fallback",
+  async () => {
+    // WPT's svg/linking/reftests/url-processing-fetch-properties-002, whose
+    // server is another origin's: nothing was drawn
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="g">' +
+        '<stop stop-color="#ff0000"/></linearGradient></svg>',
+    );
+    const square = (attributes: string): string =>
+      `<svg width="20" height="20" style="display:block"><rect width="20" height="20" ${attributes}/></svg>`;
+    const far = "url('https://other.test/paints.svg#g')";
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}.r{fill:url(gone.svg#g) #008000}</style>' +
+            square(`fill="${far} #008000"`) +
+            square(`style="fill:${far} #008000"`) +
+            square('class="r"'),
+          baseUrl: 'https://app.test/',
+          partial: false,
+          onResource: (r: { url: string; kind: string }) =>
+            r.url.startsWith('https://other.test/')
+              ? { kind: 'image' as const, bytes: paints, url: r.url }
+              : null,
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS ?? undefined },
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    for (const [y, what] of [
+      [10, 'an attribute'],
+      [30, 'a style'],
+      [50, 'a rule'],
+    ] as const) {
+      await expectPixel(result.ctx, 10, y, '#008000', { message: what });
+    }
+  },
+);
+
+metric(
   'a drawing asks for the image a rule masks its element by, though the element draws nothing',
   async () => {
     // a browser fetches what a style names; this asks as the drawing is
