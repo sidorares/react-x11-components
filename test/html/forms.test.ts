@@ -1248,7 +1248,7 @@ metric(
         screen.all((n) => n.kind === kind)[0] as unknown as Field
       ).textRangeRects(0, to);
     const right = (id: string) => {
-      const box = node.elementRect(findById(node.document, id)!)!;
+      const box = boxOf(node, id);
       return box.x + box.width - 1;
     };
     const line = drawn('textarea', 3);
