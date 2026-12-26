@@ -1383,9 +1383,13 @@ metric(
         'font-size:20px}b{text-combine-upright:all;font-weight:normal}</style>' +
         '<span id="one"><b>12345</b></span>' +
         '<span id="two">あ<b>12</b>あ</span>' +
-        '<span id="three" style="height:30px">あ<b>1 2</b></span>',
+        '<span id="three" style="height:30px">あ<b>1 2</b></span>' +
+        '<span id="feed" style="white-space:pre">あ<b>1\n2</b>あ</span>',
     );
     const el = view(node);
+    // nor is a line feed white space keeps (WPT's
+    // text-combine-upright-break-inside-001a)
+    assert.ok(Math.abs(rectOf(el, 'feed').height - 60) < 0.2, 'one line');
     // CSS Writing Modes 4, 9.1: whatever its text, the composition is as
     // tall as an upright character, an em
     assert.ok(Math.abs(rectOf(el, 'one').height - 20) < 0.2, 'an em');
@@ -1462,6 +1466,47 @@ metric(
     assert.strictEqual(drawn('a')[0], 'h0 y20 p40 h60 e80 n100 +120 =140');
     assert.deepStrictEqual(drawn('c'), ['h0 y20 p40 h60 e80 n100']);
     assert.match(drawn('d')[0], / [-\u2010]120$/);
+  },
+);
+
+metric(
+  'the letters either side of a combined text are drawn whole where it starts and ends inside a pixel',
+  async () => {
+    // the line is drawn on its side with the cell cut out of it, and the cut
+    // fell where the cell does, a fraction into the row the next letter
+    // starts on: faint there (WPT's text-combine-upright-layout-rules-001
+    // and -decorations-001)
+    const { node, result } = await render(
+      PAGE +
+        '<style>div{position:absolute;top:10.4px;writing-mode:vertical-rl;' +
+        'font:40px/1 monospace}b{text-combine-upright:all;color:transparent}' +
+        'i{display:inline-block;width:1em;height:1em}</style>' +
+        '<div style="left:10px" id="cell">\u2588<b>12</b>\u2588</div>' +
+        '<div style="left:110px" id="gap">\u2588<i id="g"></i>\u2588</div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = node as unknown as DrawnNode;
+    const drawn = (left: number) =>
+      pixelsIn(result.ctx, {
+        x: abs.x + left,
+        y: abs.y,
+        width: 60,
+        height: Math.ceil(rectOf(el, 'cell').height) + 20,
+      });
+    const cell = await drawn(5);
+    const gap = await drawn(105);
+    const dark = cell.filter((v, i) => i % 4 === 0 && v < 128).length;
+    assert.ok(dark > 200, `two blocks: ${dark}`);
+    // the letters' own rows: a face's block may reach a little into the cell,
+    // where it is cut, and DejaVu's does
+    const { y, height } = rectOf(el, 'g');
+    const rows = (pixels: Uint8ClampedArray) =>
+      pixels.filter((_, i) => {
+        const row = Math.floor(i / 240);
+        return row < Math.round(y) || row >= Math.round(y + height);
+      });
+    assert.strictEqual(bytesApart(rows(cell), rows(gap)), 0);
   },
 );
 
