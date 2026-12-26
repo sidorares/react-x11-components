@@ -15909,7 +15909,7 @@ container's bars are drawn through its frames' turn** (`frameMatrixOf`),
 on the sides the page has at its right and bottom (`scrollBarsOf`): until
 this, a scroller in any vertical flow drew none. A bar's thumb is never put
 at the other end for it: how far a box is scrolled is in its frames' axes,
-as its content is, and a press on a bar is taken into them (`_barPoint`). And
+as its content is, and a press on a bar is taken into them (`_intoBox`). And
 where a scroller starts is its own writing mode's to say, read on the page
 and turned into its frames (`endOrigins`). A `vertical-lr` flow's
 frame, which `reflectFrame` puts back across after its layout, holds them

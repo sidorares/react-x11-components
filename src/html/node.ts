@@ -501,7 +501,6 @@ import {
   frameModeOf,
   frameOf as frameOfBox,
   frameRectOf,
-  offPage,
   onPage,
   pageMargins,
   pageRectOf,
