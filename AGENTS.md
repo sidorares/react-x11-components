@@ -11279,10 +11279,19 @@ reads the prolog's instructions reads an HTML document's as well**, and
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
 `getScreenCTM`, `getBoundingClientRect` and a shape's lengths are worked out by
 `src/html/scripts/svg-geometry.ts` over the DOM, with `SvgMeasure` the only
-thing asked of `<Html>`: a run of text, an `<svg>`'s box and whether a style
-hides an element. It reads `transform` and never a CSS transform, and each
-curve is cut a fixed number of times, so a box is a fraction of a pixel from
-the drawing's. mermaid measures every label with `getBBox`. **Anything new a
+thing asked of `<Html>`: a run of text, an `<svg>`'s box, whether a style
+hides an element, and what the drawing's own cascade gives one
+(`SvgMeasure.shape`, the `ShapeStyles` the copy is drawn from). Each curve is
+cut a fixed number of times, so a box is a fraction of a pixel from the
+drawing's. mermaid measures every label with `getBBox`. **Anything new that
+reads a geometry property, a paint or a `transform` there reads it through
+`geometry`, `styledProperty` or `ownTransform` with the measure**, never the
+attribute, or a page is told of the shape as it would be with no rules. And
+those styles may be asked for while they are worked out, by a box a clip, a
+mask or a transform is of: what is styled so far answers
+(`ShapeAnimations.styling`), so **a container's box is asked for once what it
+holds is styled** (`isContainer`, the `boxed` list in `shapeStyles`), or a
+`<g>` clipped to its fill box is cut to the attributes' size. **Anything new a
 drawing is asked goes through `svgAnswer`**, whose answer is numbers, as a
 bridge's has to be. `SvgView`'s private `_bbox` is not reached for, as nothing
 of it is here.

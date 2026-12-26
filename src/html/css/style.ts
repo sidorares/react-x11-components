@@ -6371,8 +6371,9 @@ export function applyDeclaration(
       // `none`, or one of the values SVG gives it, which are `auto` on
       // anything that is not SVG's to draw
       const v = value.trim().toLowerCase();
-      if (v === 'none') style.pointerEvents = 'none';
-      else if (POINTER_EVENTS.has(v)) style.pointerEvents = 'auto';
+      if (v !== 'none' && !POINTER_EVENTS.has(v)) return;
+      style.pointerEvents = v === 'none' ? v : 'auto';
+      svgPointerEvents(style, v === 'none' || v === 'auto' ? undefined : v);
       return;
     }
     case 'fill':
@@ -11795,6 +11796,16 @@ function splitTopLevelSlash(value: string): string[] {
 
 // --- logical properties ----------------------------------------------------
 
+/** Keep which of SVG's values an element's `pointer-events` is, in its
+ *  inherited passive record, or that it is none of them. */
+function svgPointerEvents(style: ComputedStyle, v: string | undefined): void {
+  if (style.passiveInherited['pointer-events'] === v) return;
+  const next = { ...style.passiveInherited };
+  if (v === undefined) delete next['pointer-events'];
+  else next['pointer-events'] = v;
+  style.passiveInherited = next;
+}
+
 /** `pointer-events`' values besides `none` (CSS UI 4, SVG 2 15.6). */
 const USER_SELECT = new Set(['auto', 'text', 'none', 'contain', 'all']);
 
@@ -11845,7 +11856,7 @@ const CURSORS = new Set([
 const CURSOR_IMAGE =
   /^(?:url\(.*\)|(?:-webkit-)?image-set\(.*\))(?:\s+[-+]?[\d.]+\s+[-+]?[\d.]+)?$/is;
 
-const POINTER_EVENTS = new Set([
+export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'auto',
   'bounding-box',
   'visiblepainted',
@@ -13094,6 +13105,9 @@ function inheritOne(
 ): void {
   // a passive property is its record's entry, the parent's taken over
   const passive = PASSIVE[name];
+  if (name === 'pointer-events') {
+    svgPointerEvents(style, parent.passiveInherited['pointer-events']);
+  }
   if (passive) {
     const key = passive.inherited ? 'passiveInherited' : 'passive';
     const next = { ...style[key] };

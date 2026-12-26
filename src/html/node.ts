@@ -219,6 +219,7 @@ import type { Len } from './css/values.js';
 import {
   cssomColor,
   cssomStyle,
+  px as cssomPx,
   cssomTransform,
   filterText,
 } from './computed.js';
@@ -339,6 +340,7 @@ import {
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
+  SVG_INHERITED,
   copyStyle,
   inherit,
   physicalDeclarations,
@@ -629,6 +631,7 @@ import type { SvgMeasure } from './scripts/svg-geometry.js';
 import {
   bboxOf,
   drawnBox,
+  shapeSize,
   strokeBoxOf,
   svgAnswer,
   svgElementAt,
@@ -13354,6 +13357,31 @@ export class HtmlViewNode extends Node {
       box: (svg) => this.elementRect(svg),
       place: (svg) => this._svgPlace(svg),
       foreignPlace: (svg) => this._foreignSvgPlace(svg),
+      shape: (el) => {
+        const tree = this._tree;
+        if (!tree?.shapeStyler) return null;
+        const svg = outermostSvg(el);
+        if (svg === el) {
+          // the root's paint is its box's, which its shapes inherit
+          const style = this._styleOf(el);
+          return style && rootPaint(style);
+        }
+        // asked as they are worked out, they are what is so far
+        const styling = this._shapeMotion.styling;
+        if (styling && styling.root === svg) return styling.of?.get(el) ?? null;
+        const box = svg && this._ownBoxOf(tree, svg);
+        return (box && tree.shapeStyler(box)?.of.get(el)) || null;
+      },
+      pointed: (el) => {
+        const style = this._styleOf(el);
+        return (
+          style && {
+            events:
+              style.passiveInherited['pointer-events'] ?? style.pointerEvents,
+            visible: style.visibility === 'visible',
+          }
+        );
+      },
       // a path's `d` a rule or its `style` declares, over its attribute:
       // asked of the cascade only where a rule gives a drawing anything
       // (`stylesShapes`) or the path's own `style` may, since a hit test
@@ -13722,7 +13750,7 @@ export class HtmlViewNode extends Node {
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
     if (!box) {
-      return cssomStyle(
+      const out = cssomStyle(
         read,
         this._scale,
         null,
@@ -13730,6 +13758,12 @@ export class HtmlViewNode extends Node {
         !!style.transform && this._unrendered(element, style),
         this._drawingReference(element, read),
       );
+      const size = computed ? null : this._drawnSize(element, style);
+      if (size) {
+        out.width = cssomPx(size[0], 1);
+        out.height = cssomPx(size[1], 1);
+      }
+      return out;
     }
     // its computed values, which Typed OM reifies: no box, so its insets,
     // sizes and margins read as they compute, a percentage as one, and an
@@ -14014,6 +14048,30 @@ export class HtmlViewNode extends Node {
     }
     const box = this._shapeMotion.referenceBox(element, root, which, null);
     return { width: box.width, height: box.height };
+  }
+
+  /** The width and height a drawing's `<rect>`, `<image>` or
+   *  `<foreignObject>` is drawn at, in user units: what `getComputedStyle`
+   *  answers for the two of them, as it does of a box (CSSOM, "resolved
+   *  values"; SVG 2, 7.10). Null for an element of any other kind, which has
+   *  the properties and no use for them, and where none is rendered. */
+  private _drawnSize(
+    element: Element,
+    style: ComputedStyle,
+  ): [number, number] | null {
+    if (!SIZED_SHAPES.has(tagOf(element).toLowerCase())) return null;
+    if (!outermostSvg(element) || this._unrendered(element, style)) return null;
+    const size = shapeSize(element, this._svgMeasureNow());
+    // an object is laid out by its attributes, and reads as its style says
+    if (tagOf(element).toLowerCase() !== 'foreignobject') return size;
+    const of = this._drawingReference(element, style);
+    const k = this._scale * style.effectiveZoom;
+    const side = (len: Len, drawn: number, whole: number): number =>
+      len === AUTO ? drawn : Math.max(0, resolveLen(len, whole * k) / k);
+    return [
+      side(style.width, 0, of?.width ?? 0),
+      side(style.height, 0, of?.height ?? 0),
+    ];
   }
 
   private _unrendered(element: Element, style: ComputedStyle): boolean {
@@ -15317,12 +15375,19 @@ export class HtmlViewNode extends Node {
       if (tagOf(hit) === 'svg' && hit.children.length) {
         const box = this._ownBoxOf(tree, hit);
         if (box) {
-          const s = this._scale;
+          // in its user units, which a `zoom` makes larger
+          const s = this._scale * box.style.effectiveZoom;
+          const left = box.borderLeft + box.padLeft;
+          const top = box.borderTop + box.padTop;
           const shape = svgElementAt(
             hit,
-            (local.x - box.x - box.borderLeft - box.padLeft) / s,
-            (local.y - box.y - box.borderTop - box.padTop) / s,
+            (local.x - box.x - left) / s,
+            (local.y - box.y - top) / s,
             this._svgMeasureNow(),
+            {
+              width: (box.width - left - box.borderRight - box.padRight) / s,
+              height: (box.height - top - box.borderBottom - box.padBottom) / s,
+            },
           );
           if (shape) return shape;
         }
@@ -29501,6 +29566,22 @@ function textOf(el: Element): string {
   }
   return out;
 }
+
+/** What an outermost `<svg>`'s style paints its shapes with where they say
+ *  nothing, by the properties' names. */
+function rootPaint(style: ComputedStyle): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (style.fill !== null) out.fill = style.fill;
+  if (style.stroke !== null) out.stroke = style.stroke;
+  for (const name in SVG_INHERITED) {
+    const value = style[SVG_INHERITED[name]];
+    if (value !== null) out[name] = value;
+  }
+  return out;
+}
+
+/** The elements of a drawing whose `width` and `height` size them. */
+const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
 
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;
