@@ -915,7 +915,9 @@ file holding the characters of its own range, is laid out as it was. And a
 list is measured by its first available font (CSS Fonts 4, 5.1), the first
 family whose range holds the space: an `ex`, a `ch`, the strut and a
 `normal` line height are that family's, and not an icon face's that leads
-the list for a few characters. A `local()` face's range holds in the
+the list for a few characters; and an inline box of such a line height holds
+its line open as far as that family reaches, whatever font its letters fell
+back to. A `local()` face's range holds in the
 lists its own family is named in: another list that names the system's
 family itself is set in it whole.
 
@@ -970,6 +972,8 @@ face's private name after it — no engine has the name, and the layout takes
 it out again — and `Arial, serif` written elsewhere is Arial as Arial is. A
 line of text in faces of more than one rule's metrics, the face whose lines
 are overridden beside another, stands on its line as the engine set it.
+A character the list sets in another face, or that the engine falls back for, is
+set at the text's own size.
 
 **A variable face is set at the weight its rule has for a style's.** The
 weight a style asks for is a place on a variable font's `wght` axis, clamped
@@ -4442,7 +4446,12 @@ reads what SMIL animation sets, below, and is read only. Where the browsers
 differ this follows two of them, Chromium where all three do.
 `getComputedStyle` answers SVG's properties, `fill`, `stroke`, `stop-color`,
 the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for every
-element, and `el.style` keeps each in its canonical form. The attributes of
+element, and `el.style` keeps each in its canonical form.
+`marker` reads back where its three longhands are one value, and an inherited
+`currentcolor` is the color of the element it reaches.
+An outermost `<svg>`'s `currentScale` and `currentTranslate` zoom and pan what
+it draws, and what a script measures in it.
+The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are
 declarations of them on any SVG element (`presentationHints`).
@@ -8458,8 +8467,8 @@ Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
-item written `flow-root list-item` (an inline one,
-`inline flow-root list-item`, is not drawn yet, and is dropped) — holds its
+item written `flow-root list-item`, or an inline one written
+`inline flow-root list-item` — holds its
 floats and sits beside another block's rather than under them, its margins its
 containing block's: a column with `overflow: hidden` and a 220px margin beside
 a 200px sidebar starts 220px in, the margin overlapping the float, and one the
@@ -10238,6 +10247,10 @@ nothing of it, as Chrome has it.
 A `<use>` in a `<clipPath>` cuts as the shape it names, from this drawing or
 another on the page, and is drawn from no copy: a clipPath takes nothing from
 a group, which is what a copy is.
+A `<use>` of an element in another document, `sprites.svg#icon`, draws it once
+that document is in, whatever its root is, an HTML page with the sprite in its
+body among them, and so does a `<use>` that element holds, of its own document
+or of a third.
 
 `context-fill` and `context-stroke` are the paint of an element's context
 element (SVG 2, 13.3), as an attribute, in a `style` or from a rule: a
@@ -10343,6 +10356,12 @@ A drawing `SvgView` cannot read — a colour it does not know, such as a root's
 own `color: currentColor`, or a `var()` in an attribute of a property not
 among those above — is left undrawn, an empty box, and the rest of the
 document is drawn.
+It is asked for as the `<use>` goes into the document, and the `<use>` hears
+`load` once that document is in, or `error` where it is no drawing the page may
+read. One of an element in a `data:` URL hears `error`, and one of its own
+document's hears neither.
+What it copies runs its CSS transforms and animations as well, which are the
+copy's own: a sprite's spinner turns in each icon that uses it.
 
 The HTML a `<foreignObject>` in an inline `<svg>` holds is drawn, which is how
 Mermaid sets the labels of its flowcharts and draw.io the text of its shapes.
@@ -11345,6 +11364,8 @@ length, a length over a length a number, and a division by nought an infinity.
 A length in the calculation of a number, an angle or a factor is in the
 element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
 `z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+So is one in a colour's component, whatever type the component is:
+`rgb(calc(50% + sign(1em - 10px) * 10%) 0 0)`.
 A percentage times anything but a number is no value yet, since it is a
 different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,

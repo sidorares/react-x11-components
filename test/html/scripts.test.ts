@@ -14266,6 +14266,25 @@ test("a field's selection a script changes tells selectionchange at the field, o
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '1|1');
 });
 
+test('elementsFromPoint lists an element again where a box is between it and its ::after', async () => {
+  // Blink's list, and WPT's css/cssom-view/elementsFromPoint-simple
+  const doc = await hosted(
+    '<style>#a, #b { position: relative; width: 50px; height: 50px }' +
+      '#b { margin-top: -50px } #a::after { content: ""; position: absolute; z-index: 1;' +
+      ' left: 0; top: 0; width: 20px; height: 20px }</style>' +
+      '<div id="a"></div><div id="b"></div><p id="out"></p><script>' +
+      'var r = document.getElementById("b").getBoundingClientRect();' +
+      'function ids(x, y) { return document.elementsFromPoint(r.x + x, r.y + y)' +
+      '.map(function (e) { return e.id || e.localName; }).join(","); }' +
+      'document.getElementById("out").textContent = ids(5, 5) + "|" + ids(40, 40);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'a,b,a,body,html|b,a,body,html',
+  );
+});
+
 test('elementsFromPoint lists every box under the point, the topmost first, and no table row', async () => {
   const doc = await hosted(
     '<style>body{margin:0;height:300px} div{position:absolute;left:0;top:0;width:50px;height:50px}' +
@@ -23719,6 +23738,27 @@ test('normalize moves a live range in a text it merges, or just before one, into
   );
 });
 
+test('a range over the soft hyphen a line breaks at is as wide as its hyphen', async () => {
+  // WPT's css/cssom-view/getBoundingClientRect-shy
+  const doc = await hosted(
+    '<div style="font: 20px monospace; width: 9ch"><p id="a">12\u00ad456\u00ad789012</p>' +
+      '<p>12\u00ad456<b id="b" style="font: inherit">\u00ad</b>789012</p><p><span id="c">456</span></p></div>' +
+      '<p id="out"></p><script>' +
+      'function wide(id, s, e) { var r = document.createRange(), t = document.getElementById(id).firstChild;' +
+      '  r.setStart(t, s); r.setEnd(t, e); return Math.round(r.getBoundingClientRect().width); }' +
+      'var three = wide("c", 0, 3), one = Math.round(three / 3);' +
+      'document.getElementById("out").textContent = [Math.abs(wide("a", 6, 7) - one) <= 1,' +
+      '  wide("a", 3, 6) === three, Math.abs(wide("a", 3, 7) - three - one) <= 1,' +
+      '  wide("a", 0, 8) === wide("a", 0, 7), Math.abs(wide("b", 0, 1) - one) <= 1].join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'true true true true true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a range out of the document, or collapsed where no text is, has no client rects', async () => {
   // CSSOM View 6.2: a range in a detached tree, and one a boundary point
   // set across trees collapsed at a shadow root, measure as nothing; one
@@ -31553,6 +31593,43 @@ test("a page's view timeline, and a CSS scroll(nearest)'s, look for a source pas
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'i|o|o',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an animation frame callback reads a scroll-driven animation where the frame's scroll steps left it, whenever the document's own frame comes", async (t) => {
+  // HTML 8.1.7.3: the scroll steps, then the animations, then the
+  // callbacks. The document's frames of its animations run on a clock of
+  // their own, which waits for a late paint: held here so that none comes at
+  // all, as two callbacks ran before one on a slow runner
+  t.mock.method(animationClock, 'arm', () => ({}));
+  t.mock.method(animationClock, 'disarm', () => {});
+  const doc = await hosted(
+    '<style>@keyframes z { from { z-index: 0; width: 30px } to { z-index: 100; width: 50px } }' +
+      ' #s { overflow: auto; width: 100px; height: 100px }' +
+      ' #s > div { height: 50px; width: 20px; z-index: -1 }' +
+      ' #t { animation: z 1s linear forwards; animation-timeline: view() }</style>' +
+      '<div id="s"><div></div><div></div><div></div><div id="t"></div>' +
+      '<div></div><div></div><div></div></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), t = document.getElementById("t"), r = [];' +
+      'function read() { r.push(getComputedStyle(t).zIndex + " " + t.offsetWidth); }' +
+      's.onscroll = function () { r.push("scroll"); };' +
+      'requestAnimationFrame(function () {' +
+      '  read(); s.scrollTop = 201;' +
+      '  requestAnimationFrame(function () {' +
+      // past its range, filling forwards — and a scroll made here is the
+      // next frame's
+      '    read(); s.scrollTop = 0; read();' +
+      '    requestAnimationFrame(function () {' +
+      '      read(); document.getElementById("out").textContent = r.join("|");' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '-1 20|scroll|100 50|100 50|scroll|-1 20',
     doc.logs.join('\n'),
   );
 });

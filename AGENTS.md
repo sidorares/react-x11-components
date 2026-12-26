@@ -2987,11 +2987,13 @@ And **whether its picker is down is the document's** (`pickerChanged`), as a
 `<select>`'s is, so `showPicker()` drops it, `:open` and `:closed` read it
 (`hasPicker`), and a widget that goes takes it up.
 
-**`display: inline flow-root list-item` is an inline block whose marker is not
-drawn yet** (`INLINE_FLOW_ROOT_ITEM`): a `flowRoot` style, which
-`getComputedStyle` reads back as written. Refused, it stayed inline and took
-no `::first-letter`. Anything new that reads `flowRoot` tells an inline block
-from a list item by `display`.
+**`display: inline flow-root list-item` is an inline block that counts and has
+a marker** (`INLINE_FLOW_ROOT_ITEM`): `inline-block` in a `flowRoot` style,
+which no other inline block's is, so a `flow-root` block made inline in a ruby
+lets the flag go (`inlinify`), and one made a block for being a float or an
+item is a `list-item` (`blockify`). So **anything that asks whether a style is
+a list item's asks `isItemStyle`**, never `display === 'list-item'`, or an
+inline one counts nothing or draws no marker.
 
 **A `display: contents` element's `::before` and `::after` are items of the
 flex or grid box around it**, as its children are. A pseudo-element is styled
@@ -3313,7 +3315,9 @@ paths take nothing else it places, where they had been handed to
 `sans-serif` lost their breaks on every page whose first font lacks the
 script. So **anything new `finishLine` does to a line of text alone
 `restrutLines` does too**, or these paragraphs' lines come out another
-height than the same text broken by the loop. And
+height than the same text broken by the loop: the first fonts of the inline
+boxes a text is in, which hold its line open whatever its letters fell back
+to (`boxFonts`), are asked in both. And
 **`keep-all` and `nowrap` add no word**, as they add no other place. A
 paragraph that fits its room whole, with no forced break, takes none of it
 (`fitsWhole`): it breaks nowhere, which is the engine's one line, and
@@ -6522,8 +6526,9 @@ each styled all of the page again. Six things are load-bearing:
   `onload` the page set for the document it replaced, which wrote it again
   (WPT's reload_document_open_write).
   Its URL is the entry document's where another realm's code opened it
-  (`openEntryUrl`, HTML 8.4.2, step 12): the window around it, by
-  `openAllowed`'s rule. **Anything new that asks whose code reached into
+  (`openAtEntry`, HTML 8.4.2, step 12): the window around it, or for a window
+  with none, whichever realm's code is running (`_openedFrom`), as
+  `openAllowed` has it. **Anything new that asks whose code reached into
   this realm goes by that rule**; a callback of the page's that this realm's
   timer runs is this realm's to it, which is what is left of
   url-entry-document.window.
@@ -7144,13 +7149,13 @@ closes a way out a DOM binding opens by accident:
   The host follows only a navigation of the window to another document there,
   and says so itself: a `javascript:` URL, a `download` and another target are
   the realm's (`navigateTo`), under its policies, and handed to the seam each
-  went past them. What a page writes into a window's `about:blank` is put
-  in its place with no load of its own (`writeWindow`), so `close()` runs
-  the declarative refresh there, which otherwise runs at a document's
-  `load`: **anything new a document does as it loads is done for a written
-  `about:blank` at its `close()` too**. And one the page sends to
-  `about:blank` before its host mounted anything is loaded by no host, so its
-  runner tells the `load` in the window it keeps (`blankLoaded`).
+  went past them. What a page writes into a window's `about:blank` goes
+  the way of any document of a realm opened again (`openAtEntry`,
+  `_frameWrite`): read as it is written, its scripts run in order, an external
+  one holding the parse, and its `load` told at its end, at the opener's
+  address. And one the page sends to `about:blank` before its host mounted
+  anything is loaded by no host, so its runner tells the `load` in the window
+  it keeps (`blankLoaded`).
   **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
@@ -7775,6 +7780,14 @@ closes a way out a DOM binding opens by accident:
   draws as it is, decides no phase, and leaves the target to be sampled
   again after the layout (`STALE_AT`). Anything new that decides a
   scroll-driven animation's phase asks `framing` too.
+  **A page's frame makes that frame itself, before its callbacks**
+  (`updateScrollAnimations`, HTML 8.1.7.3), where a scroll or a layout
+  moved a timeline since: the document's own is on a clock of its own
+  (`animationClock`) and waits up to `PAINT_WAIT_MS` for a paint that is
+  late, while the page's callbacks go on, so on a slow machine two of them
+  ran and read the style before the scroll reached it. Anything new a
+  callback reads that only a document's frame brings up to date is brought
+  there, not waited for.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -10844,6 +10857,8 @@ The pair is one object, as the engine tells runs apart by theirs: **anything new
 Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
 ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
+A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
+And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,
@@ -11659,6 +11674,11 @@ keywords come to, a marker's and a use's, gradients in the context's space
 among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
+**What moves a copy's element is run as what moves the original is** (`resolve`'s
+`copy`, `ShapeAnimations`' `copied`), on starts of the copies' own, with a frame
+an animation leaves out inherited through the `<use>` (`inheritedBy`). A copy an
+animation runs in is resolved again at each ask (`copyRuns`), so nothing new
+that a copy's style reads of the time is kept in `ShapeCopies`.
 
 **A `url()` into a `data:image/svg+xml` document is one of the copy's own**
 (`dataRefs`, `dataElement`): the document is parsed once, the element its
@@ -11686,7 +11706,14 @@ a redirect from the page's origin to another is another origin's, so
 `askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
-icon a sprite draws stayed empty.
+icon a sprite draws stayed empty. What the named element names is read from
+its own document in turn (`externalDocuments`), so **anything that lists what a
+drawing needs of other documents follows the elements it names there**, or a
+symbol that `<use>`s another file's draws without it.
+**And a `<use>` is an image element to what asks and tells**
+(`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
+goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
+document's a page may read and not any image's (`_imageOutcome`).
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
@@ -11740,7 +11767,9 @@ copies an element with a viewport sets `viewport` for what it holds**, or a
 (`nonScalingStroke`, `src/html/svg-strokes.ts`, SVG 2, 13.6): `copyTree`
 keeps the matrix from what it copies to the host coordinate space, the root's
 `viewBox` fitted to the size it is drawn at, and divides such a stroke's
-width and dashes by its scale; under a matrix that scales one way more than
+width and dashes by its scale, leaving `vector-effect` off (`workedOut`), which
+an ntk that reads it would divide them for again; under a matrix that scales
+one way more than
 the other, the outline is laid down in the host's coordinates and drawn back
 through the inverse. So such a drawing's copy is keyed by the size it is
 drawn at, and **anything new that puts what it copies through a transform or
@@ -12907,7 +12936,10 @@ it is in again and those that name it (`inlineDrawing`, `Named`), and
 read back through `animVal`, `getComputedStyle` and `getCTM`, and drawn at
 rest. **Anything new that hands an SVG image to paint passes it through
 `_svgFrameOf`**, or it is drawn as written; and a drawing that animates
-keeps no raster, an inline one as much as an image (`keptAs`).
+keeps no raster, an inline one as much as an image (`keptAs`). **`keptAs` asks
+that of the tree, never of the last draw**: a drawing told of a change is made
+again and asked before it is drawn, and answered from what a draw had read, it
+found the raster of another moment and stood still on it.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
