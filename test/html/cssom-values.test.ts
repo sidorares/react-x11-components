@@ -1732,6 +1732,35 @@ test('a media rule and a supports rule say whether their condition holds, and CS
   assert.deepEqual(out, [true, false, true, false, true, 1]);
 });
 
+test("a style's background-position is read from its axes and sets them, and a background's position is theirs", async () => {
+  const out = await inPage(
+    '<div id="e"></div>',
+    `var e = document.getElementById('e'), r = [];
+     e.style.backgroundPosition = 'left 10px top 20px';
+     r.push(e.style.backgroundPositionX, e.style.backgroundPositionY, e.style.cssText, e.style.length);
+     e.style.backgroundPositionX = 'right 5px';
+     r.push(e.style.backgroundPosition);
+     e.style.backgroundPosition = '';
+     r.push(e.style.length);
+     e.style.background = 'url(a.png) 10px 20px / 30px 40px no-repeat';
+     r.push(e.style.backgroundPosition, e.style.backgroundPositionY);
+     e.style.backgroundPositionY = 'bottom';
+     r.push(e.style.background);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'left 10px',
+    'top 20px',
+    'background-position: left 10px top 20px;',
+    2,
+    'right 5px top 20px',
+    0,
+    '10px 20px',
+    '20px',
+    'url("a.png") 10px bottom / 30px 40px no-repeat',
+  ]);
+});
+
 test('a shorthand declared with a var() reads as written only while no later declaration sets a longhand of it', async () => {
   // CSSOM 6.7.2 (WPT's variable-reference-shorthands, border-shorthand-
   // keyword): it read back its var() whatever came after it
