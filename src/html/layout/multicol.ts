@@ -1286,10 +1286,19 @@ function laneSets(
     }
     row = [];
   };
+  // the items of a flex box's line are one row, however far apart their
+  // alignment sets them: all of them where it does not wrap, and where it
+  // does those whose margin boxes are beside one another
+  const holder = items[0]?.box.parent;
+  const inLines = !!holder && flexRows(holder);
+  const oneLine = inLines && holder.style.flexWrap === 'nowrap';
   for (const item of items) {
-    if (row.length && item.box.y >= bottom - EPS) close();
+    if (row.length && !oneLine && item.box.y >= bottom - EPS) close();
     row.push(item);
-    const end = item.box.y + item.box.height;
+    const end =
+      item.box.y +
+      item.box.height +
+      (inLines ? Math.max(0, item.box.marginBottom) : 0);
     bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
   }
   close();
