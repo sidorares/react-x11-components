@@ -59,6 +59,7 @@ export type FrameLook = Pick<
   | 'animate'
   | 'reducedMotion'
   | 'selectionColor'
+  | 'scrollbars'
   | 'onPickFiles'
 >;
 
@@ -213,6 +214,31 @@ function parentOf(
   return { url: host.url, policy: host.documentReferrerPolicy() };
 }
 
+/** Where each frame's document is scrolled to, in CSS pixels: its pane is
+ *  its view's, which goes as the frame stops being drawn, and the next one
+ *  starts there. */
+const SCROLLED = new WeakMap<Document, { x: number; y: number }>();
+
+/** What keeps a scroll of the pane for the pass that has the extent for it:
+ *  the document's element (`HtmlViewNode`), in the pane's logical pixels.
+ *  And where the pane is about to be while one is kept, in its device ones. */
+interface HeldScroll {
+  oweScrollReach(x: number): void;
+  oweScrollDown(y: number): void;
+  pageScrollX(): number | null;
+  pageScrollY(): number | null;
+}
+
+/** The pane a frame's document scrolls in, read through the members every
+ *  node of core's has. */
+interface FramePane {
+  scale: number;
+  scrollX: number;
+  scrollY: number;
+  root: { scale: number; needsLayout?: boolean } | null;
+  getClientRects(): { x: number; y: number; width: number; height: number }[];
+}
+
 function FrameDocument({
   frame,
   document,
@@ -241,6 +267,41 @@ function FrameDocument({
 }): ReactElement {
   const handle = useHtmlHandle();
   const scroller = useRef<ScrollableNode | null>(null);
+  /** The pane's size as its last layout at a scale left it. */
+  const sized = useRef<{
+    scale: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  /** The document's element, once it is mounted. */
+  const element = (): HeldScroll | null =>
+    (handle.ref as unknown as { current: HeldScroll | null }).current;
+  /** Whether the pane is still to say it is where the frame was before it
+   *  was hidden. */
+  const restoring = useRef(false);
+  /** Scroll the pane, held for the pass that finds how far the document
+   *  reaches, as a page's own is (`scripted`). */
+  const scrollPane = (x: number, y: number): void => {
+    const node = element();
+    node?.oweScrollReach(x);
+    scroller.current?.scrollTo({ x, y });
+    node?.oweScrollDown(y);
+  };
+  /** Where the pane is scrolled to, in CSS pixels, a scroll held for it
+   *  counted where it is about to have it, as the page's own is read. */
+  const scrolledTo = (pane: FramePane): { x: number; y: number } => {
+    const node = element();
+    const drawn = pane.scale || 1;
+    return {
+      x: (node?.pageScrollX() ?? pane.scrollX) / drawn,
+      y: (node?.pageScrollY() ?? pane.scrollY) / drawn,
+    };
+  };
+  /** Keep where the document is scrolled to for the next view of it. */
+  const keepScroll = (): void => {
+    const pane = scroller.current as FramePane | null;
+    if (pane) SCROLLED.set(document, scrolledTo(pane));
+  };
   const host = context.parent.host;
   const outer = context.seams;
   // the frame's own history across the documents it shows, shared by every
@@ -270,27 +331,49 @@ function FrameDocument({
     // its navigation entry would tell of as the frame's
     navigationTiming: host.frameClockOf(document),
     prefetched: false,
-    // the frame's own pane: its size and its scroll, in the page's zoom —
-    // its offsets device pixels, `dpr` of them a CSS pixel, as the page's
-    // are (`viewportOf`)
+    // the frame's own pane, which is drawn at the page's zoom, the frame's
+    // own and any transform's around it: a CSS pixel of its document is a
+    // logical one of the pane's, `scale` device pixels, where a point of the
+    // window is in the window's own (`viewportOf`). `devicePixelRatio` is
+    // the frame's `zoom` alone, by the page's
     viewport: () => {
-      const pane = scroller.current;
+      const { dpr } = outer.viewport();
+      const pane = scroller.current as FramePane | null;
       const box = pane?.getClientRects()[0];
-      const { zoom, dpr } = outer.viewport();
+      if (!pane || !box) {
+        return {
+          width: 0,
+          height: 0,
+          scrollX: 0,
+          scrollY: 0,
+          zoom: 1,
+          dpr: dpr * host.frameZoom(frame),
+          left: 0,
+          top: 0,
+        };
+      }
+      const drawn = pane.scale || dpr;
+      // a new scale is the pane's a layout before its size is
+      const was = sized.current;
+      if (!was || was.scale === drawn || !pane.root?.needsLayout) {
+        sized.current = { scale: drawn, width: box.width, height: box.height };
+      }
+      const zoom = drawn / (pane.root?.scale || drawn);
+      const at = scrolledTo(pane);
       return {
-        width: (box?.width ?? 0) / zoom,
-        height: (box?.height ?? 0) / zoom,
-        scrollX: (pane?.scrollX ?? 0) / dpr,
-        scrollY: (pane?.scrollY ?? 0) / dpr,
+        width: sized.current!.width,
+        height: sized.current!.height,
+        scrollX: at.x,
+        scrollY: at.y,
         zoom,
-        dpr,
-        left: box?.x ?? 0,
-        top: box?.y ?? 0,
+        dpr: dpr * host.frameZoom(frame),
+        left: box.x * zoom,
+        top: box.y * zoom,
       };
     },
     scrollTo: (x, y) => {
-      const { zoom } = outer.viewport();
-      scroller.current?.scrollTo({ x: x * zoom, y: y * zoom });
+      restoring.current = false;
+      scrollPane(x, y);
     },
     // where its `location` goes, its history, its log: the frame's
     // (`frameSeams`)
@@ -343,6 +426,23 @@ function FrameDocument({
       }
     };
   }, [realm, host, document, handle]);
+  // a frame shown again, its `display: none` taken off, is where it was
+  // scrolled to before. Kept as the view goes, and not only as the pane says
+  // it scrolled: what a pass moves the pane by it says a turn later, and
+  // never once it is gone. Hidden in that turn, a frame came back at its
+  // left edge
+  useLayoutEffect(() => {
+    if (undrawn) return undefined;
+    const at = SCROLLED.get(document);
+    if (at && (at.x || at.y)) {
+      restoring.current = true;
+      scrollPane(at.x, at.y);
+    }
+    return () => {
+      if (!restoring.current) keepScroll();
+      restoring.current = false;
+    };
+  }, [document, undrawn, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
   // nothing calls `arriveAt` for it: the frame's session takes it as the
   // host puts it in, and else here, once a document (`showBare`)
@@ -441,6 +541,7 @@ function FrameDocument({
           ? {
               url: own.referrerSourceUrl(),
               policy: own.documentReferrerPolicy(),
+              host: own,
             }
           : document,
       );
@@ -458,13 +559,23 @@ function FrameDocument({
       // `overflow` (HTML 15.4.4, the iframe element's rendering), and nor
       // does a viewport its root gives `scrollbar-width: none` or that is
       // `hidden` on both axes
-      ...((SCROLLS_NOT.test(frame.attribs.scrolling ?? '') || !bars) && {
+      // — and classic ones are the document's to draw, beside what it lays
+      // out (`<Html scrollbars>`)
+      ...((SCROLLS_NOT.test(frame.attribs.scrolling ?? '') ||
+        !bars ||
+        look.scrollbars === 'classic') && {
         scrollbar: false,
       }),
       // a document of the page realm's has its pane's `scroll` told there,
       // among the page's scroll steps' targets
-      onScroll: () =>
-        realm ? scripts.scrolled?.() : context.parent.frameScrolled(document),
+      onScroll: () => {
+        if (!undrawn) {
+          restoring.current = false;
+          keepScroll();
+        }
+        if (realm) scripts.scrolled?.();
+        else context.parent.frameScrolled(document);
+      },
     },
     h(Html, {
       source: '',
@@ -547,9 +658,16 @@ function FrameDocument({
       // events, which its realm hears at its rendering update, the page's
       // where it has none of its own (`InternalHtmlProps`)
       ...({
+        // its parse waits at each script that blocks it, and constructs the
+        // custom elements its page defined, as a page's does
+        _onParserBlocked: scripts._onParserBlocked,
+        _parserCustom: scripts._parserCustom,
         _sandbox: sandbox,
         _embedderScheme: scheme,
         _preferredScheme: preferred,
+        ...(SCROLLS_NOT.test(frame.attribs.scrolling ?? '') && {
+          _viewportBars: false,
+        }),
         _frameElement: frame,
         // what its `<meta name=responsive-embedded-sizing>` has to allow to
         // give the frame its size: the origin of the document around it
