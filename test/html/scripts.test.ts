@@ -32389,6 +32389,46 @@ test('an IntersectionObserver in a frame measures against the top-level viewport
   );
 });
 
+test("an IntersectionObserver's scrollMargin grows a frame's viewport, one of its origin and no other", async () => {
+  // Intersection Observer, 3.2.7 (WPT's scroll-margin-iframe and
+  // scroll-margin-propagation): the frame cut the target at its own edge
+  const inner =
+    '<style>body{margin:0}</style><div style="height:60px"></div><div id="t" style="width:40px;height:40px"></div>' +
+    '<div style="height:200px"></div>';
+  const { text, logs } = await hostedFrames(
+    '<style>body{margin:0} iframe{display:block;border:3px solid;width:100px;height:50px}</style>' +
+      '<iframe id="f" srcdoc="' +
+      inner.replace(/"/g, '&quot;') +
+      '"></iframe><iframe src="own.html" sandbox="allow-scripts"></iframe><p id="out"></p><script>' +
+      'var said = {};' +
+      'function tell(who, what) { said[who] = what; document.getElementById("out").textContent = Object.keys(said).sort().map(function (k) { return k + " " + said[k]; }).join("|"); }' +
+      'addEventListener("message", function (e) { tell("sandbox", e.data); });' +
+      'document.getElementById("f").onload = function () {' +
+      '  var t = document.getElementById("f").contentDocument.getElementById("t");' +
+      '  ["20px", "9px"].forEach(function (m) {' +
+      '    new IntersectionObserver(function (es) { var e = es[es.length - 1];' +
+      '      if (e.boundingClientRect.width) tell(m, e.isIntersecting + " " + e.intersectionRect.height); }, { scrollMargin: m }).observe(t);' +
+      '  });' +
+      '};' +
+      '</script>',
+    {
+      'own.html':
+        inner +
+        '<script>new IntersectionObserver(function (es) { var e = es[es.length - 1];' +
+        ' if (e.boundingClientRect.width) parent.postMessage(String(e.isIntersecting), "*"); }, { scrollMargin: "20px" }).observe(t);</script>',
+    },
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t.split('|').length === 3,
+    ),
+    '20px true 10|9px false 0|sandbox false',
+    logs.join('\n'),
+  );
+});
+
 test('an IntersectionObserver in a frame of a frame with a realm of its own measures through both to the top-level viewport', async () => {
   // WPT's intersection-observer/same-origin-grand-child-iframe: the frame
   // between was drawn by no view the realm below looked in
