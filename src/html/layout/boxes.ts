@@ -4309,23 +4309,28 @@ function axisOn(
  * columns are its grid's rows and its rows its grid's columns, and with
  * them its implicit tracks, its gaps, its areas, its flow, its alignments,
  * and its items' places and alignments. Its own columns run whichever way
- * its rows do along its grid's columns, which its `direction` says
- * (`runsAgainst`); where its columns run against its grid's rows, its
- * content is put back across after its layout (`ROWS_UP`).
+ * its rows do across the frame it is laid out in, which its `direction`
+ * says; where its columns run up that frame, its content is put back
+ * across after its layout (`ROWS_UP`). Both are the frame's to say and not
+ * its grid's, which may run up it itself: a `vertical-lr` grid, whose rows
+ * are put back across (`reflectFrame`), or a subgrid of this kind.
  */
-function transposeSubgrid(box: Box): void {
+function transposeSubgrid(
+  box: Box,
+  /** The writing mode of the frame it is laid out in. */
+  frame: ComputedStyle['writingMode'],
+): void {
   const own = box.style;
-  const grid = box.parent!;
   const across = axisOn(own, false);
   const down = axisOn(own, true);
-  const gridInline = axisOn(grid.style, true);
-  const gridBlock = axisOn(grid.style, false);
   const out = swapGridAxes(copyStyle(own));
   out.writingMode = 'horizontal-tb';
-  const against = across.up !== gridInline.up;
-  const rtl = grid.style.direction === 'rtl';
-  out.direction = against !== rtl ? 'rtl' : 'ltr';
-  if (down.up !== gridBlock.up) ROWS_UP.add(box);
+  // a frame's left is the page's top, and its bottom the page's left, but
+  // for a `sideways-lr` one, where each is the other end
+  const other = frame === 'sideways-lr';
+  out.direction = across.up !== (!across.x && other) ? 'rtl' : 'ltr';
+  TRANSPOSED.add(box);
+  if (down.up !== (down.x && !other)) ROWS_UP.add(box);
   else ROWS_UP.delete(box);
   box.style = out;
   for (const child of box.children) {
@@ -4333,8 +4338,14 @@ function transposeSubgrid(box: Box): void {
   }
 }
 
-/** The subgrids whose rows run up their grid's rows (`transposeSubgrid`). */
+/** The subgrids whose rows run up the frame they are laid out in
+ *  (`transposeSubgrid`). */
 export const ROWS_UP = new WeakSet<Box>();
+
+/** The subgrids laid out with their axes turned onto their frame's
+ *  (`transposeSubgrid`): the tracks their layout has for columns are their
+ *  rows. */
+export const TRANSPOSED = new WeakSet<Box>();
 
 const GRID_AXIS_PAIRS = [
   ['gridColumns', 'gridRows'],
@@ -4922,7 +4933,9 @@ class Builder {
    *  axes it is laid out in, as its other items are, and has a frame. */
   private _transposeAll(): void {
     for (const box of this._transposed) {
-      transposeSubgrid(box);
+      let root: Box | null = box.parent;
+      while (root && !this._orthogonal.includes(root)) root = root.parent;
+      transposeSubgrid(box, root?.style.writingMode ?? 'horizontal-tb');
       for (const child of box.children) {
         if (
           !child.el &&
