@@ -14,7 +14,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import type { ChildNode, Document, Element, ParentNode } from 'domhandler';
-import { appendChild, removeElement } from 'domutils';
+import { appendChild, getOuterHTML, removeElement } from 'domutils';
 import { parseDocument } from 'htmlparser2';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlChange, HtmlViewNode } from '../../src/html/index.js';
@@ -27,6 +27,8 @@ import {
 } from '../../src/html/svg.js';
 import { HtmlSource, shadowRootOf } from '../../src/html/dom.js';
 import { pathLines, totalLength } from '../../src/html/scripts/svg-geometry.js';
+import { nonScalingStroke } from '../../src/html/svg-strokes.js';
+import type { Matrix } from '../../src/html/css/transform.js';
 import {
   allowsAutoSizes,
   normalize,
@@ -2184,6 +2186,35 @@ metric(
     await inked(20, 120 + 15, false, 'which is half as wide');
   },
 );
+
+test('a stroke worked out not to scale says so no more, for a view that reads vector-effect itself', () => {
+  // sidorares/ntk#608: `SvgView` divided the stroke again, and one of 2 at
+  // four times its size came out half a pixel wide
+  const drawn = (matrix: Matrix, attribs: Record<string, string>): string => {
+    const made = nonScalingStroke(
+      'path',
+      'path',
+      { d: 'M0 0H8', stroke: 'red', 'stroke-width': '2', ...attribs },
+      [],
+      matrix,
+      [],
+      (own) => [own, {}],
+    );
+    assert.ok(made, 'not worked out');
+    return getOuterHTML(made);
+  };
+  const plain = { 'vector-effect': 'non-scaling-stroke' };
+  const styled = { style: 'vector-effect: non-scaling-stroke' };
+  for (const [what, matrix] of [
+    ['evenly', [4, 0, 0, 4, 0, 0]],
+    ['not at all', [1, 0, 0, 1, 3, 3]],
+    ['one way more', [4, 0, 0, 1, 0, 0]],
+  ] as [string, Matrix][]) {
+    assert.doesNotMatch(drawn(matrix, plain), /non-scaling/, what);
+    assert.match(drawn(matrix, styled), /;vector-effect:none/, what);
+  }
+  assert.match(drawn([4, 0, 0, 4, 0, 0], plain), /stroke-width:0\.5/);
+});
 
 metric(
   "a drawing's view-box is its <svg> as its style sizes it, a nested one's is of the viewport around it, and an image's CSS pixel is its box's under a zoom",

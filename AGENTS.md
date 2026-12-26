@@ -11634,7 +11634,9 @@ copies an element with a viewport sets `viewport` for what it holds**, or a
 (`nonScalingStroke`, `src/html/svg-strokes.ts`, SVG 2, 13.6): `copyTree`
 keeps the matrix from what it copies to the host coordinate space, the root's
 `viewBox` fitted to the size it is drawn at, and divides such a stroke's
-width and dashes by its scale; under a matrix that scales one way more than
+width and dashes by its scale, leaving `vector-effect` off (`workedOut`), which
+an ntk that reads it would divide them for again; under a matrix that scales
+one way more than
 the other, the outline is laid down in the host's coordinates and drawn back
 through the inverse. So such a drawing's copy is keyed by the size it is
 drawn at, and **anything new that puts what it copies through a transform or
