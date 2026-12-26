@@ -148,11 +148,13 @@ async function scene(
           return { kind: 'script' as const, text: found };
         }
         const text = found.body ?? '';
+        const { headers } = found;
         // no `settle`, whose `act` begun inside a render stays open for every
         // test after this one
         return new Promise((r) => setTimeout(r, found.after ?? 0)).then(() => ({
           kind: 'script' as const,
           text,
+          ...(headers && { headers }),
         }));
       },
       style: { flexGrow: 1 },
@@ -1341,6 +1343,60 @@ const VICTIM = `<title>victim-title</title>${script(`
   window.victim = 'victim-secret';
   parent.postMessage('up', '*');
 `)}`;
+
+test("a sandboxed frame that compiles the texts its page compiled runs what they import in itself, by eval, Function, a timer's string and an on… attribute", async () => {
+  // V8 keeps a compiled text whichever context asks, and whose import() it
+  // is with it: the frame's modules ran in the page, with all the page holds
+  const kinds = ['eval', 'Function', 'timer', 'attribute'];
+  const compile = `
+    (0, eval)('import(from + "?eval")');
+    Function('return import(from + "?Function")')();
+    setTimeout('import(from + "?timer")');
+    const el = document.createElement('p');
+    el.setAttribute('onclick', 'import(from + "?attribute")');
+    el.click();`;
+  const modules = (from: string, body: string) =>
+    Object.fromEntries(
+      kinds.map((kind) => [
+        `${from}?${kind}`,
+        {
+          body,
+          headers: [
+            ['content-type', 'text/javascript'],
+            ['access-control-allow-origin', '*'],
+          ] as [string, string][],
+        },
+      ]),
+    );
+  const s = await scene(
+    `${script(`
+      var secret = 'page-secret', from = 'https://app.test/mine.js', ran = 0;
+      function all() {
+        if (++ran < ${kinds.length}) return;
+        const f = document.createElement('iframe');
+        f.sandbox = 'allow-scripts';
+        f.src = '${FRAME}';
+        document.body.append(f);
+      }
+      ${compile}
+    `)}`,
+    {
+      ...modules('https://app.test/mine.js', 'all();'),
+      ...modules(
+        'https://other.test/theirs.js',
+        "console.log('by', import.meta.url.split('?')[1], typeof secret, self.origin);",
+      ),
+      [FRAME]: script(`var from = 'https://other.test/theirs.js'; ${compile}`),
+    },
+  );
+  const ran: string[] = [];
+  for (const kind of kinds) ran.push(await until(s, `by ${kind}`));
+  // no page's secret in reach, and of no origin
+  assert.deepEqual(
+    ran,
+    kinds.map(() => 'undefined null'),
+  );
+});
 
 test('the probe that finds nothing below finds a frame of the same origin', async () => {
   const s = await scene(

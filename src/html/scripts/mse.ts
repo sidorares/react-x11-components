@@ -170,6 +170,9 @@ export function installMse(deps: MseDeps): MseInstalled {
   const wmSet: Any = WM.prototype.set;
   const apply: Any = Reflect.apply;
   const TOKEN = Object.freeze(Object.create(null));
+  /** How late a stream may start and still play from 0, in seconds, as
+   *  Chrome has it. */
+  const START_GAP = 1;
 
   const typeError = (message: string): Any => new TypeError(message);
   const illegal = (): Any => typeError('Illegal invocation');
@@ -353,8 +356,11 @@ export function installMse(deps: MseDeps): MseInstalled {
     );
   };
   const aheadOf = (source: Any, time: number): number => {
-    for (const [start, end] of holds(source)) {
-      if (time >= start - 0.0005 && time < end) return end - time;
+    for (const [i, [start, end]] of holds(source).entries()) {
+      // what starts a little after 0, as a track an empty edit delays
+      // does, plays from 0
+      const from = i === 0 && start <= START_GAP ? 0 : start - 0.0005;
+      if (time >= from && time < end) return end - time;
     }
     return -1;
   };
