@@ -2821,6 +2821,7 @@ export function layoutColumns(
   const left = (c: number): number => origin + across(slot(c));
   let rows = COLUMN_BOXES.get(box);
   if (!rows) COLUMN_BOXES.set(box, (rows = []));
+  const rowsBefore = rows.length;
   if (rowOf) {
     const last = rowOf(Math.max(1, used) - 1);
     // rows `column-wrap` sets, a row gap apart, which a row rule is drawn in
@@ -2892,6 +2893,7 @@ export function layoutColumns(
     height: columnHeight,
     dx: left,
     dy: (c) => topOf(c) - stripTop(c),
+    rowAt: (c) => [rowsBefore + (rowOf ? rowOf(c) : 0), slot(c)],
   };
   if (heights) own.ends = oofTops.map((t, c) => t + heightOf(c));
   const geometry = row ? joinGeometry(row.into, own) : own;
@@ -3716,6 +3718,9 @@ export interface ColumnGeometry {
   height: number;
   dx(column: number): number;
   dy(column: number): number;
+  /** Which of the container's rows a column is in (`COLUMN_BOXES`), and
+   *  which of that row's columns it is. */
+  rowAt?(column: number): [row: number, column: number];
 }
 
 /** Move where a multicol container's columns are with it, down by `dy`:
@@ -3948,18 +3953,33 @@ export function stripStatic(box: Box): {
  * rules between columns are drawn beside (CSS Multi-column 1, 4.3): what is
  * positioned is cut into them after the flow set them (WPT's css-break/
  * out-of-flow-in-multicolumn-109: a box positioned 300px tall in three
- * columns of 100px, which the flow leaves empty). Where the columns are one
- * row: a spanner's or `column-wrap`'s rows keep the columns their flow holds.
+ * columns of 100px, which the flow leaves empty). In the row the column is
+ * in, where spanners or the columns about the container make several (WPT's
+ * css-break/out-of-flow-in-multicolumn-097, css-multicol/multicol-nested-
+ * column-rule-002): the rows `column-wrap` sets keep the columns their flow
+ * holds.
  */
-function holdColumns(container: Box, last: number): void {
-  const rows = COLUMN_BOXES.get(container);
-  if (!rows || rows.length !== 1 || rows[0].wrap) return;
-  const row = rows[0];
-  const most = Math.min(last, MOST_COLUMNS - 1);
-  for (let k = row.lefts.length; k <= most; k += 1) {
+function holdColumns(geometry: ColumnGeometry, last: number): void {
+  const at = rowOfColumn(geometry, Math.min(last, MOST_COLUMNS - 1));
+  const row = at && COLUMN_BOXES.get(geometry.container)?.[at[0]];
+  if (!row || row.wrap) return;
+  for (let k = row.lefts.length; k <= at[1]; k += 1) {
     row.lefts.push(row.every.left + k * row.every.step);
   }
   if (row.every.count < row.lefts.length) row.every.count = row.lefts.length;
+}
+
+/** Which of its container's rows a column is in (`COLUMN_BOXES`), and which
+ *  of that row's columns it is. */
+function rowOfColumn(
+  geometry: ColumnGeometry,
+  column: number,
+): [row: number, column: number] | null {
+  const parts = JOINED.get(geometry);
+  if (!parts?.length) return geometry.rowAt?.(column) ?? null;
+  let part = parts[0];
+  for (const p of parts) if (p.from <= column) part = p;
+  return part.geometry.rowAt?.(column - part.from) ?? null;
 }
 
 /** Whether a box between a box and the multicol container it is cut into
@@ -4044,7 +4064,7 @@ export function cutIntoColumns(
     STRIP.set(box, { geometry, dx, dy, width: was.width, height: was.height });
     if (dx || dy) move(box, dx, dy);
     if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
-      holdColumns(geometry.container, c);
+      holdColumns(geometry, c);
     }
     return;
   }
@@ -4087,7 +4107,7 @@ export function cutIntoColumns(
   };
   cutAt(was.height);
   if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
-    holdColumns(geometry.container, c + pieces.length - 1);
+    holdColumns(geometry, c + pieces.length - 1);
   }
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
