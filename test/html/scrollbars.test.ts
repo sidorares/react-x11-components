@@ -16,6 +16,8 @@ import {
   fillsOf,
   findById,
   h,
+  metric,
+  pixelsIn,
   render,
   renderScrolled,
   view,
@@ -321,7 +323,7 @@ test("a classic bar is a track beside the content with a thumb in it, in scrollb
   ]);
   // one thumb, half as long as the track, 3px inside it: nothing overflows
   // across
-  assert.deepEqual(of('#ff0000'), [[92, 4, BAR - 6, 42.5]]);
+  assert.deepEqual(of('#ff0000'), [[92, 4, BAR - 6, 43]]);
   // its background is under the bars, to its border
   const [ground] = of('#00ff00');
   assert.deepEqual(ground.slice(2), [108, 108]);
@@ -564,5 +566,54 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
       assert.ok(text(), 'the frame has run');
     });
     assert.equal(text(), `400x200 ${400 - BAR}x200 200x100 ${200 - BAR}x100 1`);
+  },
+);
+
+metric(
+  'a bar in a vertical flow a fraction of a pixel down the page is drawn on whole pixels, its thumb as well',
+  async () => {
+    // WPT's css-flexbox/cross-axis-scrollbar: turned with the fraction left
+    // in the turn, every edge of a bar was half covered
+    for (const mode of ['vertical-lr', 'vertical-rl', 'horizontal-tb']) {
+      const { result } = await render(
+        '<body style="margin:0">' +
+          `<div style="writing-mode:${mode};position:absolute;left:10.3px;top:10.4px">` +
+          '<div style="width:80px;height:60px;overflow:scroll;background:#008000;' +
+          'scrollbar-color:#000080 #c0c0c0"><div style="width:171px;height:133px">' +
+          '</div></div></div>',
+        120,
+        CLASSIC,
+      );
+      const W = 120;
+      const data = await pixelsIn(result.ctx, {
+        x: 0,
+        y: 0,
+        width: W,
+        height: 90,
+      });
+      const at = (x: number, y: number): string =>
+        [0, 1, 2].map((i) => data[(y * W + x) * 4 + i]).join(' ');
+      // each pixel is the page, the box, a track or a thumb, across the bar
+      // at the side and the one below: through a thumb, clear of its round
+      // ends, and past it
+      const flat = new Set([
+        '255 255 255',
+        '0 128 0',
+        '192 192 192',
+        '0 0 128',
+      ]);
+      const seen = new Set<string>();
+      for (const y of [20, 34, 48])
+        for (let x = 0; x < W; x += 1) seen.add(at(x, y));
+      for (const x of [25, 42, 60])
+        for (let y = 26; y < 90; y += 1) seen.add(at(x, y));
+      assert.equal(seen.has('0 0 128') && seen.has('192 192 192'), true, mode);
+      assert.deepEqual(
+        [...seen].filter((c) => !flat.has(c)),
+        [],
+        mode,
+      );
+      result.unmount();
+    }
   },
 );

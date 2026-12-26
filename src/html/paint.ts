@@ -3336,6 +3336,45 @@ function axisAligned(a: number, b: number, c: number, d: number): boolean {
   );
 }
 
+/**
+ * A quarter turn as it is drawn from the document's origin, and the origin
+ * what it turns is painted from.
+ *
+ * A frame of a writing mode is a quarter turn, which maps whole pixels to
+ * whole pixels where its translation is whole. So it is drawn at the
+ * translation that puts what it holds exactly where its turn does, made
+ * whole, with the fraction moved into the origin what it holds is painted
+ * from: what is painted is snapped where the page would snap it, and nothing
+ * is moved. Snapped about a translation with a fraction in it, or moved by a
+ * corner snapped before the turn, an edge across the frame came out a pixel
+ * this side or that of the same edge on the page (WPT's
+ * css-writing-modes/available-size-008, a frame's second line).
+ */
+function wholeTurn(
+  matrix: Matrix,
+  originX: number,
+  originY: number,
+): { through: Matrix; originX: number; originY: number } {
+  const [a, b, c, d] = matrix;
+  // where the turn puts the document's origin, exactly
+  const kx = matrix[4] + originX;
+  const ky = matrix[5] + originY;
+  const tx = Math.round(kx);
+  const ty = Math.round(ky);
+  // An axis the turn runs backwards breaks a tie the other way: what is half
+  // a pixel along it rounds up in the frame and down on the page, so it is
+  // moved a hair back, to round down (WPT's css-grid
+  // grid-self-baseline-vertical-rl-004, whose Ahem baselines fall on
+  // halves).
+  const tie = (sign: number): number => (sign < 0 ? -TIE : 0);
+  return {
+    through: [a, b, c, d, tx, ty],
+    // Aᵀ · (K − T)
+    originX: a * (kx - tx) + b * (ky - ty) + tie(a + b),
+    originY: c * (kx - tx) + d * (ky - ty) + tie(c + d),
+  };
+}
+
 /** `paintTransformed`'s box, through its matrix. */
 function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const matrix = placedMatrix(box);
@@ -3563,34 +3602,10 @@ function paintThrough(
     matrix[5] + oy - (b * ox + d * oy),
   ];
   let within = options;
-  // A frame of a writing mode is a quarter turn, which maps whole pixels to
-  // whole pixels where its translation is whole. So it is drawn at the
-  // translation that puts what it holds exactly where its turn does, made
-  // whole, with the fraction moved into the origin what it holds is painted
-  // from: what is painted is snapped where the page would snap it, and
-  // nothing is moved. Snapped about a translation with a fraction in it,
-  // or moved by a corner snapped before the turn, an edge across the frame
-  // came out a pixel this side or that of the same edge on the page (WPT's
-  // css-writing-modes/available-size-008, a frame's second line).
   if (framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d)) {
-    // where the turn puts the document's origin, exactly
-    const kx = matrix[4] + options.originX;
-    const ky = matrix[5] + options.originY;
-    const tx = Math.round(kx);
-    const ty = Math.round(ky);
-    through = [a, b, c, d, tx, ty];
-    // and what is held painted from Aᵀ · (K − T)
-    // An axis the turn runs backwards breaks a tie the other way: what is
-    // half a pixel along it rounds up in the frame and down on the page,
-    // so it is moved a hair back, to round down (WPT's css-grid
-    // grid-self-baseline-vertical-rl-004, whose Ahem baselines fall on
-    // halves).
-    const tie = (sign: number): number => (sign < 0 ? -TIE : 0);
-    within = {
-      ...options,
-      originX: a * (kx - tx) + b * (ky - ty) + tie(a + b),
-      originY: c * (kx - tx) + d * (ky - ty) + tie(c + d),
-    };
+    const whole = wholeTurn(matrix, options.originX, options.originY);
+    through = whole.through;
+    within = { ...options, originX: whole.originX, originY: whole.originY };
   }
   const back = invert(through);
   if (!back) return;
@@ -8392,17 +8407,13 @@ function paintBarsOf(
   }
   const turn = framed.any && !turned ? frameMatrixOf(box) : null;
   if (turn && ctx.transform) {
+    // on whole pixels, as the frame itself is drawn: the fraction left in
+    // the turn had every edge of a bar half covered
+    const { through, originX, originY } = wholeTurn(turn, ox, oy);
     ctx.save!();
-    ctx.transform(
-      turn[0],
-      turn[1],
-      turn[2],
-      turn[3],
-      turn[4] + ox,
-      turn[5] + oy,
-    );
+    ctx.transform(...through);
     try {
-      paintBarsOf(ctx, box, 0, 0, scale, options, true);
+      paintBarsOf(ctx, box, originX, originY, scale, options, true);
     } finally {
       ctx.restore();
     }
@@ -8483,14 +8494,17 @@ export function drawBars(
   );
   for (const bar of bars) {
     if (!(bar.thumbLength > 0)) continue;
+    // on whole pixels, as its track is
     const r = thumbRect(bar);
-    const x = r.x + ox;
-    const y = r.y + oy;
+    const x = Math.round(r.x + ox);
+    const y = Math.round(r.y + oy);
+    const width = Math.max(1, Math.round(r.x + ox + r.width) - x);
+    const height = Math.max(1, Math.round(r.y + oy + r.height) - y);
     if (ctx.roundRect && ctx.fill) {
       ctx.beginPath!();
-      ctx.roundRect(x, y, r.width, r.height, [bar.thickness / 2]);
+      ctx.roundRect(x, y, width, height, [Math.min(width, height) / 2]);
       ctx.fill();
-    } else ctx.fillRect(x, y, r.width, r.height);
+    } else ctx.fillRect(x, y, width, height);
   }
 }
 
