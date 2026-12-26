@@ -5205,7 +5205,7 @@ test("a gap's rule runs its width and its colour, a list of them value by value,
   );
   const read = (id: string, name: string) =>
     doc.el.computedStyle(findById(doc.el.document, id)!)![name];
-  await doc.at(504);
+  await doc.at(520);
   const half = [
     read('w', 'column-rule-width'),
     read('r', 'column-rule-color'),
