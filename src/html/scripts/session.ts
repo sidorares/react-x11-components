@@ -112,6 +112,17 @@ export interface SessionRecord {
    *  the `url` getter): its document's referrer policy was `no-referrer`
    *  or `origin` as the document was left (`leave`). */
   hidesUrl?: boolean;
+  /** Its step in the window's joint history (HTML 7.4.1), which its frames'
+   *  navigations take steps of as well. Absent where no document's scripts
+   *  said. */
+  step?: number;
+  /** The steps the frames of its document took, which `history.length`
+   *  counts and a push past them clears. */
+  steps?: number[];
+  /** What each frame of its document showed as the document was left, as
+   *  JSON (HTML 7.4.1, "nested histories"): a step back to the entry, which
+   *  makes the document again, puts each where it was. */
+  frames?: string;
 }
 
 /** What a navigation's initiator was as it planned it (HTML 7.4.2.2,
@@ -136,6 +147,8 @@ export interface SessionPlan {
   initiator?: SessionInitiator;
   /** The entry a traversal goes to. */
   key?: string;
+  /** The step of the joint history it goes to, which may be a frame's. */
+  step?: number;
   /** The Navigation API state the new entry is given, where the page gave
    *  one (`navigate(url, { state })`, `reload({ state })`). */
   navState?: string | null;
@@ -164,6 +177,8 @@ export interface SessionArrival {
   entry: SessionRecord;
   from: SessionRecord | null;
   doc: number;
+  /** The step of the joint history the window is at. */
+  step?: number;
   /** The document's referrer policy, read as it is left: its response's
    *  `Referrer-Policy`, or a `<meta name="referrer">` since. Absent, the
    *  default, which hides nothing. */
@@ -192,6 +207,8 @@ export interface SessionView {
    *  the entry itself where it is not there any more (a replace). */
   fromIndex: number;
   from: SessionRecord | null;
+  /** The step of the joint history the window is at (`SessionArrival`). */
+  step?: number;
 }
 
 /** Where a document that goes is told what is shown in its place
@@ -235,6 +252,9 @@ interface Live extends LiveHandlers {
 interface SessionState {
   entries: SessionRecord[];
   index: number;
+  /** The step of the joint history the document shown is at, as it last
+   *  said: undefined where none has. */
+  step?: number;
   plan: SessionPlan | null;
   docs: number;
   /** The document shown last (`arriveAt`): the only one whose writes and
@@ -479,7 +499,12 @@ export class HtmlSessionHistory {
       queueMicrotask(() => reactivate(this, target.key));
       return null;
     }
-    state.plan = { type: 'traverse', key: target.key };
+    // the step the page planned, where this is its own
+    const step =
+      state.plan?.type === 'traverse' && state.plan.key === target.key
+        ? state.plan.step
+        : undefined;
+    state.plan = { type: 'traverse', key: target.key, step };
     return publicOf(target, state);
   }
 
@@ -529,6 +554,7 @@ export class HtmlSessionHistory {
       traverse: (key) => {
         const at = state.entries.findIndex((e) => e.key === key);
         if (at < 0 || state.shown !== arrival) return;
+        state.step = stepAt(state.entries, at, at < state.index);
         state.index = at;
         changed(state);
       },
@@ -560,6 +586,7 @@ export class HtmlSessionHistory {
       scroll: null,
     };
     state.entries.splice(state.index + 1);
+    if (state.step !== undefined) record.step = state.step += 1;
     state.entries.push(record);
     state.index = state.entries.length - 1;
     changed(state);
@@ -616,11 +643,13 @@ export function arriveAt(
   const address = withoutFragmentDirective(url);
   const from = state.entries[state.index] ?? null;
   const left = state.shown;
+  const wasAt = state.step;
   let type: HtmlNavigationType = plan?.type ?? 'push';
   let entry: SessionRecord | null = null;
   if (type === 'traverse') {
     const at = state.entries.findIndex((e) => e.key === plan?.key);
     if (at >= 0) {
+      state.step = plan?.step ?? stepAt(state.entries, at, at < state.index);
       state.index = at;
       entry = state.entries[at];
       entry.url = address;
@@ -644,9 +673,21 @@ export function arriveAt(
       navState: plan?.navState ?? null,
       scroll: null,
     };
-    if (type === 'replace') state.entries[state.index] = record;
-    else {
+    if (type === 'replace') {
+      if (from!.step !== undefined) record.step = from!.step;
+      state.entries[state.index] = record;
+    } else {
       state.entries.splice(state.index + 1);
+      // the step after the one the window was at, past which every
+      // navigable's entries are cleared, its frames' among them (HTML
+      // 7.4.2.3.3, "clear the forward session history")
+      if (wasAt !== undefined) {
+        record.step = wasAt + 1;
+        for (const e of state.entries) {
+          if (e.steps) e.steps = e.steps.filter((step) => step <= wasAt);
+        }
+      }
+      state.step = record.step;
       state.entries.push(record);
       state.index = state.entries.length - 1;
     }
@@ -671,6 +712,7 @@ export function arriveAt(
     entry,
     from,
     doc: entry.doc,
+    ...(state.step !== undefined && { step: state.step }),
     ...(plan?.textDirective && { textDirective: plan.textDirective }),
     ...(initiator && { initiator }),
     ...(again && { sentBy: again }),
@@ -688,6 +730,25 @@ export function arriveAt(
   swapOut(state, leaving, entry, type, crossedOrigins(redirects, address));
   changed(state);
   return arrival;
+}
+
+/**
+ * The step a traversal to an entry goes to where only the entry was said, by
+ * a host's Back or Forward: going forward the entry's own, and going back the
+ * last before the entry after it, at which its document's frames are where
+ * they were left (HTML 7.4.1, "get the target history entry").
+ */
+function stepAt(
+  entries: readonly SessionRecord[],
+  at: number,
+  back: boolean,
+): number | undefined {
+  const entry = entries[at];
+  if (entry.step === undefined || !back) return entry.step;
+  const next = entries[at + 1]?.step ?? Number.POSITIVE_INFINITY;
+  return (entry.steps ?? [])
+    .filter((step) => step < next)
+    .reduce((most, step) => Math.max(most, step), entry.step);
 }
 
 /**
@@ -829,6 +890,8 @@ function opaqueOf(record: SessionRecord): SessionRecord {
     state: null,
     navState: null,
     scroll: null,
+    ...(record.step !== undefined && { step: record.step }),
+    ...(record.steps && { steps: record.steps }),
   };
 }
 
@@ -848,6 +911,7 @@ export function sessionView(arrival: SessionArrival): SessionView {
     type: arrival.type,
     fromIndex,
     from: fromIndex < 0 && arrival.from ? seen(arrival.from) : null,
+    ...(arrival.step !== undefined && { step: arrival.step }),
   };
 }
 
@@ -856,6 +920,9 @@ export function sessionView(arrival: SessionArrival): SessionView {
 function shown(arrival: SessionArrival): boolean {
   return stateOf(arrival.session).shown === arrival;
 }
+
+const stepsOf = (steps: readonly unknown[]): number[] =>
+  steps.map(Number).filter(Number.isInteger);
 
 /**
  * The document's own entries changed — a push, a replace, a traversal
@@ -867,9 +934,12 @@ export function writeSession(
   arrival: SessionArrival,
   entries: (SessionRecord & { mine: boolean })[],
   index: number,
+  /** The step of the joint history the document's window is at. */
+  step?: number,
 ): void {
   if (!shown(arrival)) return;
   const state = stateOf(arrival.session);
+  if (step !== undefined && Number.isInteger(step)) state.step = step;
   const others = new Map(
     state.entries.filter((e) => e.doc !== arrival.doc).map((e) => [e.id, e]),
   );
@@ -879,7 +949,10 @@ export function writeSession(
   for (const e of entries) {
     if (!e.mine) {
       const kept = others.get(String(e.id));
-      if (kept) next.push(kept);
+      if (kept) {
+        if (kept.steps && Array.isArray(e.steps)) kept.steps = stepsOf(e.steps);
+        next.push(kept);
+      }
       continue;
     }
     const url = String(e.url);
@@ -900,6 +973,9 @@ export function writeSession(
       scroll,
       ...(e.manual === true ? { manual: true } : {}),
       ...(typeof e.form === 'string' ? { form: e.form } : {}),
+      ...(Number.isInteger(e.step) ? { step: e.step } : {}),
+      ...(Array.isArray(e.steps) ? { steps: stepsOf(e.steps) } : {}),
+      ...(typeof e.frames === 'string' ? { frames: e.frames } : {}),
     });
   }
   if (!next.length) return;

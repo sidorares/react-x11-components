@@ -2101,6 +2101,7 @@ export class ScriptRunner {
       };
       return;
     }
+    this.host.completed = true;
     this._advance('complete');
   }
 
