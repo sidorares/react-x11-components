@@ -57,6 +57,7 @@ const LIST =
   `<div id="head"></div><div id="s">${ROWS}</div><div id="foot"></div>`;
 
 const el = (node: HtmlViewNode, id: string) => findById(node.document, id)!;
+type El = ReturnType<typeof el>;
 
 /** The pane around the document: what scrolls it. */
 function paneOf(node: HtmlViewNode): { scrollY: number } {
@@ -271,6 +272,28 @@ metric(
     assert.deepEqual(await thumbAt(), [255, 255, 255], 'and none after');
   },
 );
+
+test('the wheel over a field in a scroll container scrolls the container, and goes on to the page past its end', async () => {
+  // the field's widget is mounted beside the document, where core's walk
+  // out from it met nothing of the document's but the page's pane
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{height:100px;overflow-y:auto}</style>' +
+      '<div id="s"><input id="f" style="display:block;width:200px;height:40px">' +
+      '<div style="height:90px"></div></div><div style="height:900px"></div>',
+    300,
+  );
+  const turn = async () => {
+    const field = screen.getByRole('textbox') as unknown as DrawnNode;
+    await act(async () => fireEvent.wheel(field, { deltaY: 1 }));
+  };
+  const list = el(node, 's');
+  await turn();
+  assert.equal(node.scrollStateOf(list)?.y, 30, 'as far as the list goes');
+  assert.equal(paneOf(node).scrollY, 0, 'and the page stays');
+  await turn();
+  assert.equal(node.scrollStateOf(list)?.y, 30);
+  assert.ok(paneOf(node).scrollY > 0, 'and then the page');
+});
 
 test("the root's overscroll-behavior keeps a wheel the viewport has no room for from the box around the document", async () => {
   // CSS Overscroll Behavior 1, 3: the root's value is the viewport's, and
@@ -3236,4 +3259,34 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act(() => node.reachMarked());
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});
+
+test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {
+  // Chromium and Firefox clamp the scroll as the layout ends, and tell it
+  // (dom/events/scrolling/scrollend-event-fired-after-layout-clamping)
+  const told: string[] = [];
+  // with no anchor to keep where it is, which would scroll it as well
+  const { el: node } = await renderScrolled(
+    LIST.replace('#s{', '#s{overflow-anchor:none;'),
+    300,
+    400,
+    { onElementScroll: (element: El) => void told.push(element.attribs.id) },
+  );
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  assert.equal(node.scrollStateOf(list)?.y, 200);
+  told.length = 0;
+  const rows = [...list.children] as El[];
+  const heights = (px: number) => {
+    for (const row of rows) row.attribs.style = `height:${px}px`;
+    node.touchDocument(null);
+  };
+  heights(15);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'as far as it goes');
+  await act();
+  assert.deepEqual(told, ['s']);
+  heights(40);
+  assert.equal(node.scrollStateOf(list)?.y, 50, 'and stays there');
+  await act();
+  assert.deepEqual(told, ['s'], 'nothing more to tell');
 });

@@ -13,58 +13,12 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
-import { FONTS, PAGE, h } from './harness.js';
+import { FONTS, PAGE, h, mp4 } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
-
-/** An MP4 of `seconds` whose `moov` is first, and some media after it:
- *  a track for each handler in `handlers`, or one that names none. */
-function mp4(seconds: number, handlers: string[] = []): Uint8Array {
-  const u32 = (n: number) => [
-    (n >>> 24) & 255,
-    (n >>> 16) & 255,
-    (n >>> 8) & 255,
-    n & 255,
-  ];
-  const box = (type: string, content: number[]) => [
-    ...u32(content.length + 8),
-    ...[...type].map((c) => c.charCodeAt(0)),
-    ...content,
-  ];
-  const mvhd = new Array<number>(100).fill(0);
-  mvhd.splice(12, 8, ...u32(1000), ...u32(seconds * 1000));
-  const tkhd = new Array<number>(84).fill(0);
-  tkhd.splice(76, 8, ...u32(320 * 65536), ...u32(240 * 65536));
-  const head = [
-    ...box('ftyp', [...'isom'].map((c) => c.charCodeAt(0)).concat(0, 0, 2, 0)),
-    ...box('moov', [
-      ...box('mvhd', mvhd),
-      ...(handlers.length ? handlers : ['']).flatMap((handler) =>
-        box('trak', [
-          ...box('tkhd', handler === 'soun' ? new Array(84).fill(0) : tkhd),
-          ...(handler
-            ? box(
-                'mdia',
-                box('hdlr', [
-                  ...new Array(8).fill(0),
-                  ...[...handler].map((c) => c.charCodeAt(0)),
-                  ...new Array(13).fill(0),
-                ]),
-              )
-            : []),
-        ]),
-      ),
-    ]),
-    ...u32(50_008),
-    ...[...'mdat'].map((c) => c.charCodeAt(0)),
-  ];
-  const bytes = new Uint8Array(head.length + 50_000);
-  bytes.set(head);
-  return bytes;
-}
 
 /** A page whose media loads over a network: `clip.mp4` plays, and
  *  `broken.mp4` fails a moment later, as WPT's `delayed-broken-video.py`
@@ -90,7 +44,8 @@ async function page(body: string, fetched: string[] = []): Promise<unknown> {
           const to = new URL(request.url).searchParams.get('to');
           if (to) request.nextHop?.(to);
           const url = to ?? request.url;
-          const clip = clips[url.slice(url.lastIndexOf('/') + 1)];
+          const clip =
+            clips[url.slice(url.lastIndexOf('/') + 1).replace(/#.*$/, '')];
           const ok = !!clip;
           if (!ok) await new Promise((r) => setTimeout(r, 60));
           return {
@@ -340,4 +295,25 @@ test("a cue's enter is told before its exit where both fall at one time, a cue t
      v.play();</script>`,
   );
   assert.deepEqual(out, ['enter', 'exit']);
+});
+
+test('a seek before there is a source is where the media starts, over the start its URL names', async () => {
+  // HTML 4.8.11.5's default playback start position: kept through the load
+  // that finds the media, which is sought there once its metadata is in
+  const seeks = await page(
+    `<script>${OUT}
+       var v = document.createElement('video'), seen = [];
+       v.onseeked = function () {
+         seen.push(v.currentTime);
+         if (seen.length === 1) {
+           // the media it had started is not where the next one starts
+           v.onloadeddata = function () { out(seen.concat(v.currentTime)); };
+           v.src = 'av.mp4';
+         }
+       };
+       v.currentTime = 1.5;
+       v.src = 'clip.mp4#t=3';
+     </script>`,
+  );
+  assert.deepEqual(seeks, [1.5, 0]);
 });
