@@ -16526,6 +16526,23 @@ export class DomHost {
       },
     ],
     [
+      // `top.close()` from a frame of another origin's (HTML 7.2.2.3): where
+      // it may send the top elsewhere, by its sandboxing flags or, with
+      // none, by a gesture behind it, and the window is a script's to close
+      'closeTop',
+      function (op, a, b, c, d) {
+        let top = this.frameParent;
+        if (!top) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+          return null;
+        }
+        while (top.frameParent) top = top.frameParent;
+        top.windows?.close(0);
+        return null;
+      },
+    ],
+    [
       'navigateTop',
       function (op, a, b, c, d) {
         const to = this._resolve(text(a));
@@ -17035,6 +17052,16 @@ export class DomHost {
         return (
           doc instanceof Document &&
           ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) !== 0
+        );
+      },
+    ],
+    [
+      'downloadsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_DOWNLOADS) !== 0
         );
       },
     ],

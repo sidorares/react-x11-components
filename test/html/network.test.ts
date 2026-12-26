@@ -21,6 +21,7 @@ import {
 } from '../../src/html/network.js';
 import { Element } from 'domhandler';
 import { CookieJar } from '../../src/html/cookies.js';
+import { dispositionOf } from '../../src/html/download.js';
 import type { HtmlNetworkActivity } from '../../src/html/network.js';
 import { FRAME_MS, holdClock } from '../held-clock.js';
 
@@ -1354,6 +1355,38 @@ test('a body that keeps arriving is read to its end however long it takes, and o
   const stalled = await network.document(`${origin}/stalls.css`, signal);
   await assert.rejects(readText(stalled.body), 'a stalled document');
   await serving;
+});
+
+test('a document a host refuses by its head is given up there, the rest of it never sent', async (t) => {
+  // WPT's iframe_sandbox_anchor_download_block_downloads: the server sends
+  // the rest of a download only while somebody is there
+  let gone: Promise<unknown> | null = null;
+  const server = createServer((req, res) => {
+    const saved = req.url === '/saved';
+    res.writeHead(200, {
+      'content-type': 'text/html',
+      ...(saved && { 'content-disposition': 'attachment' }),
+    });
+    res.write('<p>some');
+    if (saved) gone = once(res, 'close');
+    else res.end(' more');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork();
+  const refuse = (response: { disposition?: string | null }) =>
+    dispositionOf(response.disposition).attachment;
+  await assert.rejects(network.html(`${origin}/saved`, { refuse }), {
+    code: 'ERR_ABORTED',
+  });
+  assert.ok(gone, 'it was asked for');
+  await gone;
+  const shown = await network.html(`${origin}/shown`, { refuse });
+  assert.equal(shown.source, '<p>some more');
 });
 
 test('a response a host holds does not stall while nobody reads it, and may once it is read', async (t) => {
