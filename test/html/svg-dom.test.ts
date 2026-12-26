@@ -1071,13 +1071,13 @@ test("a drawing's <script> is SVG's, and XLink's href stays beside one in no nam
   // XLink's has with no prefix
   assert.deepEqual(
     await run(
-      'const s = document.getElementById("s"); const X = "http://www.w3.org/1999/xlink";' +
-        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#s") === s];' +
+      'const s = document.getElementById("sc"); const X = "http://www.w3.org/1999/xlink";' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s];' +
         'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
         'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
         'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
         'a.removeAttributeNS(X, "href"); out.push(a.href.baseVal, a.attributes.length); return out;',
-      '<script id="s" type="text/none" href="a.js"></script></svg><svg>',
+      '<script id="sc" type="text/none" href="a.js"></script></svg><svg>',
     ),
     [
       true,
