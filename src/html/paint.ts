@@ -3537,23 +3537,30 @@ function paintThrough(
   // pixel down the page is drawn from a whole one, and turned about where
   // it was laid out it came back off the grid — a square mirrored onto
   // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way.
+  // snaps a transformed box's corner before its transform the same way: the
+  // corner layout gave it, and none of the transform's own translation,
+  // which layout moved the box by (`translationOf`) and which keeps its
+  // fraction here (WPT's svg/coordinate-systems/outer-svg-transform-
+  // attribute-002, a third of a pixel out).
   const left = corner.x + options.originX;
   const top = corner.y + options.originY;
-  let ox = options.originX + Math.round(left) - left;
-  let oy = options.originY + Math.round(top) - top;
+  const ox = options.originX + Math.round(left) - left;
+  const oy = options.originY + Math.round(top) - top;
   if (matrix.length === 9) {
     paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
     return;
   }
   const [a, b, c, d] = matrix;
+  const [tx, ty] = translationOf(box);
+  const toX = options.originX + Math.round(left - tx) - (left - tx);
+  const toY = options.originY + Math.round(top - ty) - (top - ty);
   let through: Matrix = [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + toX - (a * ox + c * oy),
+    matrix[5] + toY - (b * ox + d * oy),
   ];
   let within = options;
   // A frame of a writing mode is a quarter turn, which maps whole pixels to
@@ -3670,7 +3677,7 @@ function paintThroughInside(
     framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d) && a === 0;
   if (
     ctx.scalesText !== true &&
-    (turnedFrame || !drawnAsPaths(box)) &&
+    (turnedFrame || !drawnAsPaths(box, options)) &&
     paintRaster(ctx, box, inside, through)
   ) {
     return;
@@ -4554,15 +4561,22 @@ function paintUnfaded(
  * Whether all a box and what it holds draw is paths and flat colour:
  * backgrounds, borders, outlines and inline drawings with no text in them
  * — no text and no list marker, whose glyphs a context may not turn, and
- * no image, gradient, shadow or mask, which one draws through a picture's
+ * no image but a drawing's, gradient, shadow or mask, which one draws through a picture's
  * transform (`paintTransformed`).
  */
-function drawnAsPaths(box: Box): boolean {
+function drawnAsPaths(box: Box, options?: PaintOptions): boolean {
   if (box.subtreeTextEnd > box.subtreeTextStart) return false;
   const stack: Box[] = [box];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.marker || at.replaced === 'image') return false;
+    if (at.marker) return false;
+    // an image is its pixels, but one that is a drawing of paths, which was
+    // soft where the raster of it was scaled up (WPT's
+    // svg/coordinate-systems/view-transform-viewBox)
+    if (at.replaced === 'image') {
+      const image = options?.imageFor(at);
+      if (!(image instanceof SvgDrawing && image.pathsAlone())) return false;
+    }
     // a drawing's text is glyphs too: bun.sh's badge turned and its
     // words stayed level
     if (at.replaced === 'svg' && at.el && inlineDrawing(at.el).hasText()) {

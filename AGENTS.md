@@ -11818,7 +11818,8 @@ threw from the request's encoder, which blanks the document. So there only
 a box that is paths and flat colour is drawn through the matrix
 (`drawnAsPaths`), and any other on a surface, the surface through the
 matrix (`paintRaster`). **Anything new a box can draw that is not a path
-goes on `drawnAsPaths`' list**, and the stress that found this is worth
+goes on `drawnAsPaths`' list**, as what in an SVG image is no path goes on
+`NOT_PATHS` (`SvgDrawing.pathsAlone`), and the stress that found this is worth
 rerunning after: hostile values (`scale(1e30)`, `skewX(90deg)`), and an
 image far across a window wider than any test's. **A shadow cast from a
 drawing moved clear of the window is moved by `aside`**: a context takes a
@@ -12956,7 +12957,9 @@ group so too where it has no text in it, and comes out a level or two of
 255 apart on the edges of what it draws: Zen Garden 214's enso, an image
 an animation scales and fades, was set from its paths at every paint, and
 a frame of a resize of the page's wide layout went from 24 ms of paint to 20. Two things are load-bearing. **The box is drawn from the pixel its
-corner is snapped to** (`paintTransformed`), so its place on the surface
+corner is snapped to** (`paintThrough`), the corner layout gave it and none of
+its transform's own translation (`translationOf`), which keeps its fraction in
+the matrix; so its place on the surface
 and the surface's own are worked out from there, and a move of a fraction
 of a pixel finds the surface it drew; from the box as laid out, a drag
 moving it 0.8 of a pixel a step found none. And **what a frame's build

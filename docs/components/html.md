@@ -9310,9 +9310,13 @@ a thirtieth of its size far across a wide window, or flatter than can be seen
 On every backend a box's corner is snapped to the pixel it is drawn from
 before its transform, as a browser snaps it, so a quarter turn of a box a
 fraction of a pixel down the page stays on the grid.
+The transform's own translation is not: a box moved `10.5px` and scaled is drawn
+from the half pixel.
 A box drawn through its matrix casts its shadows through it too, and its text
 its text shadows: turned, scaled and offset with the box, their blur scaled as
 it is, as a browser casts them as part of the box.
+An SVG image that is paths and gradients alone goes through it as an inline
+drawing does, crisp at any scale.
 
 Out of the plane: `rotateX()`, `rotateY()`, `rotate3d()`, `translateZ()`,
 `translate3d()`, `scaleZ()`, `scale3d()`, `perspective()` and `matrix3d()` are
