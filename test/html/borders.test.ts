@@ -521,6 +521,23 @@ test("getComputedStyle reads each corner's shape, which a border shape leaves as
   ]);
 });
 
+metric(
+  'an outline is drawn round an empty inline box on a line with something on it, and round none alone',
+  async () => {
+    // WPT's css-inline/empty-span-size-001: it was drawn round neither
+    const empty = '<i style="outline:2px solid rgb(1,2,3)"></i>';
+    const ink = async (line: string) =>
+      (await fillsIn(`<p style="margin:9px">${line}</p>`, 'rgb(1,2,3)')).length;
+    assert.ok((await ink(`${empty}<b>x</b>`)) > 0, 'before a word');
+    assert.ok((await ink(`<b>x</b>${empty}`)) > 0, 'after one');
+    assert.ok(
+      (await ink(`<b style="border:1px solid"></b>${empty}`)) > 0,
+      'after an edge',
+    );
+    assert.equal(await ink(empty), 0, 'alone');
+  },
+);
+
 test("an inline box's outline is drawn over its text", async () => {
   // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
   // offset brings an inline box's over its fragments, and so over their
