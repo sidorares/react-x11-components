@@ -1416,7 +1416,7 @@ export interface HandleInternals {
         /** Where it is in the iteration, null where it is placed nowhere. */
         computed: number | null;
         easing: string;
-        composite: 'auto' | 'replace';
+        composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
       }[]
     | null;
