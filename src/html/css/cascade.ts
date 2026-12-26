@@ -202,6 +202,9 @@ import {
   transitionedCustom,
   transitionsDisplay,
   transitionsHold,
+  fieldOf,
+  passiveOf,
+  putField,
 } from './timeline.js';
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
@@ -12793,7 +12796,9 @@ export class Cascade {
           const record = style as unknown as Record<string, unknown>;
           const was = transitioned as unknown as Record<string, unknown>;
           for (const field of timeline.transitsOf(el, pseudo)?.keys() ?? []) {
-            if (!field.startsWith('--')) record[field] = was[field];
+            if (passiveOf(field) !== null) {
+              putField(style, field, fieldOf(was, field));
+            } else if (!field.startsWith('--')) record[field] = was[field];
           }
           style.willChange |= transitioned.willChange;
           transferTransitioned(transitioned, style);

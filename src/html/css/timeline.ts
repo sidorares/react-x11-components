@@ -57,6 +57,7 @@ import {
   willChangeOf,
 } from './style.js';
 import type { ComputedStyle, TimelineRef, WritingMode } from './style.js';
+import { PASSIVE } from './passive-properties.js';
 import { mixRegistered, mixesRegistered } from './registered-mix.js';
 import { colorEnd, colorFieldsOf } from './values.js';
 import { CustomProps } from './vars.js';
@@ -1458,7 +1459,9 @@ export class AnimationTimeline {
       if (same(from, to)) continue;
       // a value that does not interpolate goes over at once, but where the
       // transition says `allow-discrete` (CSS Transitions 2, 3.1)
-      const steps = halfSteps(field, (half) => fieldOf(was, half));
+      const steps =
+        passiveOf(field) !== null ||
+        halfSteps(field, (half) => fieldOf(was, half));
       if (
         (steps || mix(field, from, to) === undefined) &&
         item(list.behaviors, index) !== 'allow-discrete'
@@ -1468,7 +1471,9 @@ export class AnimationTimeline {
       running.set(field, {
         ...this._made(),
         serial: ++transitSeq,
-        property: propertyOfField(field, item(list.properties, index)),
+        property:
+          passiveOf(field) ??
+          propertyOfField(field, item(list.properties, index)),
         created: now,
         start: now + item(list.delays, index),
         duration: Math.max(0, item(list.durations, index)),
@@ -1506,12 +1511,14 @@ export class AnimationTimeline {
       const easing = item(list.easings, index);
       // whatever comes of it, this one is cancelled (CSS Transitions 1, 3)
       this._cancelled(el, pseudo, run);
-      const steps = halfSteps(field, (half) => {
-        const halfRun = running.get(half);
-        return halfRun
-          ? transitValue(half, halfRun, now)
-          : fieldOf(wasNow(), half);
-      });
+      const steps =
+        passiveOf(field) !== null ||
+        halfSteps(field, (half) => {
+          const halfRun = running.get(half);
+          return halfRun
+            ? transitValue(half, halfRun, now)
+            : fieldOf(wasNow(), half);
+        });
       if (
         same(current, to) ||
         ((steps || mix(field, current, to) === undefined) &&
@@ -1600,18 +1607,14 @@ export class AnimationTimeline {
           value: value as string | null,
           tainted: !!run.tainted,
         });
-      } else {
-        const record = out as unknown as Record<string, unknown>;
-        const colour = colorFieldsOf(field, value);
-        if (colour) Object.assign(record, colour);
-        else record[field] = value;
-      }
+      } else putField(out, field, value);
       if (!over) {
         next = Math.min(next, now < run.start ? run.start : now + FRAME_MS);
       }
       inherits ||= isCustom(field)
         ? run.inherits !== false
-        : INHERITED_FIELDS.has(field);
+        : INHERITED_FIELDS.has(field) ||
+          PASSIVE[passiveOf(field) ?? '']?.inherited === true;
       willChange |= willChangeOf(field);
     }
     if (!running.size && !completed.size) {
@@ -2482,13 +2485,64 @@ function isCustom(field: string): boolean {
   return field.charCodeAt(0) === 45 && field.charCodeAt(1) === 45;
 }
 
+/** What names the field a transition runs on for a property kept in a
+ *  style's passive record, which is no field of its own. */
+const PASSIVE_FIELD = 'passive.';
+
+/** The passive property a transition's field is, or null for another's. */
+export function passiveOf(field: string): string | null {
+  return field.startsWith(PASSIVE_FIELD)
+    ? field.slice(PASSIVE_FIELD.length)
+    : null;
+}
+
+/** The passive properties whose values go over whole (CSS Transitions 2,
+ *  3.1), each a transition of its own under `allow-discrete`: those that
+ *  run do so in the record (`passive-mix.ts`). */
+function goesOverWhole(name: string): boolean {
+  return (
+    PASSIVE[name] !== undefined &&
+    animatedFields(name) === null &&
+    // which no transition or animation is of (Web Animations 2, 5.3)
+    name !== 'animation-composition'
+  );
+}
+
+/** Puts what a transition makes of a field in a style: a colour with its
+ *  source beside it, and a passive property in its record. */
+export function putField(
+  style: ComputedStyle,
+  field: string,
+  value: unknown,
+): void {
+  const passive = passiveOf(field);
+  if (passive !== null) {
+    const { inherited, initial } = PASSIVE[passive];
+    const key = inherited ? 'passiveInherited' : 'passive';
+    const record = { ...style[key] };
+    if (value === initial) delete record[passive];
+    else record[passive] = value as string;
+    style[key] = record;
+    return;
+  }
+  const fields = colorFieldsOf(field, value);
+  if (fields) Object.assign(style, fields);
+  else (style as unknown as Record<string, unknown>)[field] = value;
+}
+
 /** A style's value of a field a transition runs on: a custom property's
  *  text, null where it has none, for one of a custom property. */
-function fieldOf(
+export function fieldOf(
   style: Record<string, unknown> | null,
   field: string,
 ): unknown {
   if (!style) return undefined;
+  const passive = passiveOf(field);
+  if (passive !== null) {
+    const { inherited, initial } = PASSIVE[passive];
+    const record = style[inherited ? 'passiveInherited' : 'passive'];
+    return (record as Record<string, string>)[passive] ?? initial;
+  }
   return isCustom(field)
     ? ((style.custom as CustomProps | null)?.get(field) ?? null)
     : colorEnd(style, field);
@@ -2673,9 +2727,11 @@ function transitionFields(
   const logical = list.properties.some(isLogicalProperty);
   const rtl = writing?.direction === 'rtl';
   const mode = writing?.writingMode ?? 'horizontal-tb';
+  // a property of the passive record runs only where it may go over whole
+  const whole = list.behaviors.includes('allow-discrete');
   // and by what the lists say, for the longhands each element's cascade
   // puts together again
-  const key = `${logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}|` : ''}${list.properties.join(',')}|${list.durations.join(',')}|${list.delays.join(',')}`;
+  const key = `${logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}|` : ''}${list.properties.join(',')}|${list.durations.join(',')}|${list.delays.join(',')}${whole ? `|${list.behaviors.join(',')}` : ''}`;
   fields = FIELDS_BY_KEY.get(key);
   if (fields) {
     if (!logical) TRANSITION_FIELDS.set(list, fields);
@@ -2700,6 +2756,14 @@ function transitionFields(
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
+    }
+    if (!whole) return;
+    const discrete =
+      length > 0 && item(list.behaviors, index) === 'allow-discrete';
+    for (const passive of name === 'all' ? Object.keys(PASSIVE) : [name]) {
+      if (!goesOverWhole(passive)) continue;
+      if (discrete) out.set(PASSIVE_FIELD + passive, index);
+      else out.delete(PASSIVE_FIELD + passive);
     }
   });
   if (!logical) TRANSITION_FIELDS.set(list, out);

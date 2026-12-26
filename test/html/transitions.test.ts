@@ -323,6 +323,40 @@ test('allow-discrete runs a value that does not interpolate, content-visibility 
   assert.strictEqual(doc.style('b').contentVisibility, 'hidden');
 });
 
+test('a property no layout or paint reads goes over half way under allow-discrete, and what it holds inherits it as it runs', async (t) => {
+  // CSS Transitions 2, 3.1: each went over at once (WPT's scroll-axis-lock-,
+  // hyphen-, forced-color-adjust- and break-no-interpolation)
+  const doc = await holding(
+    t,
+    '<style>#w{padding:10px}' +
+      '#w div{transition:hyphens 160ms linear allow-discrete,' +
+      'scroll-axis-lock 160ms linear allow-discrete,break-after 160ms}' +
+      '#w #all{transition:all 160ms linear allow-discrete}' +
+      '#w:hover div{hyphens:none;scroll-axis-lock:none;break-after:avoid}' +
+      '</style><div id="w"><div id="a"><b id="k">x</b></div>' +
+      '<div id="all"></div></div>',
+  );
+  const after = async (ms: number) => doc.at(animationClock.now() + ms);
+  const read = (id: string) => {
+    const { passive, passiveInherited } = doc.style(id);
+    return [
+      passiveInherited.hyphens ?? 'manual',
+      passive['scroll-axis-lock'] ?? 'auto',
+      passive['break-after'] ?? 'auto',
+    ];
+  };
+  doc.hover('w');
+  await after(48);
+  // one that does not say so goes over at once
+  assert.deepStrictEqual(read('a'), ['manual', 'auto', 'avoid'], 'not yet');
+  assert.deepStrictEqual(read('all'), ['manual', 'auto', 'auto'], 'nor all');
+  assert.strictEqual(read('k')[0], 'manual', 'nor what it holds');
+  await after(64);
+  assert.deepStrictEqual(read('a'), ['none', 'none', 'avoid'], 'over');
+  assert.deepStrictEqual(read('all'), ['none', 'none', 'avoid'], 'and all');
+  assert.strictEqual(read('k')[0], 'none', 'and what it holds');
+});
+
 test('contain-intrinsic-size runs as one longhand a side: from auto and a length to a length alone nothing runs, and under allow-discrete it goes over whole half way', async (t) => {
   const doc = await holding(
     t,

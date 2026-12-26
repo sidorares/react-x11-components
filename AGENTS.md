@@ -5302,6 +5302,12 @@ Tailwind writes `0 0 #0000` in the place of each shadow a box does not have,
 and dropped as the style was parsed, `getComputedStyle` read fewer than the page
 set and a ring that came in ran from the wrong shadow. Anything new that asks
 whether a box has a shadow asks it too, or every box on such a page has one.
+**A property of the passive record is a transition's field under a name of its
+own** (`passive.<name>`, `passiveOf`, CSS Transitions 2, 3.1), and only where the
+list says `allow-discrete`: it goes over whole at the half-way point, and any other
+transition of it runs nothing. So what puts a transition's value in a style goes
+through `putField`, and what reads one through `fieldOf`, never by the field's name:
+a style has no field `passive.hyphens`.
 
 **What a style keeps beside a value, in a `WeakMap` by it, is compared
 with it** (`sameValue`): a `content`'s alternative text is kept by its
