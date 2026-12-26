@@ -3978,7 +3978,17 @@ export function cutIntoColumns(
   // a box short enough for one, whose content runs on past it, is cut by
   // what runs on, as Blink fragments an out-of-flow box's overflow (WPT's
   // css-break/out-of-flow-in-multicolumn-002)
-  if (Math.min(flowReach(box), clip) <= endOf(c) + EPS) {
+  // — and one no break may fall inside of is in that column whole, hanging
+  // out of it, as Blink has it: what is out of the flow is not moved on to
+  // the next (WPT's css-multicol/abspos-size-contained-in-inline-
+  // containing-block-balanced)
+  if (
+    Math.min(flowReach(box), clip) <= endOf(c) + EPS ||
+    (box.outOfFlow &&
+      (box.kind === 'replaced' ||
+        scrolls(box.style) ||
+        contained(box, CONTAIN_SIZE)))
+  ) {
     // and none of it in pieces an earlier cut made: a container balanced
     // over what is positioned in it is laid out a second time, taller
     // (`stripReach`), where the box cut in two the first time fits one
