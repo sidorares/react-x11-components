@@ -6749,7 +6749,11 @@ elements decorate is drawn a pass an element, each on its element's baseline
 (`ruleDrop`) and inset at its own ends. So **anything new a rule reads of the
 element that set it is read of the pass's element**, never of the nearest one
 that sets such a line, and anything that asks how far rules reach asks
-`coveredRules` too, or a repaint cuts the outer line.
+`coveredRules` too, or a repaint cuts the outer line. What it needs of the
+element's font is noted by its style as the text is collected
+(`OVERLINE_ASCENTS`, `UNDERLINE_DESCENTS`), since paint has no engine to ask.
+And **what takes no decoration from around it is `undecorated`'s to say**, for
+the styles and for this walk alike.
 
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`

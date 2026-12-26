@@ -267,6 +267,9 @@ import {
   decoratingBoxes,
   OVERLINE_ASCENTS,
   ruleRun,
+  underlineUnder,
+  UNDER_DESCENTS,
+  UNDERLINE_DESCENTS,
   EMPHASIS_MARKS,
 } from './layout/inline.js';
 import { columnArea, tableGrid } from './layout/grid.js';
@@ -25092,6 +25095,9 @@ function rulesOf(
     const at = text.spans.boxAt?.(run.start);
     const rule: TextRun = { text: '' };
     ruleRun(rule, again as ComputedStyle);
+    const under = again.underline ? UNDERLINE_DESCENTS.get(style) : undefined;
+    if (under !== undefined)
+      underlineUnder(rule, again as ComputedStyle, under);
     Object.assign(out, fadeRun(rule, at ? textFade(at) : 1), {
       text: '',
     });
@@ -25876,6 +25882,15 @@ function highlightRuled(
       const end = Math.min(piece.to, r.end);
       if (end <= start) continue;
       const one = { ...natural, runs: [r] };
+      // an underline goes under the text's content area where the element's
+      // would (`underlineFromFont`)
+      const box = span.underline ? text.spans.boxAt?.(r.start) : null;
+      const descent = box ? UNDER_DESCENTS.get(box) : undefined;
+      let rules = span;
+      if (descent !== undefined) {
+        rules = { ...span };
+        underlineUnder(rules, decoration, descent);
+      }
       for (const band of lineBands(text.layout, one, offsets, start, end)) {
         runs.push({
           ...r,
@@ -25883,7 +25898,7 @@ function highlightRuled(
           width: band.width,
           start,
           end,
-          span,
+          span: rules,
         });
       }
     }
