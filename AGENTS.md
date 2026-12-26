@@ -15354,6 +15354,10 @@ things are load-bearing.
   frame its element is (`makeFrame`'s walk): it is laid out against the
   viewport and drawn in the page's axes, and turned, a modal dialog's width
   was its height.
+  Nor is it any part of the frame's bounds (`subtreeBounds`), which are in
+  the frame's axes: counted, a popover moved the whole page. **Anything new
+  that walks a frame's boxes for where they are passes over a top-layer
+  one.**
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten
