@@ -375,13 +375,13 @@ export class FilterStore {
       surface.destroy?.();
       kept.reading = false;
       if (kept.dropped) return;
-      if (kept.width !== width || kept.height !== height) {
-        // the box is another size than was read, and the paint that found
-        // it so asked for no read while this one was under way
-        if (later) this.arrived(kept.box);
-        return;
-      }
-      if (!pixels?.data || pixels.width !== width || pixels.height !== height) {
+      if (
+        !pixels?.data ||
+        pixels.width !== width ||
+        pixels.height !== height ||
+        kept.width !== width ||
+        kept.height !== height
+      ) {
         return;
       }
       kept.fresh = kept.gen === gen;
