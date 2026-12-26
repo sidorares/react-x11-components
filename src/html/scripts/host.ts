@@ -24354,8 +24354,9 @@ export class DomHost {
   }
 
   /** The size of a frame's viewport: its element's content box as layout
-   *  used it, in the frame's own CSS pixels, and HTML's default where it is
-   *  in none. Not its rect, which a `zoom` on the frame or around it and a
+   *  used it, in the frame's own CSS pixels, nothing where the frame is
+   *  styled and has no box (`display: none`), and HTML's default where it is
+   *  in no view. Not its rect, which a `zoom` on the frame or around it and a
    *  transform scale: a frame's document is laid out at its CSS size and
    *  drawn zoomed (CSS Viewport 1, 5). */
   private _frameSize(doc: Document): { width: number; height: number } {
@@ -24366,7 +24367,8 @@ export class DomHost {
     const view = this._drawing(frame) ?? this._seams.handle;
     const rect = view.elementRect(frame);
     const style = view.computedStyle(frame, null);
-    if (!rect || !style) return FRAME_SIZE;
+    if (!style) return FRAME_SIZE;
+    if (!rect) return { width: 0, height: 0 };
     const px = (...names: string[]): number =>
       names.reduce(
         (sum, name) => sum + (parseFloat(style[name] ?? '') || 0),

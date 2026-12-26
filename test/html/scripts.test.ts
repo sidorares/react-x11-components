@@ -25573,6 +25573,23 @@ test('a frame’s window is one for the frame wherever it goes: its location sen
   );
 });
 
+test("a frame that is not displayed has a viewport of nothing, which its window's size and media queries answer from", async () => {
+  // WPT's css/cssom-view/matchMedia-display-none-iframe: it was 300 by 150
+  const doc = await hosted(
+    '<iframe id="f" style="display: none"></iframe><iframe id="g"></iframe><p id="out"></p><script>' +
+      'document.getElementById("out").textContent = ["f", "g"].map(function (id) {' +
+      '  var w = document.getElementById(id).contentWindow;' +
+      '  return [w.innerWidth, w.innerHeight, w.matchMedia("all").matches, w.matchMedia("(min-width: 0)").matches,' +
+      '    w.matchMedia("(min-width: 1px)").matches].join(" "); }).join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    '0 0 true true false|300 150 true true true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a frame's window answers for the frame's own viewport — its size, its media queries, its visualViewport — and hears it resized before its animation frames, which follow the page's", async () => {
   // HTML 8.1.7.3: the resize steps, then the media queries' changes, of
   // every document, then each one's animation frame callbacks in tree
