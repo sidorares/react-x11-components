@@ -646,6 +646,37 @@ test('an item aligned by its last baseline across a column takes part in the oth
   assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(left), [100, 100, 10, 10]);
 });
 
+test("an item's automatic minimum leaves room in a fixed track for what its column's baseline moves it by", async () => {
+  // CSS Grid 1, 11.5, step 1: the shim is more margin, for the minimum
+  // contribution and for the room its automatic minimum is cut to. `b` is
+  // moved 50px and has 25px of padding and 25 of content, which a track of
+  // at most 75px has no room for: the track was 100px wide (WPT's
+  // grid-minimum-contribution-baseline-shim-vertical-lr)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;position:relative;font-size:0;' +
+      'width:0;height:0;grid-template-rows:50px 50px;justify-items:baseline}' +
+      '.g>*{writing-mode:vertical-lr}.g>*::before{content:"";' +
+      'display:inline-block;width:25px;height:25px;vertical-align:top}' +
+      '.b::before{vertical-align:bottom}' +
+      '.t{position:absolute;inset:0;grid-area:1/1/3/2}</style>' +
+      [75, 88, 150]
+        .map(
+          (most) =>
+            `<div class="g" style="grid-template-columns:minmax(auto,${most}px)">` +
+            '<div style="padding-left:25px"></div>' +
+            `<div class="b" id="b${most}" style="padding-right:25px"></div>` +
+            `<div class="t" id="t${most}"></div></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [75, 88, 150].map((most) => boxOf(el, `t${most}`).width),
+    [75, 88, 100],
+  );
+  assert.strictEqual(boxOf(el, 'b75').x, 50, 'moved to meet the first');
+});
+
 test('an item with no baseline across the columns of a vertical grid has one half way across it', async () => {
   // CSS Box Alignment 3, 9.1: what an item synthesizes its baseline from is
   // the grid's dominant baseline, which for a vertical grid is the central
