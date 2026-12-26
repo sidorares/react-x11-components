@@ -117,18 +117,25 @@ metric(
     assert.notStrictEqual(color('back'), blue);
     assert.notStrictEqual(color('down'), blue);
     assert.notStrictEqual(color('title'), blue, 'not stuck yet');
-    el.scrollElementTo(findById(el.document, 'list')!, { y: 30 });
+    el.scrollElementTo(findById(el.document, 'list')!, { y: 30 }, true);
     await act();
     assert.strictEqual(color('back'), blue, 'something above now');
     assert.strictEqual(color('down'), blue, 'scrolled down');
     assert.strictEqual(color('more'), blue);
     // to the end: nothing more below; then back up
-    el.scrollElementTo(findById(el.document, 'list')!, { y: 1000 });
+    el.scrollElementTo(findById(el.document, 'list')!, { y: 1000 }, true);
     await act();
     assert.notStrictEqual(color('more'), blue, 'at the end');
-    el.scrollElementTo(findById(el.document, 'list')!, { y: 10 });
+    el.scrollElementTo(findById(el.document, 'list')!, { y: 10 }, true);
     await act();
     assert.strictEqual(color('up'), blue, 'scrolled up last');
+    assert.notStrictEqual(color('down'), blue);
+    // a scroll to a place went no way, as `scrollTo()` and an End key go
+    // (WPT's scroll-state-scrolled-programmatic-absolute-scrolls, and
+    // -home-end-scroll)
+    el.scrollElementTo(findById(el.document, 'list')!, { y: 80 });
+    await act();
+    assert.strictEqual(color('up'), blue, 'the last way it was scrolled');
     assert.notStrictEqual(color('down'), blue);
     // the header stuck once its pane scrolls past where the flow has it
     el.scrollElementTo(findById(el.document, 'pane')!, { y: 60 });
