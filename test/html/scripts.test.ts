@@ -20645,6 +20645,31 @@ test('a text field’s selection is what a script set, kept to its value, and to
   );
 });
 
+test("a script's focus leaves a field's caret where it is, at the start of one nothing has selected in", async () => {
+  // focusing selects nothing and moves no caret (HTML 6.6.4), and core's
+  // widget is mounted with it at the end: a field a script focused was
+  // scrolled to its last letters, and typing went on after them (WPT's
+  // css-overflow/text-overflow-ellipsis-editing-input)
+  const long = 'x'.repeat(60);
+  const doc = await hosted(
+    `<p id="out"></p><input id="i" value="${long}"><textarea id="t">foo</textarea>` +
+      '<input id="s" value="abcdef"><input id="v"><script>' +
+      'var r = [], $ = function (id) { return document.getElementById(id); };' +
+      'function at(f) { r.push(f.selectionStart + "-" + f.selectionEnd); }' +
+      'function each(ids, then) { if (!ids.length) return then();' +
+      '  var f = $(ids[0]); f.focus(); at(f);' +
+      '  setTimeout(function () { at(f); each(ids.slice(1), then); }, 60); }' +
+      // one a script selected in, and one it gave a value, keep theirs
+      '$("s").setSelectionRange(2, 4); $("v").value = "abc";' +
+      'each(["i", "t", "s", "v"], function () { r.push($("i").scrollLeft);' +
+      '  $("out").textContent = r.join("|"); });</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0-0|0-0|0-0|0-0|2-4|2-4|3-3|3-3|0',
+  );
+});
+
 test('a text field nothing selected in has its caret at its start, and a value that changes moves it to the end', async () => {
   // WPT defaultSelection, selection-start-end-extra: a browser's caret
   // starts at 0, in a widget and in a field with none

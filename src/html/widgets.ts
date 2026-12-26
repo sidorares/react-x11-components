@@ -620,6 +620,16 @@ export function useForms(options: FormsOptions): Forms {
   };
   const focused = (el: Element, on: boolean) => {
     if (on) {
+      // A script's focus moves no caret: a field nothing has selected in has
+      // its at its start (`AT_START`), where core's widget is mounted with
+      // it at the end, and showed a long value by its last letters. The one
+      // yet to be mounted for an owed focus starts from what is kept
+      if (asked.current?.el === el && isTextField(el) && !SELECTED_IN.has(el)) {
+        forms.keepSelection(el, AT_START);
+        const field = selectingField(widgets.fieldOf(el));
+        field?.setSelectionRange(0, 0, 'none');
+        seen.current.set(el, AT_START);
+      }
       SELECTED_IN.add(el);
       blurred.current = null;
       owedTo.current = null;
