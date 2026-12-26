@@ -1437,8 +1437,9 @@ function useCodeFamily(source: string, family: string): string | null {
 // --- the component ----------------------------------------------------------
 
 /** The elements a `referrerpolicy` attribute says the referrer of what
- *  they load for (HTML 2.5.5): an image's, a script's and a link's. */
-const REFERRING = new Set(['img', 'script', 'link']);
+ *  they load for (HTML 2.5.5): an image's, a script's and a link's, and a
+ *  drawing's `<image>`'s (SVG 2, 12.3). */
+const REFERRING = new Set(['img', 'image', 'script', 'link']);
 
 /**
  * A rendered HTML document. Text selects across the whole of it — mouse
@@ -2343,6 +2344,8 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
+    animatedAround: (element) =>
+      nodeRef.current?.animatedAround(element) ?? null,
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
