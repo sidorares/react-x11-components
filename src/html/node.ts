@@ -11768,7 +11768,33 @@ export class HtmlViewNode extends Node {
     const origin = this._scrolledOrigin();
     const local = this._toDocument(x, y, origin);
     const at = tree && this._unitsAt(local.x, local.y, origin);
-    return tree && at !== null ? pointOfUnit(tree, at) : null;
+    return tree && at !== null ? this._pointAtUnit(tree, at, local.y) : null;
+  }
+
+  /** The boundary point of the place in the text a point at `y` is nearest:
+   *  where one line ends and the next starts there, a wrapped line's or two
+   *  blocks', the end of the first where the point is on that one, and on an
+   *  empty line before the `<br>` that holds it. */
+  private _pointAtUnit(
+    tree: BoxTree,
+    unit: number,
+    y: number,
+  ): { node: AnyNode; offset: number } | null {
+    const before = lineAt(tree.root, unit, true);
+    const after = lineAt(tree.root, unit, false);
+    if (!before || before.frame || after?.frame) {
+      return pointOfUnit(tree, unit);
+    }
+    const away = (line: LineBox): number =>
+      axisDistance(y, line.y, line.height);
+    const end =
+      unit > before.line.textStart &&
+      before.line !== after?.line &&
+      (!after || away(before.line) < away(after.line));
+    // before the line break that ends the line, not after it
+    return end && tree.text[unit - 1] === '\n'
+      ? pointInText(tree, unit - 1, false)
+      : pointInText(tree, unit, end);
   }
 
   /**
@@ -11975,45 +12001,82 @@ export class HtmlViewNode extends Node {
   ): { node: AnyNode; offset: number } | null {
     this._prepare(this._width);
     const tree = this._tree;
-    if (!tree?.textNodes?.length) return null;
+    if (!tree?.text) return null;
     const text = tree.text;
-    const back = direction === 'backward' || direction === 'left';
-    let at = unitOfPoint(tree, node, offset);
+    // a `<br>` is a place of its own, which is all an empty line has
+    const breakAt = (br: Element): number | null => {
+      const box = this._boxOf(tree, br);
+      return box?.kind === 'break' ? box.textStart : null;
+    };
+    const unitOf = (n: AnyNode, o: number): number =>
+      unitOfPoint(tree, n, o, breakAt);
+    const sizeOf = (n: AnyNode): number =>
+      isText(n) ? n.data.length : ((n as Element).children?.length ?? 0);
+    // a line break that ends its block, or the host, holds the line before
+    // it open and starts none: no caret goes after it
+    const ends = (unit: number, from: number): number =>
+      unit > from && text[unit - 1] === '\n' ? unit - 1 : unit;
+    let at = unitOf(node, offset);
+    // the end of a text, or of an element's children, is the end of the
+    // line it is on, where it is also where the next line starts: past all
+    // of it that is drawn, white space collapsed away after it or not
+    let atEnd =
+      at > unitOf(node, 0) &&
+      at >= unitOf(node, sizeOf(node)) &&
+      text[at - 1] !== '\n';
+    const rtl =
+      (direction === 'left' || direction === 'right') &&
+      lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
+    const back =
+      direction === 'backward' || direction === (rtl ? 'right' : 'left');
+    const lowest = within ? unitOf(within, 0) : 0;
+    const highest = within ? unitOf(within, sizeOf(within)) : text.length;
     let end = !back;
     const keepIn = (): void => {
       if (!within) return;
-      const lo = unitOfPoint(tree, within, 0);
-      const kids = (within as Element).children?.length ?? 0;
-      const hi = unitOfPoint(tree, within, kids);
-      if (at <= lo) {
-        at = lo;
+      const hi = ends(highest, lowest);
+      if (at <= lowest) {
+        at = lowest;
         end = false;
       } else if (at >= hi) {
         at = hi;
-        end = true;
+        end = hi === highest;
       }
     };
+    // what an editing host holds that is not editable is passed over whole:
+    // a caret goes before it or after it, and never into it
+    const whole = (
+      point: { node: AnyNode; offset: number } | null,
+    ): { node: AnyNode; offset: number } | null => {
+      const island = within && point && islandIn(within, point.node);
+      const parent = island ? (island.parent as Element | null) : null;
+      if (!island || !parent) return point;
+      const index = parent.children.indexOf(island);
+      const after =
+        at >= unitOf(parent, index + 1) || (at > unitOf(island, 0) && !back);
+      return { node: parent, offset: after ? index + 1 : index };
+    };
     if (granularity !== 'character' && granularity !== 'word') {
-      // the end of a text, or of an element's children, is the end of the
-      // line it is on, where it is also where the next line starts: past
-      // all of it that is drawn, white space collapsed away after it or not
-      const length = isText(node)
-        ? node.data.length
-        : ((node as Element).children?.length ?? 0);
-      const atEnd =
-        at > unitOfPoint(tree, node, 0) &&
-        at >= unitOfPoint(tree, node, length);
+      const goal = this._lineGoal;
+      const x =
+        granularity === 'line' && goal?.node === node && goal.offset === offset
+          ? goal.x
+          : undefined;
       const moved =
         granularity === 'line'
-          ? lineStep(tree, at, back, atEnd)
+          ? lineStep(tree, at, back, atEnd, x)
           : granularity === 'paragraph'
             ? paragraphStep(tree, at, back, atEnd)
             : lineEdge(tree, at, direction, atEnd);
+      this._lineGoal = null;
       if (!moved) return null;
       at = moved.units;
       end = moved.end;
       keepIn();
-      return pointOfUnit(tree, at, end, true);
+      const to = whole(pointInText(tree, at, end, true));
+      const across = (moved as { x?: number }).x;
+      if (to && across !== undefined) this._lineGoal = { ...to, x: across };
+      return to;
     }
     const high = (i: number) => /[\uD800-\uDBFF]/.test(text[i] ?? '');
     const low = (i: number) => /[\uDC00-\uDFFF]/.test(text[i] ?? '');
@@ -12023,16 +12086,51 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
-    if (granularity === 'character') step();
-    else {
+    if (granularity === 'character') {
+      // from a block's last place to the next block's first, and back: the
+      // two are one unit of the text, or a line break apart
+      const [lo, hi] = blockSpan(tree, at, atEnd);
+      if (back ? at <= lo : at >= ends(hi, lo)) {
+        if (back ? lo <= lowest : hi >= highest) {
+          return whole(pointInText(tree, at, atEnd));
+        }
+        if (back) {
+          const [from, to] = blockSpan(tree, lo, true);
+          at = ends(to, from);
+          end = at === to;
+        } else {
+          at = hi;
+          end = false;
+        }
+        return whole(pointInText(tree, at, end));
+      }
+      // past what is drawn and came from no text, a `<wbr>`'s place to break
+      const from = pointInText(tree, at, atEnd);
+      while (step()) {
+        end = !back && text[at - 1] !== '\n';
+        const to = pointInText(tree, at, end);
+        if (to?.node !== from?.node || to?.offset !== from?.offset) break;
+      }
+    } else {
       const word = (i: number) => /[\p{L}\p{N}_]/u.test(text[i] ?? '');
       const next = () => (back ? at - 1 : at);
       while (!word(next()) && step());
-      while (word(next()) && step());
+      // the word is its block's: the text of the next block follows on with
+      // nothing between them, and is no part of it
+      const [lo, hi] = blockSpan(tree, at, back);
+      while (word(next()) && (back ? at > lo : at < hi) && step());
+      atEnd = !back;
+      end = atEnd;
     }
     keepIn();
-    return pointOfUnit(tree, at, end);
+    return whole(pointInText(tree, at, end));
   }
+
+  /** Where a caret moved line by line set out from across the page, which
+   *  the next line goes by whatever a short line between them made of it,
+   *  as an arrow key held down keeps its column: good while the caret is
+   *  where that move left it. */
+  private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
 
   // --- the caret ------------------------------------------------------------
   //
@@ -30549,7 +30647,9 @@ function lineAt(
       let hi = lines.length;
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (lines[mid].textStart > units) hi = mid;
+        // the line before the one that starts there, for an end
+        const from = lines[mid].textStart;
+        if (atEnd ? from >= units : from > units) hi = mid;
         else lo = mid + 1;
       }
       for (let i = Math.max(0, lo - 1); i < lines.length; i += 1) {
@@ -30561,7 +30661,18 @@ function lineAt(
           const caret = text.layout.caretPosition(
             codePointAtOffset(offsets, layoutOffsetOf(text, units)),
           );
-          found = { line, x: text.drawX + caret.x, frame, box: node };
+          // the end of a wrapped line is one place in its layout with the
+          // start of the next, which is what the layout answers
+          const natural = text.layout.lines[text.layoutLine];
+          const wrapped =
+            atEnd &&
+            natural &&
+            units === text.textEnd &&
+            text.layoutLine + 1 < text.layout.lines.length;
+          const x = wrapped
+            ? natural.x + (node.style.direction === 'rtl' ? 0 : natural.width)
+            : caret.x;
+          found = { line, x: text.drawX + x, frame, box: node };
           return;
         }
       }
@@ -30651,7 +30762,10 @@ function lineStep(
   units: number,
   back: boolean,
   atEnd: boolean,
-): { units: number; end: boolean; box: Box } | null {
+  /** Where across the page it goes by, where that is not where it is
+   *  (`_lineGoal`). */
+  goal?: number,
+): { units: number; end: boolean; box: Box; x: number } | null {
   const from = lineAt(tree.root, units, atEnd);
   if (!from) return null;
   // a `vertical-lr` frame is laid out as `vertical-rl` is and put back
@@ -30665,7 +30779,7 @@ function lineStep(
   }
   const top = from.line.y;
   const bottom = from.line.y + from.line.height;
-  const x = from.x;
+  const x = goal ?? from.x;
   // half a pixel each way, for lines that share an edge as they round
   const SLACK = 0.5;
   let best: CaretLine | null = null;
@@ -30699,10 +30813,13 @@ function lineStep(
   }
   const natural = text.layout.lines[text.layoutLine]!;
   const to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  // before the line break that ends the line, never after it
+  const place = to > text.textStart && tree.text[to - 1] === '\n' ? to - 1 : to;
   return {
-    units: to,
-    end: to >= text.textEnd && to > text.textStart,
+    units: place,
+    end: place >= text.textEnd && place > text.textStart,
     box: best.box,
+    x,
   };
 }
 
@@ -30741,6 +30858,26 @@ function paragraphStep(
   return at;
 }
 
+/** The stretch of the document's text on the lines of the block a point is
+ *  in: at a unit two blocks' texts meet at, the block before it where
+ *  `atEnd`. */
+function blockSpan(
+  tree: BoxTree,
+  units: number,
+  atEnd: boolean,
+): [number, number] {
+  const found = lineAt(tree.root, units, atEnd);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of found?.box.lines ?? []) {
+    for (const t of line.texts) {
+      lo = Math.min(lo, t.textStart);
+      hi = Math.max(hi, t.textEnd);
+    }
+  }
+  return lo <= units && units <= hi ? [lo, hi] : [0, tree.text.length];
+}
+
 /** Where the line a caret is on begins, or ends (Selection API's
  *  `modify` by a line's boundary, as Home and End move one): to the left
  *  is its start in a block that runs left to right and its end in one
@@ -30759,9 +30896,56 @@ function lineEdge(
     direction === 'backward' ||
     (direction === 'left' && !rtl) ||
     (direction === 'right' && rtl);
-  return back
-    ? { units: Math.min(...texts.map((t) => t.textStart)), end: false }
-    : { units: Math.max(...texts.map((t) => t.textEnd)), end: true };
+  const start = Math.min(...texts.map((t) => t.textStart));
+  if (back) return { units: start, end: false };
+  // before the line break that ends the line
+  const end = Math.max(...texts.map((t) => t.textEnd));
+  return end > start && tree.text[end - 1] === '\n'
+    ? { units: end - 1, end: false }
+    : { units: end, end: true };
+}
+
+/** The boundary point of a place a caret was moved to (`movedPoint`): in the
+ *  text it is of, or before the `<br>` that holds an empty line, which no
+ *  text is on. */
+function pointInText(
+  tree: BoxTree,
+  unit: number,
+  end: boolean,
+  pastCollapsed = false,
+): { node: AnyNode; offset: number } | null {
+  if (!end && tree.text[unit] === '\n') {
+    const [lo] = blockSpan(tree, unit, false);
+    if (unit === lo || tree.text[unit - 1] === '\n') {
+      const br = breakBoxAt(tree.root, unit)?.el;
+      const parent = br?.parent as Element | null | undefined;
+      if (br && parent) {
+        return { node: parent, offset: parent.children.indexOf(br) };
+      }
+    }
+  }
+  return pointOfUnit(tree, unit, end, pastCollapsed);
+}
+
+/** The outermost element around `node` in the editing host `within` that is
+ *  not editable, which an edit takes or leaves whole; null where none is. */
+function islandIn(within: AnyNode, node: AnyNode): Element | null {
+  let out: Element | null = null;
+  for (let at: AnyNode | null = node; at && at !== within; at = at.parent) {
+    if (isElement(at) && !isEditable(at)) out = at;
+  }
+  return out;
+}
+
+/** The box of the `<br>` whose line feed is at a unit of the text. */
+function breakBoxAt(box: Box, unit: number): Box | null {
+  if (box.kind === 'break') return box.textStart === unit ? box : null;
+  for (const child of box.children) {
+    if (unit < child.subtreeTextStart || unit >= child.subtreeTextEnd) continue;
+    const found = breakBoxAt(child, unit);
+    if (found) return found;
+  }
+  return null;
 }
 
 /**

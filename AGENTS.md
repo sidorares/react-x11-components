@@ -6012,6 +6012,14 @@ before. A line is only compared with lines laid out in the same
 coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
+An arrow key, Home and End in an editing host are `modify`'s too
+(`caretKey` in the facade), so a place a caret cannot get to by `modify` is
+one the reader cannot get to. A `<br>` is a line feed in the text and a place
+of its own, all an empty line has, and no text node is there: **anything new
+that turns a unit into a caret's point goes through `pointInText`**, and
+anything that reads a point as a unit hands `unitOfPoint` its `breakAt`, or a
+caret skips every empty line. And a break that ends a block starts no line, so
+the last place on it is before the break (`ends`).
 
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
