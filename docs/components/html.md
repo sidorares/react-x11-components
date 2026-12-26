@@ -4213,7 +4213,9 @@ around a block, a blank line around a paragraph, a tab between a row's cells
 and a line feed between its rows, and nothing of what is `display: none`,
 hidden, inside a replaced element or in a closed `<details>`. An
 `<option>`'s text in a `<select>` counts, though a widget draws it, and so
-does a drawing's `<text>`. An element that is not rendered answers its text
+does a drawing's `<text>`.
+A formula's text is in it too, a line for each of its boxes as in Chrome.
+An element that is not rendered answers its text
 content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
