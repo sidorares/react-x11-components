@@ -83,6 +83,27 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
   ]);
 });
 
+test("a custom property's name is written back with its escapes, in cssText and in the style attribute", async () => {
+  // CSSOM 6.7.2 (WPT's css/cssom/variable-names)
+  const out = await inPage(
+    '<p id="p"></p>',
+    String.raw`var e = document.getElementById('p'), r = [];
+     ['--a\\;b', '--\\\\', '--\\61 b', '--\\30 '].forEach(function (name) {
+       e.style = name + ':value';
+       var first = e.style[0];
+       e.style = e.style.cssText;
+       r.push([first, e.style.length, e.style[0] === first, e.style.getPropertyValue(first), e.getAttribute('style')]);
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    ['--a;b', 1, true, 'value', String.raw`--a\;b: value;`],
+    ['--\\', 1, true, 'value', String.raw`--\\: value;`],
+    ['--ab', 1, true, 'value', '--ab: value;'],
+    ['--0', 1, true, 'value', '--0: value;'],
+  ]);
+});
+
 test("a custom property's value is serialized exactly as it was written, its url() tokens, numbers and strings too", async () => {
   // CSS Variables 1, 2.4: what a property's value has canonical, a custom
   // property's keeps as written, so `url(image.png)` is no string and `.5`
@@ -1089,6 +1110,19 @@ test("a table's client box is its wrapper's, its captions and its grid's border 
     [true, true, 0, 0, true, 40],
     [true, true, 0, 0, true, 28],
   ]);
+});
+
+test("a table's client box in a vertical flow is read in the page's axes", async () => {
+  // its size, on the page already, was turned a second time, and its width
+  // read as its height (WPT's css-tables/absolute-tables-001)
+  const out = await inPage(
+    '<div style="writing-mode:vertical-rl">' +
+      '<table id="t" style="border-spacing:0"><tr><td style="padding:0">' +
+      '<div style="width:40px;height:30px"></div></td></tr></table></div>',
+    `var t = document.getElementById('t');
+     return [t.clientWidth, t.clientHeight, t.offsetWidth, t.offsetHeight];`,
+  );
+  assert.deepEqual(out, [40, 30, 40, 30]);
 });
 
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {

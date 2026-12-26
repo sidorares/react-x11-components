@@ -255,6 +255,7 @@ import {
   expandShorthand,
   highlightSelectorValid,
   declarationTaken,
+  serializeIdent,
   specifiedValue,
   transitionSelectorValid,
   withoutHighlights,
@@ -372,6 +373,7 @@ import {
   animatedMoved,
   drawnWithin,
   svgAnswer,
+  svgTextRects,
   unitSize,
 } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
@@ -2980,7 +2982,12 @@ function serializeDeclarations(
       collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
     ),
   )
-    .map((d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''};`)
+    .map(
+      // a custom property's name as an identifier, its escapes put back: a
+      // `--a\;b` written `--a;b` read back as no property (CSSOM 6.7.2)
+      (d) =>
+        `${d.prop.startsWith('--') ? serializeIdent(d.prop) : d.prop}: ${d.value}${d.important ? ' !important' : ''};`,
+    )
     .join(' ');
 }
 
@@ -5335,6 +5342,7 @@ export class DomHost {
     if (this._sheetsChanged.size) this._writeSheets();
     this._syncHighlights();
     this._tellChanges();
+    this._lookAtEmbeds();
     // and where the page's caret is, in the tree as it was just told
     this._syncCaret();
     this._syncSelection();
@@ -8480,6 +8488,7 @@ export class DomHost {
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
     this._s.scopedHosts.delete(this);
+    if (this._embedsLook) clearTimeout(this._embedsLook);
     // a preload nothing took goes with its document
     for (const made of this._preloads.values()) {
       made.then(release, () => {});
@@ -10177,12 +10186,60 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const r = this._ranges.get(Number(a));
-        const rects = this._inDocument(r.sc)
+        const inDocument = this._inDocument(r.sc);
+        let rects = inDocument
           ? this._handle.textRects?.(r.sc, r.so, r.ec, r.eo)
           : null;
-        return rects
-          ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
-          : '';
+        const boxes: Rect[] = [];
+        if (inDocument) {
+          const measure = (
+            this._drawing(r.sc) as Partial<HandleInternals> | null
+          )?.svgMeasure?.();
+          // the border boxes of each element it holds whole whose parent it
+          // does not (CSSOM View 6.2): two empty boxes between four lines
+          // were left out (WPT's range-bounding-client-rect-with-nested-
+          // text), and an image selected alone read its parent's box
+          const add = (el: AnyNode): void => {
+            if (!(el instanceof Element)) return;
+            const own = this._handle.elementRects?.(el);
+            if (own?.length) boxes.push(...own);
+            // an element of `display: contents` has no box, and what it
+            // holds has the box's place, as in browsers (WPT's range-
+            // bounding-client-rect-with-display-contents)
+            else if (this._handle.computedStyle(el)?.display === 'contents') {
+              el.children.forEach(add);
+            }
+            // and what an `<svg>` holds is where it is drawn, a text's
+            // characters below
+            else if (
+              measure &&
+              svgStandIn(el) !== el &&
+              !SVG_TEXT_CONTENT.has(tagOf(el))
+            ) {
+              const drawn = svgAnswer('drawn', el, measure, 0);
+              if (drawn) {
+                const [x, y, width, height] = drawn;
+                boxes.push({ x, y, width, height });
+              }
+            }
+          };
+          this._ranges.selectedElements(r).forEach(add);
+          // an SVG text's characters, which are in none of the document's
+          // text (WPT's svg/text/scripted/range-getboundingclientrect-
+          // scaled)
+          const drawn = (node: AnyNode): boolean => {
+            const el = node instanceof Element ? node : node.parent;
+            return el instanceof Element && svgStandIn(el) !== el;
+          };
+          const within = drawn(r.sc) && drawn(r.ec);
+          if (measure && (within || !rects?.length)) {
+            // the document has the drawing's box for a point inside it
+            if (within) rects = null;
+            boxes.push(...svgTextRects(this._ranges.textParts(r), measure));
+          }
+        }
+        const all = [...boxes, ...(rects ?? [])];
+        return all.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',');
       },
     ],
     // where an `OpaqueRange`'s text is drawn in its field: x, y, width and
@@ -16520,6 +16577,23 @@ export class DomHost {
       },
     ],
     [
+      // `top.close()` from a frame of another origin's (HTML 7.2.2.3): where
+      // it may send the top elsewhere, by its sandboxing flags or, with
+      // none, by a gesture behind it, and the window is a script's to close
+      'closeTop',
+      function (op, a, b, c, d) {
+        let top = this.frameParent;
+        if (!top) return null;
+        const gesture = this.entries?.call('__windowActivation', null) === true;
+        if (!this.mayNavigateTop(gesture) || (!this.sandbox && !gesture)) {
+          return null;
+        }
+        while (top.frameParent) top = top.frameParent;
+        top.windows?.close(0);
+        return null;
+      },
+    ],
+    [
       'navigateTop',
       function (op, a, b, c, d) {
         const to = this._resolve(text(a));
@@ -17033,6 +17107,16 @@ export class DomHost {
       },
     ],
     [
+      'downloadsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_DOWNLOADS) !== 0
+        );
+      },
+    ],
+    [
       'frameNamed',
       function (op, a, b, c, d) {
         const frame = navigableFor(this.document, text(a));
@@ -17418,7 +17502,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
         const key = `${this.originless ? this._token : this.storageKey()} ${text(b)}`;
-        const end = { id: Number(a), tell: this._channelTold };
+        const end = {
+          id: Number(a),
+          tell: this._channelTold,
+          frozen: () => !!this.entries?.frozen,
+          evict: () => this.letGo?.(),
+        };
         this._channels.set(Number(a), { key, end });
         // a worker's channels are its page process's (`HostSeams.broadcast`),
         // which keys an opaque one by the worker: every thread's host.ts
@@ -23001,6 +23090,16 @@ export class DomHost {
       return;
     }
     if (frame.name === 'embed' && !this._embedLoads(frame)) return;
+    // an `<object>` that is not rendered shows its fallback, and loads what
+    // it names once it is (HTML 4.8.7, step 2)
+    if (
+      frame.name === 'object' &&
+      this._seams.drawsFrames &&
+      !this._plugInRendered(frame)
+    ) {
+      this._objectShown(frame, 'fallback');
+      return;
+    }
     if (!this._loadsFrame(frame)) return;
     // one put back in that had a document took it out with it: taking a frame
     // out of the document destroys its navigable, and putting it in makes a
@@ -23043,8 +23142,8 @@ export class DomHost {
     this._frameAt.delete(frame);
   }
 
-  /** The `<embed>`s with an address that are not rendered yet, each looked
-   *  at again after a paint (`embedsPainted`). */
+  /** The `<embed>`s and the `<object>`s with an address that are not
+   *  rendered yet, each looked at again after a paint (`embedsPainted`). */
   private _embedsWaiting = new Set<Element>();
 
   /**
@@ -23060,16 +23159,36 @@ export class DomHost {
     if (!src || !this._seams.drawsFrames || /^javascript:/i.test(src)) {
       return false;
     }
+    return this._plugInRendered(embed);
+  }
+
+  /** Whether an `<embed>` or an `<object>` is rendered now; one that is not
+   *  is looked at again after each paint. */
+  private _plugInRendered(el: Element): boolean {
+    this._embedsWaiting.delete(el);
     // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(embed);
+    const rendered = this._seams.handle.embedRendered?.(el);
     if (rendered === undefined || rendered) return true;
-    this._embedsWaiting.add(embed);
+    this._embedsWaiting.add(el);
     return false;
   }
 
-  /** A paint: an `<embed>` that was not rendered may be now, its sheets in
-   *  or a script having shown it; and a frame's view may be mounted, or
-   *  known never to be (`_awaitView`). */
+  /** What a script changed may render an `<embed>` or an `<object>` that
+   *  waits with no paint to say so: an `<object>` with no fallback shown is
+   *  an empty box. Looked at once a frame's time after, and not at all where
+   *  none waits. */
+  private _lookAtEmbeds(): void {
+    if (!this._embedsWaiting.size || this._embedsLook || this._disposed) return;
+    this._embedsLook = setTimeout(() => {
+      this._embedsLook = null;
+      if (!this._disposed) this.embedsPainted();
+    }, 16);
+  }
+  private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** A paint: an `<embed>` or an `<object>` that was not rendered may be
+   *  now, its sheets in or a script having shown it; and a frame's view may
+   *  be mounted, or known never to be (`_awaitView`). */
   embedsPainted(): void {
     for (const embed of [...this._embedsWaiting]) {
       this._embedsWaiting.delete(embed);

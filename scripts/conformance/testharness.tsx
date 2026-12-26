@@ -105,6 +105,7 @@ import {
   useHtmlHandle,
 } from '../../src/html/index.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { dispositionOf } from '../../src/html/download.js';
 import { WebFonts } from '../../src/html/fonts.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import {
@@ -849,17 +850,25 @@ function Tab(props: {
         shown: n,
       }));
     };
+    // a window a sandbox opened with no `allow-downloads` cancels what would
+    // be saved, and stays as it was (WPT's
+    // iframe_sandbox_anchor_download_block_downloads)
+    let cancelled = false;
     void (
       url === 'about:blank'
         ? Promise.resolve(blank)
         : network.html(url, {
             post: post ? { ...post, from: session.current?.url ?? url } : null,
             source,
+            ...(popup?.downloads === false && {
+              refuse: (response) =>
+                (cancelled = dispositionOf(response.disposition).attachment),
+            }),
           })
     )
       .then(show)
       .catch((error) => {
-        if (page !== current) return;
+        if (page !== current || cancelled) return;
         if (page.errors.length < 8) {
           page.errors.push(`navigation to ${url}: ${String(error)}`);
         }
@@ -1221,8 +1230,31 @@ function Tab(props: {
       },
       // a link activated in a window the test opened goes where it says, as
       // that window's own navigation: only the test's window keeps its
-      // document, or the harness that reports for it would go
-      ...(!main && { onLink: (href: string) => load(href) }),
+      // document, or the harness that reports for it would go. One aimed at
+      // a new window opens it from either: a script's `click()` reaches
+      // `navigate` as a tab, and a user's press this (WPT's
+      // target_blank_useractivation)
+      onLink: (href, ev) => {
+        let link = handleOf.elementAt(ev.x, ev.y);
+        while (link && link.name !== 'a' && link.name !== 'area') {
+          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
+        }
+        if (/^_blank$/i.test(link?.attribs.target ?? '')) props.open(href);
+        else if (!main) load(href);
+      },
+      // what a page has saved is read to its end and kept nowhere, which is
+      // all a server that waits for it hears of a browser's download (WPT's
+      // iframe_sandbox_anchor_download_allow_downloads)
+      onDownload: (request) => {
+        void (async () => {
+          const file = await network.download(
+            request,
+            new AbortController().signal,
+            session.current?.url ?? null,
+          );
+          for await (const _ of file.body);
+        })().catch(() => {});
+      },
       scripts,
       onLoaded: () => {
         if (!main) return;
@@ -2322,6 +2354,14 @@ async function render(
   if (!page.loaded || stillWaiting(crashtest)) {
     return { page, pixels: null, source: doc.source, error: 'TIMEOUT' };
   }
+  // and for the window's `load`, which the frames the document is loading
+  // hold as well (WPT's adopt-from-image-document): `onLoaded` is of what
+  // the document itself asked for
+  const complete = (): boolean => {
+    const state = handle?.evaluate('document.readyState');
+    return !state || state.threw || state.text.includes('complete');
+  };
+  while (!complete() && performance.now() < deadline) await pump(10);
   // wptrunner waits two animation frames once the document is ready for
   // its screenshot (`reftest-wait_webdriver.js`), and a test that resizes
   // something in a `requestAnimationFrame` without `reftest-wait` counts
