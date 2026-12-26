@@ -1197,8 +1197,9 @@ scriptedTest(
     }
     assert.ok(at >= 3 && at <= 3.6, `${at}`);
     // the end of the stream is the element's
+    const changes = said('durationchange').length;
     await doc.exec('w.postMessage("end")');
-    await until(() => said('durationchange').length > 0);
+    await until(() => said('durationchange').length > changes);
     await doc.exec('log(["length", v.duration])');
     assert.ok(
       Math.abs((said('length')[0][1] as number) - end) < 0.001,
