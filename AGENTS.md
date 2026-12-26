@@ -11097,8 +11097,7 @@ tokenizer's state, on a parser of ours makes that parser with it**, or
 
 What is left, each against the engines or html5lib's tests: what htmlparser2's
 tokenizer reads otherwise than HTML's, a doctype's ids written with nothing
-between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; SVG's and MathML's
-attribute names in their case (`viewBox`), which are lower-cased; what a
+between them, a `</b` at the end of the input; processing instructions, which Chrome alone keeps; what a
 `<selectedcontent>` copies of its option; a fragment's tokenizer state from its
 context, as `innerHTML` on a `<textarea>` reads; and scripts run as the parser
 meets them in a frame's document, which is parsed whole before they run.
@@ -11267,9 +11266,13 @@ at every op that is not a read, every attribute set among them, and at every
 task; and parse it again only where its text changed. A write through one
 sets the attribute, so the tree is the only copy. Five things are
 load-bearing. **An attribute is read by the name the tree keeps it under**
-(`getAttr`): HTML's parser leaves SVG's camel case in lower case, and an
-element it nests in a drawing is still SVG's, so `viewBox` is looked for as
-written and then as `viewbox`. **A list keeps its items across a change of
+(`getAttr`), which is SVG's own case: the parser adjusts a drawing's
+attributes as HTML has it (`adjustAttributes` in `dom.ts`, 13.2.6.1), so a
+page's `getAttribute('viewBox')` finds one and `setAttribute` writes over it.
+A selector's name in an HTML document has lost its case, so **an adapter
+handed to css-select there reads an attribute through `foldedAttribute`**, or
+`[viewBox]` matches no drawing, and a copy says it is SVG's (`_clone`), since
+it stands in no drawing that says so. **A list keeps its items across a change of
 its attribute** (`syncList`, 4.5.4): a held item takes the value at its
 index and only one past the new end is detached, so an item's getter asks
 its list first, and anything new that holds a list's item goes through
@@ -13861,8 +13864,7 @@ element `<svg/>`, left `<` and `>` in an attribute's value, wrote a
 `<noscript>`'s text as it is wherever it was and a processing instruction
 as `<data>`. A `<noscript>`'s text is raw only where scripting is on for its
 document (`_htmlWriter`: the realm's own or one a frame shows, and never in
-a template's content), and an SVG or MathML attribute the parser lower-cased
-is written in its case (`ADJUSTED_FOREIGN_ATTRIBUTES`). **Anything new that
+a template's content). **Anything new that
 writes a node as HTML for a page goes through `serializeHtml`** with the
 writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
 

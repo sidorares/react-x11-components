@@ -53,6 +53,7 @@ import {
   assignedSlot,
   attr,
   attributeName,
+  foldedAttribute,
   flatParentOf,
   isDefinedElement,
   isElement,
@@ -6901,6 +6902,13 @@ export class Cascade {
         ? localNameOf
         : (el: Element) =>
             el.name.endsWith(':svg') ? tagOf(el) : typeNameOf(el),
+      // and an attribute's name has lost its case in an HTML document's
+      // selector, which a drawing's keeps (`foldedAttribute`)
+      ...(!xml && {
+        getAttributeValue: foldedAttribute,
+        hasAttrib: (el: Element, name: string) =>
+          foldedAttribute(el, name) !== undefined,
+      }),
       isHovered: (el: Element) => now.cascade._pointer.hovered.has(el),
       isActive: (el: Element) => now.cascade._pointer.active.has(el),
       // true only in the pass that works out a visited style

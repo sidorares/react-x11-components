@@ -21819,7 +21819,8 @@ export class HtmlViewNode extends Node {
       const reach = cascade.attributeChange(
         name,
         change.oldValue,
-        attr(el, name) ?? null,
+        // (a drawing's keeps its case)
+        attr(el, name) ?? attr(el, change.attributeName) ?? null,
       );
       if (!reach) return false;
       let bits = reach.bits;

@@ -221,6 +221,7 @@ import {
   markXmlDocument,
   parserError,
   tagOf,
+  foldedAttribute,
   typeNameOf,
   enableLink,
   setEditedLinkSheet,
@@ -2508,13 +2509,21 @@ const QUERY_ADAPTER = {
   ...DomUtils,
   isTag,
   getName: typeNameOf,
+  getAttributeValue: foldedAttribute,
+  hasAttrib: (el: Element, name: string) =>
+    foldedAttribute(el, name) !== undefined,
 };
 
 /** What a query in an XML document differs by: names have their case, and
  *  a type selector is of a local name, under any prefix. */
 const XML_QUERY = {
   xmlMode: true,
-  adapter: { ...QUERY_ADAPTER, getName: localNameOf },
+  adapter: {
+    ...QUERY_ADAPTER,
+    getName: localNameOf,
+    getAttributeValue: DomUtils.getAttributeValue,
+    hasAttrib: DomUtils.hasAttrib,
+  },
 };
 
 /** Whether an element the parser made stands in a drawing: the parser keeps
@@ -8761,6 +8770,18 @@ export class DomHost {
   private _clone(node: AnyNode, deep: boolean): ChildNode {
     const clone = node.cloneNode(deep) as ChildNode;
     copyMadeAsHtml(node, clone);
+    // what the parser made in a drawing is SVG's by where it stands, and a
+    // copy of it stands nowhere: a cloned `<animate>` was an unknown HTML
+    // element, and ran nothing where it was put (WPT's
+    // first-interval-in-the-past-contribute)
+    if (
+      node instanceof Element &&
+      clone instanceof Element &&
+      clone.namespace === undefined
+    ) {
+      const namespace = foreignNamespace(node);
+      if (namespace) clone.namespace = namespace;
+    }
     copyIsValues(node, clone, deep);
     this._copiedControls(node, clone, deep);
     this._cloneShadows(node, clone, deep);
