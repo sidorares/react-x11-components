@@ -4348,6 +4348,12 @@ export function stripShiftOf(
   return LINE_SHIFTS.get(line);
 }
 
+/** How far across the columns moved a box from where the strip had it — the
+ *  leftmost of its pieces, where they cut it — or null where none did. */
+export function movedAcross(box: Box): number | null {
+  return STRIP.get(box)?.dx ?? null;
+}
+
 /** The column a point down the strip is in, between boxes: at a break it
  *  is in the column the break ends, which is where Blink leaves what is out
  *  of the flow and stood before the box the next column starts with. */
@@ -4899,7 +4905,20 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       // a column on
       if (c > first && !toRowEnd && to.tops[c] >= end - EPS) break;
       if (own && c > first && left <= EPS) break;
-      const from = c === first ? was.y : to.tops[c];
+      // what overflows, and starts past the column's foot, starts in the
+      // next as far down as that (WPT's css-break/grid/grid-lanes/
+      // row-multi-lane-fragmentation-014)
+      const down = overflowing && was.height > EPS;
+      if (
+        down &&
+        c < last &&
+        was.y >= to.room(c) - EPS &&
+        to.tops[c + 1] < end - EPS
+      ) {
+        continue;
+      }
+      const from =
+        c === first ? was.y : down ? Math.max(to.tops[c], was.y) : to.tops[c];
       // past the column's foot where what cannot break in the box hangs
       // out of it
       const hung = to.hang?.[c];

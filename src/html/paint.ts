@@ -161,6 +161,7 @@ import {
   clipShifts,
   containingParent,
   cutClipColumns,
+  movedAcross,
   REPEATED,
 } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -11153,11 +11154,41 @@ function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
       w = damage ? damage.width + 2 * CLAMP_PAD : 2 * COORD_LIMIT;
     }
     if (openY) {
+      // which lets what the box holds past its end go on into the columns
+      // after its last, whose sides it is cut at there as well
+      const on = openX ? 0 : columnsPast(box);
+      if (on < 0) x += Math.round(on);
+      w += Math.round(Math.abs(on));
       y = damage ? damage.y - CLAMP_PAD : -COORD_LIMIT;
       h = damage ? damage.height + 2 * CLAMP_PAD : 2 * COORD_LIMIT;
     }
   }
   return { rect: { x, y, w, h }, radii, shape: null };
+}
+
+/** How far across, by whole columns, what a box the columns broke holds in
+ *  its flow goes past the last column the box itself is in: 0 for a box
+ *  that holds all of it. */
+function columnsPast(box: Box): number {
+  const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+  if (!pieces || pieces.length < 2) return 0;
+  const last = pieces[pieces.length - 1];
+  const step = last.x - pieces[pieces.length - 2].x;
+  const moved = movedAcross(box);
+  if (Math.abs(step) < 0.5 || moved === null) return 0;
+  // by where the columns moved each of them, and not by where it is: one a
+  // margin takes past the column's side is cut there
+  const at = moved + last.x - box.x;
+  let most = 0;
+  for (const child of box.children) {
+    if (child.outOfFlow) continue;
+    const by = movedAcross(child);
+    if (by === null) continue;
+    for (const { x } of COLUMN_PIECES.get(child) ?? [child]) {
+      most = Math.max(most, Math.round((by + x - child.x - at) / step));
+    }
+  }
+  return most * step;
 }
 
 /**

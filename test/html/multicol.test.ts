@@ -2103,6 +2103,52 @@ test('a box of a height of its own is as tall for a margin or a gap a break in i
   }
 });
 
+metric(
+  'what overflows a box of a height of its own shows in the columns after, where a clip across lets it',
+  async () => {
+    // WPT's css-break/grid/grid-lanes/overflow-clip-005: the box ends in the
+    // second column, and what it holds goes on into the third, clipped at the
+    // column's sides there as in the first
+    const { result } = await render(
+      '<!DOCTYPE html><style>body{margin:0;background:#fff}' +
+        '.k{height:60px;width:70px;background:#00ff00}' +
+        '.k+.k{break-before:column}</style><div style="columns:2;gap:0;' +
+        'column-fill:auto;width:100px;height:100px"><div style="height:180px;' +
+        'overflow-x:clip"><div class="k"></div><div class="k"></div>' +
+        '<div class="k"></div></div></div>',
+    );
+    await act();
+    await expectPixel(result.ctx, 45, 30, '#00ff00');
+    await expectPixel(result.ctx, 95, 30, '#00ff00');
+    await expectPixel(result.ctx, 125, 30, '#00ff00');
+    await expectPixel(result.ctx, 145, 30, '#00ff00');
+    await expectPixel(result.ctx, 155, 30, '#ffffff');
+  },
+);
+
+test("what overflows a box from under its column's foot starts as far down the next column as that", async () => {
+  // WPT's css-break/grid/grid-lanes/row-multi-lane-fragmentation-014, and
+  // Chrome's rectangles for #b and #c
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+      'gap:0;column-fill:auto;width:100px;height:100px">' +
+      '<div style="display:flex;height:100px"><div style="width:50px;' +
+      'height:100px"><div style="height:100px"></div><div id="b" ' +
+      'style="height:30px"></div><div id="c" style="height:50px"></div>' +
+      '</div></div></div>',
+  );
+  const n = view(node);
+  assert.deepStrictEqual(
+    ['b', 'c'].map((id) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' '),
+    ),
+    ['50,0,50,30', '50,30,50,50'],
+  );
+});
+
 test("an item of a height of its own in a column flex box's line ends sooner by the room a break in it leaves", async () => {
   // WPT's css-break/flexbox/multi-line-column-flex-fragmentation-014, and
   // Chrome's rectangles
