@@ -756,6 +756,11 @@ test('an inline element that clones its edges has them all on each side of a blo
     ['slice', block, '5,13 0,200 0,13'],
     // and between two blocks
     ['clone', text + block + text + block, '5,66 0,200 5,66 0,200 5,26'],
+    [
+      'clone',
+      text + block + '<b style="padding:1px"></b>' + block + text,
+      '5,66 0,200 5,28 0,200 5,66',
+    ],
   ] as const) {
     const { node } = await render(
       '<!DOCTYPE html><style>body{margin:0;width:200px;line-height:60px}' +
@@ -771,6 +776,22 @@ test('an inline element that clones its edges has them all on each side of a blo
         .join(' '),
       rects,
       `${value} ${held}`,
+    );
+  }
+  // where nothing between two makes no line, and has no edges to make one
+  // (box-decoration-break-clone-block-in-inline-001)
+  for (const between of ['', ' ', '<b></b>']) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0;width:200px;line-height:60px}' +
+        'i{display:inline-block;width:20px;height:20px}</style>' +
+        '<div id="o"><span style="border:10px solid;box-decoration-break:' +
+        `clone">${text}${block}${between}${block}${text}</span></div>`,
+    );
+    const n = view(node);
+    assert.strictEqual(
+      n.elementRect(findById(n.document, 'o') as never)!.height,
+      160,
+      `two lines and two blocks, with '${between}' between them`,
     );
   }
 });
