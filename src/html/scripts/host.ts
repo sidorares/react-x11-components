@@ -4825,6 +4825,10 @@ export class DomHost {
       if (!this._disposed) this.entries?.call(entry, value);
     },
   });
+  /** Every address the media an element has was asked for at, its
+   *  redirects' among them, which says whether it is the page's to read
+   *  (`_imageClean`). */
+  private _mediaWay = new WeakMap<Element, string[]>();
   /** What each media element's source is being read for (`_mediaFetch`). */
   private _mediaFetches = new Map<
     Element,
@@ -27363,7 +27367,8 @@ export class DomHost {
    * from, whose type is believed where the store knows it — a service
    * worker's answer, or a CORS request's — and by where it came from in the
    * end where not. A video has its pixels in no case (`drawnPixels`), so one
-   * that says it asked by CORS is taken at its word.
+   * that says it asked by CORS is taken at its word, and any other goes by
+   * the addresses its fetch went through.
    */
   private _imageClean(el: Element): boolean {
     if (el.name !== 'video') {
@@ -27377,7 +27382,8 @@ export class DomHost {
       );
     }
     if (el.attribs.crossorigin !== undefined) return true;
-    return this._ownImage(this._resolve(el.attribs.src ?? ''));
+    const way = this._mediaWay.get(el) ?? [this._resolve(el.attribs.src ?? '')];
+    return way.every((url) => this._ownImage(url));
   }
 
   /** Whether what came from `url` is this document's own to read: its
@@ -28029,9 +28035,12 @@ export class DomHost {
       // is, which WPT's fetch/metadata element-audio and element-video hold
       // to in their downgrade-upgrade chain, where that port answers no TLS
       const first = url;
+      const way = [url];
+      this._mediaWay.set(el, way);
       const nextHop = (to: string): string | null => {
         let next = this.csp.upgrade(to);
         if (upgraded && insecureUrl(next)) next = upgradedUrl(next);
+        way.push(next);
         return this.csp.request({ url: first, destination }, el, [next])
           ? next
           : null;
@@ -28122,6 +28131,7 @@ export class DomHost {
           tell('failed');
           return;
         }
+        way.push(response.url || url);
         clock.hops.push({
           url: response.url || url,
           sent: clock.start,

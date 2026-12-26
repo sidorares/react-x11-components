@@ -23768,6 +23768,10 @@ export function installDom(
       source instanceof SVGImageElement ||
       source instanceof HTMLVideoElement
     ) {
+      // a stream is no resource an address says anything of
+      if (source instanceof HTMLVideoElement && askOf(source).stream) {
+        return true;
+      }
       return call('image', source._id, 'clean') !== false;
     }
     return true;
