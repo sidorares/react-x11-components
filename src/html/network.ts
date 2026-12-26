@@ -4279,22 +4279,73 @@ function corbProtected(type: string): boolean {
   );
 }
 
+/** The types no response of another origin's is an image under, nosniff or
+ *  not (ORB, "opaque-blocklisted-never-sniffed MIME type"): an archive's, an
+ *  office document's, a feed's, whose bytes a page could read a signature's
+ *  worth of by drawing them. */
+const NEVER_SNIFFED = new Set([
+  'application/gzip',
+  'application/msexcel',
+  'application/mspowerpoint',
+  'application/msword',
+  'application/msword-template',
+  'application/pdf',
+  'application/vnd.apple.mpegurl',
+  'application/vnd.ces-quickpoint',
+  'application/vnd.ces-quicksheet',
+  'application/vnd.ces-quickword',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-excel.sheet.macroenabled.12',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.ms-powerpoint.presentation.macroenabled.12',
+  'application/vnd.ms-word',
+  'application/vnd.ms-word.document.12',
+  'application/vnd.ms-word.document.macroenabled.12',
+  'application/vnd.msword',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.openxmlformats-officedocument.presentationml.template',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+  'application/vnd.presentation-openxml',
+  'application/vnd.presentation-openxmlm',
+  'application/vnd.spreadsheet-openxml',
+  'application/vnd.wordprocessing-openxml',
+  'application/x-gzip',
+  'application/x-protobuf',
+  'application/x-protobuffer',
+  'application/zip',
+  'audio/mpegurl',
+  'multipart/byteranges',
+  'multipart/signed',
+  'text/csv',
+  'text/event-stream',
+  'text/vtt',
+]);
+
 /** A video format's type, which ORB lets through whatever it ends in. */
 const DASH = /^application\/dash\+xml$/;
 
 /**
  * Whether CORB keeps a response from the page that asked for it with no
  * CORS (`cors` false): one whose way left the page's origin, served under
- * `nosniff` as a type it protects. Same-origin responses, and those a CORS
- * request let through, are the page's to read already.
+ * `nosniff` as a type it protects, or as a type nothing sniffs. Same-origin
+ * responses, and those a CORS request let through, are the page's to read
+ * already.
  */
 export function corbBlocks(
   fetched: Fetched,
   page: string,
   cors: boolean,
 ): boolean {
-  if (cors || !corbProtected(fetched.type)) return false;
-  if (!determineNosniff(fetched.headers ?? [])) return false;
+  if (cors) return false;
+  if (
+    !NEVER_SNIFFED.has(fetched.type) &&
+    !(corbProtected(fetched.type) && determineNosniff(fetched.headers ?? []))
+  ) {
+    return false;
+  }
   const origin = originOf(page);
   return ![...(fetched.through ?? []), fetched.url].every(
     (url) => originOf(url) === origin,

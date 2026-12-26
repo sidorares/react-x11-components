@@ -2572,7 +2572,7 @@ test("a document a <use> names an element of is read whatever type its markup is
   assert.equal(await as(false), null);
 });
 
-test("another origin's image it labels a page or JSON under nosniff is blocked, as CORB has it", async (t) => {
+test("another origin's image it labels a page or JSON under nosniff, or as what nothing sniffs, is blocked, as CORB and ORB have it", async (t) => {
   const server = createServer((req, res) => {
     const type = new URL(req.url!, 'http://x').searchParams.get('type')!;
     res.writeHead(200, {
@@ -2600,6 +2600,13 @@ test("another origin's image it labels a page or JSON under nosniff is blocked, 
   for (const type of ['text/html', 'application/json', 'text/blah+xml']) {
     assert.equal(await as(other, `type=${type}`), null, type);
     // its own origin's is the page's already
+    assert.equal(await as(`${origin}/`, `type=${type}`), 'image', type);
+  }
+  // nor is one of a type nothing sniffs, nosniff or not (ORB; WPT's
+  // img-mime-types-coverage)
+  for (const type of ['application/zip', 'text/csv', 'application/pdf']) {
+    assert.equal(await as(other, `type=${type}`), null, type);
+    assert.equal(await as(other, `type=${type}&sniff=no`), null, type);
     assert.equal(await as(`${origin}/`, `type=${type}`), 'image', type);
   }
   // a type CORB does not protect, and no nosniff, is sniffed as an image
