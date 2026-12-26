@@ -991,6 +991,25 @@ export function attr(el: Element, name: string): string | undefined {
   return el.attribs?.[name];
 }
 
+/** The classes a page's SMIL animations have an element in now, which its
+ *  rules are matched by: its `class` attribute stays as it is written (SMIL
+ *  Animation, 2.1; `scripts/smil.ts`). Undefined until an animation of a
+ *  `class` runs in the process. */
+let animatedClasses: WeakMap<Element, string> | undefined;
+/** Sets the classes an animation has an element in, or takes them back. */
+export function animateClass(el: Element, value: string | null): void {
+  if (value !== null) (animatedClasses ??= new WeakMap()).set(el, value);
+  else animatedClasses?.delete(el);
+}
+/** Whether an animation has an element in classes of its own. */
+export function classAnimated(el: Element): boolean {
+  return animatedClasses !== undefined && animatedClasses.has(el);
+}
+/** An element's classes as its rules are matched by them. */
+export function classOf(el: Element): string | undefined {
+  return animatedClasses?.get(el) ?? el.attribs?.class;
+}
+
 /** Whether an element is an `<input>` that is a button with a label of its
  *  own: a submit, a reset or a plain button — not an image button, which
  *  is its picture. */

@@ -210,7 +210,6 @@ export class SmilImage {
       onLoad: (fn) => fn(),
       languages: () => ['en'],
       attributeHandler: () => null,
-      report: () => {},
     });
     this._engine = engine;
     return engine;
