@@ -10521,6 +10521,9 @@ not before. Three things are load-bearing:
   it lays out is handed in `viewlessOf` too**, or the two come apart:
   `test/html/frame-viewless.test.ts` holds a read before the view to one
   after it, over generated documents.
+  It is in no window either, so **anything new a view asks of its window or its
+  pane is answered from its own box there** (`_isViewless`), as its viewport's
+  height is.
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by

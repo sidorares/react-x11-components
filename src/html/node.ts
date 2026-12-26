@@ -2698,6 +2698,9 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+  /** Whether this is one of those: it is in no window, and its viewport is
+   *  the box it was made at (`_viewportHeight`). */
+  private _isViewless = false;
 
   /**
    * A view of `document` that no window draws, for what a page's script
@@ -2736,6 +2739,7 @@ export class HtmlViewNode extends Node {
     // where core's layout would put it, which no window lays out here:
     // `abs` is readonly to an element and a plain field core writes
     const s = node.scale;
+    node._isViewless = true;
     (node as unknown as { abs: unknown }).abs = {
       x: 0,
       y: 0,
@@ -6945,6 +6949,7 @@ export class HtmlViewNode extends Node {
   }
 
   private _viewportHeight(): number {
+    if (this._isViewless) return this.abs.height;
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
     // `100vh` taller with it. That is the box that scrolls the element,
