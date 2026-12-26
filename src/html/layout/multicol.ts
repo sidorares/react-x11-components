@@ -2736,14 +2736,14 @@ export function layoutColumns(
   // time, where it is balanced over that
   let reached = 0;
   // and how tall the tallest part of it no break may fall inside was
-  let whole = 0;
+  let uncut = 0;
   if (!filled && (!row || row.grid === null) && (balanced || row)) {
     const flow = strip;
     const index = stripReach.note(box, from, flow, balanced);
     if (balanced) {
       reached = stripReach.hintOf(box, index);
       strip = Math.max(strip, reached);
-      whole = stripReach.wholeOf(box, index);
+      uncut = stripReach.wholeOf(box, index);
     }
   }
   if (filled) {
@@ -2773,7 +2773,7 @@ export function layoutColumns(
       Math.max(
         strip / columns.count,
         tallestOf(groups),
-        whole,
+        uncut,
         forcedLeast(groups, from, strip, columns.count),
       ),
     );
