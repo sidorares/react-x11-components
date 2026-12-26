@@ -2482,7 +2482,7 @@ scripted(
   "an object and an embed in a frame's document with no script of its own load as the frame's view renders them",
   async () => {
     // the page's own view was asked, which draws neither, so neither loaded
-    const { requested, logs, until } = await framing(
+    const { fetched, logs, until } = await framing(
       `<iframe id="f" src="frame.html"></iframe>
        <script>
          const f = document.getElementById('f');
@@ -2491,10 +2491,9 @@ scripted(
          f.onload = () =>
            setTimeout(() => {
              console.log('shown', held('shown')?.body?.textContent.trim());
-             console.log('hidden', held('hidden')?.body?.textContent.trim());
+             console.log('hidden', held('hidden'));
              f.contentDocument.getElementById('hidden').style.display = '';
              setTimeout(() => {
-               console.log('later shown', held('shown')?.URL, held('shown')?.body?.textContent.trim());
                console.log('later', held('hidden')?.body?.textContent.trim());
              }, 200);
            }, 200);
@@ -2502,19 +2501,19 @@ scripted(
       {
         'frame.html': {
           type: 'text/html',
-          body: `<object id="shown" data="page.html"></object>
+          body: `<object id="shown" data="held.html"></object>
             <embed src="pic.svg">
             <object id="hidden" data="hidden.html" style="display: none"></object>`,
         },
-        'page.html': { type: 'text/html', body: '<p>a page</p>' },
+        'held.html': { type: 'text/html', body: '<p>a page</p>' },
         'hidden.html': { type: 'text/html', body: '<p>a hidden one</p>' },
         'pic.svg': { type: SVG_TYPE, body: `<svg ${SVG}/>` },
       },
     );
-    await until('later a hidden one');console.error('LOGS',logs,requested);
+    await until('later a hidden one');
     assert.ok(logs.includes('shown a page'), logs.join(' | '));
-    assert.ok(!logs.includes('hidden a hidden one'), logs.join(' | '));
-    assert.ok(requested.includes('pic.svg'), requested.join(' '));
+    assert.ok(logs.includes('hidden null'), logs.join(' | '));
+    assert.ok(fetched.includes('pic.svg'), fetched.join(' '));
   },
 );
 

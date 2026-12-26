@@ -13867,7 +13867,11 @@ export class DomHost {
     [
       'frameDocument',
       function (op, a, b, c, d) {
-        const doc = this._frameDocument(this._element(a));
+        const frame = this._element(a);
+        // an `<object>` or an `<embed>` that waits to be rendered has no
+        // navigable, and a page that asks for its document loads nothing
+        if (this._embedsWaiting.has(frame)) return 0;
+        const doc = this._frameDocument(frame);
         return doc ? this.idOf(doc) : 0;
       },
     ],
