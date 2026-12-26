@@ -1766,6 +1766,24 @@ function fill(
   const lanes = new Map<Unit, LanePlace>();
   const hang: number[] = [];
   const roomed = new Set<number>();
+  /** Whether the flow is at its column's start before a group, whatever the
+   *  column holds: the box before it, of a height of its own, ends at the
+   *  column's top, and what it holds there overflows it (WPT's css-break/
+   *  flexbox/single-line-column-flex-fragmentation-038). The room a flex
+   *  container leaves between the two is the margin of the one after. */
+  const flush = (index: number): boolean => {
+    for (let k = index; k > head; k -= 1) {
+      const { rooms } = groups[k];
+      if (
+        rooms?.some((r) => r.spare === Infinity && r.bottom - columnTop <= EPS)
+      ) {
+        return true;
+      }
+      const before = groups[k - 1];
+      if (!before.sliced || before.block?.kind !== 'flex') return false;
+    }
+    return false;
+  };
   /** Where to break, for a break before a group: before it, or, where a
    *  break there is avoided (`break-before` or `break-after: avoid`), at
    *  the last break before it in the column that is not, past something
@@ -2033,14 +2051,7 @@ function fill(
     if (
       group.forced !== undefined &&
       i !== head &&
-      // nor where the box before it, of a height of its own, ends at the
-      // top of the column: what it holds there overflows it, and the flow
-      // is at the column's start (WPT's css-break/flexbox/single-line-
-      // column-flex-fragmentation-038)
-      !group.rooms?.some(
-        (room) =>
-          room.spare === Infinity && room.bottom - columnTop <= EPS && i > head,
-      ) &&
+      !flush(i) &&
       !bare(i, true) &&
       starts.length < MOST_COLUMNS
     ) {
@@ -4681,11 +4692,12 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
   // it: pushed on past it, a grid item 200px tall over 250px of lines took
   // a third column, and it ends where the second ends (WPT's
   // css-break/grid/grid-item-fragmentation-017)
-  const most =
-    span !== null && !laned
-      ? overflowsInFlow(box) || heightOwn(box)
-        ? box.height
-        : heldTo(box)
+  const strict =
+    span !== null && !laned && (overflowsInFlow(box) || heightOwn(box));
+  const most = strict
+    ? box.height
+    : span !== null && !laned
+      ? heldTo(box)
       : Infinity;
   const own = Number.isFinite(most);
   // what it holds, by its own column tops where its room took some (`Room`)
@@ -4903,7 +4915,7 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     if (
       tail &&
       last === to.tops.length - 1 &&
-      !own &&
+      !strict &&
       !toRowEnd &&
       !clone &&
       !to.breaks &&

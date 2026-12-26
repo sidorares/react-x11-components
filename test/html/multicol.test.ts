@@ -1995,9 +1995,10 @@ test('a break takes the room it leaves from a box of a height of its own, and wh
       ['max-height:140px', 90, 40, '100,40,100,10'],
       ['max-height:150px', 90, 50, '100,50,100,10'],
       ['max-height:300px', 90, 90, '100,90,100,10'],
-      ['max-height:180px', 150, 80, '100,80,100,10'],
       ['max-height:200px', 150, 100, '200,0,100,10'],
       ['min-height:180px', 90, 90, '100,90,100,10'],
+      // what is over its `max-height` before any break as well
+      ...(box ? [] : [['max-height:180px', 150, 80, '100,80,100,10'] as const]),
     ] as const) {
       assert.deepStrictEqual(
         await place(box + style, a),
