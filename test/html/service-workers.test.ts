@@ -98,7 +98,7 @@ async function serve(
           : page;
       // a redirect, to where its body says
       if (type === 'redirect') {
-        response.writeHead(302, { location: String(body) });
+        response.writeHead(302, { location: String(body), ...more });
         response.end();
         return;
       }
@@ -452,6 +452,59 @@ test("a service worker's global is its own interface's, with no XMLHttpRequest o
   assert.equal(
     await page.text('out'),
     'ServiceWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|false|false|false|true|true|true',
+    page.logs.join('\n'),
+  );
+});
+
+test("a worker's global inherits WorkerGlobalScope's members, and what returns a promise rejects where it would throw", async (t) => {
+  // WPT's fetch-on-the-right-interface and service-workers/idlharness
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': `
+        var scope = Object.getPrototypeOf(Object.getPrototypeOf(self));
+        function place(name) {
+          return name + ' ' + (self.hasOwnProperty(name) ? 'own' : scope.hasOwnProperty(name) ? 'inherited' : 'none');
+        }
+        function refusal(made) {
+          return made.then(function () { return 'kept'; }, function (err) { return err.name; });
+        }
+        var places = ['fetch', 'setTimeout', 'caches', 'performance', 'self', 'importScripts',
+          'clients', 'skipWaiting', 'registration', 'onfetch'].map(place);
+        var clientsGetter = typeof Object.getOwnPropertyDescriptor(self, 'clients').get;
+        self.origin = 'replaced';
+        self.onfetch = function (e) {
+          if (new URL(e.request.url).pathname !== '/made') return;
+          e.respondWith(caches.open('one').then(function (cache) {
+            return Promise.all([
+              refusal(fetch.call({}, '/')),
+              refusal(skipWaiting.call({})),
+              refusal(Clients.prototype.matchAll.call(null)),
+              refusal(cache.match()),
+              refusal(ServiceWorkerRegistration.prototype.update.call({})),
+              String(cache),
+              [Cache, CacheStorage, ServiceWorker, Clients, cache.keys, cache.match, serviceWorker.postMessage]
+                .map(function (f) { return f.length; }).join(''),
+              self.origin,
+            ]);
+          }).then(function (said) {
+            return new Response(places.concat(clientsGetter, said).join(', '));
+          }));
+        };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'fetch inherited, setTimeout inherited, caches inherited, performance inherited, ' +
+      'self inherited, importScripts inherited, clients own, skipWaiting own, ' +
+      'registration own, onfetch own, function, TypeError, TypeError, TypeError, ' +
+      'TypeError, TypeError, [object Cache], 0000011, replaced',
     page.logs.join('\n'),
   );
 });
@@ -864,6 +917,39 @@ new Worker('/m.js', { type: 'module' }).onmessage = function (e) {
   assert.equal(await page.text('out'), 'done');
   assert.equal(site.headers.get('/static.js')?.referer, undefined);
   assert.equal(site.headers.get('/dynamic.js')?.referer, site.url('/'));
+});
+
+test('a worker whose microtask throws as its script runs is registered, and one whose script throws is not', async (t) => {
+  // WPT's queue-microtask-exceptions.any.serviceworker: whatever the script
+  // reported before it ended failed the registration
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+function register(url, scope) {
+  return navigator.serviceWorker.register(url, { scope: scope }).then(function (r) {
+    return r.scope.slice(location.origin.length);
+  }, function (e) { return e.name; });
+}
+Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
+  .then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+</script>`,
+      '/reports.js': [
+        'text/javascript',
+        `importScripts('/part.js');
+        queueMicrotask(function () { throw new Error('its own'); });`,
+      ],
+      '/part.js': [
+        'text/javascript',
+        `queueMicrotask(function () { throw new Error("its part's"); });`,
+      ],
+      '/throws.js': ['text/javascript', `throw new Error('the script');`],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), '/a/ TypeError');
 });
 
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
@@ -1452,6 +1538,40 @@ test("a worker's scripts are fetched as Service Workers 1 has them: past the HTT
   );
 });
 
+test('an update of a script that redirects now rejects with a TypeError and leaves the worker there is, where a register() of one is a SecurityError', async (t) => {
+  // WPT's update ("a response for the main script is redirect") and
+  // registration-security-error ("Registering redirected script")
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': 'self.onfetch = null;',
+      '/far.js': 'self.far = true;',
+      '/moved.js': ['redirect', '/far.js'],
+      '/page': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.getRegistration('/').then(async function (reg) {
+          var said = [], failed = function (e) { said.push(e.constructor === TypeError, e.name); };
+          await reg.update().then(function () { said.push('updated'); }, failed);
+          said.push(!!reg.installing, !!reg.waiting, new URL(reg.active.scriptURL).pathname, reg.active.state);
+          await navigator.serviceWorker.register('/moved.js').then(function () { said.push('registered'); }, failed);
+          document.getElementById('out').textContent = said.join(' ');
+        });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  site.pages.set('/sw.js', ['redirect', '/far.js']);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'true TypeError false false /sw.js activated false SecurityError',
+    page.logs.join('\n'),
+  );
+});
+
 test('a worker with nothing to do gives its thread up, and comes back for what it hears', async (t) => {
   const site = await serve(
     {
@@ -1745,6 +1865,67 @@ test("a frame's redirect the network follows into a worker's scope is that worke
   await page.text(
     'out',
     () => site.asked.filter((path) => path === '/in/sw.js').length > asked,
+  );
+});
+
+test("a frame a worker answers is timed from when the worker was asked, and a redirect's Referrer-Policy says what the rest of its way is referred as", async (t) => {
+  // WPT's navigation-timing, navigation-timing-sizes and
+  // referrer-policy-header: such a frame's entry said nothing at all, and its
+  // document was referred by the page's whole address
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var frame = function (url) {
+          return new Promise(function (resolve) {
+            var f = document.createElement('iframe');
+            f.src = url;
+            f.onload = function () {
+              var e = f.contentWindow.performance.getEntriesByType('navigation')[0];
+              var mine = performance.getEntriesByType('resource').filter(function (r) {
+                return r.name.indexOf(url) >= 0; })[0];
+              resolve([
+                e.workerStart > 0 && e.workerStart <= e.fetchStart &&
+                  e.fetchStart <= e.requestStart && e.requestStart <= e.responseStart &&
+                  e.responseStart <= e.responseEnd,
+                e.encodedBodySize, e.decodedBodySize, mine && mine.encodedBodySize,
+                f.contentDocument.referrer.replace(location.origin, '')].join(' '));
+            };
+            document.body.append(f);
+          });
+        };
+        navigator.serviceWorker.register('/sw.js', { scope: '/in/' }).then(function (r) {
+          var w = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          return frame('/in/plain');
+        }).then(function (plain) {
+          return frame('/in/moved').then(function (moved) {
+            return frame('/in/skipped').then(function (skipped) {
+              document.getElementById('out').textContent =
+                [plain, moved, skipped].join('|');
+            });
+          });
+        });
+      </script>`,
+      '/sw.js': `onfetch = function (e) {
+        if (e.request.url.indexOf('skipped') < 0) e.respondWith(fetch(e.request));
+      };`,
+      '/in/plain': '<p>12345',
+      '/in/moved': ['redirect', '/in/plain', { 'referrer-policy': 'origin' }],
+      '/in/skipped': '<p>1234',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    ['true 8 8 8 /page', 'true 8 8 8 /', 'true 7 7 7 /page'].join('|'),
+    page.logs.join('\n'),
   );
 });
 

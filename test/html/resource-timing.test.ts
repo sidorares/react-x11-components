@@ -508,6 +508,25 @@ test('a frame’s document’s navigation entry tells of the fetch that brought 
   );
 });
 
+test('a page’s fetch is an entry of what its network says of it: its first informational response, and the cache that answered it', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "Promise.all(['new', 'interim', 'kept', 'checked'].map(function (name) { return fetch(name).then(function (r) { return r.text() }) })).then(function () { setTimeout(function () {" +
+      "console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() + ' ' + (e.firstInterimResponseStart > 0 && e.responseStart === e.firstInterimResponseStart) + ' ' + (e.deliveryType || '-') + ' ' + (e.transferSize > 0) }).sort().join(',')) }, 20) });" +
+      '</script>',
+    (url) => ({
+      ...ok(url),
+      ...(url.endsWith('interim') && { interimAt: performance.now() }),
+      ...(url.endsWith('kept') && { cached: 'disk' as const }),
+      ...(url.endsWith('checked') && { cached: 'revalidated' as const }),
+    }),
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'entries:checked false cache true,interim true - true,kept false cache false,new false - true',
+  );
+});
+
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
   const doc = await hosted(
     '<iframe id=f src="never.html"></iframe>' +

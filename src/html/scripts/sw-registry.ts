@@ -862,19 +862,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       },
       letGo() {},
       message() {},
-      error: (id, message, filename, line, column) => {
+      // what its script threw that nothing there caught, reported and no
+      // more: a worker whose microtask threw as its script ran has started
+      // all the same (Service Workers 1, "Run Service Worker", step 14),
+      // and whether the script itself came to an end is `started`'s to say,
+      // or the thread's going (`exited`), where it died before it ran any
+      error: (_id, message, filename, line, column) => {
         latest().log?.(
           'error',
           `A service worker threw: ${message} (${filename}:${line}:${column})`,
         );
-        // a script that failed to come up says so here where nothing else
-        // will: a thread that died before it ran anything
-        const version = this._byThread.get(id);
-        if (version?.started) {
-          const started = version.started;
-          version.started = null;
-          started(false);
-        }
       },
       // what a page's worker says never takes the process with it
       service: (id, text, bytes) => {
@@ -1397,6 +1394,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         true,
         undefined,
         job.referrer,
+        job.kind === 'update',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1471,6 +1469,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     module?: ValueModule,
     /** The job's referrer, for its main script. */
     referrer?: string,
+    /** That the job is an update's and no `register()`'s. */
+    updating = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1545,11 +1545,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       );
     }
     // the main script's alone: what it imports may be redirected, whatever
-    // its scope (WPT's registration-scope-module-static-import)
+    // its scope (WPT's registration-scope-module-static-import). A
+    // `register()` is refused by a `SecurityError`, and an update fails as
+    // any script that did not come does (WPT's registration-security-error
+    // and update)
     if (main && response.redirected) {
       throw new JobError(
-        'SecurityError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+        updating ? 'TypeError' : 'SecurityError',
+        `Failed to ${updating ? 'update' : 'register'} a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     if (response.status < 200 || response.status > 299) {
@@ -2662,7 +2665,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           // where an opaque redirect goes, which only the host says
           // (`DomHost._heldHead`)
           ...(head.location !== undefined
-            ? { location: head.location, redirectStatus: head.redirectStatus }
+            ? {
+                location: head.location,
+                redirectStatus: head.redirectStatus,
+                ...(head.redirectPolicy && {
+                  redirectPolicy: head.redirectPolicy,
+                }),
+              }
             : {}),
           // an opaque answer a ranged request had (`DomHost._heldHead`)
           ...(head.type === 'opaque' && head.rangeRequested
@@ -2781,6 +2790,7 @@ type FetchSaid =
         type: string;
         location?: string | null;
         redirectStatus?: number;
+        redirectPolicy?: string;
         rangeRequested?: boolean;
       };
       base64?: string;
