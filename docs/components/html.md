@@ -4315,14 +4315,15 @@ HTML `<a>`'s hyperlink members, followed when it is clicked. What a script
 makes keeps the namespace it was made in. How MathML is laid out is under
 "What renders".
 
-**A drawing's geometry is worked out from its attributes.** No box stands for
-what an inline `<svg>` holds, so `getBBox`, `getCTM`, `getScreenCTM`,
-`getBoundingClientRect` and a shape's `getTotalLength` and `getPointAtLength`
-are read from `transform`, `viewBox` and each shape's own attributes
-(`src/html/scripts/svg-geometry.ts`), and a run of text is measured in the
-element's font. Each element has its interface, `createSVGMatrix` and
-`createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
-not count, since its matrices are read from the attribute.
+**A drawing's geometry is worked out from its styles and its attributes.** No
+box stands for what an inline `<svg>` holds, so `getBBox`, `getCTM`,
+`getScreenCTM`, `getBoundingClientRect` and a shape's `getTotalLength` and
+`getPointAtLength` are read from `transform`, `viewBox` and each shape's own
+geometry (`src/html/scripts/svg-geometry.ts`), a rule's and a `style`'s over
+its attributes', a CSS transform's too, and a run of text is measured in the
+element's font.
+Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
+what an `<svg>` makes.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
